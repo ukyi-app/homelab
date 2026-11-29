@@ -90,7 +90,7 @@
 - tailnet: 유지(D-11).
 - tagged 기기 `homelab-1`, `pg-rw-1`: 삭제.
 - operator 기기 `homelab-operator`: 삭제. 호스트에서는 ACL 때문에 보이지 않아 존재를 먼저 확인한다.
-- OAuth 클라이언트 3종: 삭제. owner 부트스트랩(Terraform 밖, 쓰기 스코프), CI 읽기 전용, operator.
+- OAuth 클라이언트 3종: 삭제. owner 부트스트랩(Terraform 밖, 쓰기 스코프), CI 읽기 전용, operator. 2026-11-29 바로잡음: CI 읽기 전용, operator, 부트스트랩으로 보이는 client(추론)가 살아 있어 그날 Revoke(자격 폐기 표 아래 바로잡기 단락).
 - 호스트 노드 키 만료 설정. 2026-10-17에는 만료가 해제돼 있다. D-12가 OS 유지라 호스트는 다시 등록하지 않고 지금 등록 그대로 남는다(설계 C.3.2). OS를 다시 설치하게 되면 만료가 기본값(켜짐)으로 돌아오고 Tailscale IP가 바뀔 수 있다. 그러면 만료를 다시 해제하고 전역 nameserver의 호스트 주소를 고친다. T08a의 Terraform(D-08)은 hostname으로 호스트를 찾아 새 IP를 쓰고, 만료 해제를 precondition으로 확인한다.
 - ACL·DNS: 옛 root를 apply도 destroy도 하지 않는다. 새 코드(T08a)가 덮어쓴다. DNS는 D-08(확정(사용자 2026-10-18))대로 Terraform `tailscale_dns_configuration`이 맡는다. 옛 "Override local DNS" 토글은 옛 코드 밖에서 콘솔로 켰다(`2d2054a:infra/tailscale/acl.tf:79-82`). CLI로는 상태가 보이지 않으므로 콘솔에서 확인한다. 새 ACL은 D-11 (a)(확정(사용자 2026-10-18, T05))다: 호스트는 태그 없는 사용자 기기로 두고, 옛 `autogroup:self` 규칙과 ssh 규칙(`accept`, `autogroup:nonroot`·`root`)을 유지한다. 그래야 호스트 원격 접속이 끊기지 않는다. (c) `tag:nuc`로 바꿀지는 T08a가 U28 결과로 다시 본다.
 
@@ -182,18 +182,19 @@ D-20(확정(사용자 2026-10-18, T05))에 따라 새 플랫폼은 모든 값을
 | `ghcr-pull-pat` | GHCR 읽기용 classic PAT, 무만료 | environment `homelab-main`(`GHCR_PULL_TOKEN`), 클러스터 SealedSecret 3개, `.env.secrets` | 새 구조에는 GHCR pull 자격이 없다(D-29). PAT 존재는 API로 볼 수 없어 owner 계정 설정에서 확인 | 삭제됨 또는 없음(2026-10-19 사용자 "완료" 보고. classic 탭은 사용자가 봄, 있었는지는 기록 없음) |
 | `github-tf-root-pat` | github root용 fine-grained PAT `homelab-tf-github-root`(Administration·Secrets 읽기·쓰기), 무만료 | `.env.secrets` | 할 일 4 뒤(순서 문단) | 삭제됨(2026-10-19, 사용자. UI 이름은 `ukyi-app-tf-github`로 보였다(옛 문서 이름 `homelab-tf-github-root`와 다름, 같은 토큰으로 추측)) |
 | `github-tf-ci-pat` | CI 읽기용 fine-grained PAT `ukyi-app-tf-github-ci-readonly` | environment `homelab-main`(`TF_GITHUB_TOKEN`) | | 삭제됨(2026-10-19, 사용자. UI 이름 `ukyi-app-tf-github-ci-readonly`) |
-| `tailscale-ci-oauth-client` | Tailscale CI 읽기 전용 OAuth 클라이언트(설명 `homelab ci drift-tailscale readonly 20260819`) | environment `homelab-main`(`TF_TAILSCALE_OAUTH_*`), 비밀번호 관리자 백업 | owner 부트스트랩 OAuth와 별개 | 삭제됨(2026-10-19, 사용자가 Tailscale 콘솔에서 OAuth 클라이언트 3종 삭제) |
-| `r2-terraform-state` | `homelab-tfstate` 접근 R2 키(토큰 `homelab-terraform-state-20260820`) | 옛 사본 `backend.hcl` 3개와 `.terraform/terraform.tfstate` 3개(자격 포함 추정), environment `homelab-main`(`R2_*`) | 할 일 4 뒤. 2026-08-20 회전 전 옛 토큰이 실제로 폐기됐는지 콘솔에서 확인 | 삭제됨(2026-10-19, 사용자가 R2 API 토큰 화면에서. 2026-08-20 회전 전 토큰 여부는 "완료" 보고에 포함) |
+| `tailscale-ci-oauth-client` | Tailscale CI 읽기 전용 OAuth 클라이언트(설명 `homelab ci drift-tailscale readonly 20260819`) | environment `homelab-main`(`TF_TAILSCALE_OAUTH_*`), 비밀번호 관리자 백업 | owner 부트스트랩 OAuth와 별개 | 삭제됨(2026-10-19, 사용자가 Tailscale 콘솔에서 OAuth 클라이언트 3종 삭제). 2026-11-29 바로잡음: 이 설명의 client가 콘솔에 살아 있었다(설명이 2026-11-29 콘솔에서 다시 본 것과 같다, 만든 기기 0). 그날 Revoke했다(OAuth client는 삭제 대신 Revoke만 있다) |
+| `r2-terraform-state` | `homelab-tfstate` 접근 R2 키(토큰 `homelab-terraform-state-20260820`) | 옛 사본 `backend.hcl` 3개와 `.terraform/terraform.tfstate` 3개(자격 포함 추정), environment `homelab-main`(`R2_*`) | 할 일 4 뒤. 2026-08-20 회전 전 옛 토큰이 실제로 폐기됐는지 콘솔에서 확인 | 삭제됨(2026-10-19, 사용자가 R2 API 토큰 화면에서. 2026-08-20 회전 전 토큰 여부는 "완료" 보고에 포함). 2026-11-29 바로잡음: 토큰 `homelab-terraform-state-20260820`이 R2 API 토큰 목록에 살아 있었다. 지금 쓰는 Terraform state 자격과 다른 것을 확인한 뒤 그날 삭제했다 |
 | `ts-node-key-nuc` | 호스트 노드 키(만료 해제) | 없음(기기 등록) | 폐기하면 호스트가 tailnet에서 빠져 Tailscale 경로의 원격 접속이 끊긴다. D-12가 OS 유지라 호스트는 지금 등록 그대로 tailnet에 남는다(설계 C.3.2). 2026-10-18 실측: 태그 없음, 만료 없음 | 유지(D-12) |
 | `argocd-github-webhook` | webhook 647791528의 secret | 클러스터 `argocd-secret`, `.env.secrets` | webhook 삭제(할 일 5)와 함께. 새 구조에는 공개 webhook이 없다(60초 폴링) | 삭제됨(2026-10-19 13:27 webhook 삭제로 무효. 클러스터 사본은 k3s 제거로 사라짐) |
 | `github-dispatch-app` | App `ukyi-homelab-dispatch`(4178609) | 확인 불가(개인 키 개수는 App 설정 화면) | 2026-10-18 실측: 등록이 남아 있고 org 설치는 없다. 등록 삭제로 키도 무효 | 삭제됨(2026-10-19 App 등록 삭제로 무효, GET 404) |
 | `cf-tf-root-token` | Cloudflare 토큰 `homelab-terraform-cloudflare`(Account·Zone Edit) | `.env.secrets`, environment `homelab-main`(`TF_CLOUDFLARE_TOKEN`) | 할 일 4 뒤 | 삭제됨(2026-10-19, 사용자. Cloudflare API 토큰 화면에서) |
 | `cf-certmanager-token` | Cloudflare 토큰 `homelab-certmanager-dns01` | SOPS 파일(`2d2054a:platform/traefik/prod/cloudflare-api-token.enc.yaml`), `.env.secrets` | 새 구조에는 대응 토큰이 없다(D-08). 공개 히스토리의 SOPS 파일은 age 키로 풀린다 | 삭제됨(2026-10-19, 사용자. Cloudflare API 토큰 화면에서) |
-| `r2-backups-pg-cache` | 백업 버킷용 R2 키 `homelab-backups-pg-cache` | SOPS 파일 2개(cnpg, cache), `.env.secrets` | 버킷 삭제(할 일 3)와 함께 | 삭제됨(2026-10-19, 사용자가 R2 API 토큰 화면에서) |
+| `r2-backups-pg-cache` | 백업 버킷용 R2 키 `homelab-backups-pg-cache` | SOPS 파일 2개(cnpg, cache), `.env.secrets` | 버킷 삭제(할 일 3)와 함께 | 삭제됨(2026-10-19, 사용자가 R2 API 토큰 화면에서). 2026-11-29 바로잡음: 토큰 `homelab-backups-pg-cache`(모든 버킷 읽기·쓰기)가 R2 API 토큰 목록에 살아 있었다. 지금 쓰는 운영 DB 백업 자격과 다른 것을 확인한 뒤 그날 삭제했다 |
 | 옛 App 키 | `ukyi-homelab-reader`, `ukyi-homelab-writer` | environment `homelab-main`(`HOMELAB_*_APP_PRIVATE_KEY`), 옛 사본 `.scratch`의 평문 PEM, 비밀번호 관리자 백업(있으면) | App 삭제(할 일 5.6)로 키도 무효 | 삭제됨(2026-10-19 App 삭제로 무효, GET 404. environment 사본은 5.6에서 삭제. 비밀번호 관리자 백업이 있으면 할 일 6에서 지운다) |
 | `ukyi-homelab-aiops` App 키 | App 4937062 개인 키 | `/etc/homelab-aiops`(H2), 옛 사본 `.scratch`의 평문 PEM | T22가 App 제거(D-13 일부 확정)와 함께 폐기한다. `/etc/homelab-aiops` 파일은 이 티켓의 H2 삭제로 지운다 | 삭제됨(2026-10-19 App 삭제로 무효. 사용자 결정으로 T22에서 앞당김. `/etc/homelab-aiops` 사본은 2b가 지움) |
-| Tailscale 부트스트랩 OAuth | owner 로컬용, Terraform 밖, 쓰기 스코프 | `.env.secrets` | | 삭제됨(2026-10-19, 사용자가 Tailscale 콘솔에서 OAuth 클라이언트 3종 삭제) |
-| Tailscale operator OAuth | 옛 operator용(devices:core·auth_keys) | SOPS 파일(`platform/tailscale/prod/operator-oauth.enc.yaml`) | | 삭제됨(2026-10-19, 사용자가 Tailscale 콘솔에서 OAuth 클라이언트 3종 삭제) |
+| Tailscale 부트스트랩 OAuth | owner 로컬용, Terraform 밖, 쓰기 스코프 | `.env.secrets` | | 삭제됨(2026-10-19, 사용자가 Tailscale 콘솔에서 OAuth 클라이언트 3종 삭제). 2026-11-29 바로잡음: 부트스트랩으로 보이는 client(추론)가 살아 있었다. 설명 `homelab`, 2026-06-10 생성, 정책 파일·OAuth 키까지 쓰기 스코프, 만든 기기 0. 옛 operator client를 만든 client라 이 줄로 보았고, 이 대응은 콘솔에서 본 생성 관계와 스코프에서 한 추론이다. 그날 Revoke했다 |
+| Tailscale operator OAuth | 옛 operator용(devices:core·auth_keys) | SOPS 파일(`platform/tailscale/prod/operator-oauth.enc.yaml`) | | 삭제됨(2026-10-19, 사용자가 Tailscale 콘솔에서 OAuth 클라이언트 3종 삭제). 2026-11-29 바로잡음: 설명 `homelab-prod k8s operator`(2026-06-10 생성)인 client가 살아 있었다(만든 기기 0). 그날 Revoke했다 |
+| Tailscale OAuth(설명 `homelab`, 2026-03-31 생성) | operator 스코프 OAuth 클라이언트. 2026-10-19 이 표에 없던 것으로, 2026-11-29 콘솔에서 찾았다 | 모름 | 2026-11-29 바로잡기에서 더한 줄. 위 부트스트랩 줄의 client와 설명이 같고 생성일·스코프가 다르다 | 삭제됨(2026-11-29 Revoke, 만든 기기 0) |
 | Cloudflare 터널 실행 토큰 | 터널 `homelab-prod`의 실행 토큰 | SOPS Secret `cloudflared-tunnel` | 터널 삭제(할 일 3)로 무효 | 삭제됨(2026-10-19 13:56 터널 삭제로 무효) |
 | Telegram 봇 토큰 | 옛 알림 봇 | 정리 목록 "Telegram 봇" 줄 | `mac-uptime-guard`도 이 봇을 쓴다. T22가 그 장치를 끈 뒤 폐기한다(위 예외) | 폐기(2026-11-02, T22. 장치는 이미 없어 사람이 BotFather에서 옛 봇을 지움. 사본이 있던 저장소·호스트 사본도 삭제) |
 | healthchecks ping URL | `homelab-watchdog` 체크 | SOPS Secret 2개(`alerting-secrets`, `restore-drill-alerting`), `.env.secrets` | 옛 체크 삭제도 T08b(D-11)(위 예외) | 삭제됨(2026-10-19, 사용자가 체크를 지워 URL 무효. 계획은 T08b에서 새 체크 초록 뒤 삭제였다) |
@@ -212,6 +213,8 @@ D-20(확정(사용자 2026-10-18, T05))에 따라 새 플랫폼은 모든 값을
 | `HOMELAB_DISPATCH_PAT` | 앱 저장소가 쓰던 옛 dispatch PAT | 2026-09-03 기준 앱 저장소 secret 0개(런북) | GitHub에서 PAT 자체를 폐기했는지 기록이 없다 | 삭제됨 또는 없음(2026-10-19 사용자 "완료" 보고. 있었는지는 기록 없음) |
 | healthchecks.io 읽기 전용 API 키 | 옛 AIOps의 healthchecks 조회용 | 저장소에 없음 | 발급됐는지 모른다 | 유지(없음 확인, 2026-10-19, 사용자) |
 | Claude 구독 OAuth 토큰 | 옛 AIOps 계획의 인증 결정 | 저장소에 없음 | 계획 문서에만 있고 발급됐는지 모른다 | 유지(없음 확인, 2026-10-19, 사용자) |
+
+**2026-11-29 바로잡기.** 위 표의 `tailscale-ci-oauth-client`, `r2-terraform-state`, `r2-backups-pg-cache`, Tailscale 부트스트랩 OAuth, Tailscale operator OAuth 줄은 2026-10-19에 삭제됨으로 닫았지만, 2026-11-29 콘솔에서 그 자격이 살아 있는 것을 찾아 그날 정리했다(R2 토큰 둘 삭제, Tailscale OAuth client 넷 Revoke. 부트스트랩 OAuth 줄은 부트스트랩으로 보이는 client(추론)다. 넷 가운데 하나는 표에 없던 2026-03-31 생성 client라 줄을 더했다). 각 줄의 2026-10-19 글은 그때의 기록으로 남긴다. 지우기 전에 지금 쓰는 곳 넷(운영 DB 백업, 운영 operator, Terraform state, Terraform Tailscale)이 모두 다른 최신 자격임을 키 ID 해시로 대조했다. 미확인: Tailscale 설정 로그(콘솔이 지난 기간을 내지 않음), GitHub 저장소 secret 이름. 옛 Cloudflare API 토큰 둘(`cf-tf-root-token`, `cf-certmanager-token`)은 2026-11-29 목록에 없어 기록대로다. 승인 기록은 [approvals.md](../approvals.md)의 2026-11-29 14:14~14:16·14:20 줄.
 
 ## 할 일 1 결과 (2026-10-18 실측)
 
@@ -246,7 +249,7 @@ D-20(확정(사용자 2026-10-18, T05))에 따라 새 플랫폼은 모든 값을
 | Tailscale | tailnet | 호스트 접속 중 | 유지(D-11) |
 | Tailscale | `homelab-1`, `pg-rw-1` | online, tagged | 삭제됨(2026-10-19, 사용자가 콘솔에서. 13:55 호스트 `tailscale status`에서 안 보임) |
 | Tailscale | `homelab-operator` | 호스트에서 안 보임(ACL 때문일 수 있음) | 삭제됨 또는 없음(2026-10-19 사용자 "완료" 보고. 있었는지는 기록 없음. 호스트에서 안 보임) |
-| Tailscale | OAuth 클라이언트 3종 | Terraform 선언은 operator 1개, 나머지 둘은 Terraform 밖 | 삭제됨(2026-10-19, 사용자가 콘솔에서) |
+| Tailscale | OAuth 클라이언트 3종 | Terraform 선언은 operator 1개, 나머지 둘은 Terraform 밖 | 삭제됨(2026-10-19, 사용자가 콘솔에서). 2026-11-29 바로잡음: CI 읽기 전용, operator, 부트스트랩으로 보이는 client(추론)가 살아 있어 그날 Revoke(자격 폐기 표 아래 바로잡기 단락) |
 | Tailscale | 호스트 노드 키 만료 | 태그 없음, 만료 없음 | 유지(D-12) |
 | Tailscale | ACL·DNS | 전역 resolver 5개(호스트 1 + Cloudflare 4, C-05), 이 노드는 "Tailscale DNS: disabled" | 유지(옛 root 손대지 않음, T08a가 덮어씀) |
 | GitHub | App reader(4043034), writer(4043080) | 등록·org 설치(`all`). writer는 새 저장소 `homelab-bot`·`homelab-bot-ops`에도 contents write가 닿는다 | 삭제됨(2026-10-19, 사람이 UI로. GET 404, org 설치 목록에 없음) |
