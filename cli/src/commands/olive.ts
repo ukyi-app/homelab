@@ -1,7 +1,7 @@
 // homelab olive: 올리브의 상태와 비상 정지 상태를 읽기만 한다(supervisor.md 7·10절).
 // 대상 목록은 빌드할 때 실행 파일에 들어가 GitHub·네트워크에 기대지 않는다.
 // 감독 상태는 kubectl exec로 읽어 쓰기로 판정되므로 --apply에서만 나온다.
-import { defineCommand, type OliveAdminExit, type OliveAdminOutcome, type OliveAdminReason, type OliveSupervisorMissing, type OliveSupervisorTarget, type ReadCtx, type WriteCtx } from "../core/command";
+import { defineCommand, type OliveAdminExit, type OliveAdminOutcome, type OliveAdminReason, type OliveAdminWrite, type OliveSupervisorMissing, type OliveSupervisorTarget, type ReadCtx, type WriteCtx } from "../core/command";
 import { oliveTargets, supervisorTarget } from "../core/names";
 import { UsageError } from "../core/result";
 import { countPods, lockSummary, podWords, readAll, readFailed, replicasWords, runAction, targetLine, type Action, type Outcome, type TargetView } from "./olive-state";
@@ -48,20 +48,17 @@ function plannedSupervisor(c: ReadCtx): Supervisor {
   return t.state === "ready" ? { line: `감독: --apply로 읽는다. 대상 파드 ${t.pod}, 실행: ${t.argv.join(" ")}`, status: "ok" } : missing(t);
 }
 
-// 감독 호출(파드 찾기·소유 대조·exec)은 시작에 한 번 정한 문맥으로 간다. 대상 줄은 그 문맥과 실제로 exec한 파드다.
-// 함정: 대상별 읽기(replicas·자물쇠·파드)는 이 문맥에 묶이지 않는다. 대상 줄은 감독 exec만 말한다.
-function reportedSupervisor(w: WriteCtx): Supervisor {
+// 대상 줄은 applied()가 고정한 문맥과 실제로 exec한 파드다. 던지는 것은 exec 전의 탐색 실패뿐이라 그때는 대상 줄이 없다.
+function reportedSupervisor(admin: OliveAdminWrite, context: string): Supervisor {
+  const failed = "감독: 관리 진입점이 실패했거나 응답 꼴이 다르다";
   let r: OliveAdminOutcome;
-  let context: string;
   try {
-    const pin = w.oliveAdmin.pin();
-    if (pin === null) return { line: "감독: 읽지 않았다(kubectl 문맥을 정하지 못했다)", status: "failed", next: "kubectl config current-context로 문맥을 확인한 뒤 다시: homelab olive status --apply" };
-    context = pin.context;
-    r = pin.admin.run("status");
+    r = admin.run("status");
   } catch {
-    return { line: "감독: 관리 진입점이 실패했거나 응답 꼴이 다르다", status: "failed" };
+    return { line: failed, status: "failed" };
   }
   if (r.state === "no-target") return missing(r.target);
+  if (r.state === "failed") return { line: failed, status: "failed", target: supervisorTarget(context, r.pod) };
   if (r.state === "unknown") {
     const line = "감독: 결과 미상(시간 초과. 꺼짐으로 읽지 않는다)";
     return r.pod === null ? { line, status: "failed" } : { line, status: "failed", target: supervisorTarget(context, r.pod) };
@@ -84,14 +81,29 @@ function statusOutcome(views: TargetView[], sup: Supervisor, verbose: boolean, p
   return { status: planned ? "pending" : "done", label: state, headline: `${state}: ${summary}`, lines, ...(planned ? {} : { next: null }) };
 }
 
+const NO_CONTEXT_NEXT = "kubectl config current-context로 문맥을 확인한 뒤 다시: homelab olive status --apply";
+
+// --apply는 문맥을 먼저 한 번 정해 대상별 읽기(replicas·자물쇠·파드)와 감독 호출에 모두 넘긴다. 결과 전체가 한 클러스터의 값이다.
+// 함정: 대상마다 기본 문맥을 쓰면 그사이 current-context가 바뀔 때 첫 줄(정지 상태)과 대상 줄(감독)이 다른 클러스터를 말한다.
+// 문맥을 정하지 못하면 어느 클러스터를 읽을지 모르므로 다른 kubectl을 부르지 않는다.
+function applied(w: WriteCtx, verbose: boolean): Outcome {
+  let pin: ReturnType<WriteCtx["oliveAdmin"]["pin"]>;
+  try {
+    pin = w.oliveAdmin.pin();
+  } catch {
+    return { status: "failed", label: "읽지 못함", headline: "확인 실패: kubectl을 부르지 못했다. 아무것도 읽지 않았다", lines: [], next: "kubectl 접속을 확인한 뒤 다시: homelab olive status --apply" };
+  }
+  if (pin === null) return { status: "failed", label: "문맥 모름", headline: "확인 실패: kubectl 문맥을 정하지 못했다(현재 문맥이 없거나 이름을 읽지 못했다). 아무것도 읽지 않았다", lines: [], next: NO_CONTEXT_NEXT };
+  return statusOutcome(readAll(pin.read, oliveTargets()), reportedSupervisor(pin.admin, pin.context), verbose, false);
+}
+
 function statusAction(verbose: boolean): Action {
-  const targets = () => oliveTargets();
   return {
     command: "olive status",
     target: "올리브 상태",
     title: "homelab olive status",
-    plan: (c) => statusOutcome(readAll(c, targets()), plannedSupervisor(c), verbose, true),
-    apply: (w) => statusOutcome(readAll(w, targets()), reportedSupervisor(w), verbose, false),
+    plan: (c) => statusOutcome(readAll(c, oliveTargets()), plannedSupervisor(c), verbose, true),
+    apply: (w) => applied(w, verbose),
   };
 }
 
@@ -101,7 +113,7 @@ export function makeOlive() {
     summary: "올리브 상태와 정지 상태 보기",
     help: {
       about:
-        "올리브의 상태와 비상 정지 상태를 읽어 보여 줍니다. 정지를 걸거나 푸는 명령은 이 CLI에 아직 없습니다. stop verify는 밖에서 실제로 걸린 자물쇠만 판독합니다. 기본 status도 감독 파드 탐색 결과를 표시합니다. 준비된 파드에서는 예정 명령도 표시하며, 감독 프로세스의 상태 응답은 status --apply에서 조회합니다. status --apply의 감독 호출은 시작에 한 번 읽은 kubectl 문맥으로 가고, 결과 둘째 줄에 그 문맥과 감독 파드를 보입니다. 종료 코드는 1 실패·차단 미완, 3 대기(status --apply에서 감독이 복원 전이라 상태를 모를 때 포함), 64 사용법이고, 0의 뜻은 동작마다 다릅니다: status·stop status는 읽은 상태를 보고했다, stop verify는 Kubernetes에서 자물쇠와 파드 소멸까지 확인했다(정지됨, 노드 미확인).",
+        "올리브의 상태와 비상 정지 상태를 읽어 보여 줍니다. 정지를 걸거나 푸는 명령은 이 CLI에 아직 없습니다. stop verify는 밖에서 실제로 걸린 자물쇠만 판독합니다. 기본 status도 감독 파드 탐색 결과를 표시합니다. 준비된 파드에서는 예정 명령도 표시하며, 감독 프로세스의 상태 응답은 status --apply에서 조회합니다. status --apply는 시작에 kubectl 문맥을 한 번 읽어 대상별 읽기(replicas·자물쇠·파드)와 감독 호출을 모두 그 문맥으로 하고, 문맥을 정하지 못하면 아무것도 읽지 않습니다. 감독에 exec했으면 결과 둘째 줄에 그 문맥과 exec한 감독 파드를 보입니다. 종료 코드는 1 실패·차단 미완, 3 대기(status --apply에서 감독이 복원 전이라 상태를 모를 때 포함), 64 사용법이고, 0의 뜻은 동작마다 다릅니다: status·stop status는 읽은 상태를 보고했다, stop verify는 Kubernetes에서 자물쇠와 파드 소멸까지 확인했다(정지됨, 노드 미확인).",
       examples: ["homelab olive status", "homelab olive stop verify"],
       actions: [
         { name: "status", about: "정지 여부·replicas·자물쇠·실행 파드 보기" },

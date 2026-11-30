@@ -451,16 +451,20 @@ function applied(w: WriteCtx, req: Request, verbose: boolean): Outcome {
 }
 
 function appliedWith(admin: OliveAdminWrite, context: string, req: Request, verbose: boolean): Outcome {
+  // exec 전의 탐색 실패는 던지고(대상 줄 없음), exec 뒤의 kubectl 실패는 failed로 와서 seen()이 그 파드를 대상 줄에 싣는다. 안내는 같다.
+  const unread: Outcome = { status: "failed", label: "읽지 못함", headline: "자리 풀기: 자리 목록 모름. 감독 관리 진입점이 실패했거나 감독 파드를 읽지 못했다", lines: [], next: "kubectl 접속을 확인한 뒤 다시 실행한다" };
   let read;
   try {
     read = admin.holds();
   } catch {
-    return { status: "failed", label: "읽지 못함", headline: "자리 풀기: 자리 목록 모름. 감독 관리 진입점이 실패했거나 감독 파드를 읽지 못했다", lines: [], next: "kubectl 접속을 확인한 뒤 다시 실행한다" };
+    return unread;
   }
+  if (read.state === "failed") return unread;
   if (read.state === "no-target") return missing(read.target, req.runId === null ? "읽지 않았다" : "쓰지 않았다");
   if (read.state === "exit") return readExited(read, verbose);
   if (read.state === "unknown") return { status: "failed", label: "읽지 못함", headline: "자리 풀기: 자리 목록 모름. 감독의 답을 확인하지 못했다(시간 초과이거나 답의 꼴이 다르다. CLI와 감독 이미지의 판이 다를 수 있다)", lines: [], next: "homelab olive status --apply로 감독을 확인한다" };
-  const lines = verbose ? [`kubectl 문맥 ${context}`, `감독 파드 ${read.pod}`] : [];
+  // 쓰기는 감독 파드를 다시 찾아 보내므로 대상 줄(쓰기를 보낸 파드)과 다를 수 있다. 이 줄은 자리 목록을 읽은 파드다.
+  const lines = verbose ? [`kubectl 문맥 ${context}`, `자리 목록을 읽은 감독 파드 ${read.pod}`] : [];
   if (req.runId === null) {
     const o = listing(read.holds, verbose);
     return { ...o, lines: [...lines, ...o.lines] };

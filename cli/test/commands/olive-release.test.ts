@@ -320,6 +320,34 @@ describe("--apply 결과의 대상 줄", () => {
       expect([name, execCalls(r).map((a) => a[5])]).toEqual([name, [POD, POD2]]);
     }
   }, 60_000);
+
+  test("--verbose: 상세 줄은 자리 목록을 읽은 파드를 그 역할로 적는다(쓰기를 보낸 파드는 대상 줄)", async () => {
+    const r = await cli([RUN, "--apply", "--pod-replaced", "--verbose"], moved(releaseLine("closed", true, true)));
+    expect(r.code).toBe(0);
+    const lines: string[] = r.json.body.split("\n");
+    expect(lines[1]).toBe(shown(POD2));
+    expect(lines).toContain(`자리 목록을 읽은 감독 파드 ${POD}`);
+    expect(lines).not.toContain(`감독 파드 ${POD}`);
+  });
+
+  test("자리 목록 요청이 원격 코드 없는 kubectl 실패로 끝나도 둘째 줄은 그 요청을 보낸 문맥·파드이고 안내는 그대로다", async () => {
+    const cut: Resp = { code: 1, stderr: `error: lost connection to pod ${CANARY}\n` };
+    for (const argv of [["--apply"], [RUN, "--apply", "--pod-replaced"]]) {
+      const r = await cli(argv, [...supervisor(), rule(HOLDS_EXEC, cut)]);
+      expect([argv, r.code]).toEqual([argv, 1]);
+      expect([argv, r.json.body.split("\n")]).toEqual([argv, ["자리 풀기: 자리 목록 모름. 감독 관리 진입점이 실패했거나 감독 파드를 읽지 못했다", TARGET]]);
+      expect([argv, r.json.next]).toEqual([argv, "kubectl 접속을 확인한 뒤 다시 실행한다"]);
+      expect([argv, execCalls(r)]).toEqual([argv, [HOLDS_EXEC]]);
+      expect([argv, `${r.stdout}${r.stderr}`.includes(CANARY)]).toEqual([argv, false]);
+    }
+  }, 30_000);
+
+  test("exec 전의 탐색 실패(감독 파드를 읽지 못함)는 대상 줄이 없다", async () => {
+    const r = await cli(["--apply"], [kubectlRule([PIN, "-n", "olive-control", "get", "pods", "-l", SELECTOR, "-o", "json"], { code: 1, stderr: "Error from server (Forbidden): denied\n" }), ...supervisor(), rule(HOLDS_EXEC, holdsLine([]))]);
+    expect(r.code).toBe(1);
+    expect(execCalls(r)).toEqual([]);
+    expect(r.json.body.split("\n")).toEqual(["자리 풀기: 자리 목록 모름. 감독 관리 진입점이 실패했거나 감독 파드를 읽지 못했다"]);
+  });
 });
 
 describe("--apply 쓰기: 앞 상태를 다시 읽고 맞는 쓰기 하나", () => {

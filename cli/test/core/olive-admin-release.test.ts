@@ -276,6 +276,13 @@ describe("holds 읽기", () => {
     expect((await applyWith(slow.ctx, (w) => w.oliveAdmin.holds())).value).toEqual({ state: "unknown", pod: POD });
   }, 20_000);
 
+  test("원격 코드가 확인되지 않은 kubectl 실패는 던지지 않고 실행한 파드와 kubectl 실패로 돌려준다", async () => {
+    const { ctx, calls } = testCtx("apply", [...supervisor(), rule(HOLDS, { code: 1, stderr: "Error from server (Forbidden): canary-raw-output-7f3a\n" })]);
+    const { value } = await applyWith(ctx, (w) => w.oliveAdmin.holds());
+    expect(value).toEqual({ state: "failed", pod: POD, kind: "kubectl" } as any);
+    expect(calls().calls.filter((c) => c.argv.includes("exec")).map((c) => c.argv)).toEqual([HOLDS]);
+  });
+
   test("plan의 target(holds)는 exec하지 않고 argv만 낸다", () => {
     const { ctx, calls } = testCtx("plan", supervisor());
     expect(ctx.oliveAdmin.target("holds")).toEqual({ state: "ready", pod: POD, argv: HOLDS });
