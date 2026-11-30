@@ -15,6 +15,7 @@ const PIN = `--context=${CTX}`;
 const CURRENT = ["kubectl", "config", "current-context"];
 const ENTRY = ["kubectl", PIN, "-n", "olive-control", "exec", POD, "-c", "supervisor", "--request-timeout=20s", "--", "bun", "src/main/admin.ts"];
 const HOLDS_EXEC = [...ENTRY, "holds"];
+const TARGET = `대상: 문맥 ${CTX}, 감독 파드 olive-control/${POD}`;
 
 // 작업자 실행기(대상 목록의 diagnosis 줄).
 const W_NS = "olive-diagnosis";
@@ -179,7 +180,7 @@ describe("--apply 목록: 읽기만 한다", () => {
 
   test("자리가 없으면 한 줄, --verbose는 실행기 ID·시각을 더한다", async () => {
     const empty = await cli(["--apply"], [...supervisor(), rule(HOLDS_EXEC, holdsLine([], [], true))]);
-    expect([empty.code, empty.json.body]).toEqual([0, "자리 풀기: 자리를 쥔 실행 없음. 작업자 자리 사용 가능: 예"]);
+    expect([empty.code, empty.json.body]).toEqual([0, `자리 풀기: 자리를 쥔 실행 없음. 작업자 자리 사용 가능: 예\n${TARGET}`]);
     const v = await cli(["--apply", "--verbose"], [...supervisor(), rule(HOLDS_EXEC, holdsLine([run({ state: "unknown_running", next: "close_unconfirmed" })], [], false, true))]);
     expect(v.json.body).toContain(`실행기 ${EXECUTOR}, 세대 1`);
     expect(v.json.body).toContain(`(${CLOSABLE})`);
@@ -286,6 +287,69 @@ describe("결과를 기다린 시간(olive-holds/v2의 checkingSince)", () => {
   });
 });
 
+describe("--apply 결과의 대상 줄", () => {
+  // 고정한 문맥이 계획과 다르고 자리 목록을 읽은 뒤 감독 파드가 바뀌게 해서, 대상 줄이 마지막으로 exec한 문맥·파드인지 본다.
+  const OTHER = "lab two";
+  const pin = `--context=${OTHER}`;
+  const POD2 = "supervisor-7c9d8f6b5-z9z9z";
+  const sup2 = { ...supPod, metadata: { ...supPod.metadata, name: POD2 } };
+  const entry = (name: string) => ["kubectl", pin, "-n", "olive-control", "exec", name, "-c", "supervisor", "--request-timeout=20s", "--", "bun", "src/main/admin.ts"];
+  const shown = (name: string) => `대상: 문맥 "lab two", 감독 파드 olive-control/${name}`;
+  const runs = [run({ state: "unknown_running", next: "close_unconfirmed" })];
+  const moved = (write: Resp): Rule[] => [
+    rule(CURRENT, { stdout: `${OTHER}\n` }),
+    kubectlRule([pin, "-n", "olive-control", "get", "pods", "-l", SELECTOR, "-o", "json"], [list(supPod), list(sup2)]),
+    ...supervisor({ stdout: `${OTHER}\n` }, OTHER).slice(2),
+    ...worker(list(workerPod()), OTHER),
+    rule([...entry(POD), "holds"], holdsLine(runs)),
+    rule([...entry(POD2), "close-unconfirmed", RUN, "unknown_running", W_POD, String(CREATED_MS)], write),
+  ];
+
+  test("자리 목록만 읽은 결과는 그 목록을 읽은 파드, 쓰기 결과는 쓰기를 보낸 파드다", async () => {
+    const listed = await cli(["--apply"], moved(releaseLine("closed", true, true)));
+    expect([listed.code, listed.json.body.split("\n")[1]]).toEqual([0, shown(POD)]);
+    const rows: [string, Resp, number][] = [
+      ["닫음", releaseLine("closed", true, true), 0],
+      ["장부 거절", entryExit(1, "olive admin: 감독이 요청을 거절했다(ledger_refused:run_ended)"), 1],
+      ["결과 모름", { stdout: "{}\n" }, 1],
+    ];
+    for (const [name, resp, code] of rows) {
+      const r = await cli([RUN, "--apply", "--pod-replaced"], moved(resp));
+      expect([name, r.code]).toEqual([name, code]);
+      expect([name, r.json.body.split("\n")[1]]).toEqual([name, shown(POD2)]);
+      expect([name, execCalls(r).map((a) => a[5])]).toEqual([name, [POD, POD2]]);
+    }
+  }, 60_000);
+
+  test("--verbose: 상세 줄은 자리 목록을 읽은 파드를 그 역할로 적는다(쓰기를 보낸 파드는 대상 줄)", async () => {
+    const r = await cli([RUN, "--apply", "--pod-replaced", "--verbose"], moved(releaseLine("closed", true, true)));
+    expect(r.code).toBe(0);
+    const lines: string[] = r.json.body.split("\n");
+    expect(lines[1]).toBe(shown(POD2));
+    expect(lines).toContain(`자리 목록을 읽은 감독 파드 ${POD}`);
+    expect(lines).not.toContain(`감독 파드 ${POD}`);
+  });
+
+  test("자리 목록 요청이 원격 코드 없는 kubectl 실패로 끝나도 둘째 줄은 그 요청을 보낸 문맥·파드이고 안내는 그대로다", async () => {
+    const cut: Resp = { code: 1, stderr: `error: lost connection to pod ${CANARY}\n` };
+    for (const argv of [["--apply"], [RUN, "--apply", "--pod-replaced"]]) {
+      const r = await cli(argv, [...supervisor(), rule(HOLDS_EXEC, cut)]);
+      expect([argv, r.code]).toEqual([argv, 1]);
+      expect([argv, r.json.body.split("\n")]).toEqual([argv, ["자리 풀기: 자리 목록 모름. 감독 관리 진입점이 실패했거나 감독 파드를 읽지 못했다", TARGET]]);
+      expect([argv, r.json.next]).toEqual([argv, "kubectl 접속을 확인한 뒤 다시 실행한다"]);
+      expect([argv, execCalls(r)]).toEqual([argv, [HOLDS_EXEC]]);
+      expect([argv, `${r.stdout}${r.stderr}`.includes(CANARY)]).toEqual([argv, false]);
+    }
+  }, 30_000);
+
+  test("exec 전의 탐색 실패(감독 파드를 읽지 못함)는 대상 줄이 없다", async () => {
+    const r = await cli(["--apply"], [kubectlRule([PIN, "-n", "olive-control", "get", "pods", "-l", SELECTOR, "-o", "json"], { code: 1, stderr: "Error from server (Forbidden): denied\n" }), ...supervisor(), rule(HOLDS_EXEC, holdsLine([]))]);
+    expect(r.code).toBe(1);
+    expect(execCalls(r)).toEqual([]);
+    expect(r.json.body.split("\n")).toEqual(["자리 풀기: 자리 목록 모름. 감독 관리 진입점이 실패했거나 감독 파드를 읽지 못했다"]);
+  });
+});
+
 describe("--apply 쓰기: 앞 상태를 다시 읽고 맞는 쓰기 하나", () => {
   const closeRules = (resp: Resp, runs = [run({ state: "unknown_running", next: "close_unconfirmed" })], pods?: Resp) => [...supervisor(), ...worker(pods), rule(HOLDS_EXEC, holdsLine(runs)), rule(CLOSE_EXEC(runs[0]!.state), resp)];
 
@@ -296,6 +360,7 @@ describe("--apply 쓰기: 앞 상태를 다시 읽고 맞는 쓰기 하나", () 
     const body: string = r.json.body;
     expect(body.split("\n")).toEqual([
       `자리 풀기: 실행 ${RUN}를 실패로 닫았다`,
+      TARGET,
       "그 실행의 자리를 놓았다: 예",
       "작업자 자리 사용 가능: 아니오",
       `닫은 실행의 실행기 ID: ${EXECUTOR}(뒤에 확정 멈춤을 쓰면 --executor에 그대로)`,
@@ -432,7 +497,7 @@ describe("확인 플래그와 앞 상태 대조: 맞지 않으면 64, 쓰기 없
 
   test("목록에 없는 실행은 1(잘린 목록이면 그 말을 한다)", async () => {
     const r = await cli([RUN, "--apply", "--pod-replaced"], [...supervisor(), rule(HOLDS_EXEC, holdsLine([]))]);
-    expect([r.code, r.json.body]).toEqual([1, "자리 풀기: 쓰지 않았다. 그 실행은 지금 자리를 쥐고 있지 않다"]);
+    expect([r.code, r.json.body]).toEqual([1, `자리 풀기: 쓰지 않았다. 그 실행은 지금 자리를 쥐고 있지 않다\n${TARGET}`]);
     const t = await cli([RUN, "--apply", "--pod-replaced"], [...supervisor(), rule(HOLDS_EXEC, holdsLine([], [], false, true))]);
     expect(t.json.body).toContain("목록이 잘려 빠졌을 수 있다");
   });

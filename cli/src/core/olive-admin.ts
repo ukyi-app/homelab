@@ -33,9 +33,9 @@ import type {
 import { ExecTimeout, type Exec, type ExecResult } from "./exec";
 import { entries, isArray, jsonParse, jsonStringify } from "./intrinsics";
 import { currentContext, pinned } from "./kube-context";
-import { kubectlArgv } from "./kubectl";
+import { kubeRead, kubectlArgv } from "./kubectl";
 import { OLIVE_TEST_JOB_FIELDS, oliveTestJobFits } from "./names";
-import { POD_UID } from "./olive";
+import { POD_UID, oliveRead } from "./olive";
 import { oliveTargets } from "./olive-targets";
 
 export const OLIVE_ADMIN_NS = "olive-control";
@@ -634,10 +634,13 @@ export function oliveAdminRead(readExec: Exec): OliveAdminRead {
 export function oliveAdminWrite(exec: Exec, readExec: Exec, alive: () => void): OliveAdminWrite {
   return {
     // 쓰기 exec와 읽기 exec에 같은 문맥을 붙인다. 감독 파드 찾기·exec와 작업자 파드·소유 객체 읽기가 한 클러스터로 간다.
+    // read는 대상별 읽기(get)만 쓴다. 기다림 간격(KubeOpts.pollMs)을 쓰는 호출이 없어 기본값으로 만든다.
     pin() {
       alive();
       const context = currentContext(readExec);
-      return context === null ? null : { context, admin: oliveAdminWrite(pinned(exec, context), pinned(readExec, context), alive) };
+      if (context === null) return null;
+      const readAt = pinned(readExec, context);
+      return { context, admin: oliveAdminWrite(pinned(exec, context), readAt, alive), read: { k8s: kubeRead(readAt), olive: oliveRead(readAt) } };
     },
     target(action: OliveAdminAction, job?: OliveTestJob) {
       alive();
@@ -655,17 +658,21 @@ export function oliveAdminWrite(exec: Exec, readExec: Exec, alive: () => void): 
       try {
         target = findPod(readExec);
       } catch (e) {
-        if (e instanceof ExecTimeout) return { state: "unknown" };
+        if (e instanceof ExecTimeout) return { state: "unknown", pod: null };
         throw e;
       }
       if (target.state !== "ready") return { state: "no-target", target };
       // 함정: kubectl exec에는 UID 조건이 없어 대조와 실행 사이에 같은 이름의 파드로 바뀌는 경쟁은 남는다.
       const r = exec(adminArgv(target.pod, args), { timeoutMs: EXEC_TIMEOUT_MS });
-      if (timedOut(r)) return { state: "unknown" };
+      if (timedOut(r)) return { state: "unknown", pod: target.pod };
       const code = remoteCode(r);
       if (code !== null) return exitOf(target.pod, r, code);
-      if (r.code !== 0) throw new Error(`감독 관리 진입점이 실패했다(${failure(r)})`);
-      return { state: "reported", pod: target.pod, status: parseStatus(r.stdout) };
+      if (r.code !== 0) return { state: "failed", pod: target.pod, kind: "kubectl" };
+      try {
+        return { state: "reported", pod: target.pod, status: parseStatus(r.stdout) };
+      } catch {
+        return { state: "failed", pod: target.pod, kind: "reply" };
+      }
     },
     // 실행 전 실패(파드 목록·소유 사슬을 읽지 못함, 그 시간 초과)는 던진다: 아무것도 보내지 않았다.
     // 실행 뒤 결과를 확인하지 못하면 unknown이다: 감독이 장부에 적었을 수 있다.
@@ -686,7 +693,7 @@ export function oliveAdminWrite(exec: Exec, readExec: Exec, alive: () => void): 
         return { state: "unknown", pod: target.pod };
       }
     },
-    // 감독 쪽은 읽기다. 파드 찾기의 시간 초과와 실행의 시간 초과·꼴이 다른 출력은 모름(unknown), 원격 코드가 확인되지 않은 kubectl 실패는 던진다.
+    // 감독 쪽은 읽기다. 파드 찾기의 시간 초과와 실행의 시간 초과·꼴이 다른 출력은 모름(unknown), 원격 코드가 확인되지 않은 kubectl 실패는 failed다.
     holds(): OliveHoldsOutcome {
       alive();
       const args = entryArgs("holds", undefined);
@@ -703,7 +710,7 @@ export function oliveAdminWrite(exec: Exec, readExec: Exec, alive: () => void): 
       if (timedOut(r)) return { state: "unknown", pod: target.pod };
       const code = remoteCode(r);
       if (code !== null) return exitOf(target.pod, r, code);
-      if (r.code !== 0) throw new Error(`감독 관리 진입점이 실패했다(${failure(r)})`);
+      if (r.code !== 0) return { state: "failed", pod: target.pod, kind: "kubectl" };
       try {
         return { state: "reported", pod: target.pod, holds: parseHolds(r.stdout) };
       } catch {

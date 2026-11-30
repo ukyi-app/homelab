@@ -9,7 +9,7 @@
 // 함정: 감독의 "자리 사용 가능"은 감독 장부만 본다. 실행기 저장소에 남은 기록 때문에 실행기가 새 시작을 거절하는 것은 보이지 않는다.
 // 관리 기능이라 이 CLI에만 있다(Discord에서 하지 않는다).
 import { defineCommand, type OliveAdminExit, type OliveAdminWrite, type OliveHoldObservation, type OliveHoldRun, type OliveHolds, type OliveReleaseCall, type OliveSupervisorMissing, type OliveSupervisorTarget, type OliveWorkerPod, type ReadCtx, type Step, type WriteCtx } from "../core/command";
-import { oliveTargets } from "../core/names";
+import { oliveTargets, supervisorTarget } from "../core/names";
 import { UsageError, type Result, type Status } from "../core/result";
 
 type Outcome = { status: Status; label: string; headline: string; lines: string[]; next?: string | null };
@@ -439,17 +439,32 @@ function applied(w: WriteCtx, req: Request, verbose: boolean): Outcome {
     const o = noContext(req.runId === null ? "읽지 않았다" : "쓰지 않았다");
     return waive ? asWaive(o) : o;
   }
-  const admin = pin.admin;
+  // 결과의 대상 줄은 마지막으로 exec한 감독 파드다(자리 목록을 읽은 뒤 쓰기는 파드를 다시 찾으므로 둘이 다를 수 있다).
+  let last: string | null = null;
+  const seen = <T extends { state: string }>(r: T): T => {
+    if ("pod" in r && typeof r.pod === "string") last = r.pod;
+    return r;
+  };
+  const admin: OliveAdminWrite = { ...pin.admin, holds: () => seen(pin.admin.holds()), release: (call) => seen(pin.admin.release(call)) };
+  const o = appliedWith(admin, pin.context, req, verbose);
+  return last === null ? o : { ...o, lines: [supervisorTarget(pin.context, last), ...o.lines] };
+}
+
+function appliedWith(admin: OliveAdminWrite, context: string, req: Request, verbose: boolean): Outcome {
+  // exec 전의 탐색 실패는 던지고(대상 줄 없음), exec 뒤의 kubectl 실패는 failed로 와서 seen()이 그 파드를 대상 줄에 싣는다. 안내는 같다.
+  const unread: Outcome = { status: "failed", label: "읽지 못함", headline: "자리 풀기: 자리 목록 모름. 감독 관리 진입점이 실패했거나 감독 파드를 읽지 못했다", lines: [], next: "kubectl 접속을 확인한 뒤 다시 실행한다" };
   let read;
   try {
     read = admin.holds();
   } catch {
-    return { status: "failed", label: "읽지 못함", headline: "자리 풀기: 자리 목록 모름. 감독 관리 진입점이 실패했거나 감독 파드를 읽지 못했다", lines: [], next: "kubectl 접속을 확인한 뒤 다시 실행한다" };
+    return unread;
   }
+  if (read.state === "failed") return unread;
   if (read.state === "no-target") return missing(read.target, req.runId === null ? "읽지 않았다" : "쓰지 않았다");
   if (read.state === "exit") return readExited(read, verbose);
   if (read.state === "unknown") return { status: "failed", label: "읽지 못함", headline: "자리 풀기: 자리 목록 모름. 감독의 답을 확인하지 못했다(시간 초과이거나 답의 꼴이 다르다. CLI와 감독 이미지의 판이 다를 수 있다)", lines: [], next: "homelab olive status --apply로 감독을 확인한다" };
-  const lines = verbose ? [`kubectl 문맥 ${pin.context}`, `감독 파드 ${read.pod}`] : [];
+  // 쓰기는 감독 파드를 다시 찾아 보내므로 대상 줄(쓰기를 보낸 파드)과 다를 수 있다. 이 줄은 자리 목록을 읽은 파드다.
+  const lines = verbose ? [`kubectl 문맥 ${context}`, `자리 목록을 읽은 감독 파드 ${read.pod}`] : [];
   if (req.runId === null) {
     const o = listing(read.holds, verbose);
     return { ...o, lines: [...lines, ...o.lines] };
@@ -550,7 +565,7 @@ export function makeOliveRelease() {
     summary: "올리브 작업 자리 풀기(관리자)",
     help: {
       about:
-        "올리브 감독 장부에서 작업 자리를 쥔 채 스스로 풀리지 않는 실행을 풉니다. 실행 ID 없이 --apply를 주면 자리 목록을 읽어 실행마다 다음 행동과 절차를 보이고 쓰지 않습니다. 실행 ID와 확인 플래그 하나를 주고 --apply를 주면 자리 목록을 다시 읽어 앞 상태가 플래그와 맞을 때만 쓰기 하나를 부르고, 맞지 않으면 쓰지 않고 맞는 플래그를 알립니다(64). --pod-replaced는 작업자 파드를 바꾼 뒤 그 파드의 이름과 뜬 시각을 쿠버네티스에서 읽어 넘깁니다. 계획은 대상 파드와 실행할 명령만 보입니다. 결과는 그 실행의 자리를 놓았는지와 작업자 자리를 쓸 수 있는지를 따로 보이고, 작업자 자리는 감독 장부만 본 값입니다. 종료 코드는 0 읽음·풀림, 1 거절·실패·결과 모름, 3 대기(감독 복원 전, 파드 준비 전), 64 사용법·확인 플래그가 앞 상태와 맞지 않음입니다. 결과 모름이면 장부에 적혔을 수 있으니 다시 쓰기 전에 자리 목록을 다시 읽습니다. --waive-finalize store_reset --executor <실행기 ID>는 관리자가 파드 교체로 닫은 실행에 감독이 확정을 다시 보내지 않게 합니다(장부 판 10 감독). 실행기 ID는 닫기 결과와 자리 목록 안내에 보인 장부 값 그대로 주고, 감독이 그 실행의 실행기와 대조해 다르면 거절합니다(reference_mismatch). 그 실행기 저장소를 비우고 새 저장소 ID로 작업자 파드를 새로 띄운 뒤에만 쓰고, 그 파드의 이름과 뜬 시각을 쿠버네티스에서 읽어 넘깁니다. 그 파드는 그 실행을 닫은 뒤에 떠야 하므로, 저장소를 비운 뒤 그 파드로 닫았으면 저장소는 다시 비우지 않고 닫은 뒤 파드만 한 번 더 바꿉니다(그때는 --same-pod 없이 부릅니다). 자리 목록의 실행 줄이나 점유 관측에 그 실행 ID가 있으면 쓰지 않고(64), 목록이 잘렸고 그 ID가 보이지 않으면 대상을 확인할 수 없어 쓰지 않습니다(1). 대상은 자리 목록에 나오지 않아 판정은 감독이 장부로 하고, 결과 모름이면 안내에 보인 --same-pod <파드@시각>을 붙여 같은 명령을 다시 불러 확인합니다(지금 파드가 처음 보낸 파드와 다르면 쓰지 않습니다). --apply의 모든 kubectl 호출은 시작에 한 번 읽은 kubectl 문맥으로 가고, 문맥을 정하지 못하면 아무것도 부르지 않습니다.",
+        "올리브 감독 장부에서 작업 자리를 쥔 채 스스로 풀리지 않는 실행을 풉니다. 실행 ID 없이 --apply를 주면 자리 목록을 읽어 실행마다 다음 행동과 절차를 보이고 쓰지 않습니다. 실행 ID와 확인 플래그 하나를 주고 --apply를 주면 자리 목록을 다시 읽어 앞 상태가 플래그와 맞을 때만 쓰기 하나를 부르고, 맞지 않으면 쓰지 않고 맞는 플래그를 알립니다(64). --pod-replaced는 작업자 파드를 바꾼 뒤 그 파드의 이름과 뜬 시각을 쿠버네티스에서 읽어 넘깁니다. 계획은 대상 파드와 실행할 명령만 보입니다. 결과는 그 실행의 자리를 놓았는지와 작업자 자리를 쓸 수 있는지를 따로 보이고, 작업자 자리는 감독 장부만 본 값입니다. 종료 코드는 0 읽음·풀림, 1 거절·실패·결과 모름, 3 대기(감독 복원 전, 파드 준비 전), 64 사용법·확인 플래그가 앞 상태와 맞지 않음입니다. 결과 모름이면 장부에 적혔을 수 있으니 다시 쓰기 전에 자리 목록을 다시 읽습니다. --waive-finalize store_reset --executor <실행기 ID>는 관리자가 파드 교체로 닫은 실행에 감독이 확정을 다시 보내지 않게 합니다(장부 판 10 감독). 실행기 ID는 닫기 결과와 자리 목록 안내에 보인 장부 값 그대로 주고, 감독이 그 실행의 실행기와 대조해 다르면 거절합니다(reference_mismatch). 그 실행기 저장소를 비우고 새 저장소 ID로 작업자 파드를 새로 띄운 뒤에만 쓰고, 그 파드의 이름과 뜬 시각을 쿠버네티스에서 읽어 넘깁니다. 그 파드는 그 실행을 닫은 뒤에 떠야 하므로, 저장소를 비운 뒤 그 파드로 닫았으면 저장소는 다시 비우지 않고 닫은 뒤 파드만 한 번 더 바꿉니다(그때는 --same-pod 없이 부릅니다). 자리 목록의 실행 줄이나 점유 관측에 그 실행 ID가 있으면 쓰지 않고(64), 목록이 잘렸고 그 ID가 보이지 않으면 대상을 확인할 수 없어 쓰지 않습니다(1). 대상은 자리 목록에 나오지 않아 판정은 감독이 장부로 하고, 결과 모름이면 안내에 보인 --same-pod <파드@시각>을 붙여 같은 명령을 다시 불러 확인합니다(지금 파드가 처음 보낸 파드와 다르면 쓰지 않습니다). --apply의 모든 kubectl 호출은 시작에 한 번 읽은 kubectl 문맥으로 가고, 문맥을 정하지 못하면 아무것도 부르지 않습니다. 결과 둘째 줄은 실제로 쓴 문맥과 마지막으로 exec한 감독 파드입니다.",
       examples: ["homelab olive release", "homelab olive release 0f0f0f0f-0000-4000-8000-000000000001 --pod-replaced"],
       related: ["olive"],
       destructive: "닫거나 결과를 버린 실행, 확정을 멈춘 실행은 되돌릴 수 없고, --abandon-result는 그 실행의 결과를 버립니다. 장부와 이 명령은 실행기 저장소를 정말 비웠는지 확인하지 못합니다.",

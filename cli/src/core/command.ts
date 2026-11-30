@@ -323,8 +323,11 @@ export type OliveAdminReason = { kind: "refused" | "unreached" | "no-reply" | "u
 // 진입점이 0이 아닌 코드로 끝났다. kubectl의 끝 줄이 원격 종료 코드를 확인한 때만 이 값이다(kubectl 자신의 실패는 아니다).
 // reason은 stderr가 정해진 꼴이고 낱말이 코드와 맞을 때만 있고, 아니면 null이다.
 export type OliveAdminExit = { state: "exit"; pod: string; code: number; reason: OliveAdminReason | null };
+// exec한 뒤의 실패. kubectl: 원격 종료 코드를 확인하지 못한 kubectl 실패, reply: 출력이 정해진 꼴이 아님. 원문은 싣지 않는다.
+// exec 전의 실패(파드를 읽지 못함)는 던지므로, 이 값이면 pod에 exec를 보냈다.
+export type OliveAdminFailed = { state: "failed"; pod: string; kind: "kubectl" | "reply" };
 // unknown: 시간 초과로 결과를 알 수 없다. 꺼짐이나 없음으로 읽지 않는다.
-export type OliveAdminOutcome = { state: "reported"; pod: string; status: OliveSupervisorStatus } | { state: "no-target"; target: OliveSupervisorMissing } | { state: "unknown" } | OliveAdminExit;
+export type OliveAdminOutcome = { state: "reported"; pod: string; status: OliveSupervisorStatus } | { state: "no-target"; target: OliveSupervisorMissing } | { state: "unknown"; pod: string | null } | OliveAdminExit | OliveAdminFailed;
 // 시험 작업의 결과. unknown은 실행한 뒤 결과를 확인하지 못한 것이다(시간 초과, 원격 코드가 확인되지 않은 kubectl 실패, 꼴이 다른 출력).
 // 장부에 적혔을 수 있다. 실행 전의 실패(파드를 읽지 못함·시간 초과)는 던진다.
 export type OliveTestJobOutcome =
@@ -369,7 +372,8 @@ export type OliveReleaseCall =
 // released: 이 쓰기의 대상이 작업자 자리를 놓았다(확정 멈춤은 늘 false). slotFree: 쓰기 뒤에 따로 읽은 "작업자 자리를 쓸 수 있다"(null은 모름).
 export type OliveReleaseAnswer = { outcome: "closed" | "abandoned" | "hold_released" | "waived"; runId: string; released: boolean; slotFree: boolean | null };
 // unknown: holds는 결과를 읽지 못함, 쓰기는 적혔는지 모름이다. 실행 전 실패(파드를 읽지 못함)는 던진다.
-export type OliveHoldsOutcome = { state: "reported"; pod: string; holds: OliveHolds } | { state: "no-target"; target: OliveSupervisorMissing } | { state: "unknown"; pod: string | null } | OliveAdminExit;
+// holds의 failed는 원격 코드가 확인되지 않은 kubectl 실패뿐이다(꼴이 다른 출력은 unknown).
+export type OliveHoldsOutcome = { state: "reported"; pod: string; holds: OliveHolds } | { state: "no-target"; target: OliveSupervisorMissing } | { state: "unknown"; pod: string | null } | OliveAdminExit | OliveAdminFailed;
 export type OliveReleaseOutcome = { state: "released"; pod: string; answer: OliveReleaseAnswer } | { state: "no-target"; target: OliveSupervisorMissing } | { state: "unknown"; pod: string | null } | OliveAdminExit;
 // 작업자 실행기 Deployment가 소유 사슬(파드 → ReplicaSet → Deployment, UID 대조)로 가진 파드 하나. createdAt은 metadata.creationTimestamp를
 // 초 단위로 내린 epoch ms다(실행기가 뜬 시각보다 늦지 않은 값이고 내림은 장부의 거절 쪽이다).
@@ -389,8 +393,9 @@ export type OliveAdminRead = {
 
 // 쓰기 문맥만: kubectl exec는 바꾸는 것이 없어도 쓰기로 판정한다(설계 C.7).
 export type OliveAdminWrite = Omit<OliveAdminRead, "pin"> & {
-  pin(): { context: string; admin: OliveAdminWrite } | null;
-  // 파드를 다시 찾아 고정 argv를 한 번 실행한다. 재시도하지 않는다. 출력이 정해진 꼴이 아니면 원문 없이 던진다.
+  // read: 같은 문맥을 붙인 클러스터 읽기(대상별 replicas·자물쇠·파드). 감독 호출과 대상별 읽기를 한 클러스터로 묶을 때 쓴다.
+  pin(): { context: string; admin: OliveAdminWrite; read: { k8s: KubeRead; olive: OliveRead } } | null;
+  // 파드를 다시 찾아 고정 argv를 한 번 실행한다. 재시도하지 않는다. exec 뒤의 실패(꼴이 다른 출력 포함)는 원문 없이 failed로 돌려준다.
   run(action: "status"): OliveAdminOutcome;
   // 시험 작업 한 줄을 넣는다. 같은 규칙으로 파드를 다시 찾아 한 번 실행하고 재시도하지 않는다.
   testJob(job: OliveTestJob): OliveTestJobOutcome;

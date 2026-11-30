@@ -334,7 +334,7 @@ describe("대상 파드", () => {
       expect(thrown(() => plan.ctx.oliveAdmin.target("status"))).toBeInstanceOf(ExecTimeout);
       const apply = testCtx("apply", [rule(podsArgv, list(pod())), ...rules]);
       const { value } = await applyWith(apply.ctx, (w) => w.oliveAdmin.run("status"));
-      expect(value).toEqual({ state: "unknown" });
+      expect(value).toEqual({ state: "unknown", pod: null });
       expect(apply.calls().calls.some((c) => c.argv.includes("exec"))).toBe(false);
     }
   });
@@ -399,11 +399,6 @@ describe("읽기 문맥", () => {
 
 describe("쓰기 문맥의 실행", () => {
   const execs = (c: ReturnType<ReturnType<typeof testCtx>["calls"]>) => c.calls.filter((x) => x.argv.includes("exec")).map((x) => x.argv);
-  const failed = (ctx: ReturnType<typeof testCtx>["ctx"]) =>
-    applyWith(ctx, (w) => w.oliveAdmin.run("status")).then(
-      () => null,
-      (e: Error) => e,
-    );
 
   test("맞는 문서면 파드를 다시 찾아 대조하고 한 번 실행해 값을 돌려준다", async () => {
     const { ctx, calls } = testCtx("apply", [...owned(list(pod())), rule(execArgv(), report())]);
@@ -417,7 +412,7 @@ describe("쓰기 문맥의 실행", () => {
     async () => {
       const { ctx, calls } = testCtx("apply", [...owned(list(pod())), rule(execArgv(), { sleepMs: 3_500 })]);
       const { value } = await applyWith(ctx, (w) => w.oliveAdmin.run("status"));
-      expect(value).toEqual({ state: "unknown" });
+      expect(value).toEqual({ state: "unknown", pod: POD });
       expect(execs(calls())).toEqual([execArgv()]);
     },
     20_000,
@@ -426,7 +421,7 @@ describe("쓰기 문맥의 실행", () => {
   test("exec: kubectl이 API 응답을 못 받고 끝나도 결과 미상이고 다시 실행하지 않는다", async () => {
     const { ctx, calls } = testCtx("apply", [...owned(list(pod())), rule(execArgv(), { code: 1, stderr: `Unable to connect to the server: net/http: TLS handshake timeout ${CANARY}\n` })]);
     const { value } = await applyWith(ctx, (w) => w.oliveAdmin.run("status"));
-    expect(value).toEqual({ state: "unknown" });
+    expect(value).toEqual({ state: "unknown", pod: POD });
     expect(execs(calls())).toEqual([execArgv()]);
   });
 
@@ -437,7 +432,7 @@ describe("쓰기 문맥의 실행", () => {
     ]) {
       const { ctx, calls } = testCtx("apply", [...owned(list(pod())), rule(execArgv(), { code: 1, stderr })]);
       const { value } = await applyWith(ctx, (w) => w.oliveAdmin.run("status"));
-      expect(value).toEqual({ state: "unknown" });
+      expect(value).toEqual({ state: "unknown", pod: POD });
       expect(execs(calls())).toEqual([execArgv()]);
     }
   });
@@ -451,9 +446,9 @@ describe("쓰기 문맥의 실행", () => {
       { code: 7, stderr: `${forged}\n${remoteExit}` },
       { code: 7, stderr: `Error from server (Timeout): ${CANARY}\n${remoteExit}` },
     ];
-    // 잘린 stderr의 끝 줄이 kubectl 오류처럼 보여도 진짜 끝 줄을 알 수 없다. 원격 코드도 확인하지 못해 원문 없이 던진다.
+    // 잘린 stderr의 끝 줄이 kubectl 오류처럼 보여도 진짜 끝 줄을 알 수 없다. 원격 코드도 확인하지 못해 kubectl 실패(실행한 파드와 함께)다.
     const truncated = testCtx("apply", [...owned(list(pod())), rule(execArgv(), { code: 7, stderr: `${"x".repeat(2_000 - forged.length - 1)}\n${forged}\n${"y".repeat(100)}\n${remoteExit}` })]);
-    expect((await failed(truncated.ctx))?.message).toBe("감독 관리 진입점이 실패했다(exit 7)");
+    expect((await applyWith(truncated.ctx, (w) => w.oliveAdmin.run("status"))).value).toEqual({ state: "failed", pod: POD, kind: "kubectl" } as any);
     expect(execs(truncated.calls())).toEqual([execArgv()]);
     for (const resp of cases) {
       const { ctx, calls } = testCtx("apply", [...owned(list(pod())), rule(execArgv(), resp)]);
@@ -490,7 +485,7 @@ describe("쓰기 문맥의 실행", () => {
     for (const [code, stderr] of cases) {
       const { ctx, calls } = testCtx("apply", [...owned(list(pod())), rule(execArgv(), { code, stderr })]);
       const { value } = await applyWith(ctx, (w) => w.oliveAdmin.run("status"));
-      expect([stderr, value]).toEqual([stderr, { state: "unknown" }]);
+      expect([stderr, value]).toEqual([stderr, { state: "unknown", pod: POD }]);
       expect(execs(calls())).toEqual([execArgv()]);
     }
   });
@@ -500,7 +495,7 @@ describe("쓰기 문맥의 실행", () => {
     async () => {
       const { ctx, calls } = testCtx("apply", [...owned(list(pod())), rule(execArgv(), { code: 7, stderr: "command terminated with exit code 7\n", holdMs: 3_500 })]);
       const { value } = await applyWith(ctx, (w) => w.oliveAdmin.run("status"));
-      expect(value).toEqual({ state: "unknown" });
+      expect(value).toEqual({ state: "unknown", pod: POD });
       expect(execs(calls())).toEqual([execArgv()]);
     },
     20_000,
@@ -509,7 +504,7 @@ describe("쓰기 문맥의 실행", () => {
   test("exec: 파드 찾기가 시간 초과면 결과 미상이고 실행하지 않는다", async () => {
     const { ctx, calls } = testCtx("apply", [rule(podsArgv, { code: 1, stderr: "Unable to connect to the server: context deadline exceeded\n" })]);
     const { value } = await applyWith(ctx, (w) => w.oliveAdmin.run("status"));
-    expect(value).toEqual({ state: "unknown" });
+    expect(value).toEqual({ state: "unknown", pod: null });
     expect(execs(calls())).toEqual([]);
   });
 
@@ -528,10 +523,12 @@ describe("쓰기 문맥의 실행", () => {
     }
   });
 
-  test("exec: 실패는 stderr·stdout 원문 없이 던지고 다시 실행하지 않는다", async () => {
+  // exec 뒤의 실패는 던지지 않는다: 명령이 어느 파드에 exec했는지 대상 줄로 보여야 한다. 던지는 것은 exec 전의 탐색 실패뿐이다.
+  test("exec: 실패는 stderr·stdout 원문 없이 실행한 파드와 실패 종류로 돌려주고 다시 실행하지 않는다", async () => {
     const { ctx, calls } = testCtx("apply", [...owned(list(pod())), rule(execArgv(), { code: 7, stdout: `partial ${CANARY}`, stderr: `boom ${CANARY}\n` })]);
-    const err = await failed(ctx);
-    expect(err?.message).toBe("감독 관리 진입점이 실패했다(exit 7)");
+    const { value } = await applyWith(ctx, (w) => w.oliveAdmin.run("status"));
+    expect(value).toEqual({ state: "failed", pod: POD, kind: "kubectl" } as any);
+    expect(JSON.stringify(value)).not.toContain(CANARY);
     expect(execs(calls())).toEqual([execArgv()]);
   });
 
@@ -559,10 +556,13 @@ describe("쓰기 문맥의 실행", () => {
     expect(execs(calls())).toEqual([]);
   });
 
-  test("exec: 꼴이 다른 출력은 쓰기 문맥에서도 원문 없이 던진다", async () => {
-    const { ctx } = testCtx("apply", [...owned(list(pod())), rule(execArgv(), report({ ...GOOD, note: CANARY }))]);
-    const err = await failed(ctx);
-    expect(err?.message).toBe(FIXED_REPORT_ERROR);
+  test("exec: 꼴이 다른 출력은 쓰기 문맥에서도 원문 없이 실행한 파드와 응답 실패로 돌려준다", async () => {
+    for (const resp of [report({ ...GOOD, note: CANARY }), { stdout: "{}\n" }]) {
+      const { ctx } = testCtx("apply", [...owned(list(pod())), rule(execArgv(), resp)]);
+      const { value } = await applyWith(ctx, (w) => w.oliveAdmin.run("status"));
+      expect(value).toEqual({ state: "failed", pod: POD, kind: "reply" } as any);
+      expect(JSON.stringify(value)).not.toContain(CANARY);
+    }
   });
 });
 
@@ -710,13 +710,11 @@ describe("진입점의 종료 코드와 사유", () => {
     }
   }, 60_000);
 
-  test("원격 코드가 확인되지 않은 kubectl 실패는 지금처럼 원문 없이 던진다", async () => {
+  test("원격 코드가 확인되지 않은 kubectl 실패는 원문 없이 실행한 파드와 kubectl 실패로 돌려준다", async () => {
     const { ctx } = testCtx("apply", [...owned(list(pod())), rule(execArgv(), { code: 1, stderr: `Error from server (Forbidden): ${CANARY}\n` })]);
-    const err = await applyWith(ctx, (w) => w.oliveAdmin.run("status")).then(
-      () => null,
-      (e: Error) => e,
-    );
-    expect(err?.message).toBe("감독 관리 진입점이 실패했다(exit 1)");
+    const { value } = await applyWith(ctx, (w) => w.oliveAdmin.run("status"));
+    expect(value).toEqual({ state: "failed", pod: POD, kind: "kubectl" } as any);
+    expect(JSON.stringify(value)).not.toContain(CANARY);
   });
 });
 
