@@ -50,8 +50,11 @@ export const OLIVE_ADMIN_ENTRY = ["bun", "src/main/admin.ts"];
 // 칸을 바꾸면 판을 올린다. 감독 이미지와 CLI는 따로 배포되므로 모르는 판은 해석하지 않고 거부한다.
 export const OLIVE_ADMIN_STATUS_SCHEMA = "olive-supervisor-status/v1";
 export const OLIVE_ADMIN_TEST_JOB_SCHEMA = "olive-test-job/v1";
-export const OLIVE_ADMIN_HOLDS_SCHEMA = "olive-holds/v2";
-// 감독 이미지가 v2로 바뀌기 전의 판. 칸 checkingSince가 없다(읽으면 null). 감독 이미지가 모두 v2가 된 뒤에 뺀다.
+// 장부 판 10 감독의 판. v2 실행 줄에 lastReportedAt이 더 있다. 이 CLI가 판 10 감독 이미지보다 먼저 배포돼야 한다(v2만 읽는 CLI는 v3를 거부한다).
+export const OLIVE_ADMIN_HOLDS_SCHEMA = "olive-holds/v3";
+// 판 9 감독의 판. 칸 lastReportedAt이 없다(읽으면 null). 감독 이미지가 모두 v3가 된 뒤에 뺀다.
+export const OLIVE_ADMIN_HOLDS_SCHEMA_V2 = "olive-holds/v2";
+// 감독 이미지가 v2로 바뀌기 전의 판. 칸 checkingSince·lastReportedAt이 없다(읽으면 null). 감독 이미지가 모두 v2가 된 뒤에 뺀다.
 export const OLIVE_ADMIN_HOLDS_SCHEMA_V1 = "olive-holds/v1";
 export const OLIVE_ADMIN_RELEASE_SCHEMA = "olive-release/v1";
 // 작업자 실행기 파드의 제어 컨테이너 이름(platform/olive/templates/executor-deployments.yaml). 파드 모양 대조에만 쓴다.
@@ -72,6 +75,7 @@ const RELEASE_FIELDS = {
   "abandon-result": ["runId", "reason", "stopReceiptId"],
   "close-store-reset": ["runId", "fromState", "podName", "podStartedAt"],
   "release-hold": ["executorId", "runId", "runGeneration", "observation", "podName", "podStartedAt"],
+  "waive-finalize": ["runId", "checkedBy", "podName", "podStartedAt"],
 } as const;
 type ReleaseCommand = keyof typeof RELEASE_FIELDS;
 // 성공 답이 가질 outcome·released(olive protocol.ts RELEASE_EXPECTED). 다르면 적혔는지 모른다.
@@ -80,12 +84,16 @@ const RELEASE_EXPECTED: Record<ReleaseCommand, { outcome: OliveReleaseAnswer["ou
   "abandon-result": { outcome: "abandoned", released: false },
   "close-store-reset": { outcome: "closed", released: true },
   "release-hold": { outcome: "hold_released", released: true },
+  // 확정 멈춤의 대상은 닫을 때 이미 자리를 놓았다.
+  "waive-finalize": { outcome: "waived", released: false },
 };
 // 감독이 받는 요청 한 줄의 상한(olive protocol.ts ADMIN_LIMITS.requestMaxBytes, 줄바꿈 포함).
 const REQUEST_MAX_BYTES = 1_024;
 const RUN_STATES: readonly OliveRunState[] = ["queued", "preparing", "running", "stopping", "checking", "ready_result", "finalized", "not_started", "failed_stopped", "unknown_running", "cleanup_pending"];
 const HOLD_ACTIONS: readonly OliveHoldAction[] = ["close_unconfirmed", "abandon_result", "wait_cleanup", "close_store_reset", "release_hold", "none"];
 const ABANDON_REASONS = ["no_answer", "not_known", "unstorable"] as const;
+// 확정 멈춤의 확인 방법(olive 장부 FINALIZE_WAIVER_CHECKS). 장부가 늘리면 이 목록도 같은 판에서 늘린다.
+const WAIVER_CHECKS = ["store_reset"] as const;
 // 장부의 실행기 ID 꼴(olive ledger/input.ts REF, protocol.ts EXECUTOR_REF).
 const EXECUTOR_REF = /^[A-Za-z0-9][A-Za-z0-9._:/@+=-]{0,199}$/;
 // 장부의 거절 이름(olive protocol.ts LEDGER_REFUSALS). 자리 풀기 쓰기를 장부가 거절하면 stderr에 ledger_refused:<이름>으로 온다.
@@ -97,7 +105,8 @@ export const OLIVE_LEDGER_REFUSALS: readonly string[] = [
   "reference_mismatch", "permit_used", "session_start_closed", "snapshot_hold", "invariant_violation", "answer_time_unknown", "answer_too_early",
   "run_in_answer", "receipt_seen", "run_sighted", "sent_by_other_open", "started_before_migration", "budget_reduced", "snapshot_bound_unknown",
   "created_before_snapshot", "run_not_worker", "run_ended", "stop_confirmed", "start_may_launch", "pod_started_too_early", "not_checking",
-  "stop_unconfirmed", "slot_not_held", "report_pending", "outcome_unknown", "failed_at_unknown",
+  "stop_unconfirmed", "slot_not_held", "report_pending", "outcome_unknown", "failed_at_unknown", "reported_after_pod", "not_operator_closed",
+  "waiver_exists", "finalize_not_due",
 ];
 // 자리 풀기 쓰기 요청을 다 보낸 뒤 답을 받지 못한 까닭(olive client.ts의 write_unknown:<까닭>).
 const WRITE_UNKNOWN_DETAILS: readonly string[] = ["closed", "too_long", "malformed", "timeout", "clock", "mismatched"];
@@ -463,23 +472,28 @@ const isRunKind = (v: unknown): v is "worker" | "session" => v === "worker" || v
 
 const HOLD_RUN_KEYS_V1 = ["runId", "kind", "state", "executorId", "runGeneration", "accepted", "finalizeSent", "closableAt", "stopReceiptId", "next"] as const;
 const HOLD_RUN_KEYS_V2 = ["runId", "kind", "state", "executorId", "runGeneration", "accepted", "finalizeSent", "closableAt", "checkingSince", "stopReceiptId", "next"] as const;
+const HOLD_RUN_KEYS_V3 = ["runId", "kind", "state", "executorId", "runGeneration", "accepted", "finalizeSent", "closableAt", "checkingSince", "stopReceiptId", "lastReportedAt", "next"] as const;
+const HOLD_RUN_KEYS: Record<string, readonly string[]> = { [OLIVE_ADMIN_HOLDS_SCHEMA]: HOLD_RUN_KEYS_V3, [OLIVE_ADMIN_HOLDS_SCHEMA_V2]: HOLD_RUN_KEYS_V2, [OLIVE_ADMIN_HOLDS_SCHEMA_V1]: HOLD_RUN_KEYS_V1 };
 
-// 자리 목록 한 줄(olive-holds/v2, 옛 판 v1도). 칸·꼴은 olive protocol.ts holdsOf와 같다. 정해진 칸만 타입 있는 값으로 옮긴다.
-// 판마다 실행 줄의 칸을 정확히 대조한다: v1 줄에 checkingSince가 있거나 v2 줄에 없으면 꼴 틀림이다.
+// 자리 목록 한 줄(olive-holds/v3, 옛 판 v2·v1도). 칸·꼴은 olive protocol.ts holdsOf와 같다. 정해진 칸만 타입 있는 값으로 옮긴다.
+// 판마다 실행 줄의 칸을 정확히 대조한다: 그 판에 없는 칸이 있거나 있는 칸이 빠지면 꼴 틀림이다. 옛 판에 없는 칸은 null로 옮긴다.
 export function parseHolds(stdout: string): OliveHolds {
   const fail = () => new Error("감독 관리 진입점 출력이 정해진 꼴이 아니다");
   const doc = strictLine(stdout);
-  if (!exactKeys(doc, ["schema", "slotFree", "runs", "slotHolds", "truncated"]) || !(doc.schema === OLIVE_ADMIN_HOLDS_SCHEMA || doc.schema === OLIVE_ADMIN_HOLDS_SCHEMA_V1)) throw fail();
-  const v2 = doc.schema === OLIVE_ADMIN_HOLDS_SCHEMA;
+  if (!exactKeys(doc, ["schema", "slotFree", "runs", "slotHolds", "truncated"]) || typeof doc.schema !== "string" || !Object.hasOwn(HOLD_RUN_KEYS, doc.schema)) throw fail();
+  const keys = HOLD_RUN_KEYS[doc.schema] as readonly string[];
+  const v2 = doc.schema !== OLIVE_ADMIN_HOLDS_SCHEMA_V1;
+  const v3 = doc.schema === OLIVE_ADMIN_HOLDS_SCHEMA;
   if (typeof doc.slotFree !== "boolean" || typeof doc.truncated !== "boolean" || !isArray(doc.runs) || !isArray(doc.slotHolds)) throw fail();
   const runs: OliveHoldRun[] = doc.runs.map((run: any) => {
-    if (!exactKeys(run, v2 ? HOLD_RUN_KEYS_V2 : HOLD_RUN_KEYS_V1)) throw fail();
+    if (!exactKeys(run, keys)) throw fail();
     if (v2 && !(run.checkingSince === null || isInt(run.checkingSince, 1))) throw fail();
+    if (v3 && !(run.lastReportedAt === null || isInt(run.lastReportedAt, 1))) throw fail();
     if (typeof run.runId !== "string" || !REF.test(run.runId) || !isRunKind(run.kind) || !oneOf(run.state, RUN_STATES)) throw fail();
     if (typeof run.executorId !== "string" || !EXECUTOR_REF.test(run.executorId) || !isInt(run.runGeneration, 0)) throw fail();
     if (typeof run.accepted !== "boolean" || typeof run.finalizeSent !== "boolean" || !(run.closableAt === null || isInt(run.closableAt, 1))) throw fail();
     if (!(run.stopReceiptId === null || (typeof run.stopReceiptId === "string" && REF.test(run.stopReceiptId))) || !oneOf(run.next, HOLD_ACTIONS)) throw fail();
-    return { runId: run.runId, kind: run.kind, state: run.state, executorId: run.executorId, runGeneration: run.runGeneration, accepted: run.accepted, finalizeSent: run.finalizeSent, closableAt: run.closableAt, checkingSince: v2 ? run.checkingSince : null, stopReceiptId: run.stopReceiptId, next: run.next };
+    return { runId: run.runId, kind: run.kind, state: run.state, executorId: run.executorId, runGeneration: run.runGeneration, accepted: run.accepted, finalizeSent: run.finalizeSent, closableAt: run.closableAt, checkingSince: v2 ? run.checkingSince : null, stopReceiptId: run.stopReceiptId, lastReportedAt: v3 ? run.lastReportedAt : null, next: run.next };
   });
   const slotHolds: OliveHoldObservation[] = doc.slotHolds.map((hold: any) => {
     if (!exactKeys(hold, ["observation", "executorId", "runId", "kind", "runGeneration", "why", "heldAt", "next"])) throw fail();
@@ -495,7 +509,7 @@ export function parseRelease(stdout: string): OliveReleaseAnswer {
   const fail = () => new Error("감독 관리 진입점 출력이 정해진 꼴이 아니다");
   const doc = strictLine(stdout);
   if (!exactKeys(doc, ["schema", "outcome", "runId", "released", "slotFree"]) || doc.schema !== OLIVE_ADMIN_RELEASE_SCHEMA) throw fail();
-  if (!oneOf(doc.outcome, ["closed", "abandoned", "hold_released"] as const) || typeof doc.runId !== "string" || !REF.test(doc.runId) || typeof doc.released !== "boolean") throw fail();
+  if (!oneOf(doc.outcome, ["closed", "abandoned", "hold_released", "waived"] as const) || typeof doc.runId !== "string" || !REF.test(doc.runId) || typeof doc.released !== "boolean") throw fail();
   if (!(doc.slotFree === null || typeof doc.slotFree === "boolean")) throw fail();
   return { outcome: doc.outcome, runId: doc.runId, released: doc.released, slotFree: doc.slotFree };
 }
@@ -532,6 +546,7 @@ function releaseArgs(call: unknown): string[] {
     if (name === "runId" || name === "stopReceiptId") values[name] = text(name, (v) => REF.test(v));
     else if (name === "fromState") values[name] = text(name, (v) => (RUN_STATES as readonly string[]).includes(v));
     else if (name === "reason") values[name] = text(name, (v) => (ABANDON_REASONS as readonly string[]).includes(v));
+    else if (name === "checkedBy") values[name] = text(name, (v) => (WAIVER_CHECKS as readonly string[]).includes(v));
     else if (name === "podName") values[name] = text(name, isName);
     else if (name === "executorId") values[name] = text(name, (v) => EXECUTOR_REF.test(v));
     else if (name === "podStartedAt") values[name] = decimal(field(name), 1);

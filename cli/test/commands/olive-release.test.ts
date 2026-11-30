@@ -178,9 +178,9 @@ describe("--apply 목록: 읽기만 한다", () => {
   });
 
   test("모르는 판·꼴이 다른 답은 해석하지 않고 1, 복원 전은 3, 진입점 64는 1(판 어긋남)", async () => {
-    const v3 = { stdout: `${JSON.stringify({ schema: "olive-holds/v3", slotFree: true, runs: [], slotHolds: [], truncated: false })}\n` };
+    const v4 = { stdout: `${JSON.stringify({ schema: "olive-holds/v4", slotFree: true, runs: [], slotHolds: [], truncated: false })}\n` };
     const rows: [Resp, number, string][] = [
-      [v3, 1, "판이 다를 수 있다"],
+      [v4, 1, "판이 다를 수 있다"],
       [{ stdout: `{"schema":"olive-holds/v1","slotFree":true,"slotFree":false,"runs":[],"slotHolds":[],"truncated":false}\n` }, 1, "판이 다를 수 있다"],
       [entryExit(3, "olive admin: 자리 목록 모름: 감독이 복원을 마치지 않았다(restore_not_done)"), 3, "감독이 복원을 마치지 않았다(restore_not_done)"],
       [entryExit(64, "olive admin: 사용법: bun src/main/admin.ts status"), 1, "종료 코드 64"],
@@ -465,4 +465,215 @@ describe("쓰기 진입점의 종료 코드 옮기기", () => {
     expect(r.json.body).toContain("결과 모름");
     expect(r.json.next).toBe(REREAD);
   }, 20_000);
+});
+
+// 감독 판 v3(장부 판 10): 실행 줄에 lastReportedAt이 더 있다.
+const v3run = (o: Run, lastReportedAt: unknown = null, checkingSince: unknown = null) => ({ ...v2run(o, checkingSince), lastReportedAt });
+const holdsLineV3 = (runs: unknown[], slotHolds: unknown[] = [], slotFree = false, truncated = false): Resp => ({ stdout: `${JSON.stringify({ schema: "olive-holds/v3", slotFree, runs, slotHolds, truncated })}\n` });
+const REPORT_NOTE = "시계: 마지막 보고는 감독 시계의 시각이고 몇 분 전인지는 이 컴퓨터 시계의 지금으로 쟀다. 두 시계가 다르면 그만큼 어긋난다";
+const REPORTED_WHY = "그 실행기가 파드를 바꾼 뒤에도 그 실행을 돌고 있다고 알렸다";
+
+describe("마지막 보고(olive-holds/v3의 lastReportedAt)", () => {
+  test("v3 목록: 마지막 보고를 몇 분 전과 KST로, 절차에 그 시각 뒤를 더하고, 시계 꼬리말은 한 번", async () => {
+    const R = (n: number) => `3f2a9c41-5b6d-4e7f-8a9b-0c1d2e3f4a5${n}`;
+    const last = sinceAgo();
+    const runs = [
+      v3run({ runId: R(1), state: "unknown_running", next: "close_unconfirmed" }, last),
+      v3run({ runId: R(2), state: "running", next: "none" }, last),
+      v3run({ runId: R(3), state: "unknown_running", next: "close_unconfirmed" }, null),
+    ];
+    const r = await cli(["--apply"], [...supervisor(), rule(HOLDS_EXEC, holdsLineV3(runs))]);
+    expect(r.code).toBe(0);
+    const body: string = r.json.body;
+    expect(body.split("\n").filter((l) => l === `  마지막 보고(실행기가 이 실행을 아직 돌고 있다고 알림): 2시간 30분 전(${kst(last)})`)).toHaveLength(2);
+    expect(body).toContain(`절차 2) 새 파드는 2026-11-27 16:10:00 KST 뒤, 그리고 마지막 보고(${kst(last)}) 뒤에 떠야 한다`);
+    expect(body).toContain("절차 2) 새 파드는 2026-11-27 16:10:00 KST 뒤에 떠야 한다");
+    expect(body.split("\n").filter((l) => l === REPORT_NOTE)).toHaveLength(1);
+    expect(body.split("\n").at(-1)).toBe(REPORT_NOTE);
+    expect(body).not.toContain(String(last));
+    const v = await cli(["--apply", "--verbose"], [...supervisor(), rule(HOLDS_EXEC, holdsLineV3(runs))]);
+    expect(v.json.body).toContain(`, 마지막 보고 ${kst(last)}(${last}), 다음 close_unconfirmed`);
+  });
+
+  test("v3에 결과 기다림과 마지막 보고가 함께 있으면 꼬리말 둘이 한 번씩", async () => {
+    const since = sinceAgo();
+    const r = await cli(["--apply"], [...supervisor(), rule(HOLDS_EXEC, holdsLineV3([v3run({ state: "checking", next: "abandon_result", stopReceiptId: STOP }, since, since)]))]);
+    expect(r.code).toBe(0);
+    const lines: string[] = r.json.body.split("\n");
+    expect(lines.filter((l) => l === CLOCK_NOTE)).toHaveLength(1);
+    expect(lines.filter((l) => l === REPORT_NOTE)).toHaveLength(1);
+  });
+
+  test("마지막 보고가 이 컴퓨터 시계의 지금보다 늦으면 몇 분 전을 지어내지 않는다", async () => {
+    const future = Date.now() + 3_600_000;
+    const r = await cli(["--apply"], [...supervisor(), rule(HOLDS_EXEC, holdsLineV3([v3run({ state: "unknown_running", next: "close_unconfirmed" }, future)]))]);
+    expect(r.json.body).toContain(`마지막 보고(실행기가 이 실행을 아직 돌고 있다고 알림): 모름(${kst(future)}이 이 컴퓨터 시계의 지금보다 늦다)`);
+  });
+
+  test("v3 줄의 lastReportedAt 빠짐·문자열·0, v2 줄에 lastReportedAt은 해석하지 않고 1(판 어긋남)", async () => {
+    const base = { state: "unknown_running", next: "close_unconfirmed" } as const;
+    const rows: [string, Resp][] = [
+      ["빠짐", holdsLineV3([v2run(base)])],
+      ["문자열", holdsLineV3([v3run(base, "1764227300000")])],
+      ["0", holdsLineV3([v3run(base, 0)])],
+      ["v2 줄에 있음", holdsLineV2([v3run(base, 1764227300000)])],
+    ];
+    for (const [name, resp] of rows) {
+      const r = await cli(["--apply"], [...supervisor(), rule(HOLDS_EXEC, resp)]);
+      expect([name, r.code]).toEqual([name, 1]);
+      expect(r.json.body).toContain("판이 다를 수 있다");
+    }
+  });
+});
+
+describe("관리자 닫기의 사전 확인: 새 파드는 마지막 보고 뒤에 떠야 한다", () => {
+  const closeV3 = (last: number | null, resp: Resp = releaseLine("closed", true, true)) => [...supervisor(), ...worker(), rule(HOLDS_EXEC, holdsLineV3([v3run({ state: "unknown_running", next: "close_unconfirmed" }, last)])), rule(CLOSE_EXEC(), resp)];
+
+  test("파드 시각 = 마지막 보고, < 마지막 보고면 쓰지 않고 1, 그 시각 뒤에 파드를 다시 바꾸라고 한다", async () => {
+    for (const last of [CREATED_MS, CREATED_MS + 1]) {
+      const r = await cli([RUN, "--apply", "--pod-replaced"], closeV3(last));
+      expect([last, r.code]).toEqual([last, 1]);
+      expect(writeExec(r)).toEqual([]);
+      const body: string = r.json.body;
+      expect(body.split("\n")[0]).toBe(`자리 풀기: 쓰지 않았다. ${REPORTED_WHY}(마지막 보고 ${kst(last)}, 새 파드 ${kst(CREATED_MS)})`);
+      expect(body).toContain("새 파드도 계속 알리면: 그 실행기 저장소를 비우고 새 저장소 ID로 작업자 파드를 새로 띄운 뒤 다시 실행한다");
+      expect(body).toContain("--waive-finalize store_reset");
+      expect(r.json.next).toBe(`${kst(last)} 뒤에 작업자 파드를 한 번 더 바꾼 뒤 같은 명령을 다시 실행한다`);
+    }
+  });
+
+  test("파드 시각 > 마지막 보고, 보고 없음(null), v2 감독이면 그대로 쓴다", async () => {
+    for (const last of [CREATED_MS - 1, null]) {
+      const r = await cli([RUN, "--apply", "--pod-replaced"], closeV3(last));
+      expect([last, r.code]).toEqual([last, 0]);
+      expect(writeExec(r)).toEqual([CLOSE_EXEC()]);
+    }
+    const v2 = await cli([RUN, "--apply", "--pod-replaced"], [...supervisor(), ...worker(), rule(HOLDS_EXEC, holdsLineV2([v2run({ state: "unknown_running", next: "close_unconfirmed" })])), rule(CLOSE_EXEC(), releaseLine("closed", true, true))]);
+    expect([v2.code, writeExec(v2)]).toEqual([0, [CLOSE_EXEC()]]);
+  });
+
+  test("감독이 reported_after_pod로 거절해도 같은 글, 적힌 것 없음", async () => {
+    const r = await cli([RUN, "--apply", "--pod-replaced"], closeV3(CREATED_MS - 1, entryExit(1, "olive admin: 감독이 요청을 거절했다(ledger_refused:reported_after_pod)")));
+    expect(r.code).toBe(1);
+    expect(writeExec(r)).toEqual([CLOSE_EXEC()]);
+    const body: string = r.json.body;
+    expect(body.split("\n")[0]).toBe(`자리 풀기 거절(ledger_refused:reported_after_pod): ${REPORTED_WHY}. 적힌 것 없음, 자리는 그대로`);
+    expect(body).toContain("새 파드도 계속 알리면: 그 실행기 저장소를 비우고 새 저장소 ID로 작업자 파드를 새로 띄운 뒤 다시 실행한다");
+    expect(r.json.next).toBe("homelab olive release --apply로 마지막 보고 시각을 다시 읽고, 그 뒤에 작업자 파드를 한 번 더 바꾼 뒤 같은 명령을 다시 실행한다");
+  });
+});
+
+describe("--waive-finalize store_reset: 관리자가 닫은 실행의 확정 멈춤", () => {
+  const WAIVE_EXEC = [...ENTRY, "waive-finalize", RUN, "store_reset", W_POD, String(CREATED_MS)];
+  const WAIVE = [RUN, "--waive-finalize", "store_reset", "--executor", "diagnosis"];
+  const IRREVERSIBLE = "경고: 확정 멈춤은 되돌릴 수 없다";
+  const RETRY = `같은 명령(homelab olive release ${RUN} --waive-finalize store_reset --executor diagnosis --apply)을 다시 실행해 waived(이번에 멈춤)나 ledger_refused:waiver_exists(이미 멈춤)를 확인한다`;
+  const waiveRules = (resp: Resp, holds: Resp = holdsLineV3([]), pods?: Resp) => [...supervisor(), ...worker(pods), rule(HOLDS_EXEC, holds), rule(WAIVE_EXEC, resp)];
+
+  test("plan: exec하지 않고 작업자 파드도 읽지 않으며, 되돌릴 수 없다는 경고와 저장소 비움 전제를 보인다", async () => {
+    const r = await cli(WAIVE, waiveRules(releaseLine("waived", false, true)));
+    expect(r.code).toBe(0);
+    expectPlanReadOnly(r);
+    expect(execCalls(r)).toEqual([]);
+    expect(workerReads(r)).toEqual([]);
+    const body: string = r.json.body;
+    expect(body.split("\n")[0]).toBe(`확정 멈춤: --apply로 자리 목록을 다시 읽은 뒤 실행 ${RUN}에 확정을 다시 보내지 않게 한다. 대상 파드 ${POD}`);
+    expect(body).toContain(IRREVERSIBLE);
+    expect(body).toContain("장부와 이 명령은 저장소를 정말 비웠는지 확인하지 못한다");
+    expect(body).toContain("diagnosis 실행기(olive-diagnosis/executor)");
+    expect(r.json.next).toBe(`homelab olive release ${WAIVE.join(" ")} --apply`);
+  });
+
+  test("적용: 자리 목록을 다시 읽고 그 실행기의 새 파드 이름·시각으로 waive-finalize, 결과 waived", async () => {
+    const r = await cli([...WAIVE, "--apply"], waiveRules(releaseLine("waived", false, true)));
+    expect(r.code).toBe(0);
+    expect(execCalls(r)).toEqual([HOLDS_EXEC, WAIVE_EXEC]);
+    const lines: string[] = r.json.body.split("\n");
+    expect(lines[0]).toBe(`확정 멈춤: 실행 ${RUN}에 확정을 다시 보내지 않는다(자리는 바뀌지 않는다)`);
+    expect(lines).toContain("자리 목록에 그 실행이 없다(닫힌 실행은 목록에 나오지 않는다). 관리자가 닫은 실행인지는 감독이 장부로 판정한다");
+    expect(lines).toContain("작업자 자리 사용 가능: 예");
+    expect(lines.some((l) => l.startsWith(IRREVERSIBLE))).toBe(true);
+    expect(r.json.next).toBeNull();
+    expectNoSecrets(r);
+  });
+
+  test("자리 목록에 그 실행이 있으면(아직 닫히지 않음) 쓰지 않고 64, 파드도 읽지 않는다", async () => {
+    const r = await cli([...WAIVE, "--apply"], waiveRules(releaseLine("waived", false, true), holdsLineV3([v3run({ state: "unknown_running", next: "close_unconfirmed" })])));
+    expect(r.code).toBe(64);
+    expect(execCalls(r)).toEqual([HOLDS_EXEC]);
+    expect(workerReads(r)).toEqual([]);
+    expect(r.json.body).toContain("그 실행은 아직 자리를 쥐고 있다(닫히지 않았다)");
+    expect(r.json.body).toContain("--pod-replaced");
+  });
+
+  test("목록이 잘렸으면 그 말을 하고 감독 판정에 맡긴다(v2 감독도 같은 길)", async () => {
+    const r = await cli([...WAIVE, "--apply"], waiveRules(releaseLine("waived", false, null), holdsLineV2([], [], false)));
+    expect(r.code).toBe(0);
+    const t = await cli([...WAIVE, "--apply"], waiveRules(releaseLine("waived", false, null), holdsLineV3([], [], false, true)));
+    expect(t.code).toBe(0);
+    expect(t.json.body).toContain("목록이 잘려 있어 그 실행이 빠졌을 수 있고");
+    expect(t.json.body).toContain("작업자 자리 사용 가능: 모름");
+  });
+
+  test("작업자 파드가 없거나 준비 전이면 쓰지 않는다", async () => {
+    const none = await cli([...WAIVE, "--apply"], waiveRules(releaseLine("waived", false, true), holdsLineV3([]), list()));
+    expect([none.code, writeExec(none)]).toEqual([1, []]);
+    expect(none.json.body).toContain("작업자 파드가 없다(olive-diagnosis/executor)");
+    const pending = await cli([...WAIVE, "--apply"], waiveRules(releaseLine("waived", false, true), holdsLineV3([]), list(workerPod({ phase: "Pending" }))));
+    expect([pending.code, writeExec(pending)]).toEqual([3, []]);
+  });
+
+  const refusedLine = (word: string) => entryExit(1, `olive admin: 감독이 요청을 거절했다(${word})`);
+  // [이름, 진입점 결과, 종료 코드, 머리 줄, 다음 행동]
+  const rows: [string, Resp, number, string, string][] = [
+    ["waiver_exists", refusedLine("ledger_refused:waiver_exists"), 1, "확정 멈춤 거절(ledger_refused:waiver_exists): 그 실행은 이미 확정을 멈췄다. 이번에 적은 것 없음", "할 일 없음(감독은 그 실행에 확정을 다시 보내지 않는다)"],
+    ["finalize_not_due", refusedLine("ledger_refused:finalize_not_due"), 1, "확정 멈춤 거절(ledger_refused:finalize_not_due): 감독이 그 실행에 확정을 보내고 있지 않아 멈출 것이 없다. 이번에 적은 것 없음", "할 일 없음. 멈춤 근거가 적혔다는 뜻은 아니다(이미 정리됐거나, 저장소 비움으로 닫혔거나, 실행기가 받은 적 없는 실행일 수 있다)"],
+    ["not_operator_closed", refusedLine("ledger_refused:not_operator_closed"), 1, "확정 멈춤 거절(ledger_refused:not_operator_closed): 관리자가 파드 교체로 닫은 실행이 아니다. 이번에 적은 것 없음", "homelab olive release --apply로 그 실행이 아직 자리를 쥐는지 보고, 쥐고 있으면 먼저 닫는다"],
+    ["pod_started_too_early", refusedLine("ledger_refused:pod_started_too_early"), 1, "확정 멈춤 거절(ledger_refused:pod_started_too_early): 새 파드가 그 실행을 닫은 시각 전에 떴다. 이번에 적은 것 없음", "그 실행을 닫은 뒤에 저장소를 비우고 작업자 파드를 한 번 더 바꾼 뒤 같은 명령을 다시 실행한다"],
+    ["transition_denied", refusedLine("ledger_refused:transition_denied"), 1, "확정 멈춤 거절(ledger_refused:transition_denied): 장부가 판 10 전이라 확정 멈춤을 받지 않는다. 이번에 적은 것 없음", "감독 이미지가 장부 판 10을 담은 판인지 확인한다"],
+    ["write_unknown:closed", entryExit(1, "olive admin: 자리 풀기 모름: 장부에 적혔는지 모른다(write_unknown:closed)"), 1, "확정 멈춤: 결과 모름. 장부에 적혔는지 모른다(write_unknown:closed). 적혔을 수 있고, 자리 목록으로는 확인할 수 없다", RETRY],
+    ["답 대조 실패", releaseLine("waived", true, true), 1, "확정 멈춤: 결과 모름. 실행했지만 감독의 답을 확인하지 못했다. 적혔을 수 있고, 자리 목록으로는 확인할 수 없다", RETRY],
+    ["판 9 감독(진입점 64)", entryExit(64, "olive admin: 사용법: bun src/main/admin.ts status | holds"), 1, "확정 멈춤: 쓰지 않았다. 감독이 확정 멈춤을 모른다(종료 코드 64, 장부 판 10 전 감독 이미지일 수 있다)", "감독 이미지가 장부 판 10을 담은 판인지 확인한다"],
+  ];
+  test.each(rows)("결과 %s: 종료 코드·머리 줄·다음 행동", async (name, resp, code, head, next) => {
+    const r = await cli([...WAIVE, "--apply"], waiveRules(resp));
+    expect([name, r.code]).toEqual([name, code]);
+    expect([name, r.json.body.split("\n")[0]]).toEqual([name, head]);
+    expect([name, r.json.next]).toEqual([name, next]);
+    expect(writeExec(r)).toEqual([WAIVE_EXEC]);
+  });
+
+  test("사용법(64): 아무것도 부르지 않는다", async () => {
+    const usage: [string[], string][] = [
+      [["--waive-finalize", "store_reset", "--executor", "diagnosis"], "실행 ID와 함께"],
+      [[RUN, "--waive-finalize", "store_reset"], "--executor"],
+      [[RUN, "--executor", "diagnosis", "--pod-replaced"], "--executor는 --waive-finalize와 함께"],
+      [[...WAIVE, "--pod-replaced"], "하나만"],
+      [[...WAIVE, "--store-reset"], "하나만"],
+      [[RUN, "--waive-finalize", "pod_replaced", "--executor", "diagnosis"], "store_reset"],
+      [[RUN, "--waive-finalize", "store_reset", "--executor", "supervisor"], "diagnosis"],
+    ];
+    for (const [argv, text] of usage) {
+      const r = await cli([...argv, "--apply"], waiveRules(releaseLine("waived", false, true)));
+      expect([argv.join(" "), r.code]).toEqual([argv.join(" "), 64]);
+      expect(JSON.stringify(r.json)).toContain(text);
+      expect(r.calls).toEqual([]);
+    }
+  });
+});
+
+describe("장부 판 10의 새 거절 이름: 쉬운 말과 원래 낱말", () => {
+  test("자리 풀기 쓰기에서 받은 넷 모두 ledger_refused:<이름>과 쉬운 말을 보인다", async () => {
+    const want: Record<string, string> = {
+      reported_after_pod: REPORTED_WHY,
+      not_operator_closed: "관리자가 파드 교체로 닫은 실행이 아니다",
+      waiver_exists: "그 실행은 이미 확정을 멈췄다",
+      finalize_not_due: "감독이 그 실행에 확정을 보내고 있지 않아 멈출 것이 없다",
+    };
+    for (const [name, why] of Object.entries(want)) {
+      const r = await cli([RUN, "--apply", "--pod-replaced"], [...supervisor(), ...worker(), rule(HOLDS_EXEC, holdsLine([run({ state: "unknown_running", next: "close_unconfirmed" })])), rule(CLOSE_EXEC(), entryExit(1, `olive admin: 감독이 요청을 거절했다(ledger_refused:${name})`))]);
+      expect([name, r.code]).toEqual([name, 1]);
+      expect(r.json.body.split("\n")[0]).toBe(`자리 풀기 거절(ledger_refused:${name}): ${why}. 적힌 것 없음, 자리는 그대로`);
+    }
+  });
 });

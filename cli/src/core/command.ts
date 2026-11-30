@@ -296,7 +296,7 @@ export type OliveWrite = {
 };
 
 // 올리브 감독 파드의 고정 관리 진입점(D-60). 동작 이름만 넘기고 ns·파드 라벨·컨테이너·진입점은 core 상수다.
-// holds는 자리 풀기(D-149 ④)의 읽기다. 자리 풀기 쓰기 넷은 동작 이름이 아니라 OliveReleaseCall로만 간다(값의 꼴을 어댑터가 본다).
+// holds는 자리 풀기(D-149 ④)의 읽기다. 자리 풀기 쓰기 다섯은 동작 이름이 아니라 OliveReleaseCall로만 간다(값의 꼴을 어댑터가 본다).
 export type OliveAdminAction = "status" | "test-job" | "holds";
 // 시험 작업 넣기의 값 여섯(OLIVE_TEST_JOB_FIELDS). 꼴은 OLIVE_TEST_JOB_VALUE이고 뜻은 감독이 본다.
 export type OliveTestJob = { owner: string; key: string; role: string; purpose: string; sourceRef: string; inputDigest: string };
@@ -333,13 +333,15 @@ export type OliveTestJobOutcome =
   | { state: "unknown"; pod: string }
   | OliveAdminExit;
 
-// 자리 풀기(D-149 ④). 감독 관리 통로의 olive-holds/v2(옛 판 v1)·olive-release/v1 꼴(olive src/supervisor/admin/protocol.ts)과 같은 칸이다.
+// 자리 풀기(D-149 ④). 감독 관리 통로의 olive-holds/v3(옛 판 v2·v1)·olive-release/v1 꼴(olive src/supervisor/admin/protocol.ts)과 같은 칸이다.
 export type OliveRunState = "queued" | "preparing" | "running" | "stopping" | "checking" | "ready_result" | "finalized" | "not_started" | "failed_stopped" | "unknown_running" | "cleanup_pending";
 // 감독이 앞 상태로 정한 다음 행동. 뜻은 olive README "감독 관리 통로"의 holds 표다.
 export type OliveHoldAction = "close_unconfirmed" | "abandon_result" | "wait_cleanup" | "close_store_reset" | "release_hold" | "none";
 // closableAt: 관리자 닫기가 닫을 수 있게 되는 시각(감독 시계 epoch ms). null이면 기다려도 닫히지 않는다.
 // checkingSince: checking 줄에만, 결과를 기다리기 시작한 장부 시각(감독 시계 epoch ms). 옛 판 v1 감독은 싣지 않아 늘 null이다.
 // stopReceiptId: checking 줄에만 있다(결과 포기에 그대로 넘긴다).
+// lastReportedAt: 지정 실행기가 같은 세대로 "아직 끝나지 않았다"고 알린 마지막 장부 시각(감독 시계 epoch ms). 관리자 닫기의 새 파드는
+// 이 시각 뒤에 떠야 한다. 알린 적이 없으면 null이고, 옛 판 v2·v1 감독은 싣지 않아 늘 null이다.
 export type OliveHoldRun = {
   runId: string;
   kind: "worker" | "session";
@@ -351,6 +353,7 @@ export type OliveHoldRun = {
   closableAt: number | null;
   checkingSince: number | null;
   stopReceiptId: string | null;
+  lastReportedAt: number | null;
   next: OliveHoldAction;
 };
 // heldAt: 관측을 적은 감독 시각(epoch ms). 바꾼 파드는 그 뒤에 떠야 한다.
@@ -363,9 +366,11 @@ export type OliveAbandonReason = "no_answer" | "not_known" | "unstorable";
 export type OliveReleaseCall =
   | { command: "close-unconfirmed" | "close-store-reset"; runId: string; fromState: OliveRunState; podName: string; podStartedAt: number }
   | { command: "abandon-result"; runId: string; reason: OliveAbandonReason; stopReceiptId: string }
-  | { command: "release-hold"; executorId: string; runId: string; runGeneration: number; observation: number; podName: string; podStartedAt: number };
-// released: 이 쓰기의 대상이 작업자 자리를 놓았다. slotFree: 쓰기 뒤에 따로 읽은 "작업자 자리를 쓸 수 있다"(null은 모름).
-export type OliveReleaseAnswer = { outcome: "closed" | "abandoned" | "hold_released"; runId: string; released: boolean; slotFree: boolean | null };
+  | { command: "release-hold"; executorId: string; runId: string; runGeneration: number; observation: number; podName: string; podStartedAt: number }
+  // 닫힌 실행의 확정 멈춤(장부 판 10). checkedBy는 장부의 목록이 늘 수 있어 칸이다. 대상 실행은 holds에 없으므로 앞 상태를 싣지 않는다.
+  | { command: "waive-finalize"; runId: string; checkedBy: "store_reset"; podName: string; podStartedAt: number };
+// released: 이 쓰기의 대상이 작업자 자리를 놓았다(확정 멈춤은 늘 false). slotFree: 쓰기 뒤에 따로 읽은 "작업자 자리를 쓸 수 있다"(null은 모름).
+export type OliveReleaseAnswer = { outcome: "closed" | "abandoned" | "hold_released" | "waived"; runId: string; released: boolean; slotFree: boolean | null };
 // unknown: holds는 결과를 읽지 못함, 쓰기는 적혔는지 모름이다. 실행 전 실패(파드를 읽지 못함)는 던진다.
 export type OliveHoldsOutcome = { state: "reported"; pod: string; holds: OliveHolds } | { state: "no-target"; target: OliveSupervisorMissing } | { state: "unknown"; pod: string | null } | OliveAdminExit;
 export type OliveReleaseOutcome = { state: "released"; pod: string; answer: OliveReleaseAnswer } | { state: "no-target"; target: OliveSupervisorMissing } | { state: "unknown"; pod: string | null } | OliveAdminExit;
