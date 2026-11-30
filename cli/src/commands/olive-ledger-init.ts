@@ -80,7 +80,7 @@ function shownContext(name: string): string {
   return `"${body}"`;
 }
 
-const target = (i: OliveLedgerInspection) => `대상: 문맥 ${i.context === null ? "모름" : shownContext(i.context)}, ${i.namespace}/${i.deployment}`;
+const target = (i: Pick<OliveLedgerInspection, "context" | "namespace" | "deployment">) => `대상: 문맥 ${i.context === null ? "모름" : shownContext(i.context)}, ${i.namespace}/${i.deployment}`;
 const jobLine = (j: OliveLedgerJob) => `Job: 이미지 ${j.image}, 장부 ${j.ledgerDir}(PVC ${j.pvc}), limits ${j.limits.cpu}·${j.limits.memory}`;
 const jobDetail = (j: OliveLedgerJob) => `Job ${j.namespace}/${j.name}, 기한 ${j.deadlineSec}초, 끝난 뒤 ${j.ttlSec}초면 스스로 지워짐`;
 const checkLines = (i: OliveLedgerInspection) => i.checks.map((c) => (c.ok ? `확인: ${OK_WORD[c.id]}` : `어긋남: ${failWord(c).line}`));
@@ -168,9 +168,10 @@ function applied(w: WriteCtx, verbose: boolean): Outcome {
   const j = r.job;
   if (r.state === "not-created") {
     const why = r.why === "exists" ? "같은 이름의 Job이 먼저 생겼다" : r.why === "forbidden" || r.why === "refused" ? "API 서버가 거절했다" : r.why === "not-run" ? "kubectl을 띄우지 못했다" : `kubectl ${r.why}`;
-    return { status: "failed", label: "만들지 못함", headline: `장부 초기화: Job을 만들지 못했다(${why}). 아무것도 돌지 않았다`, lines: verbose ? [jobLine(j)] : [], next: r.why === "exists" ? LEFTOVER_NEXT : `원인을 고친 뒤 다시: ${AGAIN}` };
+    return { status: "failed", label: "만들지 못함", headline: `장부 초기화: Job을 만들지 못했다(${why}). 아무것도 돌지 않았다`, lines: [target(r.target), ...(verbose ? [jobLine(j)] : [])], next: r.why === "exists" ? LEFTOVER_NEXT : `원인을 고친 뒤 다시: ${AGAIN}` };
   }
-  const tail = [cleanupLine(r.cleanup, j)].filter((l): l is string => l !== null);
+  // 쓰기를 한 결과에도 계획과 같은 대상 줄을 첫 줄 다음에 둔다. 값은 이 실행이 다시 읽어 실제로 쓴 문맥이다.
+  const tail = [target(r.target), cleanupLine(r.cleanup, j)].filter((l): l is string => l !== null);
   const more = verbose ? [jobLine(j), jobDetail(j), r.cleanup.state === "deleted" ? "Job을 지웠다" : null].filter((l): l is string => l !== null) : [];
   if (r.state === "created" || r.state === "exists") {
     const headline = r.state === "created" ? "장부 초기화: 장부를 만들었다" : "장부 초기화: 장부가 이미 있다(바꾸지 않았다)";

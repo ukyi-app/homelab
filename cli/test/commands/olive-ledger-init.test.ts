@@ -98,6 +98,7 @@ const deleteArgv = (ctx = CTX) => kubectlArgv([`--context=${ctx}`, "delete", "--
 const CREATE = createArgv();
 const DELETE = deleteArgv();
 const CURRENT = ["kubectl", "config", "current-context"];
+const TARGET_LINE = `대상: 문맥 ${CTX}, ${NS}/supervisor`;
 
 type World = {
   deploy?: Resp;
@@ -336,6 +337,7 @@ describe("--apply 판정", () => {
     expect(r.code).toBe(1);
     expect(r.json.body.split("\n")).toEqual([
       "장부 초기화: 결과 모름. 기다림 상한 안에 Job이 끝나지 않았다. 장부가 만들어졌을 수 있다",
+      TARGET_LINE,
       "Job olive-ledger-init을 지우지 않았다(아직 끝나지 않았다). 기한 300초에 끝나고, 끝난 뒤 600초면 스스로 지워진다",
       "마지막 파드 대기 사유 ImagePullBackOff",
     ]);
@@ -346,20 +348,20 @@ describe("--apply 판정", () => {
   test("지우기가 실패해도 판정은 그대로이고 ttl을 알린다", async () => {
     const r = await apply({ remove: { code: 1, stderr: `Error from server (Forbidden): ${CANARY}\n` } });
     expect(r.code).toBe(0);
-    expect(r.json.body.split("\n")).toEqual(["장부 초기화: 장부를 만들었다", "Job olive-ledger-init을 지우지 못했다(exit 1). 끝난 뒤 600초면 스스로 지워진다"]);
+    expect(r.json.body.split("\n")).toEqual(["장부 초기화: 장부를 만들었다", TARGET_LINE, "Job olive-ledger-init을 지우지 못했다(exit 1). 끝난 뒤 600초면 스스로 지워진다"]);
     expect(`${r.stdout}${r.stderr}`.includes(CANARY)).toBe(false);
   });
 
   test("지운 뒤에도 Job이 남으면 지우지 못한 것으로 알린다", async () => {
     const r = await apply({ jobs: [notFound(`jobs.batch "${JOB}"`), jobDoc(COMPLETE)] });
     expect(r.code).toBe(0);
-    expect(r.json.body.split("\n")[1]).toBe("Job olive-ledger-init을 지우지 못했다(still-there). 끝난 뒤 600초면 스스로 지워진다");
+    expect(r.json.body.split("\n")[2]).toBe("Job olive-ledger-init을 지우지 못했다(still-there). 끝난 뒤 600초면 스스로 지워진다");
   }, 30_000);
 
   test("만들기가 시간 초과면 결과 모름이고 기다리거나 지우지 않는다", async () => {
     const r = await apply({ create: { sleepMs: 3_500 } });
     expect(r.code).toBe(1);
-    expect(r.json.body.split("\n")).toEqual(["장부 초기화: 결과 모름. Job을 만들었는지 모른다(시간 초과). 장부가 만들어졌을 수 있다", "Job olive-ledger-init을 지우지 않았다(만들었는지 모른다). 있으면 끝난 뒤 600초면 스스로 지워진다"]);
+    expect(r.json.body.split("\n")).toEqual(["장부 초기화: 결과 모름. Job을 만들었는지 모른다(시간 초과). 장부가 만들어졌을 수 있다", TARGET_LINE, "Job olive-ledger-init을 지우지 않았다(만들었는지 모른다). 있으면 끝난 뒤 600초면 스스로 지워진다"]);
     expect(argvs(r, CREATE)).toHaveLength(1);
     expect(argvs(r, DELETE)).toEqual([]);
   }, 30_000);
@@ -380,16 +382,17 @@ describe("--apply 판정", () => {
   test("만들기를 API가 거절하면 1이고 기다리거나 지우지 않는다", async () => {
     const r = await apply({ create: { code: 1, stderr: `Error from server (Forbidden): ${CANARY}\n` } });
     expect(r.code).toBe(1);
-    expect(r.json.body).toBe("장부 초기화: Job을 만들지 못했다(API 서버가 거절했다). 아무것도 돌지 않았다");
+    expect(r.json.body.split("\n")).toEqual(["장부 초기화: Job을 만들지 못했다(API 서버가 거절했다). 아무것도 돌지 않았다", TARGET_LINE]);
     expect(argvs(r, DELETE)).toEqual([]);
   });
 
-  test("--verbose는 Job 자세히·종료 코드·지움을 보이고, 기본은 한 줄이다", async () => {
+  test("--verbose는 Job 자세히·종료 코드·지움을 보이고, 기본은 결과와 대상 두 줄이다", async () => {
     const short = await apply();
-    expect(short.json.body).toBe("장부 초기화: 장부를 만들었다");
+    expect(short.json.body.split("\n")).toEqual(["장부 초기화: 장부를 만들었다", TARGET_LINE]);
     const long = await apply({}, ["--verbose"]);
     expect(long.json.body.split("\n")).toEqual([
       "장부 초기화: 장부를 만들었다",
+      TARGET_LINE,
       `Job: 이미지 ${IMAGE}, 장부 /var/lib/olive(PVC ledger), limits 500m·768Mi`,
       `Job ${NS}/${JOB}, 기한 300초, 끝난 뒤 600초면 스스로 지워짐`,
       "Job을 지웠다",
@@ -484,7 +487,7 @@ describe("만들기 응답을 잃음", () => {
     for (const [name, create] of lost) {
       const r = await apply({ create });
       expect([name, r.code]).toEqual([name, 1]);
-      expect([name, r.json.body.split("\n")]).toEqual([name, ["장부 초기화: 결과 모름. Job을 만들었는지 모른다(만들기 응답을 받지 못했다). 장부가 만들어졌을 수 있다", "Job olive-ledger-init을 지우지 않았다(만들었는지 모른다). 있으면 끝난 뒤 600초면 스스로 지워진다"]]);
+      expect([name, r.json.body.split("\n")]).toEqual([name, ["장부 초기화: 결과 모름. Job을 만들었는지 모른다(만들기 응답을 받지 못했다). 장부가 만들어졌을 수 있다", TARGET_LINE, "Job olive-ledger-init을 지우지 않았다(만들었는지 모른다). 있으면 끝난 뒤 600초면 스스로 지워진다"]]);
       expect([name, argvs(r, CREATE).length, argvs(r, DELETE).length]).toEqual([name, 1, 0]);
       expect([name, r.calls.filter((c) => c.argv.includes(`batch.kubernetes.io/controller-uid=${JOB_UID}`)).length]).toEqual([name, 0]);
     }
@@ -506,12 +509,12 @@ describe("만들기 응답을 잃음", () => {
   test("API의 명확한 거절은 만들지 않음이다", async () => {
     for (const [word, stderr] of refusals) {
       const r = await apply({ create: { code: 1, stderr } });
-      expect([word, r.code, r.json.body]).toEqual([word, 1, "장부 초기화: Job을 만들지 못했다(API 서버가 거절했다). 아무것도 돌지 않았다"]);
+      expect([word, r.code, r.json.body.split("\n")]).toEqual([word, 1, ["장부 초기화: Job을 만들지 못했다(API 서버가 거절했다). 아무것도 돌지 않았다", TARGET_LINE]]);
       expect([word, argvs(r, DELETE).length]).toEqual([word, 0]);
       expect([word, `${r.stdout}${r.stderr}`.includes(CANARY)]).toEqual([word, false]);
     }
     const exists = await apply({ create: { code: 1, stderr: `Error from server (AlreadyExists): ${CANARY}\n` } });
-    expect(exists.json.body).toBe("장부 초기화: Job을 만들지 못했다(같은 이름의 Job이 먼저 생겼다). 아무것도 돌지 않았다");
+    expect(exists.json.body.split("\n")).toEqual(["장부 초기화: Job을 만들지 못했다(같은 이름의 Job이 먼저 생겼다). 아무것도 돌지 않았다", TARGET_LINE]);
   }, 60_000);
 });
 
@@ -550,6 +553,7 @@ describe("사유는 알려진 값만", () => {
     const wait = await apply({ jobs: [notFound(`jobs.batch "${JOB}"`), jobDoc([])], initPods: initPod({ waiting: { reason: "ReviewMarker" } }) });
     expect(wait.json.body.split("\n")).toEqual([
       "장부 초기화: 결과 모름. 기다림 상한 안에 Job이 끝나지 않았다. 장부가 만들어졌을 수 있다",
+      TARGET_LINE,
       "Job olive-ledger-init을 지우지 않았다(아직 끝나지 않았다). 기한 300초에 끝나고, 끝난 뒤 600초면 스스로 지워진다",
     ]);
   }, 30_000);
@@ -626,7 +630,7 @@ describe("문맥 이름", () => {
       expect([ctx, p.json.body.split("\n")[1]]).toEqual([ctx, `대상: 문맥 ${label}, ${NS}/supervisor`]);
       expectPlanReadOnly(p);
       const a = await apply({ ctx });
-      expect([ctx, a.code, a.json.body, a.unmatched.map((c) => c.argv)]).toEqual([ctx, 0, "장부 초기화: 장부를 만들었다", []]);
+      expect([ctx, a.code, a.json.body, a.unmatched.map((c) => c.argv)]).toEqual([ctx, 0, `장부 초기화: 장부를 만들었다\n대상: 문맥 ${label}, ${NS}/supervisor`, []]);
       expect([ctx, argvs(a, createArgv(ctx)).length, argvs(a, deleteArgv(ctx)).length]).toEqual([ctx, 1, 1]);
       for (const r of [p, a]) {
         const kubectl = r.calls.filter((c) => c.argv[0] === "kubectl");
@@ -794,4 +798,52 @@ describe("Job 없이 남은 파드", () => {
     const job = await plan({ jobs: [jobDoc(COMPLETE)] });
     expect(job.json.next).toBe("지난 초기화의 결과를 확인하고 Job을 지운 뒤 다시: homelab olive ledger-init(끝난 Job은 끝난 뒤 600초면 스스로 지워진다)");
   });
+});
+
+describe("--apply의 대상 줄", () => {
+  const ended = (code: number): World => ({ jobs: [notFound(`jobs.batch "${JOB}"`), jobDoc(code === 0 ? COMPLETE : FAILED), notFound(`jobs.batch "${JOB}"`)], initPods: exited(code) });
+  const rows: [string, World, number][] = [
+    ["만듦", {}, 0],
+    ["이미 있음", ended(90), 0],
+    ["실패", ended(94), 1],
+    ["결과 모름", { create: { code: 1, stderr: "error: Post \"https://example.invalid/apis/batch/v1/namespaces/olive-control/jobs\": unexpected EOF\n" } }, 1],
+    ["만들지 못함", { create: { code: 1, stderr: "Error from server (Forbidden): jobs.batch is forbidden\n" } }, 1],
+    ["확인 어긋남", { deploy: json(deployment({ replicas: 1 })) }, 1],
+  ];
+  test("쓰기를 한 결과마다 첫 줄 다음이 계획과 같은 대상 줄이다(기본·--verbose)", async () => {
+    for (const [name, w, code] of rows) {
+      for (const extra of [[], ["--verbose"]]) {
+        const r = await apply(w, extra);
+        expect([name, extra, r.code, r.json.body.split("\n")[1]]).toEqual([name, extra, code, TARGET_LINE]);
+      }
+    }
+  }, 120_000);
+
+  test("대상 줄은 --apply가 다시 읽은 문맥이다(계획 때와 문맥이 바뀌어도)", async () => {
+    const p = await plan({ ctx: "plan-cluster" });
+    expect(p.json.body.split("\n")[1]).toBe(`대상: 문맥 plan-cluster, ${NS}/supervisor`);
+    const a = await apply({ ctx: "apply-cluster" });
+    expect([a.code, a.json.body.split("\n")]).toEqual([0, ["장부 초기화: 장부를 만들었다", `대상: 문맥 apply-cluster, ${NS}/supervisor`]]);
+    const human = await runCli(["olive", "ledger-init", "--apply"], world({ ctx: "apply-cluster" }));
+    expect([human.code, `${human.stdout}${human.stderr}`.includes(`대상: 문맥 apply-cluster, ${NS}/supervisor`)]).toEqual([0, true]);
+  }, 60_000);
+
+  test("--apply의 대상 줄도 계획과 같은 규칙으로 인용·이스케이프한다", async () => {
+    const names: [string, string][] = [
+      ["ctx\u200b", '"ctx\\u{200b}"'],
+      ['a"b', '"a\\"b"'],
+      [" test-cluster ", '" test-cluster "'],
+    ];
+    for (const [ctx, label] of names) {
+      const a = await apply({ ctx });
+      expect([ctx, a.code, a.json.body.split("\n")[1]]).toEqual([ctx, 0, `대상: 문맥 ${label}, ${NS}/supervisor`]);
+    }
+  }, 60_000);
+
+  test("클러스터를 읽지 못하거나 문맥을 정하지 못하면 대상 줄을 꾸며 내지 않는다", async () => {
+    for (const w of [{ context: { stdout: "" } }, { deploy: { code: 1, stderr: "error: connection refused\n" } }] as World[]) {
+      const r = await apply(w);
+      expect([r.code, r.json.body.includes("대상:")]).toEqual([1, false]);
+    }
+  }, 60_000);
 });

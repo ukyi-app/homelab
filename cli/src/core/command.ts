@@ -403,17 +403,19 @@ export type OliveLedgerJob = { namespace: string; name: string; image: string; l
 // job은 감독 Deployment의 꼴을 읽어 Job을 만들 수 있을 때만 있다. context가 null이면 kubectl 문맥을 정하지 못해 아무것도 읽지 않았다
 // (checks가 비어 있다). 문맥이 있으면 그 실행의 모든 kubectl 호출이 그 문맥으로 갔다.
 export type OliveLedgerInspection = { context: string | null; namespace: string; deployment: string; checks: OliveLedgerCheck[]; job: OliveLedgerJob | null };
+// 확인을 통과해 쓰기에 들어간 실행의 대상. run()이 그 실행에서 다시 읽은 문맥이고, 만들기·기다림·지우기가 모두 이 문맥으로 갔다.
+export type OliveLedgerTarget = { context: string; namespace: string; deployment: string };
 // deleted: 판정 뒤 지웠다. kept: 끝나지 않았거나 만들었는지 몰라 지우지 않았다. failed: 지우기를 확인하지 못했다.
 export type OliveLedgerCleanup = { state: "deleted" } | { state: "kept" | "failed"; why: string };
 // blocked: 확인이 어긋나 Job을 만들지 않았다. not-created: 만들기를 API가 거절했거나 kubectl을 띄우지 못했다(파드 없음).
 // created(종료 0)·exists(90)는 성공, failed는 그 밖의 종료 코드, unknown은 종료 코드를 확인하지 못했다(장부가 만들어졌을 수 있다).
 export type OliveLedgerOutcome =
   | { state: "blocked"; inspection: OliveLedgerInspection }
-  | { state: "not-created"; job: OliveLedgerJob; why: string }
-  | { state: "created"; job: OliveLedgerJob; cleanup: OliveLedgerCleanup }
-  | { state: "exists"; job: OliveLedgerJob; cleanup: OliveLedgerCleanup }
-  | { state: "failed"; job: OliveLedgerJob; code: number; reason: string | null; kubelet: string | null; cleanup: OliveLedgerCleanup }
-  | { state: "unknown"; job: OliveLedgerJob; why: string; waiting: string | null; cleanup: OliveLedgerCleanup };
+  | { state: "not-created"; target: OliveLedgerTarget; job: OliveLedgerJob; why: string }
+  | { state: "created"; target: OliveLedgerTarget; job: OliveLedgerJob; cleanup: OliveLedgerCleanup }
+  | { state: "exists"; target: OliveLedgerTarget; job: OliveLedgerJob; cleanup: OliveLedgerCleanup }
+  | { state: "failed"; target: OliveLedgerTarget; job: OliveLedgerJob; code: number; reason: string | null; kubelet: string | null; cleanup: OliveLedgerCleanup }
+  | { state: "unknown"; target: OliveLedgerTarget; job: OliveLedgerJob; why: string; waiting: string | null; cleanup: OliveLedgerCleanup };
 export type OliveLedgerRead = {
   // 읽기만 한다. 읽지 못하면 던지고, 시간 초과는 ExecTimeout이다.
   inspect(): OliveLedgerInspection;

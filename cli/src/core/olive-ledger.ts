@@ -440,20 +440,21 @@ export function oliveLedgerWrite(writeExec: Exec, baseReadExec: Exec, opts: Oliv
       const seen = inspect(baseReadExec);
       if (seen.context === null || seen.checks.some((c) => !c.ok) || seen.job === null || seen.manifest === null) return { state: "blocked", inspection: publicView(seen) };
       const job = seen.job;
+      const target = { context: seen.context, namespace: seen.namespace, deployment: seen.deployment };
       // 확인에 쓴 그 문맥으로만 만들고, 기다리고, 지운다.
       const exec = pinned(writeExec, seen.context);
       const readExec = pinned(baseReadExec, seen.context);
       const x: ExecResult = run(exec, ["-n", OLIVE_ADMIN_NS, "create", "-f", "-", "-o", "json"], { input: jsonStringify(seen.manifest) });
-      if (x.errKind === "timeout") return { state: "unknown", job, why: "create-timeout", waiting: null, cleanup: { state: "kept", why: "unknown" } };
+      if (x.errKind === "timeout") return { state: "unknown", target, job, why: "create-timeout", waiting: null, cleanup: { state: "kept", why: "unknown" } };
       // kubectl을 띄우지 못했으면 요청이 나가지 않았다.
-      if (x.errKind === "not-found" || x.errKind === "spawn") return { state: "not-created", job, why: "not-run" };
+      if (x.errKind === "not-found" || x.errKind === "spawn") return { state: "not-created", target, job, why: "not-run" };
       if (x.code !== 0) {
         // 만들지 않았다고 말할 수 있는 것은 API 서버가 요청을 거절했다는 응답뿐이다. 응답 기한·EOF·연결 끊김·서버 오류는
         // 서버가 Job을 저장한 뒤 응답만 잃었을 수 있어 결과 모름이고, uid가 없으니 지우거나 다시 만들지 않는다.
         const top = topError(x.stderr);
         const refused = REFUSED.find(([re]) => re.test(top))?.[1];
-        if (refused === undefined) return { state: "unknown", job, why: "create-lost", waiting: null, cleanup: { state: "kept", why: "unknown" } };
-        return { state: "not-created", job, why: refused };
+        if (refused === undefined) return { state: "unknown", target, job, why: "create-lost", waiting: null, cleanup: { state: "kept", why: "unknown" } };
+        return { state: "not-created", target, job, why: refused };
       }
       let created: any;
       try {
@@ -462,7 +463,7 @@ export function oliveLedgerWrite(writeExec: Exec, baseReadExec: Exec, opts: Oliv
         created = null;
       }
       const uid = created?.metadata?.uid;
-      if (created?.kind !== "Job" || created?.metadata?.name !== LEDGER_INIT_JOB || typeof uid !== "string" || !POD_UID.test(uid)) return { state: "unknown", job, why: "create-unread", waiting: null, cleanup: { state: "kept", why: "unknown" } };
+      if (created?.kind !== "Job" || created?.metadata?.name !== LEDGER_INIT_JOB || typeof uid !== "string" || !POD_UID.test(uid)) return { state: "unknown", target, job, why: "create-unread", waiting: null, cleanup: { state: "kept", why: "unknown" } };
 
       const until = Date.now() + cap(WAIT_MS);
       const left = () => until - Date.now();
@@ -478,23 +479,23 @@ export function oliveLedgerWrite(writeExec: Exec, baseReadExec: Exec, opts: Oliv
           // 남은 시간을 다 써서 끊긴 조회는 새 관측이 아니다. 그 앞 조회의 결과(읽음·읽지 못함·아직 못 읽음)를 그대로 둔다.
           if (!(e instanceof ExecTimeout && left() <= 0)) unread = true;
         }
-        if (w.gone) return { state: "unknown", job, why: "gone", waiting: w.waiting, cleanup: { state: "deleted" } };
+        if (w.gone) return { state: "unknown", target, job, why: "gone", waiting: w.waiting, cleanup: { state: "deleted" } };
         if (!unread && w.terminal !== null) break;
         if (Date.now() + pollMs > until) {
           // Job이 끝난 것은 읽었는데 파드 종료 코드를 끝내 읽지 못했다. "아직 끝나지 않았다"가 아니다. 지우면 파드까지 사라져
           // 사람이 종료 코드를 확인할 수 없어 남긴다(ttl이 치운다).
-          if (ended.terminal !== null) return { state: "unknown", job, why: `${ended.terminal}-unread`, waiting: w.waiting, cleanup: { state: "kept", why: "exit-unread" } };
+          if (ended.terminal !== null) return { state: "unknown", target, job, why: `${ended.terminal}-unread`, waiting: w.waiting, cleanup: { state: "kept", why: "exit-unread" } };
           // 끝나지 않은 Job은 지우지 않는다(아직 쓰는 중일 수 있다). 기한이 끝내고 ttl이 치운다.
-          return { state: "unknown", job, why: unread ? "unread" : "wait", waiting: w.waiting, cleanup: { state: "kept", why: unread ? "unread" : "running" } };
+          return { state: "unknown", target, job, why: unread ? "unread" : "wait", waiting: w.waiting, cleanup: { state: "kept", why: unread ? "unread" : "running" } };
         }
         Bun.sleepSync(pollMs);
       }
       // 상한 뒤에 끝난 관측은 판정에 쓰지 않는다(상한은 조회 시간까지 센다). 끝난 Job이라 지우기는 하고, 그 기다림은 따로 센다.
       const verdict: Verdict = left() < 0 ? { state: "unknown", why: "wait" } : judge(w, uid);
       const cleanup = remove(exec, readExec, uid);
-      if (verdict.state === "unknown") return { state: "unknown", job, why: verdict.why, waiting: w.waiting, cleanup };
-      if (verdict.state === "failed") return { state: "failed", job, code: verdict.code, reason: verdict.reason, kubelet: verdict.kubelet, cleanup };
-      return verdict.state === "created" ? { state: "created", job, cleanup } : { state: "exists", job, cleanup };
+      if (verdict.state === "unknown") return { state: "unknown", target, job, why: verdict.why, waiting: w.waiting, cleanup };
+      if (verdict.state === "failed") return { state: "failed", target, job, code: verdict.code, reason: verdict.reason, kubelet: verdict.kubelet, cleanup };
+      return verdict.state === "created" ? { state: "created", target, job, cleanup } : { state: "exists", target, job, cleanup };
     },
   };
 }
