@@ -141,6 +141,7 @@ describe("holds 답 파서(olive-holds/v2, 옛 판 v1)", () => {
 describe("release 답 파서(olive-release/v1)", () => {
   test("칸 다섯, slotFree는 true·false·null", () => {
     for (const slotFree of [true, false, null]) expect(parseRelease(line({ schema: OLIVE_ADMIN_RELEASE_SCHEMA, outcome: "closed", runId: RUN, released: true, slotFree }))).toEqual({ outcome: "closed", runId: RUN, released: true, slotFree });
+    expect(parseRelease(line({ schema: OLIVE_ADMIN_RELEASE_SCHEMA, outcome: "waived", runId: RUN, released: false, slotFree: true }))).toEqual({ outcome: "waived", runId: RUN, released: false, slotFree: true });
   });
   test("모르는 판·outcome·꼴은 던진다", () => {
     const good = { schema: OLIVE_ADMIN_RELEASE_SCHEMA, outcome: "closed", runId: RUN, released: true, slotFree: true };
@@ -156,8 +157,9 @@ describe("자리 풀기 쓰기 argv와 답 대조", () => {
     [{ command: "abandon-result", runId: RUN, reason: "not_known", stopReceiptId: STOP }, ["abandon-result", RUN, "not_known", STOP]],
     [{ command: "close-store-reset", runId: RUN, fromState: "ready_result", podName: W_POD, podStartedAt: 1764227405000 }, ["close-store-reset", RUN, "ready_result", W_POD, "1764227405000"]],
     [{ command: "release-hold", executorId: EXECUTOR, runId: RUN, runGeneration: 2, observation: 0, podName: W_POD, podStartedAt: 1764227405000 }, ["release-hold", EXECUTOR, RUN, "2", "0", W_POD, "1764227405000"]],
+    [{ command: "waive-finalize", executorId: EXECUTOR, runId: RUN, checkedBy: "store_reset", podName: W_POD, podStartedAt: 1764227405000 }, ["waive-finalize", EXECUTOR, RUN, "store_reset", W_POD, "1764227405000"]],
   ];
-  const answer: Record<string, [string, boolean, boolean | null]> = { "close-unconfirmed": ["closed", true, false], "abandon-result": ["abandoned", false, null], "close-store-reset": ["closed", true, true], "release-hold": ["hold_released", true, null] };
+  const answer: Record<string, [string, boolean, boolean | null]> = { "close-unconfirmed": ["closed", true, false], "abandon-result": ["abandoned", false, null], "close-store-reset": ["closed", true, true], "release-hold": ["hold_released", true, null], "waive-finalize": ["waived", false, true] };
 
   test("명령 이름 뒤에 감독 통로의 칸 차례로 값이 들어가고, 맞는 답이면 released다", async () => {
     for (const [call, words] of calls) {
@@ -177,6 +179,8 @@ describe("자리 풀기 쓰기 argv와 답 대조", () => {
       [close, calls[0]![1], { outcome: "hold_released", runId: RUN, released: true, slotFree: true }],
       [close, calls[0]![1], { outcome: "closed", runId: RUN, released: false, slotFree: true }],
       [abandon, abandonWords, { outcome: "abandoned", runId: RUN, released: false, slotFree: true }],
+      [calls[4]![0], calls[4]![1], { outcome: "waived", runId: RUN, released: true, slotFree: true }],
+      [calls[4]![0], calls[4]![1], { outcome: "closed", runId: RUN, released: false, slotFree: true }],
     ];
     for (const [call, words, doc] of rows) {
       const { ctx } = testCtx("apply", [...supervisor(), rule([...ENTRY, ...words], { stdout: line({ schema: OLIVE_ADMIN_RELEASE_SCHEMA, ...doc }) })]);
@@ -204,6 +208,9 @@ describe("자리 풀기 쓰기 argv와 답 대조", () => {
       { ...hold, observation: -1 },
       { ...hold, runGeneration: Number.MAX_SAFE_INTEGER + 1 },
       { ...hold, executorId: "e".repeat(200), podName: "p".repeat(253) + "x".repeat(600) },
+      { ...(calls[4]![0] as any), checkedBy: "pod_replaced" },
+      { ...(calls[4]![0] as any), checkedBy: undefined },
+      { ...(calls[4]![0] as any), podStartedAt: 0 },
       null,
       "close-unconfirmed",
     ];
@@ -240,7 +247,19 @@ describe("자리 풀기 쓰기 argv와 답 대조", () => {
 
   test("장부 거절 이름 목록이 olive 통로의 LEDGER_REFUSALS와 같은 수·이름이다(자리 풀기가 쓰는 이름 포함)", () => {
     for (const name of ["start_may_launch", "pod_started_too_early", "not_checking", "stop_unconfirmed", "slot_not_held", "report_pending", "outcome_unknown", "failed_at_unknown", "stop_confirmed", "run_ended", "unknown_run"]) expect(OLIVE_LEDGER_REFUSALS).toContain(name);
-    expect(new Set(OLIVE_LEDGER_REFUSALS).size).toBe(48);
+    // 장부 판 10의 셋은 목록 끝에 더한다(olive protocol.ts와 같은 차례).
+    expect(OLIVE_LEDGER_REFUSALS.slice(-3)).toEqual(["not_operator_closed", "waiver_exists", "finalize_not_due"]);
+    expect(OLIVE_LEDGER_REFUSALS).not.toContain("reported_after_pod");
+    expect(new Set(OLIVE_LEDGER_REFUSALS).size).toBe(51);
+  });
+
+  test("장부 판 10의 거절 이름 셋을 사유로 읽는다", async () => {
+    const [call, words] = calls[4]!;
+    for (const name of ["not_operator_closed", "waiver_exists", "finalize_not_due"]) {
+      const { ctx } = testCtx("apply", [...supervisor(), rule([...ENTRY, ...words], { code: 1, stderr: `olive admin: 감독이 요청을 거절했다(ledger_refused:${name})\ncommand terminated with exit code 1\n` })]);
+      const { value } = await applyWith(ctx, (w) => w.oliveAdmin.release(call));
+      expect(value).toEqual({ state: "exit", pod: POD, code: 1, reason: { kind: "refused", word: "ledger_refused", detail: name } } as any);
+    }
   });
 });
 

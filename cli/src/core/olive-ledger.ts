@@ -12,6 +12,7 @@
 import type { OliveLedgerCheck, OliveLedgerCleanup, OliveLedgerInspection, OliveLedgerJob, OliveLedgerOutcome, OliveLedgerRead, OliveLedgerWrite } from "./command";
 import { ExecTimeout, why, type Exec, type ExecResult } from "./exec";
 import { entries, isArray, jsonParse, jsonStringify } from "./intrinsics";
+import { currentContext, pinned } from "./kube-context";
 import { kubectlArgv } from "./kubectl";
 import { OLIVE_ADMIN_CONTAINER, OLIVE_ADMIN_DEPLOYMENT, OLIVE_ADMIN_NS } from "./olive-admin";
 import { oliveRead, POD_UID } from "./olive";
@@ -81,27 +82,6 @@ const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" &&
 const isName = (v: unknown): v is string => typeof v === "string" && v.length <= 253 && NAME.test(v);
 const posInt = (v: unknown, min: number) => Number.isSafeInteger(v) && (v as number) >= min;
 const run = (exec: Exec, args: string[], opts: Parameters<Exec>[1] = {}) => exec(kubectlArgv(args), opts);
-// 문맥 이름은 kubeconfig 맵의 키라 한글·공백도 그대로 이름이다. 다듬으면(trim 등) 다른 문맥을 고를 수 있다.
-// 제어 문자(줄바꿈 포함)와 U+FFFD(UTF-8로 읽지 못한 바이트)가 있으면 그 이름을 그대로 옮겼다고 볼 수 없어 받지 않는다.
-const BAD_CONTEXT = /[\p{Cc}\uFFFD]/u;
-
-// kubectl config current-context는 이름 뒤에 줄바꿈 하나를 붙여 낸다. 그 하나만 떼고, 줄바꿈이 없으면 잘린 출력일 수 있어 받지 않는다.
-function currentContext(exec: Exec): string | null {
-  const r = exec(["kubectl", "config", "current-context"]);
-  if (r.errKind === "not-found") throw new Error("kubectl이 없다");
-  if (r.code !== 0 || !r.stdout.endsWith("\n")) return null;
-  const name = r.stdout.slice(0, -1);
-  return name !== "" && !BAD_CONTEXT.test(name) ? name : null;
-}
-
-// 받은 exec의 kubectl 호출마다 같은 문맥을 붙인다. olive.ts의 자물쇠 조회도 이 exec를 받아 같은 문맥으로 간다.
-function pinned(exec: Exec, context: string): Exec {
-  return (argv, opts) => {
-    if (argv[0] !== "kubectl") throw new Error("장부 초기화는 kubectl만 부른다");
-    return exec(["kubectl", `--context=${context}`, ...argv.slice(1)], opts);
-  };
-}
-
 // 한 객체 읽기. 없으면 null, 시간 초과는 ExecTimeout, 그 밖의 실패와 다른 객체는 던진다.
 function getDoc(exec: Exec, resource: string, name: string, kind: string, opts: Parameters<Exec>[1] = {}): any | null {
   const r = run(exec, ["-n", OLIVE_ADMIN_NS, "get", resource, name, "-o", "json"], opts);
