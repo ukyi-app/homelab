@@ -1,6 +1,6 @@
 // homelab olive release(관리자 자리 풀기). 실제 클러스터·감독에 닿지 않는다: kubectl은 PATH 스텁이고 감독 진입점의 답은 가짜다.
 import { describe, expect, test } from "bun:test";
-import { waitedLine } from "../../src/commands/olive-release";
+import { reportedLine, waitedLine } from "../../src/commands/olive-release";
 import { expectNoSecrets, expectPlanReadOnly, kubectlRule, rule, runCli, type Call, type Resp, type Rule } from "../harness";
 
 const POD = "supervisor-7c9d8f6b5-x2k4q";
@@ -9,7 +9,11 @@ const DEPLOY_UID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const RS_UID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const POD_UID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const SELECTOR = "app.kubernetes.io/name=olive,app.kubernetes.io/component=supervisor,homelab.ukyi.app/olive-target=supervisor";
-const ENTRY = ["kubectl", "-n", "olive-control", "exec", POD, "-c", "supervisor", "--request-timeout=20s", "--", "bun", "src/main/admin.ts"];
+// 한 실행의 kubectl 호출은 시작에 한 번 읽은 문맥을 --context로 받는다(current-context 한 번만 예외).
+const CTX = "homelab";
+const PIN = `--context=${CTX}`;
+const CURRENT = ["kubectl", "config", "current-context"];
+const ENTRY = ["kubectl", PIN, "-n", "olive-control", "exec", POD, "-c", "supervisor", "--request-timeout=20s", "--", "bun", "src/main/admin.ts"];
 const HOLDS_EXEC = [...ENTRY, "holds"];
 
 // 작업자 실행기(대상 목록의 diagnosis 줄).
@@ -50,19 +54,23 @@ const workerPod = (o: WPod = {}) => ({
   status: { phase: o.phase ?? "Running", conditions: [{ type: "Ready", status: "True" }] },
 });
 
-function supervisor(): Rule[] {
+// context: current-context의 답(차례대로). 앞의 것만 이 시험의 문맥이다.
+function supervisor(context: Resp | Resp[] = { stdout: `${CTX}\n` }, ctx = CTX): Rule[] {
+  const pin = `--context=${ctx}`;
   return [
-    kubectlRule(["-n", "olive-control", "get", "pods", "-l", SELECTOR, "-o", "json"], list(supPod)),
-    kubectlRule(["-n", "olive-control", "get", "deployments.apps", "supervisor", "-o", "json"], json({ apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "supervisor", namespace: "olive-control", uid: DEPLOY_UID } })),
-    kubectlRule(["-n", "olive-control", "get", "replicasets.apps", RS, "-o", "json"], json({ apiVersion: "apps/v1", kind: "ReplicaSet", metadata: { name: RS, namespace: "olive-control", uid: RS_UID, ownerReferences: [{ apiVersion: "apps/v1", kind: "Deployment", name: "supervisor", uid: DEPLOY_UID, controller: true }] } })),
+    rule(CURRENT, context),
+    kubectlRule([pin, "-n", "olive-control", "get", "pods", "-l", SELECTOR, "-o", "json"], list(supPod)),
+    kubectlRule([pin, "-n", "olive-control", "get", "deployments.apps", "supervisor", "-o", "json"], json({ apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "supervisor", namespace: "olive-control", uid: DEPLOY_UID } })),
+    kubectlRule([pin, "-n", "olive-control", "get", "replicasets.apps", RS, "-o", "json"], json({ apiVersion: "apps/v1", kind: "ReplicaSet", metadata: { name: RS, namespace: "olive-control", uid: RS_UID, ownerReferences: [{ apiVersion: "apps/v1", kind: "Deployment", name: "supervisor", uid: DEPLOY_UID, controller: true }] } })),
   ];
 }
 
-function worker(pods: Resp = list(workerPod())): Rule[] {
+function worker(pods: Resp = list(workerPod()), ctx = CTX): Rule[] {
+  const pin = `--context=${ctx}`;
   return [
-    kubectlRule(["-n", W_NS, "get", "pods", "-l", W_SELECTOR, "-o", "json"], pods),
-    kubectlRule(["-n", W_NS, "get", "deployments.apps", "executor", "-o", "json"], json({ apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "executor", namespace: W_NS, uid: W_DEPLOY_UID } })),
-    kubectlRule(["-n", W_NS, "get", "replicasets.apps", W_RS, "-o", "json"], json({ apiVersion: "apps/v1", kind: "ReplicaSet", metadata: { name: W_RS, namespace: W_NS, uid: W_RS_UID, ownerReferences: [{ apiVersion: "apps/v1", kind: "Deployment", name: "executor", uid: W_DEPLOY_UID, controller: true }] } })),
+    kubectlRule([pin, "-n", W_NS, "get", "pods", "-l", W_SELECTOR, "-o", "json"], pods),
+    kubectlRule([pin, "-n", W_NS, "get", "deployments.apps", "executor", "-o", "json"], json({ apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "executor", namespace: W_NS, uid: W_DEPLOY_UID } })),
+    kubectlRule([pin, "-n", W_NS, "get", "replicasets.apps", W_RS, "-o", "json"], json({ apiVersion: "apps/v1", kind: "ReplicaSet", metadata: { name: W_RS, namespace: W_NS, uid: W_RS_UID, ownerReferences: [{ apiVersion: "apps/v1", kind: "Deployment", name: "executor", uid: W_DEPLOY_UID, controller: true }] } })),
   ];
 }
 
@@ -165,7 +173,8 @@ describe("--apply 목록: 읽기만 한다", () => {
     expect(body).toContain("관리자 닫기로 닫히지 않는다(기다려도 풀리지 않는다, 남은 길은 장부 초기화)");
     expect(body).toContain(`절차 3) homelab olive release ${R(8)} --apply --pod-replaced --observation 4`);
     expect(body).toContain("실행기 쪽: 감독 장부의 자리가 풀려도");
-    expect(body).not.toContain(EXECUTOR);
+    // 확정 멈춤에 붙여 쓸 값이라 닫기 안내(close_unconfirmed)에만 장부 실행기 ID를 보인다.
+    expect(body.split("\n").filter((l) => l.includes(EXECUTOR))).toEqual([`  실행기 ID: ${EXECUTOR}(닫은 뒤 확정 멈춤을 쓰면 --executor에 그대로)`]);
   });
 
   test("자리가 없으면 한 줄, --verbose는 실행기 ID·시각을 더한다", async () => {
@@ -289,6 +298,7 @@ describe("--apply 쓰기: 앞 상태를 다시 읽고 맞는 쓰기 하나", () 
       `자리 풀기: 실행 ${RUN}를 실패로 닫았다`,
       "그 실행의 자리를 놓았다: 예",
       "작업자 자리 사용 가능: 아니오",
+      `닫은 실행의 실행기 ID: ${EXECUTOR}(뒤에 확정 멈춤을 쓰면 --executor에 그대로)`,
       "실행기 쪽: 감독 장부의 자리가 풀려도 실행기 저장소에 그 기록이 남아 있으면 실행기가 새 시작을 거절할 수 있다(이 명령은 실행기 저장소를 보지 않는다)",
     ]);
     expect(r.json.next).toBe("homelab olive release --apply로 남은 자리를 본다");
@@ -524,6 +534,19 @@ describe("마지막 보고(olive-holds/v3의 lastReportedAt)", () => {
       expect(r.json.body).toContain("판이 다를 수 있다");
     }
   });
+
+  test("날짜로 바꿀 수 없는 큰 시각은 값과 표시 범위 밖을 보이고 다른 줄을 막지 않는다", async () => {
+    const huge = Number.MAX_SAFE_INTEGER;
+    expect(reportedLine(huge, Date.now())).toBe(`마지막 보고(실행기가 이 실행을 아직 돌고 있다고 알림): 모름(${huge}(시각 표시 범위 밖)이 이 컴퓨터 시계의 지금보다 늦다)`);
+    const R = (n: number) => `3f2a9c41-5b6d-4e7f-8a9b-0c1d2e3f4a5${n}`;
+    const runs = [v3run({ runId: R(1), state: "unknown_running", next: "close_unconfirmed" }, huge), v3run({ runId: R(2), state: "unknown_running", next: "close_unconfirmed" }, null)];
+    for (const verbose of [[], ["--verbose"]]) {
+      const r = await cli(["--apply", ...verbose], [...supervisor(), rule(HOLDS_EXEC, holdsLineV3(runs))]);
+      expect([verbose.join(""), r.code]).toEqual([verbose.join(""), 0]);
+      expect(r.json.body).toContain(`${huge}(시각 표시 범위 밖)`);
+      expect(r.json.body).toContain(`실행 ${R(2)}(diagnosis 실행기): 끝났는지 모름(unknown_running)`);
+    }
+  });
 });
 
 describe("관리자 닫기의 사전 확인: 새 파드는 마지막 보고 뒤에 떠야 한다", () => {
@@ -537,7 +560,7 @@ describe("관리자 닫기의 사전 확인: 새 파드는 마지막 보고 뒤�
       const body: string = r.json.body;
       expect(body.split("\n")[0]).toBe(`자리 풀기: 쓰지 않았다. ${REPORTED_WHY}(마지막 보고 ${kst(last)}, 새 파드 ${kst(CREATED_MS)})`);
       expect(body).toContain("새 파드도 계속 알리면: 그 실행기 저장소를 비우고 새 저장소 ID로 작업자 파드를 새로 띄운 뒤 다시 실행한다");
-      expect(body).toContain("--waive-finalize store_reset");
+      expect(body).toContain(`닫은 뒤 작업자 파드만 한 번 더 바꾸고(저장소는 다시 비우지 않는다) homelab olive release ${RUN} --waive-finalize store_reset --executor ${EXECUTOR} --apply로 확정 재전송을 멈춘다`);
       expect(r.json.next).toBe(`${kst(last)} 뒤에 작업자 파드를 한 번 더 바꾼 뒤 같은 명령을 다시 실행한다`);
     }
   });
@@ -561,13 +584,27 @@ describe("관리자 닫기의 사전 확인: 새 파드는 마지막 보고 뒤�
     expect(body).toContain("새 파드도 계속 알리면: 그 실행기 저장소를 비우고 새 저장소 ID로 작업자 파드를 새로 띄운 뒤 다시 실행한다");
     expect(r.json.next).toBe("homelab olive release --apply로 마지막 보고 시각을 다시 읽고, 그 뒤에 작업자 파드를 한 번 더 바꾼 뒤 같은 명령을 다시 실행한다");
   });
+
+  test("파드 < 닫을 수 있는 시각 < 마지막 보고면 두 조건과 저장소 비움 절차를 함께 보이고 쓰지 않는다", async () => {
+    const closable = CREATED_MS + 1_000;
+    const last = CREATED_MS + 9_000;
+    const runs = [v3run({ state: "unknown_running", next: "close_unconfirmed", closableAt: closable }, last)];
+    const r = await cli([RUN, "--apply", "--pod-replaced"], [...supervisor(), ...worker(), rule(HOLDS_EXEC, holdsLineV3(runs)), rule(CLOSE_EXEC(), releaseLine("closed", true, true))]);
+    expect(r.code).toBe(1);
+    expect(writeExec(r)).toEqual([]);
+    const body: string = r.json.body;
+    expect(body.split("\n")[0]).toBe(`자리 풀기: 쓰지 않았다. 새 파드가 닫을 수 있는 시각(${kst(closable)}) 전에 떴고, 마지막 보고(${kst(last)}) 뒤에 뜨지도 않았다(${kst(CREATED_MS)})`);
+    expect(body).toContain("새 파드도 계속 알리면: 그 실행기 저장소를 비우고 새 저장소 ID로 작업자 파드를 새로 띄운 뒤 다시 실행한다");
+    expect(r.json.next).toBe(`닫을 수 있는 시각(${kst(closable)}) 이후이고 마지막 보고(${kst(last)})보다 늦게 뜬 파드로 한 번 더 바꾼 뒤 같은 명령을 다시 실행한다`);
+  });
 });
 
 describe("--waive-finalize store_reset: 관리자가 닫은 실행의 확정 멈춤", () => {
-  const WAIVE_EXEC = [...ENTRY, "waive-finalize", RUN, "store_reset", W_POD, String(CREATED_MS)];
-  const WAIVE = [RUN, "--waive-finalize", "store_reset", "--executor", "diagnosis"];
+  const WAIVE_EXEC = [...ENTRY, "waive-finalize", EXECUTOR, RUN, "store_reset", W_POD, String(CREATED_MS)];
+  const WAIVE = [RUN, "--waive-finalize", "store_reset", "--executor", EXECUTOR];
   const IRREVERSIBLE = "경고: 확정 멈춤은 되돌릴 수 없다";
-  const RETRY = `같은 명령(homelab olive release ${RUN} --waive-finalize store_reset --executor diagnosis --apply)을 다시 실행해 waived(이번에 멈춤)나 ledger_refused:waiver_exists(이미 멈춤)를 확인한다`;
+  const SAME = `${W_POD}@${CREATED_MS}`;
+  const RETRY = `처음 보낸 파드 근거를 붙인 같은 명령(homelab olive release ${RUN} --waive-finalize store_reset --executor ${EXECUTOR} --same-pod ${SAME} --apply)을 다시 실행해 waived(이번에 멈춤)나 ledger_refused:waiver_exists(이미 멈춤)를 확인한다`;
   const waiveRules = (resp: Resp, holds: Resp = holdsLineV3([]), pods?: Resp) => [...supervisor(), ...worker(pods), rule(HOLDS_EXEC, holds), rule(WAIVE_EXEC, resp)];
 
   test("plan: exec하지 않고 작업자 파드도 읽지 않으며, 되돌릴 수 없다는 경고와 저장소 비움 전제를 보인다", async () => {
@@ -597,13 +634,31 @@ describe("--waive-finalize store_reset: 관리자가 닫은 실행의 확정 멈
     expectNoSecrets(r);
   });
 
-  test("자리 목록에 그 실행이 있으면(아직 닫히지 않음) 쓰지 않고 64, 파드도 읽지 않는다", async () => {
-    const r = await cli([...WAIVE, "--apply"], waiveRules(releaseLine("waived", false, true), holdsLineV3([v3run({ state: "unknown_running", next: "close_unconfirmed" })])));
+  const RECHECK = "실행 ID가 맞는지와 그 실행의 지금 상태를 homelab olive release --apply로 다시 확인한다";
+  test("자리 목록의 실행 줄에 그 실행이 있으면 쓰지 않고 64, 파드도 읽지 않고 다른 쓰기 명령을 내지 않는다", async () => {
+    for (const line of [v3run({ state: "unknown_running", next: "close_unconfirmed" }), v3run({ state: "checking", next: "abandon_result", stopReceiptId: STOP })]) {
+      const r = await cli([...WAIVE, "--apply"], waiveRules(releaseLine("waived", false, true), holdsLineV3([line])));
+      expect([line.state, r.code]).toEqual([line.state, 64]);
+      expect(execCalls(r)).toEqual([HOLDS_EXEC]);
+      expect(workerReads(r)).toEqual([]);
+      const body: string = r.json.body;
+      expect(body.split("\n")[0]).toBe(`확정 멈춤: 쓰지 않았다. 그 실행 ID가 자리 목록의 실행 줄에 있다(지금 상태 ${line.state}). 확정 멈춤은 관리자가 닫아 자리 목록에서 빠진 실행에만 쓴다`);
+      for (const flag of ["--pod-replaced", "--abandon-result", "--store-reset", "--observation"]) expect([line.state, body.includes(flag)]).toEqual([line.state, false]);
+      expect(r.json.next).toBe(RECHECK);
+    }
+  });
+
+  test("점유 관측에만 그 실행 ID가 있어도 쓰지 않고 64, 어느 쪽에서 보았는지 알리고 파드 읽기·쓰기는 0회", async () => {
+    const r = await cli([...WAIVE, "--apply"], waiveRules(releaseLine("waived", false, true), holdsLineV3([], [{ ...hold(), why: "ended_in_ledger" }])));
     expect(r.code).toBe(64);
     expect(execCalls(r)).toEqual([HOLDS_EXEC]);
     expect(workerReads(r)).toEqual([]);
-    expect(r.json.body).toContain("그 실행은 아직 자리를 쥐고 있다(닫히지 않았다)");
-    expect(r.json.body).toContain("--pod-replaced");
+    expect(r.json.body.split("\n")[0]).toBe("확정 멈춤: 쓰지 않았다. 그 실행 ID가 자리 목록의 점유 관측 4에 있다. 확정 멈춤은 관리자가 닫아 자리 목록에서 빠진 실행에만 쓴다");
+    expect(r.json.body).not.toContain("--observation");
+    expect(r.json.next).toBe(RECHECK);
+    const both = await cli([...WAIVE, "--apply"], waiveRules(releaseLine("waived", false, true), holdsLineV3([v3run({ state: "unknown_running", next: "close_unconfirmed" })], [hold(), hold({ observation: 5 })])));
+    expect([both.code, workerReads(both), writeExec(both)]).toEqual([64, [], []]);
+    expect(both.json.body.split("\n")[0]).toContain("자리 목록의 실행 줄과 점유 관측 4, 5에 있다");
   });
 
   test("목록이 잘렸으면 그 말을 하고 감독 판정에 맡긴다(v2 감독도 같은 길)", async () => {
@@ -629,7 +684,8 @@ describe("--waive-finalize store_reset: 관리자가 닫은 실행의 확정 멈
     ["waiver_exists", refusedLine("ledger_refused:waiver_exists"), 1, "확정 멈춤 거절(ledger_refused:waiver_exists): 그 실행은 이미 확정을 멈췄다. 이번에 적은 것 없음", "할 일 없음(감독은 그 실행에 확정을 다시 보내지 않는다)"],
     ["finalize_not_due", refusedLine("ledger_refused:finalize_not_due"), 1, "확정 멈춤 거절(ledger_refused:finalize_not_due): 감독이 그 실행에 확정을 보내고 있지 않아 멈출 것이 없다. 이번에 적은 것 없음", "할 일 없음. 멈춤 근거가 적혔다는 뜻은 아니다(이미 정리됐거나, 저장소 비움으로 닫혔거나, 실행기가 받은 적 없는 실행일 수 있다)"],
     ["not_operator_closed", refusedLine("ledger_refused:not_operator_closed"), 1, "확정 멈춤 거절(ledger_refused:not_operator_closed): 관리자가 파드 교체로 닫은 실행이 아니다. 이번에 적은 것 없음", "homelab olive release --apply로 그 실행이 아직 자리를 쥐는지 보고, 쥐고 있으면 먼저 닫는다"],
-    ["pod_started_too_early", refusedLine("ledger_refused:pod_started_too_early"), 1, "확정 멈춤 거절(ledger_refused:pod_started_too_early): 새 파드가 그 실행을 닫은 시각 전에 떴다. 이번에 적은 것 없음", "그 실행을 닫은 뒤에 저장소를 비우고 작업자 파드를 한 번 더 바꾼 뒤 같은 명령을 다시 실행한다"],
+    ["pod_started_too_early", refusedLine("ledger_refused:pod_started_too_early"), 1, "확정 멈춤 거절(ledger_refused:pod_started_too_early): 새 파드가 그 실행을 닫은 시각 전에 떴다. 이번에 적은 것 없음", "그 실행을 닫은 뒤에 작업자 파드만 한 번 더 바꾼 뒤 같은 명령을 다시 실행한다(저장소는 다시 비우지 않는다)"],
+    ["reference_mismatch", refusedLine("ledger_refused:reference_mismatch"), 1, "확정 멈춤 거절(ledger_refused:reference_mismatch): 그 실행의 실행기가 아니다(감독이 장부의 실행기와 대조함). 이번에 적은 것 없음", "그 실행을 닫을 때 보인 실행기로 다시 실행한다"],
     ["transition_denied", refusedLine("ledger_refused:transition_denied"), 1, "확정 멈춤 거절(ledger_refused:transition_denied): 장부가 판 10 전이라 확정 멈춤을 받지 않는다. 이번에 적은 것 없음", "감독 이미지가 장부 판 10을 담은 판인지 확인한다"],
     ["write_unknown:closed", entryExit(1, "olive admin: 자리 풀기 모름: 장부에 적혔는지 모른다(write_unknown:closed)"), 1, "확정 멈춤: 결과 모름. 장부에 적혔는지 모른다(write_unknown:closed). 적혔을 수 있고, 자리 목록으로는 확인할 수 없다", RETRY],
     ["답 대조 실패", releaseLine("waived", true, true), 1, "확정 멈춤: 결과 모름. 실행했지만 감독의 답을 확인하지 못했다. 적혔을 수 있고, 자리 목록으로는 확인할 수 없다", RETRY],
@@ -643,15 +699,63 @@ describe("--waive-finalize store_reset: 관리자가 닫은 실행의 확정 멈
     expect(writeExec(r)).toEqual([WAIVE_EXEC]);
   });
 
+  test("--executor: 맞는 ID는 waived, 다른 ID는 그 값 그대로 보내고 감독의 reference_mismatch 글, 대상 목록에 없는 ID는 1", async () => {
+    const ok = await cli([...WAIVE, "--apply"], waiveRules(releaseLine("waived", false, true)));
+    expect([ok.code, writeExec(ok)]).toEqual([0, [WAIVE_EXEC]]);
+    const OTHER = "executor/diagnosis/diagnosis/store-9z9z9z";
+    const otherExec = [...ENTRY, "waive-finalize", OTHER, RUN, "store_reset", W_POD, String(CREATED_MS)];
+    const other = await cli([RUN, "--waive-finalize", "store_reset", "--executor", OTHER, "--apply"], [...supervisor(), ...worker(), rule(HOLDS_EXEC, holdsLineV3([])), rule(otherExec, refusedLine("ledger_refused:reference_mismatch"))]);
+    expect([other.code, writeExec(other)]).toEqual([1, [otherExec]]);
+    expect(other.json.body.split("\n")[0]).toBe("확정 멈춤 거절(ledger_refused:reference_mismatch): 그 실행의 실행기가 아니다(감독이 장부의 실행기와 대조함). 이번에 적은 것 없음");
+    expect(other.json.next).toBe("그 실행을 닫을 때 보인 실행기로 다시 실행한다");
+    for (const missing of ["executor/diagnosis/nope/store-1a2b3c", "executor/session/diagnosis/store-1a2b3c", "executor/reader/diagnosis/store-1a2b3c"]) {
+      const r = await cli([RUN, "--waive-finalize", "store_reset", "--executor", missing, "--apply"], waiveRules(releaseLine("waived", false, true)));
+      expect([missing, r.code, writeExec(r), workerReads(r)]).toEqual([missing, 1, [], []]);
+      expect(r.json.body).toContain("이 CLI의 대상 목록에서 그 실행기를 찾지 못했다");
+    }
+  });
+
+  test("pod_started_too_early: 저장소를 이미 비운 경로와 비우지 않은 경로를 갈라 보인다", async () => {
+    const r = await cli([...WAIVE, "--apply"], waiveRules(refusedLine("ledger_refused:pod_started_too_early")));
+    const body: string = r.json.body;
+    expect(body).toContain("저장소를 비운 뒤 그 파드로 실행을 닫았으면(마지막 보고가 이어져 저장소 비움으로 넘어간 경우) 그 파드는 닫기 전에 떴다. 저장소는 다시 비우지 않고 작업자 파드만 한 번 더 바꾼다");
+    expect(body).toContain("닫은 뒤에 아직 저장소를 비우지 않았으면: 그 실행기 저장소를 비우고 새 저장소 ID로 작업자 파드를 띄운 뒤 다시 실행한다");
+    expect(body).not.toContain("저장소를 비우고 작업자 파드를 한 번 더");
+  });
+
+  test("결과 모름: 보낸 파드 이름·시각을 보이고, --same-pod로 다시 부르면 그 파드일 때만 같은 근거로 보낸다", async () => {
+    const unknown = await cli([...WAIVE, "--apply"], waiveRules(entryExit(1, "olive admin: 자리 풀기 모름: 장부에 적혔는지 모른다(write_unknown:closed)")));
+    expect(unknown.json.body).toContain(`보낸 근거: 작업자 파드 ${W_POD}, 뜬 시각 ${kst(CREATED_MS)}(${CREATED_MS})`);
+    expect(unknown.json.next).toBe(RETRY);
+    const same = await cli([...WAIVE, "--same-pod", SAME, "--apply"], waiveRules(refusedLine("ledger_refused:waiver_exists")));
+    expect([same.code, writeExec(same)]).toEqual([1, [WAIVE_EXEC]]);
+    expect(same.json.body.split("\n")[0]).toBe("확정 멈춤 거절(ledger_refused:waiver_exists): 그 실행은 이미 확정을 멈췄다. 이번에 적은 것 없음");
+    const ok = await cli([...WAIVE, "--same-pod", SAME, "--apply"], waiveRules(releaseLine("waived", false, true)));
+    expect([ok.code, writeExec(ok)]).toEqual([0, [WAIVE_EXEC]]);
+  });
+
+  test("--same-pod의 파드와 지금 파드가 다르면(이름이나 시각) 쓰지 않고 새 근거 확인을 요구한다", async () => {
+    for (const sent of [`executor-5d8f7c9b4-zzzzz@${CREATED_MS}`, `${W_POD}@${CREATED_MS - 1000}`]) {
+      const r = await cli([...WAIVE, "--same-pod", sent, "--apply"], waiveRules(releaseLine("waived", false, true)));
+      expect([sent, r.code, writeExec(r)]).toEqual([sent, 1, []]);
+      const [name, ms] = sent.split("@") as [string, string];
+      expect(r.json.body.split("\n")[0]).toBe(`확정 멈춤: 쓰지 않았다. 지금 작업자 파드(${W_POD}, ${kst(CREATED_MS)})가 처음 보낸 파드(${name}, ${kst(Number(ms))})와 다르다`);
+      expect(r.json.next).toBe(`처음 요청이 적혔는지 모른다. 지금 파드가 그 실행을 닫은 뒤 저장소를 비우고 띄운 파드인지 확인한 뒤 --same-pod 없이 다시 실행한다(처음 요청이 적혔으면 ledger_refused:waiver_exists로 끝난다)`);
+    }
+  });
+
   test("사용법(64): 아무것도 부르지 않는다", async () => {
     const usage: [string[], string][] = [
-      [["--waive-finalize", "store_reset", "--executor", "diagnosis"], "실행 ID와 함께"],
+      [[RUN, "--pod-replaced", "--same-pod", SAME], "--same-pod는 --waive-finalize와 함께"],
+      [[...WAIVE, "--same-pod", W_POD], "형식"],
+      [["--waive-finalize", "store_reset", "--executor", EXECUTOR], "실행 ID와 함께"],
       [[RUN, "--waive-finalize", "store_reset"], "--executor"],
-      [[RUN, "--executor", "diagnosis", "--pod-replaced"], "--executor는 --waive-finalize와 함께"],
+      [[RUN, "--executor", EXECUTOR, "--pod-replaced"], "--executor는 --waive-finalize와 함께"],
       [[...WAIVE, "--pod-replaced"], "하나만"],
       [[...WAIVE, "--store-reset"], "하나만"],
-      [[RUN, "--waive-finalize", "pod_replaced", "--executor", "diagnosis"], "store_reset"],
-      [[RUN, "--waive-finalize", "store_reset", "--executor", "supervisor"], "diagnosis"],
+      [[RUN, "--waive-finalize", "pod_replaced", "--executor", EXECUTOR], "store_reset"],
+      [[RUN, "--waive-finalize", "store_reset", "--executor", "diagnosis"], "형식"],
+      [[RUN, "--waive-finalize", "store_reset", "--executor", "executor/diagnosis/Diagnosis/store-1a2b3c"], "형식"],
     ];
     for (const [argv, text] of usage) {
       const r = await cli([...argv, "--apply"], waiveRules(releaseLine("waived", false, true)));
@@ -674,6 +778,40 @@ describe("장부 판 10의 새 거절 이름: 쉬운 말과 원래 낱말", () =
       const r = await cli([RUN, "--apply", "--pod-replaced"], [...supervisor(), ...worker(), rule(HOLDS_EXEC, holdsLine([run({ state: "unknown_running", next: "close_unconfirmed" })])), rule(CLOSE_EXEC(), entryExit(1, `olive admin: 감독이 요청을 거절했다(ledger_refused:${name})`))]);
       expect([name, r.code]).toEqual([name, 1]);
       expect(r.json.body.split("\n")[0]).toBe(`자리 풀기 거절(ledger_refused:${name}): ${why}. 적힌 것 없음, 자리는 그대로`);
+    }
+  });
+});
+
+describe("kubectl 문맥: 시작에 한 번 정하고 모든 호출에 같은 문맥", () => {
+  const kubectlCalls = (r: { calls: Call[] }) => r.calls.filter((c) => c.argv[0] === "kubectl").map((c) => c.argv);
+  // 둘째 답은 도중에 바뀐 기본 문맥이다. 두 번 읽으면 그 문맥의 규칙이 없어 맞지 않는 호출로 남는다.
+  const moved = [{ stdout: `${CTX}\n` }, { stdout: "other\n" }];
+  const WAIVE_EXEC = [...ENTRY, "waive-finalize", EXECUTOR, RUN, "store_reset", W_POD, String(CREATED_MS)];
+  const cases: [string, string[], Rule[]][] = [
+    ["목록 plan", [], [rule(HOLDS_EXEC, holdsLineV3([]))]],
+    ["목록 --apply", ["--apply"], [rule(HOLDS_EXEC, holdsLineV3([]))]],
+    ["닫기", [RUN, "--apply", "--pod-replaced"], [rule(HOLDS_EXEC, holdsLineV3([v3run({ state: "unknown_running", next: "close_unconfirmed" })])), rule(CLOSE_EXEC(), releaseLine("closed", true, true))]],
+    ["확정 멈춤", [RUN, "--waive-finalize", "store_reset", "--executor", EXECUTOR, "--apply"], [rule(HOLDS_EXEC, holdsLineV3([])), rule(WAIVE_EXEC, releaseLine("waived", false, true))]],
+  ];
+  test.each(cases)("%s: current-context는 한 번, 그 뒤 호출은 모두 같은 --context 하나", async (name, argv, rules) => {
+    const r = await cli(argv, [...supervisor(moved), ...worker(), ...rules]);
+    expect([name, r.code]).toEqual([name, 0]);
+    expect(r.unmatched).toEqual([]);
+    const kubectl = kubectlCalls(r);
+    expect(kubectl[0]).toEqual(CURRENT);
+    expect(kubectl.filter((a) => a.join(" ") === CURRENT.join(" "))).toHaveLength(1);
+    expect(kubectl.length).toBeGreaterThan(1);
+    expect(kubectl.slice(1).every((a) => a[1] === PIN && a.filter((x) => x.startsWith("--context")).length === 1)).toBe(true);
+  });
+
+  test("문맥을 정하지 못하면 다른 kubectl을 부르지 않고 쓰지 않는다", async () => {
+    for (const context of [{ code: 1, stderr: "error: current-context is not set\n" }, { stdout: "\n" }, { stdout: CTX }]) {
+      for (const argv of [[RUN, "--waive-finalize", "store_reset", "--executor", EXECUTOR, "--apply"], [RUN, "--apply", "--pod-replaced"], ["--apply"], []]) {
+        const r = await cli(argv, [...supervisor(context), ...worker(), rule(HOLDS_EXEC, holdsLineV3([]))]);
+        expect([argv.join(" "), r.code]).toEqual([argv.join(" "), 1]);
+        expect(kubectlCalls(r)).toEqual([CURRENT]);
+        expect(r.json.body).toContain("kubectl 문맥을 정하지 못했다");
+      }
     }
   });
 });

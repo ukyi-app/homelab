@@ -32,6 +32,7 @@ import type {
 } from "./command";
 import { ExecTimeout, type Exec, type ExecResult } from "./exec";
 import { entries, isArray, jsonParse, jsonStringify } from "./intrinsics";
+import { currentContext, pinned } from "./kube-context";
 import { kubectlArgv } from "./kubectl";
 import { OLIVE_TEST_JOB_FIELDS, oliveTestJobFits } from "./names";
 import { POD_UID } from "./olive";
@@ -75,7 +76,8 @@ const RELEASE_FIELDS = {
   "abandon-result": ["runId", "reason", "stopReceiptId"],
   "close-store-reset": ["runId", "fromState", "podName", "podStartedAt"],
   "release-hold": ["executorId", "runId", "runGeneration", "observation", "podName", "podStartedAt"],
-  "waive-finalize": ["runId", "checkedBy", "podName", "podStartedAt"],
+  // executorId는 사람이 넘긴 실행기다. 감독이 그 실행 줄의 실행기와 대조해 다르면 reference_mismatch로 거절한다.
+  "waive-finalize": ["executorId", "runId", "checkedBy", "podName", "podStartedAt"],
 } as const;
 type ReleaseCommand = keyof typeof RELEASE_FIELDS;
 // 성공 답이 가질 outcome·released(olive protocol.ts RELEASE_EXPECTED). 다르면 적혔는지 모른다.
@@ -628,12 +630,22 @@ export function oliveAdminRead(readExec: Exec): OliveAdminRead {
   return {
     target: (action: OliveAdminAction, job?: OliveTestJob) => targetOf(readExec, action, job),
     workerPod: (targetId: string) => findWorkerPod(readExec, targetId),
+    pin() {
+      const context = currentContext(readExec);
+      return context === null ? null : { context, admin: oliveAdminRead(pinned(readExec, context)) };
+    },
   };
 }
 
 // alive: 끝난 apply의 쓰기 문맥이면 던진다. target은 읽기 exec만 쓰고 run도 파드 조회 뒤에야 쓰기 exec의 막기에 닿으므로 두 입구에서 먼저 본다.
 export function oliveAdminWrite(exec: Exec, readExec: Exec, alive: () => void): OliveAdminWrite {
   return {
+    // 쓰기 exec와 읽기 exec에 같은 문맥을 붙인다. 감독 파드 찾기·exec와 작업자 파드·소유 객체 읽기가 한 클러스터로 간다.
+    pin() {
+      alive();
+      const context = currentContext(readExec);
+      return context === null ? null : { context, admin: oliveAdminWrite(pinned(exec, context), pinned(readExec, context), alive) };
+    },
     target(action: OliveAdminAction, job?: OliveTestJob) {
       alive();
       return targetOf(readExec, action, job);

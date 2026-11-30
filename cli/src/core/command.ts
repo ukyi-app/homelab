@@ -368,7 +368,7 @@ export type OliveReleaseCall =
   | { command: "abandon-result"; runId: string; reason: OliveAbandonReason; stopReceiptId: string }
   | { command: "release-hold"; executorId: string; runId: string; runGeneration: number; observation: number; podName: string; podStartedAt: number }
   // 닫힌 실행의 확정 멈춤(장부 판 10). checkedBy는 장부의 목록이 늘 수 있어 칸이다. 대상 실행은 holds에 없으므로 앞 상태를 싣지 않는다.
-  | { command: "waive-finalize"; runId: string; checkedBy: "store_reset"; podName: string; podStartedAt: number };
+  | { command: "waive-finalize"; executorId: string; runId: string; checkedBy: "store_reset"; podName: string; podStartedAt: number };
 // released: 이 쓰기의 대상이 작업자 자리를 놓았다(확정 멈춤은 늘 false). slotFree: 쓰기 뒤에 따로 읽은 "작업자 자리를 쓸 수 있다"(null은 모름).
 export type OliveReleaseAnswer = { outcome: "closed" | "abandoned" | "hold_released" | "waived"; runId: string; released: boolean; slotFree: boolean | null };
 // unknown: holds는 결과를 읽지 못함, 쓰기는 적혔는지 모름이다. 실행 전 실패(파드를 읽지 못함)는 던진다.
@@ -385,10 +385,14 @@ export type OliveAdminRead = {
   target(action: "holds"): OliveSupervisorTarget;
   // 대상 목록(targets.yaml)의 kind executor 줄 id로 그 실행기의 파드를 읽는다. get만 하고 exec하지 않는다. 읽지 못하면 던진다.
   workerPod(targetId: string): OliveWorkerPod;
+  // kubectl 문맥을 한 번 읽어 모든 kubectl 호출에 그 문맥을 붙인 같은 어댑터. 문맥을 정하지 못하면 null이고 다른 것은 부르지 않았다.
+  // kubectl이 없으면 던진다.
+  pin(): { context: string; admin: OliveAdminRead } | null;
 };
 
 // 쓰기 문맥만: kubectl exec는 바꾸는 것이 없어도 쓰기로 판정한다(설계 C.7).
-export type OliveAdminWrite = OliveAdminRead & {
+export type OliveAdminWrite = Omit<OliveAdminRead, "pin"> & {
+  pin(): { context: string; admin: OliveAdminWrite } | null;
   // 파드를 다시 찾아 고정 argv를 한 번 실행한다. 재시도하지 않는다. 출력이 정해진 꼴이 아니면 원문 없이 던진다.
   run(action: "status"): OliveAdminOutcome;
   // 시험 작업 한 줄을 넣는다. 같은 규칙으로 파드를 다시 찾아 한 번 실행하고 재시도하지 않는다.

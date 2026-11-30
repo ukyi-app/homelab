@@ -189,7 +189,7 @@ describe("자리 풀기 쓰기 argv와 답 대조", () => {
     [{ command: "abandon-result", runId: RUN, reason: "not_known", stopReceiptId: STOP }, ["abandon-result", RUN, "not_known", STOP]],
     [{ command: "close-store-reset", runId: RUN, fromState: "ready_result", podName: W_POD, podStartedAt: 1764227405000 }, ["close-store-reset", RUN, "ready_result", W_POD, "1764227405000"]],
     [{ command: "release-hold", executorId: EXECUTOR, runId: RUN, runGeneration: 2, observation: 0, podName: W_POD, podStartedAt: 1764227405000 }, ["release-hold", EXECUTOR, RUN, "2", "0", W_POD, "1764227405000"]],
-    [{ command: "waive-finalize", runId: RUN, checkedBy: "store_reset", podName: W_POD, podStartedAt: 1764227405000 }, ["waive-finalize", RUN, "store_reset", W_POD, "1764227405000"]],
+    [{ command: "waive-finalize", executorId: EXECUTOR, runId: RUN, checkedBy: "store_reset", podName: W_POD, podStartedAt: 1764227405000 }, ["waive-finalize", EXECUTOR, RUN, "store_reset", W_POD, "1764227405000"]],
   ];
   const answer: Record<string, [string, boolean, boolean | null]> = { "close-unconfirmed": ["closed", true, false], "abandon-result": ["abandoned", false, null], "close-store-reset": ["closed", true, true], "release-hold": ["hold_released", true, null], "waive-finalize": ["waived", false, true] };
 
