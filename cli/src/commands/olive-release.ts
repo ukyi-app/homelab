@@ -53,12 +53,15 @@ const WAIVE_WARNING = [
   "경고: 확정 멈춤은 되돌릴 수 없다. 감독은 그 실행에 확정을 다시 보내지 않는다",
   "경고: 그 실행기 저장소를 비우고 새 저장소 ID로 작업자 파드를 새로 띄운 뒤에만 쓴다(그 파드는 그 실행을 닫은 뒤에 떠야 한다). 장부와 이 명령은 저장소를 정말 비웠는지 확인하지 못한다",
 ];
-// 확정 멈춤의 pod_started_too_early. 저장소를 비운 뒤 띄운 파드로 실행을 닫은 경로는 그 파드가 닫은 시각 전에 떠서 늘 이 거절을 받는다.
-// 그 경로에서 저장소를 다시 비우면 그 사이 쌓인 다른 기록까지 잃는다.
+// 확정 멈춤의 pod_started_too_early. 장부가 본 것은 파드 시각뿐이라, 저장소를 이미 비웠는지와 파드를 다시 바꿀지를 따로 묻는다.
+// 저장소를 비운 뒤 띄운 파드로 실행을 닫은 경로는 그 파드가 닫은 시각 전에 떠서 늘 이 거절을 받고, 그때 저장소를 다시 비우면
+// 그 사이 쌓인 다른 기록까지 잃는다. 두 문장이 한 관리자에게 동시에 참이 되지 않게 조건을 겹치지 않게 쓴다.
 const WAIVE_EARLY = [
-  "저장소를 비운 뒤 띄운 그 파드로 실행을 닫았으면 그 파드는 닫기 전에 떴다. 저장소는 다시 비우지 않고 작업자 파드만 한 번 더 바꾼다",
-  "닫은 뒤에 아직 저장소를 비우지 않았으면: 그 실행기 저장소를 비우고 새 저장소 ID로 작업자 파드를 띄운 뒤 다시 실행한다",
+  "확인 1) 저장소: 그 실행기 저장소를 이미 비웠고 작업자가 그 뒤의 새 저장소 ID를 그대로 쓰면(닫기 전에 비웠어도) 다시 비우지 않는다. 다시 비우면 그 사이 쌓인 다른 기록까지 잃는다. 아직 비우지 않았으면 비우고 새 저장소 ID로 작업자 파드를 띄운다",
+  "확인 2) 파드: 장부는 지금 작업자 파드가 그 실행을 닫은 시각 전에 떴다고 답했다. 저장소를 이미 비웠어도 작업자 파드는 한 번 더 바꿔 닫은 시각 뒤에 뜨게 한다",
 ];
+// 파드를 바꾼 뒤의 명령이라 이전 근거(--same-pod)를 싣지 않는다. 실으면 새 파드와 달라 쓰기 전에 멈춘다.
+const waiveEarlyNext = (runId: string, executor: string) => `두 확인을 마친 뒤 --same-pod 없이 다시 실행한다(파드를 바꿨으므로 새 근거로 보낸다): ${waiveCommand(runId, executor)}`;
 const RECHECK = "실행 ID가 맞는지와 그 실행의 지금 상태를 homelab olive release --apply로 다시 확인한다";
 // 문맥을 정하지 못하면 어느 클러스터에 쓸지 모르므로 다른 kubectl을 부르지 않는다.
 const noContext = (what: string): Outcome => ({ status: "failed", label: "문맥 모름", headline: `자리 풀기: ${what}. kubectl 문맥을 정하지 못했다(현재 문맥이 없거나 이름을 읽지 못했다)`, lines: [], next: "kubectl config current-context로 문맥을 확인한 뒤 다시 실행한다" });
@@ -103,14 +106,16 @@ const REFUSAL: Record<string, { why: string; next?: string }> = {
   ledger_unwritable: { why: "장부에 쓸 수 없는 상태다(한 번 실패한 장부)" },
   invariant_violation: { why: "장부 규칙에 어긋난다" },
   // 장부 판 10.
-  not_operator_closed: { why: "관리자가 파드 교체로 닫은 실행이 아니다", next: "homelab olive release --apply로 그 실행이 아직 자리를 쥐는지 보고, 쥐고 있으면 먼저 닫는다" },
+  // 실행 ID를 잘못 골랐을 수 있어 다른 쓰기(닫기·결과 포기)를 다음 행동으로 내지 않는다. 그 쓰기가 엉뚱한 실행의 결과를 잃게 한다.
+  not_operator_closed: { why: "관리자가 파드 교체로 닫은 실행이 아니다", next: "실행 ID가 맞는지와 그 실행을 관리자가 --pod-replaced로 닫았는지를 그때의 닫기 결과로 다시 확인한다(이 거절은 다른 실행을 닫거나 결과를 버리라는 뜻이 아니다)" },
   waiver_exists: { why: "그 실행은 이미 확정을 멈췄다", next: "할 일 없음(감독은 그 실행에 확정을 다시 보내지 않는다)" },
   // 감독이 확정을 내지 않는 까닭은 셋이고 장부는 어느 것인지 싣지 않는다(olive ledger.md closedRunFinalizes).
   finalize_not_due: { why: "감독이 그 실행에 확정을 보내고 있지 않아 멈출 것이 없다", next: "할 일 없음. 멈춤 근거가 적혔다는 뜻은 아니다(이미 정리됐거나, 저장소 비움으로 닫혔거나, 실행기가 받은 적 없는 실행일 수 있다)" },
 };
 // 확정 멈춤에서 같은 이름이 다른 뜻인 거절(olive ledger.md "닫힌 실행의 확정 멈춤"의 거절 순서).
 const WAIVE_REFUSAL: Record<string, { why: string; next?: string }> = {
-  pod_started_too_early: { why: "새 파드가 그 실행을 닫은 시각 전에 떴다", next: "그 실행을 닫은 뒤에 작업자 파드만 한 번 더 바꾼 뒤 같은 명령을 다시 실행한다(저장소는 다시 비우지 않는다)" },
+  // 다음 행동은 실행 ID·실행기를 담은 명령이라 waiveExited가 만든다(waiveEarlyNext).
+  pod_started_too_early: { why: "새 파드가 그 실행을 닫은 시각 전에 떴다" },
   transition_denied: { why: "장부가 판 10 전이라 확정 멈춤을 받지 않는다", next: UPGRADE },
   reference_mismatch: { why: "그 실행의 실행기가 아니다(감독이 장부의 실행기와 대조함)", next: "그 실행을 닫을 때 보인 실행기로 다시 실행한다" },
 };
@@ -135,7 +140,13 @@ const MISSING_WORD: Record<OliveSupervisorMissing["state"], string> = {
 };
 
 // 감독 시계 epoch ms를 사람이 읽는 시각으로. 홈랩의 시간대(KST)로 적는다.
-const at = (ms: number) => `${new Date(ms + 9 * 3_600_000).toISOString().slice(0, 19).replace("T", " ")} KST`;
+// 함정: 안전 정수라도 Date 범위(±8.64e15) 밖이면 toISOString이 던진다. 그런 값(사람이 넣은 --same-pod, 감독이 실은 시각)은 epoch ms 그대로 보인다.
+const at = (ms: number) => {
+  const d = new Date(ms + 9 * 3_600_000);
+  return Number.isNaN(d.getTime()) ? `${ms}(epoch ms, 날짜로 나타낼 수 없음)` : `${d.toISOString().slice(0, 19).replace("T", " ")} KST`;
+};
+// 파드 근거처럼 밀리초까지 대조하는 값은 초 단위 표시만으로는 다른 두 값이 같아 보여 원래 밀리초를 함께 보인다.
+const atMs = (ms: number) => (at(ms).endsWith(" KST") ? `${at(ms)}(${ms})` : at(ms));
 const yesNo = (v: boolean | null) => (v === true ? "예" : v === false ? "아니오" : "모름");
 const short = (id: string) => id.slice(0, 8);
 
@@ -160,8 +171,11 @@ function replaceSteps(executorId: string, after: number | null, what: "close" | 
 }
 
 // 실행 줄 하나의 안내. 명령 줄(cmd)은 그대로 붙여 쓸 수 있는 꼴이다.
+const runHead = (run: OliveHoldRun) => `실행 ${run.runId}(${workerName(run.executorId)} 실행기): ${STATE_WORD[run.state] ?? run.state}(${run.state})`;
+const holdHead = (hold: OliveHoldObservation) => `점유 관측 ${hold.observation}(${workerName(hold.executorId)} 실행기, 실행 ${hold.runId}): ${WHY_WORD[hold.why] ?? "자리를 막는 관측"}(${hold.why})`;
+
 function runGuide(run: OliveHoldRun, verbose: boolean): string[] {
-  const head = `실행 ${run.runId}(${workerName(run.executorId)} 실행기): ${STATE_WORD[run.state] ?? run.state}(${run.state})`;
+  const head = runHead(run);
   const cmd = (flag: string) => `명령: homelab olive release ${run.runId} --apply ${flag}`;
   const lines = [head];
   if (verbose) lines.push(`  실행기 ${run.executorId}, 세대 ${run.runGeneration}, 접수 영수증 ${run.accepted ? "있음" : "없음"}, 확정 지시 ${run.finalizeSent ? "있음" : "없음"}, 닫을 수 있는 시각 ${run.closableAt === null ? "없음" : `${at(run.closableAt)}(${run.closableAt})`}${run.checkingSince === null ? "" : `, 결과 기다림 시작 ${at(run.checkingSince)}(${run.checkingSince})`}, 다음 ${run.next}`);
@@ -199,7 +213,7 @@ function runGuide(run: OliveHoldRun, verbose: boolean): string[] {
 }
 
 function holdGuide(hold: OliveHoldObservation, verbose: boolean): string[] {
-  const lines = [`점유 관측 ${hold.observation}(${workerName(hold.executorId)} 실행기, 실행 ${hold.runId}): ${WHY_WORD[hold.why] ?? "자리를 막는 관측"}(${hold.why})`];
+  const lines = [holdHead(hold)];
   if (verbose) lines.push(`  실행기 ${hold.executorId}, 세대 ${hold.runGeneration}, 적은 시각 ${at(hold.heldAt)}(${hold.heldAt})`);
   const steps = [...replaceSteps(hold.executorId, hold.heldAt, "hold"), `절차 3) homelab olive release ${hold.runId} --apply --pod-replaced --observation ${hold.observation}`, "풀어도 이 실행 ID는 다시 시작하지 않는다(다시 할 일은 새 실행 ID로)"];
   lines.push("  다음: 작업자 파드를 바꾼 뒤 이 관측을 푼다", ...steps.map((l) => `  ${l}`));
@@ -270,7 +284,7 @@ const waiveUnsure = (why: string, lines: string[], runId: string, executor: stri
   status: "failed",
   label: "결과 모름",
   headline: `확정 멈춤: 결과 모름. ${why}. 적혔을 수 있고, 자리 목록으로는 확인할 수 없다`,
-  lines: [...lines, `보낸 근거: 작업자 파드 ${pod.name}, 뜬 시각 ${at(pod.createdAt)}(${pod.createdAt})`],
+  lines: [...lines, `보낸 근거: 작업자 파드 ${pod.name}, 뜬 시각 ${atMs(pod.createdAt)}`],
   next: `처음 보낸 파드 근거를 붙인 같은 명령(${waiveCommand(runId, executor, pod)})을 다시 실행해 waived(이번에 멈춤)나 ledger_refused:waiver_exists(이미 멈춤)를 확인한다`,
 });
 
@@ -283,7 +297,8 @@ function waiveExited(r: OliveAdminExit, lines: string[], runId: string, executor
     const d = reason.detail;
     const known = Object.hasOwn(WAIVE_REFUSAL, d) ? WAIVE_REFUSAL[d] : Object.hasOwn(REFUSAL, d) ? REFUSAL[d] : undefined;
     const more = d === "pod_started_too_early" ? WAIVE_EARLY : [];
-    return { status: "failed", label: d === "waiver_exists" ? "이미 멈춤" : "장부 거절", headline: `확정 멈춤 거절(ledger_refused:${d}): ${known?.why ?? "장부가 거절했다"}. 이번에 적은 것 없음`, lines: [...lines, ...more], next: known?.next ?? "원인을 고친 뒤 같은 명령을 다시 실행한다" };
+    const next = d === "pod_started_too_early" ? waiveEarlyNext(runId, executor) : (known?.next ?? "원인을 고친 뒤 같은 명령을 다시 실행한다");
+    return { status: "failed", label: d === "waiver_exists" ? "이미 멈춤" : "장부 거절", headline: `확정 멈춤 거절(ledger_refused:${d}): ${known?.why ?? "장부가 거절했다"}. 이번에 적은 것 없음`, lines: [...lines, ...more], next };
   }
   if (reason?.kind === "unknown" && reason.word === "write_unknown") return waiveUnsure(`장부에 적혔는지 모른다(write_unknown${reason.detail ? `:${reason.detail}` : ""})`, lines, runId, executor, pod);
   return asWaive(writeExited(r, lines, null));
@@ -312,7 +327,7 @@ function planned(c: ReadCtx, req: Request): Outcome {
     const w = workerTarget(waive.executor);
     const where = w === null ? "그 실행기(이 CLI의 대상 목록에 없어 --apply는 쓰지 않는다)" : `${w.id} 실행기(${w.namespace}/${w.deployment})`;
     lines.push(`--apply에서 자리 목록을 다시 읽고, ${where}의 새 파드를 쿠버네티스에서 소유 사슬로 확인해 그 이름과 뜬 시각을 실행기 ID와 함께 넘긴다(감독이 그 실행의 실행기와 대조한다)`, ...WAIVE_WARNING);
-    if (waive.same !== null) lines.push(`지금 파드가 처음 보낸 파드(${waive.same.name}, ${at(waive.same.createdAt)})와 같을 때만 보낸다`);
+    if (waive.same !== null) lines.push(`지금 파드가 처음 보낸 파드(${waive.same.name}, 뜬 시각 ${atMs(waive.same.createdAt)})와 같을 때만 보낸다`);
     return { status: "pending", label: "읽을 예정", headline: `확정 멈춤: --apply로 자리 목록을 다시 읽은 뒤 실행 ${req.runId}에 확정을 다시 보내지 않게 한다. 대상 파드 ${t.pod}`, lines };
   }
   if (req.runId !== null && req.confirm !== null) lines.push("--apply에서 자리 목록을 다시 읽고, 앞 상태가 확인 플래그와 맞을 때만 맞는 쓰기 하나를 부른다(파드 근거는 그때 쿠버네티스에서 읽는다)");
@@ -334,10 +349,15 @@ function choose(h: OliveHolds, req: Request & { runId: string }, verbose: boolea
   // 닫힌 실행은 자리를 쥐지 않아 holds에 없다. 실행 줄이나 점유 관측에 그 ID가 있으면 쓰지 않는다. 없다는 것은 닫혔다는 근거가 아니고 판정은 장부가 한다.
   // 다음 행동에 다른 쓰기(닫기·결과 포기·관측 풀기)를 내지 않는다: 잘못 고른 ID면 그 쓰기가 엉뚱한 실행의 결과를 버리거나 닫는다.
   if (confirm?.kind === "waive-finalize") {
+    // 감독은 답이 상한을 넘으면 점유 관측의 끝부터 뺀다. 닫힌 실행에도 늦은 시작 영수증으로 관측이 남을 수 있어, 잘린 목록에서
+    // 보이지 않는다는 것은 대상이 없다는 근거가 못 된다. 영구 쓰기라 파드 조회·쓰기 전에 멈춘다(보이는 경우의 64와 같은 보호).
+    // 종료 코드 1: 플래그를 고쳐 풀 일이 아니고(64 아님), 기다린다고 목록이 줄지 않는다(3 아님). 잘린 목록의 "목록에 없음"과 같다.
+    if (run === null && holds.length === 0 && h.truncated) return { status: "failed", label: "대상 확인 불가", headline: "확정 멈춤: 쓰지 않았다. 대상 확인 불가: 자리 목록이 잘려 그 실행 ID가 잘린 쪽에 있는지 알 수 없다", lines: [], next: "homelab olive release --apply로 자리 목록을 읽어 앞의 것을 푼 뒤, 목록이 잘리지 않았을 때 다시 실행한다" };
     if (run === null && holds.length === 0) return { kind: "waive-finalize", runId: req.runId, executor: confirm.executor, same: confirm.same };
     const where = [run === null ? null : "실행 줄", holds.length === 0 ? null : `점유 관측 ${holds.map((x) => x.observation).join(", ")}`].filter((x) => x !== null).join("과 ");
     const state = run === null ? "" : `(지금 상태 ${run.state})`;
-    const heads = [...(run === null ? [] : [runGuide(run, false)[0] as string]), ...holds.map((x) => holdGuide(x, false)[0] as string)];
+    // 머리 줄만 만든다. 절차 줄의 시각 변환은 쓰지 않을 값이고 그 값 때문에 64가 다른 실패로 바뀌면 안 된다.
+    const heads = [...(run === null ? [] : [runHead(run)]), ...holds.map(holdHead)];
     return { status: "usage", label: "확인 플래그", headline: `확정 멈춤: 쓰지 않았다. 그 실행 ID가 자리 목록의 ${where}에 있다${state}. 확정 멈춤은 관리자가 닫아 자리 목록에서 빠진 실행에만 쓴다`, lines: heads, next: RECHECK };
   }
   if (confirm?.kind === "pod-replaced" && confirm.observation !== null) {
@@ -436,7 +456,7 @@ function applied(w: WriteCtx, req: Request, verbose: boolean): Outcome {
   }
   const plan = choose(read.holds, { runId: req.runId, confirm: req.confirm }, verbose);
   if ("status" in plan) return { ...plan, lines: [...lines, ...plan.lines] };
-  if (plan.kind === "waive-finalize") return waived(admin, plan, read.holds.truncated, lines, verbose);
+  if (plan.kind === "waive-finalize") return waived(admin, plan, lines, verbose);
   let call: OliveReleaseCall;
   if (plan.kind === "abandon-result") {
     call = { command: "abandon-result", runId: plan.run.runId, reason: plan.reason, stopReceiptId: plan.run.stopReceiptId as string };
@@ -461,20 +481,25 @@ function applied(w: WriteCtx, req: Request, verbose: boolean): Outcome {
     return notWritten("쓰기 전에 멈췄다(감독 파드를 읽지 못했거나 시간 초과, 또는 값의 꼴이 다르다)", lines, "kubectl 접속을 확인한 뒤 다시 실행한다");
   }
   if (r.state === "no-target") return missing(r.target, "쓰지 않았다");
-  if (r.state === "exit") return writeExited(r, lines, "run" in plan ? plan.run : null);
-  if (r.state === "unknown") return notSure("실행했지만 감독의 답을 확인하지 못했다", lines);
+  if (r.state === "exit" || r.state === "unknown") {
+    const o = r.state === "exit" ? writeExited(r, lines, "run" in plan ? plan.run : null) : notSure("실행했지만 감독의 답을 확인하지 못했다", lines);
+    // 닫기가 커밋된 뒤 답만 잃으면 그 실행은 자리 목록에서 빠져 옛 실행기 ID를 다시 읽을 곳이 없다(새 파드의 저장소 ID는 다른 실행기다).
+    // 확정 멈춤의 --executor에 쓸 값이라 결과 모름에서도 이 요청에서 확인한 값을 남긴다.
+    if (plan.kind === "close-unconfirmed" && o.label === "결과 모름") return { ...o, lines: [...o.lines, `닫기 요청에서 확인한 실행기 ID: ${plan.run.executorId}(닫기가 적혔는지는 모른다. 적혔으면 뒤에 확정 멈춤을 쓸 때 --executor에 그대로)`] };
+    return o;
+  }
   return released(call, r.answer, lines, plan.kind === "close-unconfirmed" ? plan.run.executorId : null);
 }
 
 // 확정 멈춤 쓰기. 다시 읽은 holds에 그 실행이 없다는 것(choose)까지가 이 명령이 볼 수 있는 대상 확인이다.
-function waived(admin: OliveAdminWrite, plan: { runId: string; executor: string; same: SentPod | null }, truncated: boolean, lines: string[], verbose: boolean): Outcome {
-  lines.push(truncated ? "자리 목록에 그 실행이 없다. 목록이 잘려 있어 그 실행이 빠졌을 수 있고, 관리자가 닫은 실행인지는 감독이 장부로 판정한다" : "자리 목록에 그 실행이 없다(닫힌 실행은 목록에 나오지 않는다). 관리자가 닫은 실행인지는 감독이 장부로 판정한다", ...WAIVE_WARNING);
+function waived(admin: OliveAdminWrite, plan: { runId: string; executor: string; same: SentPod | null }, lines: string[], verbose: boolean): Outcome {
+  lines.push("자리 목록에 그 실행이 없다(닫힌 실행은 목록에 나오지 않는다). 관리자가 닫은 실행인지는 감독이 장부로 판정한다", ...WAIVE_WARNING);
   const ev = podEvidence(admin, workerTarget(plan.executor), null, "close", lines, verbose);
   if ("outcome" in ev) return asWaive(ev.outcome);
   const same = plan.same;
   if (same !== null && (same.name !== ev.pod.name || same.createdAt !== ev.pod.createdAt)) {
-    const why = `지금 작업자 파드(${ev.pod.name}, ${at(ev.pod.createdAt)})가 처음 보낸 파드(${same.name}, ${at(same.createdAt)})와 다르다`;
-    return asWaive(notWritten(why, lines, "처음 요청이 적혔는지 모른다. 지금 파드가 그 실행을 닫은 뒤 저장소를 비우고 띄운 파드인지 확인한 뒤 --same-pod 없이 다시 실행한다(처음 요청이 적혔으면 ledger_refused:waiver_exists로 끝난다)"));
+    const why = `지금 작업자 파드(${ev.pod.name}, 뜬 시각 ${atMs(ev.pod.createdAt)})가 처음 보낸 파드(${same.name}, 뜬 시각 ${atMs(same.createdAt)})와 다르다`;
+    return asWaive(notWritten(why, lines, `처음 요청이 적혔는지 모른다. 지금 파드가 그 실행을 닫은 시각 뒤에 떴고 작업자가 저장소를 비운 뒤의 새 저장소 ID를 쓰는지 확인한 뒤 --same-pod 없이 다시 실행한다(처음 요청이 적혔으면 ledger_refused:waiver_exists로 끝난다): ${waiveCommand(plan.runId, plan.executor)}`));
   }
   const pod = { name: ev.pod.name, createdAt: ev.pod.createdAt };
   const call: OliveReleaseCall = { command: "waive-finalize", executorId: plan.executor, runId: plan.runId, checkedBy: "store_reset", podName: pod.name, podStartedAt: pod.createdAt };
@@ -525,7 +550,7 @@ export function makeOliveRelease() {
     summary: "올리브 작업 자리 풀기(관리자)",
     help: {
       about:
-        "올리브 감독 장부에서 작업 자리를 쥔 채 스스로 풀리지 않는 실행을 풉니다. 실행 ID 없이 --apply를 주면 자리 목록을 읽어 실행마다 다음 행동과 절차를 보이고 쓰지 않습니다. 실행 ID와 확인 플래그 하나를 주고 --apply를 주면 자리 목록을 다시 읽어 앞 상태가 플래그와 맞을 때만 쓰기 하나를 부르고, 맞지 않으면 쓰지 않고 맞는 플래그를 알립니다(64). --pod-replaced는 작업자 파드를 바꾼 뒤 그 파드의 이름과 뜬 시각을 쿠버네티스에서 읽어 넘깁니다. 계획은 대상 파드와 실행할 명령만 보입니다. 결과는 그 실행의 자리를 놓았는지와 작업자 자리를 쓸 수 있는지를 따로 보이고, 작업자 자리는 감독 장부만 본 값입니다. 종료 코드는 0 읽음·풀림, 1 거절·실패·결과 모름, 3 대기(감독 복원 전, 파드 준비 전), 64 사용법·확인 플래그가 앞 상태와 맞지 않음입니다. 결과 모름이면 장부에 적혔을 수 있으니 다시 쓰기 전에 자리 목록을 다시 읽습니다. --waive-finalize store_reset --executor <실행기 ID>는 관리자가 파드 교체로 닫은 실행에 감독이 확정을 다시 보내지 않게 합니다(장부 판 10 감독). 실행기 ID는 닫기 결과와 자리 목록 안내에 보인 장부 값 그대로 주고, 감독이 그 실행의 실행기와 대조해 다르면 거절합니다(reference_mismatch). 그 실행기 저장소를 비우고 새 저장소 ID로 작업자 파드를 새로 띄운 뒤에만 쓰고, 그 파드의 이름과 뜬 시각을 쿠버네티스에서 읽어 넘깁니다. 그 파드는 그 실행을 닫은 뒤에 떠야 하므로, 저장소를 비운 뒤 그 파드로 닫았으면 닫은 뒤 파드만 한 번 더 바꿉니다. 자리 목록의 실행 줄이나 점유 관측에 그 실행 ID가 있으면 쓰지 않습니다(64). 대상은 자리 목록에 나오지 않아 판정은 감독이 장부로 하고, 결과 모름이면 안내에 보인 --same-pod <파드@시각>을 붙여 같은 명령을 다시 불러 확인합니다(지금 파드가 처음 보낸 파드와 다르면 쓰지 않습니다). --apply의 모든 kubectl 호출은 시작에 한 번 읽은 kubectl 문맥으로 가고, 문맥을 정하지 못하면 아무것도 부르지 않습니다.",
+        "올리브 감독 장부에서 작업 자리를 쥔 채 스스로 풀리지 않는 실행을 풉니다. 실행 ID 없이 --apply를 주면 자리 목록을 읽어 실행마다 다음 행동과 절차를 보이고 쓰지 않습니다. 실행 ID와 확인 플래그 하나를 주고 --apply를 주면 자리 목록을 다시 읽어 앞 상태가 플래그와 맞을 때만 쓰기 하나를 부르고, 맞지 않으면 쓰지 않고 맞는 플래그를 알립니다(64). --pod-replaced는 작업자 파드를 바꾼 뒤 그 파드의 이름과 뜬 시각을 쿠버네티스에서 읽어 넘깁니다. 계획은 대상 파드와 실행할 명령만 보입니다. 결과는 그 실행의 자리를 놓았는지와 작업자 자리를 쓸 수 있는지를 따로 보이고, 작업자 자리는 감독 장부만 본 값입니다. 종료 코드는 0 읽음·풀림, 1 거절·실패·결과 모름, 3 대기(감독 복원 전, 파드 준비 전), 64 사용법·확인 플래그가 앞 상태와 맞지 않음입니다. 결과 모름이면 장부에 적혔을 수 있으니 다시 쓰기 전에 자리 목록을 다시 읽습니다. --waive-finalize store_reset --executor <실행기 ID>는 관리자가 파드 교체로 닫은 실행에 감독이 확정을 다시 보내지 않게 합니다(장부 판 10 감독). 실행기 ID는 닫기 결과와 자리 목록 안내에 보인 장부 값 그대로 주고, 감독이 그 실행의 실행기와 대조해 다르면 거절합니다(reference_mismatch). 그 실행기 저장소를 비우고 새 저장소 ID로 작업자 파드를 새로 띄운 뒤에만 쓰고, 그 파드의 이름과 뜬 시각을 쿠버네티스에서 읽어 넘깁니다. 그 파드는 그 실행을 닫은 뒤에 떠야 하므로, 저장소를 비운 뒤 그 파드로 닫았으면 저장소는 다시 비우지 않고 닫은 뒤 파드만 한 번 더 바꿉니다(그때는 --same-pod 없이 부릅니다). 자리 목록의 실행 줄이나 점유 관측에 그 실행 ID가 있으면 쓰지 않고(64), 목록이 잘렸고 그 ID가 보이지 않으면 대상을 확인할 수 없어 쓰지 않습니다(1). 대상은 자리 목록에 나오지 않아 판정은 감독이 장부로 하고, 결과 모름이면 안내에 보인 --same-pod <파드@시각>을 붙여 같은 명령을 다시 불러 확인합니다(지금 파드가 처음 보낸 파드와 다르면 쓰지 않습니다). --apply의 모든 kubectl 호출은 시작에 한 번 읽은 kubectl 문맥으로 가고, 문맥을 정하지 못하면 아무것도 부르지 않습니다.",
       examples: ["homelab olive release", "homelab olive release 0f0f0f0f-0000-4000-8000-000000000001 --pod-replaced"],
       related: ["olive"],
       destructive: "닫거나 결과를 버린 실행, 확정을 멈춘 실행은 되돌릴 수 없고, --abandon-result는 그 실행의 결과를 버립니다. 장부와 이 명령은 실행기 저장소를 정말 비웠는지 확인하지 못합니다.",
@@ -539,7 +564,7 @@ export function makeOliveRelease() {
       { name: "store-reset", kind: "bool", help: "실행기 저장소를 비우고 파드를 새로 띄웠다" },
       { name: "observation", kind: "value", valueName: "번호", pattern: /0|[1-9][0-9]{0,15}/, help: "풀 점유 관측 번호(--pod-replaced와 함께)" },
       { name: "waive-finalize", kind: "value", valueName: "방법", values: ["store_reset"], help: "관리자가 닫은 실행의 확정 재전송을 멈춘다(실행기 저장소를 비운 뒤, 되돌릴 수 없음)" },
-      { name: "executor", kind: "value", valueName: "실행기 ID", pattern: EXECUTOR_ID, help: "확정을 멈출 실행의 장부 실행기 ID(executor/<역할>/<인스턴스>/<저장소 ID>, --waive-finalize와 함께, 닫기 결과·자리 목록에 보인 값 그대로. 감독이 그 실행의 실행기와 대조함)" },
+      { name: "executor", kind: "value", valueName: "실행기 ID", pattern: EXECUTOR_ID, help: "확정을 멈출 실행의 장부 실행기 ID(executor/<역할>/<인스턴스>/<저장소 ID>, 200자까지, --waive-finalize와 함께, 닫기 결과·자리 목록에 보인 값 그대로. 감독이 그 실행의 실행기와 대조함)" },
       { name: "same-pod", kind: "value", valueName: "파드@시각", pattern: /[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?@[1-9][0-9]{0,15}/, help: "결과 모름 뒤 다시 부를 때 처음 보낸 파드 근거(--waive-finalize와 함께, 지금 파드가 다르면 쓰지 않음)" },
       { name: "verbose", kind: "bool", help: "실행기·세대·시각·파드까지 보기" },
     ],
@@ -551,6 +576,8 @@ export function makeOliveRelease() {
       if (picked === 1 && runId === null) throw new UsageError("확인 플래그는 실행 ID와 함께 준다");
       if (f.observation !== undefined && f["pod-replaced"] !== true) throw new UsageError("--observation은 --pod-replaced와 함께 준다");
       if (f.executor !== undefined && f["waive-finalize"] === undefined) throw new UsageError("--executor는 --waive-finalize와 함께 준다");
+      // 감독 통로·장부·쓰기 어댑터의 실행기 참조 상한(200자). 넘으면 감독이 받지 않을 값이라 아무것도 부르기 전에 멈춘다.
+      if (typeof f.executor === "string" && f.executor.length > 200) throw new UsageError("--executor는 200자까지다(장부의 실행기 ID 형식)");
       if (f["waive-finalize"] !== undefined && typeof f.executor !== "string") throw new UsageError("--waive-finalize는 --executor <실행기 ID>와 함께 준다(그 실행을 닫을 때 결과에 보인 실행기 ID)");
       if (f["same-pod"] !== undefined && f["waive-finalize"] === undefined) throw new UsageError("--same-pod는 --waive-finalize와 함께 준다(결과 모름 뒤 다시 부를 때)");
       let same: SentPod | null = null;

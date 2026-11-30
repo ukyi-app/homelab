@@ -310,6 +310,25 @@ describe("--apply 쓰기: 앞 상태를 다시 읽고 맞는 쓰기 하나", () 
     expect(s.json.next).toBeNull();
   });
 
+  test("닫기 결과 모름(write_unknown·답 불일치)에도 닫기 요청에서 확인한 실행기 ID를 보이고 적혔는지는 모름으로 둔다", async () => {
+    const SEEN = `닫기 요청에서 확인한 실행기 ID: ${EXECUTOR}(닫기가 적혔는지는 모른다. 적혔으면 뒤에 확정 멈춤을 쓸 때 --executor에 그대로)`;
+    const rows: [string, Resp][] = [
+      ["write_unknown:closed", entryExit(1, "olive admin: 자리 풀기 모름: 장부에 적혔는지 모른다(write_unknown:closed)")],
+      ["답 불일치", releaseLine("closed", false, true)],
+    ];
+    for (const [name, resp] of rows) {
+      for (const extra of [[], ["--verbose"]]) {
+        const key = [name, ...extra].join(" ");
+        const r = await cli([RUN, "--apply", "--pod-replaced", ...extra], closeRules(resp));
+        expect([key, r.code, writeExec(r)]).toEqual([key, 1, [CLOSE_EXEC()]]);
+        const lines: string[] = r.json.body.split("\n");
+        expect([key, lines[0]?.startsWith("자리 풀기: 결과 모름.")]).toEqual([key, true]);
+        expect([key, lines.filter((l) => l.includes(EXECUTOR))]).toEqual([key, [SEEN]]);
+        expect([key, r.json.next]).toEqual([key, "다시 쓰기 전에 homelab olive release --apply로 자리를 다시 읽는다"]);
+      }
+    }
+  });
+
   test("밀리초가 붙은 creationTimestamp는 초 단위로 내린다", async () => {
     const pods = list(workerPod({ created: "2026-11-27T07:10:05.987Z" }));
     const r = await cli([RUN, "--apply", "--pod-replaced"], closeRules(releaseLine("closed", true, true), undefined, pods));
@@ -483,6 +502,10 @@ describe("--waive-finalize store_reset: 관리자가 닫은 실행의 확정 멈
   const IRREVERSIBLE = "경고: 확정 멈춤은 되돌릴 수 없다";
   const SAME = `${W_POD}@${CREATED_MS}`;
   const RETRY = `처음 보낸 파드 근거를 붙인 같은 명령(homelab olive release ${RUN} --waive-finalize store_reset --executor ${EXECUTOR} --same-pod ${SAME} --apply)을 다시 실행해 waived(이번에 멈춤)나 ledger_refused:waiver_exists(이미 멈춤)를 확인한다`;
+  const NOT_CLOSED = "실행 ID가 맞는지와 그 실행을 관리자가 --pod-replaced로 닫았는지를 그때의 닫기 결과로 다시 확인한다(이 거절은 다른 실행을 닫거나 결과를 버리라는 뜻이 아니다)";
+  const EARLY_STORE = "확인 1) 저장소: 그 실행기 저장소를 이미 비웠고 작업자가 그 뒤의 새 저장소 ID를 그대로 쓰면(닫기 전에 비웠어도) 다시 비우지 않는다. 다시 비우면 그 사이 쌓인 다른 기록까지 잃는다. 아직 비우지 않았으면 비우고 새 저장소 ID로 작업자 파드를 띄운다";
+  const EARLY_POD = "확인 2) 파드: 장부는 지금 작업자 파드가 그 실행을 닫은 시각 전에 떴다고 답했다. 저장소를 이미 비웠어도 작업자 파드는 한 번 더 바꿔 닫은 시각 뒤에 뜨게 한다";
+  const EARLY_NEXT = `두 확인을 마친 뒤 --same-pod 없이 다시 실행한다(파드를 바꿨으므로 새 근거로 보낸다): homelab olive release ${RUN} --waive-finalize store_reset --executor ${EXECUTOR} --apply`;
   const waiveRules = (resp: Resp, holds: Resp = holdsLineV2([]), pods?: Resp) => [...supervisor(), ...worker(pods), rule(HOLDS_EXEC, holds), rule(WAIVE_EXEC, resp)];
 
   test("plan: exec하지 않고 작업자 파드도 읽지 않으며, 되돌릴 수 없다는 경고와 저장소 비움 전제를 보인다", async () => {
@@ -539,11 +562,23 @@ describe("--waive-finalize store_reset: 관리자가 닫은 실행의 확정 멈
     expect(both.json.body.split("\n")[0]).toContain("자리 목록의 실행 줄과 점유 관측 4, 5에 있다");
   });
 
-  test("목록이 잘렸으면 그 말을 하고 감독 판정에 맡긴다", async () => {
-    const t = await cli([...WAIVE, "--apply"], waiveRules(releaseLine("waived", false, null), holdsLineV2([], [], false, true)));
-    expect(t.code).toBe(0);
-    expect(t.json.body).toContain("목록이 잘려 있어 그 실행이 빠졌을 수 있고");
-    expect(t.json.body).toContain("작업자 자리 사용 가능: 모름");
+  test("목록이 잘렸으면: 그 실행 ID가 보이지 않으면 대상 확인 불가로 1, 보이면 64, 어느 쪽이든 파드 읽기·쓰기 0회", async () => {
+    const others = [0, 1, 2].map((i) => hold({ observation: 10 + i, runId: `3f2a9c41-5b6d-4e7f-8a9b-0c1d2e3f4a6${i}` }));
+    // 감독은 답이 4,096바이트를 넘으면 점유 관측의 끝부터 뺀다. 같은 실행의 관측이 잘린 쪽에 있으면 목록에 보이지 않는다.
+    const outside = await cli([...WAIVE, "--apply"], waiveRules(releaseLine("waived", false, null), holdsLineV2([], others, false, true)));
+    expect([outside.code, workerReads(outside), writeExec(outside)]).toEqual([1, [], []]);
+    expect(outside.json.body.split("\n")[0]).toBe("확정 멈춤: 쓰지 않았다. 대상 확인 불가: 자리 목록이 잘려 그 실행 ID가 잘린 쪽에 있는지 알 수 없다");
+    expect(outside.json.next).toBe("homelab olive release --apply로 자리 목록을 읽어 앞의 것을 푼 뒤, 목록이 잘리지 않았을 때 다시 실행한다");
+    const inside = await cli([...WAIVE, "--apply"], waiveRules(releaseLine("waived", false, null), holdsLineV2([], [...others, hold()], false, true)));
+    expect([inside.code, workerReads(inside), writeExec(inside)]).toEqual([64, [], []]);
+    const runLine = await cli([...WAIVE, "--apply"], waiveRules(releaseLine("waived", false, null), holdsLineV2([v2run({ state: "unknown_running", next: "close_unconfirmed" })], others, false, true)));
+    expect([runLine.code, workerReads(runLine), writeExec(runLine)]).toEqual([64, [], []]);
+  });
+
+  test("점유 관측의 시각이 날짜로 나타낼 수 없는 값이어도 ID를 찾은 64 분기는 머리 줄만 만든다", async () => {
+    const r = await cli([...WAIVE, "--apply"], waiveRules(releaseLine("waived", false, true), holdsLineV2([], [hold({ heldAt: 9007199254740991 })])));
+    expect([r.code, workerReads(r), writeExec(r)]).toEqual([64, [], []]);
+    expect(r.json.body).not.toContain("Invalid");
   });
 
   test("작업자 파드가 없거나 준비 전이면 쓰지 않는다", async () => {
@@ -559,8 +594,8 @@ describe("--waive-finalize store_reset: 관리자가 닫은 실행의 확정 멈
   const rows: [string, Resp, number, string, string][] = [
     ["waiver_exists", refusedLine("ledger_refused:waiver_exists"), 1, "확정 멈춤 거절(ledger_refused:waiver_exists): 그 실행은 이미 확정을 멈췄다. 이번에 적은 것 없음", "할 일 없음(감독은 그 실행에 확정을 다시 보내지 않는다)"],
     ["finalize_not_due", refusedLine("ledger_refused:finalize_not_due"), 1, "확정 멈춤 거절(ledger_refused:finalize_not_due): 감독이 그 실행에 확정을 보내고 있지 않아 멈출 것이 없다. 이번에 적은 것 없음", "할 일 없음. 멈춤 근거가 적혔다는 뜻은 아니다(이미 정리됐거나, 저장소 비움으로 닫혔거나, 실행기가 받은 적 없는 실행일 수 있다)"],
-    ["not_operator_closed", refusedLine("ledger_refused:not_operator_closed"), 1, "확정 멈춤 거절(ledger_refused:not_operator_closed): 관리자가 파드 교체로 닫은 실행이 아니다. 이번에 적은 것 없음", "homelab olive release --apply로 그 실행이 아직 자리를 쥐는지 보고, 쥐고 있으면 먼저 닫는다"],
-    ["pod_started_too_early", refusedLine("ledger_refused:pod_started_too_early"), 1, "확정 멈춤 거절(ledger_refused:pod_started_too_early): 새 파드가 그 실행을 닫은 시각 전에 떴다. 이번에 적은 것 없음", "그 실행을 닫은 뒤에 작업자 파드만 한 번 더 바꾼 뒤 같은 명령을 다시 실행한다(저장소는 다시 비우지 않는다)"],
+    ["not_operator_closed", refusedLine("ledger_refused:not_operator_closed"), 1, "확정 멈춤 거절(ledger_refused:not_operator_closed): 관리자가 파드 교체로 닫은 실행이 아니다. 이번에 적은 것 없음", NOT_CLOSED],
+    ["pod_started_too_early", refusedLine("ledger_refused:pod_started_too_early"), 1, "확정 멈춤 거절(ledger_refused:pod_started_too_early): 새 파드가 그 실행을 닫은 시각 전에 떴다. 이번에 적은 것 없음", EARLY_NEXT],
     ["reference_mismatch", refusedLine("ledger_refused:reference_mismatch"), 1, "확정 멈춤 거절(ledger_refused:reference_mismatch): 그 실행의 실행기가 아니다(감독이 장부의 실행기와 대조함). 이번에 적은 것 없음", "그 실행을 닫을 때 보인 실행기로 다시 실행한다"],
     ["transition_denied", refusedLine("ledger_refused:transition_denied"), 1, "확정 멈춤 거절(ledger_refused:transition_denied): 장부가 판 10 전이라 확정 멈춤을 받지 않는다. 이번에 적은 것 없음", "감독 이미지가 장부 판 10을 담은 판인지 확인한다"],
     ["write_unknown:closed", entryExit(1, "olive admin: 자리 풀기 모름: 장부에 적혔는지 모른다(write_unknown:closed)"), 1, "확정 멈춤: 결과 모름. 장부에 적혔는지 모른다(write_unknown:closed). 적혔을 수 있고, 자리 목록으로는 확인할 수 없다", RETRY],
@@ -591,12 +626,22 @@ describe("--waive-finalize store_reset: 관리자가 닫은 실행의 확정 멈
     }
   });
 
-  test("pod_started_too_early: 저장소를 이미 비운 경로와 비우지 않은 경로를 갈라 보인다", async () => {
-    const r = await cli([...WAIVE, "--apply"], waiveRules(refusedLine("ledger_refused:pod_started_too_early")));
-    const body: string = r.json.body;
-    expect(body).toContain("저장소를 비운 뒤 띄운 그 파드로 실행을 닫았으면 그 파드는 닫기 전에 떴다. 저장소는 다시 비우지 않고 작업자 파드만 한 번 더 바꾼다");
-    expect(body).toContain("닫은 뒤에 아직 저장소를 비우지 않았으면: 그 실행기 저장소를 비우고 새 저장소 ID로 작업자 파드를 띄운 뒤 다시 실행한다");
-    expect(body).not.toContain("저장소를 비우고 작업자 파드를 한 번 더");
+  test("pod_started_too_early: 저장소 확인과 파드 시각 확인을 나눠 보이고, 다음 명령에는 --same-pod가 없다(결과 모름 뒤 재시도에서도)", async () => {
+    for (const argv of [[...WAIVE, "--apply"], [...WAIVE, "--same-pod", SAME, "--apply"]]) {
+      const r = await cli(argv, waiveRules(refusedLine("ledger_refused:pod_started_too_early")));
+      const name = argv.join(" ");
+      expect([name, r.code, writeExec(r)]).toEqual([name, 1, [WAIVE_EXEC]]);
+      const lines: string[] = r.json.body.split("\n");
+      expect([name, lines.filter((l) => l.startsWith("확인 "))]).toEqual([name, [EARLY_STORE, EARLY_POD]]);
+      expect([name, r.json.next]).toEqual([name, EARLY_NEXT]);
+    }
+    // 그 안내를 따라 파드를 바꾸고 다음 명령을 부르면 새 파드 근거로 보낸다(이전 근거 대조로 막히지 않는다).
+    const NEW_POD = "executor-5d8f7c9b4-n3w9p";
+    const NEW_MS = CREATED_MS + 60_000;
+    const newExec = [...ENTRY, "waive-finalize", EXECUTOR, RUN, "store_reset", NEW_POD, String(NEW_MS)];
+    const pods = list({ ...workerPod({ created: new Date(NEW_MS).toISOString() }), metadata: { ...workerPod({ created: new Date(NEW_MS).toISOString() }).metadata, name: NEW_POD } });
+    const after = await cli([...WAIVE, "--apply"], [...supervisor(), ...worker(pods), rule(HOLDS_EXEC, holdsLineV2([])), rule(newExec, releaseLine("waived", false, true))]);
+    expect([after.code, writeExec(after)]).toEqual([0, [newExec]]);
   });
 
   test("결과 모름: 보낸 파드 이름·시각을 보이고, --same-pod로 다시 부르면 그 파드일 때만 같은 근거로 보낸다", async () => {
@@ -610,14 +655,42 @@ describe("--waive-finalize store_reset: 관리자가 닫은 실행의 확정 멈
     expect([ok.code, writeExec(ok)]).toEqual([0, [WAIVE_EXEC]]);
   });
 
-  test("--same-pod의 파드와 지금 파드가 다르면(이름이나 시각) 쓰지 않고 새 근거 확인을 요구한다", async () => {
-    for (const sent of [`executor-5d8f7c9b4-zzzzz@${CREATED_MS}`, `${W_POD}@${CREATED_MS - 1000}`]) {
+  const MISMATCH_NEXT = `처음 요청이 적혔는지 모른다. 지금 파드가 그 실행을 닫은 시각 뒤에 떴고 작업자가 저장소를 비운 뒤의 새 저장소 ID를 쓰는지 확인한 뒤 --same-pod 없이 다시 실행한다(처음 요청이 적혔으면 ledger_refused:waiver_exists로 끝난다): homelab olive release ${RUN} --waive-finalize store_reset --executor ${EXECUTOR} --apply`;
+  test("--same-pod의 파드와 지금 파드가 다르면(이름이나 시각, 1ms 차이 포함) 쓰지 않고 비교한 밀리초를 보인다", async () => {
+    for (const sent of [`executor-5d8f7c9b4-zzzzz@${CREATED_MS}`, `${W_POD}@${CREATED_MS - 1000}`, `${W_POD}@${CREATED_MS + 1}`]) {
       const r = await cli([...WAIVE, "--same-pod", sent, "--apply"], waiveRules(releaseLine("waived", false, true)));
       expect([sent, r.code, writeExec(r)]).toEqual([sent, 1, []]);
       const [name, ms] = sent.split("@") as [string, string];
-      expect(r.json.body.split("\n")[0]).toBe(`확정 멈춤: 쓰지 않았다. 지금 작업자 파드(${W_POD}, ${kst(CREATED_MS)})가 처음 보낸 파드(${name}, ${kst(Number(ms))})와 다르다`);
-      expect(r.json.next).toBe(`처음 요청이 적혔는지 모른다. 지금 파드가 그 실행을 닫은 뒤 저장소를 비우고 띄운 파드인지 확인한 뒤 --same-pod 없이 다시 실행한다(처음 요청이 적혔으면 ledger_refused:waiver_exists로 끝난다)`);
+      expect(r.json.body.split("\n")[0]).toBe(`확정 멈춤: 쓰지 않았다. 지금 작업자 파드(${W_POD}, 뜬 시각 ${kst(CREATED_MS)}(${CREATED_MS}))가 처음 보낸 파드(${name}, 뜬 시각 ${kst(Number(ms))}(${ms}))와 다르다`);
+      expect(r.json.next).toBe(MISMATCH_NEXT);
     }
+  });
+
+  test("--same-pod의 시각이 날짜로 나타낼 수 없는 안전 정수여도 plan·apply 모두 epoch 밀리초로 보이고 쓰지 않는다", async () => {
+    const sent = `${W_POD}@9007199254740991`;
+    const plan = await cli([...WAIVE, "--same-pod", sent], waiveRules(releaseLine("waived", false, true)));
+    expect([plan.code, execCalls(plan), workerReads(plan)]).toEqual([0, [], []]);
+    expect(plan.json.body).toContain(`처음 보낸 파드(${W_POD}, 뜬 시각 9007199254740991(epoch ms, 날짜로 나타낼 수 없음))`);
+    const r = await cli([...WAIVE, "--same-pod", sent, "--apply"], waiveRules(releaseLine("waived", false, true)));
+    expect([r.code, writeExec(r)]).toEqual([1, []]);
+    expect(r.json.body.split("\n")[0]).toContain(`처음 보낸 파드(${W_POD}, 뜬 시각 9007199254740991(epoch ms, 날짜로 나타낼 수 없음))와 다르다`);
+    expect(r.json.body + r.json.next).not.toContain("Invalid");
+    expect(r.json.next).toBe(MISMATCH_NEXT);
+  });
+
+  // 장부·감독·쓰기 어댑터의 실행기 참조 상한은 200자다(32자 + 역할 n자).
+  const LONG = (total: number) => `executor/${"x".repeat(total - 32)}/diagnosis/store-1a2b3c`;
+  test("--executor 길이: 201자는 plan·apply 모두 64·호출 0회, 200자의 목록 밖 대상은 plan 0·apply 1(쓰기 0회)", async () => {
+    expect([LONG(200).length, LONG(201).length]).toEqual([200, 201]);
+    for (const apply of [[], ["--apply"]]) {
+      const r = await cli([RUN, "--waive-finalize", "store_reset", "--executor", LONG(201), ...apply], waiveRules(releaseLine("waived", false, true)));
+      expect([apply.join(""), r.code, r.calls]).toEqual([apply.join(""), 64, []]);
+    }
+    const plan = await cli([RUN, "--waive-finalize", "store_reset", "--executor", LONG(200)], waiveRules(releaseLine("waived", false, true)));
+    expect([plan.code, execCalls(plan)]).toEqual([0, []]);
+    const r = await cli([RUN, "--waive-finalize", "store_reset", "--executor", LONG(200), "--apply"], waiveRules(releaseLine("waived", false, true)));
+    expect([r.code, writeExec(r), workerReads(r)]).toEqual([1, [], []]);
+    expect(r.json.body).toContain("이 CLI의 대상 목록에서 그 실행기를 찾지 못했다");
   });
 
   test("사용법(64): 아무것도 부르지 않는다", async () => {
@@ -632,6 +705,7 @@ describe("--waive-finalize store_reset: 관리자가 닫은 실행의 확정 멈
       [[RUN, "--waive-finalize", "pod_replaced", "--executor", EXECUTOR], "store_reset"],
       [[RUN, "--waive-finalize", "store_reset", "--executor", "diagnosis"], "형식"],
       [[RUN, "--waive-finalize", "store_reset", "--executor", "executor/diagnosis/Diagnosis/store-1a2b3c"], "형식"],
+      [[RUN, "--waive-finalize", "store_reset", "--executor", LONG(201)], "200자"],
     ];
     for (const [argv, text] of usage) {
       const r = await cli([...argv, "--apply"], waiveRules(releaseLine("waived", false, true)));
