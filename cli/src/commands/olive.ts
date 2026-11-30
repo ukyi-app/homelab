@@ -2,7 +2,7 @@
 // 대상 목록은 빌드할 때 실행 파일에 들어가 GitHub·네트워크에 기대지 않는다.
 // 감독 상태는 kubectl exec로 읽어 쓰기로 판정되므로 --apply에서만 나온다.
 import { defineCommand, type OliveAdminExit, type OliveAdminOutcome, type OliveAdminReason, type OliveSupervisorMissing, type OliveSupervisorTarget, type ReadCtx, type WriteCtx } from "../core/command";
-import { oliveTargets } from "../core/names";
+import { oliveTargets, supervisorTarget } from "../core/names";
 import { UsageError } from "../core/result";
 import { countPods, lockSummary, podWords, readAll, readFailed, replicasWords, runAction, targetLine, type Action, type Outcome, type TargetView } from "./olive-state";
 import { stopStatus, stopVerify } from "./olive-stop";
@@ -17,8 +17,8 @@ const MISSING_WORD: Record<OliveSupervisorMissing["state"], string> = {
 
 const UNSUPPORTED = "이 CLI가 지원하는 동작은 status, stop status, stop verify와 시험 클러스터 전용 test-job입니다. 켜기, 정지 걸기·풀기, 노드 확인, 런타임 대조는 아직 지원하지 않습니다.";
 
-// next: 감독 줄이 정한 다음 행동. 없으면 상태마다의 기본이다.
-type Supervisor = { line: string; status: "ok" | "waiting" | "failed"; next?: string };
+// next: 감독 줄이 정한 다음 행동. 없으면 상태마다의 기본이다. target: 감독에 exec한 결과의 대상 줄(exec하지 않았으면 없다).
+type Supervisor = { line: string; status: "ok" | "waiting" | "failed"; next?: string; target?: string };
 
 const REASON_WORD: Record<OliveAdminReason["kind"], string> = { refused: "요청 거절", unreached: "닿지 못함", "no-reply": "답을 받지 못함", unknown: "상태를 읽지 못함" };
 
@@ -48,27 +48,38 @@ function plannedSupervisor(c: ReadCtx): Supervisor {
   return t.state === "ready" ? { line: `감독: --apply로 읽는다. 대상 파드 ${t.pod}, 실행: ${t.argv.join(" ")}`, status: "ok" } : missing(t);
 }
 
+// 감독 호출(파드 찾기·소유 대조·exec)은 시작에 한 번 정한 문맥으로 간다. 대상 줄은 그 문맥과 실제로 exec한 파드다.
+// 함정: 대상별 읽기(replicas·자물쇠·파드)는 이 문맥에 묶이지 않는다. 대상 줄은 감독 exec만 말한다.
 function reportedSupervisor(w: WriteCtx): Supervisor {
   let r: OliveAdminOutcome;
+  let context: string;
   try {
-    r = w.oliveAdmin.run("status");
+    const pin = w.oliveAdmin.pin();
+    if (pin === null) return { line: "감독: 읽지 않았다(kubectl 문맥을 정하지 못했다)", status: "failed", next: "kubectl config current-context로 문맥을 확인한 뒤 다시: homelab olive status --apply" };
+    context = pin.context;
+    r = pin.admin.run("status");
   } catch {
     return { line: "감독: 관리 진입점이 실패했거나 응답 꼴이 다르다", status: "failed" };
   }
-  if (r.state === "unknown") return { line: "감독: 결과 미상(시간 초과. 꺼짐으로 읽지 않는다)", status: "failed" };
   if (r.state === "no-target") return missing(r.target);
-  if (r.state === "exit") return exited(r);
+  if (r.state === "unknown") {
+    const line = "감독: 결과 미상(시간 초과. 꺼짐으로 읽지 않는다)";
+    return r.pod === null ? { line, status: "failed" } : { line, status: "failed", target: supervisorTarget(context, r.pod) };
+  }
+  const target = supervisorTarget(context, r.pod);
+  if (r.state === "exit") return { ...exited(r), target };
   const s = r.status;
-  return { line: `감독: ${s.alive ? "살아 있음" : "응답했지만 살아 있지 않음"}, 대기 ${s.queued}, 실행 ${s.running}, 자동 진단 ${s.diagnosis === "active" ? "켜짐" : "멈춤"}, 정지 ${s.stop}(세대 ${s.stopGeneration}), 접수 ${s.intakeOpen ? "열림" : "닫힘"}`, status: "ok" };
+  return { line: `감독: ${s.alive ? "살아 있음" : "응답했지만 살아 있지 않음"}, 대기 ${s.queued}, 실행 ${s.running}, 자동 진단 ${s.diagnosis === "active" ? "켜짐" : "멈춤"}, 정지 ${s.stop}(세대 ${s.stopGeneration}), 접수 ${s.intakeOpen ? "열림" : "닫힘"}`, status: "ok", target };
 }
 
 function statusOutcome(views: TargetView[], sup: Supervisor, verbose: boolean, planned: boolean): Outcome {
   const locks = lockSummary(views);
   const state = locks.held === 0 ? "정지 아님" : locks.held === locks.present ? "정지 중" : "일부만 정지";
-  const lines = [sup.line, replicasWords(views), ...(verbose ? views.map(targetLine) : [])];
+  const head = sup.target === undefined ? [] : [sup.target];
+  const lines = [...head, sup.line, replicasWords(views), ...(verbose ? views.map(targetLine) : [])];
   const summary = `${locks.words}, ${podWords(countPods(views))}`;
-  if (readFailed(views)) return { status: "failed", label: "읽지 못함", headline: `확인 실패: 읽지 못한 대상이 있다. ${summary}`, lines: [sup.line, replicasWords(views), ...views.map(targetLine)], next: "kubectl 접속을 확인한 뒤 다시: homelab olive status" };
-  if (sup.status === "failed") return { status: "failed", label: "감독 확인 실패", headline: `${state}: ${summary}. ${sup.line}`, lines, next: "homelab olive status --verbose로 대상별 상태를 본다" };
+  if (readFailed(views)) return { status: "failed", label: "읽지 못함", headline: `확인 실패: 읽지 못한 대상이 있다. ${summary}`, lines: [...head, sup.line, replicasWords(views), ...views.map(targetLine)], next: "kubectl 접속을 확인한 뒤 다시: homelab olive status" };
+  if (sup.status === "failed") return { status: "failed", label: "감독 확인 실패", headline: `${state}: ${summary}. ${sup.line}`, lines, next: sup.next ?? "homelab olive status --verbose로 대상별 상태를 본다" };
   if (sup.status === "waiting") return { status: "waiting", label: "감독 대기", headline: `${state}: ${summary}. ${sup.line}`, lines, next: sup.next ?? "잠시 뒤 다시: homelab olive status --apply" };
   return { status: planned ? "pending" : "done", label: state, headline: `${state}: ${summary}`, lines, ...(planned ? {} : { next: null }) };
 }
@@ -90,7 +101,7 @@ export function makeOlive() {
     summary: "올리브 상태와 정지 상태 보기",
     help: {
       about:
-        "올리브의 상태와 비상 정지 상태를 읽어 보여 줍니다. 정지를 걸거나 푸는 명령은 이 CLI에 아직 없습니다. stop verify는 밖에서 실제로 걸린 자물쇠만 판독합니다. 기본 status도 감독 파드 탐색 결과를 표시합니다. 준비된 파드에서는 예정 명령도 표시하며, 감독 프로세스의 상태 응답은 status --apply에서 조회합니다. 종료 코드는 1 실패·차단 미완, 3 대기(status --apply에서 감독이 복원 전이라 상태를 모를 때 포함), 64 사용법이고, 0의 뜻은 동작마다 다릅니다: status·stop status는 읽은 상태를 보고했다, stop verify는 Kubernetes에서 자물쇠와 파드 소멸까지 확인했다(정지됨, 노드 미확인).",
+        "올리브의 상태와 비상 정지 상태를 읽어 보여 줍니다. 정지를 걸거나 푸는 명령은 이 CLI에 아직 없습니다. stop verify는 밖에서 실제로 걸린 자물쇠만 판독합니다. 기본 status도 감독 파드 탐색 결과를 표시합니다. 준비된 파드에서는 예정 명령도 표시하며, 감독 프로세스의 상태 응답은 status --apply에서 조회합니다. status --apply의 감독 호출은 시작에 한 번 읽은 kubectl 문맥으로 가고, 결과 둘째 줄에 그 문맥과 감독 파드를 보입니다. 종료 코드는 1 실패·차단 미완, 3 대기(status --apply에서 감독이 복원 전이라 상태를 모를 때 포함), 64 사용법이고, 0의 뜻은 동작마다 다릅니다: status·stop status는 읽은 상태를 보고했다, stop verify는 Kubernetes에서 자물쇠와 파드 소멸까지 확인했다(정지됨, 노드 미확인).",
       examples: ["homelab olive status", "homelab olive stop verify"],
       actions: [
         { name: "status", about: "정지 여부·replicas·자물쇠·실행 파드 보기" },

@@ -3,6 +3,7 @@
 // 판정은 초기화 진입점의 종료 코드로 한다: 0 만듦·90 이미 있음(바꾸지 않음)은 성공, 그 밖은 실패, 종료 코드를 확인하지 못하면 결과 모름.
 // 함정: 결과 모름은 장부가 만들어졌을 수 있다. 다시 불러 보면 된다(있으면 90으로 끝나고 바꾸지 않는다). 94는 자동으로 다시 돌리지 않는다.
 import { defineCommand, type OliveLedgerCheck, type OliveLedgerCleanup, type OliveLedgerInspection, type OliveLedgerJob, type OliveLedgerOutcome, type ReadCtx, type Step, type WriteCtx } from "../core/command";
+import { contextTarget } from "../core/names";
 import type { Result, Status } from "../core/result";
 
 type Outcome = { status: Status; label: string; headline: string; lines: string[]; next?: string | null };
@@ -68,19 +69,7 @@ function failWord(c: OliveLedgerCheck & { ok: false }): Word {
   }
 }
 
-// 문맥 이름은 kubectl에 넘긴 그대로가 아니라 화면용으로 보인다. 규칙 하나로 서로 다른 이름이 같은 줄로 보이지 않게 한다:
-// 따옴표·역슬래시·공백·보이지 않는 글자가 하나라도 있으면 따옴표로 감싸고, 그 안의 따옴표·역슬래시는 역슬래시를 붙이고
-// 보이지 않는 글자(글자·숫자·기호·문장 부호가 아닌 것과 U+034F·U+200B 같은 무시 가능 글자)는 \u{…}로 적는다. 감싸지 않은 이름에는
-// 따옴표가 없어 감싼 이름과 겹치지 않는다.
-const ESCAPED = /[^\p{L}\p{M}\p{N}\p{P}\p{S} ]|\p{Default_Ignorable_Code_Point}/u;
-function shownContext(name: string): string {
-  const chars = [...name];
-  if (chars.every((ch) => ch !== '"' && ch !== "\\" && ch !== " " && !ESCAPED.test(ch))) return name;
-  const body = chars.map((ch) => (ch === '"' || ch === "\\" ? `\\${ch}` : ESCAPED.test(ch) ? `\\u{${(ch.codePointAt(0) as number).toString(16)}}` : ch)).join("");
-  return `"${body}"`;
-}
-
-const target = (i: Pick<OliveLedgerInspection, "context" | "namespace" | "deployment">) => `대상: 문맥 ${i.context === null ? "모름" : shownContext(i.context)}, ${i.namespace}/${i.deployment}`;
+const target = (i: Pick<OliveLedgerInspection, "context" | "namespace" | "deployment">) => contextTarget(i.context, `${i.namespace}/${i.deployment}`);
 const jobLine = (j: OliveLedgerJob) => `Job: 이미지 ${j.image}, 장부 ${j.ledgerDir}(PVC ${j.pvc}), limits ${j.limits.cpu}·${j.limits.memory}`;
 const jobDetail = (j: OliveLedgerJob) => `Job ${j.namespace}/${j.name}, 기한 ${j.deadlineSec}초, 끝난 뒤 ${j.ttlSec}초면 스스로 지워짐`;
 const checkLines = (i: OliveLedgerInspection) => i.checks.map((c) => (c.ok ? `확인: ${OK_WORD[c.id]}` : `어긋남: ${failWord(c).line}`));

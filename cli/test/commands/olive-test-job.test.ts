@@ -11,20 +11,30 @@ const SELECTOR = "app.kubernetes.io/name=olive,app.kubernetes.io/component=super
 const CANARY = "canary-raw-output-7f3a";
 const REF = "0f0f0f0f-0000-4000-8000-000000000001";
 const VALUES = ["8afa2150-81af-4018-9753-0183509606ad", "retry-1", "isolated_reader", "smoke_check", "input/1b5d2dd3-e830-49fd-bb90-4e93022446e8", "a".repeat(64)];
-const EXEC = ["kubectl", "-n", "olive-control", "exec", POD, "-c", "supervisor", "--request-timeout=20s", "--", "bun", "src/main/admin.ts", "test-job", ...VALUES];
+// --apply의 kubectl 호출은 시작에 한 번 읽은 문맥을 --context로 받는다(current-context 한 번만 예외). plan은 기본 문맥 그대로다.
+const CTX = "homelab";
+const CURRENT = ["kubectl", "config", "current-context"];
+const execAt = (pin: string[], name: string) => ["kubectl", ...pin, "-n", "olive-control", "exec", name, "-c", "supervisor", "--request-timeout=20s", "--", "bun", "src/main/admin.ts", "test-job", ...VALUES];
+const PLAN_EXEC = execAt([], POD);
+const EXEC = execAt([`--context=${CTX}`], POD);
+const TARGET = `대상: 문맥 ${CTX}, 감독 파드 olive-control/${POD}`;
 const CHECK_QUEUE = "같은 키로 다시 부르기 전에 homelab olive status --apply의 대기 수를 본다";
 
 const json = (x: unknown): Resp => ({ stdout: JSON.stringify(x) });
 const pod = { apiVersion: "v1", kind: "Pod", metadata: { name: POD, namespace: "olive-control", uid: POD_UID, labels: { "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": "supervisor", "homelab.ukyi.app/olive-target": "supervisor" }, ownerReferences: [{ apiVersion: "apps/v1", kind: "ReplicaSet", name: RS, uid: RS_UID, controller: true }] }, spec: { containers: [{ name: "supervisor" }] }, status: { phase: "Running", conditions: [{ type: "Ready", status: "True" }] } };
 const list = (...items: unknown[]): Resp => json({ kind: "List", metadata: {}, items });
 
-function supervisor(exec: Resp | Resp[], pods: Resp = list(pod)): Rule[] {
+function reads(pin: string[], pods: Resp): Rule[] {
   return [
-    kubectlRule(["-n", "olive-control", "get", "pods", "-l", SELECTOR, "-o", "json"], pods),
-    kubectlRule(["-n", "olive-control", "get", "deployments.apps", "supervisor", "-o", "json"], json({ apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "supervisor", namespace: "olive-control", uid: DEPLOY_UID } })),
-    kubectlRule(["-n", "olive-control", "get", "replicasets.apps", RS, "-o", "json"], json({ apiVersion: "apps/v1", kind: "ReplicaSet", metadata: { name: RS, namespace: "olive-control", uid: RS_UID, ownerReferences: [{ apiVersion: "apps/v1", kind: "Deployment", name: "supervisor", uid: DEPLOY_UID, controller: true }] } })),
-    rule(EXEC, exec),
+    kubectlRule([...pin, "-n", "olive-control", "get", "pods", "-l", SELECTOR, "-o", "json"], pods),
+    kubectlRule([...pin, "-n", "olive-control", "get", "deployments.apps", "supervisor", "-o", "json"], json({ apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "supervisor", namespace: "olive-control", uid: DEPLOY_UID } })),
+    kubectlRule([...pin, "-n", "olive-control", "get", "replicasets.apps", RS, "-o", "json"], json({ apiVersion: "apps/v1", kind: "ReplicaSet", metadata: { name: RS, namespace: "olive-control", uid: RS_UID, ownerReferences: [{ apiVersion: "apps/v1", kind: "Deployment", name: "supervisor", uid: DEPLOY_UID, controller: true }] } })),
   ];
+}
+
+// plan은 기본 문맥, --apply는 고정한 문맥으로 같은 감독 파드를 본다.
+function supervisor(exec: Resp | Resp[], pods: Resp = list(pod)): Rule[] {
+  return [rule(CURRENT, { stdout: `${CTX}\n` }), ...reads([], pods), ...reads([`--context=${CTX}`], pods), rule(EXEC, exec)];
 }
 
 const created = (outcome = "created"): Resp => ({ stdout: `${JSON.stringify({ schema: "olive-test-job/v1", outcome, ref: REF })}\n` });
@@ -41,7 +51,7 @@ describe("plan", () => {
     expectPlanReadOnly(r);
     expect(execCalls(r)).toEqual([]);
     expect(r.json.body).toContain(`대상 파드 ${POD}`);
-    expect(r.json.body).toContain(`실행: ${EXEC.join(" ")}`);
+    expect(r.json.body).toContain(`실행: ${PLAN_EXEC.join(" ")}`);
     expect(r.json.next).toBe(`homelab olive test-job ${VALUES.join(" ")} --apply`);
   });
 
@@ -81,7 +91,7 @@ describe("apply: 감독 진입점의 종료 코드 옮기기", () => {
     for (const [name, resp, code, headline, next] of rows) {
       const r = await apply(resp);
       expect([name, r.code]).toEqual([name, code]);
-      expect([name, r.json.body]).toEqual([name, headline]);
+      expect([name, r.json.body]).toEqual([name, `${headline}\n${TARGET}`]);
       expect([name, r.json.next]).toEqual([name, next]);
       if (code === 1) expect([name, r.json.error.message]).toEqual([name, headline]);
       expect([name, execCalls(r)]).toEqual([name, [EXEC]]);
@@ -93,7 +103,7 @@ describe("apply: 감독 진입점의 종료 코드 옮기기", () => {
   test("kubectl 시간 초과는 결과 모름이고 다시 실행하지 않는다", async () => {
     const r = await apply({ sleepMs: 3_500 });
     expect(r.code).toBe(1);
-    expect(r.json.body).toBe("시험 작업: 결과 모름. 실행했지만 감독의 답을 확인하지 못했다. 장부에 적혔을 수 있다");
+    expect(r.json.body).toBe(`시험 작업: 결과 모름. 실행했지만 감독의 답을 확인하지 못했다. 장부에 적혔을 수 있다\n${TARGET}`);
     expect(execCalls(r)).toEqual([EXEC]);
   }, 30_000);
 
@@ -104,13 +114,13 @@ describe("apply: 감독 진입점의 종료 코드 옮기기", () => {
     expect(r.writes).toEqual([]);
   });
 
-  test("기본은 한 줄이고 --verbose에서 감독 파드·종료 코드·사유를 보인다", async () => {
+  test("기본은 한 줄과 대상 줄이고 --verbose에서 감독 파드·종료 코드·사유를 보인다", async () => {
     const short = await apply(refused("conflict"));
-    expect(short.json.body.split("\n")).toHaveLength(1);
+    expect(short.json.body.split("\n")).toEqual(["시험 작업 거절(conflict): 같은 키에 다른 내용의 부탁이 있다. 적힌 것 없음", TARGET]);
     const long = await apply(refused("conflict"), ["--verbose"]);
-    expect(long.json.body.split("\n")).toEqual(["시험 작업 거절(conflict): 같은 키에 다른 내용의 부탁이 있다. 적힌 것 없음", `감독 파드 ${POD}`, "진입점 종료 코드 1", "사유 refused conflict"]);
+    expect(long.json.body.split("\n")).toEqual(["시험 작업 거절(conflict): 같은 키에 다른 내용의 부탁이 있다. 적힌 것 없음", TARGET, `감독 파드 ${POD}`, "진입점 종료 코드 1", "사유 refused conflict"]);
     const ok = await apply(created(), ["--verbose"]);
-    expect(ok.json.body.split("\n")).toEqual([`시험 작업: 새로 넣음(참조 ${REF})`, `감독 파드 ${POD}`]);
+    expect(ok.json.body.split("\n")).toEqual([`시험 작업: 새로 넣음(참조 ${REF})`, TARGET, `감독 파드 ${POD}`]);
   }, 30_000);
 
   test("사람용 출력도 쓰기는 감독 exec 하나뿐이다", async () => {
@@ -119,6 +129,38 @@ describe("apply: 감독 진입점의 종료 코드 옮기기", () => {
     expect(r.writes.map((c) => c.argv)).toEqual([EXEC]);
     expect(`${r.stdout}${r.stderr}`).toContain(`새로 넣음(참조 ${REF})`);
     expectNoSecrets(r);
+  });
+});
+
+describe("apply: 대상 줄", () => {
+  // 기본 문맥(plan)과 --apply가 고정한 문맥이 서로 다른 감독 파드를 내게 해서, 대상 줄이 실제로 exec한 문맥·파드인지 본다.
+  const OTHER_CTX = "lab two";
+  const OTHER_POD = "supervisor-7c9d8f6b5-z9z9z";
+  const OTHER_EXEC = execAt([`--context=${OTHER_CTX}`], OTHER_POD);
+  const other = { ...pod, metadata: { ...pod.metadata, name: OTHER_POD } };
+  const moved = (exec: Resp): Rule[] => [rule(CURRENT, { stdout: `${OTHER_CTX}\n` }), ...reads([], list(pod)), ...reads([`--context=${OTHER_CTX}`], list(other)), rule(PLAN_EXEC, created()), rule(OTHER_EXEC, exec)];
+  const args = ["olive", "test-job", ...VALUES, "--apply", "--json"];
+
+  test("넣음·거절·결과 모름 모두 둘째 줄이 실제로 exec한 문맥과 감독 파드다", async () => {
+    const rows: [string, Resp][] = [
+      ["created", created()],
+      ["conflict", refused("conflict")],
+      ["write_unknown", jobUnknown("장부에 적혔는지 모른다", "write_unknown")],
+      ["꼴이 다른 출력", { stdout: "{}\n" }],
+    ];
+    for (const [name, resp] of rows) {
+      const r = await runCli(args, moved(resp));
+      expect([name, r.json.body.split("\n")[1]]).toEqual([name, `대상: 문맥 "lab two", 감독 파드 olive-control/${OTHER_POD}`]);
+      expect([name, execCalls(r)]).toEqual([name, [OTHER_EXEC]]);
+    }
+  }, 60_000);
+
+  test("문맥을 정하지 못하면 exec하지 않고 대상 줄도 없다", async () => {
+    const r = await runCli(args, [rule(CURRENT, { code: 1, stderr: "error: current-context is not set\n" }), ...reads([], list(pod)), rule(PLAN_EXEC, created())]);
+    expect(r.code).toBe(1);
+    expect(execCalls(r)).toEqual([]);
+    expect(r.json.body).not.toContain("대상:");
+    expect(r.json.body).toContain("kubectl 문맥을 정하지 못했다");
   });
 });
 

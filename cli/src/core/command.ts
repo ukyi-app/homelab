@@ -324,7 +324,7 @@ export type OliveAdminReason = { kind: "refused" | "unreached" | "no-reply" | "u
 // reason은 stderr가 정해진 꼴이고 낱말이 코드와 맞을 때만 있고, 아니면 null이다.
 export type OliveAdminExit = { state: "exit"; pod: string; code: number; reason: OliveAdminReason | null };
 // unknown: 시간 초과로 결과를 알 수 없다. 꺼짐이나 없음으로 읽지 않는다.
-export type OliveAdminOutcome = { state: "reported"; pod: string; status: OliveSupervisorStatus } | { state: "no-target"; target: OliveSupervisorMissing } | { state: "unknown" } | OliveAdminExit;
+export type OliveAdminOutcome = { state: "reported"; pod: string; status: OliveSupervisorStatus } | { state: "no-target"; target: OliveSupervisorMissing } | { state: "unknown"; pod: string | null } | OliveAdminExit;
 // 시험 작업의 결과. unknown은 실행한 뒤 결과를 확인하지 못한 것이다(시간 초과, 원격 코드가 확인되지 않은 kubectl 실패, 꼴이 다른 출력).
 // 장부에 적혔을 수 있다. 실행 전의 실패(파드를 읽지 못함·시간 초과)는 던진다.
 export type OliveTestJobOutcome =

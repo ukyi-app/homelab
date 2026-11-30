@@ -3,6 +3,7 @@
 // 그래서 fullMatch는 정규식을 ^(?:...)$로 다시 감싸고 m 플래그를 버린다.
 import type { BotMethod } from "./command";
 import { jsonStringify } from "./intrinsics";
+import { oliveTargets } from "./olive-targets";
 
 // 명령 파일이 import할 수 있는 core 모듈이 정해져 있어 올리브 대상 목록은 여기로 내보낸다.
 export { oliveTargets, type OliveTarget } from "./olive-targets";
@@ -76,6 +77,26 @@ export const BOT_METHOD_KEY = "CLAUDE_AUTH_METHOD";
 export const BOT_UNSET = "unset";
 // 비밀이 아닌 고정 값의 sha256 앞 12자(Secret·볼륨 지문과 같은 꼴).
 export const publicHash = (value: string) => new Bun.CryptoHasher("sha256").update(value).digest("hex").slice(0, 12);
+
+// 문맥 이름은 kubectl에 넘긴 그대로가 아니라 화면용으로 보인다. 규칙 하나로 서로 다른 이름이 같은 줄로 보이지 않게 한다:
+// 따옴표·역슬래시·공백·보이지 않는 글자가 하나라도 있으면 따옴표로 감싸고, 그 안의 따옴표·역슬래시는 역슬래시를 붙이고
+// 보이지 않는 글자(글자·숫자·기호·문장 부호가 아닌 것과 U+034F·U+200B 같은 무시 가능 글자)는 \u{…}로 적는다. 감싸지 않은 이름에는
+// 따옴표가 없어 감싼 이름과 겹치지 않는다.
+const ESCAPED = /[^\p{L}\p{M}\p{N}\p{P}\p{S} ]|\p{Default_Ignorable_Code_Point}/u;
+function shownContext(name: string): string {
+  const chars = [...name];
+  if (chars.every((ch) => ch !== '"' && ch !== "\\" && ch !== " " && !ESCAPED.test(ch))) return name;
+  const body = chars.map((ch) => (ch === '"' || ch === "\\" ? `\\${ch}` : ESCAPED.test(ch) ? `\\u{${(ch.codePointAt(0) as number).toString(16)}}` : ch)).join("");
+  return `"${body}"`;
+}
+
+// 올리브 --apply 결과의 대상 줄(어느 클러스터의 무엇에 썼는지). 값은 계획 때 읽은 것이 아니라 그 실행이 실제로 쓴 문맥과 자리다.
+export const contextTarget = (context: string | null, where: string): string => `대상: 문맥 ${context === null ? "모름" : shownContext(context)}, ${where}`;
+// 감독 ns는 대상 목록의 감독 줄에서 꺼낸다. 명령 파일은 감독 관리 어댑터를 import하지 못하고, 그 어댑터의 고정 ns와 같은 값임은 olive-admin 시험이 본다.
+export function supervisorTarget(context: string, pod: string): string {
+  const ns = oliveTargets().find((t) => t.kind === "supervisor")?.namespace;
+  return contextTarget(context, `감독 파드 ${ns === undefined ? pod : `${ns}/${pod}`}`);
+}
 
 // 올리브 시험 작업 넣기(homelab olive test-job)의 값 여섯. 차례는 감독 관리 진입점의 argv 차례와 같다(olive src/supervisor/admin/protocol.ts).
 export const OLIVE_TEST_JOB_FIELDS = ["owner", "key", "role", "purpose", "sourceRef", "inputDigest"] as const;

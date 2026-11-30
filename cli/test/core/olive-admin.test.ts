@@ -334,7 +334,7 @@ describe("대상 파드", () => {
       expect(thrown(() => plan.ctx.oliveAdmin.target("status"))).toBeInstanceOf(ExecTimeout);
       const apply = testCtx("apply", [rule(podsArgv, list(pod())), ...rules]);
       const { value } = await applyWith(apply.ctx, (w) => w.oliveAdmin.run("status"));
-      expect(value).toEqual({ state: "unknown" });
+      expect(value).toEqual({ state: "unknown", pod: null });
       expect(apply.calls().calls.some((c) => c.argv.includes("exec"))).toBe(false);
     }
   });
@@ -417,7 +417,7 @@ describe("쓰기 문맥의 실행", () => {
     async () => {
       const { ctx, calls } = testCtx("apply", [...owned(list(pod())), rule(execArgv(), { sleepMs: 3_500 })]);
       const { value } = await applyWith(ctx, (w) => w.oliveAdmin.run("status"));
-      expect(value).toEqual({ state: "unknown" });
+      expect(value).toEqual({ state: "unknown", pod: POD });
       expect(execs(calls())).toEqual([execArgv()]);
     },
     20_000,
@@ -426,7 +426,7 @@ describe("쓰기 문맥의 실행", () => {
   test("exec: kubectl이 API 응답을 못 받고 끝나도 결과 미상이고 다시 실행하지 않는다", async () => {
     const { ctx, calls } = testCtx("apply", [...owned(list(pod())), rule(execArgv(), { code: 1, stderr: `Unable to connect to the server: net/http: TLS handshake timeout ${CANARY}\n` })]);
     const { value } = await applyWith(ctx, (w) => w.oliveAdmin.run("status"));
-    expect(value).toEqual({ state: "unknown" });
+    expect(value).toEqual({ state: "unknown", pod: POD });
     expect(execs(calls())).toEqual([execArgv()]);
   });
 
@@ -437,7 +437,7 @@ describe("쓰기 문맥의 실행", () => {
     ]) {
       const { ctx, calls } = testCtx("apply", [...owned(list(pod())), rule(execArgv(), { code: 1, stderr })]);
       const { value } = await applyWith(ctx, (w) => w.oliveAdmin.run("status"));
-      expect(value).toEqual({ state: "unknown" });
+      expect(value).toEqual({ state: "unknown", pod: POD });
       expect(execs(calls())).toEqual([execArgv()]);
     }
   });
@@ -490,7 +490,7 @@ describe("쓰기 문맥의 실행", () => {
     for (const [code, stderr] of cases) {
       const { ctx, calls } = testCtx("apply", [...owned(list(pod())), rule(execArgv(), { code, stderr })]);
       const { value } = await applyWith(ctx, (w) => w.oliveAdmin.run("status"));
-      expect([stderr, value]).toEqual([stderr, { state: "unknown" }]);
+      expect([stderr, value]).toEqual([stderr, { state: "unknown", pod: POD }]);
       expect(execs(calls())).toEqual([execArgv()]);
     }
   });
@@ -500,7 +500,7 @@ describe("쓰기 문맥의 실행", () => {
     async () => {
       const { ctx, calls } = testCtx("apply", [...owned(list(pod())), rule(execArgv(), { code: 7, stderr: "command terminated with exit code 7\n", holdMs: 3_500 })]);
       const { value } = await applyWith(ctx, (w) => w.oliveAdmin.run("status"));
-      expect(value).toEqual({ state: "unknown" });
+      expect(value).toEqual({ state: "unknown", pod: POD });
       expect(execs(calls())).toEqual([execArgv()]);
     },
     20_000,
@@ -509,7 +509,7 @@ describe("쓰기 문맥의 실행", () => {
   test("exec: 파드 찾기가 시간 초과면 결과 미상이고 실행하지 않는다", async () => {
     const { ctx, calls } = testCtx("apply", [rule(podsArgv, { code: 1, stderr: "Unable to connect to the server: context deadline exceeded\n" })]);
     const { value } = await applyWith(ctx, (w) => w.oliveAdmin.run("status"));
-    expect(value).toEqual({ state: "unknown" });
+    expect(value).toEqual({ state: "unknown", pod: null });
     expect(execs(calls())).toEqual([]);
   });
 

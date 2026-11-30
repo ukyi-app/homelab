@@ -655,13 +655,13 @@ export function oliveAdminWrite(exec: Exec, readExec: Exec, alive: () => void): 
       try {
         target = findPod(readExec);
       } catch (e) {
-        if (e instanceof ExecTimeout) return { state: "unknown" };
+        if (e instanceof ExecTimeout) return { state: "unknown", pod: null };
         throw e;
       }
       if (target.state !== "ready") return { state: "no-target", target };
       // 함정: kubectl exec에는 UID 조건이 없어 대조와 실행 사이에 같은 이름의 파드로 바뀌는 경쟁은 남는다.
       const r = exec(adminArgv(target.pod, args), { timeoutMs: EXEC_TIMEOUT_MS });
-      if (timedOut(r)) return { state: "unknown" };
+      if (timedOut(r)) return { state: "unknown", pod: target.pod };
       const code = remoteCode(r);
       if (code !== null) return exitOf(target.pod, r, code);
       if (r.code !== 0) throw new Error(`감독 관리 진입점이 실패했다(${failure(r)})`);

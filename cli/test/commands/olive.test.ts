@@ -36,6 +36,10 @@ const podLabels = (t: (typeof TARGETS)[number]): Record<string, string> => (t.id
 const deploymentSelector = (t: (typeof TARGETS)[number]) => Object.entries(podLabels(t)).map(([k, v]) => `${k}=${v}`).sort().join(",");
 const OLIVE_CHART_TARGETS = new Set(["supervisor", "diagnosis", "reader"]);
 const ADMIN_SELECTOR = "app.kubernetes.io/name=olive,app.kubernetes.io/component=supervisor,homelab.ukyi.app/olive-target=supervisor";
+// status --apply의 감독 호출(파드 찾기·소유 대조·exec)은 시작에 한 번 읽은 문맥을 --context로 받는다. 대상별 읽기는 기본 문맥이다.
+const CTX = "homelab";
+const PIN = `--context=${CTX}`;
+const CURRENT = ["kubectl", "config", "current-context"];
 const depDoc = (t: (typeof TARGETS)[number], replicas: number) =>
   json({
     apiVersion: "apps/v1",
@@ -70,7 +74,7 @@ type World = {
 };
 
 function world(o: World = {}): Rule[] {
-  const rules: Rule[] = [...(o.extra ?? [])];
+  const rules: Rule[] = [...(o.extra ?? []), rule(CURRENT, { stdout: `${CTX}\n` })];
   for (const t of TARGETS) {
     rules.push(kubectlRule(["get", "namespaces", t.ns, "-o", "json"], o.noNs?.includes(t.ns) ? notFound : json({ kind: "Namespace", metadata: { name: t.ns } })));
     rules.push(kubectlRule(["-n", t.ns, "get", "deployments.apps", t.dep, "-o", "json"], o.noDep?.includes(t.id) ? notFound : (o.replicas?.[t.id] ?? [depDoc(t, 1), depDoc(t, 0)])));
@@ -79,7 +83,11 @@ function world(o: World = {}): Rule[] {
     const pods = o.pods?.[t.ns] ?? podList();
     rules.push(kubectlRule(["-n", t.ns, "get", "pods", "-l", deploymentSelector(t), "-o", "json"], pods));
     if (OLIVE_CHART_TARGETS.has(t.id)) rules.push(kubectlRule(["-n", t.ns, "get", "pods", "-l", `homelab.ukyi.app/olive-target=${t.id}`, "-o", "json"], pods));
-    if (t.id === "supervisor") rules.push(kubectlRule(["-n", t.ns, "get", "pods", "-l", ADMIN_SELECTOR, "-o", "json"], pods));
+    if (t.id === "supervisor") {
+      rules.push(kubectlRule(["-n", t.ns, "get", "pods", "-l", ADMIN_SELECTOR, "-o", "json"], pods));
+      rules.push(kubectlRule([PIN, "-n", t.ns, "get", "pods", "-l", ADMIN_SELECTOR, "-o", "json"], pods));
+      rules.push(kubectlRule([PIN, "-n", t.ns, "get", "deployments.apps", t.dep, "-o", "json"], depDoc(t, 1)));
+    }
     rules.push(kubectlRule(["-n", t.ns, "get", "pods", "-l", /.+/, "-o", "json"], podList()));
   }
   return rules;
@@ -278,13 +286,16 @@ describe("stop verify", () => {
 });
 
 describe("status", () => {
-  const execArgv = ["kubectl", "-n", "olive-control", "exec", SUP_POD, "-c", "supervisor", "--request-timeout=20s", "--", "bun", "src/main/admin.ts", "status"];
+  const execAt = (pin: string[], name: string) => ["kubectl", ...pin, "-n", "olive-control", "exec", name, "-c", "supervisor", "--request-timeout=20s", "--", "bun", "src/main/admin.ts", "status"];
+  const execArgv = execAt([], SUP_POD);
+  const applyExec = execAt([PIN], SUP_POD);
+  const TARGET = `대상: 문맥 ${CTX}, 감독 파드 olive-control/${SUP_POD}`;
   const rs = json({ apiVersion: "apps/v1", kind: "ReplicaSet", metadata: { name: SUP_RS, namespace: "olive-control", uid: RS_UID, ownerReferences: [{ apiVersion: "apps/v1", kind: "Deployment", name: "supervisor", uid: DEPLOY_UID, controller: true }] } });
   const report = JSON.stringify({ schema: "olive-supervisor-status/v1", alive: true, queued: 2, running: 1, diagnosis: "active", stop: "none", stopGeneration: 4, intakeOpen: true });
   const supervisor = (resp: Resp, pod: PodOpts = {}): World => ({
     replicas: { supervisor: [depDoc(TARGETS[0], 1)] },
     pods: { "olive-control": [podList(podDoc("olive-control", pod))] },
-    extra: [kubectlRule(["-n", "olive-control", "get", "replicasets.apps", SUP_RS, "-o", "json"], rs), rule(execArgv, resp)],
+    extra: [kubectlRule(["-n", "olive-control", "get", "replicasets.apps", SUP_RS, "-o", "json"], rs), kubectlRule([PIN, "-n", "olive-control", "get", "replicasets.apps", SUP_RS, "-o", "json"], rs), rule(applyExec, resp)],
   });
   const execCalls = (r: { calls: Call[] }) => r.calls.filter((c) => c.argv.includes("exec"));
 
@@ -300,8 +311,8 @@ describe("status", () => {
 
     const applied = await runCli(["olive", "status", "--apply", "--json"], world(supervisor({ stdout: report })));
     expect(applied.code).toBe(0);
-    expect(execCalls(applied).map((c) => c.argv)).toEqual([execArgv]);
-    expect(applied.json.body).toContain("감독: 살아 있음, 대기 2, 실행 1, 자동 진단 켜짐, 정지 none(세대 4), 접수 열림");
+    expect(execCalls(applied).map((c) => c.argv)).toEqual([applyExec]);
+    expect(applied.json.body.split("\n").slice(1, 3)).toEqual([TARGET, "감독: 살아 있음, 대기 2, 실행 1, 자동 진단 켜짐, 정지 none(세대 4), 접수 열림"]);
   });
 
   test("감독의 꺼짐·대조 실패·결과 미상을 서로 다른 말로 낸다", async () => {
@@ -341,6 +352,44 @@ describe("status", () => {
       expect([name, `${r.stdout}${r.stderr}`.includes("canary-raw-output-7f3a")]).toEqual([name, false]);
     }
   }, 60_000);
+
+  test("status --apply: 둘째 줄이 실제로 exec한 문맥과 감독 파드다(계획과 다른 문맥·파드)", async () => {
+    const otherCtx = "lab two";
+    const otherPod = "supervisor-7c9d8f6b5-z9z9z";
+    const pin = `--context=${otherCtx}`;
+    const base = podDoc("olive-control");
+    const moved = (resp: Resp): World => ({
+      replicas: { supervisor: [depDoc(TARGETS[0], 1)] },
+      pods: { "olive-control": [podList(base)] },
+      extra: [
+        rule(CURRENT, { stdout: `${otherCtx}\n` }),
+        kubectlRule([pin, "-n", "olive-control", "get", "pods", "-l", ADMIN_SELECTOR, "-o", "json"], podList({ ...base, metadata: { ...base.metadata, name: otherPod } })),
+        kubectlRule([pin, "-n", "olive-control", "get", "deployments.apps", "supervisor", "-o", "json"], depDoc(TARGETS[0], 1)),
+        kubectlRule([pin, "-n", "olive-control", "get", "replicasets.apps", SUP_RS, "-o", "json"], rs),
+        rule(execArgv, { stdout: report }),
+        rule(execAt([pin], otherPod), resp),
+      ],
+    });
+    const rows: [string, Resp, number][] = [
+      ["0 상태", { stdout: report }, 0],
+      ["1 busy", { code: 1, stderr: "olive admin: 감독이 요청을 거절했다(busy)\ncommand terminated with exit code 1\n" }, 1],
+      ["시간 초과", { sleepMs: 3_500 }, 1],
+    ];
+    for (const [name, resp, code] of rows) {
+      const r = await runCli(["olive", "status", "--apply", "--json"], world(moved(resp)));
+      expect([name, r.code]).toEqual([name, code]);
+      expect([name, r.json.body.split("\n")[1]]).toEqual([name, `대상: 문맥 "lab two", 감독 파드 olive-control/${otherPod}`]);
+      expect([name, execCalls(r).map((c) => c.argv)]).toEqual([name, [execAt([pin], otherPod)]]);
+    }
+  }, 60_000);
+
+  test("status --apply: 문맥을 정하지 못하면 감독에 exec하지 않고 대상 줄도 없다", async () => {
+    const r = await runCli(["olive", "status", "--apply", "--json"], world({ ...supervisor({ stdout: report }), extra: [rule(CURRENT, { code: 1, stderr: "error: current-context is not set\n" }), ...(supervisor({ stdout: report }).extra ?? []), rule(execArgv, { stdout: report })] }));
+    expect(r.code).toBe(1);
+    expect(execCalls(r)).toEqual([]);
+    expect(r.json.body).not.toContain("대상:");
+    expect(r.json.body).toContain("kubectl 문맥을 정하지 못했다");
+  });
 
   test("status: 없는 대상은 없음이고 실패가 아니다", async () => {
     const r = await runCli(["olive", "status", "--verbose", "--json"], world({ noNs: ["olive-session", "olive-reader"], noDep: ["writer"] }));
@@ -401,7 +450,7 @@ describe("status", () => {
   test("status --apply는 감독 exec 하나 말고 쓰기·삭제 호출이 없고 가짜 시크릿이 출력에 없다", async () => {
     const r = await runCli(["olive", "status", "--apply"], world(supervisor({ stdout: report })));
     for (const c of r.calls) expect([line(c), /--force|--grace-period|delete pods?\b|\bscale\b|\bcreate\b/.test(line(c))]).toEqual([line(c), false]);
-    expect(r.writes.map((c) => c.argv)).toEqual([execArgv]);
+    expect(r.writes.map((c) => c.argv)).toEqual([applyExec]);
     expectNoSecrets(r);
   }, 30_000);
 });

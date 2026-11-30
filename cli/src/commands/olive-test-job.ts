@@ -3,7 +3,7 @@
 // 값은 꼴만 거르고 뜻(UUID, 역할, 해시)은 감독이 장부 규칙으로 본다. 감독은 OLIVE_TEST_JOBS=on일 때만 받고 운영 값은 꺼짐이라 disabled다.
 // 감독의 답은 닫힌 목록의 낱말로만 받는다. 함정: 답을 받지 못한 경우는 장부에 적혔을 수 있어 "넣지 않았다"로 말하지 않는다.
 import { defineCommand, type OliveAdminExit, type OliveSupervisorMissing, type OliveSupervisorTarget, type OliveTestJob, type OliveTestJobOutcome, type ReadCtx, type Step, type WriteCtx } from "../core/command";
-import { OLIVE_TEST_JOB_VALUE, oliveTestJobFits } from "../core/names";
+import { OLIVE_TEST_JOB_VALUE, oliveTestJobFits, supervisorTarget } from "../core/names";
 import { UsageError, type Result, type Status } from "../core/result";
 
 type Outcome = { status: Status; label: string; headline: string; lines: string[]; next?: string | null };
@@ -78,16 +78,26 @@ function planned(c: ReadCtx, job: OliveTestJob): Outcome {
   return { status: "pending", label: "넣을 예정", headline: `시험 작업: --apply로 넣는다. 대상 파드 ${t.pod}`, lines: [`실행: ${t.argv.map(shellWord).join(" ")}`] };
 }
 
+// 문맥은 여기서 한 번 정하고 감독 파드 찾기·소유 대조·exec가 모두 그 문맥으로 간다. 결과의 대상 줄은 그 문맥과 exec한 파드다.
+// 문맥을 정하지 못하면 어느 클러스터에 넣을지 모르므로 다른 kubectl을 부르지 않는다.
 function applied(w: WriteCtx, job: OliveTestJob, verbose: boolean): Outcome {
   let r: OliveTestJobOutcome;
+  let context: string;
   try {
-    r = w.oliveAdmin.testJob(job);
+    const pin = w.oliveAdmin.pin();
+    if (pin === null) return notWritten("kubectl 문맥을 정하지 못했다(현재 문맥이 없거나 이름을 읽지 못했다)", [], "kubectl config current-context로 문맥을 확인한 뒤 다시 실행한다");
+    context = pin.context;
+    r = pin.admin.testJob(job);
   } catch {
     return notWritten("감독 파드를 찾지 못했다(읽지 못함 또는 시간 초과)", [], "kubectl 접속을 확인한 뒤 다시 실행한다");
   }
   if (r.state === "no-target") return missing(r.target);
-  if (r.state === "exit") return exited(r, verbose);
-  const lines = verbose ? [`감독 파드 ${r.pod}`] : [];
+  const target = supervisorTarget(context, r.pod);
+  if (r.state === "exit") {
+    const o = exited(r, verbose);
+    return { ...o, lines: [target, ...o.lines] };
+  }
+  const lines = [target, ...(verbose ? [`감독 파드 ${r.pod}`] : [])];
   if (r.state === "unknown") return notSure("실행했지만 감독의 답을 확인하지 못했다", lines);
   const headline = r.outcome === "created" ? `시험 작업: 새로 넣음(참조 ${r.ref})` : `시험 작업: 같은 키·내용의 부탁이 이미 있다(참조 ${r.ref})`;
   return { status: "done", label: r.outcome === "created" ? "넣음" : "이미 있음", headline, lines, next: null };
@@ -126,7 +136,7 @@ export function makeOliveTestJob() {
     summary: "올리브 시험 작업 넣기(시험 클러스터)",
     help: {
       about:
-        "시험 클러스터의 올리브 감독에 배정 대기 시험 작업 한 줄을 넣습니다. 감독이 시험 작업 넣기를 켠 때만 받고, 운영 클러스터의 감독은 꺼진 설정이라 늘 거절(disabled)합니다. 계획은 대상 파드와 실행할 명령만 보이고, --apply에서 감독 파드에 kubectl exec합니다. 예의 대문자 자리는 실제 값으로 바꿉니다. 값은 꼴(영문·숫자와 ._:/@+=- 1~200자, 요청 한 줄 길이)만 보고 뜻은 감독이 봅니다. 역할은 diagnosis·isolated_reader·code_author·pr_review·memory_curator 가운데 하나입니다. 종료 코드는 0 넣음·이미 있음, 1 거절·실패·결과 모름, 3 대기(감독이 복원 전·준비 전. 복원 전은 현관(O08)이 붙기 전에는 풀리지 않습니다), 64 사용법입니다. 결과 모름이면 장부에 적혔을 수 있으니 같은 키로 다시 부르기 전에 status --apply의 대기 수를 봅니다.",
+        "시험 클러스터의 올리브 감독에 배정 대기 시험 작업 한 줄을 넣습니다. 감독이 시험 작업 넣기를 켠 때만 받고, 운영 클러스터의 감독은 꺼진 설정이라 늘 거절(disabled)합니다. 계획은 대상 파드와 실행할 명령만 보이고, --apply에서 감독 파드에 kubectl exec합니다. --apply의 모든 kubectl 호출은 시작에 한 번 읽은 kubectl 문맥으로 가고, 문맥을 정하지 못하면 아무것도 부르지 않습니다. 결과 둘째 줄은 실제로 쓴 문맥과 감독 파드입니다. 예의 대문자 자리는 실제 값으로 바꿉니다. 값은 꼴(영문·숫자와 ._:/@+=- 1~200자, 요청 한 줄 길이)만 보고 뜻은 감독이 봅니다. 역할은 diagnosis·isolated_reader·code_author·pr_review·memory_curator 가운데 하나입니다. 종료 코드는 0 넣음·이미 있음, 1 거절·실패·결과 모름, 3 대기(감독이 복원 전·준비 전. 복원 전은 현관(O08)이 붙기 전에는 풀리지 않습니다), 64 사용법입니다. 결과 모름이면 장부에 적혔을 수 있으니 같은 키로 다시 부르기 전에 status --apply의 대기 수를 봅니다.",
       // 실제 값(UUID·64자 해시)은 80칸 한 줄에 들지 않아 대문자 자리로 적는다.
       examples: ["homelab olive test-job OWNER retry-1 isolated_reader smoke_check REF DIGEST"],
       related: ["olive"],
