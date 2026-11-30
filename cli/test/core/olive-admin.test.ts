@@ -106,7 +106,8 @@ describe("감독 관리 진입점 argv", () => {
     // 파드 이름을 받는 공개 함수가 없고, 호출자가 대상을 더 넘겨도 ns·파드·컨테이너는 그대로다.
     // workerPod는 대상 목록의 id만 받고 get만 한다(olive-admin-release.test.ts).
     const { ctx } = testCtx("plan", owned(list(pod())));
-    expect(Object.keys(ctx.oliveAdmin)).toEqual(["target", "workerPod"]);
+    // pin은 인자가 없고, 고정한 어댑터도 같은 이름의 함수만 낸다(문맥만 붙인다).
+    expect(Object.keys(ctx.oliveAdmin)).toEqual(["target", "workerPod", "pin"]);
     const found = (ctx.oliveAdmin.target as any)("status", "session-0", { ns: "olive-session", container: "hc", argv: ["sh"] });
     expect(found).toEqual(READY);
     // 상수가 차트의 감독 Deployment와 같다.

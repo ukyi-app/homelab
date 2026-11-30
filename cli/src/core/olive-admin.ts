@@ -32,6 +32,7 @@ import type {
 } from "./command";
 import { ExecTimeout, type Exec, type ExecResult } from "./exec";
 import { entries, isArray, jsonParse, jsonStringify } from "./intrinsics";
+import { currentContext, pinned } from "./kube-context";
 import { kubectlArgv } from "./kubectl";
 import { OLIVE_TEST_JOB_FIELDS, oliveTestJobFits } from "./names";
 import { POD_UID } from "./olive";
@@ -50,6 +51,7 @@ export const OLIVE_ADMIN_ENTRY = ["bun", "src/main/admin.ts"];
 // 칸을 바꾸면 판을 올린다. 감독 이미지와 CLI는 따로 배포되므로 모르는 판은 해석하지 않고 거부한다.
 export const OLIVE_ADMIN_STATUS_SCHEMA = "olive-supervisor-status/v1";
 export const OLIVE_ADMIN_TEST_JOB_SCHEMA = "olive-test-job/v1";
+// 장부 판 9·10 감독이 같은 판을 낸다. 그래서 자리 목록으로는 감독이 확정 멈춤(waive-finalize)을 아는지 알 수 없다.
 export const OLIVE_ADMIN_HOLDS_SCHEMA = "olive-holds/v2";
 // 감독 이미지가 v2로 바뀌기 전의 판. 칸 checkingSince가 없다(읽으면 null). 감독 이미지가 모두 v2가 된 뒤에 뺀다.
 export const OLIVE_ADMIN_HOLDS_SCHEMA_V1 = "olive-holds/v1";
@@ -72,6 +74,8 @@ const RELEASE_FIELDS = {
   "abandon-result": ["runId", "reason", "stopReceiptId"],
   "close-store-reset": ["runId", "fromState", "podName", "podStartedAt"],
   "release-hold": ["executorId", "runId", "runGeneration", "observation", "podName", "podStartedAt"],
+  // executorId는 사람이 넘긴 실행기다. 감독이 그 실행 줄의 실행기와 대조해 다르면 reference_mismatch로 거절한다.
+  "waive-finalize": ["executorId", "runId", "checkedBy", "podName", "podStartedAt"],
 } as const;
 type ReleaseCommand = keyof typeof RELEASE_FIELDS;
 // 성공 답이 가질 outcome·released(olive protocol.ts RELEASE_EXPECTED). 다르면 적혔는지 모른다.
@@ -80,12 +84,16 @@ const RELEASE_EXPECTED: Record<ReleaseCommand, { outcome: OliveReleaseAnswer["ou
   "abandon-result": { outcome: "abandoned", released: false },
   "close-store-reset": { outcome: "closed", released: true },
   "release-hold": { outcome: "hold_released", released: true },
+  // 확정 멈춤의 대상은 닫을 때 이미 자리를 놓았다.
+  "waive-finalize": { outcome: "waived", released: false },
 };
 // 감독이 받는 요청 한 줄의 상한(olive protocol.ts ADMIN_LIMITS.requestMaxBytes, 줄바꿈 포함).
 const REQUEST_MAX_BYTES = 1_024;
 const RUN_STATES: readonly OliveRunState[] = ["queued", "preparing", "running", "stopping", "checking", "ready_result", "finalized", "not_started", "failed_stopped", "unknown_running", "cleanup_pending"];
 const HOLD_ACTIONS: readonly OliveHoldAction[] = ["close_unconfirmed", "abandon_result", "wait_cleanup", "close_store_reset", "release_hold", "none"];
 const ABANDON_REASONS = ["no_answer", "not_known", "unstorable"] as const;
+// 확정 멈춤의 확인 방법(olive 장부 FINALIZE_WAIVER_CHECKS). 장부가 늘리면 이 목록도 같은 판에서 늘린다.
+const WAIVER_CHECKS = ["store_reset"] as const;
 // 장부의 실행기 ID 꼴(olive ledger/input.ts REF, protocol.ts EXECUTOR_REF).
 const EXECUTOR_REF = /^[A-Za-z0-9][A-Za-z0-9._:/@+=-]{0,199}$/;
 // 장부의 거절 이름(olive protocol.ts LEDGER_REFUSALS). 자리 풀기 쓰기를 장부가 거절하면 stderr에 ledger_refused:<이름>으로 온다.
@@ -97,7 +105,8 @@ export const OLIVE_LEDGER_REFUSALS: readonly string[] = [
   "reference_mismatch", "permit_used", "session_start_closed", "snapshot_hold", "invariant_violation", "answer_time_unknown", "answer_too_early",
   "run_in_answer", "receipt_seen", "run_sighted", "sent_by_other_open", "started_before_migration", "budget_reduced", "snapshot_bound_unknown",
   "created_before_snapshot", "run_not_worker", "run_ended", "stop_confirmed", "start_may_launch", "pod_started_too_early", "not_checking",
-  "stop_unconfirmed", "slot_not_held", "report_pending", "outcome_unknown", "failed_at_unknown",
+  "stop_unconfirmed", "slot_not_held", "report_pending", "outcome_unknown", "failed_at_unknown", "not_operator_closed", "waiver_exists",
+  "finalize_not_due",
 ];
 // 자리 풀기 쓰기 요청을 다 보낸 뒤 답을 받지 못한 까닭(olive client.ts의 write_unknown:<까닭>).
 const WRITE_UNKNOWN_DETAILS: readonly string[] = ["closed", "too_long", "malformed", "timeout", "clock", "mismatched"];
@@ -495,7 +504,7 @@ export function parseRelease(stdout: string): OliveReleaseAnswer {
   const fail = () => new Error("감독 관리 진입점 출력이 정해진 꼴이 아니다");
   const doc = strictLine(stdout);
   if (!exactKeys(doc, ["schema", "outcome", "runId", "released", "slotFree"]) || doc.schema !== OLIVE_ADMIN_RELEASE_SCHEMA) throw fail();
-  if (!oneOf(doc.outcome, ["closed", "abandoned", "hold_released"] as const) || typeof doc.runId !== "string" || !REF.test(doc.runId) || typeof doc.released !== "boolean") throw fail();
+  if (!oneOf(doc.outcome, ["closed", "abandoned", "hold_released", "waived"] as const) || typeof doc.runId !== "string" || !REF.test(doc.runId) || typeof doc.released !== "boolean") throw fail();
   if (!(doc.slotFree === null || typeof doc.slotFree === "boolean")) throw fail();
   return { outcome: doc.outcome, runId: doc.runId, released: doc.released, slotFree: doc.slotFree };
 }
@@ -532,6 +541,7 @@ function releaseArgs(call: unknown): string[] {
     if (name === "runId" || name === "stopReceiptId") values[name] = text(name, (v) => REF.test(v));
     else if (name === "fromState") values[name] = text(name, (v) => (RUN_STATES as readonly string[]).includes(v));
     else if (name === "reason") values[name] = text(name, (v) => (ABANDON_REASONS as readonly string[]).includes(v));
+    else if (name === "checkedBy") values[name] = text(name, (v) => (WAIVER_CHECKS as readonly string[]).includes(v));
     else if (name === "podName") values[name] = text(name, isName);
     else if (name === "executorId") values[name] = text(name, (v) => EXECUTOR_REF.test(v));
     else if (name === "podStartedAt") values[name] = decimal(field(name), 1);
@@ -613,12 +623,22 @@ export function oliveAdminRead(readExec: Exec): OliveAdminRead {
   return {
     target: (action: OliveAdminAction, job?: OliveTestJob) => targetOf(readExec, action, job),
     workerPod: (targetId: string) => findWorkerPod(readExec, targetId),
+    pin() {
+      const context = currentContext(readExec);
+      return context === null ? null : { context, admin: oliveAdminRead(pinned(readExec, context)) };
+    },
   };
 }
 
 // alive: 끝난 apply의 쓰기 문맥이면 던진다. target은 읽기 exec만 쓰고 run도 파드 조회 뒤에야 쓰기 exec의 막기에 닿으므로 두 입구에서 먼저 본다.
 export function oliveAdminWrite(exec: Exec, readExec: Exec, alive: () => void): OliveAdminWrite {
   return {
+    // 쓰기 exec와 읽기 exec에 같은 문맥을 붙인다. 감독 파드 찾기·exec와 작업자 파드·소유 객체 읽기가 한 클러스터로 간다.
+    pin() {
+      alive();
+      const context = currentContext(readExec);
+      return context === null ? null : { context, admin: oliveAdminWrite(pinned(exec, context), pinned(readExec, context), alive) };
+    },
     target(action: OliveAdminAction, job?: OliveTestJob) {
       alive();
       return targetOf(readExec, action, job);
