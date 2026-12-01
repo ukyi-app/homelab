@@ -692,7 +692,11 @@ export function checkTailnetPolicy(policy: any): Violation[] {
   if (!exact) v(`${R08_TAG}를 쓰는 ACL은 autogroup:owner → ${R08_TAG}:443(proto tcp) 한 줄뿐이다`);
   for (const r of acls) {
     if ((r.dst ?? []).some((x: string) => x.startsWith("*"))) v(`ACL의 와일드카드 목적지는 ${R08_TAG}도 연다: ${r.dst}`);
-    for (const t of HOST_TAGS) if ((r.src ?? []).includes(t) && (r.dst ?? []).some((x: string) => !x.startsWith("tag:"))) v(`${t}의 목적지는 태그 기기만이다(D-11 (c)): ${r.dst}`);
+  }
+  // 호스트 태그에서 나가는 규칙은 태그 기기로만 간다. acls·grants·ssh 모두 같은 길을 열 수 있고, 출발 "*"는 호스트 태그를 포함한다.
+  const fromHost = (src: string[] = []) => src.some((x) => x === "*" || HOST_TAGS.includes(x));
+  for (const [key, rules] of [["acls", acls], ["grants", policy.grants ?? []], ["ssh", policy.ssh ?? []]] as [string, any[]][]) {
+    for (const r of rules) if (fromHost(r.src) && (r.dst ?? []).some((x: string) => !x.startsWith("tag:"))) v(`${key}에서 호스트 태그의 목적지는 태그 기기만이다(D-11 (c)): ${r.dst}`);
   }
   for (const key of ["grants", "ssh"]) {
     const rules: any[] = policy[key] ?? [];
