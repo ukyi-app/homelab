@@ -4,6 +4,8 @@
 값은 leaf와 같은 helper olive.pki.leaf에서 받는다. 규칙은 그 대상의 네임스페이스에서 지금 세대의 ClusterIssuer를 가리키는 요청만 고르고,
 leaf와 같은 URI SAN·DNS SAN(감독만)·용도, isCA 아님, 수명 상한(leaf 수명), ECDSA P-256 키만 허용한다. allowed에 적지 않은 칸(commonName,
 subject, IP·이메일 SAN 등)은 요청에 있으면 거절된다. 목록 칸은 부분집합만 허용하고 required가 있는 칸은 비면 거절된다.
+함정: 요청에 용도가 없으면 플러그인이 용도 대조를 건너뛰고, cert-manager는 EKU 없는 인증서를 낸다(EKU가 없으면 TLS 검증이 모든 용도로
+받는다). 남는 길은 올리브 네임스페이스에 Certificate를 만드는 주체뿐이다. 그 주체는 아래 규칙 사용 권한 문단과 같다.
 
 닫힌 실패: 플러그인은 고른 규칙이 하나도 없는 요청을 승인도 거절도 하지 않는다. 기본 승인자는 이 클러스터에서 네임스페이스 Issuer만
 승인하도록 좁혀져 있어(platform/root/templates/cert-manager.yaml approveSignerNames) 그런 요청은 서명되지 않은 채 남는다. 다른 네임스페이스,

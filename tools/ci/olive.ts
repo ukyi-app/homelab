@@ -1339,49 +1339,120 @@ export function checkPkiApprover(
 }
 
 // olive-pki-requesters: 올리브 발급 기관에 요청을 낼 수 있는 주체가 Argo CD·관리자(와 cert-manager 컨트롤러)뿐인지(D-207). 렌더 전부(지금 root,
-// 켠 root, 차트 ci 렌더)를 본다.
-//   역할: Role·ClusterRole이 cert-manager.io certificates·certificaterequests에 create·update·patch를, cert-manager.io signers에 approve를,
-//     policy.cert-manager.io certificaterequestpolicies에 use를 주면 허용 목록 밖에서는 실패다. apiGroups·resources·verbs의 *도 같다.
-//     certificates의 update·patch도 요청이다. 있는 Certificate의 SAN을 바꾸면 cert-manager가 새 요청을 낸다.
-//     허용 목록(출처 path와 kind·이름이 모두 같아야 한다): Argo CD 컨트롤러·서버, 그리고 use에 한해 올리브의 규칙 사용 권한(모양은 olive-pki-policy).
-//   바인딩: 기본 역할 edit·admin·cluster-admin에 묶지 않는다. cert-manager 차트가 cert-manager-edit를 aggregate-to-edit·admin 라벨로 그 역할에
-//     합친다. aggregationRule이 있는 ClusterRole도 두지 않는다(무엇을 끌어올지 렌더만으로 알 수 없다).
+// 켠 root, 차트 ci 렌더)에서 역할과 그 역할을 주체에 묶는 바인딩을 함께 본다. 역할만 보면 다른 출처가 허용된 역할이나 렌더에 없는 외부 역할에
+// 자기 SA를 묶어도 지나간다.
+//   권한: cert-manager.io certificates·certificaterequests create·update·patch(요청), cert-manager.io signers approve(승인),
+//     policy.cert-manager.io certificaterequestpolicies use(규칙 사용), serviceaccounts·users·groups impersonate(행세), roles·clusterroles
+//     bind·escalate(권한 올리기), cert-manager 네임스페이스의 pods create·serviceaccounts/token create·워크로드 create·update·patch(파드).
+//     apiGroups·resources·verbs의 *도 같다. certificates의 update·patch도 요청이다. 있는 Certificate의 SAN을 바꾸면 cert-manager가 새 요청을 낸다.
+//     행세·권한 올리기·파드는 cert-manager 컨트롤러 SA로 행세하거나 그 토큰을 얻어 규칙에 걸리는 요청을 만드는 길이다.
+//   역할: 이 권한을 주는 Role·ClusterRole은 허용 목록(PKI_REQUESTER_ALLOW, 출처 path와 kind·이름이 모두 같아야 한다) 밖에 두지 않는다.
+//     파드 권한은 cert-manager 네임스페이스 Role이면 역할에서, ClusterRole이면 그 네임스페이스에 닿는 바인딩(ClusterRoleBinding, cert-manager
+//     네임스페이스 RoleBinding)에서 본다. 다른 네임스페이스에서 파드를 만드는 역할은 흔하고 발급과 상관없다.
+//   바인딩: RoleBinding·ClusterRoleBinding의 roleRef가 다음 중 하나면 허용 목록(PKI_BINDING_ALLOW, 출처 path·kind·이름·roleRef·subjects가 모두
+//     같아야 한다)에 있을 때만 통과한다.
+//     (가) 같은 클러스터(차트 ci 렌더는 같은 렌더)에 렌더된 역할 중 위 권한을 주는 것. 허용 목록 역할도 같다. 허용된 역할(Argo CD 컨트롤러,
+//       olive-pki-policy-use)에 다른 SA를 묶으면 그 SA가 요청·규칙 사용 권한을 얻는다.
+//     (나) 렌더에 없는 역할. 외부 차트(cert-manager-edit, cert-manager-controller-* 등)와 Kubernetes 기본 역할의 규칙은 렌더로 볼 수 없다.
+//       cert-manager·system:으로 시작하는 이름은 렌더에 같은 이름의 역할이 있어도 외부 역할로 센다. 같은 이름이면 클러스터에 어느 쪽이 남는지
+//       렌더만으로 알 수 없다. edit·admin·cluster-admin은 cert-manager 차트가 cert-manager-edit를 aggregate 라벨로 합치는 역할이라 따로 낸다.
+//     지금 렌더에서 (나)에 걸리는 바인딩은 0개다. view 같은 기본 역할에 묶는 새 platform 차트는 PKI_BINDING_ALLOW에 그 바인딩을 더해 사람이 본다.
+//   aggregationRule이 있는 ClusterRole도 두지 않는다(무엇을 끌어올지 렌더만으로 알 수 없다).
 //   문서: CertificateRequestPolicy, 올리브 네임스페이스의 cert-manager.io 문서, 올리브 발급 기관·CA Secret(olive-internal-)을 적은 cert-manager.io
 //     문서는 platform/olive 출처만 낸다. cert-manager.io/ 애너테이션(ingress-shim, gateway-shim)이 olive-로 시작하는 발급 기관을 가리키면 실패다.
-//   함정: 외부 차트(cert-manager, approver-policy, ESO, CNPG 등)는 Application만 렌더되어 그 안의 RBAC는 보이지 않는다. 그 차트를 올리는 PR에서
-//     사람이 본다. 관리자(kubeconfig)와 Argo CD 계정의 권한도 렌더 밖이다.
-const PKI_REQUESTER_ALLOW: { path: string; kind: string; name: string; powers: string[] }[] = [
-  { path: "platform/argocd", kind: "ClusterRole", name: "argocd-application-controller", powers: ["request", "approve", "use"] },
-  { path: "platform/argocd", kind: "ClusterRole", name: "argocd-server", powers: ["request", "approve", "use"] },
+//   함정(남는 길): 외부 차트(cert-manager, approver-policy, ESO, CNPG 등)는 Application만 렌더되어 그 안의 RBAC는 보이지 않는다. 그 차트를
+//     올리는 PR에서 사람이 본다. 관리자(kubeconfig)와 Argo CD 계정의 권한도 렌더 밖이다. cert-manager 네임스페이스 Secret 읽기는 보지 않는다.
+//     CA 키를 읽으면 승인 없이 직접 서명할 수 있지만, 지금 렌더에서는 Argo CD 역할(applicationset-controller ClusterRole의 secrets get·list·watch
+//     포함)만 가진다.
+type PkiPower = "request" | "approve" | "use" | "impersonate" | "escalate" | "pods";
+const ALL_PKI_POWERS: PkiPower[] = ["request", "approve", "use", "impersonate", "escalate", "pods"];
+const PKI_REQUESTER_ALLOW: { path: string; kind: string; name: string; powers: PkiPower[] }[] = [
+  { path: "platform/argocd", kind: "ClusterRole", name: "argocd-application-controller", powers: ALL_PKI_POWERS },
+  { path: "platform/argocd", kind: "ClusterRole", name: "argocd-server", powers: ALL_PKI_POWERS },
   { path: OLIVE_CHART, kind: "ClusterRole", name: POLICY_USE_ROLE, powers: ["use"] },
 ];
+const argoSa = (name: string) => ({ kind: "ServiceAccount", name, namespace: "argocd" });
+const PKI_BINDING_ALLOW: { path: string; kind: string; name: string; roleRef: { kind: string; name: string }; subjects: unknown[] }[] = [
+  { path: "platform/argocd", kind: "ClusterRoleBinding", name: "argocd-application-controller", roleRef: { kind: "ClusterRole", name: "argocd-application-controller" }, subjects: [argoSa("argocd-application-controller")] },
+  { path: "platform/argocd", kind: "ClusterRoleBinding", name: "argocd-server", roleRef: { kind: "ClusterRole", name: "argocd-server" }, subjects: [argoSa("argocd-server")] },
+  { path: OLIVE_CHART, kind: "ClusterRoleBinding", name: POLICY_USE_ROLE, roleRef: { kind: "ClusterRole", name: POLICY_USE_ROLE }, subjects: [CERT_MANAGER_SA] },
+];
 const BROAD_ROLES = new Set(["edit", "admin", "cluster-admin"]);
+const EXTERNAL_ROLE_PREFIXES = ["cert-manager", "system:"];
+const PKI_POWER_WORDS: Record<PkiPower, string> = {
+  request: "인증서 요청(certificates·certificaterequests create·update·patch)",
+  approve: "승인(signers approve)",
+  use: "승인 규칙 사용(certificaterequestpolicies use)",
+  impersonate: "행세(serviceaccounts·users·groups impersonate)",
+  escalate: "권한 올리기(roles·clusterroles bind·escalate)",
+  pods: "cert-manager 네임스페이스 파드(pods·serviceaccounts/token create, 워크로드 create·update·patch)",
+};
 function ruleGrants(rule: any, group: string, resources: string[], verbs: string[]): boolean {
   const has = (list: unknown, vals: string[]) => Array.isArray(list) && list.some((x) => x === "*" || vals.includes(String(x)));
   return has(rule?.apiGroups, [group]) && has(rule?.resources, resources) && has(rule?.verbs, verbs);
+}
+function pkiPowers(role: Doc): Set<PkiPower> {
+  const powers = new Set<PkiPower>();
+  const write = ["create", "update", "patch"];
+  for (const r of role.obj.rules ?? []) {
+    if (ruleGrants(r, "cert-manager.io", ["certificates", "certificaterequests"], write)) powers.add("request");
+    if (ruleGrants(r, "cert-manager.io", ["signers"], ["approve"])) powers.add("approve");
+    if (ruleGrants(r, CRP_GROUP, ["certificaterequestpolicies"], ["use"])) powers.add("use");
+    if (ruleGrants(r, "", ["serviceaccounts", "users", "groups"], ["impersonate"])) powers.add("impersonate");
+    if (ruleGrants(r, "rbac.authorization.k8s.io", ["roles", "clusterroles"], ["bind", "escalate"])) powers.add("escalate");
+    if (
+      ruleGrants(r, "", ["pods", "serviceaccounts/token"], ["create"]) ||
+      ruleGrants(r, "apps", ["deployments", "statefulsets", "daemonsets", "replicasets"], write) ||
+      ruleGrants(r, "batch", ["jobs", "cronjobs"], write)
+    )
+      powers.add("pods");
+  }
+  return powers;
 }
 export function checkPkiRequesters(docs: Doc[], targets: Target[]): Violation[] {
   const out: Violation[] = [];
   const push = (d: Doc, message: string) => out.push({ rule: PKI_REQUESTER_RULE, where: id(d), message });
   const oliveNs = new Set(targets.filter((t) => t.declaredBy === OLIVE_CHART).map((t) => t.namespace));
-  for (const d of expand(docs)) {
+  const all = expand(docs);
+  const isRbac = (d: Doc) => String(d.obj.apiVersion ?? "").startsWith("rbac.authorization.k8s.io/");
+  // 역할은 같은 클러스터(차트 ci 렌더는 같은 렌더) 안에서만 찾는다. 다른 클러스터에만 있는 역할은 이 클러스터에서는 렌더 밖이다.
+  const scopeOf = (d: Doc) => sourceOf(d.origin).cluster ?? d.origin;
+  const roleKey = (scope: string, kind: string, ns: string | undefined, name: unknown) => [scope, kind, kind === "Role" ? (ns ?? "") : "", String(name)].join("/");
+  const roles = new Map<string, Doc[]>();
+  for (const d of all) {
+    if ((d.obj.kind !== "Role" && d.obj.kind !== "ClusterRole") || !isRbac(d)) continue;
+    const k = roleKey(scopeOf(d), d.obj.kind, nsOf(d), d.obj.metadata?.name);
+    roles.set(k, [...(roles.get(k) ?? []), d]);
+  }
+  for (const d of all) {
     const k = d.obj.kind;
     const path = sourceOf(d.origin).path;
-    if ((k === "Role" || k === "ClusterRole") && String(d.obj.apiVersion ?? "").startsWith("rbac.authorization.k8s.io/")) {
+    if ((k === "Role" || k === "ClusterRole") && isRbac(d)) {
       if (k === "ClusterRole" && d.obj.aggregationRule) push(d, "aggregationRule이 있는 ClusterRole을 두지 않는다(cert-manager-edit 같은 합쳐지는 역할을 끌어올 수 있다)");
-      const powers = new Set<string>();
-      for (const r of d.obj.rules ?? []) {
-        if (ruleGrants(r, "cert-manager.io", ["certificates", "certificaterequests"], ["create", "update", "patch"])) powers.add("request");
-        if (ruleGrants(r, "cert-manager.io", ["signers"], ["approve"])) powers.add("approve");
-        if (ruleGrants(r, CRP_GROUP, ["certificaterequestpolicies"], ["use"])) powers.add("use");
-      }
+      const powers = pkiPowers(d);
+      if (k === "ClusterRole" || nsOf(d) !== CERT_MANAGER_SA.namespace) powers.delete("pods");
       const allow = PKI_REQUESTER_ALLOW.find((a) => a.path === path && a.kind === k && a.name === d.obj.metadata?.name);
       const bad = [...powers].filter((p) => !allow?.powers.includes(p));
-      const words: Record<string, string> = { request: "인증서 요청(certificates·certificaterequests create·update·patch)", approve: "승인(signers approve)", use: "승인 규칙 사용(certificaterequestpolicies use)" };
-      if (bad.length > 0) push(d, bad.map((p) => words[p]).join(", ") + " 권한을 주는 역할은 허용 목록(Argo CD, 올리브 규칙 사용 권한) 밖에 두지 않는다");
+      if (bad.length > 0) push(d, bad.map((p) => PKI_POWER_WORDS[p]).join(", ") + " 권한을 주는 역할은 허용 목록(Argo CD, 올리브 규칙 사용 권한) 밖에 두지 않는다");
     }
-    if ((k === "RoleBinding" || k === "ClusterRoleBinding") && d.obj.roleRef?.kind === "ClusterRole" && BROAD_ROLES.has(d.obj.roleRef?.name)) {
-      push(d, "기본 역할 " + d.obj.roleRef.name + "에 묶지 않는다. cert-manager 차트가 인증서 요청 권한을 그 역할에 합친다");
+    if ((k === "RoleBinding" || k === "ClusterRoleBinding") && isRbac(d)) {
+      const ref = d.obj.roleRef ?? {};
+      const name = String(ref.name ?? "");
+      const allowed = PKI_BINDING_ALLOW.some((a) => a.path === path && a.kind === k && a.name === d.obj.metadata?.name && a.roleRef.kind === ref.kind && a.roleRef.name === name && same(d.obj.subjects, a.subjects));
+      const what = k + " " + (d.obj.metadata?.name ?? "") + " → " + ref.kind + "/" + name;
+      if (ref.kind === "ClusterRole" && BROAD_ROLES.has(name)) {
+        push(d, "기본 역할 " + name + "에 묶지 않는다. cert-manager 차트가 인증서 요청 권한을 그 역할에 합친다");
+        continue;
+      }
+      const found = roles.get(roleKey(scopeOf(d), String(ref.kind), nsOf(d), name)) ?? [];
+      if (found.length === 0 || EXTERNAL_ROLE_PREFIXES.some((p) => name.startsWith(p))) {
+        if (!allowed) push(d, what + ": 렌더에 없는 역할(외부 차트·Kubernetes 기본 역할)에 묶는 바인딩은 허용 목록(PKI_BINDING_ALLOW) 밖에 두지 않는다. 규칙을 렌더로 볼 수 없어 인증서 요청 권한을 줄 수 있다");
+        continue;
+      }
+      const powers = new Set<PkiPower>();
+      for (const r of found) for (const p of pkiPowers(r)) powers.add(p);
+      if (k === "RoleBinding" && nsOf(d) !== CERT_MANAGER_SA.namespace) powers.delete("pods");
+      if (powers.size > 0 && !allowed) push(d, what + ": " + [...powers].map((p) => PKI_POWER_WORDS[p]).join(", ") + " 권한을 주는 역할에 묶는 바인딩은 허용 목록(PKI_BINDING_ALLOW, 출처·이름·주체가 모두 같아야 한다) 밖에 두지 않는다");
     }
     const isCm = String(d.obj.apiVersion ?? "").startsWith("cert-manager.io/") || isCrp(d);
     if (isCm && path !== OLIVE_CHART && (isCrp(d) || oliveNs.has(nsOf(d) ?? "") || JSON.stringify(d.obj).includes("olive-internal"))) {
@@ -1497,6 +1568,38 @@ function olivePkiTests(base: OliveInput): string[] {
   runReq("다른 출처가 올리브 CA Secret으로 Issuer", { origin: sb, obj: { apiVersion: "cert-manager.io/v1", kind: "Issuer", metadata: { name: "ci-issuer", namespace: "cert-manager" }, spec: { ca: { secretName: "olive-internal-ca-g1" } } } }, "platform/olive만 낸다");
   runReq("다른 출처의 승인 규칙", { origin: sb, obj: { apiVersion: CRP_GROUP + "/v1alpha1", kind: "CertificateRequestPolicy", metadata: { name: "ci-policy" }, spec: {} } }, "platform/olive만 낸다");
   runReq("Ingress 애너테이션이 올리브 발급 기관", { origin: sb, obj: { apiVersion: "networking.k8s.io/v1", kind: "Ingress", metadata: { name: "ci-ing", namespace: "sandbox", annotations: { "cert-manager.io/cluster-issuer": "olive-internal-g1" } }, spec: {} } }, "애너테이션 cert-manager.io/cluster-issuer=olive-internal-g1");
+  // 바인딩: 다른 출처가 렌더된 역할(허용 목록 역할 포함)이나 렌더에 없는 외부 역할에 자기 SA를 묶는다.
+  const bind = (kind: string, name: string, roleRef: { kind: string; name: string }, subjects: unknown[], ns?: string, o = sb): Doc => ({
+    origin: o,
+    obj: { apiVersion: "rbac.authorization.k8s.io/v1", kind, metadata: { name, ...(ns ? { namespace: ns } : {}) }, roleRef: { apiGroup: "rbac.authorization.k8s.io", ...roleRef }, subjects },
+  });
+  const worker = [{ kind: "ServiceAccount", name: "worker", namespace: "sandbox" }];
+  runReq("올리브 네임스페이스에서 cert-manager-edit에 묶음", bind("RoleBinding", "ci-cm-edit", { kind: "ClusterRole", name: "cert-manager-edit" }, worker, "olive-reader"), "렌더에 없는 역할");
+  runReq("다른 출처가 olive-pki-policy-use에 묶음", bind("ClusterRoleBinding", "ci-use", { kind: "ClusterRole", name: POLICY_USE_ROLE }, worker), "승인 규칙 사용");
+  runReq("다른 출처가 Argo CD 컨트롤러 역할에 묶음", bind("ClusterRoleBinding", "ci-argo", { kind: "ClusterRole", name: "argocd-application-controller" }, worker), "인증서 요청");
+  runReq("cert-manager 컨트롤러 역할에 묶음", bind("ClusterRoleBinding", "ci-cm-ctrl", { kind: "ClusterRole", name: "cert-manager-controller-certificates" }, worker), "렌더에 없는 역할");
+  runReq("올리브 사용 권한 바인딩에 주체를 더함", bind("ClusterRoleBinding", POLICY_USE_ROLE, { kind: "ClusterRole", name: POLICY_USE_ROLE }, [CERT_MANAGER_SA, ...worker], undefined, "olive[vm]:" + OLIVE_CHART), "승인 규칙 사용");
+  expectHits(
+    "olive-pki-requesters 외부 역할 이름의 빈 역할을 렌더에 두고 묶음",
+    checkPkiRequesters([...all, role("ClusterRole", "cert-manager-edit", []), bind("ClusterRoleBinding", "ci-shadow", { kind: "ClusterRole", name: "cert-manager-edit" }, worker)], targets),
+    [[R, "렌더에 없는 역할"]],
+  );
+  // 행세·권한 올리기·cert-manager 네임스페이스 파드: cert-manager 컨트롤러 SA로 요청을 만드는 길.
+  const cmRole = (name: string, rules: unknown[]) => {
+    const r = role("Role", name, rules);
+    r.obj.metadata.namespace = CERT_MANAGER_SA.namespace;
+    return r;
+  };
+  runReq("ClusterRole이 serviceaccounts impersonate", role("ClusterRole", "ci-imp", [{ apiGroups: [""], resources: ["serviceaccounts"], verbs: ["impersonate"] }]), "행세");
+  runReq("ClusterRole이 clusterroles bind", role("ClusterRole", "ci-bind", [{ apiGroups: ["rbac.authorization.k8s.io"], resources: ["clusterroles"], verbs: ["bind"] }]), "권한 올리기");
+  runReq("cert-manager 네임스페이스 Role이 serviceaccounts/token create", cmRole("ci-token", [{ apiGroups: [""], resources: ["serviceaccounts/token"], verbs: ["create"] }]), "cert-manager 네임스페이스 파드");
+  runReq("cert-manager 네임스페이스 Role이 pods create", cmRole("ci-pod", [{ apiGroups: [""], resources: ["pods"], verbs: ["create"] }]), "cert-manager 네임스페이스 파드");
+  expectHits("olive-pki-requesters 다른 네임스페이스 Role의 pods create는 통과", checkPkiRequesters([...all, role("Role", "ci-sandbox-pod", [{ apiGroups: [""], resources: ["pods"], verbs: ["create"] }])], targets), []);
+  expectHits(
+    "olive-pki-requesters deployments patch ClusterRole을 cert-manager 네임스페이스에 묶음",
+    checkPkiRequesters([...all, role("ClusterRole", "ci-deploy", [{ apiGroups: ["apps"], resources: ["deployments"], verbs: ["patch"] }]), bind("RoleBinding", "ci-deploy", { kind: "ClusterRole", name: "ci-deploy" }, worker, CERT_MANAGER_SA.namespace)], targets),
+    [[R, "cert-manager 네임스페이스 파드"]],
+  );
   return bad;
 }
 

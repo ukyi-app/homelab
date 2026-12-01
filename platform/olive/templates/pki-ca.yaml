@@ -9,8 +9,9 @@ ClusterIssuer인 이유: 인증서가 세 네임스페이스에 필요하다. �
 함정: ClusterIssuer는 어느 네임스페이스의 요청에도 서명하고, cert-manager 기본 승인자는 요청 내용을 보지 않고 승인한다.
 범위는 승인 규칙 플러그인(approver-policy, D-207)이 좁힌다. 플러그인을 켠 클러스터에서 기본 승인자는 네임스페이스 Issuer 요청만 승인하고
 (platform/root/templates/cert-manager.yaml), 이 발급 기관의 요청은 대상마다의 규칙(templates/pki-policy.yaml)과 네임스페이스·SAN·용도·
-isCA·수명·세대가 맞을 때만 승인된다. 맞는 규칙이 없으면 서명되지 않고 멈춘다. 이 공존 설정을 시험 클러스터(VM, D-116)의 거절 시험으로
-확인하기 전에는 운영에서 pki.enabled를 켜지 않는다. VM은 좁히기 전부터 켜 두었다(D-132).
+isCA·수명·세대가 맞을 때만 승인된다. 맞는 규칙이 없으면 서명되지 않고 멈춘다. 요청에 용도가 없으면 용도 대조를 건너뛰고
+EKU 없는 인증서가 나간다. 남는 길은 올리브 네임스페이스에 Certificate를 만드는 주체뿐이다(아래 직접 배포).
+이 공존 설정을 시험 클러스터(VM, D-116)의 거절 시험으로 확인하기 전에는 운영에서 pki.enabled를 켜지 않는다. VM은 좁히기 전부터 켜 두었다(D-132).
 이 발급 기관으로 인증서를 받는 길은 셋이고, 규칙 뒤에 남는 것은 아래와 같다.
   직접 배포: Certificate를 선언한다. AppProject apps·data의 허용 목록에는 cert-manager.io가 없다. root와 AppProject platform의 Application,
     Application을 고칠 수 있는 Argo CD 계정, 클러스터 관리자는 만들 수 있다. 규칙이 네임스페이스마다 정해진 신원만 허용하므로, 이 주체들이
