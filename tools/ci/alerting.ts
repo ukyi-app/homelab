@@ -8,7 +8,7 @@ const STACK = "platform/observability/stack";
 const RULES = `${STACK}/vmalert/rules`;
 const TESTS = `${STACK}/vmalert/tests`;
 const AM_CONFIG = `${STACK}/alertmanager/alertmanager.yml`;
-// Telegram은 "nuc-dns-outage.md" 같은 상대 경로를 .md(몰도바) 도메인으로 자동 링크한다(라이브 실측). 그래서 전체 URL만 받는다.
+// Telegram은 "dns-outage.md" 같은 상대 경로를 .md(몰도바) 도메인으로 자동 링크한다(라이브 실측). 그래서 전체 URL만 받는다.
 const RUNBOOK_BASE = "https://github.com/ukyi-app/homelab/blob/main/";
 
 const OLIVE_RULE_FILE = `${RULES}/olive.yaml`;
