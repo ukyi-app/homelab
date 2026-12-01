@@ -381,7 +381,7 @@ describe("Argo CD 동기화 진행", () => {
 
 describe("실행 파드 목록", () => {
   const SEL = "app.kubernetes.io/part-of=olive,homelab.ukyi.app/run=1";
-  const pod = (o: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ kind: "Pod", metadata: { name: "session-0", namespace: NS, uid: UID_A, ...o }, spec: { nodeName: "nuc", terminationGracePeriodSeconds: 30 }, status: { phase: "Running" }, ...extra });
+  const pod = (o: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ kind: "Pod", metadata: { name: "session-0", namespace: NS, uid: UID_A, ...o }, spec: { nodeName: "node-a", terminationGracePeriodSeconds: 30 }, status: { phase: "Running" }, ...extra });
   // kubectl get -l -o json이 내는 꼴(kind List, 항목마다 kind Pod).
   const list = (items: unknown[], metadata: Record<string, unknown> = { resourceVersion: "" }) => json({ apiVersion: "v1", kind: "List", metadata, items });
 
@@ -390,9 +390,9 @@ describe("실행 파드 목록", () => {
     const { ctx, calls } = testCtx("plan", [rule(podsArgv(SEL), list(items))]);
     const pods = ctx.olive.runPods(NS, SEL);
     expect(pods.map((p) => [p.name, p.uid, p.phase, p.nodeName, p.deletionTimestamp, p.deletionGracePeriodSeconds, p.terminationGracePeriodSeconds, p.forceDeleting])).toEqual([
-      ["session-0", UID_A, "Running", "nuc", null, null, 30, false],
-      ["session-1", UID_B, "Running", "nuc", "2026-11-17T11:00:00Z", 30, 30, false],
-      ["session-2", UID_B, "Running", "nuc", "2026-11-17T11:00:00Z", 0, 30, true],
+      ["session-0", UID_A, "Running", "node-a", null, null, 30, false],
+      ["session-1", UID_B, "Running", "node-a", "2026-11-17T11:00:00Z", 30, 30, false],
+      ["session-2", UID_B, "Running", "node-a", "2026-11-17T11:00:00Z", 0, 30, true],
     ]);
     expectPlanReadOnly(calls());
   });

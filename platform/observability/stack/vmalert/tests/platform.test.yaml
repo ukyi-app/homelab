@@ -429,14 +429,14 @@ tests:
   - name: TailnetTLSExpiring은 20일 미만 warning, 7일 미만 critical, 25일은 조용하다
     interval: 1m
     input_series:
-      - series: 'homelab_tailnet_tls_not_after_seconds{instance="nuc", tls_host="fresh"}'
+      - series: 'homelab_tailnet_tls_not_after_seconds{instance="host", tls_host="fresh"}'
         values: "948844800x70"
-      - series: 'homelab_tailnet_tls_not_after_seconds{instance="nuc", tls_host="soon"}'
+      - series: 'homelab_tailnet_tls_not_after_seconds{instance="host", tls_host="soon"}'
         values: "948326400x70"
-      - series: 'homelab_tailnet_tls_not_after_seconds{instance="nuc", tls_host="critical"}'
+      - series: 'homelab_tailnet_tls_not_after_seconds{instance="host", tls_host="critical"}'
         values: "947203200x70"
       # 이 클러스터의 Ingress가 아닌 기기(다른 클러스터의 프록시)는 만료가 가까워도 조용하다.
-      - series: 'homelab_tailnet_tls_not_after_seconds{instance="nuc", tls_host="vm-grafana"}'
+      - series: 'homelab_tailnet_tls_not_after_seconds{instance="host", tls_host="vm-grafana"}'
         values: "947203200x70"
       - series: 'kube_ingress_tls{namespace="a", ingress="fresh", tls_host="fresh", secret=""}'
         values: "1x70"
@@ -479,10 +479,10 @@ tests:
         values: "1x20"
       - series: 'kube_ingress_info{namespace="observability", ingress="grafana", ingressclass="tailscale"}'
         values: "1x20"
-      - series: 'homelab_tailnet_tls_probe_success{instance="nuc", tls_host="grafana"}'
+      - series: 'homelab_tailnet_tls_probe_success{instance="host", tls_host="grafana"}'
         values: "0x20"
       # 지운 Ingress의 옛 기기. 오프라인으로 남아 계속 실패하지만 대상이 아니다.
-      - series: 'homelab_tailnet_tls_probe_success{instance="nuc", tls_host="old-proxy"}'
+      - series: 'homelab_tailnet_tls_probe_success{instance="host", tls_host="old-proxy"}'
         values: "0x20"
     alert_rule_test:
       - eval_time: 14m
@@ -513,7 +513,7 @@ tests:
         values: "1x20"
       - series: 'kube_ingress_info{namespace="observability", ingress="grafana", ingressclass="tailscale"}'
         values: "1x20"
-      - series: 'homelab_tailnet_tls_probe_success{instance="nuc", tls_host="grafana"}'
+      - series: 'homelab_tailnet_tls_probe_success{instance="host", tls_host="grafana"}'
         values: "1x20"
       # tailnet이 아닌 Ingress는 대상이 아니다.
       - series: 'kube_ingress_tls{namespace="app-b", ingress="b", tls_host="public.example", secret="tls"}'
@@ -561,9 +561,9 @@ tests:
   - name: TailnetTLSCollectorFailing은 멈추면 발화한다
     interval: 1m
     input_series:
-      - series: 'homelab_tailnet_tls_collect_timestamp_seconds{instance="nuc"}'
+      - series: 'homelab_tailnet_tls_collect_timestamp_seconds{instance="host"}'
         values: "946684800x40"
-      - series: 'homelab_tailnet_tls_collect_success{instance="nuc"}'
+      - series: 'homelab_tailnet_tls_collect_success{instance="host"}'
         values: "1x40"
     alert_rule_test:
       - eval_time: 20m
@@ -584,9 +584,9 @@ tests:
     interval: 1m
     input_series:
       # 시각은 계속 간다. 수집기는 돌지만 tailscale status를 못 읽는다.
-      - series: 'homelab_tailnet_tls_collect_timestamp_seconds{instance="nuc"}'
+      - series: 'homelab_tailnet_tls_collect_timestamp_seconds{instance="host"}'
         values: "946684800+60x40"
-      - series: 'homelab_tailnet_tls_collect_success{instance="nuc"}'
+      - series: 'homelab_tailnet_tls_collect_success{instance="host"}'
         values: "1x5 0x35"
     alert_rule_test:
       - eval_time: 4m

@@ -428,7 +428,7 @@ else
 fi
 
 # ------------------------------------------------------------------ --host-config sysctl(inotify 한도)
-# 기본 128이면 운영 NUC에서 libvirt dnsmasq가 inotify를 못 만든다(실측). 값은 사용자 결정이다.
+# 기본 128이면 운영 호스트에서 libvirt dnsmasq가 inotify를 못 만든다(실측). 값은 사용자 결정이다.
 INO="$TMP/host/etc/sysctl.d/60-inotify.conf"
 got="$(grep -vE '^[[:space:]]*(#|$)' "$INO" || true)"
 if [ "$got" = "fs.inotify.max_user_instances = 8192" ]; then

@@ -9,7 +9,7 @@ route:
   repeat_interval: 4h
   routes:
     - matchers: ['alertname="Watchdog"']
-      # 외부 생존 감시. healthchecks.io가 ping이 끊기면 NUC를 거치지 않고 알린다.
+      # 외부 생존 감시. healthchecks.io가 ping이 끊기면 호스트를 거치지 않고 알린다.
       receiver: healthchecks
       group_wait: 0s
       # 다시 보내기는 group_interval 틱에서만 일어난다. 빼면 기본 5m이 실제 간격이 되어 Period 5분과 같아진다.

@@ -4,7 +4,7 @@
 // 무엇을 여는지 tools/sandbox-profiles/generate.ts의 차이만 보고 알 수 있다.
 //
 // AppArmor 결과는 실행하는 곳에 따라 달라진다. /etc/apparmor.d의 abi·tunables·abstractions 유무로 줄이 바뀌고,
-// 이 프로세스의 /proc/self/attr/current가 "Manager" peer 규칙에 들어간다. 그래서 NUC에서, 제한 없는(unconfined)
+// 이 프로세스의 /proc/self/attr/current가 "Manager" peer 규칙에 들어간다. 그래서 호스트에서, 제한 없는(unconfined)
 // 셸에서 뽑는다. CI에서 다시 뽑지 않는 이유이기도 하다.
 package main
 

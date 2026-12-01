@@ -232,7 +232,7 @@ groups:
           severity: critical
         annotations:
           summary: "삭제 원장 PV {{ $labels.persistentvolume }}가 있는데 /mnt/bulk(ext4)가 마운트돼 있지 않다"
-          description: "봇 기억 삭제가 멈춘다. 파드를 재시작하지 말고 NUC에서 findmnt /mnt/bulk, sudo -v && host/verify.sh --cluster prod로 SSD를 본다."
+          description: "봇 기억 삭제가 멈춘다. 파드를 재시작하지 말고 호스트에서 findmnt /mnt/bulk, sudo -v && host/verify.sh --cluster prod로 SSD를 본다."
           runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/restore.md
 
       # ext4 errors=remount-ro 등으로 읽기 전용이 되면 원장 append가 EROFS로 실패한다. 기존 NodeFilesystemAlmostFull은

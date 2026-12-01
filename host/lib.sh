@@ -453,7 +453,7 @@ resolve_magicdns() {
 }
 
 # TAILNET_JOIN=false인 호스트(VM)가 tailnet에 들어가 있으면 멈춘다. 사람 기기로 등록된 VM은
-# 운영자 ACL로 운영 NUC의 SSH·kubectl 포트에, self 규칙으로 사람 기기 전체에 닿는다(E8 VM 격리 4번).
+# 운영자 ACL로 운영 호스트의 SSH·kubectl 포트에, self 규칙으로 사람 기기 전체에 닿는다(E8 VM 격리 4번).
 assert_not_in_tailnet() {
   local js state
   [ "$TAILNET_JOIN" = "false" ] || return 0
@@ -491,7 +491,7 @@ render_k3s_config() {
 # k3s config(평평한 키, 스칼라나 문자열 목록만)를 "--키<TAB>값" 줄로 바꿔 정렬한다.
 # k3s가 config를 플래그로 바꾸는 방식(목록은 항목마다 플래그 하나)과 같은 모양이라
 # 라이브 k3s.io/node-args 어노테이션과 바로 비교할 수 있다. 모르는 형식 줄은 BAD로 낸다.
-# yq를 쓰지 않는다. NUC의 yq는 개인 mise 설치라 root PATH와 새 호스트에 있다고 볼 수 없다.
+# yq를 쓰지 않는다. 호스트의 yq는 개인 mise 설치라 root PATH와 새 호스트에 있다고 볼 수 없다.
 #
 # 값이 빈 키(key: "" 또는 항목 없는 key:)도 "--키<TAB>"로 낸다. k3s는 빈 값도 --키=로 넘겨 키가 없을 때의
 # 기본값과 다르다(cluster-domain: ""는 cluster.local이 아니다). 이 줄을 버리면 재시작 판단이 틀린다.
