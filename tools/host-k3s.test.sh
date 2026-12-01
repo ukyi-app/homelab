@@ -45,8 +45,8 @@ run() {
   ) 2>&1
 }
 
-old_san=(nuc-15-pro 192.168.117.15 "nuc-15-pro.${SUFFIX}")
-cfg nuc-15-pro 192.168.117.15 "${old_san[@]}" >"$TMP/old.yaml"
+old_san=(node-a 192.168.117.15 "node-a.${SUFFIX}")
+cfg node-a 192.168.117.15 "${old_san[@]}" >"$TMP/old.yaml"
 
 # check <설명> <기대 종료 코드> <기존> <새 config> [<있어야 할 글자>...] [!<없어야 할 글자>...]
 check() {
@@ -63,21 +63,21 @@ check() {
   if [ -z "$bad" ]; then pass "$desc"; else fail "${desc}:${bad}"$'\n'"${out}"; fi
 }
 
-check "기존 config 없음(첫 설치)" 0 - "$(cfg nuc-15-pro 192.168.117.15 "${old_san[@]}")" '!tls-san이 바뀐다'
+check "기존 config 없음(첫 설치)" 0 - "$(cfg node-a 192.168.117.15 "${old_san[@]}")" '!tls-san이 바뀐다'
 check "모두 같음: 출력 없음" 0 "$TMP/old.yaml" "$(cat "$TMP/old.yaml")" '!tls-san이 바뀐다'
 check "tls-san 순서만 다름: 차이 아님" 0 "$TMP/old.yaml" \
-  "$(cfg nuc-15-pro 192.168.117.15 "nuc-15-pro.${SUFFIX}" 192.168.117.15 nuc-15-pro)" '!tls-san이 바뀐다'
+  "$(cfg node-a 192.168.117.15 "node-a.${SUFFIX}" 192.168.117.15 node-a)" '!tls-san이 바뀐다'
 check "tls-san MagicDNS 교체: 통과, 차이·남는 이름 안내, tailnet 이름 가림" 0 "$TMP/old.yaml" \
-  "$(cfg nuc-15-pro 192.168.117.15 nuc-15-pro 192.168.117.15 "nuc-pro.${SUFFIX}")" \
-  'tls-san이 바뀐다' '+ nuc-pro.<tailnet>.ts.net' '- nuc-15-pro.<tailnet>.ts.net' '뺀 이름은 인증서에 남는다' "!${SUFFIX}"
+  "$(cfg node-a 192.168.117.15 node-a 192.168.117.15 "homelab.${SUFFIX}")" \
+  'tls-san이 바뀐다' '+ homelab.<tailnet>.ts.net' '- node-a.<tailnet>.ts.net' '뺀 이름은 인증서에 남는다' "!${SUFFIX}"
 check "tls-san 더하기만: 통과, 남는 이름 안내 없음" 0 "$TMP/old.yaml" \
-  "$(cfg nuc-15-pro 192.168.117.15 "${old_san[@]}" extra-name)" '+ extra-name' '!뺀 이름은'
+  "$(cfg node-a 192.168.117.15 "${old_san[@]}" extra-name)" '+ extra-name' '!뺀 이름은'
 check "node-name이 다름: 멈춤" 1 "$TMP/old.yaml" \
-  "$(cfg nuc-pro 192.168.117.15 "${old_san[@]}")" 'node-name/node-ip가 다르다'
+  "$(cfg homelab 192.168.117.15 "${old_san[@]}")" 'node-name/node-ip가 다르다'
 check "node-ip가 다름: 멈춤" 1 "$TMP/old.yaml" \
-  "$(cfg nuc-15-pro 192.168.117.16 "${old_san[@]}")" 'node-name/node-ip가 다르다'
+  "$(cfg node-a 192.168.117.16 "${old_san[@]}")" 'node-name/node-ip가 다르다'
 check "node-ip와 tls-san이 함께 다름: 멈춤(tls-san 출력 전)" 1 "$TMP/old.yaml" \
-  "$(cfg nuc-15-pro 192.168.117.16 nuc-15-pro 192.168.117.16)" 'node-name/node-ip가 다르다' '!tls-san이 바뀐다'
+  "$(cfg node-a 192.168.117.16 node-a 192.168.117.16)" 'node-name/node-ip가 다르다' '!tls-san이 바뀐다'
 
 # ------------------------------------------------------------------ config_pairs
 # pairs <설명> <모드(sorted|exact)> <config> <기대 출력>

@@ -383,13 +383,13 @@ jq -n --arg n "${STUB_TS_LABEL}.${STUB_TS_SUFFIX}." '{BackendState: "Running", S
 STUB
   chmod +x "$TMP/tsstub/tailscale"
   fake_env dev tdevempty TAILNET_DEVICE_NAME=
-  fake_env dev tdevfqdn TAILNET_DEVICE_NAME=nuc-pro.example
+  fake_env dev tdevfqdn TAILNET_DEVICE_NAME=homelab.example
   local -a cases=(
-    "0|nuc-pro.${suffix}|prod: 기기 이름 nuc-pro = TAILNET_DEVICE_NAME|prod nuc-pro"
-    "1|첫 라벨(nuc-pro-1)이 TAILNET_DEVICE_NAME(nuc-pro)과 다르다|prod: 옛 기기가 남아 -1이 붙음|prod nuc-pro-1"
-    "1|첫 라벨(nuc-15-pro)이 TAILNET_DEVICE_NAME(nuc-pro)과 다르다|prod: 바꾸기 전 이름|prod nuc-15-pro"
+    "0|homelab.${suffix}|prod: 기기 이름 homelab = TAILNET_DEVICE_NAME|prod homelab"
+    "1|첫 라벨(homelab-1)이 TAILNET_DEVICE_NAME(homelab)과 다르다|prod: 옛 기기가 남아 -1이 붙음|prod homelab-1"
+    "1|첫 라벨(nuc-15-pro)이 TAILNET_DEVICE_NAME(homelab)과 다르다|prod: NODE_NAME과 같은 이름|prod nuc-15-pro"
     "0|nuc-15-pro.${suffix}|비면 NODE_NAME과 대조|tdevempty nuc-15-pro"
-    "1|TAILNET_DEVICE_NAME이 DNS 라벨이 아니다|전체 이름을 넣으면 거부|tdevfqdn nuc-pro"
+    "1|TAILNET_DEVICE_NAME이 DNS 라벨이 아니다|전체 이름을 넣으면 거부|tdevfqdn homelab"
   )
   for row in "${cases[@]}"; do
     IFS='|' read -r want_rc want_text desc spec <<<"$row"

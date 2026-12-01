@@ -677,8 +677,8 @@ export function checkTailnetTags(docs: Doc[], policy: any = readTailnetPolicy())
   return out;
 }
 
-// 호스트 태그. tag:nuc는 tag:host로 옮기는 동안만 받는다(infra/tailscale/policy.hujson의 tagOwners 주석).
-const HOST_TAGS = ["tag:host", "tag:nuc"];
+// 호스트 태그(infra/tailscale/policy.hujson).
+const HOST_TAGS = ["tag:host"];
 
 // ACL이 R08 경로를 넓히지 않는지 본다(사용자 결정 2026-11-06). 사람은 owner만, 호스트 태그 → 사람 기기 경로는 없다(D-11 (c)).
 export function checkTailnetPolicy(policy: any): Violation[] {

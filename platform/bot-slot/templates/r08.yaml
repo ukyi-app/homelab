@@ -42,7 +42,7 @@ metadata:
   annotations:
     # operator는 Ingress의 ProxyClass를 annotation에서 읽는다. operator의 defaultProxyClass와 같은 값이다.
     tailscale.com/proxy-class: homelab-proxy
-    # 이 태그 하나만. tag:k8s를 함께 붙이면 member·tag:nuc → tag:k8s:443 규칙이 이 프록시에도 적용된다.
+    # 이 태그 하나만. tag:k8s를 함께 붙이면 member·tag:host → tag:k8s:443 규칙이 이 프록시에도 적용된다.
     # 태그는 프록시의 인증 키를 처음 만들 때만 쓰이고, operator는 메타데이터만 바뀐 변경을 무시한다. 바꿀 때는 Ingress를 다시 만든다(설계 P21).
     tailscale.com/tags: tag:k8s-r08
 spec:

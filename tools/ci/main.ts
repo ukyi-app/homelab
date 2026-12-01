@@ -108,7 +108,7 @@ const steps: Step[] = [
       // [경로, 내용, 기대 룰(없으면 걸리지 않아야 함)]
       const cases: [string, string, string | undefined][] = [
         ["host.md", `${host}.${ts}`, "tailnet-hostname"],
-        ["fqdn.md", `nuc.${host}.${ts}`, "tailnet-hostname"],
+        ["fqdn.md", `homelab.${host}.${ts}`, "tailnet-hostname"],
         ["upper.md", `${host.toUpperCase()}.${ts.toUpperCase()}`, "tailnet-hostname"],
         ["hyphen.md", `cobra-ghost.${ts}`, "tailnet-hostname"],
         ["underscore.md", `_${host}.${ts}_`, "tailnet-hostname"],
