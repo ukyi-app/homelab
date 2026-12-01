@@ -50,7 +50,7 @@ function storeProblem(name: string, store: any): { detail: string; next: string 
   if (reason === "InvalidProviderConfig") {
     return {
       detail: `Infisical Store 준비 실패: ClusterSecretStore ${name} Ready=False ${reason}${cond?.message ? `: ${short(cond.message, 80)}` : ""}`,
-      next: `kubectl describe clustersecretstore ${name}의 Events로 원인을 가른다. 인증 거부면 docs/runbooks-public/rotate.md 1절, 접속 오류(DNS·TLS·시간 초과)면 NUC에서 Infisical로 가는 네트워크, 자격 Secret을 못 읽으면 docs/runbooks-public/bootstrap.md 2.2`,
+      next: `kubectl describe clustersecretstore ${name}의 Events로 원인을 가른다. 인증 거부면 docs/runbooks-public/rotate.md 1절, 접속 오류(DNS·TLS·시간 초과)면 호스트에서 Infisical로 가는 네트워크, 자격 Secret을 못 읽으면 docs/runbooks-public/bootstrap.md 2.2`,
     };
   }
   return { detail: `ClusterSecretStore ${name} ${reason ? `Ready=False ${reason}` : "없음"}`, next: `kubectl get clustersecretstore ${name} -o yaml로 원인을 본다(Infisical 폴더·부트스트랩 Secret: docs/runbooks-public/bootstrap.md 2.2)` };

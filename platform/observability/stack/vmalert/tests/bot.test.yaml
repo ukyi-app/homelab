@@ -584,7 +584,7 @@ tests:
               persistentvolume: homelab-bot-deletion-ledger
             exp_annotations:
               summary: 삭제 원장 PV homelab-bot-deletion-ledger가 있는데 /mnt/bulk(ext4)가 마운트돼 있지 않다
-              description: 봇 기억 삭제가 멈춘다. 파드를 재시작하지 말고 NUC에서 findmnt /mnt/bulk, sudo -v && host/verify.sh --cluster prod로 SSD를 본다.
+              description: 봇 기억 삭제가 멈춘다. 파드를 재시작하지 말고 호스트에서 findmnt /mnt/bulk, sudo -v && host/verify.sh --cluster prod로 SSD를 본다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/restore.md
 
   # 사람이 다시 마운트하면 풀린다.
@@ -607,7 +607,7 @@ tests:
               persistentvolume: homelab-bot-deletion-ledger
             exp_annotations:
               summary: 삭제 원장 PV homelab-bot-deletion-ledger가 있는데 /mnt/bulk(ext4)가 마운트돼 있지 않다
-              description: 봇 기억 삭제가 멈춘다. 파드를 재시작하지 말고 NUC에서 findmnt /mnt/bulk, sudo -v && host/verify.sh --cluster prod로 SSD를 본다.
+              description: 봇 기억 삭제가 멈춘다. 파드를 재시작하지 말고 호스트에서 findmnt /mnt/bulk, sudo -v && host/verify.sh --cluster prod로 SSD를 본다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/restore.md
       - eval_time: 10m
         groupname: deletion-ledger

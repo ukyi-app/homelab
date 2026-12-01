@@ -5,7 +5,7 @@
 #   인자 없음  base/와 프로필을 쓴다.
 #   --check   쓰지 않고 커밋한 base/·프로필과 대조하고 AppArmor 문법을 본다(커널에 올리지 않는다).
 #
-# NUC에서 sudo 없이, 제한 없는(unconfined) 셸로 실행한다. 기본값이 그 호스트의 /etc/apparmor.d와 이 셸의 AppArmor 라벨에
+# 호스트에서 sudo 없이, 제한 없는(unconfined) 셸로 실행한다. 기본값이 그 호스트의 /etc/apparmor.d와 이 셸의 AppArmor 라벨에
 # 따라 달라진다(containerd-defaults/main.go). ci에 넣지 않은 까닭이기도 하다: CI에는 Go·apparmor_parser가 없다.
 # ci는 Go 없이 되는 뒤 단계(generate.ts --check)만 돈다.
 #
@@ -47,7 +47,7 @@ for f in seccomp.json apparmor.txt; do
     if cmp -s "$TMP/$f" "$HERE/base/$f"; then
       echo "ok   base/${f}가 containerd 기본값과 같다"
     else
-      echo "FAIL base/${f}가 containerd 기본값과 다르다. NUC의 제한 없는 셸에서 돌렸는지 본다" >&2
+      echo "FAIL base/${f}가 containerd 기본값과 다르다. 호스트의 제한 없는 셸에서 돌렸는지 본다" >&2
       fails=$((fails + 1))
     fi
   else

@@ -42,7 +42,7 @@ def targets(status_cmd):
 
 
 def not_after(addr, fqdn, port, timeout, context):
-    """주소로 붙고 전체 이름으로 검증한다. NUC는 accept-dns=false라 이름을 풀지 않는다. 검증에 실패하면 예외다."""
+    """주소로 붙고 전체 이름으로 검증한다. 호스트는 accept-dns=false라 이름을 풀지 않는다. 검증에 실패하면 예외다."""
     with socket.create_connection((addr, port), timeout=timeout) as raw:
         with context.wrap_socket(raw, server_hostname=fqdn) as tls:
             return int(ssl.cert_time_to_seconds(tls.getpeercert()["notAfter"]))

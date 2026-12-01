@@ -21,7 +21,7 @@ tests:
   - name: TargetDown은 5분 지나야 발화한다
     interval: 1m
     input_series:
-      - series: 'up{job="vector", instance="nuc"}'
+      - series: 'up{job="vector", instance="host"}'
         values: "0x10"
       - series: 'up{job="vmalert", instance="vmalert"}'
         values: "1x10"
@@ -37,9 +37,9 @@ tests:
           - exp_labels:
               severity: warning
               job: vector
-              instance: nuc
+              instance: host
             exp_annotations:
-              summary: 수집 대상 vector/nuc가 5분 넘게 응답하지 않는다
+              summary: 수집 대상 vector/host가 5분 넘게 응답하지 않는다
 
   - name: TargetDown은 게시 서버 지표 Service(bot-slot)가 5분 넘게 응답하지 않으면 발화한다
     interval: 1m
@@ -66,9 +66,9 @@ tests:
   - name: NodeMemoryHigh는 MemAvailable로 본다
     interval: 1m
     input_series:
-      - series: 'node_memory_MemAvailable_bytes{instance="nuc"}'
+      - series: 'node_memory_MemAvailable_bytes{instance="host"}'
         values: "5x20"
-      - series: 'node_memory_MemTotal_bytes{instance="nuc"}'
+      - series: 'node_memory_MemTotal_bytes{instance="host"}'
         values: "100x20"
       - series: 'node_memory_MemAvailable_bytes{instance="idle"}'
         values: "50x20"
@@ -85,30 +85,30 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
-              instance: nuc
+              instance: host
             exp_annotations:
-              summary: 노드 nuc 메모리 사용률이 15분 넘게 90%를 넘는다(MemAvailable 기준)
+              summary: 노드 host 메모리 사용률이 15분 넘게 90%를 넘는다(MemAvailable 기준)
 
   - name: NodeFilesystemAlmostFull은 읽기 전용과 tmpfs를 빼고 본다
     interval: 1m
     input_series:
-      - series: 'node_filesystem_avail_bytes{instance="nuc", mountpoint="/", fstype="ext4"}'
+      - series: 'node_filesystem_avail_bytes{instance="host", mountpoint="/", fstype="ext4"}'
         values: "5x20"
-      - series: 'node_filesystem_size_bytes{instance="nuc", mountpoint="/", fstype="ext4"}'
+      - series: 'node_filesystem_size_bytes{instance="host", mountpoint="/", fstype="ext4"}'
         values: "100x20"
-      - series: 'node_filesystem_readonly{instance="nuc", mountpoint="/", fstype="ext4"}'
+      - series: 'node_filesystem_readonly{instance="host", mountpoint="/", fstype="ext4"}'
         values: "0x20"
-      - series: 'node_filesystem_avail_bytes{instance="nuc", mountpoint="/boot/efi", fstype="ext4"}'
+      - series: 'node_filesystem_avail_bytes{instance="host", mountpoint="/boot/efi", fstype="ext4"}'
         values: "1x20"
-      - series: 'node_filesystem_size_bytes{instance="nuc", mountpoint="/boot/efi", fstype="ext4"}'
+      - series: 'node_filesystem_size_bytes{instance="host", mountpoint="/boot/efi", fstype="ext4"}'
         values: "100x20"
-      - series: 'node_filesystem_readonly{instance="nuc", mountpoint="/boot/efi", fstype="ext4"}'
+      - series: 'node_filesystem_readonly{instance="host", mountpoint="/boot/efi", fstype="ext4"}'
         values: "1x20"
-      - series: 'node_filesystem_avail_bytes{instance="nuc", mountpoint="/dev/shm", fstype="tmpfs"}'
+      - series: 'node_filesystem_avail_bytes{instance="host", mountpoint="/dev/shm", fstype="tmpfs"}'
         values: "1x20"
-      - series: 'node_filesystem_size_bytes{instance="nuc", mountpoint="/dev/shm", fstype="tmpfs"}'
+      - series: 'node_filesystem_size_bytes{instance="host", mountpoint="/dev/shm", fstype="tmpfs"}'
         values: "100x20"
-      - series: 'node_filesystem_readonly{instance="nuc", mountpoint="/dev/shm", fstype="tmpfs"}'
+      - series: 'node_filesystem_readonly{instance="host", mountpoint="/dev/shm", fstype="tmpfs"}'
         values: "0x20"
     alert_rule_test:
       - eval_time: 16m
@@ -117,18 +117,18 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
-              instance: nuc
+              instance: host
               mountpoint: /
               fstype: ext4
             exp_annotations:
-              summary: nuc / 여유가 10% 아래다
+              summary: host / 여유가 10% 아래다
 
   - name: NodeSystemdUnitFailed
     interval: 1m
     input_series:
-      - series: 'node_systemd_unit_state{instance="nuc", name="k3s.service", state="failed"}'
+      - series: 'node_systemd_unit_state{instance="host", name="k3s.service", state="failed"}'
         values: "0x10"
-      - series: 'node_systemd_unit_state{instance="nuc", name="backup.service", state="failed"}'
+      - series: 'node_systemd_unit_state{instance="host", name="backup.service", state="failed"}'
         values: "1x10"
     alert_rule_test:
       - eval_time: 6m
@@ -137,7 +137,7 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
-              instance: nuc
+              instance: host
               name: backup.service
               state: failed
             exp_annotations:
@@ -147,10 +147,10 @@ tests:
   - name: NodeSystemdCollectorFailed는 systemd 수집기만 본다
     interval: 1m
     input_series:
-      - series: 'node_scrape_collector_success{instance="nuc", collector="systemd"}'
+      - series: 'node_scrape_collector_success{instance="host", collector="systemd"}'
         values: "1x5 0x20"
       # 기능이 없는 수집기는 늘 0이다. 이 시계열로는 발화하지 않아야 한다.
-      - series: 'node_scrape_collector_success{instance="nuc", collector="zfs"}'
+      - series: 'node_scrape_collector_success{instance="host", collector="zfs"}'
         values: "0x25"
     alert_rule_test:
       - eval_time: 20m
@@ -163,10 +163,10 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
-              instance: nuc
+              instance: host
               collector: systemd
             exp_annotations:
-              summary: nuc의 호스트 유닛 상태 수집이 실패한다. NodeSystemdUnitFailed가 울리지 못한다
+              summary: host의 호스트 유닛 상태 수집이 실패한다. NodeSystemdUnitFailed가 울리지 못한다
               description: kubectl -n observability logs ds/node-exporter. AppArmor 거부는 journalctl -k -g dbus_method_call, 프로필 설치는 sudo host/install.sh --sandbox-profiles.
 
   - name: TargetMissing은 발견 대상이 사라진 job마다 발화한다
@@ -174,9 +174,9 @@ tests:
     input_series:
       - series: 'up{job="kube-state-metrics", instance="kube-state-metrics"}'
         values: "1x15"
-      - series: 'up{job="node-exporter", instance="nuc"}'
+      - series: 'up{job="node-exporter", instance="host"}'
         values: "1x15"
-      - series: 'up{job="vector", instance="nuc"}'
+      - series: 'up{job="vector", instance="host"}'
         values: "0x15"
       - series: 'up{job="vmalert", instance="vmalert"}'
         values: "1x15"
@@ -192,7 +192,7 @@ tests:
         values: "1x15"
       - series: 'up{job="cert-manager", instance="cert-manager"}'
         values: "1x15"
-      - series: 'up{job="kubelet-cadvisor", instance="nuc"}'
+      - series: 'up{job="kubelet-cadvisor", instance="host"}'
         values: "1x15"
       - series: 'up{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot"}'
         values: "1x15"
@@ -222,9 +222,9 @@ tests:
     input_series:
       - series: 'up{job="kube-state-metrics", instance="kube-state-metrics"}'
         values: "1x15"
-      - series: 'up{job="node-exporter", instance="nuc"}'
+      - series: 'up{job="node-exporter", instance="host"}'
         values: "1x15"
-      - series: 'up{job="vector", instance="nuc"}'
+      - series: 'up{job="vector", instance="host"}'
         values: "1x15"
       - series: 'up{job="vmalert", instance="vmalert"}'
         values: "1x15"
@@ -240,7 +240,7 @@ tests:
         values: "1x15"
       - series: 'up{job="external-secrets", instance="external-secrets"}'
         values: "1x15"
-      - series: 'up{job="kubelet-cadvisor", instance="nuc"}'
+      - series: 'up{job="kubelet-cadvisor", instance="host"}'
         values: "1x15"
       - series: 'up{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot"}'
         values: "1x15"
@@ -265,9 +265,9 @@ tests:
     input_series:
       - series: 'up{job="kube-state-metrics", instance="kube-state-metrics"}'
         values: "1x30"
-      - series: 'up{job="node-exporter", instance="nuc"}'
+      - series: 'up{job="node-exporter", instance="host"}'
         values: "1x30"
-      - series: 'up{job="vector", instance="nuc"}'
+      - series: 'up{job="vector", instance="host"}'
         values: "1x30"
       - series: 'up{job="vmalert", instance="vmalert"}'
         values: "1x30"
@@ -285,7 +285,7 @@ tests:
         values: "1x30"
       - series: 'up{job="cert-manager", instance="cert-manager"}'
         values: "1x30"
-      - series: 'up{job="kubelet-cadvisor", instance="nuc"}'
+      - series: 'up{job="kubelet-cadvisor", instance="host"}'
         values: "1x30"
       - series: 'up{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot"}'
         values: "1x30"
@@ -314,9 +314,9 @@ tests:
     input_series:
       - series: 'up{job="kube-state-metrics", instance="kube-state-metrics"}'
         values: "1x30"
-      - series: 'up{job="node-exporter", instance="nuc"}'
+      - series: 'up{job="node-exporter", instance="host"}'
         values: "1x30"
-      - series: 'up{job="vector", instance="nuc"}'
+      - series: 'up{job="vector", instance="host"}'
         values: "1x30"
       - series: 'up{job="vmalert", instance="vmalert"}'
         values: "1x30"
@@ -334,7 +334,7 @@ tests:
         values: "1x30"
       - series: 'up{job="cert-manager", instance="cert-manager"}'
         values: "1x30"
-      - series: 'up{job="kubelet-cadvisor", instance="nuc"}'
+      - series: 'up{job="kubelet-cadvisor", instance="host"}'
         values: "1x30"
       - series: 'up{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot"}'
         values: "1x30"

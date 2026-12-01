@@ -24,7 +24,7 @@ const RETRYING = { status: { sync: { status: "OutOfSync", revision: MAIN }, heal
 const storeDown = (reason: string) => ({ conditions: [{ type: "Ready", status: "False", reason, message: "unable to create client" }] });
 // InvalidProviderConfig는 client 생성 실패 전반이라(ESO v2.13.0) 인증 실패로 단정하지 않고 이벤트로 가르게 한다.
 const STORE_DETAIL = "Infisical Store 준비 실패: ClusterSecretStore infisical-apps Ready=False InvalidProviderConfig: unable to create client";
-const STORE_NEXT = "kubectl describe clustersecretstore infisical-apps의 Events로 원인을 가른다. 인증 거부면 docs/runbooks-public/rotate.md 1절, 접속 오류(DNS·TLS·시간 초과)면 NUC에서 Infisical로 가는 네트워크, 자격 Secret을 못 읽으면 docs/runbooks-public/bootstrap.md 2.2";
+const STORE_NEXT = "kubectl describe clustersecretstore infisical-apps의 Events로 원인을 가른다. 인증 거부면 docs/runbooks-public/rotate.md 1절, 접속 오류(DNS·TLS·시간 초과)면 호스트에서 Infisical로 가는 네트워크, 자격 Secret을 못 읽으면 docs/runbooks-public/bootstrap.md 2.2";
 type Opts = { esList?: string[]; pods?: unknown[]; esReady?: boolean; infisicalKeys?: Record<string, string>; migrate?: "ok" | "failed"; http?: number; argo?: unknown; store?: unknown; storesRead?: Rule; infisical?: Rule[] };
 function world(o: Opts = {}): Rule[] {
   const es = (name: string, ns = NS) => ({ metadata: { name, namespace: ns }, spec: STORE_REF, status: name === `${APP}-app` && o.esReady === false ? { conditions: [{ type: "Ready", status: "False", reason: "SecretSyncedError" }] } : READY });
@@ -257,7 +257,7 @@ describe("status(전체·--platform)", () => {
       get("argocd", "applications.argoproj.io", `${APP}-data`, synced),
       get("argocd", "applications.argoproj.io", APP, synced),
       kubectlRule(["-n", "argocd", "get", "applications.argoproj.io", "-o", "json"], json({ items: [{ metadata: { name: "traefik" }, spec: { project: "platform" }, ...synced }, { metadata: { name: "memo" }, spec: { project: "apps" }, status: {} }] })),
-      kubectlRule(["get", "nodes", "-A", "-o", "json"], json({ items: [{ metadata: { name: "nuc" }, status: READY }] })),
+      kubectlRule(["get", "nodes", "-A", "-o", "json"], json({ items: [{ metadata: { name: "node-a" }, status: READY }] })),
       get("database", "clusters.postgresql.cnpg.io", "pg", { status: { phase: "Cluster in healthy state" } }),
       kubectlRule(["get", "clustersecretstores.external-secrets.io", "-A", "-o", "json"], json({ items: [{ metadata: { name: "infisical-apps" }, status: READY }] })),
     ];
@@ -277,7 +277,7 @@ describe("status(전체·--platform)", () => {
     const rules = [
       ...homelab({}),
       kubectlRule(["-n", "argocd", "get", "applications.argoproj.io", "-o", "json"], json({ items: [{ metadata: { name: "external-secrets-stores" }, spec: { project: "platform" }, status: { sync: { status: "Synced" }, health: { status: "Degraded" } } }] })),
-      kubectlRule(["get", "nodes", "-A", "-o", "json"], json({ items: [{ metadata: { name: "nuc" }, status: READY }] })),
+      kubectlRule(["get", "nodes", "-A", "-o", "json"], json({ items: [{ metadata: { name: "node-a" }, status: READY }] })),
       get("database", "clusters.postgresql.cnpg.io", "pg", { status: { phase: "Cluster in healthy state" } }),
       kubectlRule(STORES, json({ items: [{ metadata: { name: "infisical-apps" }, status: down }, { metadata: { name: "infisical-platform" }, status: down }] })),
     ];
