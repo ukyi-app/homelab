@@ -795,7 +795,7 @@ homelab/                          (목표 예시)
 
 ```yaml
 # host/k3s-config.yaml  (목표 예시. ${...}는 install.sh가 host/clusters/<이름>.env로 채운다)
-# prod.env 값: NODE_NAME=nuc-15-pro, NODE_IP=192.168.117.15, TAILNET_JOIN=true
+# prod.env 값: NODE_NAME=homelab, NODE_IP=192.168.117.15, TAILNET_JOIN=true
 # NODE_MAGICDNS는 env 파일에 두지 않는다. install.sh가 tailscale status --json으로 얻는다(tailnet 이름 비공개)
 # vm.env는 TAILNET_JOIN=false(VM 호스트는 tailnet에 넣지 않음, C.3.2의 0)
 node-name: ${NODE_NAME}

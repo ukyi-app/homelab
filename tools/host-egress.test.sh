@@ -387,8 +387,8 @@ STUB
   local -a cases=(
     "0|homelab.${suffix}|prod: 기기 이름 homelab = TAILNET_DEVICE_NAME|prod homelab"
     "1|첫 라벨(homelab-1)이 TAILNET_DEVICE_NAME(homelab)과 다르다|prod: 옛 기기가 남아 -1이 붙음|prod homelab-1"
-    "1|첫 라벨(nuc-15-pro)이 TAILNET_DEVICE_NAME(homelab)과 다르다|prod: NODE_NAME과 같은 이름|prod nuc-15-pro"
-    "0|nuc-15-pro.${suffix}|비면 NODE_NAME과 대조|tdevempty nuc-15-pro"
+    "1|첫 라벨(node-old)이 TAILNET_DEVICE_NAME(homelab)과 다르다|prod: 바꾸기 전 이름|prod node-old"
+    "0|homelab.${suffix}|비면 NODE_NAME과 대조|tdevempty homelab"
     "1|TAILNET_DEVICE_NAME이 DNS 라벨이 아니다|전체 이름을 넣으면 거부|tdevfqdn homelab"
   )
   for row in "${cases[@]}"; do

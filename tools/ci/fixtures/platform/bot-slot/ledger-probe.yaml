@@ -6,4 +6,4 @@ probe: true
 kubernetesApi:
   endpointCIDRs:
     - 192.168.117.15/32
-deletionLedger: {enabled: true, nodeName: nuc-15-pro, path: /mnt/bulk/homelab-bot/deletion-ledger}
+deletionLedger: {enabled: true, nodeName: homelab, path: /mnt/bulk/homelab-bot/deletion-ledger}

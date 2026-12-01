@@ -11,4 +11,4 @@ metadata:
 spec:
   ingressClassName: tailscale
   tls:
-    - hosts: [nuc-15-pro]
+    - hosts: [homelab]
