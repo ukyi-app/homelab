@@ -566,9 +566,9 @@ tests:
     input_series:
       - series: 'kube_persistentvolume_info{job="kube-state-metrics", instance="kube-state-metrics", persistentvolume="homelab-bot-deletion-ledger", storageclass="local-ledger"}'
         values: "1x20"
-      - series: 'up{job="node-exporter", instance="nuc-15-pro", namespace="observability"}'
+      - series: 'up{job="node-exporter", instance="homelab", namespace="observability"}'
         values: "1x20"
-      - series: 'node_filesystem_size_bytes{job="node-exporter", instance="nuc-15-pro", namespace="observability", mountpoint="/", fstype="ext4"}'
+      - series: 'node_filesystem_size_bytes{job="node-exporter", instance="homelab", namespace="observability", mountpoint="/", fstype="ext4"}'
         values: "980000000000x20"
     alert_rule_test:
       - eval_time: 4m
@@ -593,9 +593,9 @@ tests:
     input_series:
       - series: 'kube_persistentvolume_info{job="kube-state-metrics", instance="kube-state-metrics", persistentvolume="homelab-bot-deletion-ledger", storageclass="local-ledger"}'
         values: "1x20"
-      - series: 'up{job="node-exporter", instance="nuc-15-pro", namespace="observability"}'
+      - series: 'up{job="node-exporter", instance="homelab", namespace="observability"}'
         values: "1x20"
-      - series: 'node_filesystem_size_bytes{job="node-exporter", instance="nuc-15-pro", namespace="observability", mountpoint="/mnt/bulk", fstype="ext4"}'
+      - series: 'node_filesystem_size_bytes{job="node-exporter", instance="homelab", namespace="observability", mountpoint="/mnt/bulk", fstype="ext4"}'
         values: "_x8 1900000000000x12"
     alert_rule_test:
       - eval_time: 7m
@@ -634,7 +634,7 @@ tests:
     input_series:
       - series: 'kube_persistentvolume_info{job="kube-state-metrics", instance="kube-state-metrics", persistentvolume="homelab-bot-deletion-ledger", storageclass="local-ledger"}'
         values: "1x20"
-      - series: 'up{job="node-exporter", instance="nuc-15-pro", namespace="observability"}'
+      - series: 'up{job="node-exporter", instance="homelab", namespace="observability"}'
         values: "0x20"
     alert_rule_test:
       - eval_time: 15m
@@ -645,10 +645,10 @@ tests:
   - name: HomelabBotLedgerDiskReadOnly는 /mnt/bulk가 읽기 전용이 되면 바로 발화한다
     interval: 1m
     input_series:
-      - series: 'node_filesystem_readonly{job="node-exporter", instance="nuc-15-pro", namespace="observability", mountpoint="/mnt/bulk", fstype="ext4"}'
+      - series: 'node_filesystem_readonly{job="node-exporter", instance="homelab", namespace="observability", mountpoint="/mnt/bulk", fstype="ext4"}'
         values: "0x3 1x5"
       # /mnt/bulk 밖 마운트의 읽기 전용은 이 경보의 대상이 아니다.
-      - series: 'node_filesystem_readonly{job="node-exporter", instance="nuc-15-pro", namespace="observability", mountpoint="/mnt/other", fstype="ext4"}'
+      - series: 'node_filesystem_readonly{job="node-exporter", instance="homelab", namespace="observability", mountpoint="/mnt/other", fstype="ext4"}'
         values: "1x8"
     alert_rule_test:
       - eval_time: 3m
@@ -662,12 +662,12 @@ tests:
           - exp_labels:
               severity: critical
               job: node-exporter
-              instance: nuc-15-pro
+              instance: homelab
               namespace: observability
               mountpoint: /mnt/bulk
               fstype: ext4
             exp_annotations:
-              summary: nuc-15-pro /mnt/bulk(삭제 원장 SSD)가 읽기 전용이다
+              summary: homelab /mnt/bulk(삭제 원장 SSD)가 읽기 전용이다
               description: 봇 기억 삭제가 원장에 기록되지 않는다. dmesg·journalctl -k에서 ext4 오류를 보고 사람이 fsck·재마운트를 판단한다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/restore.md
 

@@ -25,7 +25,7 @@
 | org GitHub App | 옛 reader·writer(전체 저장소. T06에서 삭제, D-11), 옛 aiops(선택 저장소. 제거 확정, 실행 T22), ChatGPT Codex Connector(2026-10-07 설치, contents·workflows·actions·issues·pull_requests 쓰기, PR을 열면 자동 리뷰. 조건 다섯을 걸고 유지한다, D-26(다섯째는 2026-10-22 사용자 결정). 설치 범위는 전체 저장소였고, 2026-10-18 17:45에 사람이 선택 저장소로 줄였다, D-16, §11. `repository_selection` = `selected`는 API로 확인했고, 남긴 저장소 목록은 사용자 보고다). D-11·D-26은 확정(사용자 2026-10-18, T05), D-16은 확정(사용자 2026-10-18, T15) |
 | 다른 저장소의 열린 renovate PR | 29개였다(`page` 10, `trip-mate-api` 10, `homelab-app-template` 5, `aiops-autodeploy-canary` 4). `page`·`trip-mate-api`를 지워 9개가 남았다(2026-10-18 재조회, 설계 0절). 새 플랫폼은 호스팅형 Renovate App을 저장소별로 설치하고 자동 병합은 모두 끈다(D-18, 확정(사용자 2026-10-18, T05)) |
 | 커밋 작성자 이메일 | 원격 `rebuild`의 커밋 `56eeb54`, `53fc932`, `4bb61ef`는 개인 이메일이고, 2026-10-18의 T04 커밋 몇 개는 잠시 쓴 noreply 주소다. 커밋 작성자 이메일 공개는 사용자가 받아들였다(2026-10-18). GitHub 이메일 비공개 설정은 하지 않고, 작업 사본의 로컬 noreply 설정도 지워 전역 설정(개인 이메일)으로 커밋한다 |
-| 옛 클러스터 | 가동 중. 호스트 `nuc-15-pro`(LAN `192.168.117.15`)에서 k3s active. Application 22개가 모두 main을 따라간다 |
+| 옛 클러스터 | 가동 중. 호스트 `homelab`(LAN `192.168.117.15`)에서 k3s active. Application 22개가 모두 main을 따라간다 |
 | 공유기 DNS | 주 `192.168.117.15`(AdGuard), 보조 `1.1.1.1`. 변경하지 않음 |
 | Tailscale 전역 DNS | 호스트(AdGuard) + Cloudflare Public DNS. 임시 폴백이라 광고 차단은 불안정. D-08이 확정(사용자 2026-10-18)돼 T08a에서 호스트(AdGuard Home) + AdGuard 공용 DNS 2개로 바꾼다(§4.5) |
 | 호스트 로컬 전용 자료 | git 밖 옛 런북, Terraform 자격 파일, 원격 없는 다른 프로젝트가 이 디스크에만 있다(§4.5). OS를 유지하고(D-12), T06 목록 작성에만 읽기 전용으로 쓴다(D-27). 둘 다 확정(사용자 2026-10-18, T05) |
