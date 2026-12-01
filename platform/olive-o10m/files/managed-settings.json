@@ -1,0 +1,23 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__o10m__plant"
+    ],
+    "deny": [
+      "Bash",
+      "Edit",
+      "Write",
+      "MultiEdit",
+      "NotebookEdit",
+      "WebFetch",
+      "WebSearch",
+      "Task"
+    ],
+    "disableBypassPermissionsMode": "disable"
+  },
+  "allowedMcpServers": [
+    {
+      "serverName": "o10m"
+    }
+  ]
+}

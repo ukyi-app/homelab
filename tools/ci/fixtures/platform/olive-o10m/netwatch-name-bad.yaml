@@ -1,0 +1,6 @@
+# expect: fail
+# match: does not match pattern
+# 표본 수집기에 넘기는 이름은 호스트 이름 모양만 받는다. 셸 낱말 나눔으로 제어 쪽 명령줄에 들어가므로 공백·특수 문자를 막는다.
+netwatch:
+  names:
+    - "api.anthropic.com --x"
