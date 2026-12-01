@@ -26,7 +26,8 @@ components:
 
   # cert-manager-approver-policy(승인 규칙 플러그인, D-207), wave -6. 이 값과 클러스터 값 cluster.certManagerApproverPolicy.enabled
   # (values-<클러스터>.yaml)가 모두 true인 클러스터에만 Application이 생긴다. 승인할 올리브 발급 기관이 있는 클러스터만 켜기 위해서다
-  # (위 "두 클러스터가 같아야 한다"의 예외, olive와 같다). 지금 켠 클러스터는 vm뿐이다.
+  # (위 "두 클러스터가 같아야 한다"의 예외, olive와 같다). 지금 켠 클러스터는 vm뿐이다. 켠 클러스터는 cert-manager 기본 승인자도
+  # 네임스페이스 Issuer만 승인하도록 좁혀진다(templates/cert-manager.yaml). cluster.olive.pki.enabled를 켠 클러스터는 이 플러그인도 켠다(CI olive-pki-approver).
   certManagerApproverPolicy:
     enabled: true
 

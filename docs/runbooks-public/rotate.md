@@ -432,7 +432,7 @@ h database r2-backup ACCESS_KEY_ID; h database r2-backup SECRET_ACCESS_KEY     #
 
 ## 3i. 올리브 내부 인증서
 
-**발급 기관의 교체·폐기·키 유출 대응 절차와 상태 확인 명령은 아직 없다. 시험 클러스터(VM)에서 실제 응답으로 돌려 본 뒤에 더한다. 그 전에는 운영에서 올리브의 인증서 선언을 켜지 않는다(D-116).** 인증서 선언은 클러스터마다 켜고, 최초 발급은 VM에서 먼저 한다. VM은 운영과 같은 main을 읽지만 켜짐·세대 값이 클러스터마다 따로 넘어가 VM만 켤 수 있다(아래 "알아 둘 것"). 지금 켠 클러스터는 VM뿐이다. VM은 발급 범위를 좁히지 않은 채 켠다(D-132, 아래 "발급 범위"). 범위를 좁히는 것은 운영 켜기 전 조건이다. 이 절에는 선언의 관계, 상태 확인이 봐야 할 것, 쓰는 절차가 지켜야 할 조건만 있다.
+**발급 기관의 교체·폐기·키 유출 대응 절차와 상태 확인 명령은 아직 없다. 시험 클러스터(VM)에서 실제 응답으로 돌려 본 뒤에 더한다. 그 전에는 운영에서 올리브의 인증서 선언을 켜지 않는다(D-116).** 인증서 선언은 클러스터마다 켜고, 최초 발급은 VM에서 먼저 한다. VM은 운영과 같은 main을 읽지만 켜짐·세대 값이 클러스터마다 따로 넘어가 VM만 켤 수 있다(아래 "알아 둘 것"). 지금 켠 클러스터는 VM뿐이다. VM은 발급 범위를 좁히기 전부터 켰다(D-132). 범위는 승인 규칙 플러그인이 좁히고(D-207, 아래 "발급 범위"), VM 거절 시험으로 그 동작을 확인하는 것이 운영 켜기 전 조건이다. 이 절에는 선언의 관계, 상태 확인이 봐야 할 것, 쓰는 절차가 지켜야 할 조건만 있다.
 
 **관리자가 정한 것은 D-58까지다.** mTLS와 효과별 Ed25519 서명, 인증서를 클러스터 cert-manager의 올리브 전용 발급 기관에서 낸다는 것이다. 발급 기관 키의 보관 자리, 수명, 교체 방식, 인증서 신원과 역할을 잇는 규칙은 **승인되지 않은 안**이다. 대상 클러스터에서 처음 켜기 전에 끝낼 것과 발급 뒤에 활성화 PR이 순서대로 확인할 것의 목록은 [PR #1328](https://github.com/ukyi-app/homelab/pull/1328) 본문에 있다.
 
@@ -440,7 +440,7 @@ h database r2-backup ACCESS_KEY_ID; h database r2-backup SECRET_ACCESS_KEY     #
 
 **알아 둘 것**
 
-- **발급 범위.** 이 선언만으로는 올리브 발급 기관의 발급 범위가 좁혀지지 않는다. 받을 수 있는 길은 `platform/olive/templates/pki-ca.yaml` 머리 주석에 있다.
+- **발급 범위(D-207).** 올리브 발급 기관(ClusterIssuer)의 요청은 승인 규칙 플러그인(approver-policy)만 승인한다. 규칙은 leaf 대상마다 하나이고 네임스페이스, URI·DNS SAN, 용도, CA 아님, 수명 상한, 지금 세대의 발급 기관을 leaf와 같은 값으로 대조한다(`platform/olive/templates/pki-policy.yaml`). 플러그인을 켠 클러스터의 기본 승인자는 네임스페이스 Issuer(Barman TLS, 올리브 CA bootstrap)만 승인한다(`platform/root/templates/cert-manager.yaml`). 맞는 규칙이 없거나 플러그인이 멈추면 올리브 요청은 서명되지 않고 멈춘다(닫히는 쪽). 규칙 뒤에 남는 길은 `platform/olive/templates/pki-ca.yaml` 머리 주석에 있다. 이 공존 설정의 실제 동작은 VM 거절 시험 전에는 확인되지 않았다.
 - **켜짐과 세대 값은 클러스터마다 따로다(D-116).** 운영과 VM의 root는 같은 main을 읽지만, 올리브의 켜짐(`cluster.olive.enabled`, 공용 `components.olive.enabled`와 함께 true일 때만)과 인증서의 켜짐·세대(`cluster.olive.pki.enabled`, `generations`, `activeGeneration`)는 `platform/root/values-<클러스터>.yaml`에서 클러스터마다 넘어간다. `platform/olive/values.yaml`의 같은 값은 차트만 렌더할 때의 기본값이다. 켜지 않은 클러스터의 렌더가 그대로인지는 CI(`tools/ci/olive.ts`의 `olive-cluster-enable`과 클러스터 배선 시험)가 두 root 렌더로 본다. 최초 발급은 VM에서 먼저 하고, 운영은 그 뒤의 운영 켜기 PR이 맡는다. 세대 번호도 클러스터마다 따로 세며, 한 번 쓴 번호를 그 클러스터에서 다시 쓰지 않는다.
 - **끄는 것은 폐기가 아니다.** root에서 올리브를 꺼도 자식 Application에 finalizer가 없어 자체 서명 Issuer와 발급 기관 Certificate가 클러스터에 남는다. 그 상태에서 발급 기관 Secret을 지우면 cert-manager가 같은 세대 이름으로 새 키를 낼 수 있다.
 - **클러스터별 값.** 운영과 VM은 발급 기관과 지시 서명 키가 서로 달라 공개 값도 다르다. `platform/olive/values.yaml`에 넣지 않고 `platform/root/values-<클러스터>.yaml`의 `cluster.olive`에 넣는다. PR로만 바뀐다. 발급 기관이 생겨야 얻는 값은 `trustBundlePem`이고, `supervisorSigningPublicKeyPem`은 Infisical에 둔 Ed25519 개인 키의 짝이라 발급과 무관하다. 두 값 모두 최초 발급의 전제가 아니고, 발급을 확인한 뒤 같은 PR로 넣는다. 클러스터를 새로 만들면 새 발급 기관이 생겨, 그 클러스터의 묶음 PR이 들어갈 때까지 연결이 거절되고 올리브가 멈춘다(닫히는 쪽이다).
@@ -469,6 +469,7 @@ h database r2-backup ACCESS_KEY_ID; h database r2-backup SECRET_ACCESS_KEY     #
 4. **유출 대응의 시작.** [supervisor.md](../plans/2026-11-13-olive/supervisor.md) 7.3절과 7.4절의 비상 정지 증거(자물쇠, 실행 파드 소멸)가 확인된 지점에서만 시작한다. 검증에 실패하면 다시 잠그고 실패한 위치를 관리자에게 보고한다.
 5. **유출 대응의 재개.** 정지 중에는 "모든 프로세스가 새 묶음을 읽었다"를 요구할 수 없다. 같은 문서 7.6절처럼 접수를 닫은 제한 기동에서 새 연결을 검증하고, 성공한 뒤에 옛 키를 지우고 접수를 연다.
 6. **개인 키.** 서명 개인 키를 디스크에 남기지 않는다. `infisical run`으로 읽는 절차는 [infra/README.md](../../infra/README.md) 2절의 백업 폴더 준비(쓰기 불가 확인)를 한 셸에서 하고, 끝난 뒤 그 절의 `backup_files`가 0인지 본다.
+7. **승인 규칙.** 세대를 옮긴 뒤 승인 규칙 셋의 `spec.selector.issuerRef.name`이 목표 세대의 ClusterIssuer이고, 세 leaf의 새 CertificateRequest가 승인 규칙 플러그인으로 승인됐는지(Approved 조건의 사유가 `policy.cert-manager.io`) 본다. 승인도 거절도 없이 멈춘 요청은 고르는 규칙이 없다는 뜻이다. 옛 세대의 ClusterIssuer는 남아 있어도 고르는 규칙이 없어 새 요청에 서명하지 않는다.
 7. **같은 키로 갱신한 뒤의 묶음.** 발급 기관 인증서가 같은 키로 갱신되면 옛 인증서와 새 인증서를 함께 묶음에 두되, 옛 인증서의 승인 지문과 만료 전 제거 마감을 함께 적는다. 새 묶음이 모든 프로세스에 전파된 것을 확인한 뒤 옛 인증서를 뺀다. **[미확인]** 같은 키와 subject로 갱신한 인증서가 옛 leaf와 옛 묶음에 양방향으로 맞는지는 재지 않았다.
 8. **폐기.** 발급 기관 키를 지우기 전에 그 세대의 발급 기관 Certificate와 ClusterIssuer가 클러스터에서 사라진 것을 확인한다. 모든 세대를 없앨 때는 자체 서명 Issuer까지 확인한다. 발급하는 리소스가 남아 있으면 cert-manager가 같은 세대 이름으로 새 키를 낼 수 있다.
 9. **유출된 세대.** 키가 샜으면 옛 세대를 이중 묶음이나 되돌림 대상으로 다시 믿지 않는다. 감독의 지시 서명 키도 함께 샜으면 그 키와 클러스터별 공개 키를 함께 바꾸고 옛 서명이 거절되는 것을 확인한다.

@@ -1077,7 +1077,7 @@ function checkIgnoreDifferences(targets: Target[], deployed: Record<string, Doc[
 // olive targets 단계. 규칙 검사에 더해 값 파일의 복구 스위치가 올리브 Application까지 전달됐는지 본다.
 // 배선 검사는 저장소의 값 파일을 읽으므로 fixture·합성 사례가 쓰는 oliveChecks(allChecks)에는 넣지 않는다.
 export function checkOliveTargets(input: OliveInput): Violation[] {
-  return [...oliveChecks(input), ...checkKeySwitchWiring(input.keySwitch, restoreOffClusters()), ...checkClusterEnable(input.deployed[REAL] ?? [], targetList(input.targets), clusterNames()), ...checkTestValueFiles()];
+  return [...oliveChecks(input), ...checkKeySwitchWiring(input.keySwitch, restoreOffClusters()), ...checkClusterEnable(input.deployed[REAL] ?? [], targetList(input.targets), clusterNames()), ...checkOlivePki(input), ...checkTestValueFiles()];
 }
 
 // 값 파일(platform/root/values-<클러스터>.yaml)에서 cluster.restore.externalSecrets를 bool false로 끈 클러스터(복구 PR).
@@ -1207,6 +1207,303 @@ function clusterEnableTests(base: OliveInput): string[] {
   expectHits("pki만 켠 표", checkClusterEnable(real, targets, clusters, { ...OLIVE_CLUSTER_STATE, vm: { olive: false, pki: true } }, off, files), ["vm: pki만 켬이다", "cluster.olive.enabled(지금 true)가 표(false)와 다르다", "올리브가 꺼짐인데 root 렌더에 있다"]);
   expectHits("차트 기본값 pki.enabled가 true", checkClusterEnable(real, targets, clusters, OLIVE_CLUSTER_STATE, { pki: { enabled: true } }, files), ["pki.enabled 기본값은 false다"]);
   return bad;
+}
+
+// 올리브 내부 인증서의 발급 범위(D-207). 규칙 셋(olive-pki-policy, olive-pki-approver, olive-pki-requesters)이고 각 함수 머리 주석이 이유다.
+// 승인 규칙 플러그인(approver-policy)이 올리브 ClusterIssuer 요청을 대상마다의 규칙으로 대조하고, cert-manager 기본 승인자는 네임스페이스 Issuer만
+// 승인한다. 이 셋 중 하나가 어긋나면 규칙이 효과가 없거나(넓게 열림) 올리브 발급이 멈춘다(닫힘). 렌더로 볼 수 있는 쪽을 여기서 지킨다.
+const PKI_POLICY_RULE = "olive-pki-policy";
+const PKI_APPROVER_RULE = "olive-pki-approver";
+const PKI_REQUESTER_RULE = "olive-pki-requesters";
+const CRP_GROUP = "policy.cert-manager.io";
+const isCrp = (d: Doc) => d.obj.kind === "CertificateRequestPolicy" && String(d.obj.apiVersion ?? "").startsWith(CRP_GROUP + "/");
+const POLICY_USE_ROLE = "olive-pki-policy-use";
+// Certificate에서 만든 CertificateRequest의 요청자. 이름은 cert-manager의 Helm 릴리스 이름(Application 이름 cert-manager)에서 나온다.
+const CERT_MANAGER_SA = { kind: "ServiceAccount", name: "cert-manager", namespace: "cert-manager" };
+const CM_CHART = "cert-manager";
+const APPROVER_CHART = "cert-manager-approver-policy";
+const CM_SIGNERS = ["issuers.cert-manager.io/*"];
+const APPROVER_SIGNERS = ["clusterissuers.cert-manager.io/*"];
+
+// olive-pki-policy: platform/olive를 렌더한 곳(oliveChartGroups)마다 leaf(Certificate olive-tls)와 승인 규칙(CertificateRequestPolicy)이 짝인지 본다.
+//   - platform/olive 대상 줄마다 leaf가 하나, 그 네임스페이스를 고르는 규칙이 하나다. 네임스페이스 선택이 없거나 와일드카드·라벨이면 모든 대상을
+//     고르는 것으로 센다. 규칙의 네임스페이스 선택은 정확히 matchNames: [그 네임스페이스]다.
+//   - 규칙의 spec은 leaf에서 나온 값과 정확히 같다: selector.issuerRef = leaf issuerRef, allowed = isCA false·usages·uris(required)·dnsNames(leaf에
+//     있을 때만, required), constraints = maxDuration(leaf duration)·privateKey(leaf 알고리즘, min = max = leaf 크기). 다른 칸(plugins, CEL 등)은 없다.
+//     차트는 두 쪽을 helper 하나(olive.pki.leaf)에서 내지만, 템플릿을 고치는 PR이 한쪽만 바꾸면 렌더에서만 드러난다.
+//   - 규칙 사용 권한(use)은 ClusterRole olive-pki-policy-use 하나가 그 렌더의 규칙 이름 전부에만 주고, ClusterRoleBinding 하나(같은 이름)가
+//     cert-manager 컨트롤러 SA 하나에만 묶는다. 다른 주체가 use를 가지면 그 주체가 직접 만든 요청도 규칙에 걸려 서명된다.
+//   - leaf가 없는 렌더(pki 꺼짐)에는 규칙·권한도 없다.
+function coversNs(p: Doc, ns: string): boolean {
+  const sel = p.obj.spec?.selector?.namespace;
+  if (sel === undefined || sel === null) return true;
+  if (sel.matchLabels !== undefined) return true;
+  const names: unknown[] = Array.isArray(sel.matchNames) ? sel.matchNames : [];
+  return names.some((n) => isString(n) && new RegExp("^" + n.split("*").map((s) => s.replace(/[.+?^$|()[\]{}\\]/g, "\\$&")).join(".*") + "$").test(ns));
+}
+export function checkPkiPolicy(targets: Target[], groups: Map<string, Doc[]>): Violation[] {
+  const out: Violation[] = [];
+  const oliveTargets = targets.filter((t) => t.declaredBy === OLIVE_CHART);
+  for (const [origin, docs] of groups) {
+    const push = (what: string, message: string) => out.push({ rule: PKI_POLICY_RULE, where: origin + " " + what, message });
+    const leaves = docs.filter((d) => d.obj.kind === "Certificate" && d.obj.metadata?.name === "olive-tls");
+    const policies = docs.filter(isCrp);
+    const roles = docs.filter((d) => (d.obj.kind === "ClusterRole" || d.obj.kind === "Role") && d.obj.metadata?.name === POLICY_USE_ROLE);
+    const bindings = docs.filter((d) => (d.obj.kind === "ClusterRoleBinding" || d.obj.kind === "RoleBinding") && d.obj.roleRef?.name === POLICY_USE_ROLE);
+    if (leaves.length === 0) {
+      for (const d of [...policies, ...roles, ...bindings]) push(d.obj.kind + "/" + d.obj.metadata?.name, "leaf 인증서가 없는 렌더(pki 꺼짐)에 승인 규칙·사용 권한이 있다");
+      continue;
+    }
+    const used = new Set<Doc>();
+    for (const t of oliveTargets) {
+      const mine = leaves.filter((d) => nsOf(d) === t.namespace);
+      const picks = policies.filter((p) => coversNs(p, t.namespace));
+      picks.forEach((p) => used.add(p));
+      if (mine.length !== 1) push("Certificate/" + t.namespace + "/olive-tls", "대상 " + t.id + "의 leaf가 " + mine.length + "개다(하나여야 한다)");
+      if (picks.length !== 1) push("CertificateRequestPolicy", "대상 " + t.id + "(" + t.namespace + ")를 고르는 승인 규칙이 " + picks.length + "개다(하나여야 한다): " + show(picks.map((p) => p.obj.metadata?.name)));
+      if (mine.length !== 1 || picks.length !== 1) continue;
+      const leaf = mine[0].obj.spec ?? {};
+      const key = leaf.privateKey ?? {};
+      const want = {
+        selector: { issuerRef: leaf.issuerRef, namespace: { matchNames: [t.namespace] } },
+        allowed: { isCA: false, usages: leaf.usages, uris: { values: leaf.uris, required: true }, ...(leaf.dnsNames === undefined ? {} : { dnsNames: { values: leaf.dnsNames, required: true } }) },
+        constraints: { maxDuration: leaf.duration, privateKey: { algorithm: key.algorithm, minSize: key.size, maxSize: key.size } },
+      };
+      if (!same(picks[0].obj.spec, want)) push("CertificateRequestPolicy/" + picks[0].obj.metadata?.name, "승인 규칙이 대상 " + t.id + "의 leaf와 다르다: " + show(picks[0].obj.spec) + ", 기대 " + show(want));
+    }
+    for (const p of policies) if (!used.has(p)) push("CertificateRequestPolicy/" + p.obj.metadata?.name, "올리브 대상을 고르지 않는 승인 규칙이다(대상마다 하나만 둔다)");
+    const names = policies.map((p) => p.obj.metadata?.name).sort();
+    const wantRules = [{ apiGroups: [CRP_GROUP], resources: ["certificaterequestpolicies"], verbs: ["use"], resourceNames: names }];
+    const roleOk = roles.length === 1 && roles[0].obj.kind === "ClusterRole" && same((roles[0].obj.rules ?? []).map((r: any) => ({ ...r, resourceNames: [...(r.resourceNames ?? [])].sort() })), wantRules) && !roles[0].obj.aggregationRule;
+    if (!roleOk) push("ClusterRole/" + POLICY_USE_ROLE, "규칙 사용 권한 역할이 하나이고 그 렌더의 규칙 이름 전부에 use만 주는 ClusterRole이 아니다: " + show(roles.map((r) => ({ kind: r.obj.kind, rules: r.obj.rules }))) + ", 기대 " + show(wantRules));
+    const b = bindings[0];
+    const bindOk = bindings.length === 1 && b.obj.kind === "ClusterRoleBinding" && b.obj.metadata?.name === POLICY_USE_ROLE && b.obj.roleRef?.kind === "ClusterRole" && same(b.obj.subjects, [CERT_MANAGER_SA]);
+    if (!bindOk) push("ClusterRoleBinding/" + POLICY_USE_ROLE, "규칙 사용 권한은 ClusterRoleBinding 하나로 cert-manager 컨트롤러 SA 하나에만 묶는다: " + show(bindings.map((x) => ({ kind: x.obj.kind, name: x.obj.metadata?.name, subjects: x.obj.subjects }))));
+  }
+  return out;
+}
+
+// olive-pki-approver: 기본 승인자의 범위와 승인 규칙 플러그인이 클러스터마다 짝인지(D-207).
+//   값 파일: 어느 클러스터든 cluster.olive.pki.enabled가 true면 공용 components.certManagerApproverPolicy.enabled와 그 클러스터의
+//     cluster.certManagerApproverPolicy.enabled도 true다. 공용 스위치(components.olive)가 꺼진 동안은 렌더에 차이가 없어 값으로 본다.
+//   렌더(지금 root, 켠 root), 클러스터마다:
+//     ClusterIssuer(누가 냈든)나 승인 규칙이 있으면 플러그인 Application이 있다. 없으면 기본 승인자가 ClusterIssuer 요청을 내용과 상관없이
+//       승인하고, 규칙은 CRD가 없어 올리브 동기화가 멈춘다.
+//     플러그인이 있으면 cert-manager 값 approveSignerNames가 정확히 ["issuers.cert-manager.io/*"], 플러그인 값 app.approveSignerNames가 정확히
+//       ["clusterissuers.cert-manager.io/*"]다. 두 차트 모두 빈 목록은 "모든 발급 기관"이고, 기본 승인자가 clusterissuers를 가지면 규칙과 경쟁해
+//       먼저 승인한다.
+//     플러그인이 없으면 cert-manager 값에 approveSignerNames가 없다(차트 기본값). 좁히기만 남으면 ClusterIssuer 요청을 아무도 승인하지 않는다.
+//     disableAutoApproval은 쓰지 않는다. 켜면 Barman TLS와 올리브 CA bootstrap(네임스페이스 Issuer)의 승인까지 플러그인에 걸린다.
+export function checkPkiApprover(
+  deployed: Record<string, Doc[]>,
+  clusters: string[],
+  rootValues: unknown = loadValues(readText("platform/root/values.yaml")),
+  clusterValues: Record<string, unknown> = Object.fromEntries(clusters.map((c) => [c, loadValues(readText("platform/root/values-" + c + ".yaml"))])),
+): Violation[] {
+  const out: Violation[] = [];
+  const push = (where: string, message: string) => out.push({ rule: PKI_APPROVER_RULE, where, message });
+  const common = getPath(rootValues, "components.certManagerApproverPolicy.enabled");
+  for (const c of clusters) {
+    if (getPath(clusterValues[c], "cluster.olive.pki.enabled") !== true) continue;
+    const own = getPath(clusterValues[c], "cluster.certManagerApproverPolicy.enabled");
+    if (common !== true) push("platform/root/values.yaml", c + ": cluster.olive.pki.enabled가 true인데 components.certManagerApproverPolicy.enabled가 true가 아니다(지금 " + show(common) + "). 올리브 발급 기관을 켠 클러스터는 승인 규칙 플러그인도 켠다");
+    if (own !== true) push("platform/root/values-" + c + ".yaml", c + ": cluster.olive.pki.enabled가 true인데 cluster.certManagerApproverPolicy.enabled가 true가 아니다(지금 " + show(own) + "). 올리브 발급 기관을 켠 클러스터는 승인 규칙 플러그인도 켠다");
+  }
+  const chartOf = (d: Doc) => effectiveSources(d.obj.spec).find((s: any) => s?.chart === CM_CHART || s?.chart === APPROVER_CHART)?.chart;
+  for (const [render, docs] of Object.entries(deployed)) {
+    const all = expand(docs).filter(deployedDoc);
+    for (const c of clusters) {
+      const where = render + "[" + c + "]";
+      const mine = all.filter((d) => sourceOf(d.origin).cluster === c);
+      const apps = argoApps(mine);
+      const cms = apps.filter((d) => chartOf(d) === CM_CHART);
+      const approvers = apps.filter((d) => chartOf(d) === APPROVER_CHART);
+      const issuers = mine.filter((d) => d.obj.kind === "ClusterIssuer" && String(d.obj.apiVersion ?? "").startsWith("cert-manager.io/"));
+      const policies = mine.filter(isCrp);
+      if (approvers.length > 1) push(where, "승인 규칙 플러그인 Application이 " + approvers.length + "개다");
+      if (approvers.length === 0 && issuers.length + policies.length > 0) push(where, "ClusterIssuer·승인 규칙이 있는데 승인 규칙 플러그인 Application이 없다: " + show([...issuers, ...policies].map((d) => d.obj.kind + "/" + d.obj.metadata?.name)) + ". 기본 승인자가 ClusterIssuer 요청을 내용과 상관없이 승인한다");
+      const vo = (d: Doc) => effectiveSources(d.obj.spec).find((s: any) => s?.chart === chartOf(d))?.helm?.valuesObject ?? {};
+      for (const cm of cms) {
+        const v = vo(cm);
+        if (v.disableAutoApproval !== undefined) push(where, "cert-manager 값 disableAutoApproval을 쓰지 않는다(지금 " + show(v.disableAutoApproval) + "). 기본 승인자는 네임스페이스 Issuer 요청을 계속 맡는다");
+        if (approvers.length > 0 && !same(v.approveSignerNames, CM_SIGNERS)) push(where, "승인 규칙 플러그인이 있는데 cert-manager 값 approveSignerNames가 " + show(CM_SIGNERS) + "가 아니다(지금 " + show(v.approveSignerNames) + "). 기본 승인자가 ClusterIssuer 요청을 먼저 승인한다");
+        if (approvers.length === 0 && v.approveSignerNames !== undefined) push(where, "승인 규칙 플러그인이 없는데 cert-manager 값에 approveSignerNames가 있다(지금 " + show(v.approveSignerNames) + "). 기본 승인자 범위는 플러그인과 함께만 바꾼다");
+      }
+      for (const a of approvers) {
+        const got = getPath(vo(a), "app.approveSignerNames");
+        if (!same(got, APPROVER_SIGNERS)) push(where, "승인 규칙 플러그인 값 app.approveSignerNames가 " + show(APPROVER_SIGNERS) + "가 아니다(지금 " + show(got) + ", 빈 목록은 모든 발급 기관이다)");
+      }
+    }
+  }
+  return out;
+}
+
+// olive-pki-requesters: 올리브 발급 기관에 요청을 낼 수 있는 주체가 Argo CD·관리자(와 cert-manager 컨트롤러)뿐인지(D-207). 렌더 전부(지금 root,
+// 켠 root, 차트 ci 렌더)를 본다.
+//   역할: Role·ClusterRole이 cert-manager.io certificates·certificaterequests에 create·update·patch를, cert-manager.io signers에 approve를,
+//     policy.cert-manager.io certificaterequestpolicies에 use를 주면 허용 목록 밖에서는 실패다. apiGroups·resources·verbs의 *도 같다.
+//     certificates의 update·patch도 요청이다. 있는 Certificate의 SAN을 바꾸면 cert-manager가 새 요청을 낸다.
+//     허용 목록(출처 path와 kind·이름이 모두 같아야 한다): Argo CD 컨트롤러·서버, 그리고 use에 한해 올리브의 규칙 사용 권한(모양은 olive-pki-policy).
+//   바인딩: 기본 역할 edit·admin·cluster-admin에 묶지 않는다. cert-manager 차트가 cert-manager-edit를 aggregate-to-edit·admin 라벨로 그 역할에
+//     합친다. aggregationRule이 있는 ClusterRole도 두지 않는다(무엇을 끌어올지 렌더만으로 알 수 없다).
+//   문서: CertificateRequestPolicy, 올리브 네임스페이스의 cert-manager.io 문서, 올리브 발급 기관·CA Secret(olive-internal-)을 적은 cert-manager.io
+//     문서는 platform/olive 출처만 낸다. cert-manager.io/ 애너테이션(ingress-shim, gateway-shim)이 olive-로 시작하는 발급 기관을 가리키면 실패다.
+//   함정: 외부 차트(cert-manager, approver-policy, ESO, CNPG 등)는 Application만 렌더되어 그 안의 RBAC는 보이지 않는다. 그 차트를 올리는 PR에서
+//     사람이 본다. 관리자(kubeconfig)와 Argo CD 계정의 권한도 렌더 밖이다.
+const PKI_REQUESTER_ALLOW: { path: string; kind: string; name: string; powers: string[] }[] = [
+  { path: "platform/argocd", kind: "ClusterRole", name: "argocd-application-controller", powers: ["request", "approve", "use"] },
+  { path: "platform/argocd", kind: "ClusterRole", name: "argocd-server", powers: ["request", "approve", "use"] },
+  { path: OLIVE_CHART, kind: "ClusterRole", name: POLICY_USE_ROLE, powers: ["use"] },
+];
+const BROAD_ROLES = new Set(["edit", "admin", "cluster-admin"]);
+function ruleGrants(rule: any, group: string, resources: string[], verbs: string[]): boolean {
+  const has = (list: unknown, vals: string[]) => Array.isArray(list) && list.some((x) => x === "*" || vals.includes(String(x)));
+  return has(rule?.apiGroups, [group]) && has(rule?.resources, resources) && has(rule?.verbs, verbs);
+}
+export function checkPkiRequesters(docs: Doc[], targets: Target[]): Violation[] {
+  const out: Violation[] = [];
+  const push = (d: Doc, message: string) => out.push({ rule: PKI_REQUESTER_RULE, where: id(d), message });
+  const oliveNs = new Set(targets.filter((t) => t.declaredBy === OLIVE_CHART).map((t) => t.namespace));
+  for (const d of expand(docs)) {
+    const k = d.obj.kind;
+    const path = sourceOf(d.origin).path;
+    if ((k === "Role" || k === "ClusterRole") && String(d.obj.apiVersion ?? "").startsWith("rbac.authorization.k8s.io/")) {
+      if (k === "ClusterRole" && d.obj.aggregationRule) push(d, "aggregationRule이 있는 ClusterRole을 두지 않는다(cert-manager-edit 같은 합쳐지는 역할을 끌어올 수 있다)");
+      const powers = new Set<string>();
+      for (const r of d.obj.rules ?? []) {
+        if (ruleGrants(r, "cert-manager.io", ["certificates", "certificaterequests"], ["create", "update", "patch"])) powers.add("request");
+        if (ruleGrants(r, "cert-manager.io", ["signers"], ["approve"])) powers.add("approve");
+        if (ruleGrants(r, CRP_GROUP, ["certificaterequestpolicies"], ["use"])) powers.add("use");
+      }
+      const allow = PKI_REQUESTER_ALLOW.find((a) => a.path === path && a.kind === k && a.name === d.obj.metadata?.name);
+      const bad = [...powers].filter((p) => !allow?.powers.includes(p));
+      const words: Record<string, string> = { request: "인증서 요청(certificates·certificaterequests create·update·patch)", approve: "승인(signers approve)", use: "승인 규칙 사용(certificaterequestpolicies use)" };
+      if (bad.length > 0) push(d, bad.map((p) => words[p]).join(", ") + " 권한을 주는 역할은 허용 목록(Argo CD, 올리브 규칙 사용 권한) 밖에 두지 않는다");
+    }
+    if ((k === "RoleBinding" || k === "ClusterRoleBinding") && d.obj.roleRef?.kind === "ClusterRole" && BROAD_ROLES.has(d.obj.roleRef?.name)) {
+      push(d, "기본 역할 " + d.obj.roleRef.name + "에 묶지 않는다. cert-manager 차트가 인증서 요청 권한을 그 역할에 합친다");
+    }
+    const isCm = String(d.obj.apiVersion ?? "").startsWith("cert-manager.io/") || isCrp(d);
+    if (isCm && path !== OLIVE_CHART && (isCrp(d) || oliveNs.has(nsOf(d) ?? "") || JSON.stringify(d.obj).includes("olive-internal"))) {
+      push(d, "승인 규칙, 올리브 네임스페이스의 cert-manager 문서, 올리브 발급 기관·CA를 가리키는 문서는 platform/olive만 낸다");
+    }
+    for (const [a, v] of Object.entries(d.obj.metadata?.annotations ?? {})) {
+      if (a.startsWith("cert-manager.io/") && String(v).startsWith("olive-")) push(d, "애너테이션 " + a + "=" + v + "가 올리브 발급 기관을 가리킨다(cert-manager가 이 문서로 인증서를 대신 요청한다)");
+    }
+  }
+  return out;
+}
+
+// checkOlivePki의 음성 사례(실패하는 사본). 지금 렌더를 복사해 한 곳을 바꾸고 기대한 규칙·메시지가 그대로 나는지 본다. 원인 하나에 진단 하나라
+// 기대 목록과 실제 위반이 개수·차례까지 같아야 한다. 지금 렌더에서 고칠 문서를 찾지 못하면 그 자체를 실패로 낸다(사례가 아무것도 증명하지 않는다).
+function olivePkiTests(base: OliveInput): string[] {
+  const bad: string[] = [];
+  const targets = targetList(base.targets);
+  const clusters = clusterNames();
+  const expectHits = (name: string, got: Violation[], want: [string, string][]) => {
+    if (got.length !== want.length || want.some(([r, m], i) => got[i].rule !== r || !got[i].message.includes(m))) bad.push(name + ": 기대 " + JSON.stringify(want) + ", 실제 " + JSON.stringify(got.map(fmt)));
+  };
+  const P = PKI_POLICY_RULE, A = PKI_APPROVER_RULE, R = PKI_REQUESTER_RULE;
+
+  // olive-pki-policy: 차트 ci 렌더 한 곳(pki 켬)을 고친다.
+  const chartDocs = expand(base.charts[OLIVE_CHART] ?? []);
+  const origin = chartDocs.find((d) => isCrp(d))?.origin;
+  if (!origin) bad.push("차트 ci 렌더에서 승인 규칙을 찾지 못했다");
+  const group = () => structuredClone(chartDocs.filter((d) => d.origin === origin));
+  const policyOf = (docs: Doc[], id: string) => docs.find((d) => isCrp(d) && d.obj.metadata?.name === "olive-tls-" + id);
+  const leafOf = (docs: Doc[], ns: string) => docs.find((d) => d.obj.kind === "Certificate" && d.obj.metadata?.name === "olive-tls" && nsOf(d) === ns);
+  const runPolicy = (name: string, change: (docs: Doc[]) => Doc[] | void, want: [string, string][]) => {
+    const docs = group();
+    const changed = change(docs) ?? docs;
+    expectHits("olive-pki-policy " + name, checkPkiPolicy(targets, new Map([[origin ?? "", changed]])), want);
+  };
+  if (origin) {
+    runPolicy("지금 렌더", () => {}, []);
+    runPolicy("실행기 leaf에만 DNS 이름을 더함", (d) => { leafOf(d, "olive-reader")!.obj.spec.dnsNames = ["supervisor.olive-control.svc"]; }, [[P, "승인 규칙이 대상 reader의 leaf와 다르다"]]);
+    runPolicy("규칙의 URI를 와일드카드로 넓힘", (d) => { policyOf(d, "diagnosis")!.obj.spec.allowed.uris.values = ["spiffe://olive.internal/*"]; }, [[P, "승인 규칙이 대상 diagnosis의 leaf와 다르다"]]);
+    runPolicy("실행기 규칙에 server auth를 더함", (d) => { policyOf(d, "reader")!.obj.spec.allowed.usages.push("server auth"); }, [[P, "승인 규칙이 대상 reader의 leaf와 다르다"]]);
+    runPolicy("규칙의 isCA를 true로", (d) => { policyOf(d, "supervisor")!.obj.spec.allowed.isCA = true; }, [[P, "승인 규칙이 대상 supervisor의 leaf와 다르다"]]);
+    runPolicy("규칙의 수명 상한을 8760h로", (d) => { policyOf(d, "supervisor")!.obj.spec.constraints.maxDuration = "8760h"; }, [[P, "승인 규칙이 대상 supervisor의 leaf와 다르다"]]);
+    runPolicy("규칙에 CEL 검사를 더함", (d) => { policyOf(d, "reader")!.obj.spec.allowed.uris.validations = [{ rule: "true" }]; }, [[P, "승인 규칙이 대상 reader의 leaf와 다르다"]]);
+    runPolicy("leaf만 세대 2로 옮김", (d) => { for (const l of d.filter((x) => x.obj.kind === "Certificate" && x.obj.metadata?.name === "olive-tls")) l.obj.spec.issuerRef.name = "olive-internal-g2"; }, [[P, "대상 supervisor의 leaf와 다르다"], [P, "대상 diagnosis의 leaf와 다르다"], [P, "대상 reader의 leaf와 다르다"]]);
+    runPolicy("읽기 실행기 규칙을 뺌", (d) => d.filter((x) => x !== policyOf(d, "reader")), [[P, "대상 reader(olive-reader)를 고르는 승인 규칙이 0개다"], [P, "규칙 사용 권한 역할이"]]);
+    runPolicy("네임스페이스 선택이 없는 규칙을 더함", (d) => {
+      const extra = structuredClone(policyOf(d, "supervisor")!);
+      extra.obj.metadata.name = "olive-tls-any";
+      delete extra.obj.spec.selector.namespace;
+      return [...d, extra];
+    }, [[P, "대상 supervisor(olive-control)를 고르는 승인 규칙이 2개다"], [P, "대상 diagnosis(olive-diagnosis)를 고르는 승인 규칙이 2개다"], [P, "대상 reader(olive-reader)를 고르는 승인 규칙이 2개다"], [P, "규칙 사용 권한 역할이"]]);
+    runPolicy("사용 권한에 와일드카드 이름", (d) => { d.find((x) => x.obj.kind === "ClusterRole" && x.obj.metadata?.name === POLICY_USE_ROLE)!.obj.rules[0].resourceNames.push("*"); }, [[P, "규칙 사용 권한 역할이"]]);
+    runPolicy("사용 권한 바인딩에 그룹을 더함", (d) => { d.find((x) => x.obj.kind === "ClusterRoleBinding" && x.obj.metadata?.name === POLICY_USE_ROLE)!.obj.subjects.push({ kind: "Group", name: "system:authenticated", apiGroup: "rbac.authorization.k8s.io" }); }, [[P, "규칙 사용 권한은 ClusterRoleBinding 하나로"]]);
+    runPolicy("leaf가 없는 렌더(pki 꺼짐)에 규칙만 남음", (d) => d.filter((x) => x.obj.kind !== "Certificate" || x.obj.metadata?.name !== "olive-tls"), [[P, "leaf 인증서가 없는 렌더"], [P, "leaf 인증서가 없는 렌더"], [P, "leaf 인증서가 없는 렌더"], [P, "leaf 인증서가 없는 렌더"], [P, "leaf 인증서가 없는 렌더"]]);
+  }
+
+  // olive-pki-approver: 값 파일 자리는 합성 값, 렌더는 지금 root·켠 root의 사본이다.
+  const rootOn = { components: { certManagerApproverPolicy: { enabled: true } } };
+  const files = (over: Record<string, unknown> = {}) => ({ ...Object.fromEntries(clusters.map((c) => [c, loadValues(readText("platform/root/values-" + c + ".yaml"))])), ...over });
+  const deployed = () => structuredClone(base.deployed);
+  const appIn = (dep: Record<string, Doc[]>, render: string, c: string, chart: string) => (dep[render] ?? []).find((d) => d.obj.kind === "Application" && sourceOf(d.origin).cluster === c && effectiveSources(d.obj.spec).some((s: any) => s?.chart === chart));
+  const helmOf = (app: Doc | undefined, chart: string) => effectiveSources(app?.obj.spec).find((s: any) => s?.chart === chart)?.helm?.valuesObject;
+  if (!appIn(base.deployed, REAL, "vm", APPROVER_CHART) || !appIn(base.deployed, REAL, "prod", CM_CHART)) bad.push("지금 root 렌더에서 vm 승인 규칙 플러그인이나 운영 cert-manager Application을 찾지 못했다(아래 사례는 vm에 플러그인이 켜졌다고 둔다)");
+  expectHits("olive-pki-approver 지금 렌더", checkPkiApprover(base.deployed, clusters, rootOn, files()), []);
+  const prodPkiOn = files({ prod: { cluster: { olive: { pki: { enabled: true } }, certManagerApproverPolicy: { enabled: false } } } });
+  expectHits("olive-pki-approver 운영 값 파일만 pki 켬", checkPkiApprover(base.deployed, clusters, rootOn, prodPkiOn), [[A, "prod: cluster.olive.pki.enabled가 true인데 cluster.certManagerApproverPolicy.enabled가 true가 아니다(지금 false)"]]);
+  expectHits("olive-pki-approver 공용 스위치 끔", checkPkiApprover(base.deployed, clusters, { components: { certManagerApproverPolicy: { enabled: false } } }, files()), [[A, "vm: cluster.olive.pki.enabled가 true인데 components.certManagerApproverPolicy.enabled가 true가 아니다(지금 false)"]]);
+  const runApprover = (name: string, change: (dep: Record<string, Doc[]>) => void, want: [string, string][]) => {
+    const dep = deployed();
+    change(dep);
+    expectHits("olive-pki-approver " + name, checkPkiApprover(dep, clusters, rootOn, files()), want);
+  };
+  runApprover("vm 지금 root에서 플러그인 Application을 뺌", (dep) => { dep[REAL] = dep[REAL].filter((d) => d !== appIn(dep, REAL, "vm", APPROVER_CHART)); }, [[A, "ClusterIssuer·승인 규칙이 있는데 승인 규칙 플러그인 Application이 없다"], [A, "승인 규칙 플러그인이 없는데 cert-manager 값에 approveSignerNames가 있다"]]);
+  runApprover("vm 기본 승인자를 빈 목록으로", (dep) => { helmOf(appIn(dep, REAL, "vm", CM_CHART), CM_CHART).approveSignerNames = []; }, [[A, "approveSignerNames가 [\"issuers.cert-manager.io/*\"]가 아니다(지금 [])"]]);
+  runApprover("vm 기본 승인자 범위를 뺌", (dep) => { delete helmOf(appIn(dep, REAL, "vm", CM_CHART), CM_CHART).approveSignerNames; }, [[A, "approveSignerNames가 [\"issuers.cert-manager.io/*\"]가 아니다(지금 없음)"]]);
+  runApprover("vm 기본 승인자에 clusterissuers를 더함", (dep) => { helmOf(appIn(dep, REAL, "vm", CM_CHART), CM_CHART).approveSignerNames.push("clusterissuers.cert-manager.io/*"); }, [[A, "승인 규칙 플러그인이 있는데 cert-manager 값 approveSignerNames가"]]);
+  runApprover("vm 플러그인 서명자를 빈 목록으로", (dep) => { helmOf(appIn(dep, REAL, "vm", APPROVER_CHART), APPROVER_CHART).app.approveSignerNames = []; }, [[A, "app.approveSignerNames가 [\"clusterissuers.cert-manager.io/*\"]가 아니다(지금 []"]]);
+  runApprover("운영 기본 승인자를 끔", (dep) => { helmOf(appIn(dep, REAL, "prod", CM_CHART), CM_CHART).disableAutoApproval = true; }, [[A, "disableAutoApproval을 쓰지 않는다"]]);
+  runApprover("운영에 플러그인 없이 기본 승인자만 좁힘", (dep) => { helmOf(appIn(dep, REAL, "prod", CM_CHART), CM_CHART).approveSignerNames = ["issuers.cert-manager.io/*"]; }, [[A, "승인 규칙 플러그인이 없는데 cert-manager 값에 approveSignerNames가 있다"]]);
+  runApprover("운영에 다른 출처의 ClusterIssuer", (dep) => {
+    dep[REAL].push({ origin: "adguard[prod]:platform/adguard", obj: { apiVersion: "cert-manager.io/v1", kind: "ClusterIssuer", metadata: { name: "ci-issuer" }, spec: { selfSigned: {} } } });
+  }, [[A, "ClusterIssuer·승인 규칙이 있는데 승인 규칙 플러그인 Application이 없다"]]);
+  // 템플릿 배선: vm 값에서 플러그인만 끈 root 렌더. 플러그인 Application과 기본 승인자 좁히기가 함께 사라지고(같은 helper), 올리브 발급 기관은 남아 걸린다.
+  const dir = tempDir("olive-pki-approver");
+  const vfile = join(dir, "approver-off.json");
+  writeFileSync(vfile, JSON.stringify({ cluster: { certManagerApproverPolicy: { enabled: false } } }));
+  const r = helmTemplate("root-vm", "platform/root", "argocd", ["platform/root/values-vm.yaml", vfile]);
+  if (!r.ok) bad.push("플러그인을 끈 vm root 렌더가 실패했다: " + r.out.trim().slice(0, 300));
+  else {
+    const rootOrigin = (base.deployed[REAL] ?? []).find((d) => sourceOf(d.origin).cluster === "vm" && sourceOf(d.origin).path === "platform/root")?.origin ?? "root-vm[vm]:platform/root";
+    const offRoot = parseAll(r.out).filter((o) => o && typeof o === "object").map((obj) => ({ origin: rootOrigin, obj }));
+    const rest = (base.deployed[REAL] ?? []).filter((d) => d.origin !== rootOrigin);
+    const cmApp = offRoot.find((d) => d.obj.kind === "Application" && d.obj.metadata?.name === "cert-manager");
+    if (!cmApp || helmOf(cmApp, CM_CHART)?.approveSignerNames !== undefined) bad.push("플러그인을 끈 vm root 렌더의 cert-manager 값에 approveSignerNames가 남았다(같은 helper homelab.approverPolicyOn을 읽어야 한다)");
+    expectHits("olive-pki-approver 플러그인을 끈 vm root 렌더", checkPkiApprover({ [REAL]: [...rest, ...offRoot] }, clusters, rootOn, files()), [[A, "ClusterIssuer·승인 규칙이 있는데 승인 규칙 플러그인 Application이 없다"]]);
+  }
+
+  // olive-pki-requesters: 지금 렌더 전부에 문서 하나를 더한다.
+  const all = [...Object.values(base.deployed).flat(), ...Object.values(base.charts).flat()];
+  expectHits("olive-pki-requesters 지금 렌더", checkPkiRequesters(all, targets), []);
+  const sb = "sandbox[vm]:platform/sandbox";
+  const role = (kind: string, name: string, rules: unknown[], o = sb, extra: Record<string, unknown> = {}): Doc => ({ origin: o, obj: { apiVersion: "rbac.authorization.k8s.io/v1", kind, metadata: { name, ...(kind === "Role" ? { namespace: "sandbox" } : {}) }, rules, ...extra } });
+  const runReq = (name: string, doc: Doc, want: string) => expectHits("olive-pki-requesters " + name, checkPkiRequesters([...all, doc], targets), [[R, want]]);
+  runReq("Role이 certificaterequests create", role("Role", "ci-req", [{ apiGroups: ["cert-manager.io"], resources: ["certificaterequests"], verbs: ["create"] }]), "인증서 요청(certificates·certificaterequests create·update·patch)");
+  runReq("ClusterRole이 certificates patch", role("ClusterRole", "ci-patch", [{ apiGroups: ["cert-manager.io"], resources: ["certificates"], verbs: ["patch"] }]), "인증서 요청");
+  runReq("ClusterRole 와일드카드", role("ClusterRole", "ci-wild", [{ apiGroups: ["*"], resources: ["*"], verbs: ["create"] }]), "인증서 요청");
+  runReq("ClusterRole이 signers approve", role("ClusterRole", "ci-approve", [{ apiGroups: ["cert-manager.io"], resources: ["signers"], verbs: ["approve"] }]), "승인(signers approve)");
+  runReq("다른 차트가 규칙 use", role("ClusterRole", "ci-use", [{ apiGroups: [CRP_GROUP], resources: ["certificaterequestpolicies"], verbs: ["use"] }]), "승인 규칙 사용");
+  runReq("Argo CD 역할 이름을 다른 출처가 씀", role("ClusterRole", "argocd-server", [{ apiGroups: ["*"], resources: ["*"], verbs: ["patch"] }]), "인증서 요청");
+  runReq("aggregationRule", role("ClusterRole", "ci-agg", [], sb, { aggregationRule: { clusterRoleSelectors: [{ matchLabels: { "rbac.authorization.k8s.io/aggregate-to-edit": "true" } }] } }), "aggregationRule이 있는 ClusterRole");
+  runReq("edit 바인딩", { origin: sb, obj: { apiVersion: "rbac.authorization.k8s.io/v1", kind: "RoleBinding", metadata: { name: "ci-edit", namespace: "sandbox" }, roleRef: { apiGroup: "rbac.authorization.k8s.io", kind: "ClusterRole", name: "edit" }, subjects: [{ kind: "ServiceAccount", name: "worker", namespace: "sandbox" }] } }, "기본 역할 edit에 묶지 않는다");
+  runReq("다른 출처의 올리브 네임스페이스 Certificate", { origin: sb, obj: { apiVersion: "cert-manager.io/v1", kind: "Certificate", metadata: { name: "ci-cert", namespace: "olive-control" }, spec: { issuerRef: { kind: "Issuer", name: "x" } } } }, "platform/olive만 낸다");
+  runReq("다른 출처가 올리브 CA Secret으로 Issuer", { origin: sb, obj: { apiVersion: "cert-manager.io/v1", kind: "Issuer", metadata: { name: "ci-issuer", namespace: "cert-manager" }, spec: { ca: { secretName: "olive-internal-ca-g1" } } } }, "platform/olive만 낸다");
+  runReq("다른 출처의 승인 규칙", { origin: sb, obj: { apiVersion: CRP_GROUP + "/v1alpha1", kind: "CertificateRequestPolicy", metadata: { name: "ci-policy" }, spec: {} } }, "platform/olive만 낸다");
+  runReq("Ingress 애너테이션이 올리브 발급 기관", { origin: sb, obj: { apiVersion: "networking.k8s.io/v1", kind: "Ingress", metadata: { name: "ci-ing", namespace: "sandbox", annotations: { "cert-manager.io/cluster-issuer": "olive-internal-g1" } }, spec: {} } }, "애너테이션 cert-manager.io/cluster-issuer=olive-internal-g1");
+  return bad;
+}
+
+export function checkOlivePki(input: OliveInput): Violation[] {
+  const targets = targetList(input.targets);
+  const all = [...Object.values(input.deployed).flat(), ...Object.values(input.charts).flat()];
+  return [...checkPkiPolicy(targets, oliveChartGroups(input.charts, input.deployed)), ...checkPkiApprover(input.deployed, clusterNames()), ...checkPkiRequesters(all, targets)];
 }
 
 // 클러스터 값의 분리(D-116): 한 클러스터만 켠 렌더에서 다른 클러스터의 렌더는 지금 root와 문서 하나까지 같고, 켠 클러스터도 올리브 문서를
@@ -3302,6 +3599,7 @@ export function checkOliveFixtures(base: OliveInput): Violation[] {
   for (const m of executorKeyTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts executorKeyTests", message: m });
   for (const m of clusterEnableTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts clusterEnableTests", message: m });
   for (const m of clusterWiringTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts clusterWiringTests", message: m });
+  for (const m of olivePkiTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts olivePkiTests", message: m });
   for (const m of testValueTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts testValueTests", message: m });
   for (const m of supervisorAdminTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts supervisorAdminTests", message: m });
   for (const m of supervisorInitTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts supervisorInitTests", message: m });

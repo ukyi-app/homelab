@@ -51,6 +51,18 @@ externalSecrets:
 {{- end }}
 
 {{/*
+승인 규칙 플러그인(cert-manager-approver-policy)이 이 클러스터에 켜졌는지. 켜짐이면 "on", 아니면 빈 문자열.
+공용 스위치 components.certManagerApproverPolicy.enabled와 클러스터 값 cluster.certManagerApproverPolicy.enabled가 모두 true일 때만 켬이다.
+플러그인 Application(templates/cert-manager-approver-policy.yaml)과 cert-manager 기본 승인자의 범위(templates/cert-manager.yaml)가
+이 값 하나를 함께 읽는다. 따로 읽으면 기본 승인자만 좁혀져 ClusterIssuer 요청을 아무도 승인하지 않거나, 플러그인만 켜져 기본 승인자와
+같은 요청을 두고 경쟁해 규칙이 효과가 없다.
+*/}}
+{{- define "homelab.approverPolicyOn" -}}
+{{- $cluster := .Values.cluster.certManagerApproverPolicy | default dict -}}
+{{- if and .Values.components.certManagerApproverPolicy.enabled $cluster.enabled -}}on{{- end -}}
+{{- end }}
+
+{{/*
 모든 자식 Application의 retry: limit 10, backoff 30s에서 최대 5m(factor는 기본 2라 적지 않는다).
 retry가 소진되면 Argo CD는 다시 시도하지 않는다. 그때는 명시 sync가 필요하다(설계 B.8 E2).
 */}}

@@ -307,6 +307,40 @@ supervisor.{{ .namespace }}.svc
 {{- if eq .kind "supervisor" -}}server auth{{- else -}}client auth{{- end -}}
 {{- end }}
 
+{{/*
+대상 leaf 인증서의 내용(수명, 키, 용도, URI·DNS SAN, 발급 기관). 받는 값: root, target(대상 한 줄). 결과는 YAML이고 부르는 쪽이 fromYaml로 받는다.
+leaf Certificate(templates/pki-leaf.yaml)와 그 대상의 승인 규칙(templates/pki-policy.yaml)이 이 결과 하나에서 값을 받는다. 따로 적으면
+leaf만 바뀌어 규칙에 맞지 않는 요청이 서명되지 않거나, 규칙만 넓어져도 렌더에 드러나지 않는다. 둘이 같은지는 CI(tools/ci/olive.ts
+olive-pki-policy)가 렌더에서 다시 본다.
+dnsNames는 감독에만 있다. 키가 없으면 규칙도 DNS SAN을 허용하지 않는다.
+issuerRef는 지금 서명하는 세대(activeGeneration)의 ClusterIssuer 하나다. 세대를 옮기면 leaf와 규칙이 함께 새 세대로 옮겨 간다.
+*/}}
+{{- define "olive.pki.leaf" -}}
+{{- $leaf := .root.Values.pki.leaf -}}
+duration: {{ printf "%dh" (int $leaf.durationHours) }}
+privateKey:
+  algorithm: ECDSA
+  size: 256
+usages:
+  - digital signature
+  - {{ include "olive.pki.usage" .target }}
+uris:
+  - {{ include "olive.pki.uri" .target }}
+{{- if eq .target.kind "supervisor" }}
+dnsNames:
+  - {{ include "olive.pki.dnsName" .target }}
+{{- end }}
+issuerRef:
+  group: cert-manager.io
+  kind: ClusterIssuer
+  name: {{ include "olive.pki.issuerName" .root.Values.pki.ca.activeGeneration }}
+{{- end }}
+
+{{/* 대상의 승인 규칙(CertificateRequestPolicy) 이름. 받는 값: 대상 한 줄. 규칙 사용 권한(use)의 resourceNames도 이 이름이다. */}}
+{{- define "olive.pki.policyName" -}}
+olive-tls-{{ .id }}
+{{- end }}
+
 {{/* 세대의 ClusterIssuer 이름. 받는 값: 세대 번호. */}}
 {{- define "olive.pki.issuerName" -}}
 olive-internal-g{{ int . }}
