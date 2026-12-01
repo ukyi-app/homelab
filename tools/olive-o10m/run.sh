@@ -2,7 +2,7 @@
 # 올리브 계획 O10 첫 단계 측정(로그인한 Claude Code)을 밖에서 돌리는 창구. 관리자의 kubeconfig로 돈다. 순서는 PR 본문의 절차를 따른다.
 #
 #   run.sh status                  읽기(kubectl get): 파드 UID, 조건, 컨테이너별(init 포함) ID·재시작 횟수·시작 시각·마지막 종료, 이벤트
-#   run.sh logs                    읽기(kubectl logs): 컨테이너 로그 줄 수와 토큰 꼴(sk-ant-)·이메일 꼴 든 줄 수, fetch-hc 재사용 줄, 문지기 줄
+#   run.sh logs                    읽기(kubectl logs): 컨테이너 로그 줄 수와 토큰 꼴(접두)·이메일 꼴 든 줄 수, fetch-hc 재사용 줄, 문지기 줄
 #   run.sh cred-put                쓰기(kubectl exec -i -c control): 표준 입력의 자격을 실행기에 넘긴다(세대마다 한 번). 값은 찍지 않는다
 #   run.sh screen                  쓰기(kubectl exec -c control): 지금 본체 화면을 가려서 이 단말에만 찍는다(기록 파일에 남기지 않는다)
 #   run.sh body-exit               쓰기(kubectl exec): 본체만 재시작((마) ②). 장부 표시(step body-exit-mark) 뒤 본체 PID 1에 body-exit

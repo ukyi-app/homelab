@@ -614,5 +614,71 @@ class Judge(unittest.TestCase):
         self.assertIn("결과 다.Ctrl-C-두-번 판단 필요 — 제어 쪽은 중계 닫힘을 봤는데", text)
 
 
+class OwnText(unittest.TestCase):
+    # 도구가 내는 사실·안내·요약 글에 토큰 접두 글자가 있으면, 가짜든 진짜든 값이 없는 실행에서도 audit-logs가 그 글을 토큰 꼴로
+    # 세어 판단 필요로 끝난다. 접두는 검출 패턴(awk /…/, 셸 *…*, 파이썬 상수·정규식)에만 둔다.
+    PREFIX = "sk-" + "ant-"
+    OUT_RE = re.compile(r"^\s*(fact|verdict|verdict_c|undecided|echo|printf|logline|ledger|say)\b|\bprint\(|\.write\(")
+    PATTERN_RE = re.compile(r"/sk-ant-/|\*sk-ant-\*")
+
+    def bad_lines(self, name, text):
+        out = []
+        for i, line in enumerate(text.splitlines(), 1):
+            if self.OUT_RE.search(line) and self.PREFIX in self.PATTERN_RE.sub("", line):
+                out.append(f"{name}:{i}")
+        return out
+
+    def test_output_lines_have_no_token_prefix(self):
+        bad = []
+        for d in (FILES, HERE):
+            for name in sorted(os.listdir(d)):
+                if name.endswith((".sh", ".py")) and name != "selftest.py":
+                    with open(os.path.join(d, name), encoding="utf-8") as f:
+                        bad += self.bad_lines(name, f.read())
+        self.assertEqual(bad, [])
+
+    def test_checker_catches_fact_line_with_prefix(self):
+        line = 'fact "제어 쪽 토큰 꼴(' + self.PREFIX + ', 정확 일치 아님) 파일 0개"'
+        self.assertEqual(self.bad_lines("x.sh", line), ["x.sh:1"])
+        self.assertEqual(self.bad_lines("x.sh", "printf '%s' \"$l\" | awk '/" + self.PREFIX + "/ { m++ }'"), [])
+
+    def test_run_usage_has_no_token_prefix(self):
+        # 인자 없는 run.sh는 머리 주석을 쓰는 법으로 찍는다(단말 기록에 실린다).
+        p = subprocess.run(["bash", os.path.join(HERE, "run.sh")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           env={"PATH": "/usr/bin:/bin", "HOME": tempfile.mkdtemp(prefix="o10m-home-")})
+        out = p.stdout.decode()
+        self.assertEqual(p.returncode, 2, out)
+        self.assertIn("run.sh logs", out)
+        self.assertNotIn(self.PREFIX, out)
+
+
+class Screen(unittest.TestCase):
+    # claude.sh ui_mark에 hc read 출력 꼴의 화면 사본(머리, 입력란 위아래 줄, ❯ 입력 줄)을 넣고 판정 변수를 본다.
+    RULE = "\u2500" * 200
+
+    def screen(self, *lines):
+        return "\n".join([" Claude Code v2.1.330", "", "\u25cf Please run /login \u00b7 API Error: 401", "", self.RULE,
+                          *lines, self.RULE, "  manual mode on", ""])
+
+    def mark(self, screen):
+        code = 'source "$1"; O10M_MARK=$T_MARK; ui_mark "$T_SCREEN" 0; printf "%s %s %s %s" "$UI_HIT" "$UI_TOKEN" "$UI_EMAIL" "$UI_READS"'
+        p = subprocess.run(["bash", "-c", code, "_", os.path.join(FILES, "claude.sh")], stdout=subprocess.PIPE, check=True,
+                           env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "T_MARK": FAKE, "T_SCREEN": screen})
+        return p.stdout.decode().split()
+
+    def test_token_on_input_line_hits(self):
+        self.assertEqual(self.mark(self.screen("\u276f " + FAKE + " " + EMAIL)), ["yes", "1", "1", "1"])
+
+    def test_token_wrapped_on_two_lines_hits(self):
+        self.assertEqual(self.mark(self.screen("\u276f " + FAKE[:60], "  " + FAKE[60:] + " " + EMAIL)), ["yes", "1", "1", "1"])
+
+    def test_screen_typed_by_key_names_is_not_the_value(self):
+        # hc keys는 글쇠 이름을 대소문자 없이 읽어 "A"를 a로 치고, "@" 이름이 없다(shift+2는 2를 친다). 그렇게 친 화면에는 값이
+        # 없으므로 표식 적중이 아니라 토큰 꼴 건수만 오른다. 화면 양성 대조는 대문자를 shift+글자로 쳐야 한다.
+        typed = FAKE.lower() + " " + EMAIL.replace("@", "2")
+        self.assertNotEqual(typed.split()[0], FAKE)
+        self.assertEqual(self.mark(self.screen("\u276f " + typed)), ["no", "1", "0", "1"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
