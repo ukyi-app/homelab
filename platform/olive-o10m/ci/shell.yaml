@@ -1,0 +1,26 @@
+# 셸 변형(body.variant: shell)도 정책·kubeconform 검사를 받게 한다. 가짜 값으로 도구만 확인하는 리허설에서 쓰는 값이다.
+hc:
+  version: "0.1.21"
+  url: https://releases.herdr.dev/core/0.1.21/herdr-core-linux-x86_64.tar.gz
+  sha256: 78424755c10a40dde38a0bdb55c20ac19706e9ae05ed68fc2acf1fcff0d941c1
+restartRule:
+  enabled: true
+  exitCode: 86
+body:
+  variant: shell
+  command: ["/bin/bash", "-i"]
+claude:
+  version: "2.1.330"
+  url: https://downloads.claude.ai/claude-code-releases/2.1.330/linux-x64-musl/claude
+  sha256: 510d57bbf077b49288b9f3b53b11324048f4c2da5dcb980563be82534980d621
+  size: 367484168
+  memoryLimit: 512Mi
+netwatch:
+  names:
+    - api.anthropic.com
+control:
+  cpuLimit: 500m
+  memoryLimit: 256Mi
+bodyLimits:
+  cpuLimit: 500m
+  memoryLimit: 256Mi

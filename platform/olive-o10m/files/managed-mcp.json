@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "o10m": {
+      "type": "stdio",
+      "command": "python3",
+      "args": [
+        "-I",
+        "/opt/o10m/mcp.py"
+      ]
+    }
+  }
+}

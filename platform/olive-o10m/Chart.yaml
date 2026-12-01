@@ -1,0 +1,10 @@
+# 올리브 계획 O10 첫 단계의 측정 구성 요소: 로그인한 Claude Code의 동작 (가)~(마)를 운영 클러스터의 떨어진 시험 ns에서 재는
+# 임시 파드다(D-198, D-199). 뼈대는 O25 시험 파드(본체를 같은 세션 파드의 다른 uid·다른 컨테이너로 떼는 구조, D-47)다.
+# 차트에는 자격이 없다. 관리자가 실행 때 표준 입력으로 제어 컨테이너에 넘긴다(tools/olive-o10m/run.sh cred-put).
+# 차트인 이유: files/의 스크립트·관리 설정을 ConfigMap에 싣고, 고정한 hc·Claude Code의 버전·주소·sha256과 재시작 규칙의 종료 코드를 schema로 묶는다.
+apiVersion: v2
+name: olive-o10m
+description: Temporary measurement pod for olive ticket O10 (logged-in Claude Code in a separate uid container)
+type: application
+version: 0.1.0
+appVersion: "2.1.330"

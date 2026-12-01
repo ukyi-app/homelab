@@ -1,0 +1,37 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__o10m__plant"
+    ],
+    "deny": [
+      "Bash",
+      "PowerShell",
+      "Monitor",
+      "Edit",
+      "Write",
+      "MultiEdit",
+      "NotebookEdit",
+      "WebFetch",
+      "WebSearch",
+      "Agent",
+      "Task",
+      "Workflow",
+      "Skill",
+      "Artifact",
+      "RemoteTrigger",
+      "CronCreate",
+      "PushNotification",
+      "SendMessage",
+      "SendUserFile",
+      "SendFeedback",
+      "ShareOnboardingGuide"
+    ],
+    "denyInsteadOfPrompting": true,
+    "disableBypassPermissionsMode": "disable"
+  },
+  "allowedMcpServers": [
+    {
+      "serverName": "o10m"
+    }
+  ]
+}
