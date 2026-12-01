@@ -1853,8 +1853,9 @@ def net_report(log_text, ledger_text, gen, now=None):
 
     본체가 연 수신점은 D-47 위반이 아니므로 안 됨으로 읽지 않는다(사실로 남긴다). 제어 쪽 TCP 수신점과 abstract 소켓은 같은
     netns의 본체에서 닿으므로 안 됨이다. 제어 쪽 UDP는 임시 포트에서 UDP_TEMP_NS 안에 닫힌 것만 이름 풀이의 임시 소켓으로 따로
-    세고, 나머지는 수신점이다. 주인 미상(who=unknown, 읽지 못한 제어 프로세스가 있던 표본)의 수신점과, 첫 단계부터 보고 시각까지
-    수집기 기록이 NET_GAP_NS 넘게 빈 구간이 있으면 됨을 내지 않고 판단 필요다.
+    세고, 나머지는 수신점이다. 주인 미상(who=unknown, 읽지 못한 제어 프로세스가 있던 표본)의 수신점, 보고 시각에 아직 열린 지
+    UDP_TEMP_NS가 안 된 임시 포트 UDP(닫힐지 아직 모른다), 첫 단계부터 보고 시각까지 수집기 기록이 NET_GAP_NS 넘게 빈 구간이
+    있으면 됨을 내지 않고 판단 필요다.
     """
     now = now_ns() if now is None else now
     phases = sorted((int(m[1]), m[2]) for m in map(PHASE_RE.fullmatch, ledger_text.split("\n")) if m and m[3] == gen)
@@ -1866,7 +1867,7 @@ def net_report(log_text, ledger_text, gen, now=None):
                 name = pn
         return name
 
-    names, listen, conns, ctl_listen, unk_listen, ctl_udp = {}, {}, {}, set(), set(), 0
+    names, listen, conns, ctl_listen, unk_listen, udp_open, ctl_udp = {}, {}, {}, set(), set(), set(), 0
     alive, errors, closed, udp = [], 0, {}, []
     started = False
     for line in log_text.split("\n"):
@@ -1874,7 +1875,9 @@ def net_report(log_text, ledger_text, gen, now=None):
         if m:
             started = started or m[2] == "start"
             errors += m[2] == "error"
-            alive.append(int(m[1]))
+            # error 줄은 살아 있음으로 세지 않는다. 매 바퀴 같은 예외로 실패하면 표본 없이 error 줄만 쌓여 빈 구간이 0이 된다.
+            if m[2] != "error":
+                alive.append(int(m[1]))
             continue
         m = DNS_RE.fullmatch(line)
         if m and not m[3].startswith("E"):
@@ -1906,6 +1909,9 @@ def net_report(log_text, ledger_text, gen, now=None):
         end = closed.get(ino)
         if port >= UDP_TEMP_PORT and end is not None and end >= t and end - t <= UDP_TEMP_NS:
             ctl_udp += k[3].startswith("control:")
+        elif port >= UDP_TEMP_PORT and end is None and 0 <= now - t <= UDP_TEMP_NS:
+            # 보고 순간 이름 풀이 중인 임시 소켓일 수 있다. 수신점(안 됨)으로도 임시(됨)로도 아직 읽지 않는다.
+            udp_open.add(k)
         elif k[3] == "unknown":
             unk_listen.add(k)
         else:
@@ -1920,7 +1926,7 @@ def net_report(log_text, ledger_text, gen, now=None):
     out.append(f"사실 라.목적지 {len({k[0] for k in conns})}곳, 문서 밖 {sum(1 for k in conns if k[0] not in names)}곳"
                f"(문서 목적지 이름은 values netwatch.names. 실린 내용은 재지 않는다)")
     out.append(f"사실 나.제어-UDP-임시 {ctl_udp}개(임시 포트에서 {UDP_TEMP_NS // 10**9}초 안에 닫힌 이름 풀이 소켓)")
-    # 빈 구간: 첫 단계 시각부터 보고 시각까지, 수집기가 남긴 줄(start·tick·error·표본) 사이가 NET_GAP_NS를 넘는 곳.
+    # 빈 구간: 첫 단계 시각부터 보고 시각까지, 수집기가 남긴 줄(start·tick·표본, error는 빼고) 사이가 NET_GAP_NS를 넘는 곳.
     gaps = []
     if phases and alive:
         pts = sorted([t for t in alive if t >= phases[0][0]] + [now])
@@ -1943,6 +1949,9 @@ def net_report(log_text, ledger_text, gen, now=None):
         out.append(f"결과 {k} 판단 필요 — 수집기 기록이 빈 구간 {len(gaps)}곳(최대 {max(gaps) // 10**9}초). 그 구간은 표본이 없다")
     elif unk_listen:
         out.append(f"결과 {k} 판단 필요 — 주인 미상 수신점 {len(unk_listen)}개(fd를 읽지 못한 제어 프로세스가 있던 표본)")
+    elif udp_open:
+        out.append(f"결과 {k} 판단 필요 — 보고 시각에 아직 열린 임시 포트 UDP {len(udp_open)}개"
+                   f"({UDP_TEMP_NS // 10**9}초 안에 닫히는지 모른다. 잠시 뒤 다시 보고한다)")
     else:
         out.append(f"결과 {k} 됨 — 표본 동안 제어 쪽이 연 수신점이 없다(본체가 연 수신점은 사실 줄)")
     return out

@@ -150,6 +150,19 @@ class Shell(unittest.TestCase):
         for bad in ("A" * 7, "A" * 4097, FAKE + " x", FAKE + "\t", "é" * 8, ""):
             self.assertFalse(ok(bad), bad[:12])
 
+    def test_case_branch_does_not_end_with_test_and(self):
+        # 재현(P3-3): case 분기의 마지막 명령이 [ … ] && …이면 조건이 거짓일 때 스크립트가 1로 끝난다(run.sh는 pipefail).
+        files = [os.path.join(FILES, f) for f in os.listdir(FILES) if f.endswith(".sh")]
+        files.append(os.path.join(HERE, "run.sh"))
+        bad = []
+        for p in files:
+            with open(p, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            for i, line in enumerate(lines[1:], 2):
+                if line.strip() == ";;" and re.match(r"\s*\[\[? .*\]\]? &&", lines[i - 2]):
+                    bad.append(f"{os.path.relpath(p, ROOT)}:{i - 1}")
+        self.assertEqual(bad, [])
+
     def test_control_uses_shape_function(self):
         text = open(os.path.join(FILES, "control.sh"), encoding="utf-8").read()
         self.assertIn('! cred_shape_ok "$v"', text)
@@ -442,7 +455,17 @@ class Net(unittest.TestCase):
         log = self.log("not-control", "not-control", ["410 + udp BOUND 0.0.0.0 5353 0.0.0.0 0 6002 control:python3"])
         self.assertIn("결과 나.제어-수신점-없음 안 됨", self.report(log))
         log = self.log("not-control", "not-control", ["410 + udp BOUND 0.0.0.0 45000 0.0.0.0 0 6003 control:python3"])
-        self.assertIn("결과 나.제어-수신점-없음 안 됨", self.report(log, now=420))
+        self.assertIn("결과 나.제어-수신점-없음 안 됨", self.report(log, now=410 + o10m.UDP_TEMP_NS + 1))
+
+    def test_control_udp_open_at_report_is_undecided(self):
+        # 재현(P3-2): 보고 1초 전 열린 임시 포트 UDP, 닫힘 줄 없음. 이름 풀이 중일 수 있어 안 됨도 됨도 아니다.
+        log = self.log("not-control", "not-control", ["410 + udp BOUND 0.0.0.0 45000 0.0.0.0 0 6003 control:python3"])
+        text = self.report(log, now=410 + 10**9)
+        self.assertIn("결과 나.제어-수신점-없음 판단 필요", text)
+        self.assertIn("아직 열린 임시 포트 UDP 1개", text)
+        # 임시 포트가 아니면 열린 지 얼마 안 됐어도 수신점이다.
+        log = self.log("not-control", "not-control", ["410 + udp BOUND 0.0.0.0 5353 0.0.0.0 0 6004 control:python3"])
+        self.assertIn("결과 나.제어-수신점-없음 안 됨", self.report(log, now=410 + 10**9))
 
     def test_collector_gap_is_undecided(self):
         # 재현 C: start 한 줄 뒤 기록이 없다(수집기가 죽은 모양). 첫 단계부터 보고 시각까지 빈 구간이 상한을 넘는다.
@@ -451,6 +474,19 @@ class Net(unittest.TestCase):
         self.assertIn("사실 나.수집기 빈-구간 1곳", text)
         text = self.report(self.log("not-control", "not-control"), now=400 + o10m.NET_GAP_NS + 1)
         self.assertIn("판단 필요", text.splitlines()[-1])
+
+    def test_collector_only_errors_is_undecided(self):
+        # 재현(P3-1): start 뒤 0.25초마다 error 줄만(표본·tick 없음). error 줄을 살아 있음으로 세면 빈 구간 0으로 됨이 나온다.
+        s = 10**9
+        lines = ["0 start interval_ms=250 names=16 tick_s=5"] + [f"{i * s // 4} error PermissionError" for i in range(1, 240)]
+        text = self.report("\n".join(lines), ledger=f"{1 * s} phase first-screen gen={GEN}", now=60 * s)
+        self.assertIn("예외 239번", text)
+        self.assertIn("결과 나.제어-수신점-없음 판단 필요", text)
+        self.assertNotIn("결과 나.제어-수신점-없음 됨", text)
+        # tick이 이어지는 동안 드문 예외는 판정을 바꾸지 않는다.
+        lines = ["0 start interval_ms=250 names=16 tick_s=5"] + [f"{t * s} tick n={t} unread=0" for t in range(5, 60, 5)]
+        lines.append(f"{12 * s} error ValueError")
+        self.assertIn("결과 나.제어-수신점-없음 됨", self.report("\n".join(lines), ledger=f"{1 * s} phase first-screen gen={GEN}", now=60 * s))
 
     def test_connection_counted_once_per_socket(self):
         # 재현 D: 같은 소켓이 SYN_SENT → ESTABLISHED로 두 줄.

@@ -192,7 +192,9 @@ case "$cmd" in
     else
       fact "exec-환경-읽기 모름: 출력이 ok·errno 모양이 아니다(위 줄)"
     fi
-    [ "$targets" = 1 ] && fact "본체 자리 프로그램이 아직 없다(program=$(state program)). 프로그램이 뜬 뒤 다시 돌린다"
+    if [ "$targets" = 1 ]; then
+      fact "본체 자리 프로그램이 아직 없다(program=$(state program)). 프로그램이 뜬 뒤 다시 돌린다"
+    fi
     ;;
   *)
     echo "bctl.sh: status | hide | after-restart | after-body-term | shm | env-read" >&2
