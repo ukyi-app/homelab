@@ -230,9 +230,10 @@ export type BotAdminReport = { exit: number; result: string; state: BotAdminStat
 // 현관 정지 원장의 지금 상태(봇 admin.ts StopView, olive-stop 결과에만 있다). stopped는 released가 아닌 모든 단계다(풀기 준비 중은 아직 정지).
 export type BotStopPhase = "stop_prepared" | "stopped" | "release_prepared" | "released";
 export type BotStopView = { state: "absent" } | { state: "recorded"; generation: number; phase: BotStopPhase; stopped: boolean };
-// 현관 원장 보기의 결과. unreached의 why: 봇 파드를 찾지 못함, 봇이 명령을 받지 않음(64, 옛 이미지), 봇이 원장을 읽지 못함,
-// 시간 초과, 그 밖의 실패(kubectl 실패, 꼴이 다른 응답).
-export type BotFrontStop = { state: "read"; stop: BotStopView } | { state: "unreached"; why: "no-pod" | "old-image" | "unreadable" | "timeout" | "failed" };
+// 현관 원장 보기의 결과. unreached의 why: 봇 파드를 하나로 정하지 못함(없음·여럿·목록 실패), 봇이 명령을 받지 않음(64, 옛 이미지),
+// 봇이 원장을 읽지 못함, 시간 초과, 그 밖의 실패(kubectl 실패, 꼴이 다른 응답).
+// pod: exec한 봇 파드(네임스페이스/이름). 파드를 하나로 정하지 못해 exec하지 않았으면 null이다.
+export type BotFrontStop = ({ state: "read"; stop: BotStopView } | { state: "unreached"; why: "no-pod" | "old-image" | "unreadable" | "timeout" | "failed" }) & { pod: string | null };
 // 작업자 두 레인. chat은 대화+리뷰(Deployment worker), task는 작업(Deployment worker-task)이다(rotate.md 3e 표).
 export type WorkerLane = "chat" | "task";
 

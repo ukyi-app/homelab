@@ -338,22 +338,25 @@ export function botWrite(exec: Exec, k8s: KubeRead, pollMs = 2_000): BotWrite {
     admin: (cmd) => run(read.pod(), cmd),
     frontStop() {
       let pod: string;
+      // 파드 0개·여럿과 목록 읽기 실패를 가르지 않는다(pod()가 같은 예외로 던진다). 접수 줄은 판정에 쓰이지 않아
+      // 문구로만 셋을 함께 말한다.
       try {
         pod = read.pod();
       } catch {
-        return { state: "unreached", why: "no-pod" };
+        return { state: "unreached", why: "no-pod", pod: null };
       }
+      const at = `${BOT_NS}/${pod}`;
       let r: BotAdminReport;
       try {
         r = run(pod, { name: "olive-stop", action: "status" });
       } catch (e) {
-        return { state: "unreached", why: e instanceof ExecTimeout ? "timeout" : "failed" };
+        return { state: "unreached", why: e instanceof ExecTimeout ? "timeout" : "failed", pod: at };
       }
       // 64는 olive-stop을 모르는 옛 봇 이미지다(사람의 사용법 오류가 아니다).
-      if (r.exit === 64) return { state: "unreached", why: "old-image" };
-      if (r.exit === 1 && r.result === "unreadable" && r.stop === undefined) return { state: "unreached", why: "unreadable" };
-      if (r.exit === 0 && r.result === "stop_status" && r.stop !== undefined) return { state: "read", stop: r.stop };
-      return { state: "unreached", why: "failed" };
+      if (r.exit === 64) return { state: "unreached", why: "old-image", pod: at };
+      if (r.exit === 1 && r.result === "unreadable" && r.stop === undefined) return { state: "unreached", why: "unreadable", pod: at };
+      if (r.exit === 0 && r.result === "stop_status" && r.stop !== undefined) return { state: "read", stop: r.stop, pod: at };
+      return { state: "unreached", why: "failed", pod: at };
     },
     waitWorkerCredentials(want, timeoutSec, method) {
       if (!Number.isInteger(timeoutSec) || timeoutSec < 1 || timeoutSec > 300) throw new Error("기다림은 1~300초다");

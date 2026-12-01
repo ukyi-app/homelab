@@ -2,7 +2,7 @@
 // 대상 목록은 빌드할 때 실행 파일에 들어가 GitHub·네트워크에 기대지 않는다.
 // 감독 상태는 kubectl exec로 읽어 쓰기로 판정되므로 --apply에서만 나온다.
 import { defineCommand, type BotFrontStop, type OliveAdminExit, type OliveAdminOutcome, type OliveAdminReason, type OliveAdminWrite, type OliveSupervisorMissing, type OliveSupervisorTarget, type ReadCtx, type WriteCtx } from "../core/command";
-import { oliveTargets, supervisorTarget } from "../core/names";
+import { contextTarget, oliveTargets, supervisorTarget } from "../core/names";
 import { UsageError } from "../core/result";
 import { countPods, lockSummary, podWords, readAll, readFailed, replicasWords, runAction, targetLine, type Action, type Outcome, type TargetView } from "./olive-state";
 import { startAction } from "./olive-start";
@@ -71,33 +71,43 @@ function reportedSupervisor(admin: OliveAdminWrite, context: string): Supervisor
 }
 
 const FRONT_WHY: Record<Extract<BotFrontStop, { state: "unreached" }>["why"], string> = {
-  "no-pod": "봇 파드를 찾지 못했다",
+  "no-pod": "봇 파드를 하나로 정하지 못했다: 없음, 여럿, 또는 목록을 읽지 못함",
   "old-image": "봇이 정지 원장 명령을 받지 않았다. 봇 이미지와 이 CLI의 판이 다를 수 있다",
   unreadable: "현관이 정지 원장을 읽지 못했다",
   timeout: "시간 초과, 결과 미상",
   failed: "현관 관리 진입점이 실패했거나 응답 꼴이 다르다",
 };
-const FRONT_PLANNED = "접수: --apply로 현관 정지 원장을 읽는다";
+// 접수 줄과, 현관에 exec했으면 그 대상 줄(--verbose에만 보인다).
+type Front = { line: string; target?: string };
+const FRONT_PLANNED: Front = { line: "접수(현관): --apply로 정지 원장을 읽는다" };
 
 // 현관 정지 원장(봇)의 접수 줄. 정지 판정(자물쇠·파드)과 종료 코드에는 쓰지 않는다: 현관에 닿지 못해도 차단은 CLI 쪽에서
 // 따로 확인하고(supervisor.md 7절), 읽지 못한 것은 "확인하지 못함"으로만 적는다.
-function frontLine(f: BotFrontStop): string {
-  if (f.state === "unreached") return `접수: 확인하지 못함(${FRONT_WHY[f.why]})`;
-  const s = f.stop;
-  if (s.state === "absent") return "접수: 열림(정지 기록 없음)";
-  if (s.phase === "stopped") return `접수: 정지 중(세대 ${s.generation})`;
-  if (s.phase === "stop_prepared") return `접수: 정지 준비 중(세대 ${s.generation}, 확정 전)`;
-  if (s.phase === "release_prepared") return `접수: 풀기 준비 중(세대 ${s.generation}, 아직 정지)`;
-  return `접수: 열림(세대 ${s.generation} 정지를 풀었다)`;
+// 머리를 "접수(현관)"으로 둔다: 감독 줄 끝의 "접수"는 감독이 본 값이고, 권위는 현관 원장이다(D-76). 둘은 다를 수 있다.
+// 열림·닫힘은 봇 intakeOpen과 같다(기록 없음·풀림만 열림). 정지 준비 중도 닫힘이다.
+function frontLine(f: BotFrontStop, context: string): Front {
+  const target = f.pod === null ? {} : { target: contextTarget(context, `현관 파드 ${f.pod}`) };
+  return { line: `접수(현관): ${frontWords(f)}`, ...target };
 }
 
-function statusOutcome(views: TargetView[], sup: Supervisor, front: string, verbose: boolean, planned: boolean): Outcome {
+function frontWords(f: BotFrontStop): string {
+  if (f.state === "unreached") return `확인하지 못함(${FRONT_WHY[f.why]})`;
+  const s = f.stop;
+  if (s.state === "absent") return "열림(정지 기록 없음)";
+  if (s.phase === "stopped") return `정지 중(세대 ${s.generation})`;
+  if (s.phase === "stop_prepared") return `닫힘, 정지 준비 중(세대 ${s.generation}, 확정 전)`;
+  if (s.phase === "release_prepared") return `풀기 준비 중(세대 ${s.generation}, 아직 정지)`;
+  return `열림(세대 ${s.generation} 정지를 풀었다)`;
+}
+
+function statusOutcome(views: TargetView[], sup: Supervisor, front: Front, verbose: boolean, planned: boolean): Outcome {
   const locks = lockSummary(views);
   const state = locks.held === 0 ? "정지 아님" : locks.held === locks.present ? "정지 중" : "일부만 정지";
   const head = sup.target === undefined ? [] : [sup.target];
-  const lines = [...head, sup.line, front, replicasWords(views), ...(verbose ? views.map(targetLine) : [])];
+  const frontLines = [front.line, ...(verbose && front.target !== undefined ? [front.target] : [])];
+  const lines = [...head, sup.line, ...frontLines, replicasWords(views), ...(verbose ? views.map(targetLine) : [])];
   const summary = `${locks.words}, ${podWords(countPods(views))}`;
-  if (readFailed(views)) return { status: "failed", label: "읽지 못함", headline: `확인 실패: 읽지 못한 대상이 있다. ${summary}`, lines: [...head, sup.line, front, replicasWords(views), ...views.map(targetLine)], next: "kubectl 접속을 확인한 뒤 다시: homelab olive status" };
+  if (readFailed(views)) return { status: "failed", label: "읽지 못함", headline: `확인 실패: 읽지 못한 대상이 있다. ${summary}`, lines: [...head, sup.line, ...frontLines, replicasWords(views), ...views.map(targetLine)], next: "kubectl 접속을 확인한 뒤 다시: homelab olive status" };
   if (sup.status === "failed") return { status: "failed", label: "감독 확인 실패", headline: `${state}: ${summary}. ${sup.line}`, lines, next: sup.next ?? "homelab olive status --verbose로 대상별 상태를 본다" };
   if (sup.status === "waiting") return { status: "waiting", label: "감독 대기", headline: `${state}: ${summary}. ${sup.line}`, lines, next: sup.next ?? "잠시 뒤 다시: homelab olive status --apply" };
   return { status: planned ? "pending" : "done", label: state, headline: `${state}: ${summary}`, lines, ...(planned ? {} : { next: null }) };
@@ -118,7 +128,7 @@ function applied(w: WriteCtx, verbose: boolean): Outcome {
   if (pin === null) return { status: "failed", label: "문맥 모름", headline: "확인 실패: kubectl 문맥을 정하지 못했다(현재 문맥이 없거나 이름을 읽지 못했다). 아무것도 읽지 않았다", lines: [], next: NO_CONTEXT_NEXT };
   const views = readAll(pin.read, oliveTargets());
   const sup = reportedSupervisor(pin.admin, pin.context);
-  return statusOutcome(views, sup, frontLine(pin.bot.frontStop()), verbose, false);
+  return statusOutcome(views, sup, frontLine(pin.bot.frontStop(), pin.context), verbose, false);
 }
 
 function statusAction(verbose: boolean): Action {
