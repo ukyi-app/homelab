@@ -693,8 +693,12 @@ export function checkTailnetPolicy(policy: any): Violation[] {
   for (const r of acls) {
     if ((r.dst ?? []).some((x: string) => x.startsWith("*"))) v(`ACL의 와일드카드 목적지는 ${R08_TAG}도 연다: ${r.dst}`);
   }
-  // 호스트 태그에서 나가는 규칙은 태그 기기로만 간다. acls·grants·ssh 모두 같은 길을 열 수 있고, 출발 "*"는 호스트 태그를 포함한다.
-  const fromHost = (src: string[] = []) => src.some((x) => x === "*" || HOST_TAGS.includes(x));
+  // 호스트 태그에서 나가는 규칙은 태그 기기로만 간다. acls·grants·ssh 모두 같은 길을 열 수 있다.
+  // 출발 "*"와 autogroup:tagged는 호스트 태그를 포함하고, 출발 IP·CIDR·hosts 별칭은 호스트 주소일 수 있어 같은 규칙을 건다.
+  // grants의 via(경유)는 출발이 아니라 보지 않는다.
+  const hostAliases = new Set(Object.keys(policy.hosts ?? {}));
+  const isAddr = (x: string) => /^[0-9a-f.:]+(\/\d+)?$/i.test(x) && /[.:]/.test(x);
+  const fromHost = (src: string[] = []) => src.some((x) => x === "*" || x === "autogroup:tagged" || HOST_TAGS.includes(x) || isAddr(x) || hostAliases.has(x));
   for (const [key, rules] of [["acls", acls], ["grants", policy.grants ?? []], ["ssh", policy.ssh ?? []]] as [string, any[]][]) {
     for (const r of rules) if (fromHost(r.src) && (r.dst ?? []).some((x: string) => !x.startsWith("tag:"))) v(`${key}에서 호스트 태그의 목적지는 태그 기기만이다(D-11 (c)): ${r.dst}`);
   }
