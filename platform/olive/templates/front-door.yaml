@@ -1,0 +1,89 @@
+{{- /*
+실제 현관(O08 F4, D-202)의 봇 ns 재료. frontDoor.live일 때만 낸다(templates/_helpers.tpl olive.frontDoor.enabled). 현관 leaf와 승인 규칙은
+templates/pki-leaf.yaml·pki-policy.yaml, 현관 store는 templates/clustersecretstore.yaml이 낸다. 봇 Deployment에 이것들을 붙이는 일은 이 차트 밖이다
+(envFrom olive-link-env, 파일 셋을 olive.frontDoor.tlsDir·trustDir·signingDir에 0444로).
+olive-link-env: 봇이 읽는 env(봇 저장소 src/olive-link-config.ts의 이름 그대로) 열셋. 감독과 짝이어야 하는 값(ns, DNS 이름, 포트, 정책 판,
+  클러스터 이름)은 감독을 렌더하는 같은 값·helper에서 나와 두 곳에 따로 적지 않는다. 짝은 CI(tools/ci/olive.ts olive-front-door)가 다시 본다.
+  OLIVE_LINK는 늘 "on" 상수다: 봇은 빈 값이면 기동을 거절하므로 끈 렌더에는 이 ConfigMap 자체가 없다.
+  함정: 봇 Deployment가 envFrom으로 이 ConfigMap을 가리키는데 ConfigMap이 없으면 봇 컨테이너가 만들어지지 않는다(닫히는 쪽).
+  함정: 봇은 env와 파일을 기동 때 한 번 읽는다. 값이 바뀌어도 봇을 다시 띄우기 전에는 옛 값이다.
+olive-link-files: Git 값(pki.trustBundlePem, 감독 v2 공개 키). leaf Secret의 ca.crt를 쓰지 않는 이유는 templates/pki-trust.yaml과 같다.
+wave 1: 같은 Application의 store(wave 0) 뒤, 감독 Deployment(wave 2) 앞.
+*/}}
+{{- if include "olive.frontDoor.enabled" . }}
+{{- $ns := .Values.frontDoor.namespace }}
+{{- $sup := include "olive.supervisorTarget" . | fromYaml }}
+{{- $tlsDir := include "olive.frontDoor.tlsDir" . }}
+{{- $trustDir := include "olive.frontDoor.trustDir" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "olive.frontDoor.envConfigMap" . }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "olive.frontDoor.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+data:
+  OLIVE_LINK: "on"
+  # 봇은 이 이름이 시험 클러스터 이름(vm)과 글자까지 같을 때만 켠다. 감독 env OLIVE_ENVIRONMENT와 같은 값이다.
+  OLIVE_LINK_ENVIRONMENT: {{ required "supervisor.registry.environment is required (cluster name the front door and the supervisor both compare)" .Values.supervisor.registry.environment | quote }}
+  # 감독 Service 이름. 봇은 고정 주소가 아니라 DNS로 붙고(봇에는 kube-dns 길이 있다), 감독 인증서는 아래 DNS 이름으로 확인한다.
+  OLIVE_LINK_SUPERVISOR_HOST: {{ include "olive.pki.dnsName" $sup | quote }}
+  OLIVE_LINK_SUPERVISOR_PORT: {{ .Values.supervisor.port | quote }}
+  OLIVE_LINK_SUPERVISOR_NAMESPACE: {{ $sup.namespace | quote }}
+  OLIVE_LINK_SUPERVISOR_DNS_NAME: {{ include "olive.pki.dnsName" $sup | quote }}
+  OLIVE_LINK_FRONT_DOOR_NAMESPACE: {{ $ns | quote }}
+  OLIVE_LINK_POLICY_REVISION: {{ include "olive.policyRevision" . | quote }}
+  OLIVE_LINK_TLS_TRUST_FILE: {{ printf "%s/ca-bundle.pem" $trustDir | quote }}
+  OLIVE_LINK_TLS_CERT_FILE: {{ printf "%s/tls.crt" $tlsDir | quote }}
+  OLIVE_LINK_TLS_KEY_FILE: {{ printf "%s/tls.key" $tlsDir | quote }}
+  OLIVE_LINK_SIGNING_KEY_FILE: {{ printf "%s/%s" (include "olive.frontDoor.signingDir" .) (include "olive.effectKey.key" .) | quote }}
+  OLIVE_LINK_SUPERVISOR_KEY_FILE: {{ printf "%s/supervisor-v2.pub" $trustDir | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "olive.frontDoor.filesConfigMap" . }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "olive.frontDoor.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+data:
+  ca-bundle.pem: {{ .Values.pki.trustBundlePem | quote }}
+  supervisor-v2.pub: {{ .Values.supervisor.v2SigningKey.publicKeyPem | quote }}
+{{- if .Values.externalSecrets.enabled }}
+---
+# 현관 v2 서명 개인 키(D-200). 자기 store(현관 ns 하나 전용)의 상대 키만 쓴다. 절대 키는 secretsPath를 무시하고 감독·계정 폴더까지 읽는다
+# (Free 플랜에는 경로 RBAC가 없다). Secret의 수명은 감독 ExternalSecret과 같다(templates/supervisor-externalsecrets.yaml 머리 주석: Owner·Retain).
+# 복구 스위치가 끄면(externalSecrets.enabled: false) 내지 않는다. 같은 이름 Secret은 손으로 만든다.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ include "olive.frontDoor.keySecret" . }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "olive.frontDoor.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ include "olive.frontDoor.store" . }}
+  target:
+    name: {{ include "olive.frontDoor.keySecret" . }}
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    # template이 없으면 이 ExternalSecret의 라벨·주석(Argo CD tracking-id 포함)이 Secret에 복사된다(설계 B.8 E3).
+    template:
+      engineVersion: v2
+      mergePolicy: Merge
+  data:
+    # /olive/front-door/<키>. Secret 키 = Infisical 키 = 봇이 읽는 파일 이름.
+    - secretKey: {{ include "olive.effectKey.key" . }}
+      remoteRef:
+        key: {{ include "olive.effectKey.key" . }}
+{{- end }}
+{{- end }}

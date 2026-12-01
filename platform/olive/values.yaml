@@ -67,7 +67,7 @@ roleProfiles:
 # 비면 렌더가 실패한다(templates/_helpers.tpl olive.policyRevision). 지금 값 policy-1은 첫 판이다(D-131). 켠 클러스터가 모두 이 값을 쓴다.
 # 꼴은 계약 v1 revision(^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$, values.schema.json). 시험 값은 ci/enabled.yaml과 tools/ci/olive.ts RENDER_FILL의 가짜다.
 # 무엇의 변경이 판 번호를 올리는지는 정하지 않았다(켜기 전 점검표).
-# 함정: 현관(apps/homelab-bot)도 같은 값을 받아야 하는데 그 차트에는 아직 자리가 없다. 그 자리와 두 값의 CI 대조는 현관 차트 PR이 더한다.
+# 현관은 frontDoor.live일 때 같은 helper에서 ConfigMap olive-link-env의 OLIVE_LINK_POLICY_REVISION으로 받는다(CI olive-front-door가 감독 값과 대조).
 # 함정: 켠 뒤 값을 바꾸면 감독·실행기 파드가 다시 뜨고, 현관이 같은 값을 받을 때까지 새 일이 멈춘다(어긋나면 닫히는 쪽).
 policy:
   revision: policy-1
@@ -111,6 +111,13 @@ supervisor:
   signingKey:
     key: INSTRUCTION_SIGNING_KEY
     publicKeyPem: ""
+  # 실제 현관(frontDoor.live)과 주고받는 v2 효과 서명 키(Ed25519, D-200). 개인 키는 Infisical /olive/supervisor/<key>에 두고 감독에만
+  # 붙인다(env OLIVE_V2_SIGNING_KEY_FILE). publicKeyPem은 짝 공개 키(PEM)로, 현관(봇 ns)이 믿는 감독 키가 된다(ConfigMap olive-link-files).
+  # 위 지시 서명 키와 다른 새 키여야 한다. 감독은 같은 키인지 보지 않으므로 키 이름·공개 키가 같으면 렌더가 멈춘다.
+  # frontDoor.live가 꺼져 있으면 쓰지 않는다. 공개 키는 클러스터마다 달라 root의 values-<클러스터>.yaml이 넘긴다.
+  v2SigningKey:
+    key: V2_SIGNING_KEY
+    publicKeyPem: ""
   # 고정 모델 계정 하나(O09 할 일 8: 자리만, 순서·전환은 O17). accounts.md §6.2대로 계정별 원본 경로 /bot-accounts/<name>에서
   # 이 계정의 것만 감독 네임스페이스로 옮긴다. 공용 경로로 복사하지 않는다.
   # name이 비면 렌더가 실패한다. 값은 올리브 전용 계정 별칭 claude-olive다(D-131). 옛 봇 계정 경로와 겹치지 않게 새 별칭을 쓴다.
@@ -134,9 +141,9 @@ supervisor:
   registry:
     key: EXECUTOR_REGISTRY
     environment: ""
-  # 감독 포트로 들어올 수 있는 네임스페이스 가운데 이 차트가 만들지 않는 것(세션 olive-session, 작성 sandbox, 현관 app-homelab-bot).
-  # 이 차트의 실행기 네임스페이스(targets.yaml의 kind executor)는 자동으로 들어간다. 지금 비운 이유: 그쪽 클라이언트가 아직 없고,
-  # 열어 두면 붙을 코드가 생기기 전에 길부터 생긴다. 각 티켓(O10, O13, O08)의 PR이 자기 이름을 더한다.
+  # 감독 포트로 들어올 수 있는 네임스페이스 가운데 이 차트가 만들지 않는 것(세션 olive-session, 작성 sandbox).
+  # 이 차트의 실행기 네임스페이스(targets.yaml의 kind executor)는 자동으로 들어가고, 현관 ns는 frontDoor.live일 때만 frontDoor.namespace에서 들어간다.
+  # 지금 비운 이유: 그쪽 클라이언트가 아직 없고, 열어 두면 붙을 코드가 생기기 전에 길부터 생긴다. 각 티켓(O10, O13)의 PR이 자기 이름을 더한다.
   extraClientNamespaces: []
   # mTLS 인증서 Secret. pki.enabled면 이름은 olive-tls로 고정이고 여기는 비워 둔다(cert-manager가 쓰는 출력이라 다른 Secret을 덮지 못하게 한다).
   # pki를 끈 채 미리 만든 Secret을 읽을 때만 이름을 적는다. 둘 다 아니면 볼륨을 붙이지 않는다.
@@ -273,6 +280,23 @@ executors:
       storageClassName: local-retain
       size: 256Mi
       mountPath: /var/lib/olive-executor
+
+# 실제 현관(O08, D-202): 봇(현관)이 감독에 붙는 v2 연결의 차트 쪽 재료. live가 true면 이 차트가 감독 env 넷·v2 키 볼륨과 함께
+# 봇 ns(namespace)에 현관 leaf 인증서(Certificate olive-front-door)·승인 규칙, 봇이 envFrom으로 읽을 ConfigMap olive-link-env,
+# 파일 ConfigMap olive-link-files, 현관 서명 키 전용 store·ExternalSecret을 낸다(templates/front-door.yaml). 봇 Deployment에 붙이는 일은 이 차트 밖이다.
+# 기본은 false이고 root는 아직 넘기지 않는다. 여기를 true로 바꾸면 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts olive-front-door)가 기본값 false를 본다.
+# 함정: 운영에서 켜지 않는다(D-87·D-202). 감독과 봇은 클러스터 이름이 시험 클러스터(vm)가 아니면 기동을 거절하고, CI도 시험 클러스터 밖 렌더의
+#   현관 env·재료를 거절한다.
+# 함정: 시험 현관 대역(supervisor.test.frontDoor)과 함께 켜면 감독이 91로 끝나므로 렌더가 먼저 멈춘다. 대역을 쓴 장부는 실제 현관과 쓰지 않는다.
+# 함정: pki.enabled와 신뢰 묶음이 없으면 현관 인증서·신뢰 기준이 없어 렌더가 멈춘다. 공개 키 둘(아래, supervisor.v2SigningKey)도 비면 멈춘다.
+# 함정: 봇은 재료(키·인증서 파일)를 기동 때 한 번 읽는다. leaf가 갱신(만료 240시간 전)되면 봇을 다시 띄워야 새 인증서를 쓴다.
+#   namespace: 현관(봇) 네임스페이스. 현관 인증서 URI(spiffe://olive.internal/ns/<ns>/front-door)와 감독 env OLIVE_FRONTDOOR_NAMESPACE가 이 값이다.
+#   signingPublicKeyPem: 현관 v2 서명 공개 키(PEM). 감독이 현관 봉투를 검증하는 기준이고 감독 ns의 olive-trust에 들어간다. 짝 개인 키는
+#     Infisical /olive/front-door/EFFECT_SIGNING_KEY다(봇 ns 하나만 쓰는 store, templates/front-door.yaml).
+frontDoor:
+  live: false
+  namespace: ""
+  signingPublicKeyPem: ""
 
 # 복구 스위치(설계 C.6.4 "클러스터 유실 + Infisical 장애"). root가 cluster.restore.externalSecrets: false일 때만 false로 넘긴다.
 # 끄면 이 차트의 ExternalSecret과 Store를 내지 않는다. 같은 이름의 Secret은 사람이 손으로 만든다(restore.md 3절 U40).

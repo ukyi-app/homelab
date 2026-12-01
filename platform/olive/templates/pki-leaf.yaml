@@ -1,6 +1,7 @@
 {{- /*
-이 차트가 선언한 파드의 인증서(targets.yaml에서 declaredBy가 platform/olive인 줄마다 하나). 세션·작성·현관의 인증서는 그 티켓이 자기 대상을 선언할 때 더한다.
-감독은 서버 용도만, 실행기는 클라이언트 용도만 받는다(D-55: 실행기가 감독에 먼저 붙는다). 실행기 인증서로 감독 행세를 하지 못하게 한다.
+이 차트가 선언한 파드의 인증서(targets.yaml에서 declaredBy가 platform/olive인 줄마다 하나). 세션·작성의 인증서는 그 티켓이 자기 대상을 선언할 때 더한다.
+현관 인증서(olive-front-door)는 frontDoor.live일 때만 봇 ns에 하나 낸다(아래, 실행 대상이 아니라 targets.yaml에 없다).
+감독은 서버 용도만, 실행기·현관은 클라이언트 용도만 받는다(D-55: 실행기·현관이 감독에 먼저 붙는다). 그 인증서로 감독 행세를 하지 못하게 한다.
 dnsNames는 실행기의 OLIVE_SUPERVISOR_SERVER_NAME과 같아야 한다(templates/executor-deployments.yaml).
 rotationPolicy Always: 갱신마다 새 개인 키를 만든다. 발급 기관과 달리 leaf는 갱신해도 신뢰 기준이 바뀌지 않는다.
 issuerRef는 지금 서명하는 세대의 ClusterIssuer다. activeGeneration을 바꾸면 세 leaf가 새 세대로 다시 발급된다(templates/pki-ca.yaml).
@@ -39,6 +40,36 @@ spec:
   dnsNames:
     {{- toYaml . | nindent 4 }}
   {{- end }}
+  issuerRef:
+    {{- toYaml $s.issuerRef | nindent 4 }}
+{{- end }}
+{{- if include "olive.frontDoor.enabled" . }}
+{{- /* 위 대상 leaf와 같은 모양이다. 칸을 바꾸면 두 곳을 함께 바꾼다(승인 규칙과의 짝은 CI olive-pki-policy가 본다). */}}
+{{- $ft := include "olive.frontDoor.target" . | fromYaml }}
+{{- $s := include "olive.pki.leaf" (dict "root" $ "target" $ft) | fromYaml }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "olive.frontDoor.certName" . }}
+  namespace: {{ $ft.namespace }}
+  labels:
+    {{- include "olive.frontDoor.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  secretName: {{ include "olive.frontDoor.tlsSecret" . }}
+  duration: {{ $s.duration }}
+  renewBefore: {{ printf "%dh" (int $leaf.renewBeforeHours) }}
+  privateKey:
+    algorithm: {{ $s.privateKey.algorithm }}
+    size: {{ int $s.privateKey.size }}
+    encoding: PKCS8
+    rotationPolicy: Always
+  usages:
+    {{- toYaml $s.usages | nindent 4 }}
+  uris:
+    {{- toYaml $s.uris | nindent 4 }}
   issuerRef:
     {{- toYaml $s.issuerRef | nindent 4 }}
 {{- end }}
