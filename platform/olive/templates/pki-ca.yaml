@@ -8,7 +8,9 @@ ClusterIssuer인 이유: 인증서가 세 네임스페이스에 필요하다. �
 복사해야 한다. CA Secret이 cert-manager 네임스페이스에 있는 이유: ClusterIssuer는 cluster resource namespace(기본 cert-manager)의 Secret만 읽는다.
 함정: 이 선언만으로는 발급 범위가 좁혀지지 않는다. ClusterIssuer는 어느 네임스페이스의 요청에도 서명하고, 기본 승인자는 요청을 모두 승인하며,
 요청한 SAN이 그 네임스페이스의 것인지 보지 않는다. 범위를 좁히는 방법을 고르고 시험 클러스터(VM, D-116)에서 확인하기 전에는 운영에서 pki.enabled를 켜지 않는다.
-VM은 좁히지 않은 채 켠다(D-132, 좁히는 것은 운영 켜기 전 조건이다). VM 안에서 아래 길로 인증서를 받을 수 있는 주체는 올리브 신원의 인증서를 받는다. 발급 기관은 클러스터마다 따로라 운영 연결에는 닿지 않는다.
+VM은 좁히지 않은 채 켠다(D-132, 좁히는 것은 운영 켜기 전 조건이다).
+좁히는 방법은 cert-manager 승인 규칙 플러그인(approver-policy, D-207)이다. 플러그인은 VM에 설치만 되어 있고(platform/root/templates/cert-manager-approver-policy.yaml)
+올리브 발급 기관에 거는 규칙과 기본 승인자를 네임스페이스 Issuer로 좁히는 값이 아직 없어, 기본 승인자가 지금도 모든 요청을 승인한다. VM 안에서 아래 길로 인증서를 받을 수 있는 주체는 올리브 신원의 인증서를 받는다. 발급 기관은 클러스터마다 따로라 운영 연결에는 닿지 않는다.
 이 발급 기관으로 인증서를 받는 길은 셋이다.
   직접 배포: Certificate를 선언한다. AppProject apps·data의 허용 목록에는 cert-manager.io가 없다. root와 AppProject platform의 Application,
     Application을 고칠 수 있는 Argo CD owner 계정, 클러스터 관리자는 만들 수 있다. 외부 차트가 설치한 권한은 저장소에서 보이지 않는다.
