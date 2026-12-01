@@ -457,6 +457,13 @@ class Net(unittest.TestCase):
         log = self.log("not-control", "not-control", ["410 + udp BOUND 0.0.0.0 45000 0.0.0.0 0 6003 control:python3"])
         self.assertIn("결과 나.제어-수신점-없음 안 됨", self.report(log, now=410 + o10m.UDP_TEMP_NS + 1))
 
+    def test_control_listener_wins_over_open_temp_udp(self):
+        # 사다리 순서: 진짜 제어 쪽 TCP 수신점이 있으면 보고 직전에 연 임시 UDP가 있어도 안 됨이다(판단 필요로 가려지면 안 된다).
+        log = self.log("control:hc", "not-control", ["410 + udp BOUND 0.0.0.0 45000 0.0.0.0 0 6003 control:python3"])
+        text = self.report(log, now=410 + 10**9)
+        self.assertIn("결과 나.제어-수신점-없음 안 됨", text)
+        self.assertNotIn("아직 열린 임시 포트 UDP", text)
+
     def test_control_udp_open_at_report_is_undecided(self):
         # 재현(P3-2): 보고 1초 전 열린 임시 포트 UDP, 닫힘 줄 없음. 이름 풀이 중일 수 있어 안 됨도 됨도 아니다.
         log = self.log("not-control", "not-control", ["410 + udp BOUND 0.0.0.0 45000 0.0.0.0 0 6003 control:python3"])
@@ -514,6 +521,45 @@ class Net(unittest.TestCase):
         self.assertEqual(unread, 0 if os.geteuid() == 0 else 1)
         self.assertEqual(o10m.owner(("tcp", "LISTEN", "0.0.0.0", 1, "-", 0, "888"), own, 1), "unknown")
         self.assertEqual(o10m.owner(("tcp", "LISTEN", "0.0.0.0", 1, "-", 0, "888"), own, 0), "not-control")
+
+    def test_sock_holders_non_utf8_comm(self):
+        # comm은 프로세스가 정하는 바이트라 UTF-8이 아닐 수 있다. 예외 없이 해시 꼬리표로 쓴다.
+        d = tempfile.mkdtemp(prefix="o10m-holders-")
+        for pid, comm in (("5", b"x\n"), ("7", b"\xff\xfeabc\n")):
+            os.makedirs(os.path.join(d, pid, "fd"))
+            with open(os.path.join(d, pid, "comm"), "wb") as f:
+                f.write(comm)
+        os.symlink("socket:[777]", os.path.join(d, "5", "fd", "3"))
+        os.symlink("socket:[999]", os.path.join(d, "7", "fd", "3"))
+        own, unread = o10m.sock_holders(proc=d)
+        self.assertEqual(own["777"], "control:x")
+        self.assertEqual(own["999"], "control:h:" + o10m.sha16(b"\xff\xfeabc"))
+        self.assertEqual(unread, 0)
+
+    def test_netwatch_holders_failure_keeps_entries_as_unknown(self):
+        # 재현(holders 예외): tick 뒤 짧은 예외 창에 제어 쪽 수신점이 열렸다 닫히고 tick이 이어진다. 새 항목을 버리면 빈 구간 없이
+        # 됨이 나온다. 주인 미상으로 남아 판단 필요여야 한다.
+        d = tempfile.mkdtemp(prefix="o10m-netwatch-")
+        path = os.path.join(d, "net.log")
+        lst = ("tcp", "LISTEN", "0.0.0.0", 9, "-", 0, "41")
+        rounds = [set(), {lst}, set(), set()]
+        calls = {"n": 0}
+
+        def entries():
+            calls["n"] += 1
+            return rounds[calls["n"] - 1]
+
+        def holders():
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        o10m.cmd_netwatch([path], tick_s=0, sleep=lambda _s: None, entries=entries, holders=holders, rounds=4)
+        lines = open(path).read().splitlines()
+        self.assertTrue(any(ln.endswith(" + tcp LISTEN 0.0.0.0 9 - 0 41 unknown") for ln in lines), lines)
+        self.assertEqual(sum(" error UnicodeDecodeError" in ln for ln in lines), 1, lines)
+        self.assertGreaterEqual(sum(" tick " in ln for ln in lines), 4, lines)
+        t0, t1 = int(lines[0].split()[0]), int(lines[-1].split()[0])
+        text = "\n".join(o10m.net_report("\n".join(lines), f"{t0} phase first-screen gen={GEN}", GEN, now=t1))
+        self.assertIn("빈-구간 0곳", text)
+        self.assertIn("결과 나.제어-수신점-없음 판단 필요 — 주인 미상 수신점 1개", text)
 
     def test_netwatch_ticks_and_survives_errors(self):
         d = tempfile.mkdtemp(prefix="o10m-netwatch-")
@@ -616,31 +662,63 @@ class Judge(unittest.TestCase):
 
 class OwnText(unittest.TestCase):
     # 도구가 내는 사실·안내·요약 글에 토큰 접두 글자가 있으면, 가짜든 진짜든 값이 없는 실행에서도 audit-logs가 그 글을 토큰 꼴로
-    # 세어 판단 필요로 끝난다. 접두는 검출 패턴(awk /…/, 셸 *…*, 파이썬 상수·정규식)에만 둔다.
+    # 세어 판단 필요로 끝난다. 출력 꼴(fact, out.append, heredoc, 여러 줄 f-string …)을 다 셀 수 없으므로 거꾸로 본다:
+    # 접두는 아래 허용 자리(검출 패턴·상수·출력되지 않는 docstring·주석)에만 있고, 새 자리가 생기면 실패해 사람이 본다.
     PREFIX = "sk-" + "ant-"
-    OUT_RE = re.compile(r"^\s*(fact|verdict|verdict_c|undecided|echo|printf|logline|ledger|say)\b|\bprint\(|\.write\(")
-    PATTERN_RE = re.compile(r"/sk-ant-/|\*sk-ant-\*")
+    # 파일 이름 → 허용 자리마다 그 줄에 든 글 조각(@P는 접두). 조각 하나는 줄 하나에만 맞는다.
+    ALLOWED = {
+        "claude.sh": ["[[ $flat == *@P* ]]"],
+        "run.sh": ["awk 'NF { n++ } /@P/ { m++ }"],
+        "o10m.py": ['TOKEN_PREFIX = b"@P"', 'TOKEN_RE = re.compile(r"@P[', "접두(@P) 꼴은 공백", "파생 꼴(@P)은 사실로만",
+                    "토큰 꼴(@P)은 derived로"],
+        "audit.py": ["토큰 꼴(@P)을 따로 센다", 'if b"@P" in data:'],
+        "sanitize.py": ["토큰 꼴(@P…, 접두 없는", 'TOKEN_RE = re.compile(r"@P[', "접두(@P) 꼴은 공백"],
+        "result.py": ['MARK_SEEN = "@P"'],
+    }
 
-    def bad_lines(self, name, text):
-        out = []
+    def stray(self, name, text):
+        """(허용 자리 밖 줄, 쓰이지 않은 허용 조각)."""
+        allowed = [a.replace("@P", self.PREFIX) for a in self.ALLOWED.get(name, [])]
+        used, bad = set(), []
         for i, line in enumerate(text.splitlines(), 1):
-            if self.OUT_RE.search(line) and self.PREFIX in self.PATTERN_RE.sub("", line):
-                out.append(f"{name}:{i}")
-        return out
+            if self.PREFIX not in line:
+                continue
+            hit = [a for a in allowed if a in line]
+            if len(hit) == 1 and hit[0] not in used:
+                used.add(hit[0])
+            else:
+                bad.append(f"{name}:{i}")
+        return bad, [a for a in allowed if a not in used]
 
-    def test_output_lines_have_no_token_prefix(self):
-        bad = []
+    def sources(self):
         for d in (FILES, HERE):
             for name in sorted(os.listdir(d)):
                 if name.endswith((".sh", ".py")) and name != "selftest.py":
                     with open(os.path.join(d, name), encoding="utf-8") as f:
-                        bad += self.bad_lines(name, f.read())
-        self.assertEqual(bad, [])
+                        yield name, f.read()
 
-    def test_checker_catches_fact_line_with_prefix(self):
-        line = 'fact "제어 쪽 토큰 꼴(' + self.PREFIX + ', 정확 일치 아님) 파일 0개"'
-        self.assertEqual(self.bad_lines("x.sh", line), ["x.sh:1"])
-        self.assertEqual(self.bad_lines("x.sh", "printf '%s' \"$l\" | awk '/" + self.PREFIX + "/ { m++ }'"), [])
+    def test_token_prefix_only_in_allowed_spots(self):
+        bad, unused, seen = [], [], set()
+        for name, text in self.sources():
+            seen.add(name)
+            b, u = self.stray(name, text)
+            bad += b
+            unused += [f"{name}: {a}" for a in u]
+        self.assertEqual(bad, [])
+        # 허용 목록이 낡으면(자리가 사라졌는데 조각이 남으면) 그 조각이 새 자리를 덮을 수 있다.
+        self.assertEqual(unused, [])
+        self.assertLessEqual(set(self.ALLOWED), seen)
+
+    def test_checker_catches_new_prefix_spot(self):
+        text = dict(self.sources())["o10m.py"]
+        mutated = text.replace("    k = \"나.제어-수신점-없음\"\n",
+                               "    out.append(\"사실 토큰 꼴(" + self.PREFIX + ") 0개\")\n    k = \"나.제어-수신점-없음\"\n", 1)
+        self.assertNotEqual(mutated, text)
+        bad, _ = self.stray("o10m.py", mutated)
+        self.assertEqual(len(bad), 1, bad)
+        # 허용 조각을 담은 줄을 하나 더 만들어도 잡는다(같은 조각은 한 줄만).
+        bad, _ = self.stray("result.py", 'MARK_SEEN = "' + self.PREFIX + '"\nprint("MARK_SEEN = \\"' + self.PREFIX + '\\"")')
+        self.assertEqual(bad, ["result.py:2"])
 
     def test_run_usage_has_no_token_prefix(self):
         # 인자 없는 run.sh는 머리 주석을 쓰는 법으로 찍는다(단말 기록에 실린다).

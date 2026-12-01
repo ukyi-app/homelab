@@ -1761,12 +1761,13 @@ def sock_holders(proc="/proc"):
         if not d.isdigit():
             continue
         try:
-            comm = open(f"{proc}/{d}/comm").read().strip()
+            # comm은 프로세스가 마음대로 정하는 바이트다. 글로 풀면 UTF-8 아닌 값에서 예외가 나 그 바퀴 전체가 실패한다.
+            comm = open(f"{proc}/{d}/comm", "rb").read().strip()
             fds = os.listdir(f"{proc}/{d}/fd")
         except OSError as e:
             unread += e.errno not in gone
             continue
-        word = comm if re.fullmatch(r"[A-Za-z0-9._:-]{1,16}", comm) else "h:" + sha16(comm.encode())
+        word = comm.decode() if re.fullmatch(rb"[A-Za-z0-9._:-]{1,16}", comm) else "h:" + sha16(comm)
         bad = False
         for fd in fds:
             try:
@@ -1823,7 +1824,15 @@ def cmd_netwatch(args, tick_s=NET_TICK_S, sleep=time.sleep, entries=net_entries,
         try:
             cur = entries()
             added = cur - prev
-            own, unread = holders() if added else ({}, 0)
+            own, unread = {}, 0
+            if added:
+                try:
+                    own, unread = holders()
+                except Exception as e:  # noqa: BLE001 - 주인을 못 가려도 새 항목은 남긴다
+                    # 새 항목을 버리면 짧게 열린 제어 쪽 수신점이 기록에서 빠지고, 예외 창이 빈 구간보다 짧으면 됨이 나온다.
+                    # 읽지 못한 프로세스가 있던 표본과 같이 주인 미상(unknown)으로 쓴다.
+                    log(f"{now_ns()} error {type(e).__name__}")
+                    own, unread = {}, 1
             for e in sorted(added):
                 log(net_line("+", e, owner(e, own, unread)))
             for e in sorted(prev - cur):
