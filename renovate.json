@@ -108,6 +108,11 @@
       "groupName": "cert-manager"
     },
     {
+      "description": "승인 규칙 플러그인 차트와 그 이미지를 한 PR로(위 cert-manager와 같은 이유). 이미지가 위 규칙의 quay.io/jetstack/**에도 걸려, 이 규칙을 그 뒤에 둬 이 묶음이 이기게 한다. 앞으로 옮기면 이미지만 cert-manager PR로 가고 차트는 따로 온다.",
+      "matchDepNames": ["cert-manager-approver-policy", "quay.io/jetstack/cert-manager-approver-policy"],
+      "groupName": "cert-manager-approver-policy"
+    },
+    {
       "description": "차트와 그 이미지를 한 PR로(위 cert-manager와 같은 이유).",
       "matchDepNames": ["traefik", "docker.io/library/traefik"],
       "groupName": "traefik"

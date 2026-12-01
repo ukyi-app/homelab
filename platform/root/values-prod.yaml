@@ -62,6 +62,13 @@ cluster:
   r08:
     enabled: true
 
+  # 승인 규칙 플러그인(templates/cert-manager-approver-policy.yaml, D-207). values.yaml의 components.certManagerApproverPolicy.enabled도
+  # true일 때만 Application이 생긴다. 클러스터 값인 이유: 이 플러그인이 맡을 올리브 발급 기관(아래 olive.pki.enabled)이 켜진 클러스터에만 둔다.
+  # 운영은 올리브 발급 기관이 없어 false다. 운영에서 olive.pki.enabled를 켜는 PR이 이 값도 함께 켠다.
+  # 함정: 따옴표 없는 true·false만 받는다(templates/cluster-check.yaml). 문자열 "false"는 켬으로 읽힌다.
+  certManagerApproverPolicy:
+    enabled: false
+
   # 올리브(templates/olive.yaml이 platform/olive로 넘긴다). 클러스터마다 켜짐과 내부 인증서의 켜짐·세대를 따로 정한다(D-116).
   # enabled: 이 클러스터에서 켠다. values.yaml의 components.olive.enabled도 true일 때만 olive Application이 생긴다.
   #   클러스터 값인 이유: VM에서 먼저 켜고 인증서를 처음 발급한 뒤 운영을 켠다. 공용 값이면 VM을 켜는 PR이 운영도 켠다.
