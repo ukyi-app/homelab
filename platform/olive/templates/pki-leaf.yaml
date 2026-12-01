@@ -4,13 +4,14 @@
 dnsNames는 실행기의 OLIVE_SUPERVISOR_SERVER_NAME과 같아야 한다(templates/executor-deployments.yaml).
 rotationPolicy Always: 갱신마다 새 개인 키를 만든다. 발급 기관과 달리 leaf는 갱신해도 신뢰 기준이 바뀌지 않는다.
 issuerRef는 지금 서명하는 세대의 ClusterIssuer다. activeGeneration을 바꾸면 세 leaf가 새 세대로 다시 발급된다(templates/pki-ca.yaml).
-wave 1: 발급 기관(wave 0) 뒤, Deployment(wave 2) 앞. 발급되지 않으면 Deployment까지 가지 않는다.
+내용(수명, 키, 용도, SAN, 발급 기관)은 승인 규칙(templates/pki-policy.yaml)과 같은 helper olive.pki.leaf에서 받는다. 규칙에 맞지 않는 요청은 서명되지 않는다.
+wave 1: 발급 기관과 승인 규칙(wave 0) 뒤, Deployment(wave 2) 앞. 발급되지 않으면 Deployment까지 가지 않는다.
 */}}
 {{- if .Values.pki.enabled }}
 {{- $leaf := .Values.pki.leaf }}
-{{- $issuer := include "olive.pki.issuerName" .Values.pki.ca.activeGeneration }}
 {{- range (include "olive.targets" . | fromYaml).items }}
 {{- $tls := ternary $.Values.supervisor.tls (index $.Values.executors .id).tls (eq .kind "supervisor") }}
+{{- $s := include "olive.pki.leaf" (dict "root" $ "target" .) | fromYaml }}
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
@@ -23,25 +24,22 @@ metadata:
     argocd.argoproj.io/sync-wave: "1"
 spec:
   secretName: {{ include "olive.tlsSecretName" (dict "root" $ "tls" $tls) }}
-  duration: {{ printf "%dh" (int $leaf.durationHours) }}
+  duration: {{ $s.duration }}
   renewBefore: {{ printf "%dh" (int $leaf.renewBeforeHours) }}
   privateKey:
-    algorithm: ECDSA
-    size: 256
+    algorithm: {{ $s.privateKey.algorithm }}
+    size: {{ int $s.privateKey.size }}
     encoding: PKCS8
     rotationPolicy: Always
   usages:
-    - digital signature
-    - {{ include "olive.pki.usage" . }}
+    {{- toYaml $s.usages | nindent 4 }}
   uris:
-    - {{ include "olive.pki.uri" . }}
-  {{- if eq .kind "supervisor" }}
+    {{- toYaml $s.uris | nindent 4 }}
+  {{- with $s.dnsNames }}
   dnsNames:
-    - {{ include "olive.pki.dnsName" . }}
+    {{- toYaml . | nindent 4 }}
   {{- end }}
   issuerRef:
-    group: cert-manager.io
-    kind: ClusterIssuer
-    name: {{ $issuer }}
+    {{- toYaml $s.issuerRef | nindent 4 }}
 {{- end }}
 {{- end }}

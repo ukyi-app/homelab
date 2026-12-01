@@ -64,7 +64,9 @@ cluster:
 
   # 승인 규칙 플러그인(templates/cert-manager-approver-policy.yaml, D-207). values.yaml의 components.certManagerApproverPolicy.enabled도
   # true일 때만 Application이 생긴다. 클러스터 값인 이유: 이 플러그인이 맡을 올리브 발급 기관(아래 olive.pki.enabled)이 켜진 클러스터에만 둔다.
-  # 운영은 올리브 발급 기관이 없어 false다. 운영에서 olive.pki.enabled를 켜는 PR이 이 값도 함께 켠다.
+  # 운영은 올리브 발급 기관이 없어 false다. 운영에서 olive.pki.enabled를 켜는 PR이 이 값도 함께 켠다(짝은 CI tools/ci/olive.ts olive-pki-approver가 본다).
+  # 함정: 켜면 그 클러스터의 cert-manager 기본 승인자도 네임스페이스 Issuer만 승인하도록 좁혀진다(templates/cert-manager.yaml, 같은 helper).
+  # 켜는 순간부터 ClusterIssuer 요청은 플러그인 규칙에 맞아야 서명된다.
   # 함정: 따옴표 없는 true·false만 받는다(templates/cluster-check.yaml). 문자열 "false"는 켬으로 읽힌다.
   certManagerApproverPolicy:
     enabled: false
