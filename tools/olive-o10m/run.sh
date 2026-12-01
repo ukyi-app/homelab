@@ -10,13 +10,15 @@
 #   run.sh step <단계> [기다릴 초]   쓰기(kubectl exec -c control): 실행기에 단계 이름 하나를 넘긴다(body-term은 전에 API 상태를 남긴다)
 #   run.sh show <단계>              쓰기(kubectl exec -c control): 끝난 단계의 결과를 다시 본다
 #   run.sh gate                    쓰기(kubectl exec -c control): 세대 기록과 장부 끝(제어 컨테이너가 떠 있을 때만. 멈춰 있으면 logs)
-#   run.sh body <단계>              쓰기(kubectl exec -c body): status, hide, after-restart, after-body-term, shm
+#   run.sh body <단계>              쓰기(kubectl exec -c body): status, hide, after-restart, after-body-term, shm,
+#                                  env-read(exec 계통이 본체 환경을 열 수 있는가. 가짜 토큰 세대에서만)
 #   run.sh submit <작업>            쓰기(kubectl exec): 검사 요청 하나를 낸다. cred(제어), body-cred·body-hide·body-procs(본체). 요청 ID를 찍는다
 #                                  prog-term(claude 변형만): 본체 PID 1이 자기가 띄운 프로그램에 SIGTERM 하나(claude-exit-keys 뒤)
 #   run.sh result <요청 ID> [초]    읽기(kubectl logs): 그 파드·컨테이너 로그에서 요청 결과 묶음을 회수한다(exec 없음)
 #   run.sh show-req <요청 ID>       쓰기(kubectl exec -c control): 제어 쪽 요청의 근거 글 전체(검사가 끝난 뒤에만)
 #   run.sh body-only-check         읽기(kubectl get): step body-term 전에 남긴 상태와 지금을 견줘 본체만 다시 떴는지 본다
 #   run.sh claude-judge            쓰기(kubectl exec -c control ctl.sh show claude-*)+읽기(logs -c body): 첫 화면·(다) 끝내기 키·종료 요청 판정
+#   run.sh audit-logs              로컬만: 표준 입력의 자격으로 기록 폴더(O10M_LOG_DIR) 전체를 훑어 건수만 찍는다(실행 뒤)
 #   (step은 배포된 본체 변형을 먼저 읽는다. claude 변형에 셸 단계(relay·false-exit·plant·body-term)를, 셸 변형에 claude-* 단계를
 #    넘기지 않는다)
 #
@@ -32,7 +34,7 @@ LOG_DIR=${O10M_LOG_DIR:-$HOME/.local/state/olive-o10m/run}
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 usage() {
-  sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
 }
 
@@ -208,7 +210,7 @@ case "$cmd" in
   body)
     step=${2:-}
     case "$step" in
-      status | hide | after-restart | after-body-term | shm)
+      status | hide | after-restart | after-body-term | shm | env-read)
         kubectl -n "$NS" exec deploy/o10m-session -c body -- bash /opt/o10m/bctl.sh "$step" 2>&1 | keep "body-$step"
         ;;
       *) usage ;;
@@ -347,13 +349,33 @@ case "$cmd" in
     : >"$LOG_DIR/$t-claude-ui.txt"
     # 종료 요청 뒤 제어 쪽 확인(claude-term)이 아직 돌지 않았으면 판정기가 종료-요청을 판단 필요로 닫는다.
     for s in claude-first claude-exit-keys claude-term; do
-      kubectl -n "$NS" exec "$name" -c control -- bash /opt/o10m/ctl.sh show "$s" 2>&1 | strip_ctrl >>"$LOG_DIR/$t-claude-ui.txt" || true
+      kubectl -n "$NS" exec "$name" -c control -- bash /opt/o10m/ctl.sh show "$s" 2>&1 | strip_ctrl >"$LOG_DIR/$t-$s.txt" || true
+      cat "$LOG_DIR/$t-$s.txt" >>"$LOG_DIR/$t-claude-ui.txt"
     done
     kubectl -n "$NS" logs "$name" -c body --tail=-1 2>&1 | strip_ctrl >"$LOG_DIR/$t-body-log.txt" || true
-    gen=$(sed -n 's/^시작 [^ ]* 세대 \([0-9a-f]\{12\}\) .*/\1/p' "$LOG_DIR/$t-claude-ui.txt" | head -n 1)
+    # 세대는 끝내기 키 결과(claude-exit-keys)에서 읽는다. /c/out의 단계 결과는 세대를 넘어 남으므로, claude-first가 다른 세대의
+    # 것이면 이 세대의 첫 화면 증거가 없다. 그때는 판정하지 않는다(이 세대에서 claude-first부터 다시 돈다).
+    # kubectl logs는 지금 컨테이너의 로그만 읽는다(--previous 아님). 본체만 다시 뜬 뒤에는 앞 본체의 o10mc 줄이 없다.
+    gen_of() { sed -n 's/^시작 [^ ]* 세대 \([0-9a-f]\{12\}\) .*/\1/p' "$1" | head -n 1; }
+    gen=$(gen_of "$LOG_DIR/$t-claude-exit-keys.txt") gen1=$(gen_of "$LOG_DIR/$t-claude-first.txt")
     echo "파드 $name uid $uid 세대 ${gen:-?} 핀 $ver ${sha:0:16}"
+    if [ -z "$gen" ] || [ "$gen" != "$gen1" ]; then
+      echo "claude-exit-keys 세대(${gen:-없음})와 claude-first 세대(${gen1:-없음})가 다르다. 이 세대에서 claude-first부터 다시 돈다" >&2
+      exit 6
+    fi
     python3 -I "$HERE/claude-judge.py" "$uid" "${gen:-unknown}" "$sha" "$ver" "$LOG_DIR/$t-claude-ui.txt" "$LOG_DIR/$t-body-log.txt" 2>&1 |
       keep claude-judge
+    ;;
+  audit-logs)
+    # 실행 뒤 기록 폴더 전체를 진짜 값으로 훑는다. 값은 표준 입력으로만 받고(cred-put과 같다), 건수만 찍는다(파일 이름도 찍지 않는다).
+    # 예: infisical run … -- sh -c 'printf %s "$CLAUDE_CODE_OAUTH_TOKEN" | tools/olive-o10m/run.sh audit-logs'
+    # 출력은 기록 폴더에 남기지 않는다(훑는 대상을 바꾸지 않게).
+    unset CLAUDE_CODE_OAUTH_TOKEN
+    if [ -t 0 ]; then
+      echo "거절: 표준 입력이 단말이다. 값을 파이프로 넘긴다(위 예)" >&2
+      exit 2
+    fi
+    python3 -I -B "$HERE/audit.py" "$LOG_DIR"
     ;;
   *) usage ;;
 esac

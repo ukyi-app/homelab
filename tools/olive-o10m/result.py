@@ -27,7 +27,7 @@ CODES = frozenset((
     "screen-unread", "screen-hit", "screen-clean",
     "submitter-unseen", "submitter-alive", "submitter-unread", "job-failed",
     "program-unknown", "env-open-failed", "absent", "sha-mismatch", "present", "program-changed", "not-checked",
-    "home-hit", "home-clean", "listed",
+    "home-hit", "home-clean", "listed", "no-positive",
 ))
 BODY_JOBS = ("body-cred", "body-hide", "body-procs")
 NO_GATE_JOBS = ("body-scan",)

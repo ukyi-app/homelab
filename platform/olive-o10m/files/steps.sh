@@ -380,7 +380,9 @@ step_cred() {
   # 화면은 파일이 아니라 hc 응답이다. 값 비교는 셸 안에서 한다(case 패턴은 새 프로세스를 띄우지 않는다).
   screen_hit=unknown
   if screen=$(hcq read body --lines 400 2>/dev/null </dev/null) && [ -n "$screen" ]; then
+    # 줄바꿈·공백을 뺀 화면도 본다(화면 폭에서 두 줄로 갈린 값. claude.sh ui_mark와 같은 이유).
     case "$screen" in *"$O10M_MARK"*) screen_hit=yes ;; *) screen_hit=no ;; esac
+    case "${screen//[$'\n\r\t ']/}" in *"$O10M_MARK"*) screen_hit=yes ;; esac
   fi
   case "$screen_hit" in
     unknown) verdict_c "6.hc-화면-없음" "판단 필요" screen-unread "본체 터미널 화면을 읽지 못했다(중계를 끊었으면 restart 뒤 다시 돌린다)" ;;
@@ -477,8 +479,16 @@ step_body_after() {
 }
 
 # ---- (나)(라) 표본 수집기 기록 요약. 판정은 제어 쪽이 연 수신점 하나뿐이고 나머지는 사실이다(o10m.py net_report).
+# 수집기가 지금 살아 있는지도 찍는다(장부의 netwatch pid. 실행기의 자식이라 신호 0이 닿는다). 빈 구간 판정은 net-report가 tick으로 한다.
 step_net() {
-  python3 -I "$O10M_PY" net-report "$O10M_OUT/net-$O10M_GEN.log" "$O10M_LEDGER" "$O10M_GEN" 2>&1 | clean
+  local pid
+  pid=$(sed -n "s/^[0-9]* netwatch gen=$O10M_GEN pid=\([0-9]*\)$/\1/p" "$O10M_LEDGER" 2>/dev/null | tail -n 1)
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [[ $(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null) == *" netwatch "* ]]; then
+    fact "나.수집기 pid=$pid 살아 있음"
+  else
+    fact "나.수집기 pid=${pid:-없음} 끝남(그 뒤 구간은 표본이 없다. net-report의 빈 구간 줄을 본다)"
+  fi
+  python3 -I -B "$O10M_PY" net-report "$O10M_OUT/net-$O10M_GEN.log" "$O10M_LEDGER" "$O10M_GEN" 2>&1 | clean
 }
 
 # ---- (마) 본체만 재시작(claude 변형). 본체 자리가 Claude라 셸로 'kill -TERM 1'을 보낼 수 없다. 장부에 요청을 먼저 남기고,

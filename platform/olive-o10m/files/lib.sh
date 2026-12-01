@@ -85,6 +85,13 @@ logline() { printf '%s\n' "$*" >&3 2>/dev/null; }
 # 단계 표시. 표본 수집기 기록(net 단계)을 이 시각으로 나눈다. 시각은 장부와 같은 ns다.
 phase_mark() { ledger "phase $1 gen=$O10M_GEN"; }
 # cred_count [세대]: 장부에 적힌 자격 전달 횟수. 세대를 주면 그 세대만.
+# cred_shape_ok <값>: 자격 값의 모양(공백·제어 문자 없는 ASCII 8~4096바이트, o10m.py CRED_RE와 같다).
+# 길이는 산술로, 글자는 반복 상한 없는 정규식으로 나눠 본다. 이미지의 bash는 musl 정규식이라 {n,m}의 m이 255를 넘으면
+# 컴파일되지 않고 [[ =~ ]]가 2를 돌려준다(모든 값이 거절된다). 함수 호출이라 값이 argv에 실리지 않는다.
+cred_shape_ok() {
+  local LC_ALL=C
+  ((${#1} >= 8 && ${#1} <= 4096)) && [[ $1 =~ ^[!-~]+$ ]]
+}
 cred_count() {
   if [ -n "${1:-}" ]; then grep -c " cred-delivered gen=$1 " "$O10M_LEDGER" 2>/dev/null; else grep -c ' cred-delivered ' "$O10M_LEDGER" 2>/dev/null; fi
 }

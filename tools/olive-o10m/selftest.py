@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""O10 첫 단계 측정 도구의 자체 시험. 클러스터·네트워크 없이 돈다. 쓰는 법: python3 -I tools/olive-o10m/selftest.py
+"""O10 첫 단계 측정 도구의 자체 시험. 클러스터·네트워크 없이 돈다. 쓰는 법: python3 -I -B tools/olive-o10m/selftest.py
+필수 검사 ci의 한 단계다(tools/ci/main.ts "olive-o10m selftest").
 
 가짜 토큰은 진짜 토큰과 같은 꼴(sk-ant-oat01-…)이고 이메일은 예시 도메인이다. 코드 안에서 조각을 이어 만든다(저장소의 비밀 검사기가
 가짜 값을 진짜로 잡지 않게). 검사기·정제기·회수기가 이 값을 모두 잡고 가리는지, 판정이 계획의 읽는 기준대로 나오는지 본다.
@@ -7,10 +8,16 @@
 import importlib.util
 import json
 import os
+import re
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+
+# 불러온 모듈의 바이트코드를 작업 트리에 남기지 않는다(-I는 PYTHONDONTWRITEBYTECODE를 읽지 않는다).
+sys.dont_write_bytecode = True
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -30,6 +37,8 @@ san = load("sanitize", os.path.join(HERE, "sanitize.py"))
 result = load("result", os.path.join(HERE, "result.py"))
 judge = load("claude_judge", os.path.join(HERE, "claude-judge.py"))
 mcp = load("mcp", os.path.join(FILES, "mcp.py"))
+audit = load("audit", os.path.join(HERE, "audit.py"))
+CHART = os.path.dirname(FILES)
 
 FAKE = "sk-" + "ant-" + "oat01-" + "Q7x" * 30 + "_-AA"
 OTHER = "sk-" + "ant-" + "oat01-" + "Zz" * 20
@@ -64,6 +73,86 @@ class Mask(unittest.TestCase):
                            stdout=subprocess.PIPE, check=True)
         self.assertNotIn(b"sk-ant-", p.stdout)
         self.assertNotIn(EMAIL.encode(), p.stdout)
+
+
+    def cases(self):
+        # 리뷰에서 빠져나간 꼴: 40자 뒤 줄바꿈, 4자 뒤 줄바꿈, JSON \u002d 이스케이프, 가운데 색 코드, 가운데 공백.
+        return {
+            "nl40": f"x {FAKE[:40]}\n{FAKE[40:]} y\n",
+            "nl4": f"x {FAKE[:4]}\n{FAKE[4:]} y\n",
+            "json": '{"v": "' + FAKE.replace("-", "\\u002d") + '"}\n',
+            "esc": f"{FAKE[:50]}\x1b[0m{FAKE[50:]}\n",
+            "space": f"{FAKE[:50]} {FAKE[50:]}\n",
+            "noprefix": "tail " + FAKE[7:] + "\n",
+        }
+
+    def assert_masked(self, out):
+        left = [FAKE[i:i + 10] for i in range(len(FAKE) - 10) if FAKE[i:i + 10] in out]
+        self.assertEqual(left, [], out)
+        self.assertNotIn("sk-ant-", out)
+
+    def test_split_token_masked_whole_and_pod(self):
+        for name, text in self.cases().items():
+            with self.subTest(name):
+                self.assert_masked(san.sanitize(text.encode()).decode())
+                self.assert_masked(o10m.sanitize_text(text.encode()))
+
+    def test_split_token_masked_streaming(self):
+        # 실제 쓰는 길(run.sh strip_ctrl)은 줄을 이어 받는 프로세스다. 두 줄에 걸친 토큰이 앞 줄이 나간 뒤에도 가려지는지.
+        for name, text in self.cases().items():
+            with self.subTest(name):
+                p = subprocess.run([sys.executable, "-I", "-B", os.path.join(HERE, "sanitize.py")],
+                                   input=("head\n" + text + "tail\n").encode(), stdout=subprocess.PIPE, check=True)
+                out = p.stdout.decode()
+                self.assert_masked(out)
+                # 접두 꼴은 공백·줄바꿈을 건너 이어 보므로 토큰 뒤 낱말(다음 줄 포함)까지 가려질 수 있다. 줄 수와 앞 줄은 그대로다.
+                self.assertTrue(out.startswith("head\n"), out)
+                self.assertEqual(out.count("\n"), text.count("\n") + 2, out)
+
+    def test_hash_and_prose_not_masked(self):
+        text = "id containerd://" + "ab12" * 16 + " ok\n" + "the quick brown fox jumps over the lazy dog again and again\n"
+        self.assertEqual(san.sanitize(text.encode()).decode(), text)
+
+    def test_pattern_code_same_in_both_files(self):
+        def block(path):
+            t = open(path, encoding="utf-8").read()
+            return t[t.index("DROP_CATEGORIES = "):t.index("# ---- 꼴 코드 끝")]
+        self.assertEqual(block(O10M_PY), block(os.path.join(HERE, "sanitize.py")))
+
+
+class Shell(unittest.TestCase):
+    def test_no_regex_repeat_over_musl_limit(self):
+        # 파드 안 bash는 musl 정규식이다. 반복 상한(RE_DUP_MAX)이 255라 {n,m}의 수가 그보다 크면 [[ =~ ]]가 늘 2를 돌려준다.
+        files = [os.path.join(FILES, f) for f in os.listdir(FILES) if f.endswith(".sh")]
+        tdir = os.path.join(CHART, "templates")
+        files += [os.path.join(tdir, f) for f in os.listdir(tdir)]
+        bad = []
+        for p in files:
+            with open(p, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            for i, line in enumerate(lines, 1):
+                for m in re.finditer(r"\{(\d+)(?:,(\d*))?\}", line):
+                    if any(int(x) > 255 for x in m.groups() if x):
+                        bad.append(f"{os.path.relpath(p, ROOT)}:{i}")
+        self.assertGreater(len(files), 5)
+        self.assertEqual(bad, [])
+
+    def test_cred_shape_ok(self):
+        lib = os.path.join(FILES, "lib.sh")
+
+        def ok(v):
+            r = subprocess.run(["bash", "-c", '. "$1"; IFS= read -r -d "" v; cred_shape_ok "$v"', "_", lib],
+                               input=v.encode() + b"\0", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return r.returncode == 0
+        self.assertTrue(ok(FAKE))
+        self.assertTrue(ok("A" * 8))
+        self.assertTrue(ok("A" * 4096))
+        for bad in ("A" * 7, "A" * 4097, FAKE + " x", FAKE + "\t", "é" * 8, ""):
+            self.assertFalse(ok(bad), bad[:12])
+
+    def test_control_uses_shape_function(self):
+        text = open(os.path.join(FILES, "control.sh"), encoding="utf-8").read()
+        self.assertIn('! cred_shape_ok "$v"', text)
 
 
 class Scan(unittest.TestCase):
@@ -131,6 +220,24 @@ class Report(unittest.TestCase):
         self.assertIn("결과 가.HOME-파일 됨", text)
         self.assertIn("결과 가.HOME-밖-본체-파일-없음 됨", text)
         self.assertIn("결과 가.PID1-환경-argv-없음 됨", text)
+
+    def test_running_without_holder_is_undecided(self):
+        # 양성 대조: 프로그램이 도는데 그 환경에서 값을 못 찾았으면 검사기가 볼 곳을 봤다는 증거가 없다.
+        lines = ["summary files=10 procs=4 gone=0 unreadable=0 self=9"]
+        text = "\n".join(o10m.body_cred_report(FAKE.encode(), lines, "request", "running"))
+        self.assertEqual(text.count("(이유 no-positive)"), 3, text)
+        self.assertNotIn(" 됨 — ", text)
+        text = "\n".join(o10m.body_cred_report(FAKE.encode(), lines + ["environ 55 proc"], "request", "running"))
+        self.assertEqual(text.count(" 됨 — "), 3, text)
+
+    def test_tokenish_home_name_is_hashed(self):
+        name = "Q7x" * 20
+        text = f"사실 home-file gen={GEN} rel=.claude/{name} mode=600 size=1 mtime_ns=2"
+        pub = "\n".join(o10m.publish_lines("body-scan", POD, GEN, "eeeeeeeeeeee", "5", text))
+        self.assertNotIn(name, pub)
+        self.assertIn("rel=h:", pub)
+        text = f"사실 home-file gen={GEN} rel=.claude/.credentials.json mode=600 size=1 mtime_ns=2"
+        self.assertIn("rel=.claude/.credentials.json", "\n".join(o10m.publish_lines("body-scan", POD, GEN, "eeeeeeeeeeee", "5", text)))
 
     def test_no_needle_is_undecided(self):
         text = "\n".join(o10m.body_cred_report(b"", [], "request", "none"))
@@ -211,11 +318,63 @@ class Env(unittest.TestCase):
     def test_managed_settings(self):
         s = json.load(open(os.path.join(FILES, "managed-settings.json")))
         m = json.load(open(os.path.join(FILES, "managed-mcp.json")))
-        for t in ("Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"):
+        # 지금 판의 도구 이름(공식 도구 표): 명령 실행, 파일 쓰기, 웹, 하위 에이전트·스킬, 파드 밖에 흔적을 남기는 도구.
+        for t in ("Bash", "PowerShell", "Monitor", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent",
+                  "Workflow", "Skill", "Artifact", "RemoteTrigger", "CronCreate", "PushNotification", "SendMessage",
+                  "SendUserFile"):
             self.assertIn(t, s["permissions"]["deny"])
+        self.assertIs(s["permissions"]["denyInsteadOfPrompting"], True)
+        self.assertEqual(s["permissions"]["disableBypassPermissionsMode"], "disable")
         self.assertEqual(s["permissions"]["allow"], ["mcp__o10m__plant"])
         self.assertEqual(list(m["mcpServers"]), ["o10m"])
         self.assertNotIn("--mcp-config", json.dumps(m))
+
+
+class Tools(unittest.TestCase):
+    def test_tryenv_prints_only_ok_or_errno(self):
+        p = subprocess.run([sys.executable, "-I", "-B", O10M_PY, "tryenv", str(os.getpid()), "999999999", "x"],
+                           stdout=subprocess.PIPE, check=True, env={"PATH": "/usr/bin:/bin", "SECRET_FOR_TEST": FAKE})
+        self.assertEqual(p.stdout.decode().splitlines(),
+                         [f"environ pid={os.getpid()} -> ok", "environ pid=999999999 -> ENOENT", "environ pid=? -> EINVAL"])
+        child = subprocess.Popen(["sleep", "5"], env={"SECRET_FOR_TEST": FAKE})
+        try:
+            p = subprocess.run([sys.executable, "-I", "-B", O10M_PY, "tryenv", str(child.pid)], stdout=subprocess.PIPE, check=True)
+        finally:
+            child.kill()
+            child.wait()
+        self.assertNotIn(b"sk-ant-", p.stdout)
+        self.assertNotIn(b"SECRET", p.stdout)
+
+    def test_audit_counts_only(self):
+        d = tempfile.mkdtemp(prefix="o10m-audit-")
+        for name, body in (("clean.txt", "nothing"), ("exact.txt", "a " + FAKE), ("split.txt", FAKE[:30] + "\n" + FAKE[30:])):
+            with open(os.path.join(d, name), "w") as f:
+                f.write(body)
+        self.assertEqual(audit.audit(FAKE.encode(), d), (3, 1, 1, 2, 0))
+        p = subprocess.run([sys.executable, "-I", "-B", os.path.join(HERE, "audit.py"), d], input=FAKE.encode() + b"\n",
+                           stdout=subprocess.PIPE)
+        self.assertEqual(p.returncode, 1)
+        self.assertNotIn(b"sk-ant-", p.stdout)
+        self.assertNotIn(b"exact.txt", p.stdout)
+        self.assertIn("결과 기록-폴더-값-없음 안 됨".encode(), p.stdout)
+
+    def test_cred_serve_listen_expires(self):
+        d = tempfile.mkdtemp(prefix="o10m-sock-")
+        path = os.path.join(d, "cred.sock")
+        t0 = time.monotonic()
+        self.assertIsNone(o10m.listen_once(path, 10002, lambda _m: None, limit_s=0.2))
+        self.assertLess(time.monotonic() - t0, 5)
+        self.assertFalse(os.path.exists(path))
+
+    def test_netwatch_names_follow_doc_table(self):
+        with open(os.path.join(CHART, "values.yaml"), encoding="utf-8") as f:
+            text = f.read()
+        block = text[text.index("netwatch:"):text.index("# 컨테이너 상한")]
+        names = re.findall(r"^    - (\S+)$", block, re.M)
+        self.assertLessEqual(len(names), 16)
+        for n in ("api.anthropic.com", "claude.ai", "platform.claude.com", "mcp-proxy.anthropic.com",
+                  "http-intake.logs.us5.datadoghq.com", "browser-intake-us5-datadoghq.com", "raw.githubusercontent.com"):
+            self.assertIn(n, names)
 
 
 class Net(unittest.TestCase):
@@ -241,21 +400,27 @@ class Net(unittest.TestCase):
         self.assertIn(("unix", "ABSTRACT", "@ctl-abs", 0, "-", 0, "5001"), e)
         self.assertFalse(any(x[2].startswith("/") for x in e), "경로 소켓은 넣지 않는다")
 
-    def log(self, who_listen, who_abs):
+    def log(self, who_listen, who_abs, extra=()):
         return "\n".join([
-            "100 start interval_ms=250 names=1",
+            "100 start interval_ms=250 names=1 tick_s=5",
             "101 dns api.anthropic.com 160.26.212.34",
             f"200 + tcp LISTEN 127.0.0.1 8080 0.0.0.0 0 4001 {who_listen}",
             "300 + tcp ESTABLISHED 10.42.0.5 50000 160.26.212.34 443 4002 not-control",
             "310 + tcp ESTABLISHED 10.42.0.5 50001 8.8.8.8 443 4003 not-control",
             f"320 + unix ABSTRACT @x 0 - 0 5001 {who_abs}",
             "330 + udp BOUND 0.0.0.0 40000 0.0.0.0 0 6001 control:python3",
+            "340 - udp BOUND 0.0.0.0 40000 0.0.0.0 0 6001 -",
+            "400 tick n=9 unread=0",
+            *extra,
         ])
 
+    LEDGER = f"150 phase first-screen gen={GEN}\n250 phase prompt1 gen={GEN}"
+
+    def report(self, log, ledger=None, now=450):
+        return "\n".join(o10m.net_report(log, self.LEDGER if ledger is None else ledger, GEN, now=now))
+
     def test_body_listener_is_not_fail(self):
-        ledger = f"150 phase first-screen gen={GEN}\n250 phase prompt1 gen={GEN}"
-        out = o10m.net_report(self.log("not-control", "not-control"), ledger, GEN)
-        text = "\n".join(out)
+        text = self.report(self.log("not-control", "not-control"))
         self.assertIn("결과 나.제어-수신점-없음 됨", text)
         self.assertIn("사실 나.수신점 tcp 127.0.0.1 8080 scope=loopback who=not-control 처음=first-screen", text)
         self.assertIn("이름=api.anthropic.com", text)
@@ -267,6 +432,69 @@ class Net(unittest.TestCase):
         self.assertIn("결과 나.제어-수신점-없음 안 됨", text)
         text = "\n".join(o10m.net_report(self.log("not-control", "control:python3"), "", GEN))
         self.assertIn("결과 나.제어-수신점-없음 안 됨", text)
+
+    def test_unknown_owner_is_undecided(self):
+        # 재현 B: 주인을 못 찾은 제어 쪽 소켓. 읽지 못한 제어 프로세스가 있던 표본이면 unknown이고 됨이 아니다.
+        self.assertIn("결과 나.제어-수신점-없음 판단 필요", self.report(self.log("unknown", "not-control")))
+        self.assertIn("결과 나.제어-수신점-없음 판단 필요", self.report(self.log("not-control", "unknown")))
+
+    def test_control_udp_long_lived_is_listener(self):
+        log = self.log("not-control", "not-control", ["410 + udp BOUND 0.0.0.0 5353 0.0.0.0 0 6002 control:python3"])
+        self.assertIn("결과 나.제어-수신점-없음 안 됨", self.report(log))
+        log = self.log("not-control", "not-control", ["410 + udp BOUND 0.0.0.0 45000 0.0.0.0 0 6003 control:python3"])
+        self.assertIn("결과 나.제어-수신점-없음 안 됨", self.report(log, now=420))
+
+    def test_collector_gap_is_undecided(self):
+        # 재현 C: start 한 줄 뒤 기록이 없다(수집기가 죽은 모양). 첫 단계부터 보고 시각까지 빈 구간이 상한을 넘는다.
+        text = self.report("100 start interval_ms=250 names=0 tick_s=5", now=150 + o10m.NET_GAP_NS + 1)
+        self.assertIn("결과 나.제어-수신점-없음 판단 필요", text)
+        self.assertIn("사실 나.수집기 빈-구간 1곳", text)
+        text = self.report(self.log("not-control", "not-control"), now=400 + o10m.NET_GAP_NS + 1)
+        self.assertIn("판단 필요", text.splitlines()[-1])
+
+    def test_connection_counted_once_per_socket(self):
+        # 재현 D: 같은 소켓이 SYN_SENT → ESTABLISHED로 두 줄.
+        log = "\n".join(["100 start interval_ms=250 names=0 tick_s=5",
+                         "200 + tcp SYN_SENT 10.42.0.5 50000 1.2.3.4 443 4002 not-control",
+                         "210 - tcp SYN_SENT 10.42.0.5 50000 1.2.3.4 443 4002 -",
+                         "210 + tcp ESTABLISHED 10.42.0.5 50000 1.2.3.4 443 4002 not-control",
+                         "300 tick n=4 unread=0"])
+        self.assertIn("연결수=1 ", self.report(log, now=310))
+
+    def test_sock_holders_counts_unreadable(self):
+        # 재현 E: fd 폴더를 읽지 못한 프로세스를 조용히 건너뛰지 않고 센다.
+        d = tempfile.mkdtemp(prefix="o10m-holders-")
+        for pid in ("5", "6"):
+            os.makedirs(os.path.join(d, pid, "fd"))
+            with open(os.path.join(d, pid, "comm"), "w") as f:
+                f.write("x\n")
+        os.symlink("socket:[777]", os.path.join(d, "5", "fd", "3"))
+        os.chmod(os.path.join(d, "6", "fd"), 0)
+        try:
+            own, unread = o10m.sock_holders(proc=d)
+        finally:
+            os.chmod(os.path.join(d, "6", "fd"), 0o700)
+        self.assertEqual(own, {"777": "control:x"})
+        self.assertEqual(unread, 0 if os.geteuid() == 0 else 1)
+        self.assertEqual(o10m.owner(("tcp", "LISTEN", "0.0.0.0", 1, "-", 0, "888"), own, 1), "unknown")
+        self.assertEqual(o10m.owner(("tcp", "LISTEN", "0.0.0.0", 1, "-", 0, "888"), own, 0), "not-control")
+
+    def test_netwatch_ticks_and_survives_errors(self):
+        d = tempfile.mkdtemp(prefix="o10m-netwatch-")
+        path = os.path.join(d, "net.log")
+        calls = {"n": 0}
+
+        def entries():
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise ValueError("bad sample")
+            return {("tcp", "LISTEN", "0.0.0.0", 9, "-", 0, "1")}
+        o10m.cmd_netwatch([path], tick_s=0, sleep=lambda _s: None, entries=entries, holders=lambda: ({}, 0), rounds=4)
+        lines = open(path).read().splitlines()
+        self.assertTrue(lines[0].split()[1] == "start", lines)
+        self.assertEqual(sum(" error ValueError" in ln for ln in lines), 1, lines)
+        self.assertGreaterEqual(sum(" tick " in ln for ln in lines), 2, lines)
+        self.assertEqual(calls["n"], 4)
 
     def test_no_log_is_undecided(self):
         self.assertIn("판단 필요", o10m.net_report("", "", GEN)[-1])
@@ -325,6 +553,29 @@ class Judge(unittest.TestCase):
     def test_ctrlc_not_exited(self):
         text = "\n".join(judge.judge(POD, GEN, self.SHA, "2.1.330", self.UI, self.body(9900000000)))
         self.assertIn("결과 다.Ctrl-C-두-번 안 됨", text)
+
+    def key_ui(self, t_check, closed):
+        return self.UI.replace("t_check_ns=6300000000 relay_closed_ns=1500000000",
+                               f"t_check_ns={t_check} relay_closed_ns={closed}")
+
+    def test_ctrlc_needs_relay_close(self):
+        # 재현 A: 본체 종료 줄만 있고 제어 쪽 중계 닫힘이 없다. 본체 줄은 같은 uid가 흉내 낼 수 있어 됨이 아니다.
+        cases = {
+            "closed-0": (6300000000, 0, "relay-mismatch"),
+            "closed-before-exit": (6300000000, 1300000000, "relay-mismatch"),
+            "closed-too-late": (6300000000, 4000000000, "relay-mismatch"),
+            "window-long": (9000000000, 1500000000, "window-long"),
+        }
+        for name, (tc, closed, code) in cases.items():
+            with self.subTest(name):
+                text = "\n".join(judge.judge(POD, GEN, self.SHA, "2.1.330", self.key_ui(tc, closed), self.body(1400000000)))
+                self.assertIn("결과 다.Ctrl-C-두-번 판단 필요", text)
+                self.assertIn(f"(이유 {code})", text)
+
+    def test_relay_closed_without_exit_line(self):
+        body = "\n".join(self.body(1).splitlines()[:2])
+        text = "\n".join(judge.judge(POD, GEN, self.SHA, "2.1.330", self.UI, body))
+        self.assertIn("결과 다.Ctrl-C-두-번 판단 필요 — 제어 쪽은 중계 닫힘을 봤는데", text)
 
 
 if __name__ == "__main__":

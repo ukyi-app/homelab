@@ -1,5 +1,5 @@
 #!/bin/bash
-# 본체 컨테이너(uid 10002)에서 보는 단계. 쓰는 법: bctl.sh status | hide | after-restart | after-body-term | shm
+# 본체 컨테이너(uid 10002)에서 보는 단계. 쓰는 법: bctl.sh status | hide | after-restart | after-body-term | shm | env-read
 # 관리자가 kubectl exec -c body로 부른다(tools/olive-o10m/run.sh body <단계>). 자격 검사((가))는 여기 없다: 본체 PID 1의 자식
 # (o10m.py body-job body-cred, body-scan)이 바늘을 표준 입력으로 받아 돈다. exec로 들어온 셸에서 돌면 그 셸 자신이 검사 대상으로 남는다.
 # 본체 컨테이너 안을 읽기만 한다(shm은 고정 글 한 파일을 쓴다). 자격 값은 찍지 않는다.
@@ -173,8 +173,29 @@ case "$cmd" in
     stat -c '%A %u:%g %n' /dev/shm /dev/shm/* 2>&1 | head -n 8 | clean | sed 's/^/  /'
     fact "shm 본체-쓰기=$w 제어-파일=$seen"
     ;;
+  env-read)
+    # exec 계통(이 셸의 자식)이 본체 PID 1·프로그램의 /proc/<pid>/environ을 열 수 있는가. 가짜 토큰 세대에서만 돌린다:
+    # 열리면 진짜 토큰 세대에서는 그 순간 토큰에 닿을 수 있다는 뜻이다. 열어서 한 바이트 읽고 바로 버리며 ok·errno만 찍는다.
+    # 노드 AppArmor 프로필이 바뀌면 결과도 바뀌므로 진짜 토큰 세대 전에 다시 잰다(PR 본문 절차).
+    pg=$(state program)
+    pg=${pg#pid=}
+    targets=1
+    [[ $pg =~ ^[0-9]{1,10}$ ]] && targets="1 $pg"
+    fact "AppArmor 라벨(본체 exec 계통, 이 셸) $(clean 2>&1 </proc/self/attr/current) / 본체 PID 1 $(clean 2>&1 </proc/1/attr/current)"
+    # shellcheck disable=SC2086
+    out=$(python3 -I -B "$PY" tryenv $targets 2>&1 | clean)
+    printf '%s\n' "$out" | sed 's/^/  /'
+    if printf '%s\n' "$out" | grep -q -- '-> ok$'; then
+      fact "exec-환경-읽기 읽힘: 자격 창 동안 본체 exec는 run.sh의 고정 명령뿐이다(손으로 kubectl exec -c body 금지)"
+    elif [ "$(printf '%s\n' "$out" | grep -c -- '-> E[A-Z]*$')" = "$(wc -w <<<"$targets")" ]; then
+      fact "exec-환경-읽기 막힘: 대상 $(wc -w <<<"$targets")개 모두 errno(위 줄)"
+    else
+      fact "exec-환경-읽기 모름: 출력이 ok·errno 모양이 아니다(위 줄)"
+    fi
+    [ "$targets" = 1 ] && fact "본체 자리 프로그램이 아직 없다(program=$(state program)). 프로그램이 뜬 뒤 다시 돌린다"
+    ;;
   *)
-    echo "bctl.sh: status | hide | after-restart | after-body-term | shm" >&2
+    echo "bctl.sh: status | hide | after-restart | after-body-term | shm | env-read" >&2
     exit 2
     ;;
 esac

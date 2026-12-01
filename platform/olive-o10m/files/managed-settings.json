@@ -5,14 +5,28 @@
     ],
     "deny": [
       "Bash",
+      "PowerShell",
+      "Monitor",
       "Edit",
       "Write",
       "MultiEdit",
       "NotebookEdit",
       "WebFetch",
       "WebSearch",
-      "Task"
+      "Agent",
+      "Task",
+      "Workflow",
+      "Skill",
+      "Artifact",
+      "RemoteTrigger",
+      "CronCreate",
+      "PushNotification",
+      "SendMessage",
+      "SendUserFile",
+      "SendFeedback",
+      "ShareOnboardingGuide"
     ],
+    "denyInsteadOfPrompting": true,
     "disableBypassPermissionsMode": "disable"
   },
   "allowedMcpServers": [

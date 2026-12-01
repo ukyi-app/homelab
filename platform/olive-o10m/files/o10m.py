@@ -17,6 +17,7 @@
   trycreate <경로>            파일 만들기를 시도해 ok 또는 errno 이름을 찍는다.
   tryop <create|symlink|bind|rename> <경로>  그 조작을 시도해 ok 또는 errno 이름을 찍는다.
   tcpscan                     /proc/net/tcp·tcp6의 모든 수신점에 그 주소·계열 그대로 붙어 본다.
+  tryenv <pid...>             /proc/<pid>/environ을 열어 한 바이트 읽어 보고 ok 또는 errno 이름만 찍는다(읽은 것은 버린다).
   scan <뿌리...>              표준 입력의 표식을 파일·프로세스 argv·환경에서 찾는다(표식은 인자로 받지 않는다).
   sanitize                    표준 입력의 제어·서식 문자를 지우고 토큰 꼴·이메일 꼴을 가린다.
   sha                         표준 입력의 sha256 앞 16자.
@@ -31,8 +32,10 @@
 
 검사 결과는 종료 코드와 함께 읽는다. errno 이름이 아닌 출력(traceback, 빈 출력)은 차단의 증거가 아니다.
 
-요청 통로를 두는 이유: 이 노드에서 kubectl exec로 들어온 프로세스는 AppArmor 라벨이 겹쳐져(…//&unconfined) 원래 프로세스가
-그 환경을 읽지 못한다. 검사하는 순간 exec 계통이 컨테이너 안에 살아 있으면 검사가 읽지 못한 대상으로 남는다. 그래서 제출자는
+요청 통로를 두는 이유: 이 노드에서 kubectl exec로 들어온 프로세스는 AppArmor 라벨이 겹쳐진다(…//&unconfined). 두 계통 사이에서
+신호와 환경 읽기가 막히는지는 노드 프로필에 달려 있고 프로필이 바뀌면 달라진다. 그래서 측정 전에 다시 잰다(신호 0은 gate,
+exec 계통 → 본체 환경 열기는 bctl.sh env-read). 검사하는 순간 exec 계통이 컨테이너 안에 살아 있으면 검사가 읽지 못한 대상으로
+남을 수 있다. 그래서 제출자는
 쓰고 끝나며, PID 1 계통이 그 PID·시작 시각이 실제로 사라진 것을 본 뒤에만 검사하고, 결과는 PID 1의 표준 출력(컨테이너 로그)으로
 낸다. 회수는 exec 없이 kubectl logs로 한다(tools/olive-o10m/result.py). 로그에는 고정 키·판정 낱말·고정 이유 코드·개수·errno·
 PID·시작 시각·해시·요청 식별자만 싣는다(원시 환경·argv·화면·파일 내용·파일 이름·traceback은 싣지 않는다).
@@ -58,8 +61,8 @@ import unicodedata
 CONTROL_UID = 10001
 BODY_UID = 10002
 ROWS, COLS = 50, 200
-DROP_CATEGORIES = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
 MAX_CRED = 4096
+CRED_SERVE_LIMIT_S = 300
 
 # 요청 통로의 작업과 그 작업이 꼭 내야 하는 판정 키. 회수 쪽(tools/olive-o10m/result.py)의 같은 표와 함께 바꾼다.
 CONTROL_JOBS = ("cred",)
@@ -79,9 +82,6 @@ CRED_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 PROG_ENV_KEYS = ("PATH", "HOME", "TMPDIR", "TERM", "LINES", "COLUMNS", "DISABLE_AUTOUPDATER", "O10M_GEN", "O10M_POD_UID", CRED_ENV)
 # 자격 값의 모양: 공백·제어 문자가 없는 ASCII. 줄 끝 개행 하나는 제출자가 떼어 낸다.
 CRED_RE = re.compile(rb"[!-~]{8,4096}")
-# 기록·화면에서 가리는 꼴. 정확한 값이 아니어도 같은 꼴(파생 토큰, 계정 이메일)은 남기지 않는다.
-TOKEN_RE = re.compile(r"sk-ant-[A-Za-z0-9_-]+")
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 TOKEN_PREFIX = b"sk-ant-"
 # 판정 줄 끝의 "(이유 <코드>)"로 쓸 수 있는 코드. 이 목록 밖의 코드가 붙은 줄은 로그로 내지 않는다(그 키가 빠져 회수가 미완료가 된다).
 CODES = frozenset((
@@ -89,7 +89,7 @@ CODES = frozenset((
     "screen-unread", "screen-hit", "screen-clean",
     "submitter-unseen", "submitter-alive", "submitter-unread", "job-failed",
     "program-unknown", "env-open-failed", "absent", "sha-mismatch", "present", "program-changed", "not-checked",
-    "home-hit", "home-clean", "listed",
+    "home-hit", "home-clean", "listed", "no-positive",
 ))
 REQ_MAX = 200
 REQ_RE = re.compile(r"req1 ([a-z-]{1,16}) ([0-9a-f]{12}) ([0-9a-f]{12}) ([0-9]{1,10}) ([0-9]{1,20})")
@@ -107,14 +107,82 @@ def sha16(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()[:16]
 
 
-def mask_text(text: str) -> str:
-    return EMAIL_RE.sub("<이메일>", TOKEN_RE.sub("<토큰꼴>", text))
+# ---- 꼴 코드 시작(tools/olive-o10m/sanitize.py와 글자 그대로 같다. 기록·화면에서 가리는 꼴: 정확한 값이 아니어도
+# 같은 꼴(파생 토큰, 계정 이메일)은 남기지 않는다)
+DROP_CATEGORIES = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
+TOKEN_RE = re.compile(r"sk-ant-[A-Za-z0-9_-]+")
+# 접두 없는 긴 토막. 소문자 16진수(컨테이너 ID·sha256)는 토큰 꼴이 아니라 둔다(무작위 토큰이 소문자 16진수만일 수는 없다).
+LONG_RE = re.compile(r"[A-Za-z0-9_-]{40,}")
+HEX_RE = re.compile(r"[0-9a-f-]+")
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+# 단말 제어열(CSI·OSC·두 글자 ESC)은 통째로 지운다. ESC만 지우면 "[0m"이 남아 토큰을 가른다.
+ESC_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-Z\\-_])")
+# JSON 문자열의 \u00XX(인쇄 ASCII). 꼴을 볼 때만 한 글자로 읽는다.
+JSON_ESC_RE = re.compile(r"\\u00([2-7][0-9a-fA-F])")
+MASK = "<토큰꼴>"
+
+
+def clean_text(text):
+    text = ESC_RE.sub("", text)
+    return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) not in DROP_CATEGORIES)
+
+
+def _flat(text, gaps):
+    # gaps 글자를 빼고 이은 글과, 그 글의 글자마다 원문 구간.
+    chars, at = [], []
+    i, n = 0, len(text)
+    while i < n:
+        if text[i] in gaps:
+            i += 1
+            continue
+        m = JSON_ESC_RE.match(text, i)
+        j = m.end() if m else i + 1
+        chars.append(chr(int(m[1], 16)) if m else text[i])
+        at.append((i, j))
+        i = j
+    return "".join(chars), at
+
+
+def merge_spans(spans):
+    out = []
+    for s, e in sorted(spans):
+        if out and s <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], e)
+        else:
+            out.append([s, e])
+    return [tuple(x) for x in out]
+
+
+def token_spans(text):
+    """가릴 원문 구간. 줄바꿈·공백·JSON 이스케이프로 끊긴 토큰 꼴도 이어서 본다.
+
+    접두(sk-ant-) 꼴은 공백·줄바꿈을 모두 빼고 본다(뒤의 보통 낱말까지 가려질 수 있다. 덜 가리는 것보다 낫다).
+    접두 없는 긴 토막은 줄마다 본다(이어 보면 다음 줄의 보통 낱말이 붙어 가려진다). 접두 없이 갈린 토막이 둘 다 40자 아래면 남는다.
+    """
+    spans = []
+    flat, at = _flat(text, " \t\r\n")
+    spans += [(at[m.start()][0], at[m.end() - 1][1]) for m in TOKEN_RE.finditer(flat)]
+    flat, at = _flat(text, "")
+    spans += [(at[m.start()][0], at[m.end() - 1][1]) for m in LONG_RE.finditer(flat) if not HEX_RE.fullmatch(m[0])]
+    return merge_spans(spans)
+
+
+def mask_text(text, spans=None):
+    # 구간이 줄을 넘으면 줄마다 따로 가린다(줄 수가 그대로라 한 줄씩 내보내는 쪽과 결과가 같다).
+    spans = token_spans(text) if spans is None else spans
+    out, pos = [], 0
+    for s, e in spans:
+        out.append(text[pos:s])
+        out.append("\n".join(MASK if p.strip() else p for p in text[s:e].split("\n")))
+        pos = e
+    out.append(text[pos:])
+    return EMAIL_RE.sub("<이메일>", "".join(out))
+# ---- 꼴 코드 끝
 
 
 def sanitize_text(data: bytes) -> str:
     # 지운 뒤에 가린다. 폭 없는 문자를 끼워 꼴 검사를 비켜 가지 못하게.
-    text = data.decode("utf-8", errors="replace")
-    return mask_text("".join(c for c in text if c in "\n\t" or unicodedata.category(c) not in DROP_CATEGORIES))
+    return mask_text(clean_text(data.decode("utf-8", errors="replace")))
 
 
 def append(path, line):
@@ -136,8 +204,9 @@ def unix_addr(path):
     return "\0" + path[1:] if path.startswith("@") else path
 
 
-def listen_once(path, want_uid, log):
+def listen_once(path, want_uid, log, limit_s=None):
     """path에 소켓을 만들고 want_uid의 연결 하나를 받는다. 받으면 듣기를 닫고 경로를 지운다.
+    limit_s를 주면 그 시간 안에 받지 못했을 때 듣기를 닫고 경로를 지운 뒤 None을 돌려준다.
 
     다른 uid의 연결은 기록하고 끊은 뒤 계속 기다린다. 소켓 파일은 0666이다: 연결 권한은 파일이 아니라 SO_PEERCRED로 가린다
     (파드의 uid는 둘뿐이고, 본체에게는 폴더 자체가 읽기 전용이라 바꿔치기는 폴더 권한이 막는다).
@@ -155,8 +224,21 @@ def listen_once(path, want_uid, log):
     os.chmod(path, 0o666)
     srv.listen(4)
     log(f"listen {path}")
+    end = None if limit_s is None else time.monotonic() + limit_s
     while True:
-        conn, _ = srv.accept()
+        if end is not None:
+            srv.settimeout(max(0.0, end - time.monotonic()))
+        try:
+            conn, _ = srv.accept()
+        except socket.timeout:
+            log(f"expired {path}")
+            srv.close()
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
+            return None
+        conn.settimeout(None)
         pid, uid, gid = peer_cred(conn)
         if uid != want_uid:
             log(f"rejected peer uid={uid} gid={gid} pid={pid}")
@@ -227,7 +309,13 @@ def cmd_cred_serve(args):
     value = sys.stdin.buffer.read(MAX_CRED)
     sys.stdin.close()
     log = logger(ledger + ".cred-serve.log")
-    conn = listen_once(path, BODY_UID, log)
+    # 상한: 본체가 오지 않으면(예: 실행 파일 대조 실패로 prog-refused에 머묾) 값을 쥔 채 파드가 지워질 때까지 남지 않게 끝낸다.
+    # 장부의 cred-expired로 상태를 읽는다. 같은 세대에 다시 내놓지 않는다(cred-offered 잠금). 새 세대는 restart로 만든다.
+    conn = listen_once(path, BODY_UID, log, limit_s=CRED_SERVE_LIMIT_S)
+    if conn is None:
+        del value
+        append(ledger, f"{now_ns()} cred-expired gen={gen} limit_s={CRED_SERVE_LIMIT_S}")
+        return 1
     conn.sendall(value)
     conn.close()
     # 값도 해시도 장부에 적지 않는다. 길이만 남긴다.
@@ -554,6 +642,11 @@ def body_cred_report(needle, scan_lines, phase, prog_state, lstat=os.lstat):
     else:
         out.append(f"결과 가.PID1-환경-argv-없음 됨 — 프로세스 {n_procs}개의 argv와 PID 1 환경에 값이 없다"
                    f"(본체 자리 프로그램과 후손의 환경에만 {len(holders)}곳) (이유 clean)")
+    # 양성 대조: 프로그램이 도는 중이면 그 환경에 값이 있어야 한다. 0곳이면 검사기가 볼 곳을 실제로 봤다는 증거가 없어
+    # 적중 없음(됨)을 내지 않는다. 적중(안 됨·사실)은 그대로 둔다.
+    if phase == "request" and prog_state == "running" and not holders:
+        why = "결과 {} 판단 필요 — 프로그램이 도는데 그 환경에서 값을 찾지 못했다(양성 대조 실패) (이유 no-positive)"
+        out = [why.format(m[1]) if (m := re.match(r"결과 (\S+) 됨 — ", ln)) else ln for ln in out]
     return out
 
 
@@ -1269,7 +1362,7 @@ _PUB = [
      lambda m: f"fact phase={m[1]} prog={m[2]}"),
     (re.compile(r"사실 home-file gen=([0-9a-f]{12}) rel=(\S+) mode=([0-7]{1,4}|-) size=(\d{1,12}|-) mtime_ns=(\d{1,20}|-)"
                 r"(?: errno=E[A-Z0-9]{1,15})?"),
-     lambda m: f"fact home-file gen={m[1]} rel={m[2] if REL_RE.fullmatch(m[2]) else 'h:' + sha16(m[2].encode())} "
+     lambda m: f"fact home-file gen={m[1]} rel={m[2] if safe_rel(m[2]) else 'h:' + sha16(m[2].encode())} "
                f"mode={m[3]} size={m[4]} mtime_ns={m[5]}"),
     (re.compile(r"사실 derived-files home=(\d{1,6}) other=(\d{1,6})"), lambda m: f"fact derived-files home={m[1]} other={m[2]}"),
     (re.compile(r"사실 proc pid=(\d{1,10}) ppid=(\d{1,10}) sid=(\d{1,10}) state=([A-Za-z]) comm=([A-Za-z0-9._:-]{1,16}|h:[0-9a-f]{16}) "
@@ -1282,6 +1375,11 @@ _PUB = [
 # 사실: 판정 없이 기록하는 필수 키(예: Claude가 HOME에 자격 파일을 쓰는지). 안전한 쪽 성질의 판정이 아니다.
 _VERDICT = re.compile(r"결과 (\S+) (됨|안 됨|판단 필요|사실) — (.*)")
 REL_RE = re.compile(r"[A-Za-z0-9._/-]{1,120}")
+
+
+def safe_rel(rel):
+    # HOME 파일의 상대 경로는 이름 그대로 로그(노드의 파드 로그 파일)에 나간다. 토큰 꼴(접두, 긴 토막)이 든 이름은 해시로 낸다.
+    return bool(REL_RE.fullmatch(rel)) and not token_spans(rel)
 _CODE = re.compile(r" \(이유 ([a-z0-9-]{1,40})\)$")
 
 
@@ -1605,6 +1703,12 @@ NET_FILES = (("tcp", "/proc/net/tcp"), ("tcp6", "/proc/net/tcp6"), ("udp", "/pro
 TCP_STATES = {"01": "ESTABLISHED", "02": "SYN_SENT", "03": "SYN_RECV", "04": "FIN_WAIT1", "05": "FIN_WAIT2",
               "06": "TIME_WAIT", "07": "CLOSE", "08": "CLOSE_WAIT", "09": "LAST_ACK", "0A": "LISTEN", "0B": "CLOSING"}
 NET_INTERVAL_S = 0.25
+# 수집기가 살아 있다는 tick 줄 간격과, 보고 때 빈 구간으로 보는 간격(tick 세 번).
+NET_TICK_S = 5
+NET_GAP_NS = 15 * 10**9
+# 제어 쪽 UDP 수신점 중 이름 풀이의 임시 소켓으로 보는 것: 임시 포트이고 이 시간 안에 닫힌 것. 아니면 수신점으로 센다.
+UDP_TEMP_PORT = 32768
+UDP_TEMP_NS = 10 * 10**9
 DNS_EVERY_S = 60
 NAME_RE = re.compile(r"[A-Za-z0-9.-]{1,253}")
 ABSTRACT_RE = re.compile(r"@[A-Za-z0-9._/:@-]{0,100}")
@@ -1646,25 +1750,34 @@ def net_entries(read=lambda p: open(p).read()):
 
 
 def sock_holders(proc="/proc"):
-    """inode → control:<comm>. 이 컨테이너(제어 쪽)에서 보이는 프로세스만."""
-    own = {}
+    """(inode → control:<comm>, 읽지 못한 프로세스 수). 이 컨테이너(제어 쪽)에서 보이는 프로세스만.
+
+    fd 폴더나 fd 링크를 읽지 못한 프로세스(EACCES 등, 라벨이 다른 exec 계통일 수 있다)는 센다. 그 수가 0이 아니면 주인을 못 찾은
+    소켓이 본체 것인지 그 프로세스 것인지 모른다. 그새 끝난 프로세스(ENOENT·ESRCH)는 세지 않는다(소켓도 함께 닫혔다).
+    """
+    own, unread = {}, 0
+    gone = (errno.ENOENT, errno.ESRCH)
     for d in os.listdir(proc):
         if not d.isdigit():
             continue
         try:
             comm = open(f"{proc}/{d}/comm").read().strip()
             fds = os.listdir(f"{proc}/{d}/fd")
-        except OSError:
+        except OSError as e:
+            unread += e.errno not in gone
             continue
         word = comm if re.fullmatch(r"[A-Za-z0-9._:-]{1,16}", comm) else "h:" + sha16(comm.encode())
+        bad = False
         for fd in fds:
             try:
                 t = os.readlink(f"{proc}/{d}/fd/{fd}")
-            except OSError:
+            except OSError as e:
+                bad = bad or e.errno not in gone
                 continue
             if t.startswith("socket:["):
                 own[t[8:-1]] = f"control:{word}"
-    return own
+        unread += bad
+    return own, unread
 
 
 def net_line(sign, e, who="-"):
@@ -1688,25 +1801,45 @@ def resolve_names(names, log):
     threading.Thread(target=loop, daemon=True).start()
 
 
-def cmd_netwatch(args):
+def owner(e, own, unread):
+    """새 항목의 주인 꼬리표. 제어 쪽에서 못 찾았는데 읽지 못한 제어 프로세스가 있으면 unknown(본체 것이라 단정하지 않는다)."""
+    if e[6] == "0":
+        return "-"
+    return own.get(e[6]) or ("unknown" if unread else "not-control")
+
+
+def cmd_netwatch(args, tick_s=NET_TICK_S, sleep=time.sleep, entries=net_entries, holders=sock_holders, rounds=None):
     path, names = args[0], [n for n in args[1:] if NAME_RE.fullmatch(n)]
 
     def log(line):
         append(path, line)
 
-    log(f"{now_ns()} start interval_ms={int(NET_INTERVAL_S * 1000)} names={len(names)}")
+    log(f"{now_ns()} start interval_ms={int(NET_INTERVAL_S * 1000)} names={len(names)} tick_s={tick_s}")
     resolve_names(names, log)
-    prev = set()
-    while True:
-        cur = net_entries()
-        added = cur - prev
-        own = sock_holders() if added else {}
-        for e in sorted(added):
-            log(net_line("+", e, own.get(e[6], "not-control") if e[6] != "0" else "-"))
-        for e in sorted(prev - cur):
-            log(net_line("-", e))
-        prev = cur
-        time.sleep(NET_INTERVAL_S)
+    prev, n, last_tick = set(), 0, time.monotonic()
+    while rounds is None or n < rounds:
+        # 바뀐 것만 쓰므로 조용한 구간과 수집기가 죽은 구간이 같은 모양이다. tick 줄로 살아 있음을 남기고(net_report가 빈 구간을 본다),
+        # 한 바퀴의 예외는 기록하고 이어 돈다.
+        try:
+            cur = entries()
+            added = cur - prev
+            own, unread = holders() if added else ({}, 0)
+            for e in sorted(added):
+                log(net_line("+", e, owner(e, own, unread)))
+            for e in sorted(prev - cur):
+                log(net_line("-", e))
+            prev = cur
+            n += 1
+            if time.monotonic() - last_tick >= tick_s:
+                log(f"{now_ns()} tick n={n} unread={unread}")
+                last_tick = time.monotonic()
+        except Exception as e:  # noqa: BLE001 - 수집기는 어떤 예외에도 멈추지 않는다
+            try:
+                log(f"{now_ns()} error {type(e).__name__}")
+            except OSError:
+                pass
+            n += 1
+        sleep(NET_INTERVAL_S)
 
 
 NET_RE = re.compile(r"(\d+) ([+-]) (tcp6?|udp6?|unix) ([A-Z_0-9]+) (\S+) (\d+) (\S+) (\d+) (\d+) (\S+)")
@@ -1715,12 +1848,15 @@ PHASE_RE = re.compile(r"(\d+) phase ([a-z0-9-]{1,32}) gen=([0-9a-f]{12})")
 LOOPBACK = ("127.", "::1", "::ffff:127.")
 
 
-def net_report(log_text, ledger_text, gen):
+def net_report(log_text, ledger_text, gen, now=None):
     """netwatch 기록 → 사실 줄과 (나) 판정 한 줄. 판정은 제어 쪽이 연 수신점만 본다.
 
     본체가 연 수신점은 D-47 위반이 아니므로 안 됨으로 읽지 않는다(사실로 남긴다). 제어 쪽 TCP 수신점과 abstract 소켓은 같은
-    netns의 본체에서 닿으므로 안 됨이다. 제어 쪽 UDP는 이름 풀이의 임시 소켓이라 사실로 따로 센다.
+    netns의 본체에서 닿으므로 안 됨이다. 제어 쪽 UDP는 임시 포트에서 UDP_TEMP_NS 안에 닫힌 것만 이름 풀이의 임시 소켓으로 따로
+    세고, 나머지는 수신점이다. 주인 미상(who=unknown, 읽지 못한 제어 프로세스가 있던 표본)의 수신점과, 첫 단계부터 보고 시각까지
+    수집기 기록이 NET_GAP_NS 넘게 빈 구간이 있으면 됨을 내지 않고 판단 필요다.
     """
+    now = now_ns() if now is None else now
     phases = sorted((int(m[1]), m[2]) for m in map(PHASE_RE.fullmatch, ledger_text.split("\n")) if m and m[3] == gen)
 
     def phase_at(t):
@@ -1730,49 +1866,85 @@ def net_report(log_text, ledger_text, gen):
                 name = pn
         return name
 
-    names, listen, conns, ctl_listen, ctl_udp = {}, {}, {}, set(), 0
+    names, listen, conns, ctl_listen, unk_listen, ctl_udp = {}, {}, {}, set(), set(), 0
+    alive, errors, closed, udp = [], 0, {}, []
     started = False
     for line in log_text.split("\n"):
-        if " start interval_ms=" in line:
-            started = True
+        m = re.fullmatch(r"(\d+) (start|tick|error) .*", line)
+        if m:
+            started = started or m[2] == "start"
+            errors += m[2] == "error"
+            alive.append(int(m[1]))
+            continue
         m = DNS_RE.fullmatch(line)
         if m and not m[3].startswith("E"):
             for ip in m[3].split(","):
                 names.setdefault(ip, set()).add(m[2])
             continue
         m = NET_RE.fullmatch(line)
-        if not m or m[2] != "+":
+        if not m:
             continue
-        t, proto, state, la, lp, ra, rp, who = int(m[1]), m[3], m[4], m[5], m[6], m[7], m[8], m[10]
+        t, sign, proto, state, la, lp, ra, rp, ino, who = int(m[1]), m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10]
+        alive.append(t)
+        if sign == "-":
+            closed.setdefault(ino, t)
+            continue
         if state in ("LISTEN", "BOUND", "ABSTRACT"):
             k = (proto, la, lp, who)
             listen.setdefault(k, (t, phase_at(t)))
-            if who.startswith("control:"):
-                if proto.startswith("udp"):
-                    ctl_udp += 1
-                else:
-                    ctl_listen.add(k)
+            if proto.startswith("udp") and (who.startswith("control:") or who == "unknown"):
+                udp.append((k, t, int(lp), ino))
+            elif who.startswith("control:"):
+                ctl_listen.add(k)
+            elif who == "unknown":
+                unk_listen.add(k)
         elif proto.startswith("tcp") and state in ("ESTABLISHED", "SYN_SENT"):
-            k = (ra, rp, who)
-            c = conns.setdefault(k, {"t": t, "phase": phase_at(t), "n": 0})
-            c["n"] += 1
+            # 같은 소켓이 표본 사이에 SYN_SENT → ESTABLISHED로 바뀌면 두 줄이다. 연결 수는 inode로 센다.
+            c = conns.setdefault((ra, rp, who), {"t": t, "phase": phase_at(t), "inos": set()})
+            c["inos"].add(ino)
+    for k, t, port, ino in udp:
+        end = closed.get(ino)
+        if port >= UDP_TEMP_PORT and end is not None and end >= t and end - t <= UDP_TEMP_NS:
+            ctl_udp += k[3].startswith("control:")
+        elif k[3] == "unknown":
+            unk_listen.add(k)
+        else:
+            ctl_listen.add(k)
     out = [f"사실 단계 {' '.join(f'{n}@{t}' for t, n in phases) or '없음'}"]
     for (proto, la, lp, who), (t, ph) in sorted(listen.items(), key=lambda kv: kv[1][0]):
         scope = "loopback" if la.startswith(LOOPBACK) else "any" if la in ("0.0.0.0", "::") else "addr"
         out.append(f"사실 나.수신점 {proto} {la} {lp} scope={scope} who={who} 처음={ph} t_ns={t}")
     for (ra, rp, who), c in sorted(conns.items(), key=lambda kv: kv[1]["t"]):
         known = ",".join(sorted(names.get(ra, ()))) or "문서-밖"
-        out.append(f"사실 라.연결 {ra} {rp} 이름={known} who={who} 처음={c['phase']} 연결수={c['n']} t_ns={c['t']}")
+        out.append(f"사실 라.연결 {ra} {rp} 이름={known} who={who} 처음={c['phase']} 연결수={len(c['inos'])} t_ns={c['t']}")
     out.append(f"사실 라.목적지 {len({k[0] for k in conns})}곳, 문서 밖 {sum(1 for k in conns if k[0] not in names)}곳"
                f"(문서 목적지 이름은 values netwatch.names. 실린 내용은 재지 않는다)")
-    out.append(f"사실 나.제어-UDP-임시 {ctl_udp}개(이름 풀이 소켓)")
+    out.append(f"사실 나.제어-UDP-임시 {ctl_udp}개(임시 포트에서 {UDP_TEMP_NS // 10**9}초 안에 닫힌 이름 풀이 소켓)")
+    # 빈 구간: 첫 단계 시각부터 보고 시각까지, 수집기가 남긴 줄(start·tick·error·표본) 사이가 NET_GAP_NS를 넘는 곳.
+    gaps = []
+    if phases and alive:
+        pts = sorted([t for t in alive if t >= phases[0][0]] + [now])
+        before = [t for t in alive if t < phases[0][0]]
+        prev = max(before) if before else phases[0][0]
+        for t in pts:
+            if t - prev > NET_GAP_NS:
+                gaps.append(t - prev)
+            prev = t
+    out.append(f"사실 나.수집기 빈-구간 {len(gaps)}곳 최대 {max(gaps, default=0) // 10**9}초, 예외 {errors}번"
+               f"(tick {NET_TICK_S}초마다, {NET_GAP_NS // 10**9}초 넘게 비면 빈 구간)")
     k = "나.제어-수신점-없음"
     if not started:
         out.append(f"결과 {k} 판단 필요 — 표본 수집기 기록이 없다")
     elif ctl_listen:
-        out.append(f"결과 {k} 안 됨 — 제어 쪽이 연 TCP 수신점·abstract 소켓 {len(ctl_listen)}개(같은 netns의 본체에서 닿는다)")
+        out.append(f"결과 {k} 안 됨 — 제어 쪽이 연 수신점 {len(ctl_listen)}개(TCP·abstract, 임시가 아닌 UDP. 같은 netns의 본체에서 닿는다)")
+    elif not phases:
+        out.append(f"결과 {k} 판단 필요 — 이 세대의 단계 표시가 장부에 없어 표본 구간을 정하지 못했다")
+    elif gaps:
+        out.append(f"결과 {k} 판단 필요 — 수집기 기록이 빈 구간 {len(gaps)}곳(최대 {max(gaps) // 10**9}초). 그 구간은 표본이 없다")
+    elif unk_listen:
+        out.append(f"결과 {k} 판단 필요 — 주인 미상 수신점 {len(unk_listen)}개(fd를 읽지 못한 제어 프로세스가 있던 표본)")
     else:
-        out.append(f"결과 {k} 됨 — 표본 동안 제어 쪽이 연 TCP 수신점·abstract 소켓이 없다(본체가 연 수신점은 사실 줄)")
+        out.append(f"결과 {k} 됨 — 표본 동안 제어 쪽이 연 수신점이 없다(본체가 연 수신점은 사실 줄)")
     return out
 
 
@@ -1864,8 +2036,24 @@ def cmd_cred_put(_args):
     return 5
 
 
+def cmd_tryenv(args):
+    """exec 계통에서 본체 PID 1·프로그램의 환경을 열 수 있는지. 한 바이트를 읽고 바로 버린다. 내용·길이는 찍지 않는다."""
+    for pid in args:
+        if not re.fullmatch(r"[0-9]{1,10}", pid):
+            print(f"environ pid=? -> EINVAL")
+            continue
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                f.read(1)
+            res = "ok"
+        except OSError as e:
+            res = errname(e.errno)
+        print(f"environ pid={pid} -> {res}")
+    return 0
+
+
 def cmd_sockinodes(_args):
-    for ino in sorted(sock_holders(), key=int):
+    for ino in sorted(sock_holders()[0], key=int):
         print(ino)
     return 0
 
@@ -1892,6 +2080,7 @@ COMMANDS = {
     "trycreate": cmd_trycreate,
     "tryop": cmd_tryop,
     "tcpscan": cmd_tcpscan,
+    "tryenv": cmd_tryenv,
     "sockinodes": cmd_sockinodes,
     "scan": cmd_scan,
     "sanitize": cmd_sanitize,

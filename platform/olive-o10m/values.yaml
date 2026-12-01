@@ -44,15 +44,27 @@ claude:
   size: 367484168
   memoryLimit: 512Mi
 
-# (라) 표본 수집기가 연결 상대 IP를 이름에 맞출 문서 목적지(D-49의 네트워크 요구 문서). 제어 쪽이 60초마다 풀어 기록한다.
-# 이 목록 밖 상대는 "문서-밖"으로 따로 적는다(판정이 아니다). 켜기 전에 문서의 지금 목록과 대조한다.
+# (라) 표본 수집기가 연결 상대 IP를 이름에 맞출 문서 목적지(D-49의 네트워크 요구 문서, Claude Code 네트워크 설정 문서의
+# "Network access requirements" 표에서 와일드카드가 아닌 이름 전부, 2026-12-01 기준). 제어 쪽이 60초마다 풀어 기록한다.
+# 이 목록 밖 상대는 "문서-밖"으로 따로 적는다(판정이 아니다). 켜기 전에 문서의 지금 표와 대조한다. schema 상한은 16개다.
 netwatch:
   names:
     - api.anthropic.com
-    - statsig.anthropic.com
     - claude.ai
+    - claude.com
+    - platform.claude.com
+    - sso.claude.com
+    - mcp-proxy.anthropic.com
     - downloads.claude.ai
+    - storage.googleapis.com
+    - registry.npmjs.org
+    - bridge.claudeusercontent.com
+    - github.com
+    - raw.githubusercontent.com
     - http-intake.logs.us5.datadoghq.com
+    - browser-intake-us5-datadoghq.com
+    - formulae.brew.sh
+    - code.claude.com
 
 # 컨테이너 상한. 본체에 따로 상한을 두어 본체의 메모리 초과가 제어 쪽을 죽이지 않게 한다(반박 검토 §2.4).
 control:

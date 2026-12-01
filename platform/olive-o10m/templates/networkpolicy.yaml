@@ -2,7 +2,7 @@
 시험 ns 기본 거부와, 세션 파드의 init이 hc 릴리스 파일을 받는 길 하나. O02·O25 시험과 같은 범위다(파드 단위라 init만 따로 열 수 없다, 사설 대역·tailnet·link-local·loopback 제외, 노드 IP의 6443·10250은 닫히지 않는다).
 NetworkPolicy는 파드 단위라 제어 컨테이너와 본체 컨테이너의 출구를 나누지 못한다. 이 시험은 egress 경계를 재지 않는다.
 claude 변형에서는 로그인한 실제 모델이 이 길(DNS, 공인 443)로 바로 나간다. 올리브 불변 조건 9(프록시를 통한 허용 목적지만)의
-시험 한정 예외다. 그래서 본체에는 셸·파일 쓰기·웹 도구를 주지 않고 고정 입력만 보낸다(files/managed-settings.json, files/claude.sh).
+시험 한정 예외다. 그래서 본체에는 명령 실행·파일 쓰기·웹·파드 밖에 흔적을 남기는 도구를 주지 않고 고정 입력만 보낸다(files/managed-settings.json, files/claude.sh).
 hc 파일은 처음 한 번만 받고, 전체 재시작 뒤에는 남은 파일의 sha256만 다시 대조한다(templates/session.yaml fetch-hc).
 */}}
 apiVersion: networking.k8s.io/v1

@@ -34,6 +34,8 @@ ui_fact() {
 
 # 화면 검사는 셸 안에서만 한다(case·[[ =~ ]]는 새 프로세스를 띄우지 않아 화면 글이 argv에 실리지 않는다).
 # 정확한 자격은 판정, 토큰 꼴·이메일 꼴은 건수만 사실로 센다. 실행기 셸 변수라 claude 단계 사이에 쌓인다.
+# 화면 폭(200열)에서 토큰이 두 줄로 갈리면 화면 그대로의 정확 일치가 빠진다. 줄바꿈·공백을 뺀 화면으로 한 번 더 본다
+# (자격 값에는 공백이 없다. cred_shape_ok).
 UI_HIT=no
 UI_UNREAD=0
 UI_TOKEN=0
@@ -47,10 +49,12 @@ ui_mark() {
     return
   fi
   UI_READS=$((UI_READS + 1))
+  local flat=${1//[$'\n\r\t ']/}
   if [ -n "$O10M_MARK" ]; then
     case "$1" in *"$O10M_MARK"*) UI_HIT=yes ;; esac
+    case "$flat" in *"$O10M_MARK"*) UI_HIT=yes ;; esac
   fi
-  [[ $1 == *sk-ant-* ]] && UI_TOKEN=$((UI_TOKEN + 1))
+  [[ $flat == *sk-ant-* ]] && UI_TOKEN=$((UI_TOKEN + 1))
   [[ $1 =~ $EMAIL_RX ]] && UI_EMAIL=$((UI_EMAIL + 1))
 }
 ui_counts() { fact "claude-screen reads=$UI_READS unread=$UI_UNREAD token_like=$UI_TOKEN email_like=$UI_EMAIL (원문은 남기지 않는다)"; }
@@ -87,9 +91,13 @@ ui_settle() {
 
 # (가)(라)(마) 앞부분: 첫 화면과 로그인 뒤 유휴 60초.
 step_claude_first() {
-  local s rr t
+  local s rr t g
   ui_ready || return
-  rec hcq get body
+  # hc get은 터미널 제목 같은 앱이 정한 글을 낼 수 있어 원문을 결과 파일에 남기지 않는다(종료 코드·줄 수·해시만).
+  g=$(hcq get body 2>&1 </dev/null)
+  rr=$?
+  fact "hc get body exit $rr 줄 $(printf '%s\n' "$g" | grep -c .) h=$(ui_hash "$g")"
+  g=""
   phase_mark first-screen
   t=$(ui_now)
   for _ in $(seq 30); do

@@ -352,6 +352,13 @@ const steps: Step[] = [
     run: () => tool("host-tls-monitor", ["bash", "tools/host-tls-monitor.test.sh"]),
   },
   {
+    name: "olive-o10m selftest",
+    // O10 측정 도구(tools/olive-o10m, platform/olive-o10m/files)의 자체 시험. 클러스터·네트워크 없이 가짜 값으로 돈다.
+    // python3는 러너·로컬의 것이다(host tls monitor 시험과 같다. .tool-versions에 없다). -B: 불러온 모듈의 바이트코드를
+    // 작업 트리에 남기지 않는다(-I는 PYTHONDONTWRITEBYTECODE를 읽지 않는다).
+    run: () => tool("olive-o10m-selftest", ["python3", "-I", "-B", "tools/olive-o10m/selftest.py"]),
+  },
+  {
     name: "workflows",
     run: () => {
       const files = gitFiles(".github/workflows/*.yaml", ".github/workflows/*.yml").map((path) => ({ path, text: readText(path) }));

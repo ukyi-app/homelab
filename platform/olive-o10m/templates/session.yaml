@@ -280,7 +280,8 @@ spec:
             - name: claude-bin
               mountPath: /opt/claude
               readOnly: true
-            # 관리 설정(Linux의 고정 경로). 셸·파일 쓰기·웹 도구를 끄고 시험 MCP 서버 하나만 붙인다. --mcp-config를 쓰지 않는다
+            # 관리 설정(Linux의 고정 경로). 명령 실행(Bash·PowerShell·Monitor)·파일 쓰기·웹·하위 에이전트·파드 밖에 흔적을 남기는
+            # 도구를 거부하고(권한 창을 띄우지 않고 거절해 고정 입력 단계가 멈추지 않게) 시험 MCP 서버 하나만 붙인다. --mcp-config를 쓰지 않는다
             # (넣으면 시작 때 끝난다). 본체는 이 폴더를 바꾸지 못하고, 사용자·프로젝트 설정은 관리 설정의 거부를 풀지 못한다.
             - name: managed
               mountPath: /etc/claude-code

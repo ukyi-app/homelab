@@ -136,7 +136,7 @@ receive_cred() {
   IFS= read -r -d '' -t 10 -u "$fd" v
   rc=$?
   exec {fd}<&-
-  if [ "$rc" -ne 0 ] || ! [[ $v =~ ^[!-~]{8,4096}$ ]]; then
+  if [ "$rc" -ne 0 ] || ! cred_shape_ok "$v"; then
     ledger "cred-refused gen=$O10M_GEN reason=bad-value rc=$rc len=${#v}"
     logline "o10m: cred-put refused gen=$O10M_GEN reason=bad-value"
     v=""

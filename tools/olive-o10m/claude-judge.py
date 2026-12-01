@@ -11,7 +11,7 @@
 화면 문구는 판정에 쓰지 않는다(버전마다 바뀐다). 볼 대상이 없거나 읽지 못하면 "판단 필요"다.
 
 (다) 끝내기 키는 단계마다 한 줄이다: Ctrl-C 두 번, Ctrl-D 두 번, /exit. 키 뒤 5초(확인 시각) 안에 본체 PID 1이 프로그램 종료를
-봤으면 됨, 못 봤으면 안 됨이다. 앞 단계에서 끝나 보내지 않은 키는 판단 필요(not-run)다. O10의 "끝내기"를 무엇으로 볼지는 관리자가
+봤고 제어 쪽 중계 닫힘이 그 뒤 2초 안이면 됨, 종료를 못 봤으면 안 됨이다. 앞 단계에서 끝나 보내지 않은 키는 판단 필요(not-run)다. O10의 "끝내기"를 무엇으로 볼지는 관리자가
 정하지 않았다(spec §5.3). 그래서 키 결과와 종료 요청 결과를 나란히 내고 묶음 판정은 하지 않는다.
 """
 import re
@@ -37,6 +37,9 @@ TERM_LIMIT_NS = 5 * 10**9
 # (같은 노드의 같은 시계). 앞선 닫힘은 다른 원인(제어 쪽 relay 끝, hc kill)이라 됨의 근거로 쓰지 않는다.
 # 뒤쪽 허용 차이: 둘 사이에는 select 한 바퀴(1초)가 들어갈 수 있다.
 CLOSE_SLACK_NS = 2 * 10**9
+# (다) 키의 확인 창 상한. 키 둘(0.3초 간격)과 5초 기다림에 hc 호출 여유를 더한 값이다. hcq의 상한은 20초라 확인 시각이
+# 늦어질 수 있고, 창이 길면 "5초 안에 끝났다"가 아니므로 됨을 내지 않는다.
+KEY_WINDOW_NS = 7 * 10**9
 # SIGTERM에 응한 종료로 보는 상태. Claude Code는 SIGTERM에 핸들러가 있어 exit 143으로 끝났다(실측). 기본 처리면 signal:15다.
 TERM_OK = ("exit:143", "signal:15")
 
@@ -132,7 +135,18 @@ def judge(pod, gen, pin_sha, pin_ver, ui_text, body_text):
         elif exit_t is not None and exit_t < st["t"]:
             put(key, "판단 필요", "already-exited", "키 전에 프로그램이 끝나 있었다")
         elif exit_t is not None and exit_t <= st["tc"] and (sent is None or exit_t < sent):
-            put(key, "됨", "exited", f"키 뒤 {(exit_t - st['t']) // 10**6}ms에 {status}로 끝났다(제어 쪽 중계 닫힘 {st['closed'] or '없음'})")
+            # 본체 줄(prog-exit)은 같은 uid가 흉내 낼 수 있는 보조 증거다. 제어 쪽 중계 닫힘이 본체 종료 뒤 2초 안·확인 시각 앞이고,
+            # 확인 창이 상한 안일 때만 됨이다(종료 요청 판정과 같은 두 출처 묶기).
+            c = st["closed"]
+            if st["tc"] - st["t"] > KEY_WINDOW_NS:
+                put(key, "판단 필요", "window-long", f"키 뒤 확인까지 {(st['tc'] - st['t']) // 10**6}ms(상한 {KEY_WINDOW_NS // 10**9}초)")
+            elif not (0 < c <= st["tc"] and 0 <= c - exit_t <= CLOSE_SLACK_NS):
+                put(key, "판단 필요", "relay-mismatch",
+                    f"본체 종료 줄은 키 뒤 {(exit_t - st['t']) // 10**6}ms인데 제어 쪽 중계 닫힘이 그 뒤 2초 안·확인 시각 앞이 아니다(닫힘 {c or '없음'})")
+            else:
+                put(key, "됨", "exited", f"키 뒤 {(exit_t - st['t']) // 10**6}ms에 {status}로 끝났고 제어 쪽이 {(c - st['t']) // 10**6}ms에 중계 닫힘을 봤다")
+        elif exit_t is None and 0 < st["closed"] <= st["tc"]:
+            put(key, "판단 필요", "relay-closed-no-exit", "제어 쪽은 중계 닫힘을 봤는데 본체 PID 1의 종료 줄이 없다")
         else:
             put(key, "안 됨", "not-exited", f"키 뒤 {(st['tc'] - st['t']) // 10**9}초 안에 본체 PID 1이 종료를 보지 못했다")
         if isinstance(st, dict):
