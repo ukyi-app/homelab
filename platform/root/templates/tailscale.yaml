@@ -21,10 +21,10 @@ metadata:
 spec:
   project: platform
   sources:
-    # 1.104.1. 출처: pkgs.tailscale.com/helmcharts.
+    # 1.104.7. 출처: pkgs.tailscale.com/helmcharts.
     - repoURL: https://pkgs.tailscale.com/helmcharts
       chart: tailscale-operator
-      targetRevision: 1.104.1
+      targetRevision: 1.104.7
       helm:
         valuesObject:
           # CRD를 차트 템플릿으로 설치한다(차트가 Helm crds/ 방식을 쓰지 않아 업그레이드 때 CRD도 바뀐다).
@@ -34,8 +34,8 @@ spec:
             hostname: {{ printf "%stailscale-operator" $ts.prefix | quote }}
             image:
               # Docker Hub 멀티 아키텍처 index digest. 태그는 아래 renovate 줄이 기준이다.
-              # renovate: image=docker.io/tailscale/k8s-operator:v1.104.1
-              digest: sha256:38351d6333edc490a832b27b244665d40f4a5fe1765ade76af2264c99dbbfe0e
+              # renovate: image=docker.io/tailscale/k8s-operator:v1.104.7
+              digest: sha256:51ba104ff02afcc39f93189415c8b2f44fb6037e8592d626bfa52c3c8afc02f6
             resources:
               requests:
                 cpu: 25m
@@ -55,8 +55,8 @@ spec:
           proxyConfig:
             image:
               # Docker Hub 멀티 아키텍처 index digest. 태그는 아래 renovate 줄이 기준이다.
-              # renovate: image=docker.io/tailscale/tailscale:v1.104.1
-              digest: sha256:87c55d6be56ad85b3d8bceca5f87f73de288c609131460dd1be1874c250cc41d
+              # renovate: image=docker.io/tailscale/tailscale:v1.104.7
+              digest: sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4
             # 모든 프록시에 메모리 상한(platform/tailscale/templates/proxyclass.yaml).
             defaultProxyClass: homelab-proxy
           # kube-apiserver를 tailnet에 내지 않는다.
