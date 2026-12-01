@@ -29,7 +29,7 @@ defaults:
 
 jobs:
   ci:
-    # NUC와 같은 amd64라 로컬 mise와 같은 linux x64 바이너리를 쓴다.
+    # 호스트와 같은 amd64라 로컬 mise와 같은 linux x64 바이너리를 쓴다.
     runs-on: ubuntu-24.04
     # 기본 상한은 6시간이다. 멈춘 job이 필수 검사를 그만큼 붙잡지 않게 한다.
     timeout-minutes: 15
