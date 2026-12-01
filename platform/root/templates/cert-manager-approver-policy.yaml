@@ -26,7 +26,9 @@ metadata:
 spec:
   project: platform
   source:
-    # v0.29.0. 출처: charts.jetstack.io index. cert-manager v1.15 이상이 필요하다(installation 문서). 공식 호환 표는 없다.
+    # v0.29.0. 출처: charts.jetstack.io index. 공식 호환 표는 없다. v0.29.0은 cert-manager Go 모듈 v1.21.3으로 빌드됐다(go.mod).
+    # 함정: 설치 문서의 "cert-manager v1.15 이상"은 cert-manager 차트 값 disableAutoApproval에만 걸린다. 기본 승인자를
+    # 끄지 않고 함께 두는 이 설치와는 무관하고, 이 플러그인의 최소 cert-manager 판도 아니다.
     repoURL: https://charts.jetstack.io
     chart: cert-manager-approver-policy
     targetRevision: v0.29.0

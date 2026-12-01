@@ -765,6 +765,7 @@ homelab/                          (목표 예시)
 | External Secrets Operator | Infisical provider, Universal Auth | v2.13.0, chart 2.13.0(Kubernetes 1.36 지원)[S20][S24] | Application의 chart semver | -8 operator, -7 ClusterSecretStore | `kubectl get clustersecretstore` 모두 `Ready=True`(E3 뒤 `infisical-platform`·`infisical-apps` 둘, E4b 뒤 `infisical-sandbox` 포함 셋) |
 | cert-manager | 클러스터 안 인증서만(Barman plugin TLS)[S33] | 미검증(E4) | chart semver | -7 | `kubectl -n cert-manager get deploy` Ready, 시험 Certificate Ready |
 | CNPG operator + Barman Cloud Plugin | 공식 차트 | operator 1.30.1(chart `cloudnative-pg` 0.29.1), plugin v0.15.1(chart 0.8.1)[S36]. 2026-10-23에도 최신(T11) | chart semver + 이미지 digest(sidecar 포함) | -6 | `kubectl -n cnpg-system get deploy` Ready |
+| cert-manager-approver-policy | 올리브 ClusterIssuer 요청 승인(D-207). VM만 켜고 운영은 꺼 둔다(`cluster.certManagerApproverPolicy.enabled`) | v0.29.0 | chart semver + 이미지 digest | -6 | `kubectl -n cert-manager get deploy cert-manager-approver-policy` Ready |
 | Traefik | 공개 HTTP 라우팅만, Service는 ClusterIP | 미검증(E4) | chart semver | -5 | `kubectl -n traefik get deploy` Ready, 시험 Ingress 응답 |
 | cloudflared | 원격 관리 터널 커넥터 | 2026.10.1(2026.8.0·8.1은 쓰지 말라는 경고)[S133] | 이미지 태그 + digest | -5 | 커넥터 `/ready` 200, `curl -sI https://<시험 host>.ukyi.app` |
 | Tailscale operator | 내부 UI Ingress(`*.ts.net`) | chart 1.104.7[S114][S116] | chart semver | -5 | operator Ready, Ingress `status.loadBalancer.ingress[0].hostname`이 `*.ts.net` |
