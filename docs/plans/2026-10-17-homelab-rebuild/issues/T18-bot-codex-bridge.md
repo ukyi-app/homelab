@@ -2,6 +2,7 @@
 
 - 단계: P4 봇 V1
 - 상태: 완료 (2026-11-06 사용자 확인. 판정은 봇 저장소 `docs/ai-bot/VERIFICATION.md` "T18 완료 판정", HANDOFF는 private `homelab-bot-ops`의 `handoffs/codex-bridge.md`. 작업 레인은 owner·`homelab-smoke`만 열려 있고 R08 수신 경로는 운영에서 켜져 있으며 활성 연결은 없다. 운영 not_run은 로컬 증거와 해소 티켓 T19·T21. 로컬·mock 구현 병합 2026-10-29, 봇 저장소 PR #9 `1dba78e`, 시험 347. 공개 저장소 내용으로 구독 모델을 부르는 작업의 D-14 차단 조건은 2026-11-04 해제(Claude 구독 프로필). 결정 4건은 2026-11-04 사용자 확정(Claude 실행기 기준, 봇 저장소 `docs/ai-bot/DECISIONS.md` "T18 결정 (Claude 실행기 기준)": R08 읽기 전용 알림, 작업 레인 자격 분리는 파드 실측 먼저(실패하면 API 키 + LLM gateway 전까지 작업 레인 닫음), 작업 레인을 열 때 파드 둘, 작업별 `CLAUDE_CONFIG_DIR`). 작업 레인 격리 파드 실측 통과(2026-11-04): 기본 보안 설정에서는 bwrap이 돌지 않아, 사용자가 전용 Localhost seccomp·AppArmor 프로필을 골랐고 진짜 토큰 시험에서 샌드박스 Bash의 토큰 노출 0건(대조군 1건). 유닉스 소켓 차단 없음·Ubuntu `bwrap` 프로필 의존·호스트 프로필 유지는 사용자 수용. 근거는 봇 저장소 `docs/ai-bot/VERIFICATION.md` "T18 작업 레인 격리 파드 실측"·`DECISIONS.md` "(2) 파드 실측 결과와 대가 수용". 운영 반영(호스트 프로필, 이미지 bubblewrap·socat, 작업 레인 설정·파드)은 2026-11-05 끝. 작업 레인 차트는 꺼진 채 준비(할 일 7-4), 할 일 6 정리 방식 확정(2026-11-05))
+- 태그 표기: 2026-12-01 호스트 태그를 `tag:host`로 바꾸면서 이 문서의 지난 태그 이름도 새 이름으로 맞췄다. 그날 실제로 쓴 이름은 커밋 기록에 있다.
 - 명세: [../spec.md](../spec.md)
 - Blocked by: T16a(착수), T16b(완료)
   - 착수: [T16a](T16a-bot-foundation-local.md) 뒤. 작업자 계약(T16a)에 Codex 어댑터를 붙이는 로컬·mock 구현을 시작한다(V1 범위 조정 안 3).
@@ -43,7 +44,7 @@
 - **플랫폼 구현과 켜는 순서:** `platform/bot-slot`의 `r08.enabled`(기본 꺼짐)와 `infra/tailscale/policy.hujson`을 먼저 병합한다. owner가 `infra/tailscale`을 apply한 뒤에 root 클러스터 값 `cluster.r08.enabled`(운영만 `true`)와 봇 `EXTERNAL_TASK_EVENTS_ENABLED`·`EXTERNAL_TASK_ENVIRONMENT`를 켜는 PR을 낸다. 순서를 어기면 bot-slot과 root가 Progressing에 머문다(설계 C.8).
 - **상태:** 운영에서 켬(사용자 승인 2026-11-06), VM 꺼짐. 한 앱 DB 복원 뒤에는 봇 `EXTERNAL_TASK_RESTORE_EPOCH`를 올린다([restore.md](../../../runbooks-public/restore.md) 2.1).
 - **켠 뒤 인수:** 프록시 기기의 태그가 `tag:k8s-r08` 하나, owner 기기 성공, 다른 member와 `tag:host` 실패, 공개 host로 닿지 않음, 집 밖 맥에서 성공, 다른 경로·다른 메서드 거절. 프록시 라벨로 좁힌 NetworkPolicy가 실제 프록시 요청을 통과하는지도 본다. 연결 폐기·기기 분실은 [rotate.md](../../../runbooks-public/rotate.md) 3f.
-- **켠 뒤 인수 결과(2026-11-06):** 프록시 태그 `tag:k8s-r08` 하나, owner 기기에서 정확한 경로 POST 415·GET 405로 리스너 도달(프록시 라벨 NetworkPolicy 통과), 후행 슬래시·하위 경로·쿼리·다른 경로 404, `tag:host`에서 프록시 IP 연결 시간 초과, 공개 DNS 응답 0, Funnel 없음. 서명 E2E: 실제 Claude Stop 훅 → helper 서명 전송 → 봇 수락 → 스레드 게시(발생→수신 2초), `/detach` 뒤 같은 세션은 401. **미확인:** 다른 member 차단(시험 기기 없음), 집 밖 맥, 실제 Codex notify. TLS 감시 대상에서는 R08 프록시를 뺐다(`TailnetTLSMissing`, ACL이 호스트를 막음).
+- **켠 뒤 인수 결과(2026-11-06):** 프록시 태그 `tag:k8s-r08` 하나, owner 기기에서 정확한 경로 POST 415·GET 405로 리스너 도달(프록시 라벨 NetworkPolicy 통과), 후행 슬래시·하위 경로·쿼리·다른 경로 404, 호스트 태그 기기에서 프록시 IP 연결 시간 초과, 공개 DNS 응답 0, Funnel 없음. 서명 E2E: 실제 Claude Stop 훅 → helper 서명 전송 → 봇 수락 → 스레드 게시(발생→수신 2초), `/detach` 뒤 같은 세션은 401. **미확인:** 다른 member 차단(시험 기기 없음), 집 밖 맥, 실제 Codex notify. TLS 감시 대상에서는 R08 프록시를 뺐다(`TailnetTLSMissing`, ACL이 호스트를 막음).
 - R08(V1 기능 3, 사용자가 명시적으로 연결한 기존 Codex 작업)은 요구 그대로다. 연결 방식만 T15에서 정하지 않고 이 티켓으로 넘겼다(확정(사용자 2026-10-18, T15)).
 - herdr 경유는 쓰지 않는다. herdr는 Codex 상태를 화면으로 추정하고 소켓에 인증이 없다(T15 조사, 봇 저장소 `DISCOVERY.md`).
 - 판단 전에는 사람 개인 세션 연결을 `capability=false`로 정했다고 쓰지 않는다.
