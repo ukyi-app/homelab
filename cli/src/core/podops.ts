@@ -2,9 +2,9 @@
 // 셸 텍스트는 이 파일의 상수이고 명령이 넘기는 것은 정규식을 거친 이름과 Secret뿐이다. 이름은 셸에 끼우지 않고 위치 인자로
 // 넘긴다(sh -c '...' sh <인자>). 비밀번호는 stdin으로만 넘기고(-a·env는 ps에 보인다, restore.md 0.3), 거부 판정은 core 고정
 // 정규식(exec signals)으로 받는다(민감 호출의 stderr 원문은 버린다).
-import type { BotAccount, BotAccountLimit, BotAdminCommand, BotAdminReport, BotMethod, BotRead, BotWrite, HttpWrite, KubeRead, PgWrite, ValkeyCommand, ValkeyWrite, WorkerLane } from "./command";
+import type { BotAccount, BotAccountLimit, BotAdminCommand, BotAdminReport, BotMethod, BotRead, BotStopView, BotWrite, HttpWrite, KubeRead, PgWrite, ValkeyCommand, ValkeyWrite, WorkerLane } from "./command";
 import { ExecTimeout, why, type Exec, type Forward } from "./exec";
-import { jsonParse } from "./intrinsics";
+import { entries, jsonParse } from "./intrinsics";
 import { APP_NAME, BOT_METHOD_KEY, BOT_WORKER_FILE, fullMatch, publicHash } from "./names";
 import { Secret, isSecret, revealSecret } from "./secret";
 
@@ -165,7 +165,7 @@ const BOT_SNOWFLAKE = /^[1-9][0-9]{16,19}$/;
 const BOT_RESULTS = new Set([
   "stopped", "already_stopped", "released", "not_stopped", "running_jobs", "status", "unsupported", "usage", "failed",
   "blocked", "already_blocked", "resumed", "not_releasable", "not_waiting", "emergency_stopped", "queue_full",
-  "recorded", "accounts", "switched", "unknown_account",
+  "recorded", "accounts", "switched", "unknown_account", "stop_status", "stop_pending", "unreadable",
 ]);
 // 봇 계정 이름(봇 src/model-accounts.ts ACCOUNT_NAME와 같다). Infisical 폴더 이름 조각이자 지표 라벨 값이 된다.
 const BOT_ACCOUNT = /^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/;
@@ -192,6 +192,10 @@ function botWords(cmd: BotAdminCommand): string[] {
       if (cmd.action === "list") return ["account", "list"];
       if ((cmd.action === "record" || cmd.action === "use") && (cmd.method === "subscription" || cmd.method === "api")) return ["account", cmd.action, id(BOT_ACCOUNT, cmd.account), cmd.method];
       break;
+    case "olive-stop":
+      // 걸기·풀기(on·off)는 이 CLI에 아직 없다. 보기만 부른다.
+      if (cmd.action === "status") return ["olive-stop", "status"];
+      break;
   }
   throw new Error("봇 관리 명령이 아니다");
 }
@@ -211,6 +215,9 @@ function botReport(stdout: string, exit: number): BotAdminReport {
   if (doc === null || typeof doc !== "object" || doc.schema !== BOT_SCHEMA || typeof doc.result !== "string" || !BOT_RESULTS.has(doc.result)) throw fail();
   const extra = accountParts(doc);
   if (extra === null) throw fail();
+  const stop = stopPart(doc.stop);
+  if (stop === null) throw fail();
+  if (stop !== undefined) extra.stop = stop;
   const s = doc.state;
   if (s === undefined) return { exit, result: doc.result, state: null, ...extra };
   const flags = ["emergency", "paused", "executionPending"].every((k) => typeof s?.[k] === "boolean");
@@ -219,10 +226,23 @@ function botReport(stdout: string, exit: number): BotAdminReport {
   return { exit, result: doc.result, state: { emergency: s.emergency, paused: s.paused, executionPending: s.executionPending, taskLaneClosed: s.taskLaneClosed }, ...extra };
 }
 
+const STOP_PHASES = new Set(["stop_prepared", "stopped", "release_prepared", "released"]);
+// 보고의 stop 칸(봇 admin.ts stopView). 칸이 없으면 undefined, 꼴이 다르면 null(출력 거부). 모르는 칸이 있어도 거부한다:
+// 다른 판의 봇이 뜻이 다른 원장을 같은 이름으로 낼 수 있어 아는 꼴만 해석한다.
+function stopPart(s: any): BotStopView | undefined | null {
+  if (s === undefined) return undefined;
+  if (s === null || typeof s !== "object" || Array.isArray(s)) return null;
+  const keys = entries(s).map(([k]) => k).sort().join(",");
+  if (s.state === "absent") return keys === "state" ? { state: "absent" } : null;
+  if (s.state !== "recorded" || keys !== "generation,phase,state,stopped") return null;
+  if (!Number.isSafeInteger(s.generation) || s.generation < 1 || !STOP_PHASES.has(s.phase) || s.stopped !== (s.phase !== "released")) return null;
+  return { state: "recorded", generation: s.generation, phase: s.phase, stopped: s.stopped };
+}
+
 // 계정 결과 칸(accounts·paused·switch)을 정해진 꼴로만 옮긴다. 모르는 칸은 버리고, 꼴이 다르면 null(출력 거부).
 // 봇 출력에는 값이 없지만, 꼴이 다른 출력(예 다른 판의 진입점)이 문자열을 실어 와도 그대로 보이지 않게 한 칸씩 본다.
-function accountParts(doc: any): Pick<BotAdminReport, "accounts" | "paused" | "switch"> | null {
-  const out: Pick<BotAdminReport, "accounts" | "paused" | "switch"> = {};
+function accountParts(doc: any): Pick<BotAdminReport, "accounts" | "paused" | "switch" | "stop"> | null {
+  const out: Pick<BotAdminReport, "accounts" | "paused" | "switch" | "stop"> = {};
   const count = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) < 1_000_000;
   const time = (v: unknown) => v === null || (typeof v === "string" && BOT_TIME.test(v));
   const word = (v: unknown) => v === null || (typeof v === "string" && BOT_WORD.test(v));
@@ -304,16 +324,39 @@ export function botRead(k8s: KubeRead): BotRead {
 
 export function botWrite(exec: Exec, k8s: KubeRead, pollMs = 2_000): BotWrite {
   const read = botRead(k8s);
+  const run = (pod: string, cmd: BotAdminCommand): BotAdminReport => {
+    const argv = read.argv(pod, cmd);
+    // 진입점은 DB 트랜잭션 하나로 끝난다. 답이 없으면 결과 미상으로 엔진이 다시 읽는다(재시도하지 않는다).
+    const r = exec(argv, { timeoutMs: 60_000 });
+    if (r.errKind === "timeout") throw new ExecTimeout("봇 관리 진입점: 시간 초과(결과 미상)");
+    // 출력이 없으면 진입점까지 가지 못한 것이다(kubectl 오류). 진입점의 stderr에는 오류 이름·코드만 있다.
+    if (r.errKind || r.code === null || (r.code !== 0 && r.stdout.trim() === "")) throw new Error(`봇 관리 진입점: ${why(r)}`);
+    return botReport(r.stdout, r.code);
+  };
   return {
     ...read,
-    admin(cmd) {
-      const argv = read.argv(read.pod(), cmd);
-      // 진입점은 DB 트랜잭션 하나로 끝난다. 답이 없으면 결과 미상으로 엔진이 다시 읽는다(재시도하지 않는다).
-      const r = exec(argv, { timeoutMs: 60_000 });
-      if (r.errKind === "timeout") throw new ExecTimeout("봇 관리 진입점: 시간 초과(결과 미상)");
-      // 출력이 없으면 진입점까지 가지 못한 것이다(kubectl 오류). 진입점의 stderr에는 오류 이름·코드만 있다.
-      if (r.errKind || r.code === null || (r.code !== 0 && r.stdout.trim() === "")) throw new Error(`봇 관리 진입점: ${why(r)}`);
-      return botReport(r.stdout, r.code);
+    admin: (cmd) => run(read.pod(), cmd),
+    frontStop() {
+      let pod: string;
+      // 파드 0개·여럿과 목록 읽기 실패를 가르지 않는다(pod()가 같은 예외로 던진다). 접수 줄은 판정에 쓰이지 않아
+      // 문구로만 셋을 함께 말한다.
+      try {
+        pod = read.pod();
+      } catch {
+        return { state: "unreached", why: "no-pod", pod: null };
+      }
+      const at = `${BOT_NS}/${pod}`;
+      let r: BotAdminReport;
+      try {
+        r = run(pod, { name: "olive-stop", action: "status" });
+      } catch (e) {
+        return { state: "unreached", why: e instanceof ExecTimeout ? "timeout" : "failed", pod: at };
+      }
+      // 64는 olive-stop을 모르는 옛 봇 이미지다(사람의 사용법 오류가 아니다).
+      if (r.exit === 64) return { state: "unreached", why: "old-image", pod: at };
+      if (r.exit === 1 && r.result === "unreadable" && r.stop === undefined) return { state: "unreached", why: "unreadable", pod: at };
+      if (r.exit === 0 && r.result === "stop_status" && r.stop !== undefined) return { state: "read", stop: r.stop, pod: at };
+      return { state: "unreached", why: "failed", pod: at };
     },
     waitWorkerCredentials(want, timeoutSec, method) {
       if (!Number.isInteger(timeoutSec) || timeoutSec < 1 || timeoutSec > 300) throw new Error("기다림은 1~300초다");

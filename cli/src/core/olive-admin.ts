@@ -37,6 +37,7 @@ import { kubeRead, kubectlArgv } from "./kubectl";
 import { OLIVE_TEST_JOB_FIELDS, oliveTestJobFits } from "./names";
 import { POD_UID, oliveRead, oliveWrite } from "./olive";
 import { oliveTargets } from "./olive-targets";
+import { botWrite } from "./podops";
 
 export const OLIVE_ADMIN_NS = "olive-control";
 export const OLIVE_ADMIN_DEPLOYMENT = "supervisor";
@@ -641,7 +642,8 @@ export function oliveAdminWrite(exec: Exec, readExec: Exec, alive: () => void): 
       if (context === null) return null;
       const readAt = pinned(readExec, context);
       const writeAt = pinned(exec, context);
-      return { context, admin: oliveAdminWrite(writeAt, readAt, alive), read: { k8s: kubeRead(readAt), olive: oliveRead(readAt) }, write: { olive: oliveWrite(writeAt, readAt) } };
+      const read = { k8s: kubeRead(readAt), olive: oliveRead(readAt) };
+      return { context, admin: oliveAdminWrite(writeAt, readAt, alive), read, write: { olive: oliveWrite(writeAt, readAt) }, bot: { frontStop: () => (alive(), botWrite(writeAt, read.k8s).frontStop()) } };
     },
     target(action: OliveAdminAction, job?: OliveTestJob) {
       alive();

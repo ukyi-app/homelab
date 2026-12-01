@@ -1,8 +1,8 @@
 // homelab olive: 올리브의 상태와 비상 정지 상태를 읽고, start로 켠다(supervisor.md 7·10절, D-38·D-62).
 // 대상 목록은 빌드할 때 실행 파일에 들어가 GitHub·네트워크에 기대지 않는다.
 // 감독 상태는 kubectl exec로 읽어 쓰기로 판정되므로 --apply에서만 나온다.
-import { defineCommand, type OliveAdminExit, type OliveAdminOutcome, type OliveAdminReason, type OliveAdminWrite, type OliveSupervisorMissing, type OliveSupervisorTarget, type ReadCtx, type WriteCtx } from "../core/command";
-import { oliveTargets, supervisorTarget } from "../core/names";
+import { defineCommand, type BotFrontStop, type OliveAdminExit, type OliveAdminOutcome, type OliveAdminReason, type OliveAdminWrite, type OliveSupervisorMissing, type OliveSupervisorTarget, type ReadCtx, type WriteCtx } from "../core/command";
+import { contextTarget, oliveTargets, supervisorTarget } from "../core/names";
 import { UsageError } from "../core/result";
 import { countPods, lockSummary, podWords, readAll, readFailed, replicasWords, runAction, targetLine, type Action, type Outcome, type TargetView } from "./olive-state";
 import { startAction } from "./olive-start";
@@ -70,13 +70,44 @@ function reportedSupervisor(admin: OliveAdminWrite, context: string): Supervisor
   return { line: `감독: ${s.alive ? "살아 있음" : "응답했지만 살아 있지 않음"}, 대기 ${s.queued}, 실행 ${s.running}, 자동 진단 ${s.diagnosis === "active" ? "켜짐" : "멈춤"}, 정지 ${s.stop}(세대 ${s.stopGeneration}), 접수 ${s.intakeOpen ? "열림" : "닫힘"}`, status: "ok", target };
 }
 
-function statusOutcome(views: TargetView[], sup: Supervisor, verbose: boolean, planned: boolean): Outcome {
+const FRONT_WHY: Record<Extract<BotFrontStop, { state: "unreached" }>["why"], string> = {
+  "no-pod": "봇 파드를 하나로 정하지 못했다: 없음, 여럿, 또는 목록을 읽지 못함",
+  "old-image": "봇이 정지 원장 명령을 받지 않았다. 봇 이미지와 이 CLI의 판이 다를 수 있다",
+  unreadable: "현관이 정지 원장을 읽지 못했다",
+  timeout: "시간 초과, 결과 미상",
+  failed: "현관 관리 진입점이 실패했거나 응답 꼴이 다르다",
+};
+// 접수 줄과, 현관에 exec했으면 그 대상 줄(--verbose에만 보인다).
+type Front = { line: string; target?: string };
+const FRONT_PLANNED: Front = { line: "접수(현관): --apply로 정지 원장을 읽는다" };
+
+// 현관 정지 원장(봇)의 접수 줄. 정지 판정(자물쇠·파드)과 종료 코드에는 쓰지 않는다: 현관에 닿지 못해도 차단은 CLI 쪽에서
+// 따로 확인하고(supervisor.md 7절), 읽지 못한 것은 "확인하지 못함"으로만 적는다.
+// 머리를 "접수(현관)"으로 둔다: 감독 줄 끝의 "접수"는 감독이 본 값이고, 권위는 현관 원장이다(D-76). 둘은 다를 수 있다.
+// 열림·닫힘은 봇 intakeOpen과 같다(기록 없음·풀림만 열림). 정지 준비 중도 닫힘이다.
+function frontLine(f: BotFrontStop, context: string): Front {
+  const target = f.pod === null ? {} : { target: contextTarget(context, `현관 파드 ${f.pod}`) };
+  return { line: `접수(현관): ${frontWords(f)}`, ...target };
+}
+
+function frontWords(f: BotFrontStop): string {
+  if (f.state === "unreached") return `확인하지 못함(${FRONT_WHY[f.why]})`;
+  const s = f.stop;
+  if (s.state === "absent") return "열림(정지 기록 없음)";
+  if (s.phase === "stopped") return `정지 중(세대 ${s.generation})`;
+  if (s.phase === "stop_prepared") return `닫힘, 정지 준비 중(세대 ${s.generation}, 확정 전)`;
+  if (s.phase === "release_prepared") return `풀기 준비 중(세대 ${s.generation}, 아직 정지)`;
+  return `열림(세대 ${s.generation} 정지를 풀었다)`;
+}
+
+function statusOutcome(views: TargetView[], sup: Supervisor, front: Front, verbose: boolean, planned: boolean): Outcome {
   const locks = lockSummary(views);
   const state = locks.held === 0 ? "정지 아님" : locks.held === locks.present ? "정지 중" : "일부만 정지";
   const head = sup.target === undefined ? [] : [sup.target];
-  const lines = [...head, sup.line, replicasWords(views), ...(verbose ? views.map(targetLine) : [])];
+  const frontLines = [front.line, ...(verbose && front.target !== undefined ? [front.target] : [])];
+  const lines = [...head, sup.line, ...frontLines, replicasWords(views), ...(verbose ? views.map(targetLine) : [])];
   const summary = `${locks.words}, ${podWords(countPods(views))}`;
-  if (readFailed(views)) return { status: "failed", label: "읽지 못함", headline: `확인 실패: 읽지 못한 대상이 있다. ${summary}`, lines: [...head, sup.line, replicasWords(views), ...views.map(targetLine)], next: "kubectl 접속을 확인한 뒤 다시: homelab olive status" };
+  if (readFailed(views)) return { status: "failed", label: "읽지 못함", headline: `확인 실패: 읽지 못한 대상이 있다. ${summary}`, lines: [...head, sup.line, ...frontLines, replicasWords(views), ...views.map(targetLine)], next: "kubectl 접속을 확인한 뒤 다시: homelab olive status" };
   if (sup.status === "failed") return { status: "failed", label: "감독 확인 실패", headline: `${state}: ${summary}. ${sup.line}`, lines, next: sup.next ?? "homelab olive status --verbose로 대상별 상태를 본다" };
   if (sup.status === "waiting") return { status: "waiting", label: "감독 대기", headline: `${state}: ${summary}. ${sup.line}`, lines, next: sup.next ?? "잠시 뒤 다시: homelab olive status --apply" };
   return { status: planned ? "pending" : "done", label: state, headline: `${state}: ${summary}`, lines, ...(planned ? {} : { next: null }) };
@@ -95,7 +126,9 @@ function applied(w: WriteCtx, verbose: boolean): Outcome {
     return { status: "failed", label: "읽지 못함", headline: "확인 실패: kubectl을 부르지 못했다. 아무것도 읽지 않았다", lines: [], next: "kubectl 접속을 확인한 뒤 다시: homelab olive status --apply" };
   }
   if (pin === null) return { status: "failed", label: "문맥 모름", headline: "확인 실패: kubectl 문맥을 정하지 못했다(현재 문맥이 없거나 이름을 읽지 못했다). 아무것도 읽지 않았다", lines: [], next: NO_CONTEXT_NEXT };
-  return statusOutcome(readAll(pin.read, oliveTargets()), reportedSupervisor(pin.admin, pin.context), verbose, false);
+  const views = readAll(pin.read, oliveTargets());
+  const sup = reportedSupervisor(pin.admin, pin.context);
+  return statusOutcome(views, sup, frontLine(pin.bot.frontStop(), pin.context), verbose, false);
 }
 
 function statusAction(verbose: boolean): Action {
@@ -103,7 +136,7 @@ function statusAction(verbose: boolean): Action {
     command: "olive status",
     target: "올리브 상태",
     title: "homelab olive status",
-    plan: (c) => statusOutcome(readAll(c, oliveTargets()), plannedSupervisor(c), verbose, true),
+    plan: (c) => statusOutcome(readAll(c, oliveTargets()), plannedSupervisor(c), FRONT_PLANNED, verbose, true),
     apply: (w) => applied(w, verbose),
   };
 }
@@ -114,7 +147,7 @@ export function makeOlive() {
     summary: "올리브 상태와 정지 상태 보기, 켜기",
     help: {
       about:
-        "올리브의 상태와 비상 정지 상태를 읽어 보여 주고, start로 켭니다. 정지를 걸거나 푸는 명령은 이 CLI에 아직 없습니다. start는 대상 목록에서 start: true인 대상만 켜고, 쓰는 것은 그 네임스페이스의 '켠 적 있음' 표식과 replicas 0 → 1 둘뿐입니다(표식 먼저). 정지 자물쇠가 한 곳이라도 걸려 있거나 읽지 못하면 쓰지 않습니다. start --apply는 쓴 뒤 다시 읽어 판정하고 파드 준비를 기다리지 않습니다. stop verify는 밖에서 실제로 걸린 자물쇠만 판독합니다. 기본 status도 감독 파드 탐색 결과를 표시합니다. 준비된 파드에서는 예정 명령도 표시하며, 감독 프로세스의 상태 응답은 status --apply에서 조회합니다. status --apply는 시작에 kubectl 문맥을 한 번 읽어 대상별 읽기(replicas·자물쇠·파드)와 감독 호출을 모두 그 문맥으로 하고, 문맥을 정하지 못하면 아무것도 읽지 않습니다. 감독에 exec했으면 결과 둘째 줄에 그 문맥과 exec한 감독 파드를 보입니다. 종료 코드는 1 실패·차단 미완·켜기 거절·켜기 미완, 3 대기(status --apply에서 감독이 복원 전이라 상태를 모를 때, start --apply에서 켜 뒀지만 파드가 아직 준비 전일 때), 64 사용법이고, 0의 뜻은 동작마다 다릅니다: status·stop status는 읽은 상태를 보고했다, stop verify는 Kubernetes에서 자물쇠와 파드 소멸까지 확인했다(정지됨, 노드 미확인), start --apply는 다시 읽어 표식·replicas 1·자물쇠 없음·준비된 파드를 확인했다(start 계획은 거절이 아니면 0).",
+        "올리브의 상태와 비상 정지 상태를 읽어 보여 주고, start로 켭니다. 정지를 걸거나 푸는 명령은 이 CLI에 아직 없습니다. start는 대상 목록에서 start: true인 대상만 켜고, 쓰는 것은 그 네임스페이스의 '켠 적 있음' 표식과 replicas 0 → 1 둘뿐입니다(표식 먼저). 정지 자물쇠가 한 곳이라도 걸려 있거나 읽지 못하면 쓰지 않습니다. start --apply는 쓴 뒤 다시 읽어 판정하고 파드 준비를 기다리지 않습니다. stop verify는 밖에서 실제로 걸린 자물쇠만 판독합니다. 기본 status도 감독 파드 탐색 결과를 표시합니다. 준비된 파드에서는 예정 명령도 표시하며, 감독 프로세스의 상태 응답은 status --apply에서 조회합니다. status --apply는 시작에 kubectl 문맥을 한 번 읽어 대상별 읽기(replicas·자물쇠·파드)와 감독 호출을 모두 그 문맥으로 하고, 문맥을 정하지 못하면 아무것도 읽지 않습니다. 감독에 exec했으면 결과 둘째 줄에 그 문맥과 exec한 감독 파드를 보입니다. status --apply는 같은 문맥으로 현관(봇)의 정지 원장도 읽어 접수 줄로 보입니다. 현관을 읽지 못하면 접수를 확인하지 못함으로 적을 뿐 정지 판정과 종료 코드는 바꾸지 않습니다. 종료 코드는 1 실패·차단 미완·켜기 거절·켜기 미완, 3 대기(status --apply에서 감독이 복원 전이라 상태를 모를 때, start --apply에서 켜 뒀지만 파드가 아직 준비 전일 때), 64 사용법이고, 0의 뜻은 동작마다 다릅니다: status·stop status는 읽은 상태를 보고했다, stop verify는 Kubernetes에서 자물쇠와 파드 소멸까지 확인했다(정지됨, 노드 미확인), start --apply는 다시 읽어 표식·replicas 1·자물쇠 없음·준비된 파드를 확인했다(start 계획은 거절이 아니면 0).",
       examples: ["homelab olive status", "homelab olive start", "homelab olive stop verify"],
       actions: [
         { name: "status", about: "정지 여부·replicas·자물쇠·실행 파드 보기" },
