@@ -247,10 +247,10 @@ describe("자리 풀기 쓰기 argv와 답 대조", () => {
 
   test("장부 거절 이름 목록이 olive 통로의 LEDGER_REFUSALS와 같은 수·이름이다(자리 풀기가 쓰는 이름 포함)", () => {
     for (const name of ["start_may_launch", "pod_started_too_early", "not_checking", "stop_unconfirmed", "slot_not_held", "report_pending", "outcome_unknown", "failed_at_unknown", "stop_confirmed", "run_ended", "unknown_run"]) expect(OLIVE_LEDGER_REFUSALS).toContain(name);
-    // 장부 판 10의 셋은 목록 끝에 더한다(olive protocol.ts와 같은 차례).
-    expect(OLIVE_LEDGER_REFUSALS.slice(-3)).toEqual(["not_operator_closed", "waiver_exists", "finalize_not_due"]);
+    // 장부 판 10의 셋과 판 14의 stop_preparing은 목록 끝에 더한다(olive protocol.ts와 같은 차례).
+    expect(OLIVE_LEDGER_REFUSALS.slice(-4)).toEqual(["not_operator_closed", "waiver_exists", "finalize_not_due", "stop_preparing"]);
     expect(OLIVE_LEDGER_REFUSALS).not.toContain("reported_after_pod");
-    expect(new Set(OLIVE_LEDGER_REFUSALS).size).toBe(51);
+    expect(new Set(OLIVE_LEDGER_REFUSALS).size).toBe(52);
   });
 
   test("장부 판 10의 거절 이름 셋을 사유로 읽는다", async () => {

@@ -107,7 +107,7 @@ export const OLIVE_LEDGER_REFUSALS: readonly string[] = [
   "run_in_answer", "receipt_seen", "run_sighted", "sent_by_other_open", "started_before_migration", "budget_reduced", "snapshot_bound_unknown",
   "created_before_snapshot", "run_not_worker", "run_ended", "stop_confirmed", "start_may_launch", "pod_started_too_early", "not_checking",
   "stop_unconfirmed", "slot_not_held", "report_pending", "outcome_unknown", "failed_at_unknown", "not_operator_closed", "waiver_exists",
-  "finalize_not_due",
+  "finalize_not_due", "stop_preparing",
 ];
 // 자리 풀기 쓰기 요청을 다 보낸 뒤 답을 받지 못한 까닭(olive client.ts의 write_unknown:<까닭>).
 const WRITE_UNKNOWN_DETAILS: readonly string[] = ["closed", "too_long", "malformed", "timeout", "clock", "mismatched"];
