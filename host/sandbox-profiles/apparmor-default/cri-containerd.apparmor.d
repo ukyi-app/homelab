@@ -40,7 +40,7 @@ profile cri-containerd.apparmor.d flags=(attach_disconnected,mediate_deleted) {
   # 커널 7.0.0-42·7.0.0-44에서 컨테이너 프로세스의 라벨이 cri-containerd.apparmor.d//&unconfined로 겹쳐 붙는다(실측).
   # peer는 겹친 라벨 문자열 전체와 맞춰 보므로 이름만 쓴 위 규칙으로는 같은 컨테이너 안 시그널이 거부된다.
   # *는 /를 넘지 못해 *이름*으로도 안 된다. **는 //& 구분자까지 넘는다.
-  # 거부되면 Postgres의 래치 깨우기(SIGURG)가 사라져 연결이 authentication에서 멈춘다(docs/runbooks-public/nuc-kernel-pin.md).
+  # 거부되면 Postgres의 래치 깨우기(SIGURG)가 사라져 연결이 authentication에서 멈춘다(docs/runbooks-public/kernel-pin.md).
   signal (send,receive) peer=**cri-containerd.apparmor.d**,
 
   deny @{PROC}/* w,   # deny write for all files directly in /proc (not in a subdir)
