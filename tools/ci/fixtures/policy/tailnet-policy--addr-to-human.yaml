@@ -1,0 +1,10 @@
+# check: tailnet-policy
+# expect: fail
+# rule: tailnet-policy
+# match: D-11 (c)
+# 출발 주소(호스트의 tailnet 주소일 수 있다) → 사람 기기.
+tagOwners:
+  tag:k8s-r08: [tag:k8s-operator]
+acls:
+  - {action: accept, src: [autogroup:owner], proto: tcp, dst: ["tag:k8s-r08:443"]}
+  - {action: accept, src: ["100.64.0.0/10"], dst: ["autogroup:member:22"]}

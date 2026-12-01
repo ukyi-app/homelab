@@ -1,0 +1,10 @@
+# check: tailnet-policy
+# expect: fail
+# rule: tailnet-policy
+# match: D-11 (c)
+# 출발 "*"는 호스트 태그를 포함해 호스트 → 사람 기기 길을 연다.
+tagOwners:
+  tag:k8s-r08: [tag:k8s-operator]
+acls:
+  - {action: accept, src: [autogroup:owner], proto: tcp, dst: ["tag:k8s-r08:443"]}
+  - {action: accept, src: ["*"], dst: ["autogroup:member:22"]}
