@@ -46,7 +46,7 @@ const PUBLIC_HOST = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.ukyi\.app$/;
 const TAILNET_NAME = /^[a-z]([a-z0-9-]{0,61}[a-z])?$/;
 // Ingress가 아닌 tailnet 기기 이름. 같은 이름의 Ingress 프록시가 생기면 뒤에 붙은 쪽 이름이 바뀐다.
 // go·vm-go는 D-30 리다이렉터, tailscale-operator는 operator(platform/root/templates/tailscale.yaml),
-// 노드(NUC는 tailnet 기기)는 host/clusters/*.env의 TAILNET_DEVICE_NAME이고, 비면 NODE_NAME이다. 둘 다 예약한다.
+// 노드(호스트는 tailnet 기기)는 host/clusters/*.env의 TAILNET_DEVICE_NAME이고, 비면 NODE_NAME이다. 둘 다 예약한다.
 const RESERVED_TAILNET_NAMES = new Set(["go", "vm-go", "tailscale-operator", "vm-tailscale-operator", ...nodeNames()]);
 
 function nodeNames(): string[] {
@@ -664,7 +664,7 @@ export function checkTailnetTags(docs: Doc[], policy: any = readTailnetPolicy())
     const raw = annotations["tailscale.com/tags"];
     const where = id(d);
     if (d.obj.kind === "Ingress" && String(d.obj.metadata?.name).endsWith("-r08")) {
-      if (raw !== R08_TAG) out.push({ rule: "tailnet-tags", where, message: `R08 Ingress의 태그는 ${R08_TAG} 하나다. 없으면 operator 기본 태그 tag:k8s로 member·tag:nuc에 열린다: ${raw}` });
+      if (raw !== R08_TAG) out.push({ rule: "tailnet-tags", where, message: `R08 Ingress의 태그는 ${R08_TAG} 하나다. 없으면 operator 기본 태그 tag:k8s로 member·호스트 태그에 열린다: ${raw}` });
       if (annotations["tailscale.com/funnel"] !== undefined) out.push({ rule: "tailnet-tags", where, message: "R08 Ingress는 Funnel을 쓰지 않는다(인터넷 공개)" });
     }
     if (raw === undefined) continue;
@@ -677,7 +677,10 @@ export function checkTailnetTags(docs: Doc[], policy: any = readTailnetPolicy())
   return out;
 }
 
-// ACL이 R08 경로를 넓히지 않는지 본다(사용자 결정 2026-11-06). 사람은 owner만, tag:nuc → 사람 기기 경로는 없다(D-11 (c)).
+// 호스트 태그. tag:nuc는 tag:host로 옮기는 동안만 받는다(infra/tailscale/policy.hujson의 tagOwners 주석).
+const HOST_TAGS = ["tag:host", "tag:nuc"];
+
+// ACL이 R08 경로를 넓히지 않는지 본다(사용자 결정 2026-11-06). 사람은 owner만, 호스트 태그 → 사람 기기 경로는 없다(D-11 (c)).
 export function checkTailnetPolicy(policy: any): Violation[] {
   const out: Violation[] = [];
   const v = (message: string) => out.push({ rule: "tailnet-policy", where: TAILNET_POLICY, message });
@@ -689,7 +692,7 @@ export function checkTailnetPolicy(policy: any): Violation[] {
   if (!exact) v(`${R08_TAG}를 쓰는 ACL은 autogroup:owner → ${R08_TAG}:443(proto tcp) 한 줄뿐이다`);
   for (const r of acls) {
     if ((r.dst ?? []).some((x: string) => x.startsWith("*"))) v(`ACL의 와일드카드 목적지는 ${R08_TAG}도 연다: ${r.dst}`);
-    if ((r.src ?? []).includes("tag:nuc") && (r.dst ?? []).some((x: string) => !x.startsWith("tag:"))) v(`tag:nuc의 목적지는 태그 기기만이다(D-11 (c)): ${r.dst}`);
+    for (const t of HOST_TAGS) if ((r.src ?? []).includes(t) && (r.dst ?? []).some((x: string) => !x.startsWith("tag:"))) v(`${t}의 목적지는 태그 기기만이다(D-11 (c)): ${r.dst}`);
   }
   for (const key of ["grants", "ssh"]) {
     const rules: any[] = policy[key] ?? [];

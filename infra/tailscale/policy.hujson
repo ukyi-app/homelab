@@ -6,11 +6,14 @@
     // R08 수신 프록시 전용(설계 C.3.5). platform/bot-slot의 r08.enabled를 켜기 전에 이 파일이 apply돼 있어야 한다.
     "tag:k8s-r08": ["tag:k8s-operator"],
     // 호스트(D-11 (c)). 태그 기기는 사용자 소유가 아니라 self 규칙에 들지 않고, 키 만료가 기본으로 꺼진다.
-    "tag:nuc": ["autogroup:owner", "autogroup:admin"]
+    // tag:nuc는 호스트 태그를 tag:host로 옮기는 동안만 둔다. 두 태그에 같은 규칙을 걸어 콘솔에서 바꾸는 순간에도
+    // 원격 접속이 끊기지 않는다. 기기 태그를 바꾼 뒤 tag:nuc를 이 파일 전체에서 지운다.
+    "tag:nuc": ["autogroup:owner", "autogroup:admin"],
+    "tag:host": ["autogroup:owner", "autogroup:admin"]
   },
   // 호스트가 광고하는 공유기 관리 화면 경로. 태그 기준 자동 승인이라 재등록 뒤 콘솔 승인을 다시 하지 않는다.
   "autoApprovers": {
-    "routes": { "192.168.117.1/32": ["tag:nuc"] }
+    "routes": { "192.168.117.1/32": ["tag:nuc", "tag:host"] }
   },
   "acls": [
     // 사람 기기끼리. 태그를 붙이기 전까지는 호스트 원격 접속과 AdGuard :53 경로도 이 규칙이다.
@@ -19,14 +22,14 @@
     // Owner는 autogroup:admin에 들지 않는다. 빠지면 태그를 붙이는 순간 유일한 운영자의 SSH·kubectl이 끊긴다.
     // 태그 대상은 self처럼 소유자로 좁혀지지 않아 member를 쓰면 member가 늘 때 호스트와 k3s가 함께 열린다.
     // 호스트에 태그를 붙이기 전에 이 두 줄이 먼저 적용돼 있어야 원격 접속이 끊기지 않는다.
-    { "action": "accept", "src": ["autogroup:owner", "autogroup:admin"], "dst": ["tag:nuc:22,6443"] },
-    { "action": "accept", "src": ["autogroup:member"], "dst": ["tag:nuc:53"] },
+    { "action": "accept", "src": ["autogroup:owner", "autogroup:admin"], "dst": ["tag:nuc:22,6443", "tag:host:22,6443"] },
+    { "action": "accept", "src": ["autogroup:member"], "dst": ["tag:nuc:53", "tag:host:53"] },
     // Mosh는 SSH로 mosh-server를 띄운 뒤 이 범위의 UDP로 붙는다. 없으면 SSH 로그인까지 성공하고 연결만 타임아웃난다(tailscaled 로그 "no rules matched").
-    { "action": "accept", "src": ["autogroup:owner", "autogroup:admin"], "proto": "udp", "dst": ["tag:nuc:60000-61000"] },
-    { "action": "accept", "src": ["autogroup:member", "tag:nuc"], "dst": ["tag:k8s:443"] },
+    { "action": "accept", "src": ["autogroup:owner", "autogroup:admin"], "proto": "udp", "dst": ["tag:nuc:60000-61000", "tag:host:60000-61000"] },
+    { "action": "accept", "src": ["autogroup:member", "tag:nuc", "tag:host"], "dst": ["tag:k8s:443"] },
     // 짧은 주소 리다이렉터(D-30). 모든 프록시에 80을 열지 않으려고 태그를 나눈다.
     { "action": "accept", "src": ["autogroup:member"], "dst": ["tag:k8s-go:80"] },
-    // R08 수신(사용자 결정 2026-11-06). 사람 helper를 쓰는 owner 기기만 HTTPS로. 다른 member와 tag:nuc는 열지 않는다(tools/ci checkTailnetPolicy).
+    // R08 수신(사용자 결정 2026-11-06). 사람 helper를 쓰는 owner 기기만 HTTPS로. 다른 member와 호스트 태그는 열지 않는다(tools/ci checkTailnetPolicy).
     { "action": "accept", "src": ["autogroup:owner"], "proto": "tcp", "dst": ["tag:k8s-r08:443"] }
   ],
   "grants": [
@@ -37,6 +40,6 @@
     // root는 기존 비대화형 운영 경로다. 좁히려면 D-11 (b)를 먼저 정한다.
     // self 대상은 태그 전환 중 끊기지 않게 남긴다. 태그 대상의 autogroup:nonroot는 src 전원에게 비root 사용자를 열므로 src를 운영자(Owner·Admin)로 좁힌다.
     { "action": "accept", "src": ["autogroup:member"], "dst": ["autogroup:self"], "users": ["autogroup:nonroot", "root"] },
-    { "action": "accept", "src": ["autogroup:owner", "autogroup:admin"], "dst": ["tag:nuc"], "users": ["autogroup:nonroot", "root"] }
+    { "action": "accept", "src": ["autogroup:owner", "autogroup:admin"], "dst": ["tag:nuc", "tag:host"], "users": ["autogroup:nonroot", "root"] }
   ]
 }

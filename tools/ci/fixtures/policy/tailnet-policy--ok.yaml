@@ -4,5 +4,5 @@
 tagOwners:
   tag:k8s-r08: [tag:k8s-operator]
 acls:
-  - {action: accept, src: [autogroup:member, tag:nuc], dst: ["tag:k8s:443"]}
+  - {action: accept, src: [autogroup:member, tag:host], dst: ["tag:k8s:443"]}
   - {action: accept, src: [autogroup:owner], proto: tcp, dst: ["tag:k8s-r08:443"]}
