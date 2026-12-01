@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { ExecTimeout, makeExec } from "../../src/core/exec";
 import { kubectlArgv } from "../../src/core/kubectl";
 import { nodeRead, podCgroupDirs } from "../../src/core/node";
-import { STOP_LOCK_LABEL, STOP_LOCK_NAME, stopLockManifest } from "../../src/core/olive";
+import { STARTED_MARK, STOP_LOCK_LABEL, STOP_LOCK_NAME, stopLockManifest } from "../../src/core/olive";
 import { classify } from "../../src/core/writes";
 import { applyWith, expectPlanReadOnly, rule, stubSandbox, testCtx, testRoot, type Call, type Resp } from "../harness";
 
@@ -81,13 +81,55 @@ describe("replicas 쓰기", () => {
   test("읽기 문맥에는 쓰기 함수가 없다", () => {
     const { ctx } = testCtx("plan", []);
     const o = ctx.olive as Record<string, unknown>;
-    for (const name of ["setReplicas", "stopLockSet", "stopLockClear", "holdZero"]) expect([name, o[name]]).toEqual([name, undefined]);
+    for (const name of ["setReplicas", "markStarted", "stopLockSet", "stopLockClear", "holdZero"]) expect([name, o[name]]).toEqual([name, undefined]);
   });
 
   test("kubectl 실패·시간 초과는 던진다(성공으로 보지 않는다)", async () => {
     const { ctx } = testCtx("apply", [rule(scaleArgv(0), [failed, hang])]);
     await expect(applyWith(ctx, (w) => w.olive.setReplicas(NS, DEP, 0))).rejects.toThrow("connection refused");
     await expect(applyWith(ctx, (w) => w.olive.setReplicas(NS, DEP, 0))).rejects.toBeInstanceOf(ExecTimeout);
+  });
+});
+
+describe("켠 적 있음 표식", () => {
+  const annotateArgv = (ns = NS) => k(["annotate", "namespaces", ns, `${STARTED_MARK}=true`, "--overwrite"]);
+  const nsArgv = (ns = NS) => k(["get", "namespaces", ns, "-o", "json"]);
+  const nsDoc = (extra: Record<string, unknown> = {}) => json({ kind: "Namespace", metadata: { name: NS, ...extra } });
+
+  test("쓰기 argv는 annotate 하나이고 키·값은 고정이다. 이름 꼴이 아니면 부르기 전에 거부한다", async () => {
+    const { ctx, calls } = testCtx("apply", [rule(annotateArgv())]);
+    await applyWith(ctx, (w) => {
+      (w.olive.markStarted as any)(NS, "false", "--overwrite=false");
+      for (const ns of ["--all", "Olive", "a.b", "", "x".repeat(64)]) expect(() => w.olive.markStarted(ns)).toThrow("이름 형식이 아니다");
+    });
+    const c = calls();
+    expect(c.calls.map((x) => x.argv)).toEqual([annotateArgv()]);
+    expect(classify(annotateArgv()).write).toBe(true);
+    expectNoForce(c.calls);
+  });
+
+  test("쓰기 실패·시간 초과는 던진다", async () => {
+    const { ctx } = testCtx("apply", [rule(annotateArgv(), [failed, hang])]);
+    await expect(applyWith(ctx, (w) => w.olive.markStarted(NS))).rejects.toThrow("connection refused");
+    await expect(applyWith(ctx, (w) => w.olive.markStarted(NS))).rejects.toBeInstanceOf(ExecTimeout);
+  });
+
+  test("읽기: 값이 정확히 true일 때만 set이고 없음·삭제 중·다른 응답을 가른다", async () => {
+    const rows: [string, Resp, string][] = [
+      ["true", nsDoc({ annotations: { [STARTED_MARK]: "true" } }), "set"],
+      ["false", nsDoc({ annotations: { [STARTED_MARK]: "false" } }), "unset"],
+      ["없음", nsDoc(), "unset"],
+      ["삭제 중", nsDoc({ deletionTimestamp: "2026-12-01T00:00:00Z", annotations: { [STARTED_MARK]: "true" } }), "terminating"],
+      ["NotFound", notFound(`namespaces "${NS}"`), "no-namespace"],
+    ];
+    for (const [name, resp, want] of rows) {
+      const { ctx } = testCtx("plan", [rule(nsArgv(), resp)]);
+      expect([name, ctx.olive.startMark(NS)]).toEqual([name, want]);
+    }
+    for (const resp of [failed, json({ kind: "Namespace", metadata: { name: "other" } }), json({ kind: "ConfigMap", metadata: { name: NS } })]) {
+      const { ctx } = testCtx("plan", [rule(nsArgv(), resp)]);
+      expect(() => ctx.olive.startMark(NS)).toThrow();
+    }
   });
 });
 

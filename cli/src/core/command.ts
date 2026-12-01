@@ -252,6 +252,8 @@ export type BotWrite = BotRead & {
 // 읽지 못한 것은 던지거나 "unconfirmed"·"unreadable"로 내고, 없음·성공으로 바꾸지 않는다.
 // deleting: 같은 이름의 quota에 삭제 시각이 붙었다(모양과 상관없이). 곧 사라지므로 걸린 자물쇠가 아니고, 지우거나 덮을 수도 없다.
 export type StopLockState = "absent" | "same" | "different" | "deleting";
+// 네임스페이스의 "켠 적 있음" 표식(D-62). set은 값이 정확히 "true"일 때만이다. terminating은 네임스페이스에 삭제 시각이 붙었다.
+export type StartMark = "set" | "unset" | "no-namespace" | "terminating";
 // Argo CD Application의 동기화 진행. inProgress는 요청된 operation이 있거나 단계가 Running·Terminating일 때다.
 export type AppOperation = { inProgress: boolean; phase: "Running" | "Terminating" | "Succeeded" | "Failed" | "Error" | null };
 // 실행 파드 한 개. forceDeleting은 지우는 중인데 유예가 0초인 것(강제 삭제)이다. 강제 삭제된 파드는 API에서 곧 사라져
@@ -274,6 +276,8 @@ export type HoldZeroTarget = StopTarget & { last: number | "absent" | "unread"; 
 export type HoldZero = { result: "zero" | "unconfirmed"; targets: HoldZeroTarget[]; syncing: string[]; unreadApps: string[]; missingApps: string[] };
 
 export type OliveRead = {
+  // 그 ns의 "켠 적 있음" 표식. 읽지 못하면 던진다.
+  startMark(ns: string): StartMark;
   // 그 ns의 자물쇠. 같은 이름이 다른 모양이면 different.
   stopLock(ns: string): StopLockState;
   // ns argocd의 Application. 없으면 null.
@@ -285,6 +289,8 @@ export type OliveRead = {
 export type OliveWrite = {
   // 값은 0·1만. 강제 삭제 옵션이 들어갈 자리가 없다.
   setReplicas(ns: string, deployment: string, replicas: 0 | 1): void;
+  // 그 ns에 "켠 적 있음" 표식을 쓴다(homelab olive start). 키·값은 core 상수이고 지우는 길은 없다.
+  markStarted(ns: string): void;
   // 다시 걸어도 같다(same). 다른 모양이면 덮어쓰지 않고 different, 지우는 중인 quota가 있으면 만들 수 없어 deleting.
   stopLockSet(ns: string): "created" | "same" | "different" | "deleting";
   // 같은 모양만 읽은 uid·resourceVersion으로 지운다(충돌하면 다시 읽어 판정, 거듭되면 던진다). 다른 모양이면 지우지 않고 different.
@@ -394,7 +400,8 @@ export type OliveAdminRead = {
 // 쓰기 문맥만: kubectl exec는 바꾸는 것이 없어도 쓰기로 판정한다(설계 C.7).
 export type OliveAdminWrite = Omit<OliveAdminRead, "pin"> & {
   // read: 같은 문맥을 붙인 클러스터 읽기(대상별 replicas·자물쇠·파드). 감독 호출과 대상별 읽기를 한 클러스터로 묶을 때 쓴다.
-  pin(): { context: string; admin: OliveAdminWrite; read: { k8s: KubeRead; olive: OliveRead } } | null;
+  // write.olive는 homelab olive start의 표식·replicas 쓰기가 같은 문맥으로 가는 길이다.
+  pin(): { context: string; admin: OliveAdminWrite; read: { k8s: KubeRead; olive: OliveRead }; write: { olive: OliveWrite } } | null;
   // 파드를 다시 찾아 고정 argv를 한 번 실행한다. 재시도하지 않는다. exec 뒤의 실패(꼴이 다른 출력 포함)는 원문 없이 failed로 돌려준다.
   run(action: "status"): OliveAdminOutcome;
   // 시험 작업 한 줄을 넣는다. 같은 규칙으로 파드를 다시 찾아 한 번 실행하고 재시도하지 않는다.
