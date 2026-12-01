@@ -163,7 +163,7 @@ tf cloudflare plan -input=false -detailed-exitcode -lock-timeout=0s
 tf tailscale plan -input=false -lock-timeout=0s
 tf tailscale apply -lock-timeout=0s
 tf tailscale plan -input=false -detailed-exitcode -lock-timeout=0s
-ssh nuc-15-pro  # tailnet 경로의 sshd. 호스트는 Tailscale SSH를 켜지 않는다
+ssh homelab  # tailnet 경로의 sshd. 호스트는 Tailscale SSH를 켜지 않는다
 ```
 
 Apply 후 plan의 exit 0이 무변경이다. Exit 1은 오류, 2는 변경이 남았다는 뜻이다.
@@ -198,7 +198,7 @@ Lock ID와 성공/오류·종료 코드만 비공개 실행 기록에 남기고,
 ## 4. Tailscale DNS: 현재 값 인수 후 목표 전환
 
 이 root는 DNS 전체를 소유한다. 다른 `tailscale_dns_*` 자원과 함께 관리하지 않는다.
-호스트가 없거나 재등록 중이면 실행하지 않는다. 재등록 후에는 태그가 `tag:nuc` 하나이고 키 만료가 꺼져 있는지 확인한다(D-11 (c)).
+호스트가 없거나 재등록 중이면 실행하지 않는다. 재등록 후에는 태그가 `tag:host` 하나이고 키 만료가 꺼져 있는지 확인한다(D-11 (c)).
 `prevent_destroy`는 선언이 남아 있을 때의 삭제를 막는다. root/리소스 선언을 지우는 방식으로 우회하지 않는다.
 
 ### (a) 현재 설정 그대로 import
@@ -249,7 +249,7 @@ CLI만으로 Override 상태를 확정하지 않는다. 콘솔에서 다음을 �
 ```
 
 사용자 split DNS와 search path가 **실제로 없으면** 각각 `[]`다.
-호스트는 정확히 1대, 태그 `tag:nuc` 하나, 키 만료 꺼짐, `100.`으로 시작하는 IPv4 1개여야 한다(D-11 (c)).
+호스트는 정확히 1대, 태그 `tag:host` 하나, 키 만료 꺼짐, `100.`으로 시작하는 IPv4 1개여야 한다(D-11 (c)).
 2026-10-20 adopt 때는 (a)라 기대 소유자 변수 `TF_VAR_nuc_expected_owner`를 썼다. (c) 적용 뒤 2026-10-21에 그 키를 Infisical에서 지웠다.
 IPv6가 주소 목록 첫 항목이어도 HCL은 IPv4만 고른다.
 
@@ -306,7 +306,7 @@ DNS 실환경 검증 U34는 시나리오 14의 집 Wi-Fi·셀룰러·호스트 �
 
 **Provider 주의:** 설계는 v0.29.2를 정식이라고 적었지만,
 [고정 버전 소스의 Read](https://github.com/tailscale/terraform-provider-tailscale/blob/v0.29.2/tailscale/resource_dns_configuration.go)는
-아직 `Alpha Resource` 경고를 낸다. 2026-10-20~21 T08a에서 import·무변경 plan·목표 apply·`tag:nuc` precondition 통과와 실패 쪽 중단(7절 끝)을 확인했다(U34 통과).
+아직 `Alpha Resource` 경고를 낸다. 2026-10-20~21 T08a에서 import·무변경 plan·목표 apply·호스트 태그 precondition 통과와 실패 쪽 중단(7절 끝)을 확인했다(U34 통과).
 이후 버전에서 실패하면 목표 apply를 멈춘다. 설계의 대안대로 사람이 콘솔에서 한 번 설정하고,
 플랫폼 담당자가 `bootstrap.md`에 값의 출처·확인 명령과 IaC 밖 관리임을 기록한다.
 이때 선언을 그냥 삭제하거나 destroy하지 말고 state 소유권 전환을 별도로 검토한다.
@@ -371,7 +371,8 @@ pre-commit run --files .tool-versions infra/README.md \
 현재 gitleaks pre-commit 훅은 파일 인수를 무시하고 staged diff만 검사한다.
 아직 stage하지 않은 작업은 별도로 `gitleaks dir infra --redact --config .gitleaks.toml`로 검사한다.
 Mock 시험은 v0.29.2의 `devices` 중첩 블록이 `override_data`로 채워지지 않아 채택하지 않았다.
-실제 호스트로 precondition 통과를 확인했다(U34, 2026-10-20 (a) 소유자, 2026-10-21 `tag:nuc`).
+실제 호스트로 precondition 통과를 확인했다(U34, 2026-10-20 (a) 소유자, 2026-10-21 호스트 태그(당시 이름)).
 실패 쪽은 2026-10-21 `backend.tf`를 뺀 사본에서 plan만 해 확인했다(R2 state·잠금을 쓰지 않음).
 hostname을 없는 이름으로(0대), 기기 목록을 두 번 이어 붙여(2대), 기대 태그를 바꿔(태그 다름) 돌리면
 각각 해당 precondition 오류로 중단하고, 바꾸지 않은 대조 사본은 통과한다. 2대와 태그 다름은 식을 바꾼 흉내다.
+2026-12에 기기를 hostname이 아니라 태그(`tag:host`)로 고르게 바꿨다. 바뀐 식의 실패 쪽(0대·2대·태그 둘)은 실제 provider 데이터로 다시 확인하지 않았다.

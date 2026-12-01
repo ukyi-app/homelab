@@ -73,7 +73,7 @@ groups:
           severity: critical
         annotations:
           summary: AdGuard Home 질의 로그에 1시간 넘게 tailnet 출처 질의가 없다. tailnet DNS에서 빠졌을 수 있다
-          description: "파일 기준 1시간 또는 벽시계 기준 6시간. Tailscale 기기는 공용 서버로 해석 중이라 증상이 없다. ACL의 tag:nuc:53 규칙, Tailscale DNS 설정의 호스트 주소, svclb 파드를 본다."
+          description: "파일 기준 1시간 또는 벽시계 기준 6시간. Tailscale 기기는 공용 서버로 해석 중이라 증상이 없다. ACL의 tag:host:53 규칙, Tailscale DNS 설정의 호스트 주소, svclb 파드를 본다."
 
       - alert: AdGuardQuerylogReaderDown
         expr: absent(up{job="adguard-querylog"} == 1)

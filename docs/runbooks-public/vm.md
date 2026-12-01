@@ -30,7 +30,7 @@
 
 - **NAT라 호스트 본체 설정을 바꾸지 않는다.** 라우팅 NAT라 Wi-Fi(`wlo1`)에서도 되고 브리지를 만들지 않는다. libvirt NAT는 밖에서 VM으로 새 연결을 넘기지 않아 VM은 호스트에서만 닿는다. 그래서 운영자 기기의 LAN 접근 대신 호스트에서 SSH·kubeconfig·port-forward로 확인한다(설계 E8 VM 위치).
 - **VM에서 나가는 길은 공개 인터넷 하나다.** VM에는 운영 DB 사본과 시험 자격이 올라간다. 그 VM이 운영 호스트(SSH 22, k3s API 6443 등), LAN, tailnet에 닿으면 E8 VM 격리 4번이 막으려는 길이 호스트 안에서 다시 열린다. 막는 장치는 둘이다.
-  - **NAT 출구를 호스트의 LAN 인터페이스로 묶는다(`<forward mode='nat' dev=…>`).** 묶지 않으면 VM이 100.64.0.0/10으로 보낸 패킷이 호스트의 tailscale0로 라우팅되고(호스트의 `lookup 52`는 forward 패킷에도 걸린다), libvirt masquerade가 출발지를 호스트의 tailnet 주소로 바꾼다. 그러면 VM이 tailnet에서 호스트(`tag:nuc`)로 보이고, ACL의 `tag:nuc → tag:k8s:443`으로 운영 내부 UI에 닿는다.
+  - **NAT 출구를 호스트의 LAN 인터페이스로 묶는다(`<forward mode='nat' dev=…>`).** 묶지 않으면 VM이 100.64.0.0/10으로 보낸 패킷이 호스트의 tailscale0로 라우팅되고(호스트의 `lookup 52`는 forward 패킷에도 걸린다), libvirt masquerade가 출발지를 호스트의 tailnet 주소로 바꾼다. 그러면 VM이 tailnet에서 호스트(`tag:host`)로 보이고, ACL의 `tag:host → tag:k8s:443`으로 운영 내부 UI에 닿는다.
   - **격리 nft 표 `inet homelab_vm`(1.2).** `dev`는 다른 인터페이스로 넘기는 forward만 묶는다. VM에서 호스트 자신(브리지 주소, LAN 주소, tailnet 주소)으로 가는 연결은 호스트 INPUT이라 그대로 닿는다(libvirt NAT는 호스트와 게스트 사이를 막지 않는다). 공유기와 LAN 기기는 그 LAN 인터페이스로 나가므로 NAT로 허용된다. 그래서 `virbr-hlvm`에서 들어온 것은 INPUT에서 DHCP(udp 68→67)와 호스트가 시작한 연결의 응답만 받고, forward에서는 사설 대역·100.64.0.0/10·169.254.0.0/16과 IPv6를 버린다. 남는 것은 공개 인터넷(apt, GitHub, ghcr, R2, Infisical, Tailscale 제어·DERP, Cloudflare)이다. 호스트에서 VM으로 여는 관리 연결(SSH, kubectl, port-forward)은 호스트의 OUTPUT과 그 응답이라 막히지 않는다.
   - 표는 `host/`가 아니라 이 런북이 VM을 만들 때 올리고 지울 때 내린다. 운영 영구 설정이 아니라서 호스트가 재부팅되면 사라진다. 그때는 VM을 켜기 전에 다시 올린다(1.5).
 - **운영 nftables(P4)와 겹치지 않는다.** 호스트의 운영 파드 egress 표(`inet homelab_egress`, prod 값)는 forward·input에서 출발지 10.42.0.0/16만 거른다. VM 트래픽은 VM 안 flannel이 파드 주소를 VM 노드 주소로 바꾼 뒤 나오므로 호스트에서 출발지가 192.168.122.10이라 그 규칙에 걸리지 않는다. `homelab_vm`과 libvirt 규칙은 `virbr-hlvm`에서 들어온 패킷만 보므로 운영 파드 트래픽(cni0 → wlo1)에 닿지 않는다. VM 파드는 VM 커널에 따로 올린 같은 이름의 표(2절, vm 값)가 먼저 거른다.
@@ -309,15 +309,15 @@ EOF
 ```bash
 bash -euo pipefail <<'EOF'
 vmssh() { ssh -n -o UserKnownHostsFile="$HOME/.local/state/homelab-vm/known_hosts" -o StrictHostKeyChecking=accept-new ubuntu@192.168.122.10 "$@"; }
-nuc_ip="$(. host/clusters/prod.env && echo "$NODE_IP")"
+host_ip="$(. host/clusters/prod.env && echo "$NODE_IP")"
 gw="$(ip -4 route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "via") print $(i + 1) }' | head -n 1)"
 ts_self="$(tailscale ip -4 | head -n 1)"
-# ACL이 tag:nuc → tag:k8s:443을 연다. 격리가 없으면 VM이 호스트 신원으로 닿는 바로 그 길이다
+# ACL이 tag:host → tag:k8s:443을 연다. 격리가 없으면 VM이 호스트 신원으로 닿는 바로 그 길이다
 ts_k8s="$(tailscale status --json | jq -r '[.Peer[] | select(.Online and ((.Tags // []) | index("tag:k8s"))) | .TailscaleIPs[] | select(startswith("100."))][0] // empty')"
 [ -n "$gw" ] && [ -n "$ts_self" ] && [ -n "$ts_k8s" ] || { echo "공유기나 tailnet 시험 대상을 찾지 못했다"; exit 1; }
 names=("호스트 브리지 SSH" "호스트 브리지 k3s API" "호스트 LAN SSH" "호스트 LAN k3s API" "호스트 tailnet SSH"
   "LAN 공유기" "tailnet tag:k8s 기기" "MagicDNS 주소")
-addrs=("192.168.122.1:22" "192.168.122.1:6443" "${nuc_ip}:22" "${nuc_ip}:6443" "${ts_self}:22"
+addrs=("192.168.122.1:22" "192.168.122.1:6443" "${host_ip}:22" "${host_ip}:6443" "${ts_self}:22"
   "${gw}:80" "${ts_k8s}:443" "100.100.100.100:53")
 for i in "${!addrs[@]}"; do
   a="${addrs[$i]}"

@@ -8,8 +8,7 @@ locals {
 data "tailscale_devices" "all" {}
 
 locals {
-  # tag:nuc는 호스트 태그를 tag:host로 옮기는 동안만 받는다(infra/tailscale/policy.hujson의 tagOwners 주석).
-  host_tags = ["tag:host", "tag:nuc"]
+  host_tags = ["tag:host"]
   host_devices = [
     for device in data.tailscale_devices.all.devices : device
     if length(setintersection(toset(device.tags == null ? [] : device.tags), toset(local.host_tags))) > 0

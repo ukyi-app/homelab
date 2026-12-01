@@ -2,6 +2,7 @@
 
 - 단계: P2 플랫폼 구축 (재분해 T05 2026-10-18)
 - 상태: 완료 (2026-10-19 15:00. 할 일 1~8 끝, 재부팅 뒤 `verify-t06.sh` PASS 49 / FAIL 0. 남은 사용자 작업: 옛 Telegram 봇 토큰 폐기(@BotFather, 2026-10-19 결정). push는 사용자 승인 뒤)
+- 태그 표기: 2026-12-01 호스트 태그를 `tag:host`로 바꾸면서 이 문서의 지난 태그 이름도 새 이름으로 맞췄다. 그날 실제로 쓴 이름은 커밋 기록에 있다.
 - 명세: [../spec.md](../spec.md) §4.5, §10
 - 설계: [../platform/design.md](../platform/design.md) E.1 E1, E.2 E1 행, B.4, B.8 "E1 철거", F D-10·D-11·D-12·D-20
 - Blocked by: T05, T02(push), T01(열린 PR 닫기)
@@ -92,7 +93,7 @@
 - operator 기기 `homelab-operator`: 삭제. 호스트에서는 ACL 때문에 보이지 않아 존재를 먼저 확인한다.
 - OAuth 클라이언트 3종: 삭제. owner 부트스트랩(Terraform 밖, 쓰기 스코프), CI 읽기 전용, operator. 2026-11-29 바로잡음: CI 읽기 전용, operator, 부트스트랩으로 보이는 client(추론)가 살아 있어 그날 Revoke(자격 폐기 표 아래 바로잡기 단락).
 - 호스트 노드 키 만료 설정. 2026-10-17에는 만료가 해제돼 있다. D-12가 OS 유지라 호스트는 다시 등록하지 않고 지금 등록 그대로 남는다(설계 C.3.2). OS를 다시 설치하게 되면 만료가 기본값(켜짐)으로 돌아오고 Tailscale IP가 바뀔 수 있다. 그러면 만료를 다시 해제하고 전역 nameserver의 호스트 주소를 고친다. T08a의 Terraform(D-08)은 hostname으로 호스트를 찾아 새 IP를 쓰고, 만료 해제를 precondition으로 확인한다.
-- ACL·DNS: 옛 root를 apply도 destroy도 하지 않는다. 새 코드(T08a)가 덮어쓴다. DNS는 D-08(확정(사용자 2026-10-18))대로 Terraform `tailscale_dns_configuration`이 맡는다. 옛 "Override local DNS" 토글은 옛 코드 밖에서 콘솔로 켰다(`2d2054a:infra/tailscale/acl.tf:79-82`). CLI로는 상태가 보이지 않으므로 콘솔에서 확인한다. 새 ACL은 D-11 (a)(확정(사용자 2026-10-18, T05))다: 호스트는 태그 없는 사용자 기기로 두고, 옛 `autogroup:self` 규칙과 ssh 규칙(`accept`, `autogroup:nonroot`·`root`)을 유지한다. 그래야 호스트 원격 접속이 끊기지 않는다. (c) `tag:nuc`로 바꿀지는 T08a가 U28 결과로 다시 본다.
+- ACL·DNS: 옛 root를 apply도 destroy도 하지 않는다. 새 코드(T08a)가 덮어쓴다. DNS는 D-08(확정(사용자 2026-10-18))대로 Terraform `tailscale_dns_configuration`이 맡는다. 옛 "Override local DNS" 토글은 옛 코드 밖에서 콘솔로 켰다(`2d2054a:infra/tailscale/acl.tf:79-82`). CLI로는 상태가 보이지 않으므로 콘솔에서 확인한다. 새 ACL은 D-11 (a)(확정(사용자 2026-10-18, T05))다: 호스트는 태그 없는 사용자 기기로 두고, 옛 `autogroup:self` 규칙과 ssh 규칙(`accept`, `autogroup:nonroot`·`root`)을 유지한다. 그래야 호스트 원격 접속이 끊기지 않는다. (c) `tag:host`로 바꿀지는 T08a가 U28 결과로 다시 본다.
 
 ### GitHub
 

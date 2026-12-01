@@ -72,10 +72,10 @@ tailnet에 이미 있으면 건너뛴다.
    # --accept-dns=false: 등록 순간부터 노드 DNS를 tailnet(AdGuard)과 떼어 둔다(H5)
    # --ssh는 주지 않는다: 원격 접속은 tailnet 주소의 sshd(키 인증, root 로그인 금지, H4)다(D-11, 사용자 2026-10-21).
    # 켜면 tailnet 22번을 Tailscale SSH가 가로채 ACL의 ssh 규칙만으로(키 없이 root까지) 들어온다
-   # --advertise-tags: 호스트는 tag:nuc다(D-11 (c)). 태그 규칙이 ACL에 먼저 있어야 등록 뒤 원격 접속이 된다
+   # --advertise-tags: 호스트는 tag:host다(D-11 (c)). 태그 규칙이 ACL에 먼저 있어야 등록 뒤 원격 접속이 된다
    # --advertise-routes: 공유기 관리 화면(ACL grant와 autoApprovers가 짝이다)
    sudo tailscale up --hostname=<prod.env의 TAILNET_DEVICE_NAME(비면 NODE_NAME)> --accept-dns=false \
-     --advertise-tags=tag:nuc --advertise-routes=192.168.117.1/32
+     --advertise-tags=tag:host --advertise-routes=192.168.117.1/32
    EOF
    ```
 
@@ -87,7 +87,7 @@ tailnet에 이미 있으면 건너뛴다.
    ```
 
    전체 이름은 tailnet 이름을 담으므로 공개 저장소에 적지 않는다.
-4. Tailscale 콘솔에서 이 기기의 태그가 `tag:nuc` 하나이고 키 만료가 꺼져 있는지 확인한다(태그 기기는 기본으로 꺼진다). 공유기 경로가 승인됐는지도 본다.
+4. Tailscale 콘솔에서 이 기기의 태그가 `tag:host` 하나이고 키 만료가 꺼져 있는지 확인한다(태그 기기는 기본으로 꺼진다). 공유기 경로가 승인됐는지도 본다.
    이미 가입한 호스트(이 절을 건너뛴 경우)는 `tailscale debug prefs`의 `AdvertiseRoutes`에 `192.168.117.1/32`가 있는지 보고, 없으면 `sudo tailscale set --advertise-routes=192.168.117.1/32`로 광고한다. 같은 출력의 `RunSSH`가 true면 `sudo tailscale set --ssh=false`로 끄고 false인지 다시 본다(D-11: 원격 SSH는 sshd다. `--ssh`를 빼고 다시 등록해도 기존 설정은 꺼지지 않는다). `autoApprovers`는 광고된 경로를 승인할 뿐 광고하지 않는다.
    경로를 넘기려면 IP 포워딩이 영구로 켜져 있어야 한다. `/etc/sysctl.d/99-tailscale-subnet.conf`(`net.ipv4.ip_forward = 1`)가 없으면 위 블록의 두 줄로 만든다. 지금은 k3s가 실행 중에만 켜 둔다.
 5. Tailscale IP가 바뀌었으면 DNS Terraform(`infra/tailscale-dns`, T08a 이후)을 apply해 전역 nameserver의 호스트 주소를 갱신한다.
@@ -137,7 +137,7 @@ kubectl config current-context
 
 운영자 기기에서 tailnet으로 쓰려면 이 파일을 복사하고 `server`를 `https://<MagicDNS 이름>:6443`으로 바꾼다. 그 이름은 설치 때의 MagicDNS 이름으로 k3s SAN에 들어간다. 저장소와 Infisical에는 두지 않는다.
 
-설치 뒤 Tailscale 기기 이름을 바꾸면(prod는 2026-10-26 `nuc-pro`로 바꿈) 옛 MagicDNS 이름은 더 풀리지 않고, 새 이름은 아직 SAN에 없어 x509 오류가 난다. `--k3s`를 다시 돌리면 새 이름이 인증서에 더해진다. k3s는 재시작 뒤 설정 SAN 가운데 인증서에 없는 이름을 기존 SAN에 더해 다시 서명하고 옛 SAN은 지우지 않는다. 그래서 옛 MagicDNS 이름도 인증서에 남는다(무해하다. 근거는 `host/install.sh` `check_install_time_keys` 주석).
+설치 뒤 Tailscale 기기 이름을 바꾸면(prod의 지금 기기 이름은 `homelab`) 옛 MagicDNS 이름은 더 풀리지 않고, 새 이름은 아직 SAN에 없어 x509 오류가 난다. `--k3s`를 다시 돌리면 새 이름이 인증서에 더해진다. k3s는 재시작 뒤 설정 SAN 가운데 인증서에 없는 이름을 기존 SAN에 더해 다시 서명하고 옛 SAN은 지우지 않는다. 그래서 옛 MagicDNS 이름도 인증서에 남는다(무해하다. 근거는 `host/install.sh` `check_install_time_keys` 주석).
 
 `--k3s`가 고르는 경로. 기존 config와의 비교는 주석과 빈 줄만 빼고 한다. 따옴표만 다른 값(`"0600"`은 문자열, `0600`은 8진수 정수), 빈 값 키(`cluster-domain: ""`, 항목 없는 `key:`), 목록 순서가 달라도 값이 바뀐 것으로 본다.
 
