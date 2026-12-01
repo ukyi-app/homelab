@@ -77,11 +77,30 @@ type World = {
   extra?: Rule[];
   // --apply가 고정할 문맥. 대상별 읽기의 규칙을 기본 문맥과 이 문맥 양쪽에 둔다.
   ctx?: string;
+  // 현관(봇) 파드 목록과 olive-stop status 응답. 없으면 봇 파드가 없다.
+  botPods?: Resp;
+  front?: Resp | Resp[];
 };
+
+// 현관(봇) 관리 진입점. status --apply만 고정 문맥으로 부른다.
+const BOT_NS = "app-homelab-bot";
+const BOT_POD = "homelab-bot-6f7c9d5b8-x2k4p";
+const BOT_PODS = ["-n", BOT_NS, "get", "pods", "-l", "homelab.ukyi.app/app=homelab-bot", "-o", "json"];
+const frontExecAt = (pin: string) => ["kubectl", pin, "-n", BOT_NS, "exec", BOT_POD, "-c", "app", "--request-timeout=20s", "--", "node", "/app/dist/src/admin-main.js", "olive-stop", "status"];
+const botPodDoc = {
+  metadata: { name: BOT_POD, namespace: BOT_NS, labels: { "homelab.ukyi.app/app": "homelab-bot" }, ownerReferences: [{ kind: "ReplicaSet", name: "homelab-bot-6f7c9d5b8" }] },
+  status: { phase: "Running", conditions: [{ type: "Ready", status: "True" }] },
+};
+const botPod: Resp = json({ items: [botPodDoc] });
+const frontReport = (result: string, extra: object = {}) => ({ stdout: `${JSON.stringify({ schema: "homelab-bot-admin/v1", command: "olive-stop status", result, ...extra })}\n` });
+const ledger = (stop: object): Resp => frontReport("stop_status", { stop });
+const recorded = (generation: number, phase: string) => ledger({ state: "recorded", generation, phase, stopped: phase !== "released" });
 
 function world(o: World = {}): Rule[] {
   const pin = `--context=${o.ctx ?? CTX}`;
   const rules: Rule[] = [...(o.extra ?? []), rule(CURRENT, { stdout: `${CTX}\n` })];
+  rules.push(kubectlRule([pin, ...BOT_PODS], o.botPods ?? json({ items: [] })));
+  if (o.front !== undefined) rules.push(rule(frontExecAt(pin), o.front));
   // 같은 답을 기본 문맥(plan)과 고정 문맥(--apply) 양쪽에 둔다. 응답 차례(Resp[])는 규칙마다 따로 센다.
   const both = (args: (string | RegExp)[], resp: Resp | Resp[]) => rules.push(kubectlRule(args, resp), kubectlRule([pin, ...args], resp));
   for (const t of TARGETS) {
@@ -105,6 +124,8 @@ const heldLocks = (): Record<string, Resp[]> => Object.fromEntries(NAMESPACES.ma
 const zeroed = (): Record<string, Resp[]> => Object.fromEntries(TARGETS.map((t) => [t.id, [depDoc(t, 0)]]));
 
 const line = (c: Call) => c.argv.join(" ");
+// stop status·stop verify는 현관에 exec하지 않는다(--apply를 받지 않는 읽기 동작). 접수는 status --apply로 본다.
+const INTAKE_HINT = "접수: 확인하지 못함. 현관 정지 원장은 homelab olive status --apply로 본다";
 
 // 지원하지 않는 동작(stop on|off)은 고정 안내를 받는다. 모르는 플래그(--uids, --deep)는 공통 파서가 먼저 거절해 이 안내가 없다.
 // 어느 쪽이든 입력 값(UID)을 오류에 되찍지 않는다.
@@ -196,6 +217,7 @@ describe("stop status", () => {
     expectPlanReadOnly(r);
     expect(r.json.body).toContain("정지 중: 자물쇠 5/5곳 걸림");
     expect(r.json.body).toContain("supervisor olive-control/supervisor: replicas 0, 자물쇠 걸림, 실행 파드 0개");
+    expect(r.json.body).toContain(INTAKE_HINT);
     const bad = await runCli(["olive", "stop", "status", "--json"], world({ locks: { ...heldLocks(), sandbox: [denied] }, replicas: zeroed() }));
     expect(bad.code).toBe(1);
     expect(bad.json.error.message).toContain("확인 실패");
@@ -224,6 +246,8 @@ describe("stop verify", () => {
     expectPlanReadOnly(r);
     expect(r.json.body).toContain("정지됨(노드 미확인)");
     expect(r.json.body).toContain("노드에서의 확인은 이 CLI에 아직 없다");
+    expect(r.json.body).toContain(INTAKE_HINT);
+    expect(r.json.body).not.toContain("관리 진입점이 아직 없다");
     expect(r.json.body).not.toContain("정지 완료");
   });
 
@@ -502,10 +526,83 @@ describe("status", () => {
     expect(r.json.body).toContain("실행 파드 0개");
   });
 
-  test("status --apply는 감독 exec 하나 말고 쓰기·삭제 호출이 없고 가짜 시크릿이 출력에 없다", async () => {
-    const r = await runCli(["olive", "status", "--apply"], world(supervisor({ stdout: report })));
+  const withFront = (front: Resp, sup: World = supervisor({ stdout: report })): World => ({ ...sup, botPods: botPod, front });
+  // 본문: 머리, 대상, 감독, 접수 차례다.
+  const frontLine = (r: { json: any }) => r.json.body.split("\n")[3];
+
+  test("status --apply: 접수 줄은 현관 정지 원장을 읽어 보인다(세대·단계)", async () => {
+    const rows: [string, Resp, string][] = [
+      ["absent", ledger({ state: "absent" }), "접수: 열림(정지 기록 없음)"],
+      ["stopped", recorded(7, "stopped"), "접수: 정지 중(세대 7)"],
+      ["stop_prepared", recorded(8, "stop_prepared"), "접수: 정지 준비 중(세대 8, 확정 전)"],
+      ["release_prepared", recorded(7, "release_prepared"), "접수: 풀기 준비 중(세대 7, 아직 정지)"],
+      ["released", recorded(7, "released"), "접수: 열림(세대 7 정지를 풀었다)"],
+    ];
+    for (const [name, front, want] of rows) {
+      const r = await runCli(["olive", "status", "--apply", "--json"], world(withFront(front)));
+      expect([name, r.code]).toEqual([name, 0]);
+      expect([name, frontLine(r)]).toEqual([name, want]);
+      expect([name, r.json.body.split("\n")[0]]).toEqual([name, expect.stringMatching(/^정지 아님: 자물쇠 0\/5곳 걸림/)]);
+      expect([name, execCalls(r).map((c) => c.argv)]).toEqual([name, [applyExec, frontExecAt(PIN)]]);
+    }
+  }, 30_000);
+
+  test("status --apply: 접수 줄은 정지 판정(자물쇠·파드)과 섞지 않는다", async () => {
+    const r = await runCli(["olive", "status", "--apply", "--json"], world({ ...withFront(ledger({ state: "absent" }), supervisor({ stdout: report })), locks: heldLocks() }));
+    expect(r.code).toBe(0);
+    expect(r.json.body.split("\n")[0]).toStartWith("정지 중: 자물쇠 5/5곳 걸림");
+    expect(frontLine(r)).toBe("접수: 열림(정지 기록 없음)");
+  }, 30_000);
+
+  test("status --apply: 현관을 읽지 못하면 접수만 확인하지 못함이고 종료 코드는 그대로다", async () => {
+    const shape = "접수: 확인하지 못함(현관 관리 진입점이 실패했거나 응답 꼴이 다르다)";
+    const rows: [string, World, string][] = [
+      ["봇 파드 없음", supervisor({ stdout: report }), "접수: 확인하지 못함(봇 파드를 찾지 못했다)"],
+      ["옛 이미지 64", withFront({ ...frontReport("usage"), code: 64, stderr: "command terminated with exit code 64\n" }), "접수: 확인하지 못함(봇이 정지 원장 명령을 받지 않았다. 봇 이미지와 이 CLI의 판이 다를 수 있다)"],
+      ["unreadable", withFront({ ...frontReport("unreadable"), code: 1, stderr: "command terminated with exit code 1\n" }), "접수: 확인하지 못함(현관이 정지 원장을 읽지 못했다)"],
+      ["failed", withFront({ ...frontReport("failed"), code: 1 }), shape],
+      ["세대 0", withFront(ledger({ state: "recorded", generation: 0, phase: "stopped", stopped: true })), shape],
+      ["모르는 단계", withFront(ledger({ state: "recorded", generation: 3, phase: "paused", stopped: true })), shape],
+      ["stopped와 단계가 어긋남", withFront(ledger({ state: "recorded", generation: 3, phase: "released", stopped: true })), shape],
+      ["모르는 칸", withFront(ledger({ state: "absent", note: "canary-raw-output-7f3a" })), shape],
+      ["모르는 state", withFront(ledger({ state: "unreadable" })), shape],
+      ["stop 칸 없음", withFront(frontReport("stop_status")), shape],
+      ["원장 결과가 아님", withFront(frontReport("not_stopped", { stop: { state: "absent" } })), shape],
+      ["원격 코드 없는 kubectl 실패", withFront({ code: 1, stderr: "Error from server (Forbidden): canary-raw-output-7f3a\n" }), shape],
+      ["시간 초과", withFront({ sleepMs: 3_500 }), "접수: 확인하지 못함(시간 초과, 결과 미상)"],
+    ];
+    for (const [name, w, want] of rows) {
+      const r = await runCli(["olive", "status", "--apply", "--json"], world(w));
+      expect([name, r.code]).toEqual([name, 0]);
+      expect([name, r.json.status]).toEqual([name, "done"]);
+      expect([name, frontLine(r)]).toEqual([name, want]);
+      expect([name, r.json.body.split("\n")[0]]).toEqual([name, expect.stringMatching(/^정지 아님: 자물쇠 0\/5곳 걸림/)]);
+      expect([name, `${r.stdout}${r.stderr}`.includes("canary-raw-output-7f3a")]).toEqual([name, false]);
+    }
+  }, 90_000);
+
+  test("status --apply: 감독이 대기(3)·실패(1)일 때 현관을 읽지 못해도 그 코드 그대로다", async () => {
+    const entryExit = (code: number, words: string): Resp => ({ code, stderr: `${words}\ncommand terminated with exit code ${code}\n` });
+    const waiting = await runCli(["olive", "status", "--apply", "--json"], world(withFront({ ...frontReport("unreadable"), code: 1 }, supervisor(entryExit(3, "olive admin: 상태 모름: 감독이 복원을 마치지 않았다(restore_not_done)")))));
+    expect(waiting.code).toBe(3);
+    expect(frontLine(waiting)).toBe("접수: 확인하지 못함(현관이 정지 원장을 읽지 못했다)");
+    const failed = await runCli(["olive", "status", "--apply", "--json"], world(withFront(recorded(2, "stopped"), supervisor(entryExit(1, "olive admin: 감독이 요청을 거절했다(busy)")))));
+    expect(failed.code).toBe(1);
+    expect(frontLine(failed)).toBe("접수: 정지 중(세대 2)");
+  }, 30_000);
+
+  test("status plan: 현관에 exec하지 않고 접수 줄은 --apply로 읽는다고 말한다", async () => {
+    const r = await runCli(["olive", "status", "--json"], world(withFront(recorded(2, "stopped"))));
+    expect(r.code).toBe(0);
+    expectPlanReadOnly(r);
+    expect(r.json.body).toContain("접수: --apply로 현관 정지 원장을 읽는다");
+    expect(r.calls.some((c) => c.argv.includes(BOT_NS))).toBe(false);
+  });
+
+  test("status --apply는 감독·현관 exec 둘 말고 쓰기·삭제 호출이 없고 가짜 시크릿이 출력에 없다", async () => {
+    const r = await runCli(["olive", "status", "--apply"], world(withFront(recorded(2, "stopped"))));
     for (const c of r.calls) expect([line(c), /--force|--grace-period|delete pods?\b|\bscale\b|\bcreate\b/.test(line(c))]).toEqual([line(c), false]);
-    expect(r.writes.map((c) => c.argv)).toEqual([applyExec]);
+    expect(r.writes.map((c) => c.argv)).toEqual([applyExec, frontExecAt(PIN)]);
     expectNoSecrets(r);
   }, 30_000);
 });

@@ -4,7 +4,8 @@ import type { ReadCtx, RunPod, Step, StopLockState, WriteCtx } from "../core/com
 import { oliveTargets, type OliveTarget } from "../core/names";
 import type { Result, Status } from "../core/result";
 
-export const INTAKE_UNKNOWN = "접수: 확인하지 못함. 현관의 관리 진입점이 아직 없다";
+// stop status·stop verify는 --apply를 받지 않아 현관(봇)에 exec하지 않는다. 현관 정지 원장은 status --apply가 읽는다.
+export const INTAKE_UNKNOWN = "접수: 확인하지 못함. 현관 정지 원장은 homelab olive status --apply로 본다";
 
 type Reader = Pick<ReadCtx, "k8s" | "olive">;
 export type DeploymentView = { state: "present"; replicas: number | null; selector: string | null } | { state: "absent" } | { state: "unread" };
