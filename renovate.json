@@ -1,11 +1,11 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "앱 이미지(apps/*/image.yaml, 배포 App 몫) 밖의 버전을 갱신하는 단일 주체(설계 C.4.4, D-18). 단일 노드라 인프라 의존은 자동 병합하지 않는다(옛 renovate.json:129-132). Renovate PR은 deploy-merge 조건 1(작성자 배포 App) 밖이라 사람이 검토해 병합한다.",
+  "description": "앱 이미지(apps/*/image.yaml, 배포 App 몫) 밖의 버전을 갱신하는 단일 주체(설계 C.4.4, D-18). 단일 노드라 인프라 의존은 자동 병합하지 않는다(옛 renovate.json:129-132). Renovate PR은 deploy-merge 조건 1(작성자 배포 App) 밖이라 사람이 검토해 병합한다. schedule은 월요일 하루(Asia/Seoul)다. 실행 주기가 몇 시간 간격이고 PR은 시간당 2개(prHourlyLimit 기본값)라, 몇 시간짜리 창이면 한 주에 PR이 두어 개만 열리고 나머지가 다음 주로 밀린다.",
   "extends": ["config:recommended", "docker:pinDigests"],
   "automerge": false,
   "platformAutomerge": false,
   "timezone": "Asia/Seoul",
-  "schedule": ["* 0-5 * * 1"],
+  "schedule": ["* * * * 1"],
   "ignorePaths": [
     "**/node_modules/**",
     "apps/*/image.yaml",
@@ -113,9 +113,11 @@
       "groupName": "traefik"
     },
     {
-      "description": "차트와 그 이미지를 한 PR로(위 cert-manager와 같은 이유).",
+      "description": "차트와 그 이미지를 한 PR로(위 cert-manager와 같은 이유). 호스트·사람 기기의 Tailscale은 자체 자동 업데이트로 곧 최신이 되므로, 클러스터 기기만 뒤처지지 않게 요일과 상관없이 받고 시간당 한도 안에서 먼저 연다. 병합은 다른 Renovate PR처럼 사람 검토 뒤다.",
       "matchDepNames": ["tailscale-operator", "docker.io/tailscale/**"],
-      "groupName": "tailscale-operator"
+      "groupName": "tailscale-operator",
+      "schedule": ["at any time"],
+      "prPriority": 10
     },
     {
       "description": "nginx는 짝수 minor가 stable, 홀수 minor가 mainline이다. go는 stable을 쓴다(platform/go/templates/deployment.yaml).",
