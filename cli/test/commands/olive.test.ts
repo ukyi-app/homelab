@@ -519,11 +519,11 @@ describe("start", () => {
   const depGet = ["-n", SUP.ns, "get", "deployments.apps", SUP.dep, "-o", "json"];
   // mark: 표식 값(없으면 annotation 없음). ready: 컨트롤러가 지금 세대를 봤고 준비된 파드가 1개다.
   const nsDoc = (mark?: string) => json({ kind: "Namespace", metadata: { name: SUP.ns, ...(mark === undefined ? {} : { annotations: { [STARTED_MARK]: mark } }) } });
-  const dep = (replicas: number, ready = false) =>
+  const dep = (replicas: number, ready = false, deleting = false) =>
     json({
       apiVersion: "apps/v1",
       kind: "Deployment",
-      metadata: { name: SUP.dep, namespace: SUP.ns, uid: DEPLOY_UID, generation: 3 },
+      metadata: { name: SUP.dep, namespace: SUP.ns, uid: DEPLOY_UID, generation: 3, ...(deleting ? { deletionTimestamp: "2026-12-01T00:00:00Z" } : {}) },
       spec: { replicas, selector: { matchLabels: podLabels(SUP) } },
       status: { observedGeneration: 3, readyReplicas: ready ? 1 : 0 },
     });
@@ -606,7 +606,16 @@ describe("start", () => {
     expect(half.json.error.message).toBe("켜기 미완: supervisor olive-control/supervisor: 표식 있음, replicas 0");
     expect(half.json.body).toContain("표식이 남아 있어 그대로 두면 15분 뒤 '켜 둔다고 했는데 꺼짐' 경보가 울린다");
     expect(half.json.next).toBe("같은 명령을 다시 실행한다: homelab olive start --apply");
-  }, 30_000);
+    // 두 쓰기 모두 성공 응답인데 다시 읽은 값은 표식 없음·replicas 0이다.
+    const ignored = await runCli(["olive", "start", "--apply", "--json"], startWorld({ ns: [nsDoc()], dep: [dep(0)] }));
+    expect([ignored.code, writes(ignored)]).toEqual([1, [ANNOTATE, SCALE]]);
+    expect(ignored.json.error.message).toBe("켜기 미완: supervisor olive-control/supervisor: 표식 없음, replicas 0");
+    // 쓴 뒤 표식을 다시 읽지 못하면 켜졌을 수 있으니 "미완"이 아니라 확인 실패다.
+    const blind = await runCli(["olive", "start", "--apply", "--json"], startWorld({ ns: [nsDoc(), denied] }));
+    expect([blind.code, writes(blind)]).toEqual([1, [ANNOTATE, SCALE]]);
+    expect(blind.json.error.message).toBe("확인 실패: 쓴 뒤 표식·replicas를 다시 읽지 못했다(supervisor)");
+    expect(blind.json.next).toBe("kubectl 접속을 확인한 뒤 다시: homelab olive start --apply");
+  }, 60_000);
 
   test("start --apply: 정지 자물쇠가 한 곳이라도 있거나 읽지 못하면 아무것도 쓰지 않고, 읽지 못함을 정지 중으로 말하지 않는다", async () => {
     const rows: [string, Record<string, Resp[]>, string][] = [
@@ -628,10 +637,12 @@ describe("start", () => {
     expect(r.json.error.message).toBe("켜는 사이 자물쇠 자리에 quota가 생겼다(olive-diagnosis). 쓴 것은 되돌리지 않았다");
   }, 30_000);
 
-  test("start --apply: 네임스페이스·Deployment가 없거나 읽지 못하거나 replicas가 0·1이 아니면 쓰지 않는다", async () => {
+  test("start --apply: 네임스페이스·Deployment가 없거나 지우는 중이거나 읽지 못하거나 replicas가 0·1이 아니면 쓰지 않는다", async () => {
     const rows: [string, Start, string][] = [
-      ["네임스페이스 없음", { ns: [notFound] }, "켤 수 없음: 네임스페이스나 Deployment가 없다(supervisor)"],
-      ["Deployment 없음", { dep: [notFound] }, "켤 수 없음: 네임스페이스나 Deployment가 없다(supervisor)"],
+      ["네임스페이스 없음", { ns: [notFound] }, "켤 수 없음: 네임스페이스나 Deployment가 없거나 지우는 중이다(supervisor)"],
+      ["네임스페이스 지우는 중", { ns: [json({ kind: "Namespace", metadata: { name: SUP.ns, deletionTimestamp: "2026-12-01T00:00:00Z" }, status: { phase: "Terminating" } })] }, "켤 수 없음: 네임스페이스나 Deployment가 없거나 지우는 중이다(supervisor)"],
+      ["Deployment 없음", { dep: [notFound] }, "켤 수 없음: 네임스페이스나 Deployment가 없거나 지우는 중이다(supervisor)"],
+      ["Deployment 지우는 중", { dep: [dep(0, false, true)] }, "켤 수 없음: 네임스페이스나 Deployment가 없거나 지우는 중이다(supervisor)"],
       ["표식 읽지 못함", { ns: [denied] }, "확인 실패: 자물쇠·표식·replicas 가운데 읽지 못한 것이 있어 켜지 않았다"],
       ["Deployment 읽지 못함", { dep: [denied] }, "확인 실패: 자물쇠·표식·replicas 가운데 읽지 못한 것이 있어 켜지 않았다"],
       ["replicas 2", { dep: [dep(2)] }, "켜지 않음: replicas가 0·1이 아니다(supervisor). 손대지 않았다"],
@@ -641,7 +652,7 @@ describe("start", () => {
       expect([name, r.code, writes(r)]).toEqual([name, 1, []]);
       expect([name, r.json.error.message]).toEqual([name, message]);
     }
-  }, 60_000);
+  }, 90_000);
 
   test("start --apply: 문맥을 정하지 못하면 아무것도 읽거나 쓰지 않는다", async () => {
     const r = await runCli(["olive", "start", "--apply", "--json"], startWorld({ extra: [rule(CURRENT, { code: 1, stderr: "error: current-context is not set\n" })] }));

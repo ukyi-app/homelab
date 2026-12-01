@@ -9,7 +9,7 @@ import { contextTarget, oliveTargets, type OliveTarget } from "../core/names";
 import type { Action, Outcome } from "./olive-state";
 
 type Reader = { k8s: KubeRead; olive: OliveRead };
-type Dep = { state: "present"; replicas: number; ready: boolean } | { state: "absent" } | { state: "unread" };
+type Dep = { state: "present"; replicas: number; ready: boolean; deleting: boolean } | { state: "absent" } | { state: "unread" };
 type Spot = { target: OliveTarget; mark: StartMark | "unread"; dep: Dep };
 type Seen = { locks: { ns: string; state: StopLockState | "unread" }[]; spots: Spot[] };
 
@@ -27,6 +27,7 @@ const num = (v: unknown): number | null => (typeof v === "number" && Number.isIn
 
 // 응답이 그 ns·이름의 Deployment가 아니거나 replicas가 없으면 읽지 못한 것이다(0으로 보지 않는다).
 // 준비됨: replicas 1, 삭제 시각 없음, 컨트롤러가 지금 세대를 봤고(observedGeneration ≥ generation) 준비된 파드가 1개 이상.
+// 삭제 시각이 붙은 Deployment는 replicas를 올려도 파드를 만들지 않아, 쓰면 다시 불러도 계속 "준비 전"(3)이 된다.
 function readDep(c: Reader, t: OliveTarget): Dep {
   const d = attempt(() => c.k8s.get("deployment", t.namespace, t.deployment));
   if (d === "unread") return { state: "unread" };
@@ -36,8 +37,9 @@ function readDep(c: Reader, t: OliveTarget): Dep {
   if (replicas === null) return { state: "unread" };
   const s = d?.status ?? {};
   const seen = (num(s.observedGeneration) ?? -1) >= (num(d?.metadata?.generation) ?? 0);
-  const ready = replicas === 1 && (d?.metadata?.deletionTimestamp === undefined || d?.metadata?.deletionTimestamp === null) && seen && (num(s.readyReplicas) ?? 0) >= 1;
-  return { state: "present", replicas, ready };
+  const deleting = d?.metadata?.deletionTimestamp !== undefined && d?.metadata?.deletionTimestamp !== null;
+  const ready = replicas === 1 && !deleting && seen && (num(s.readyReplicas) ?? 0) >= 1;
+  return { state: "present", replicas, ready, deleting };
 }
 
 // 자물쇠는 정지 대상 전부의 네임스페이스에서 본다. 한 곳이라도 걸려 있으면 정지 중이라 켜지 않는다.
@@ -61,6 +63,7 @@ const LOCK_WORD: Record<StopLockState | "unread", string> = { absent: "없음", 
 function depWord(d: Dep): string {
   if (d.state === "absent") return "Deployment 없음";
   if (d.state === "unread") return "replicas 읽지 못함";
+  if (d.deleting) return `Deployment 지우는 중, replicas ${d.replicas}`;
   return `replicas ${d.replicas}${d.replicas === 1 ? (d.ready ? ", 준비된 파드 있음" : ", 준비된 파드 없음") : ""}`;
 }
 
@@ -82,8 +85,8 @@ function refused(seen: Seen, head: string[]): Outcome | null {
     return failed("읽지 못함", "확인 실패: 자물쇠·표식·replicas 가운데 읽지 못한 것이 있어 켜지 않았다", seen, `kubectl 접속을 확인한 뒤 다시: homelab olive start`, head);
   }
   if (seen.spots.length === 0) return failed("대상 없음", "켤 대상이 없다(대상 목록에 start: true인 줄이 없다)", seen, "platform/olive/targets.yaml을 확인한다", head);
-  const gone = seen.spots.filter((s) => s.mark === "no-namespace" || s.mark === "terminating" || s.dep.state === "absent").map((s) => s.target.id);
-  if (gone.length > 0) return failed("대상 없음", `켤 수 없음: 네임스페이스나 Deployment가 없다(${names(gone)})`, seen, "올리브 배포(Argo CD Application olive)를 확인한다", head);
+  const gone = seen.spots.filter((s) => s.mark === "no-namespace" || s.mark === "terminating" || s.dep.state === "absent" || (s.dep.state === "present" && s.dep.deleting)).map((s) => s.target.id);
+  if (gone.length > 0) return failed("대상 없음", `켤 수 없음: 네임스페이스나 Deployment가 없거나 지우는 중이다(${names(gone)})`, seen, "올리브 배포(Argo CD Application olive)를 확인한다", head);
   const odd2 = seen.spots.filter((s) => s.dep.state === "present" && s.dep.replicas > 1).map((s) => s.target.id);
   if (odd2.length > 0) return failed("replicas 다름", `켜지 않음: replicas가 0·1이 아니다(${names(odd2)}). 손대지 않았다`, seen, "homelab olive status --verbose로 대상별 상태를 본다", head);
   return null;
@@ -141,6 +144,9 @@ function verdict(after: Seen, head: string[], verbose: boolean): Outcome {
   const locked = after.locks.filter((l) => l.state !== "absent" && l.state !== "unread").map((l) => l.ns);
   if (locked.length > 0) return failed("정지 생김", `켜는 사이 자물쇠 자리에 quota가 생겼다(${names(locked)}). 쓴 것은 되돌리지 않았다`, after, "정지 상태 보기: homelab olive stop status", head);
   if (after.locks.some((l) => l.state === "unread")) return failed("끝 확인 실패", "확인 실패: 쓴 뒤 자물쇠를 다시 읽지 못했다", after, `kubectl 접속을 확인한 뒤 다시: ${AGAIN}`, head);
+  // 다시 읽지 못한 대상은 켜졌을 수도 있어 "미완"이라고 단정하지 않는다.
+  const unread = after.spots.filter((s) => s.mark === "unread" || s.dep.state === "unread").map((s) => s.target.id);
+  if (unread.length > 0) return failed("끝 확인 실패", `확인 실패: 쓴 뒤 표식·replicas를 다시 읽지 못했다(${names(unread)})`, after, `kubectl 접속을 확인한 뒤 다시: ${AGAIN}`, head);
   const short = after.spots.filter((s) => s.mark !== "set" || s.dep.state !== "present" || s.dep.replicas !== 1);
   if (short.length > 0) {
     // 표식만 남고 replicas가 1이 아니면 15분 뒤 꺼짐 경보가 운다. 다시 실행하면 남은 쓰기만 한다.
