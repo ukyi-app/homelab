@@ -101,23 +101,29 @@ const APPARMOR_CHANGES: [string, string][] = [
 ];
 
 // userns를 쓰지 않는 파드의 겹친 라벨. worker의 STACKED_SIGNAL과 규칙은 같고 생기는 까닭이 다르다.
-const KERNEL_STACKED_SIGNAL = `  # 커널 7.0.0-42·7.0.0-44에서 컨테이너 프로세스의 라벨이 ${NAME_PLACEHOLDER}//&unconfined로 겹쳐 붙는다(실측).
+// 런북 경로를 인자로 받는다: 버전 붙은 프로필은 바이트가 하나라도 바뀌면 install.sh --sandbox-profiles가
+// 덮지 않고 멈추므로, 그 판이 처음 깔릴 때의 경로를 VERSION을 올릴 때까지 그대로 낸다.
+const kernelStackedSignal = (runbook: string) => `  # 커널 7.0.0-42·7.0.0-44에서 컨테이너 프로세스의 라벨이 ${NAME_PLACEHOLDER}//&unconfined로 겹쳐 붙는다(실측).
   # peer는 겹친 라벨 문자열 전체와 맞춰 보므로 이름만 쓴 위 규칙으로는 같은 컨테이너 안 시그널이 거부된다.
   # *는 /를 넘지 못해 *이름*으로도 안 된다. **는 //& 구분자까지 넘는다.
-  # 거부되면 Postgres의 래치 깨우기(SIGURG)가 사라져 연결이 authentication에서 멈춘다(docs/runbooks-public/kernel-pin.md).
+  # 거부되면 Postgres의 래치 깨우기(SIGURG)가 사라져 연결이 authentication에서 멈춘다(${runbook}).
   signal (send,receive) peer=**${NAME_PLACEHOLDER}**,
 `;
 
-const KERNEL_STACKED_CHANGES: [string, string][] = [
+const kernelStackedChanges = (runbook: string): [string, string][] => [
   [
     `  signal (send,receive) peer=${NAME_PLACEHOLDER},\n`,
-    `  signal (send,receive) peer=${NAME_PLACEHOLDER},\n${KERNEL_STACKED_SIGNAL}`,
+    `  signal (send,receive) peer=${NAME_PLACEHOLDER},\n${kernelStackedSignal(runbook)}`,
   ],
   [
     `  ptrace (trace,tracedby,read,readby) peer=${NAME_PLACEHOLDER},\n`,
     `  ptrace (trace,tracedby,read,readby) peer=${NAME_PLACEHOLDER},\n  ptrace (trace,tracedby,read,readby) peer=**${NAME_PLACEHOLDER}**,\n`,
   ],
 ];
+
+const KERNEL_PIN_RUNBOOK = "docs/runbooks-public/kernel-pin.md";
+// node-exporter v3가 깔릴 때의 런북 경로. 다음 NODE_EXPORTER_VERSION에서 KERNEL_PIN_RUNBOOK으로 바꾼다.
+const NODE_EXPORTER_V3_RUNBOOK = "docs/runbooks-public/nuc-kernel-pin.md";
 
 const NODE_EXPORTER_HEADER = `#
 # 생성물이다. 손으로 고치지 않는다: tools/sandbox-profiles/generate.ts(containerd 기본값 + 변경).
@@ -146,7 +152,7 @@ const NODE_EXPORTER_DBUS = `  # 시스템 버스 접속, 유닛 목록, Manager�
 // dbus 규칙은 겹친 라벨의 ptrace 줄 뒤에 붙인다. 앞의 변경이 만든 줄을 찾으므로 순서를 바꾸지 않는다.
 const NODE_EXPORTER_APPARMOR_CHANGES: [string, string][] = [
   ["\nabi <abi/3.0>,", `\n${NODE_EXPORTER_HEADER}abi <abi/3.0>,`],
-  ...KERNEL_STACKED_CHANGES,
+  ...kernelStackedChanges(NODE_EXPORTER_V3_RUNBOOK),
   [
     `  ptrace (trace,tracedby,read,readby) peer=**${NAME_PLACEHOLDER}**,\n`,
     `  ptrace (trace,tracedby,read,readby) peer=**${NAME_PLACEHOLDER}**,\n\n${NODE_EXPORTER_DBUS}`,
@@ -172,7 +178,7 @@ const CONTAINERD_DEFAULT_HEADER = `#
 
 const CONTAINERD_DEFAULT_APPARMOR_CHANGES: [string, string][] = [
   ["\nabi <abi/3.0>,", `\n${CONTAINERD_DEFAULT_HEADER}abi <abi/3.0>,`],
-  ...KERNEL_STACKED_CHANGES,
+  ...kernelStackedChanges(KERNEL_PIN_RUNBOOK),
 ];
 
 function replaceOnce(text: string, from: string, to: string): string {
