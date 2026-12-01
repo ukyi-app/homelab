@@ -13,7 +13,9 @@
 #   namespace, deployment: 실제 리소스 자리. 정지 확인은 namespace마다 ResourceQuota olive-stop을 조회한다.
 #   declaredBy: 그 Deployment를 Git에 선언한 곳. platform/olive인 줄만 이 차트가 만든다. 빈 값은 아직 아무도 선언하지 않았다는 뜻이다.
 #   stop: (가) 비상 정지와 소멸 확인의 대상인지. stop status와 stop verify는 true인 모든 줄을 조회한다. 아직 리소스가 없는 줄도 true로 둔다.
-#   start: (나) 설계에서 기동을 허용한 대상인지 표시한다. 현재 CLI는 기동을 제공하지 않는다. 역할 프로필·자격 전달이 준비된 티켓의 PR이 false를 true로 바꾼다.
+#   start: (나) 설계에서 기동을 허용한 대상인지 표시한다. homelab olive start는 true인 줄만 켠다(그 네임스페이스의 "켠 적 있음" 표식, 이어서 replicas 0 → 1).
+#     역할 프로필·자격 전달이 준비된 티켓의 PR이 false를 true로 바꾼다. 꺼짐 경보(OliveDownWhileEnabled)의 대상은 tools/ci/alerting.ts가 이 값과 대조하고,
+#     true인 줄은 Argo CD replicas 예외에도 있어야 한다(아니면 다른 이유의 sync가 Git 값 0으로 덮어쓴다).
 #
 # 함정: platform/root/templates/olive.yaml의 ignoreDifferences(/spec/replicas)는 root 차트라 이 파일을 읽지 못해 손으로 적었다.
 # declaredBy: platform/olive인 줄과 그 목록이 같은지는 CI(tools/ci/olive.ts의 olive targets 단계)가 본다.

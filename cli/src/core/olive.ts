@@ -4,7 +4,7 @@
 // 컨테이너의 원래 프로세스와 다른 AppArmor 라벨을 받아, 세션 프로세스를 읽거나 끝내는 일은 원래 PID 1 계통만 한다(supervisor.md §2.4).
 // exec는 감독 파드의 고정 관리 진입점 하나뿐이고 olive-admin.ts에 있다. 감독 상태만 읽고 세션 프로세스에는 닿지 않는다.
 // 읽지 못한 것은 던진다. 시간 초과는 ExecTimeout(결과 미상)이고 "없음"으로 바꾸지 않는다.
-import type { AppOperation, HoldZero, HoldZeroTarget, OliveRead, OliveWrite, RunPod, StopLockState, StopTarget } from "./command";
+import type { AppOperation, HoldZero, HoldZeroTarget, OliveRead, OliveWrite, RunPod, StartMark, StopLockState, StopTarget } from "./command";
 import { ExecTimeout, must, why, type Exec } from "./exec";
 import { isArray, jsonParse, jsonStringify } from "./intrinsics";
 import { kubectlArgv } from "./kubectl";
@@ -12,6 +12,11 @@ import { kubectlArgv } from "./kubectl";
 export const STOP_LOCK_NAME = "olive-stop";
 export const STOP_LOCK_LABEL = "homelab.ukyi.app/olive-stop";
 const STOP_LOCK_LABEL_VALUE = "lock";
+// "켠 적 있음" 표식(D-62). 대상 네임스페이스의 annotation이고 Git에는 없다(Argo CD의 client-side apply는 Git·last-applied에 없는 키를 두고 간다).
+// 경보 OliveDownWhileEnabled가 kube-state-metrics의 annotation 지표로 읽는다. 이름·값을 바꾸면
+// platform/observability/stack/vmalert/rules/olive.yaml의 식과 kube-state-metrics.yaml의 허용 목록도 같은 PR에서 바꾼다(cli 시험이 규칙과 대조한다).
+export const STARTED_MARK = "homelab.ukyi.app/olive-started";
+export const STARTED_MARK_VALUE = "true";
 const ARGO_NS = "argocd";
 const POLL_MS = 2_000;
 // 남은 시간이 이보다 짧으면 kubectl을 새로 띄우지 않는다(응답을 받기 전에 상한이 지난다).
@@ -144,6 +149,17 @@ function parsePod(p: any, ns: string, bareItems: boolean): RunPod {
 
 export function oliveRead(exec: Exec): OliveRead {
   return {
+    startMark(ns): StartMark {
+      checkLabel("namespace", ns);
+      const r = run(exec, ["get", "namespaces", ns, "-o", "json"]);
+      if (r.errKind === "timeout") throw new ExecTimeout(`네임스페이스 ${ns}: 시간 초과(결과 미상)`);
+      if (r.code !== 0 && r.notFound) return "no-namespace";
+      must(r, `네임스페이스 ${ns}`);
+      const doc = jsonParse(r.stdout);
+      if (doc?.kind !== "Namespace" || doc?.metadata?.name !== ns) throw new Error(`네임스페이스 ${ns}: 응답이 그 Namespace가 아니다`);
+      if (present(doc?.metadata?.deletionTimestamp)) return "terminating";
+      return doc?.metadata?.annotations?.[STARTED_MARK] === STARTED_MARK_VALUE ? "set" : "unset";
+    },
     stopLock(ns): StopLockState {
       const doc = readLock(exec, ns);
       return doc === null ? "absent" : lockState(doc);
@@ -175,6 +191,13 @@ export function oliveWrite(exec: Exec, readExec: Exec, opts: { pollMs?: number }
   };
   return {
     setReplicas: (ns, deployment, replicas) => scale(ns, deployment, replicas),
+    // 키·값은 위 상수뿐이다. 다른 값(예: "false")이 있으면 덮어쓴다. 시간 초과는 결과 미상이라 던지고, 판정은 호출자가 다시 읽어 한다.
+    markStarted(ns) {
+      checkLabel("namespace", ns);
+      const r = run(exec, ["annotate", "namespaces", ns, `${STARTED_MARK}=${STARTED_MARK_VALUE}`, "--overwrite"]);
+      if (r.errKind === "timeout") throw new ExecTimeout(`표식 ${ns}: 시간 초과(결과 미상)`);
+      must(r, `표식 ${ns}`);
+    },
     stopLockSet(ns) {
       const cur = readLock(readExec, ns);
       if (cur !== null) return lockState(cur);
