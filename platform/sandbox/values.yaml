@@ -52,8 +52,9 @@ worker:
   # 02f5f3f, GitHub 호스트 runner).
   image: ghcr.io/ukyi-app/homelab-bot@sha256:431ee00b324e7b63bd22f6d472992306f1eaa44946a9172f0bd4316a2dbe3ccc
   # 0이면 대화·리뷰 작업자 파드를 띄우지 않는다. 0 또는 1만 받는다(작업은 직렬 하나, templates/worker-deployment.yaml).
-  # 0인 이유: 올리브 계획(D-17) 동안 요청을 보낼 게시 서버가 멈춰 있어(apps/homelab-bot suspended) 할 일이 없는데 모델 자격
-  # Secret을 붙인 채 떠 있게 된다. Secret·ExternalSecret·PVC·Service·NetworkPolicy와 egress 프록시는 그대로 남는다.
+  # 0인 이유: 올리브 계획(D-17) 동안 게시 서버는 현관만 켠 단계라(D-190, apps/homelab-bot 리뷰 스위치 꺼짐, 조회는 모델 없이 답함)
+  # 이 작업자에 요청을 보내지 않아 할 일이 없는데 모델 자격 Secret을 붙인 채 떠 있게 된다.
+  # Secret·ExternalSecret·PVC·Service·NetworkPolicy와 egress 프록시는 그대로 남는다.
   # 함정: 빈 클러스터에서 0이면 codex-home PVC가 쓸 파드 없이 Pending이다. templates/worker-pvc.yaml이 그때만 그 health를
   # Application 합산에서 빼 root가 sandbox에서 멈추지 않게 한다.
   # 다시 켤 때 함께 볼 것:

@@ -2,12 +2,10 @@
 chartVersion: 1.3.0
 kind: web
 port: 8080
-# 게시 서버를 멈춰 둔다(replicas 0, 마이그레이션 Job 없음). 올리브 계획(docs/plans/2026-11-13-olive, O01) 동안이다.
-# 멈춘 동안 함께 멈추는 것: Discord 수신·답, 원문 7일 정리(게시 서버 안에서 돈다), 경보의 Discord 전달(Telegram 경로는 그대로),
-# GitHub webhook 수신(hooks.ukyi.app/github), Healthchecks ping. DB·Secret·Service·삭제 원장 볼륨은 남는다.
-# 함정: 지표 Service가 남아 up{job="bot-slot"}이 0이다. TargetDown이 이 job을 빼고 본다(vmalert/rules/core.yaml).
-# 다시 켤 때는 이 줄과 core.yaml의 그 제외를 같은 PR에서 지운다.
-suspended: true
+# 현관만 켠 단계다(올리브 D-190): 모델 없는 조회 답, 경보 수신(감사만, 전달은 Telegram), GitHub webhook 수신만 한다.
+# 작업자(platform/sandbox)는 0이라 아래 env의 리뷰·작업·변경 PR 스위치와 일일 브리핑을 꺼 둔다.
+# 다시 멈출 때는 suspended: true와 vmalert/rules/core.yaml TargetDown의 job="bot-slot" 제외(와 그 단위 시험)를 같은 PR에서 넣는다.
+# 함께 넣지 않으면 지표 Service가 남아 up{job="bot-slot"}이 0이라 TargetDown이 계속 운다.
 # 실측 전 값이다(Node 24 게시 서버, pg Pool·Gateway WebSocket). memory는 limit도 같다. 첫 배포 뒤 사용량을 보고 줄인다.
 resources: { cpu: "100m", memory: "256Mi" }
 # GITHUB_REVIEW_APP_ID·_PRIVATE_KEY: 리뷰 App ukyi-review. 둘 다 있어야 하고 하나만 있으면 봇이 기동하지 않는다.
@@ -51,31 +49,33 @@ env:
   # 위 persistence.mountPath와 같아야 한다. 봇은 /var/lib/homelab-bot/ 밖이면 기동하지 않고, 이 env가 없으면 기억·원장을 끈다.
   # 원장이 열리지 않아도 Ready는 그대로다(경보·webhook 수신 유지). 기억 경로만 닫고 지표로 알린다(vmalert bot.yaml).
   MEMORY_LEDGER_DIR: "/var/lib/homelab-bot/ledger"
-  # 일일 브리핑(D-17: 매일 08:50 Asia/Seoul, 알림·리뷰·브리핑 채널 = 정책 notificationChannel). 사용자 승인.
-  # 둘 다 있거나 둘 다 없어야 한다(하나만이면 봇이 기동하지 않는다). 지우면 다음 기동 때 예약을 끄고 남은 미발송 사본을 막는다.
-  # 원장 env가 없으면 브리핑도 켤 수 없다(기억 칸이 원장에 기댄다).
-  BRIEFING_TIME: "08:50"
-  BRIEFING_TIMEZONE: "Asia/Seoul"
-  # PR 자동 리뷰 스위치(사용자 승인). "true"·"false"만 받고 다른 값이면 봇이 기동하지 않는다.
-  # 켜도 Infisical RUNTIME_POLICIES의 review 절(시험 저장소 homelab-smoke 하나)과 작업자 리뷰 레인이 있어야 열린다.
-  # 끄려면 이 줄을 지운다. 대기 작업과 미게시 결과는 지우지 않고 다시 켜질 때까지 기다린다.
-  REVIEW_ENABLED: "true"
-  # 작업 레인 스위치(사용자 승인, T18 H4). "true"·"false"만 받고 다른 값이면 봇이 기동하지 않는다.
-  # 켜도 Infisical RUNTIME_POLICIES의 task 절(프로젝트 homelab-smoke 하나, 기준 SHA 고정)과 작업자 worker-task가 있어야 열린다.
-  # 끄면("false") /task 등 작업 명령을 등록하지 않는다. 남은 작업 세션·unknown은 지우지 않고 다시 켤 때까지 그대로다.
+  # 일일 브리핑 BRIEFING_TIME·BRIEFING_TIMEZONE은 두지 않는다(꺼짐, 올리브 D-194). 없으면 기동 때 예약을 끄고 남은 미발송 사본을 막는다.
+  # 켤 때는 둘을 함께 넣는다(예: "08:50"·"Asia/Seoul". 하나만이면 봇이 기동하지 않는다). 글은 정책 notificationChannel로 간다.
+  # 원장 env(MEMORY_LEDGER_DIR)가 없으면 켤 수 없다(기억 칸이 원장에 기댄다).
+  # PR 자동 리뷰 스위치 REVIEW_ENABLED는 두지 않는다(없으면 꺼짐). webhook은 서명 검사 뒤 기록만 하고 202로 버린다.
+  # 대기 작업과 미게시 결과는 지우지 않고 다시 켜질 때까지 기다린다.
+  # 켤 때는 "true"를 넣는다("true"·"false"만 받고 다른 값이면 봇이 기동하지 않는다). Infisical RUNTIME_POLICIES의 review 절
+  # (시험 저장소 homelab-smoke 하나)과 작업자 리뷰 레인(platform/sandbox worker replicas 1)이 있어야 열린다.
+  # 작업 레인 스위치(T18 H4). 꺼 둔다: 현관만 켠 단계라 작업자 worker-task가 0이다. 켜면 작업자를 기다리며 10분 뒤
+  # HomelabBotTaskWorkerUnrouted가 운다(vmalert/rules/bot.yaml). "true"·"false"만 받고 다른 값이면 봇이 기동하지 않는다.
+  # 꺼진 동안 남은 작업 세션·unknown은 지우지 않고 다시 켤 때까지 그대로다(레인을 조립하지 않아 sweep도 돌지 않는다).
+  # 켤 때는 Infisical RUNTIME_POLICIES의 task 절(프로젝트 homelab-smoke 하나, 기준 SHA 고정)과 작업자 worker-task가 있어야 열린다.
+  # TASK_WORKER_URL은 꺼진 동안 읽지 않지만 켤 때 필요해 남긴다.
   # 작업자 주소는 bot-slot 정책이 여는 worker-task Service 하나다(대화·리뷰 작업자 WORKER_URL과 다른 파드).
   # 경계 근거는 봇 VERIFICATION "SEC-02 1단계"(합성 환경)·"2단계"(운영 파드 무모델 재측정)다. 작업자 이미지의 CLI 버전이나
   # 작업 레인 settings 생성 코드가 바뀌면 같은 실행기로 운영 파드를 다시 잰 뒤 켠다. 경계가 도구별로 달라 단위 시험만으로는 못 본다.
-  TASK_LANE_ENABLED: "true"
+  TASK_LANE_ENABLED: "false"
   TASK_WORKER_URL: "http://worker-task.sandbox:8080/"
-  # 변경 PR 스위치(사용자 승인, T19 H3). "true"·"false"만 받고 다른 값이면 봇이 기동하지 않는다.
-  # 켜도 Infisical RUNTIME_POLICIES의 change 절(저장소 homelab-smoke 하나)과 쓰기 App 키, 열린 작업·리뷰 레인이 있어야 열린다.
+  # 변경 PR 스위치(T19 H3). 꺼 둔다: 현관만 켠 단계라 GitHub에 쓰지 않는다. "true"·"false"만 받고 다른 값이면 봇이 기동하지 않는다.
+  # 켤 때는 Infisical RUNTIME_POLICIES의 change 절(저장소 homelab-smoke 하나)과 쓰기 App 키, 열린 작업·리뷰 레인이 있어야 열린다.
   # 게시는 change 절의 writerAccepted(실제 신원 AC-P8 확인)가 true여야 하고, 결과마다 owner가 미리보기의 digest를 승인해야 한다.
-  CHANGE_PR_ENABLED: "true"
+  CHANGE_PR_ENABLED: "false"
   # R08 읽기 전용 알림 스위치(사용자 승인 2026-11-06, 봇 ARCHITECTURE §15). "true"·"false"만 받고 다른 값이면 봇이 기동하지 않는다.
   # 이 파일은 운영·VM이 함께 읽는다. 켜도 bot-slot 프록시가 없는 클러스터(VM, root cluster.r08.enabled)는 리스너 8082에 닿는 길이 없다.
-  # 끄는 순서: 연결을 폐기하려면 먼저 /detach 한다(끄면 명령이 사라진다) → 이 줄을 "false"로, 환경 값을 지우고 cluster.r08.enabled를 false로 하는 PR
-  # → 프록시 기기가 사라진 뒤 ACL. "true"인 채 환경 값을 지우면 봇이 기동하지 않는다. 끈 뒤에도 쌓인 미게시 알림은 계속 나간다.
+  # 봇은 '/' 명령을 받지 않아 연결을 새로 만들거나 하나씩 해제할 길이 없다. "true"면 기존 연결의 알림은 계속 Discord에 나간다.
+  # 함정: "false"로 띄운 기동이 남은 연결을 모두 닫고 아직 게시하지 않은 알림을 막는다. 다시 "true"로 켜도 닫힌 연결은 되살아나지 않는다.
+  # 끄는 순서: 이 줄을 "false"로, 환경 값을 지우고 cluster.r08.enabled를 false로 하는 PR → 프록시 기기가 사라진 뒤 ACL.
+  # "true"인 채 환경 값을 지우면 봇이 기동하지 않는다.
   # 이 줄은 지우지 않는다. env에 EXTERNAL_TASK_* 줄이 하나도 없으면 homelab db restore가 복원 세대를 올리지 않아, 다시 켤 때 폐기한 연결이 되살아난다.
   EXTERNAL_TASK_EVENTS_ENABLED: "true"
   # 서명 입력에 들어가 helper 설정의 environment와 같아야 한다. 바꾸면 기기마다 helper 설정도 바꿔야 수신이 된다.
