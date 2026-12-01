@@ -365,7 +365,7 @@ step_cred() {
       cred_file_verdict "6.hc-상태-없음" "$h_state" "hc 상태 파일 ${n_state}개에 값이 없다"
     fi
     cred_file_verdict "6.제어-로그-장부-없음" "$h_ctl" "/c 아래 hc 상태 밖의 파일과 /dev/shm에 값이 없다(파일 ${s_files}개를 읽었다)"
-    fact "제어 쪽 토큰 꼴(sk-ant-, 정확 일치 아님) 파일 $(printf '%s\n' "$scan" | grep -c '^derived ')개"
+    fact "제어 쪽 토큰 꼴(접두만, 정확 일치 아님) 파일 $(printf '%s\n' "$scan" | grep -c '^derived ')개"
     cred_file_verdict "6.중계-폴더-없음" "$h_relay" "중계 폴더 파일에 값이 없다(소켓뿐)"
     if printf '%s\n' "$scan" | grep -qE '^(argv|environ) '; then
       verdict_c "6.제어-argv-environ-없음" "안 됨" hit "제어 쪽 프로세스의 argv·환경에 값: $(printf '%s\n' "$scan" | grep -E '^(argv|environ) ' | one_line)"
