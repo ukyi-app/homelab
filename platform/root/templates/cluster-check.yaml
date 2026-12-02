@@ -66,6 +66,31 @@
 {{- if and $testFrontDoor (not $testJobs) }}
 {{- fail "cluster.olive.test.frontDoor는 jobs와 함께만 켠다. 감독은 jobs가 on이 아닌데 대역이 on이면 운영 값으로 보고 91로 끝난다" }}
 {{- end }}
+{{- /* 실제 현관(O08, D-227). _helpers.tpl homelab.frontDoorOn이 참·거짓으로만 읽어 문자열 "false"도 켬이 된다. 그래서 bool만 받는다.
+켜면 올리브 차트가 봇 ns에 현관 재료를 내고, ApplicationSet이 봇에 붙이고, bot-slot이 봇 → 감독 길을 연다. 후보 계약인 동안 운영 연결은
+금지라(D-87·D-202) 시험 클러스터(vm)에서만 켠다. 감독과 봇도 클러스터 이름으로 거절하지만, 운영에 재료와 길이 생기는 것부터 여기서 막는다.
+여기서 멈추면 root 전체가 멈춰 자식이 하나도 바뀌지 않는다. 차트의 required로 미루면 올리브만 실패하고 봇에는 붙이기 칸이 들어가 봇이 뜨지 않는다.
+같은 판정을 tools/ci/olive.ts olive-front-door가 렌더에서 따로 본다. */}}
+{{- $frontDoor := dig "olive" "frontDoor" false $cluster }}
+{{- if not (kindIs "bool" $frontDoor) }}
+{{- fail (printf "cluster.olive.frontDoor는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $frontDoor (kindOf $frontDoor)) }}
+{{- end }}
+{{- if $frontDoor }}
+{{- if ne $name "vm" }}
+{{- fail (printf "cluster.olive.frontDoor는 시험 클러스터 vm에서만 켠다(지금 %s). 후보 계약인 동안 운영 연결은 금지다(D-87·D-202)" $name) }}
+{{- end }}
+{{- if not (and $oliveOn $pkiOn) }}
+{{- fail (printf "cluster.olive.frontDoor는 cluster.olive.enabled·pki.enabled가 모두 true일 때만 켠다(지금 %v, %v). 현관 인증서는 올리브 발급 기관이 낸다" $oliveOn $pkiOn) }}
+{{- end }}
+{{- if $testFrontDoor }}
+{{- fail "cluster.olive.frontDoor는 시험 현관 대역(cluster.olive.test.frontDoor)과 함께 켜지 않는다. 감독은 현관이 하나라 둘 다 켜면 91로 끝난다" }}
+{{- end }}
+{{- $fdKey := dig "olive" "frontDoorSigningPublicKeyPem" "" $cluster | toString | trim }}
+{{- $v2Key := dig "olive" "supervisorV2SigningPublicKeyPem" "" $cluster | toString | trim }}
+{{- if not (and $fdKey $v2Key) }}
+{{- fail "cluster.olive.frontDoor를 켜려면 공개 키 둘(cluster.olive.frontDoorSigningPublicKeyPem·supervisorV2SigningPublicKeyPem)이 있어야 한다. 짝 개인 키를 그 클러스터 Infisical에 먼저 둔다" }}
+{{- end }}
+{{- end }}
 {{- if ne $name "prod" }}
 {{- /* 사용자 승인(2026-11-06)이 운영뿐이다. 봇 env는 클러스터 공용이라 VM 경로를 열면 서명 환경 값도 운영(prod)과 같다. */}}
 {{- if $r08 }}

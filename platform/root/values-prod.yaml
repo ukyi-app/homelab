@@ -93,6 +93,14 @@ cluster:
   # roleImages·roleProfiles: 이 클러스터 작업자 실행기의 역할 이미지와 역할 프로필(platform/olive/values.yaml roleImages·roleProfiles,
   #   키는 v1 역할 이름). 클러스터 값인 이유: 시험 클러스터는 모델 없는 고정 프로그램(D-118)이고 운영은 모델 CLI가 든 이미지라 함께 쓸 수 없다.
   #   비면 root가 넘기지 않고 차트 렌더가 멈춘다. 운영은 역할 이미지 출처(D-103)와 프로필(O11·O12)이 정해진 뒤 켜는 PR이 넣는다.
+  # frontDoor: 실제 현관(O08, D-227). 켜면 올리브 차트가 봇 ns에 현관 재료를 내고, ApplicationSet apps가 봇 앱 하나에 붙이기 칸(attach)을
+  #   넣고, bot-slot이 봇 → 감독 현관 포트를 연다. 셋은 templates/_helpers.tpl homelab.frontDoorOn 한 판정으로 함께 켜지고 꺼진다.
+  #   운영 연결은 후보 계약을 뗀 뒤라(D-87·D-202) 운영은 늘 false다. 시험 클러스터(vm) 밖에서 켜면 root 렌더(templates/cluster-check.yaml)와
+  #   CI(tools/ci/olive.ts olive-front-door)가 거절한다. 따옴표 없는 true·false만 받는다.
+  #   켜는 조건(cluster-check가 본다): enabled·pki.enabled가 true, test.frontDoor는 false(감독은 둘을 함께 켜면 91로 끝난다), 아래 공개 키 둘이 있음.
+  # frontDoorSigningPublicKeyPem·supervisorV2SigningPublicKeyPem: 현관 v2 서명 키와 감독 v2 서명 키의 공개 키(PEM, D-200). 짝 개인 키는 그 클러스터
+  #   Infisical의 /olive/front-door/EFFECT_SIGNING_KEY와 /olive/supervisor/V2_SIGNING_KEY다. 클러스터마다 따로 만들어 공용 값에 두지 않는다.
+  #   frontDoor가 false면 넘기지 않는다. 둘은 서로 다르고 지시 서명 키(supervisorSigningPublicKeyPem)와도 다른 새 키다(세 쌍 중 하나라도 같으면 차트가 멈춘다).
   olive:
     enabled: false
     pki:
@@ -107,6 +115,9 @@ cluster:
       frontDoor: false
     roleImages: {}
     roleProfiles: {}
+    frontDoor: false
+    frontDoorSigningPublicKeyPem: ""
+    supervisorV2SigningPublicKeyPem: ""
 
   # 복구 동안 이 클러스터에서만 앱과 영속 Valkey를 멈추는 값(values-vm.yaml의 같은 블록에 쓰는 법).
   # 운영은 비워 둔다. 빈 값이면 root가 ApplicationSet에 넘기지 않아 렌더가 이 블록이 없을 때와 같다.

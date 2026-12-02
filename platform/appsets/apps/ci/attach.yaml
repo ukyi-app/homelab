@@ -1,0 +1,19 @@
+# 붙이기 칸 주입(attach) 렌더. 운영 값은 비어 root 운영 렌더로는 이 길을 지나지 않는다(VM도 실제 현관을 켜기 전에는 비어 있다).
+# 본문의 tailnetPrefix 줄이 바뀌면 현관을 켤 때가 아니라 여기서 실패한다. ci 단계 external secrets switch가 이 templatePatch를 실제로
+# 실행해 목록의 앱에만 attach가 들어가고 다른 앱은 그대로인지 본다(tools/ci/appset-patch.ts). 이름은 올리브와 상관없는 시험 값이다.
+tailscale:
+  prefix: vm-
+attach:
+  homelab-smoke:
+    envFromConfigMaps:
+      - attach-probe-env
+    files:
+      - name: probe-tls
+        secret: attach-probe-tls
+        mountPath: /run/attach-probe/tls
+        items:
+          - key: tls.crt
+            path: tls.crt
+      - name: probe-trust
+        configMap: attach-probe-files
+        mountPath: /run/attach-probe/trust

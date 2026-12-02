@@ -18,6 +18,7 @@
   - 풀기 확정 → 종료 코드 100 → 재시작한 감독이 새 복원으로 접수를 다시 여는지 본다.
   - 시험 대역을 쓰던 감독 장부를 실제 현관과 함께 쓰지 않는다.
   - 봇의 후보 조회 재시도가 감독의 상한(60초에 128번)에 걸리지 않는지 본다.
+- F4d(시험 클러스터 켬 값, 병합 전): root 값에 실제 현관 스위치 `cluster.olive.frontDoor`(vm에서만, 따옴표 없는 bool)와 공개 키 두 칸을 두고, 켬이면 올리브 Application(봇 ns의 현관 재료), ApplicationSet apps(봇 앱 하나에 붙이기 칸), bot-slot(봇 → 감독 8443 egress)이 한 판정으로 함께 켜진다. VM의 시험 대역(`test.frontDoor`)은 끈다. VM 스위치는 아직 `false`다: 켜는 PR은 관리자가 VM Infisical(dev)에 `/olive/front-door/EFFECT_SIGNING_KEY`·`/olive/supervisor/V2_SIGNING_KEY`를 둔 뒤 짝 공개 키 둘과 함께 낸다. VM 봇은 원장 PV 값(`cluster.deletionLedger`)이 비어 PVC가 Pending이라, VM 전용 디스크를 붙이고 `host/install.sh --cluster vm --bulk-ssd`를 돌린 뒤 원장 값을 넣어야 뜬다. VM dev `/apps/homelab-bot/`에도 공용 `secrets:` 열 개가 모두 있어야 한다(토큰은 시험용 Discord 앱, D-228).
 
 ## 목표
 

@@ -284,7 +284,8 @@ executors:
 # 실제 현관(O08, D-202): 봇(현관)이 감독에 붙는 v2 연결의 차트 쪽 재료. live가 true면 이 차트가 감독 env 넷·v2 키 볼륨과 함께
 # 봇 ns(namespace)에 현관 leaf 인증서(Certificate olive-front-door)·승인 규칙, 봇이 envFrom으로 읽을 ConfigMap olive-link-env,
 # 파일 ConfigMap olive-link-files, 현관 서명 키 전용 store·ExternalSecret을 낸다(templates/front-door.yaml). 봇 Deployment에 붙이는 일은 이 차트 밖이다.
-# 기본은 false이고 root는 아직 넘기지 않는다. 여기를 true로 바꾸면 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts olive-front-door)가 기본값 false를 본다.
+# 기본은 false이고 root는 클러스터 값 cluster.olive.frontDoor가 켬일 때만(시험 클러스터 vm만) live·namespace·공개 키를 넘긴다(platform/root/templates/olive.yaml).
+# 여기를 true로 바꾸면 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts olive-front-door)가 기본값 false를 본다.
 # 함정: 운영에서 켜지 않는다(D-87·D-202). 감독과 봇은 클러스터 이름이 시험 클러스터(vm)가 아니면 기동을 거절하고, CI도 시험 클러스터 밖 렌더의
 #   현관 env·재료를 거절한다.
 # 함정: 시험 현관 대역(supervisor.test.frontDoor)과 함께 켜면 감독이 91로 끝나므로 렌더가 먼저 멈춘다. 대역을 쓴 장부는 실제 현관과 쓰지 않는다.

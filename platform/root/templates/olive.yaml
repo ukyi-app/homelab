@@ -13,6 +13,8 @@ pki.enabled는 true일 때만 넘긴다(bot-slot의 r08과 같다). 차트 기�
 운영에서 켜면 templates/cluster-check.yaml이 렌더를 멈춘다. 차트 기본값이 false라 넘기지 않으면 꺼짐이다(tools/ci/olive.ts가 본다).
 등록표 environment(cluster.olive.registryEnvironment → supervisor.registry.environment, 감독 env OLIVE_ENVIRONMENT)도 클러스터 이름이라
 클러스터마다 넘긴다. 비면 넘기지 않고 차트 렌더가 required로 멈춘다. 시험 현관 대역의 이름 대조(D-125)는 tools/ci/olive.ts olive-test-values가 본다.
+실제 현관(cluster.olive.frontDoor, O08 D-227)은 _helpers.tpl homelab.frontDoorOn이 켬일 때만 frontDoor(live, 봇 ns, 현관 공개 키)와
+supervisor.v2SigningKey.publicKeyPem을 넘긴다. 같은 판정이 appset-apps.yaml의 붙이기 칸과 bot-slot.yaml의 egress를 켠다. 차트 기본값이 false라 넘기지 않으면 꺼짐이다.
 
 wave 1(맨 뒤, 봇 자리·go와 같다): 올리브에 기대는 구성 요소가 없다. root sync는 마지막 wave의 health를 기다리지 않으므로
 올리브의 Degraded(Infisical 키 누락, 이미지 문제)가 플랫폼·앱 wave를 막지 않는다(설계 C.3.1). 앞에 두면 그 실패로 root가
@@ -24,6 +26,7 @@ appset-apps(0)·bot-slot(1)에 닿지 못한다. 필요한 앞 wave는 ESO(-8)·
 {{- $infisical := .Values.cluster.infisical | default dict }}
 {{- $pki := $olive.pki | default dict }}
 {{- $test := $olive.test | default dict }}
+{{- $frontDoor := include "homelab.frontDoorOn" . }}
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -60,7 +63,7 @@ spec:
         roleProfiles:
           {{- toYaml . | nindent 10 }}
         {{- end }}
-        {{- if or $olive.supervisorSigningPublicKeyPem $olive.registryEnvironment $test.jobs $test.frontDoor }}
+        {{- if or $olive.supervisorSigningPublicKeyPem $olive.registryEnvironment $test.jobs $test.frontDoor $frontDoor }}
         supervisor:
           {{- with $olive.registryEnvironment }}
           registry:
@@ -79,6 +82,16 @@ spec:
             frontDoor: true
             {{- end }}
           {{- end }}
+          {{- if $frontDoor }}
+          v2SigningKey:
+            publicKeyPem: {{ $olive.supervisorV2SigningPublicKeyPem | quote }}
+          {{- end }}
+        {{- end }}
+        {{- if $frontDoor }}
+        frontDoor:
+          live: true
+          namespace: {{ printf "app-%s" (include "homelab.frontDoorApp" .) | quote }}
+          signingPublicKeyPem: {{ $olive.frontDoorSigningPublicKeyPem | quote }}
         {{- end }}
         {{- with include "homelab.externalSecretsValues" . }}{{ . | nindent 8 }}{{- end }}
   destination:

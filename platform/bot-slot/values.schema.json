@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
   "additionalProperties": false,
-  "required": ["target", "tailscale", "r08", "probe", "kubernetesApi", "deletionLedger"],
+  "required": ["target", "tailscale", "r08", "probe", "kubernetesApi", "deletionLedger", "oliveLink"],
   "properties": {
     "target": {
       "type": "object",
@@ -49,6 +49,17 @@
             "not": { "pattern": "^(0|127)\\.|^10\\.4[23]\\." }
           }
         }
+      }
+    },
+    "oliveLink": {
+      "description": "봇 → 올리브 감독 현관 포트 egress(O08, D-227). root가 실제 현관이 켠 클러스터(vm)에서만 enabled: true로 넘긴다. namespace·port는 감독 ns와 컨테이너 포트다.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "namespace", "port"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "namespace": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
       }
     },
     "deletionLedger": {

@@ -1,4 +1,4 @@
-# 실제 현관(frontDoor.live)을 켠 모양의 렌더. root는 아직 현관 값을 넘기지 않아, 이 파일이 현관 문서(봇 ns의 leaf·승인 규칙·ConfigMap 둘·
+# 실제 현관(frontDoor.live)을 켠 모양의 렌더. root는 시험 클러스터 값이 켬일 때만 현관 값을 넘기므로(지금 값 파일은 모두 끔), 이 파일이 현관 문서(봇 ns의 leaf·승인 규칙·ConfigMap 둘·
 # store·ExternalSecret)와 감독의 현관 env·볼륨까지 찬 모양의 정책·kubeconform·복구 스위치·현관 짝 검사(tools/ci/olive.ts olive-front-door)를 받는다.
 # 나머지 칸은 ci/enabled.yaml과 같은 가짜이고, 다른 점은 아래 주석의 칸뿐이다.
 infisical:

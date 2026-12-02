@@ -107,3 +107,18 @@ spec:
       ports:
         - protocol: TCP
           port: 6443
+    {{- if .Values.oliveLink.enabled }}
+    # 올리브 감독 현관 포트(O08 실제 현관, values.yaml oliveLink). 봇은 Service DNS 이름으로 붙고(kube-dns 길은 공유 차트가 연다)
+    # 정책은 DNAT 뒤 감독 파드의 컨테이너 포트에 걸린다. 감독 파드 라벨은 올리브 차트 olive.selectorLabels(kind supervisor)다.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.oliveLink.namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: olive
+              app.kubernetes.io/component: supervisor
+      ports:
+        - protocol: TCP
+          port: {{ .Values.oliveLink.port }}
+    {{- end }}

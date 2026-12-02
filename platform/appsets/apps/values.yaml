@@ -4,3 +4,6 @@ tailscale: {}
 suspendedApps: []
 # 복구 스위치. root가 cluster.restore.externalSecrets: false일 때만 {enabled: false}를 넘긴다(templates/applicationset.yaml).
 externalSecrets: {}
+# 붙이기 칸(앱 차트 1.4.0 attach). 앱 이름 → 그 앱의 attach 값. root는 실제 현관을 켠 클러스터에서만 봇 앱 하나를 넘긴다
+# (platform/root/templates/appset-apps.yaml). 비면 ApplicationSet 본문이 그대로다.
+attach: {}

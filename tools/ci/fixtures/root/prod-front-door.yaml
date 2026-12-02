@@ -1,0 +1,18 @@
+# expect: fail
+# cluster: prod
+# match: cluster.olive.frontDoor는 시험 클러스터 vm에서만 켠다
+# 운영에 실제 현관을 켜면 봇 ns에 현관 재료와 봇 → 감독 길이 생긴다. 후보 계약인 동안 운영 연결은 금지다.
+cluster:
+  olive:
+    enabled: true
+    pki:
+      enabled: true
+    frontDoor: true
+    frontDoorSigningPublicKeyPem: |
+      -----BEGIN PUBLIC KEY-----
+      ci-placeholder-front-door
+      -----END PUBLIC KEY-----
+    supervisorV2SigningPublicKeyPem: |
+      -----BEGIN PUBLIC KEY-----
+      ci-placeholder-supervisor-v2
+      -----END PUBLIC KEY-----

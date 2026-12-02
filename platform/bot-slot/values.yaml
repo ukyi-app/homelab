@@ -44,6 +44,16 @@ probe: false
 kubernetesApi:
   endpointCIDRs: []
 
+# 봇 → 올리브 감독 현관 포트(O08 실제 현관, D-227, templates/target-networkpolicy.yaml). 여기는 기본값(꺼짐)이다. root는 그 클러스터에서
+# 실제 현관이 켬일 때만(platform/root/templates/_helpers.tpl homelab.frontDoorOn, 시험 클러스터 vm만) enabled: true를 넘긴다.
+# 차트의 인터넷 443 규칙이 10/8을 빼서 이 길은 차트만으로는 막힌다. 받는 쪽 허용은 올리브 차트의 supervisor-from-clients다.
+# namespace·port는 감독의 ns와 컨테이너 포트(platform/olive values supervisor.port)다. DNAT 뒤 실제 목적지 포트라 Service 포트가 아니라
+# 컨테이너 포트를 쓴다(지금 둘 다 8443). 차트가 달라 참조하지 못해 CI(tools/ci/olive.ts olive-front-door)가 켠 렌더에서 짝을 본다.
+oliveLink:
+  enabled: false
+  namespace: olive-control
+  port: 8443
+
 # 봇 기억 삭제 원장 볼륨(templates/deletion-ledger.yaml). 클러스터 값이라 여기서는 끈다. root가 values-<클러스터>.yaml의
 # cluster.deletionLedger(nodeName·path)가 있을 때만 enabled: true와 함께 넘긴다. VM은 운영 SSD가 없어 비운다.
 deletionLedger:

@@ -1,0 +1,16 @@
+# expect: fail
+# cluster: vm
+# match: cluster.olive.enabled·pki.enabled가 모두 true일 때만 켠다
+# 올리브가 꺼진 클러스터에서 켜면 현관 재료가 없는데 봇에 붙이기 칸이 들어간다.
+cluster:
+  olive:
+    enabled: false
+    frontDoor: true
+    frontDoorSigningPublicKeyPem: |
+      -----BEGIN PUBLIC KEY-----
+      ci-placeholder-front-door
+      -----END PUBLIC KEY-----
+    supervisorV2SigningPublicKeyPem: |
+      -----BEGIN PUBLIC KEY-----
+      ci-placeholder-supervisor-v2
+      -----END PUBLIC KEY-----
