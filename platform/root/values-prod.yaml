@@ -100,7 +100,7 @@ cluster:
   #   켜는 조건(cluster-check가 본다): enabled·pki.enabled가 true, test.frontDoor는 false(감독은 둘을 함께 켜면 91로 끝난다), 아래 공개 키 둘이 있음.
   # frontDoorSigningPublicKeyPem·supervisorV2SigningPublicKeyPem: 현관 v2 서명 키와 감독 v2 서명 키의 공개 키(PEM, D-200). 짝 개인 키는 그 클러스터
   #   Infisical의 /olive/front-door/EFFECT_SIGNING_KEY와 /olive/supervisor/V2_SIGNING_KEY다. 클러스터마다 따로 만들어 공용 값에 두지 않는다.
-  #   frontDoor가 false면 넘기지 않는다. 둘은 서로 다르고 지시 서명 키(supervisorSigningPublicKeyPem)와도 다른 새 키다(차트가 같으면 멈춘다).
+  #   frontDoor가 false면 넘기지 않는다. 둘은 서로 다르고 지시 서명 키(supervisorSigningPublicKeyPem)와도 다른 새 키다(세 쌍 중 하나라도 같으면 차트가 멈춘다).
   olive:
     enabled: false
     pki:

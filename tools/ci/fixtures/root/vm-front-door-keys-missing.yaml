@@ -2,6 +2,9 @@
 # cluster: vm
 # match: 공개 키 둘(cluster.olive.frontDoorSigningPublicKeyPem·supervisorV2SigningPublicKeyPem)이 있어야 한다
 # 공개 키 없이 켜면 올리브 차트만 required로 실패하고 봇에는 붙이기 칸이 들어가 봇이 뜨지 않는다. root에서 먼저 멈춘다.
+# 키 둘은 직접 비운다. values-vm.yaml에 키가 채워진 뒤에도 그 값을 물려받지 않는다.
 cluster:
   olive:
     frontDoor: true
+    frontDoorSigningPublicKeyPem: ""
+    supervisorV2SigningPublicKeyPem: ""

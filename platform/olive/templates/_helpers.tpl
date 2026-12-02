@@ -337,6 +337,9 @@ spiffe://olive.internal/ns/{{ .namespace }}/executor/{{ .id }}
 {{- if eq (trim $fdKey) (trim $v2Key) -}}
 {{- fail "frontDoor.signingPublicKeyPem must differ from supervisor.v2SigningKey.publicKeyPem (the front door refuses to start when the supervisor key is its own key)" -}}
 {{- end -}}
+{{- if eq (trim $fdKey) (trim .Values.supervisor.signingKey.publicKeyPem) -}}
+{{- fail "frontDoor.signingPublicKeyPem must differ from supervisor.signingKey.publicKeyPem (the three signing keys are separate keys, D-225/D-227)" -}}
+{{- end -}}
 true
 {{- end -}}
 {{- end }}

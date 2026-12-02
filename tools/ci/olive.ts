@@ -2351,6 +2351,19 @@ function egressToNs(docs: Doc[], toNs: string): { np: Doc; rule: any; to: any }[
   }
   return out;
 }
+// 파드 템플릿 라벨(CronJob은 jobTemplate 안).
+const podLabelsOf = (o: any): Record<string, string> => (o?.kind === "CronJob" ? o.spec?.jobTemplate?.spec?.template : o?.spec?.template)?.metadata?.labels ?? {};
+// 쿠버네티스 LabelSelector 판정. matchLabels와 matchExpressions가 모두 맞아야 고른다. 빈 선택자는 모두를, 없는 선택자는 아무것도 고르지 않는다.
+function selects(sel: any, labels: Record<string, string>): boolean {
+  if (!sel || typeof sel !== "object") return false;
+  for (const [k, v] of Object.entries(sel.matchLabels ?? {})) if (labels[k] !== v) return false;
+  for (const e of sel.matchExpressions ?? []) {
+    const has = Object.hasOwn(labels, e?.key);
+    const vals: unknown[] = e?.values ?? [];
+    if (e?.operator === "In" ? !(has && vals.includes(labels[e.key])) : e?.operator === "NotIn" ? has && vals.includes(labels[e.key]) : e?.operator === "Exists" ? !has : e?.operator === "DoesNotExist" ? has : true) return false;
+  }
+  return true;
+}
 // 파드가 이름으로 가리키는 ConfigMap·Secret(envFrom, env valueFrom, 볼륨, projected).
 function podRefs(spec: any): string[] {
   const out: string[] = [];
@@ -2546,11 +2559,12 @@ function checkFrontDoor(targets: Target[], charts: Record<string, Doc[]>, deploy
 // bot-slot egress)이 짝인지 본다. 둘은 다른 차트·다른 Application이라 이름과 경로를 서로 참조하지 못한다(platform/root/templates/_helpers.tpl).
 //   - olive-link-env가 없으면 재료를 가리키는 봇 파드와 감독 egress가 없어야 한다(있으면 봇 컨테이너가 만들어지지 않거나 길만 남는다).
 //   - 있으면: 상수 OLIVE_LINK=on·OLIVE_LINK_ENVIRONMENT=vm, 현관 ns 하나 = ConfigMap ns = 봇 env OLIVE_LINK_FRONT_DOOR_NAMESPACE = 감독 env
-//     OLIVE_FRONTDOOR_NAMESPACE = 현관 leaf URI의 ns. 재료를 가리키는 봇 워크로드는 그 ns의 하나이고, envFrom으로 받는 컨테이너도 하나다.
+//     OLIVE_FRONTDOOR_NAMESPACE = 현관 leaf URI의 ns. 재료를 가리키는 봇 워크로드는 그 ns의 하나이고, envFrom(prefix 없음)으로 받는 앱 컨테이너(init 아님)도 하나다.
 //     그 컨테이너 env에 현관 env 이름이 없다(차트 env가 envFrom을 이겨 붙인 값을 조용히 덮는다). *_FILE 다섯은 그 컨테이너 마운트의 볼륨 항목으로
 //     풀리고, 원천이 LINK_SOURCES의 Secret·ConfigMap 키이며 그 원천이 렌더에 있다. 마운트는 읽기 전용·subPath 없음(kubelet이 subPath를
-//     갱신하지 않아 D-231의 다시 읽기가 옛 파일을 본다)·볼륨 모드 0444. 봇 ns에서 감독 ns로 가는 egress 규칙은 정확히 하나이고, 포트는
-//     봇 env 포트·감독 컨테이너 포트와 같고, 파드 선택자가 감독 파드 라벨에 맞는다.
+//     갱신하지 않아 D-231의 다시 읽기가 옛 파일을 본다)·파일별 유효 모드(항목 mode 우선) 0444. 봇 ns에서 감독 ns로 가는 egress 규칙은 정확히
+//     하나이고, 포트 항목은 봇 env 포트·감독 컨테이너 포트와 같은 TCP 하나(endPort 없음), 목적지 peer는 감독 파드 라벨에 맞는 하나, 그 정책은
+//     봇 파드를 고르고 같은 ns의 다른 파드(마이그레이션 Job)는 고르지 않는다.
 function checkFrontDoorLink(sup: Target, deployed: Record<string, Doc[]>, keySwitch: Record<string, boolean>, testClusters: string[]): Violation[] {
   const out: Violation[] = [];
   const seen = new Set<string>();
@@ -2595,13 +2609,19 @@ function checkFrontDoorLink(sup: Target, deployed: Record<string, Doc[]>, keySwi
       for (const bot of bots) {
         if (nsOf(bot) !== ns) push(at(bot), `봇 ns ${show(nsOf(bot))}가 현관 ns ${ns}와 다르다. 현관 인증서·재료는 그 ns에만 있다`);
         const spec = podSpec(bot.obj);
-        const ctrs = [...(spec.containers ?? []), ...(spec.initContainers ?? [])].filter((x: any) => (x?.envFrom ?? []).some((f: any) => f?.configMapRef?.name === FRONT_DOOR_ENV_CM));
+        // 봇 프로세스는 일반 컨테이너에서 돈다. init만 받으면 봇에는 현관 env가 없어 링크가 꺼진다.
+        const ref = (x: any) => (x?.envFrom ?? []).find((f: any) => f?.configMapRef?.name === FRONT_DOOR_ENV_CM);
+        const ctrs = (spec.containers ?? []).filter((x: any) => ref(x) !== undefined);
         if (ctrs.length !== 1) {
-          push(at(bot), `${FRONT_DOOR_ENV_CM}를 envFrom으로 받는 컨테이너가 ${ctrs.length}개다(앱 컨테이너 하나)`);
+          const inits = (spec.initContainers ?? []).filter((x: any) => ref(x) !== undefined).map((x: any) => String(x?.name));
+          push(at(bot), `${FRONT_DOOR_ENV_CM}를 envFrom으로 받는 앱 컨테이너(init 아님)가 ${ctrs.length}개다(앱 컨테이너 하나${inits.length > 0 ? `. init ${show(inits)}만 받으면 봇 프로세스에는 현관 env가 없다` : ""})`);
           continue;
         }
         const ctr = ctrs[0];
         const where = `${at(bot)} container ${String(ctr?.name)}`;
+        // 함정: prefix가 있으면 쿠버네티스가 열세 키 모두에 접두사를 붙여, 봇은 OLIVE_LINK가 없다고 보고 링크를 끈다.
+        const prefix = ref(ctr)?.prefix;
+        if (prefix !== undefined && prefix !== "") push(where, `envFrom ${FRONT_DOOR_ENV_CM}에 prefix(${show(prefix)})가 있다. 봇 env 이름이 바뀌어 봇이 OLIVE_LINK를 찾지 못하고 링크를 끈다`);
         const shadow = (ctr?.env ?? []).map((e: any) => String(e?.name ?? "")).filter((n: string) => FRONT_DOOR_ENV_LIKE.test(n));
         if (shadow.length > 0) push(where, `env에 현관 env ${JSON.stringify(shadow)}가 있다. env가 envFrom을 이겨 붙인 값을 조용히 덮는다(앱 values.yaml은 공용이라 거기에도 두지 않는다)`);
         for (const [k, want] of Object.entries(LINK_SOURCES)) {
@@ -2616,14 +2636,17 @@ function checkFrontDoorLink(sup: Target, deployed: Record<string, Doc[]>, keySwi
           if (m.subPath !== undefined || m.subPathExpr !== undefined) push(where, `${k}의 마운트 ${m.name}가 subPath를 쓴다. kubelet은 subPath 마운트를 갱신하지 않아 봇이 갱신된 재료를 다시 읽지 못한다(D-231)`);
           if (m.readOnly !== true) push(where, `${k}의 마운트 ${m.name}가 읽기 전용이 아니다`);
           const vol = (spec.volumes ?? []).find((x: any) => x?.name === m.name);
-          const src = vol?.secret ? { kind: "secret", name: vol.secret.secretName, items: vol.secret.items, mode: vol.secret.defaultMode } : vol?.configMap ? { kind: "configMap", name: vol.configMap.name, items: vol.configMap.items, mode: vol.configMap.defaultMode } : undefined;
+          const src = vol?.secret ? { kind: "secret", name: vol.secret.secretName, items: vol.secret.items, defaultMode: vol.secret.defaultMode } : vol?.configMap ? { kind: "configMap", name: vol.configMap.name, items: vol.configMap.items, defaultMode: vol.configMap.defaultMode } : undefined;
           const rel = path.slice(m.mountPath.replace(/\/+$/, "").length + 1);
-          const key = src ? (Array.isArray(src.items) ? src.items.find((i: any) => i?.path === rel)?.key : rel.includes("/") ? undefined : rel) : undefined;
+          const item = src && Array.isArray(src.items) ? src.items.find((i: any) => i?.path === rel) : undefined;
+          const key = src ? (Array.isArray(src.items) ? item?.key : rel.includes("/") ? undefined : rel) : undefined;
           if (!src || src.kind !== want.kind || src.name !== want.name || key !== want.key) {
             push(where, `${k}(${path})가 ${src ? `${src.kind} ${src.name}의 키 ${show(key)}` : `원천을 모르는 볼륨 ${m.name}`}로 풀린다. 기대 ${want.kind} ${want.name}의 ${want.key}(올리브 차트 재료)`);
             continue;
           }
-          if (src.mode !== LINK_FILE_MODE) push(where, `${k}의 볼륨 ${m.name} 모드(${show(src.mode)})가 0444(292)가 아니다. fsGroup 없는 봇(uid 65532)이 root 소유 파일을 읽지 못한다`);
+          // 유효 모드는 항목 mode, 없으면 defaultMode, 없으면 0644다(fileModes와 같은 규칙).
+          const mode = item?.mode ?? src.defaultMode ?? 0o644;
+          if (mode !== LINK_FILE_MODE) push(where, `${k}의 볼륨 ${m.name} 파일 ${rel} 유효 모드 ${modeText(mode)}가 0444(십진 292)가 아니다(항목 mode가 defaultMode보다 앞선다). fsGroup 없는 봇(uid 65532)이 root 소유 파일을 읽지 못한다`);
           // 원천이 이 렌더에 있는가(ConfigMap 키, cert-manager Secret, ExternalSecret 대상).
           const has =
             want.kind === "configMap"
@@ -2644,12 +2667,27 @@ function checkFrontDoorLink(sup: Target, deployed: Record<string, Doc[]>, keySwi
       const { np, rule, to } = rules[0];
       const port = Number(data.OLIVE_LINK_SUPERVISOR_PORT);
       const supPorts = (supCtr?.ports ?? []).map((p: any) => p?.containerPort);
-      const ports = (rule.ports ?? []).map((p: any) => ({ protocol: p?.protocol ?? "TCP", port: p?.port }));
+      // 포트 항목 전체를 견준다. endPort가 있으면 범위가 열린다.
+      const ports = (rule.ports ?? []).map((p: any) => ({ ...p, protocol: p?.protocol ?? "TCP" }));
       if (!same(ports, [{ protocol: "TCP", port }]) || !supPorts.includes(port)) push(at(np), `감독 egress 포트(${show(ports)})가 봇 env OLIVE_LINK_SUPERVISOR_PORT(${show(data.OLIVE_LINK_SUPERVISOR_PORT)})·감독 컨테이너 포트(${show(supPorts)})와 같은 TCP 하나가 아니다`);
       const sel = to?.podSelector?.matchLabels;
       const podLabels = supDep?.obj.spec?.template?.metadata?.labels ?? {};
       if (!sel || Object.keys(sel).length === 0 || (to?.podSelector?.matchExpressions ?? []).length > 0 || Object.entries(sel).some(([k, v]) => podLabels[k] !== v)) {
         push(at(np), `감독 egress의 파드 선택자(${show(to?.podSelector)})가 감독 파드 라벨(${show(podLabels)})에 맞는 matchLabels가 아니다(비면 감독 ns 전체가 열린다)`);
+      }
+      // 같은 규칙의 다른 peer도 감독 포트로 열린다.
+      const peers: any[] = rule.to ?? [];
+      if (peers.length !== 1 || !same(Object.keys(to ?? {}).sort(), ["namespaceSelector", "podSelector"]) || !same(to?.namespaceSelector, { matchLabels: { "kubernetes.io/metadata.name": sup.namespace } })) {
+        push(at(np), `감독 egress 규칙의 목적지(${show(peers)})가 감독 ns ${sup.namespace}의 감독 파드 peer 하나가 아니다. 같은 규칙의 다른 peer도 감독 포트로 열린다`);
+      }
+      // 출발: 정책이 봇 파드를 고르고, 같은 ns의 다른 파드(마이그레이션 Job)는 고르지 않는다.
+      const from = np.obj.spec?.podSelector;
+      if (bots.length === 1) {
+        const botLabels = podLabelsOf(bots[0].obj);
+        if (!selects(from, botLabels)) push(at(np), `감독 egress 정책의 파드 선택자(${show(from)})가 봇 파드 라벨(${show(botLabels)})을 고르지 않는다. 봇이 감독에 닿지 못한다`);
+        for (const d of mine.filter((x) => x !== bots[0] && nsOf(x) === ns && podSpec(x.obj))) {
+          if (selects(from, podLabelsOf(d.obj))) push(at(np), `감독 egress 정책의 파드 선택자(${show(from)})가 봇이 아닌 ${id(d)}의 파드도 고른다(마이그레이션 Job은 homelab.ukyi.app/role로 뺀다)`);
+        }
       }
     }
   }
@@ -3734,7 +3772,7 @@ function listedSessionTest(base: OliveInput, fixtures: Fixture[]): string[] {
 // (다른 규칙이 함께 걸리면 그것도 기대에 적는다). root 렌더(cluster-check.yaml)와 차트 렌더(fail·schema)의 멈춤은 helm으로 직접 본다.
 // 마지막으로 vm 값 파일이 켠 시험 값이 감독 env까지 닿는지, 그 값을 끈 root 렌더와의 차이가 olive Application과 감독 둘뿐이고
 // 운영 렌더는 문서 하나까지 같은지 본다. 렌더 사례의 vm은 시험 값 둘과 대역 이름(vm)을 켠 상태에서 시작한다. 값 파일의 vm은 실제 현관과 함께
-// 켤 수 없는 대역을 꺼 두었으므로(O08 F4d), 렌더 사례는 켠 root 위에 vm 대역을 다시 켠 렌더로 만든다.
+// 켤 수 없는 대역을 꺼 두었으므로(O08 F4d), 렌더 사례는 켠 root 위에 vm 대역을 다시 켜고 실제 현관은 값 파일과 상관없이 끈 렌더로 만든다(둘을 함께 켜면 root 렌더가 멈춘다).
 function testValueTests(base: OliveInput): string[] {
   const bad: string[] = [];
   const clusters = clusterNames();
@@ -3772,7 +3810,7 @@ function testValueTests(base: OliveInput): string[] {
   for (const [name, got, want] of fileCases) compare(`값 파일: ${name}`, got, want);
 
   // 렌더. 켠 root(vm 대역을 다시 켬)의 문서를 고친 사본에 allChecks를 건다.
-  const dbl = renderAll({ ...forcedOptions(declaringCharts(base.targets)), clusterOverlay: { vm: { cluster: { olive: { test: { jobs: true, frontDoor: true } } } } } });
+  const dbl = renderAll({ ...forcedOptions(declaringCharts(base.targets)), clusterOverlay: { vm: { cluster: { olive: { frontDoor: false, test: { jobs: true, frontDoor: true } } } } } });
   if (dbl.violations.length > 0) return [...bad, `vm 대역을 켠 렌더가 실패했다: ${dbl.violations.map(fmt).join("; ")}`];
   const flat = flatInput({ ...base, deployed: { ...base.deployed, [FORCED]: dbl.docs }, keySwitch: renderedKeySwitch(dbl.docs) });
   const isSup = (d: Doc) => d.obj.kind === "Deployment" && nsOf(d) === "olive-control" && d.obj.metadata?.name === "supervisor";
@@ -4023,6 +4061,7 @@ function frontDoorTests(base: OliveInput): string[] {
     ["감독 v2 공개 키 빈 값", 'supervisor:\n  v2SigningKey:\n    publicKeyPem: ""\n', "supervisor.v2SigningKey.publicKeyPem is required"],
     ["신뢰 묶음 빈 값", 'pki:\n  trustBundlePem: ""\n', "pki.trustBundlePem is required"],
     ["v2 키 이름이 지시 서명 키", "supervisor:\n  v2SigningKey:\n    key: INSTRUCTION_SIGNING_KEY\n", "must differ from supervisor.signingKey.key"],
+    ["현관 키가 감독 v1 지시 서명 키", "frontDoor:\n  signingPublicKeyPem: |\n    -----BEGIN PUBLIC KEY-----\n    ci-placeholder\n    -----END PUBLIC KEY-----\n", "frontDoor.signingPublicKeyPem must differ from supervisor.signingKey.publicKeyPem"],
     ["현관 키가 감독 v2 키", "frontDoor:\n  signingPublicKeyPem: |\n    -----BEGIN PUBLIC KEY-----\n    ci-placeholder-supervisor-v2\n    -----END PUBLIC KEY-----\n", "must differ from supervisor.v2SigningKey.publicKeyPem"],
   ];
   for (const [i, [name, text, want]] of helmCases.entries()) {
@@ -4034,9 +4073,9 @@ function frontDoorTests(base: OliveInput): string[] {
   return bad;
 }
 
-// 실제 현관을 vm에서 켠 root 렌더(O08 F4d)의 양성·음성 사례. 지금 값 파일은 vm도 끔이라(공개 키 둘이 아직 없다) 켬은 이 렌더로만 지난다:
-// 켠 root(FORCED와 같은 덧씌우기) 위에 vm만 cluster.olive.frontDoor와 자리표시 공개 키를 얹는다. 확인하는 것:
-//   - 렌더가 되고, 운영 문서는 지금 켠 root와 문서 하나까지 같다(vm 값이 운영에 번지지 않는다). 앱 렌더 중 바뀐 것은 봇 Deployment 하나다.
+// 실제 현관을 vm에서 켠 root 렌더(O08 F4d)의 양성·음성 사례. 값 파일의 vm이 끔이든 켬이든 같은 결과가 나도록, 켠 root(FORCED와 같은
+// 덧씌우기) 위에 vm만 실제 현관을 끈 렌더와 켠 렌더(자리표시 공개 키)를 따로 만들어 견준다. 둘 다 대역은 끈다. 확인하는 것:
+//   - 렌더가 되고, 운영 문서는 지금 켠 root와 문서 하나까지 같다(vm 값이 운영에 번지지 않는다). 끈 렌더와 견주어 바뀐 앱 렌더는 봇 Deployment 하나다.
 //   - 그 렌더를 켠 root 자리에 둔 입력에 allChecks와 olive-pki-policy가 아무것도 내지 않는다(봇 쪽 짝이 맞는다).
 //   - 음성: 봇 마운트·볼륨·env·ns·egress와 감독·leaf의 짝을 하나씩 어긋나게 하면 olive-front-door가 기대한 것만 낸다. 운영 렌더 거절(붙이기 칸, egress,
 //     이름을 바꾼 재료)은 지금 root의 운영 문서를 고친다.
@@ -4048,14 +4087,17 @@ function frontDoorLinkTests(base: OliveInput): string[] {
   const bad: string[] = [];
   const FD = FRONT_DOOR_RULE;
   const opts = forcedOptions(declaringCharts(base.targets));
-  const r = renderAll({ ...opts, clusterOverlay: { vm: { cluster: { olive: { frontDoor: true, ...LIVE_FRONT_DOOR_KEYS } } } } });
+  // 함정: 끔 기준을 켠 root 렌더(FORCED)로 두면 값 파일이 vm을 켠 날 기준도 켬이 되어 차이가 사라진다. 끔·켬을 덧씌우기로 정한다.
+  const off = renderAll({ ...opts, clusterOverlay: { vm: { cluster: { olive: { frontDoor: false, test: { frontDoor: false } } } } } });
+  if (off.violations.length > 0) return [`vm 현관 끔 렌더가 실패했다: ${off.violations.map(fmt).join("; ")}`];
+  const r = renderAll({ ...opts, clusterOverlay: { vm: { cluster: { olive: { frontDoor: true, test: { frontDoor: false }, ...LIVE_FRONT_DOOR_KEYS } } } } });
   if (r.violations.length > 0) return [`vm 현관 켬 렌더가 실패했다: ${r.violations.map(fmt).join("; ")}`];
   const forced = base.deployed[FORCED] ?? [];
   const full = (d: Doc) => JSON.stringify(sortKeys({ origin: d.origin, ns: d.ns ?? null, obj: d.obj }));
   const ident = (d: Doc) => `${d.origin} ${d.obj.kind}/${nsOf(d) ?? ""}/${d.obj.metadata?.name}`;
   const ofCluster = (docs: Doc[], c: string) => docs.filter((d) => sourceOf(d.origin).cluster === c);
   if (JSON.stringify(ofCluster(r.docs, "prod").map(full)) !== JSON.stringify(ofCluster(forced, "prod").map(full))) bad.push("vm 현관 켬 렌더: 운영 렌더가 지금 켠 root와 다르다(vm 값이 운영에 번졌다)");
-  const before = new Map(ofCluster(forced, "vm").map((d) => [ident(d), full(d)]));
+  const before = new Map(ofCluster(off.docs, "vm").map((d) => [ident(d), full(d)]));
   const after = ofCluster(r.docs, "vm");
   const added = after.filter((d) => !before.has(ident(d))).map(ident);
   const changed = after.filter((d) => before.has(ident(d)) && before.get(ident(d)) !== full(d)).map(ident);
@@ -4095,13 +4137,24 @@ function frontDoorLinkTests(base: OliveInput): string[] {
     ["봇 tls 마운트가 subPath", (i) => { mount(i, "attach-olive-link-tls").subPath = "x"; }, [[FD, "OLIVE_LINK_TLS_CERT_FILE의 마운트 attach-olive-link-tls가 subPath를 쓴다"], [FD, "OLIVE_LINK_TLS_KEY_FILE의 마운트 attach-olive-link-tls가 subPath를 쓴다"]], undefined],
     ["봇 tls 볼륨이 다른 Secret", (i) => { vol(i, "attach-olive-link-tls").secret.secretName = FRONT_DOOR_KEY_SECRET; }, [[FD, "OLIVE_LINK_TLS_CERT_FILE(/run/olive-link/tls/tls.crt)가 secret olive-front-door-signing-key의 키"], [FD, "OLIVE_LINK_TLS_KEY_FILE(/run/olive-link/tls/tls.key)가 secret olive-front-door-signing-key의 키"]], undefined],
     ["봇 신뢰 볼륨 항목 키가 다름", (i) => { vol(i, "attach-olive-link-trust").configMap.items[0].key = "supervisor-v2.pub"; }, [[FD, 'OLIVE_LINK_TLS_TRUST_FILE(/run/olive-link/trust/ca-bundle.pem)가 configMap olive-link-files의 키 "supervisor-v2.pub"로 풀린다']], undefined],
-    ["봇 서명 키 볼륨 모드 0440", (i) => { vol(i, "attach-olive-link-signing").secret.defaultMode = 288; }, [[FD, "OLIVE_LINK_SIGNING_KEY_FILE의 볼륨 attach-olive-link-signing 모드(288)가 0444(292)가 아니다"]], undefined],
+    ["봇 서명 키 볼륨 모드 0440", (i) => { vol(i, "attach-olive-link-signing").secret.defaultMode = 288; }, [[FD, "OLIVE_LINK_SIGNING_KEY_FILE의 볼륨 attach-olive-link-signing 파일 EFFECT_SIGNING_KEY 유효 모드 0440(십진 288)"]], undefined],
+    ["봇 서명 키 항목 모드 0440(볼륨 기본값 그대로)", (i) => { vol(i, "attach-olive-link-signing").secret.items = [{ key: EFFECT_KEY, path: EFFECT_KEY, mode: 288 }]; }, [[FD, "OLIVE_LINK_SIGNING_KEY_FILE의 볼륨 attach-olive-link-signing 파일 EFFECT_SIGNING_KEY 유효 모드 0440(십진 288)"]], undefined],
+    ["봇 envFrom에 prefix", (i) => { botCtr(i).envFrom.find((f: any) => f?.configMapRef?.name === FRONT_DOOR_ENV_CM).prefix = "X_"; }, [[FD, `envFrom ${FRONT_DOOR_ENV_CM}에 prefix("X_")가 있다`]], undefined],
+    ["봇 envFrom을 init으로만 옮김", (i) => {
+      const c = botCtr(i);
+      c.envFrom = c.envFrom.filter((f: any) => f?.configMapRef?.name !== FRONT_DOOR_ENV_CM);
+      (podSpec(bot(i).obj).initContainers ??= []).push({ name: "link-env", image: c.image, envFrom: [{ configMapRef: { name: FRONT_DOOR_ENV_CM } }] });
+    }, [[FD, `${FRONT_DOOR_ENV_CM}를 envFrom으로 받는 앱 컨테이너(init 아님)가 0개다`]], [FD]],
     ["봇 env가 붙인 값을 덮음", (i) => { (botCtr(i).env ??= []).push({ name: "OLIVE_LINK_ENVIRONMENT", value: "prod" }); }, [[FD, 'env에 현관 env ["OLIVE_LINK_ENVIRONMENT"]가 있다']], undefined],
     ["봇 env 클러스터 이름이 vm이 아님", (i) => { vm(i, "ConfigMap", FRONT_DOOR_ENV_CM).obj.data.OLIVE_LINK_ENVIRONMENT = "prod"; }, [[FD, '봇 env OLIVE_LINK_ENVIRONMENT("prod")가 시험 클러스터 이름 "vm"과 다르다'], [FD, '봇 env OLIVE_LINK_ENVIRONMENT("prod")가 짝 값 "vm"']], undefined],
     ["봇 ns가 현관 ns와 다름", (i) => { const d = bot(i); d.obj.metadata.namespace = "app-other"; d.ns = "app-other"; }, [[FD, '봇 ns "app-other"가 현관 ns app-homelab-bot와 다르다']], undefined],
     ["감독 env 현관 ns가 다름", (i) => { supEnv(i, "OLIVE_FRONTDOOR_NAMESPACE")[0].value = "app-other"; }, [[FD, '감독 env OLIVE_FRONTDOOR_NAMESPACE("app-other")가 현관 ns app-homelab-bot와 다르다']], [FD]],
     ["현관 leaf URI ns가 다름", (i) => { vm(i, "Certificate", FRONT_DOOR_CERT).obj.spec.uris = ["spiffe://olive.internal/ns/app-other/front-door"]; }, [[FD, '현관 leaf(app-homelab-bot, URI ns "app-other")가 현관 ns app-homelab-bot의 것이 아니다'], [FD, "가 아니다(URI의 ns는 현관 ns"]], [FD]],
     ["egress 포트가 다름", (i) => { botEgress(i).rule.ports[0].port = 9443; }, [[FD, "감독 egress 포트"]], undefined],
+    ["egress 포트 범위(endPort)", (i) => { botEgress(i).rule.ports[0].endPort = 8444; }, [[FD, "감독 egress 포트"]], undefined],
+    ["egress 목적지에 다른 peer", (i) => { botEgress(i).rule.to.push({ ipBlock: { cidr: "10.0.0.0/8" } }); }, [[FD, "감독 egress 규칙의 목적지"]], undefined],
+    ["egress 정책이 봇을 고르지 않음(출발 라벨 불일치)", (i) => { vm(i, "NetworkPolicy", "bot-slot", "app-homelab-bot").obj.spec.podSelector.matchLabels["homelab.ukyi.app/app"] = "other"; }, [[FD, "봇 파드 라벨"]], [FD]],
+    ["egress 정책이 마이그레이션 Job도 고름", (i) => { delete vm(i, "NetworkPolicy", "bot-slot", "app-homelab-bot").obj.spec.podSelector.matchExpressions; }, [[FD, "봇이 아닌"]], [FD]],
     ["egress 파드 선택자가 빔", (i) => { botEgress(i).to.podSelector = {}; }, [[FD, "감독 egress의 파드 선택자({})"]], undefined],
     ["egress 규칙이 빠짐", (i) => { const np = vm(i, "NetworkPolicy", "bot-slot", "app-homelab-bot"); np.obj.spec.egress = np.obj.spec.egress.filter((x: any) => !(x.to ?? []).some((t: any) => t?.namespaceSelector?.matchLabels?.["kubernetes.io/metadata.name"] === "olive-control")); }, [[FD, "감독 ns olive-control로 가는 egress 규칙이 0개다"]], undefined],
     ["현관 env ConfigMap이 없음(봇만 붙음)", (i) => { i.deployed[FORCED] = i.deployed[FORCED].filter((d) => !(sourceOf(d.origin).cluster === "vm" && d.obj.kind === "ConfigMap" && d.obj.metadata?.name === FRONT_DOOR_ENV_CM)); }, [[FD, "이 렌더에 ConfigMap olive-link-env가 없다. 봇 컨테이너가 만들어지지 않는다"], [FD, "실제 현관이 꺼진 렌더에 봇 → 감독 ns olive-control egress가 있다"], [FD, `ConfigMap app-homelab-bot/${FRONT_DOOR_ENV_CM}가 0개다`]], [FD]],
