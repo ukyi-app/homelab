@@ -12,7 +12,7 @@ import { checkPgAclOrder, checkSecretPaths, checkValkeyWiring, checkVendoredChar
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir } from "./lib";
 import { checkOliveFixtures, checkOliveIsolation, checkOliveTargets, oliveInput } from "./olive";
 import { checkAll, checkBotSlotLastWave, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, readTailnetPolicy } from "./policy";
-import { kubeconform, renderAll } from "./render";
+import { appKeysError, kubeconform, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
 import { checkVolumes } from "./volume";
 import { RULES, checkActionFile, checkWorkflow, checkWorkflows } from "./workflow-guard";
@@ -525,6 +525,29 @@ const steps: Step[] = [
         if (!files.some((f) => basename(dirname(f)) === c)) out.push({ rule: "fixture", where: `platform/charts/${c}`, message: "음성 values fixture가 없다(tools/ci/fixtures/charts/<차트>/)" });
       }
       console.log(`chart fixture ${files.length}개`);
+      return out;
+    },
+  },
+  {
+    name: "app values fixtures",
+    // 앱 values.yaml(사람)의 음성 사례(tools/ci/fixtures/apps/*.yaml). 예약 키(render.ts APP_RESERVED_KEYS)가 빠지면 드러난다.
+    // 파일 하나가 values.yaml 하나이고 image.yaml은 비었다고 본다.
+    run: () => {
+      const out: Violation[] = [];
+      const files = gitFiles("tools/ci/fixtures/apps/*.yaml");
+      for (const f of files) {
+        const text = readText(f);
+        const match = header(text, "match");
+        if (header(text, "expect") !== "fail" || !match) {
+          out.push({ rule: "fixture", where: f, message: "머리 주석 # expect: fail과 # match:(기대 오류 문구 일부)가 필요하다" });
+          continue;
+        }
+        const err = appKeysError((Bun.YAML.parse(text) ?? {}) as Record<string, unknown>, {});
+        if (!err) out.push({ rule: "fixture", where: f, message: "키 검사를 통과했다. 막아야 할 values다" });
+        else if (!err.includes(match)) out.push({ rule: "fixture", where: f, message: `기대한 오류(${match})가 없다: ${err}` });
+      }
+      if (files.length === 0) out.push({ rule: "fixture", where: "tools/ci/fixtures/apps", message: "앱 values 음성 fixture가 없다" });
+      console.log(`app values fixture ${files.length}개`);
       return out;
     },
   },

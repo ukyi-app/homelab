@@ -1,0 +1,16 @@
+# expect: fail
+# match: attach.files의 mountPath가 겹친다
+# 한 마운트가 다른 마운트 아래에 있으면 가려진다. schema가 목록 안 값끼리는 못 봐 템플릿이 막는다.
+chartVersion: 1.4.0
+kind: worker
+resources: {cpu: 10m, memory: 32Mi}
+probes: {readiness: {command: ["/app/healthcheck"]}}
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""
+attach:
+  files:
+    - {name: tls, secret: link-tls, mountPath: /run/link}
+    - {name: trust, configMap: link-files, mountPath: /run/link/trust}

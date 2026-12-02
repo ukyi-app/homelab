@@ -5,6 +5,8 @@
 {{- if and (not $web) (or $readiness.path ($probes.liveness | default dict).path) }}
 {{- fail "worker에는 포트가 없어 HTTP probe(path)를 쓸 수 없다. probes.readiness.command를 쓴다" }}
 {{- end }}
+{{- $attach := .Values.attach | default dict }}
+{{- include "app.attachCheck" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -63,6 +65,14 @@ spec:
           {{- end }}
           env:
             {{- include "app.env" . | trim | nindent 12 }}
+          {{- with $attach.envFromConfigMaps }}
+          # 붙이기(attach): ApplicationSet이 넣은 같은 ns의 ConfigMap. 위 env와 이름이 겹치면 env가 이긴다.
+          envFrom:
+            {{- range . }}
+            - configMapRef:
+                name: {{ . }}
+            {{- end }}
+          {{- end }}
           readinessProbe:
             {{- include "app.probe" (dict "probe" $readiness) | trim | nindent 12 }}
           {{- with $probes.liveness }}
@@ -82,6 +92,11 @@ spec:
             - name: persistence
               mountPath: {{ .mountPath }}
             {{- end }}
+            {{- range $attach.files }}
+            - name: attach-{{ .name }}
+              mountPath: {{ .mountPath }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
@@ -90,4 +105,23 @@ spec:
         - name: persistence
           persistentVolumeClaim:
             claimName: {{ .existingClaim }}
+        {{- end }}
+        {{- /* 292 = 0444. persistence가 있으면 fsGroup이 없어 root 소유 파일을 그룹 권한으로 읽지 못한다. 그래서 모두 읽기로 둔다. */}}
+        {{- range $attach.files }}
+        - name: attach-{{ .name }}
+          {{- if .secret }}
+          secret:
+            secretName: {{ .secret }}
+          {{- else }}
+          configMap:
+            name: {{ .configMap }}
+          {{- end }}
+            defaultMode: 292
+            {{- with .items }}
+            items:
+              {{- range . }}
+              - key: {{ .key | quote }}
+                path: {{ .path | quote }}
+              {{- end }}
+            {{- end }}
         {{- end }}

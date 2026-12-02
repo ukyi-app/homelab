@@ -1,0 +1,15 @@
+# expect: fail
+# match: oneOf
+# 파일 하나는 secret 또는 configMap 하나에서만 온다.
+chartVersion: 1.4.0
+kind: worker
+resources: {cpu: 10m, memory: 32Mi}
+probes: {readiness: {command: ["/app/healthcheck"]}}
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""
+attach:
+  files:
+    - {name: tls, secret: link-tls, configMap: link-files, mountPath: /run/link/tls}

@@ -1,0 +1,28 @@
+# 시험 values: 붙이기(attach). ApplicationSet이 넣는 꼴(envFrom ConfigMap, Secret·ConfigMap 파일)을 persistence와 함께 렌더한다.
+# persistence가 있으면 fsGroup이 없으므로 파일 모드 0444로 읽히는 경우를 본다.
+chartVersion: 1.4.0
+kind: worker
+resources: { cpu: 20m, memory: 64Mi }
+probes:
+  readiness: { command: ["/app/healthcheck"] }
+persistence:
+  existingClaim: deletion-ledger
+  mountPath: /var/lib/app/ledger
+strategy: Recreate
+attach:
+  envFromConfigMaps: [link-env]
+  files:
+    - name: tls
+      secret: link-tls
+      mountPath: /run/link/tls
+      items:
+        - { key: tls.crt, path: tls.crt }
+        - { key: tls.key, path: tls.key }
+    - name: trust
+      configMap: link-files
+      mountPath: /run/link/trust
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""
