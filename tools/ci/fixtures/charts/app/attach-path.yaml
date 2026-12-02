@@ -1,0 +1,15 @@
+# expect: fail
+# match: '/etc/ssl' does not match pattern
+# 붙이기 파일은 /run/ 아래만. 이미지의 /etc 같은 경로를 가리지 않는다.
+chartVersion: 1.4.0
+kind: worker
+resources: {cpu: 10m, memory: 32Mi}
+probes: {readiness: {command: ["/app/healthcheck"]}}
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""
+attach:
+  files:
+    - {name: tls, secret: link-tls, mountPath: /etc/ssl}

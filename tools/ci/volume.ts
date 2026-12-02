@@ -117,6 +117,20 @@ export function checkVolumes(input: Doc[]): Violation[] {
       const vols: any[] = spec.volumes ?? [];
       // 직접 hostPath는 앱 ns에 두지 않는다(PSA restricted가 거부하지만 렌더에서 먼저 막는다). sandbox는 policy.ts checkSandbox가 본다.
       if (ns?.startsWith("app-")) for (const v of vols) if (v?.hostPath) push(d, `앱 ns에 hostPath 볼륨 ${v.name}을 두지 않는다. 데이터는 PVC로 붙인다`);
+      // 참조 이름은 문자열이어야 한다. 템플릿이 따옴표 없이 "null"을 내면 YAML null이 되는데, kubeconform -strict는 이 필드에 null을 받아
+      // 참조가 소리 없이 사라진다("123"·"true"는 타입 오류로 잡는다). 공유 차트 ci/attach-edge.yaml이 이 경우를 렌더한다.
+      const refs: [string, unknown][] = [];
+      for (const v of vols) {
+        if (v?.secret) refs.push([`volumes ${v.name} secret.secretName`, v.secret.secretName]);
+        if (v?.configMap) refs.push([`volumes ${v.name} configMap.name`, v.configMap.name]);
+      }
+      for (const c of [...(spec.initContainers ?? []), ...(spec.containers ?? [])]) {
+        for (const e of c?.envFrom ?? []) {
+          if (e?.configMapRef) refs.push([`${c.name} envFrom configMapRef.name`, e.configMapRef.name]);
+          if (e?.secretRef) refs.push([`${c.name} envFrom secretRef.name`, e.secretRef.name]);
+        }
+      }
+      for (const [where, name] of refs) if (typeof name !== "string" || name === "") push(d, `${where}: 비지 않은 문자열이어야 한다(지금 ${JSON.stringify(name)}). 템플릿에서 | quote로 낸다`);
       const claims = vols.filter((v) => v?.persistentVolumeClaim).map((v) => String(v.persistentVolumeClaim.claimName));
       const ledger = claims.some((c) => c === CLAIM || ledgerNames.has(`${ns}/${c}`));
       const role = d.obj.spec?.template?.metadata?.labels?.["homelab.ukyi.app/role"];

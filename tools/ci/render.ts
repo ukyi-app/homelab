@@ -261,6 +261,23 @@ function esSwitchUnsupported(kind: "app" | "data", app: string, version: unknown
   return `복구 스위치(cluster.restore.externalSecrets: false)는 ${chart} ${ES_SWITCH_SINCE[kind]}부터 지원한다(지금 chartVersion ${version}). 스위치를 끄기 전에 ${file}의 chartVersion을 올린다`;
 }
 
+// 앱 values.yaml(사람)과 image.yaml(배포 App)에 둘 수 없는 키(아래 5.와 음성 fixture tools/ci/fixtures/apps/가 함께 쓴다).
+// ApplicationSet은 path·values를 생성기 변수로 덮고 tailnetPrefix는 클러스터 값으로 덮는다. 사람이 적은 같은 키는
+// 조용히 사라지므로(예: probe 경로를 최상위 path로 적음) 지우지 않고 실패로 둔다. 두 파일의 키도 서로 겹치지 않는다.
+// cacheServer는 차트 내부 값(공식 valkey 차트)이다. 앱 values가 덮으면 이미지·인증·크기를 바꿀 수 있다.
+// global도 의존 차트로 내려간다(global.imageRegistry가 고정한 이미지 레지스트리를 덮는다).
+// externalSecrets는 복구 스위치, attach는 붙이기 칸(D-227)이라 ApplicationSet만 넣는다. values.yaml은 운영·VM 공용이라
+// 여기에 적으면 운영 앱도 꺼지거나 운영 파드에 붙는다.
+export const APP_RESERVED_KEYS = ["path", "values", "tailnetPrefix", "cacheServer", "global", "externalSecrets", "attach"];
+export const APP_IMAGE_KEYS = ["repository", "digest", "revision", "hold"];
+export function appKeysError(human: Record<string, unknown>, image: Record<string, unknown>): string | undefined {
+  const badHuman = Object.keys(human).filter((k) => APP_RESERVED_KEYS.includes(k) || APP_IMAGE_KEYS.includes(k));
+  const badImage = Object.keys(image).filter((k) => !APP_IMAGE_KEYS.includes(k));
+  if (badHuman.length > 0) return `values.yaml에 둘 수 없는 키: ${badHuman.join(", ")}(생성기 변수·클러스터 값·복구 스위치·붙이기·image.yaml 키)`;
+  if (badImage.length > 0) return `image.yaml에는 ${APP_IMAGE_KEYS.join(", ")}만 둔다: ${badImage.join(", ")}`;
+  return undefined;
+}
+
 // ApplicationSet apps의 templatePatch가 만드는 앱 values(아래 5.와 tools/ci/appset-patch.ts가 함께 쓴다).
 // params는 values.yaml + image.yaml 키(생성기 변수 path·values 제외)다. tailnetPrefix는 클러스터 값이 이긴다.
 export function appValues(app: string, params: Record<string, any>, prefix: string, restore: Restore): Record<string, any> {
@@ -680,20 +697,11 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
       const where = `app:${app}[${cluster}]`;
       const restore = clusterRestore(`platform/root/values-${cluster}.yaml`, rootOverlayFor(opts, cluster));
       try {
-        // ApplicationSet은 path·values를 생성기 변수로 덮고 tailnetPrefix는 클러스터 값으로 덮는다. 사람이 적은 같은 키는
-        // 조용히 사라지므로(예: probe 경로를 최상위 path로 적음) 지우지 않고 실패로 둔다. 두 파일의 키도 서로 겹치지 않는다.
         const human = (Bun.YAML.parse(readFileSync(join(ROOT, vf), "utf8")) ?? {}) as Record<string, any>;
         const imageFile = join(ROOT, "apps", app, "image.yaml");
         const image = (existsSync(imageFile) ? Bun.YAML.parse(readFileSync(imageFile, "utf8")) ?? {} : {}) as Record<string, any>;
-        // cacheServer는 차트 내부 값(공식 valkey 차트)이다. 앱 values가 덮으면 이미지·인증·크기를 바꿀 수 있다.
-        // global도 의존 차트로 내려간다(global.imageRegistry가 고정한 이미지 레지스트리를 덮는다).
-        // externalSecrets는 복구 스위치라 ApplicationSet만 넣는다. 공용 values에 적으면 운영 앱도 꺼진다.
-        const reserved = ["path", "values", "tailnetPrefix", "cacheServer", "global", "externalSecrets"];
-        const imageKeys = ["repository", "digest", "revision", "hold"];
-        const badHuman = Object.keys(human).filter((k) => reserved.includes(k) || imageKeys.includes(k));
-        const badImage = Object.keys(image).filter((k) => !imageKeys.includes(k));
-        if (badHuman.length > 0) throw new Error(`values.yaml에 둘 수 없는 키: ${badHuman.join(", ")}(생성기 변수·클러스터 값·복구 스위치·image.yaml 키)`);
-        if (badImage.length > 0) throw new Error(`image.yaml에는 ${imageKeys.join(", ")}만 둔다: ${badImage.join(", ")}`);
+        const keyError = appKeysError(human, image);
+        if (keyError) throw new Error(keyError);
         const values = appValues(app, { ...human, ...image }, prefix, restore);
         const old = restore.externalSecretsOff ? esSwitchUnsupported("app", app, values.chartVersion) : undefined;
         if (old) {

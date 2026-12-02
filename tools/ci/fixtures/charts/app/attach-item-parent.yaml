@@ -1,0 +1,20 @@
+# expect: fail
+# match: attach.files tls의 items 목적지가 겹친다
+# 한 목적지가 다른 목적지 아래면 같은 자리가 파일이자 디렉터리여야 해 마운트가 실패한다.
+chartVersion: 1.4.0
+kind: worker
+resources: {cpu: 10m, memory: 32Mi}
+probes: {readiness: {command: ["/app/healthcheck"]}}
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""
+attach:
+  files:
+    - name: tls
+      secret: link-tls
+      mountPath: /run/link/tls
+      items:
+        - {key: tls.crt, path: pem}
+        - {key: tls.key, path: pem/key}

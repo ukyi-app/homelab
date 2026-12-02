@@ -1,0 +1,9 @@
+# expect: fail
+# match: 둘 수 없는 키: attach(
+# 붙이기 칸은 ApplicationSet만 넣는다. values.yaml은 운영·VM 공용이라 적으면 운영 파드에도 붙는다.
+chartVersion: 1.4.0
+kind: worker
+resources: {cpu: 10m, memory: 32Mi}
+probes: {readiness: {command: ["/app/healthcheck"]}}
+attach:
+  envFromConfigMaps: [link-env]

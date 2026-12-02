@@ -136,6 +136,38 @@ limits:
 {{- end }}
 {{- end }}
 
+{{/*
+붙이기(attach) 검사. 렌더 결과는 없다. 볼륨 이름과 경로가 겹치면 kubelet이 파드를 거부하거나 한 마운트가 다른 마운트를 가린다.
+schema는 목록 안 값끼리의 대조를 못 해 여기서 본다. 경로는 schema가 /run/ 아래로 묶어 /tmp·persistence와는 겹치지 않는다.
+*/}}
+{{- define "app.attachCheck" -}}
+{{- $files := (.Values.attach | default dict).files | default list -}}
+{{- $names := dict -}}
+{{- range $files -}}
+{{- if hasKey $names .name -}}
+{{- fail (printf "attach.files의 name %s가 두 번 나온다(볼륨 attach-%s)" .name .name) -}}
+{{- end -}}
+{{- $_ := set $names .name true -}}
+{{- end -}}
+{{- range $a := $files -}}
+{{- range $b := $files -}}
+{{- if and (ne $a.name $b.name) (or (eq $a.mountPath $b.mountPath) (hasPrefix (printf "%s/" $a.mountPath) $b.mountPath)) -}}
+{{- fail (printf "attach.files의 mountPath가 겹친다: %s(%s), %s(%s)" $a.mountPath $a.name $b.mountPath $b.name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /* 한 볼륨 안 items의 목적지가 같으면 kubelet이 마지막 키만 남기고, 한쪽이 다른 쪽 아래면 같은 자리가 파일이자 디렉터리여야 해 마운트가 실패한다. helm·kubeconform은 둘 다 통과시킨다. */ -}}
+{{- range $f := $files -}}
+{{- range $i, $a := $f.items | default list -}}
+{{- range $j, $b := $f.items | default list -}}
+{{- if and (ne $i $j) (or (eq $a.path $b.path) (hasPrefix (printf "%s/" $a.path) $b.path)) -}}
+{{- fail (printf "attach.files %s의 items 목적지가 겹친다: %s(키 %s), %s(키 %s)" $f.name $a.path $a.key $b.path $b.key) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
 {{- define "app.probe" -}}
 {{- $p := .probe -}}
 {{- if $p.path }}
