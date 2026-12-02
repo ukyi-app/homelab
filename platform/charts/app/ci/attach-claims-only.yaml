@@ -10,7 +10,7 @@ attach:
   claims:
     - name: spool
       claimName: attach-probe-spool
-      mountPath: /var/lib/attach-probe/spool
+      mountPath: /var/lib/app/spool
 repository: ghcr.io/ukyi-app/app
 digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 revision: 0123456789abcdef0123456789abcdef01234567

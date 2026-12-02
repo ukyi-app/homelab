@@ -63,7 +63,8 @@ runAsUser: 65532
 runAsGroup: 65532
 {{- /* persistence·붙이기 PVC(attach.claims) 볼륨에는 fsGroup을 두지 않는다. 있으면 kubelet이 마운트 때 볼륨 전체를 g+rw, 디렉터리에 setgid로 바꿔
        (Kubernetes volume_linux.go changeFilePermission, local PV도 같다) 원장 계약 v1의 0600·0750이 0660·2770이 되고,
-       0700을 요구하는 앱은 권한이 넓다며 시작을 거절한다. 소유자가 이미 65532라 fsGroup 없이도 쓴다. /tmp emptyDir은 0777이라 영향이 없다. */}}
+       0700을 요구하는 앱은 권한이 넓다며 시작을 거절한다. 그래서 차트는 볼륨 소유권을 고치지 않는다. PVC 폴더는 프로비저닝 쪽이
+       UID/GID 65532에 쓰기·탐색 권한을 주어 준비해야 한다(root:root 0755면 RW로 붙어도 파일을 만들지 못한다). /tmp emptyDir은 0777이라 영향이 없다. */}}
 {{- if not (or .Values.persistence (.Values.attach | default dict).claims) }}
 fsGroup: 65532
 {{- end }}
@@ -138,7 +139,7 @@ limits:
 
 {{/*
 붙이기(attach) 검사. 렌더 결과는 없다. 볼륨 이름과 경로가 겹치면 kubelet이 파드를 거부하거나 한 마운트가 다른 마운트를 가린다.
-schema는 목록 안 값끼리의 대조를 못 해 여기서 본다. files 경로는 schema가 /run/ 아래로, claims 경로는 /var/lib/ 아래로 묶어
+schema는 목록 안 값끼리의 대조와 앱 이름 대조를 못 해 여기서 본다. files 경로는 schema가 /run/ 아래로, claims 경로는 /var/lib/ 아래로 묶어
 둘끼리와 /tmp는 겹치지 않는다. claims는 같은 /var/lib/ 아래인 persistence와 따로 대조한다.
 */}}
 {{- define "app.attachCheck" -}}
@@ -168,6 +169,14 @@ schema는 목록 안 값끼리의 대조를 못 해 여기서 본다. files 경�
 {{- end -}}
 {{- end -}}
 {{- $claims := (.Values.attach | default dict).claims | default list -}}
+{{- /* claims는 앱 폴더 /var/lib/<앱>/ 아래 하위 경로만 받는다. 이미지가 채운 /var/lib(예: Debian /var/lib/dpkg/status는 일반 파일)에
+       디렉터리 PVC를 붙이면 마운트가 실패하거나 그 폴더의 이미지 파일을 가린다. 앱 폴더는 이미지가 비워 두는 자리다(persistence 원장도 그 아래). */ -}}
+{{- $appDir := printf "/var/lib/%s/" (include "app.name" .) -}}
+{{- range $claims -}}
+{{- if not (hasPrefix $appDir .mountPath) -}}
+{{- fail (printf "attach.claims %s의 mountPath %s는 앱 폴더 %s 아래 하위 경로여야 한다(이미지 파일을 가리지 않게)" .name .mountPath $appDir) -}}
+{{- end -}}
+{{- end -}}
 {{- $cnames := dict -}}
 {{- /* 같은 PVC를 두 볼륨으로 붙이면 한 프로세스가 두 경로로 같은 데이터를 쓴다. 사본이 다른 장치에 있다는 가정이 깨진다. */ -}}
 {{- $used := dict -}}

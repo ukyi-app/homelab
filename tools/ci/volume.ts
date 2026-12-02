@@ -169,3 +169,40 @@ export function checkVolumes(input: Doc[]): Violation[] {
   }
   return out;
 }
+
+// 붙이기 PVC(attach.claims) 하나마다 Deployment의 PVC 볼륨 claim-<name> 하나와 앱 컨테이너 app의 읽기·쓰기 마운트 하나가 정확히
+// 대응하는지. checkVolumes는 파드 volumes만 봐서 마운트가 빠지거나 다른 컨테이너로 가도 모른다. Job 등 다른 워크로드에는 claim이 없어야 한다.
+// 공유 차트 통과 표본 렌더 하나(문서 목록)를 받는다(tools/ci/main.ts app chart claims).
+export function claimMountErrors(docs: any[], claims: { name: string; claimName: string; mountPath: string }[]): string[] {
+  const errs: string[] = [];
+  const deps = docs.filter((d) => d?.kind === "Deployment");
+  if (deps.length !== 1) return [`Deployment가 ${deps.length}개다(하나여야 한다)`];
+  const spec = deps[0].spec?.template?.spec ?? {};
+  const apps = (spec.containers ?? []).filter((c: any) => c?.name === "app");
+  if (apps.length !== 1) return [`앱 컨테이너 app이 ${apps.length}개다(하나여야 한다)`];
+  const vols: any[] = spec.volumes ?? [];
+  const mounts: any[] = apps[0].volumeMounts ?? [];
+  const others = [...(spec.initContainers ?? []), ...(spec.containers ?? []).filter((c: any) => c !== apps[0])];
+  for (const c of claims) {
+    const vol = `claim-${c.name}`;
+    const v = vols.filter((x) => x?.persistentVolumeClaim?.claimName === c.claimName || x?.name === vol);
+    if (v.length !== 1 || v[0].name !== vol || v[0].persistentVolumeClaim?.claimName !== c.claimName || v[0].persistentVolumeClaim?.readOnly === true) {
+      errs.push(`claim ${c.name}: Deployment에 볼륨 ${vol}(PVC ${c.claimName}, 읽기·쓰기) 하나가 있어야 한다(지금 ${JSON.stringify(v)})`);
+    }
+    const m = mounts.filter((x) => x?.name === vol);
+    if (m.length !== 1 || m[0].mountPath !== c.mountPath || m[0].readOnly === true || m[0].subPath !== undefined || m[0].subPathExpr !== undefined) {
+      errs.push(`claim ${c.name}: 앱 컨테이너에 ${vol}의 읽기·쓰기 마운트 ${c.mountPath} 하나가 있어야 한다(지금 ${JSON.stringify(m)})`);
+    }
+    for (const o of others) if ((o?.volumeMounts ?? []).some((x: any) => x?.name === vol)) errs.push(`claim ${c.name}: 컨테이너 ${o.name}에도 ${vol}가 붙었다(앱 컨테이너만)`);
+  }
+  const want = new Set(claims.map((c) => `claim-${c.name}`));
+  for (const x of vols) if (String(x?.name).startsWith("claim-") && !want.has(x.name)) errs.push(`요청하지 않은 볼륨 ${x.name}가 있다`);
+  for (const d of docs) {
+    if (!d || d.kind === "Deployment" || !WORKLOAD_KINDS.has(d.kind)) continue;
+    const s = podSpec(d) ?? {};
+    const vs = (s.volumes ?? []).filter((x: any) => String(x?.name).startsWith("claim-") || x?.persistentVolumeClaim);
+    const ms = [...(s.initContainers ?? []), ...(s.containers ?? [])].flatMap((c: any) => c?.volumeMounts ?? []).filter((x: any) => String(x?.name).startsWith("claim-"));
+    if (vs.length > 0 || ms.length > 0) errs.push(`${d.kind}/${d.metadata?.name}에 PVC·claim 볼륨이나 마운트가 있다(앱 컨테이너만): ${[...vs, ...ms].map((x: any) => x.name).join(", ")}`);
+  }
+  return errs;
+}

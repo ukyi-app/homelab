@@ -13,4 +13,4 @@ tailnetPrefix: ""
 strategy: Recreate
 attach:
   claims:
-    - {name: Spool, claimName: attach-probe-spool, mountPath: /var/lib/attach-probe/spool}
+    - {name: Spool, claimName: attach-probe-spool, mountPath: /var/lib/app/spool}

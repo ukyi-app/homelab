@@ -20,4 +20,4 @@ attach:
     claims:
       - name: probe-spool
         claimName: attach-probe-spool
-        mountPath: /var/lib/attach-probe/spool
+        mountPath: /var/lib/homelab-smoke/spool

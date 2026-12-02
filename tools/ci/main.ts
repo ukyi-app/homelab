@@ -14,7 +14,7 @@ import { checkOliveFixtures, checkOliveIsolation, checkOliveTargets, oliveInput 
 import { checkAll, checkBotSlotLastWave, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, readTailnetPolicy } from "./policy";
 import { appKeysError, helmTemplate, kubeconform, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
-import { checkVolumes } from "./volume";
+import { checkVolumes, claimMountErrors } from "./volume";
 import { RULES, checkActionFile, checkWorkflow, checkWorkflows } from "./workflow-guard";
 import { type Facts, evaluate } from "../deploy-merge/conditions";
 
@@ -532,8 +532,10 @@ const steps: Step[] = [
     name: "app chart compat",
     // 공유 앱 차트 minor 판(선택 항목 추가, Chart.yaml 머리 주석)은 앞 판이 받는 값의 렌더를 바꾸지 않는다. 앱이 새 판을 고르면
     // 파드가 한 번 바뀌므로, 새 항목을 쓰지 않는 앱에는 그 한 번 말고 다른 차이가 없어야 한다.
-    // 시험 values(ci/*.yaml)를 작업 트리와 앞 minor 판 태그(app-chart-v<X>.<Y-1>.0)로 렌더해 chart 라벨(app-<판>)만 빼고 바이트로
-    // 대조한다. 앞 판 schema가 거절하는 values(새 항목을 쓰는 것)는 건너뛴다. patch 판(버그 수정)과 major 판은 대조하지 않는다.
+    // 시험 values를 작업 트리와 앞 minor 판 태그(app-chart-v<X>.<Y-1>.0)로 렌더해 chart 라벨(app-<판>)만 빼고 바이트로 대조한다.
+    // 앞 판 태그의 ci/*.yaml 원문은 필수다. 작업 트리에서 그 표본을 고치거나 지워도 앞 판 입력은 그대로 대조하고, 어느 차트든 렌더가
+    // 실패하면 오류다. 작업 트리 쪽 표본은 원문과 다를 때만 더 대조한다. 앞 판에 있던 이름을 앞 판이 거절하게 바꾸면 오류이고
+    // (새 항목은 새 표본 파일에 둔다), 새 이름의 표본만 앞 판이 거절할 때 건너뛴다. patch 판(버그 수정)과 major 판은 대조하지 않는다.
     run: () => {
       const out: Violation[] = [];
       const dir = "platform/charts/app";
@@ -547,29 +549,87 @@ const steps: Step[] = [
       const base = `app-chart-v${m[1]}.${Number(m[2]) - 1}.0`;
       const old = pathAtRevision(base, dir, tempDir("chart-compat"));
       const norm = (s: string) => s.replace(/^(\s*homelab\.ukyi\.app\/chart: )app-\d+\.\d+\.\d+$/gm, "$1app-<판>");
-      let same = 0;
-      const skipped: string[] = [];
-      for (const f of gitFiles(`${dir}/ci/*.yaml`)) {
+      // 두 차트 렌더를 대조한다. 앞 판이 거절하면 null을 돌려 호출한 쪽이 판단한다.
+      const compare = (where: string, f: string): "same" | "differ" | null => {
         const prev = helmTemplate("app", old, "app-app", [f]);
-        if (!prev.ok) {
-          skipped.push(basename(f));
-          continue;
-        }
+        if (!prev.ok) return null;
         const cur = helmTemplate("app", dir, "app-app", [f]);
         if (!cur.ok) {
-          out.push({ rule: "chart-compat", where: f, message: `${base}는 렌더하는데 작업 트리가 실패한다: ${cur.out.trim()}` });
-          continue;
+          out.push({ rule: "chart-compat", where, message: `${base}는 렌더하는데 작업 트리가 실패한다: ${cur.out.trim()}` });
+          return "differ";
         }
         const a = norm(prev.out).split("\n");
         const b = norm(cur.out).split("\n");
         const i = a.findIndex((l, k) => l !== b[k]);
-        if (i >= 0 || a.length !== b.length) {
-          const k = i >= 0 ? i : Math.min(a.length, b.length);
-          out.push({ rule: "chart-compat", where: f, message: `${base}와 렌더가 다르다(chart 라벨 빼고, ${k + 1}째 줄): ${JSON.stringify(a[k] ?? "")} → ${JSON.stringify(b[k] ?? "")}` });
-        } else same++;
+        if (i < 0 && a.length === b.length) return "same";
+        const k = i >= 0 ? i : Math.min(a.length, b.length);
+        out.push({ rule: "chart-compat", where, message: `${base}와 렌더가 다르다(chart 라벨 빼고, ${k + 1}째 줄): ${JSON.stringify(a[k] ?? "")} → ${JSON.stringify(b[k] ?? "")}` });
+        return "differ";
+      };
+      const oldNames = readdirSync(join(old, "ci")).filter((n) => n.endsWith(".yaml")).sort();
+      const oldText = new Map(oldNames.map((n) => [n, readFileSync(join(old, "ci", n), "utf8")]));
+      let sameOld = 0;
+      for (const n of oldNames) {
+        const where = `${base}:${dir}/ci/${n}`;
+        const r = compare(where, join(old, "ci", n));
+        if (r === null) out.push({ rule: "chart-compat", where, message: `앞 판 표본 원문을 ${base} 자신이 렌더하지 못한다` });
+        else if (r === "same") sameOld++;
       }
-      if (same === 0) out.push({ rule: "chart-compat", where: dir, message: `${base}와 대조한 시험 values가 0개다` });
-      console.log(`app chart ${version} ↔ ${base}: 같음 ${same}개, 앞 판이 거절해 건너뜀 ${skipped.length}개(${skipped.join(", ")})`);
+      if (sameOld === 0) out.push({ rule: "chart-compat", where: dir, message: `${base}의 표본 원문과 대조해 같은 것이 0개다` });
+      let sameCur = 0;
+      const skipped: string[] = [];
+      for (const f of gitFiles(`${dir}/ci/*.yaml`)) {
+        const n = basename(f);
+        if (oldText.get(n) === readText(f)) continue;
+        const r = compare(f, join(ROOT, f));
+        if (r === null) {
+          if (oldText.has(n)) out.push({ rule: "chart-compat", where: f, message: `${base}에 있던 표본을 ${base}가 거절하게 바꿨다. 새 항목은 새 표본 파일에 둔다` });
+          else skipped.push(n);
+        } else if (r === "same") sameCur++;
+      }
+      console.log(`app chart ${version} ↔ ${base}: 앞 판 표본 원문 ${oldNames.length}개 중 같음 ${sameOld}개, 작업 트리에서 바뀌거나 새 표본 같음 ${sameCur}개, 앞 판이 거절해 건너뜀 ${skipped.length}개(${skipped.join(", ")})`);
+      return out;
+    },
+  },
+  {
+    name: "app chart claims",
+    // 붙이기 PVC(attach.claims) 통과 표본에서 요청한 claim마다 Deployment의 PVC 볼륨 하나와 앱 컨테이너의 읽기·쓰기 마운트 하나가
+    // 정확히 대응하는지 본다. render 단계의 checkVolumes는 파드 volumes만 봐서 앱 컨테이너 마운트가 빠져도 통과한다.
+    // 검사가 살아 있는지 앱 컨테이너 마운트를 뺀 렌더와 Job에 claim 볼륨을 넣은 렌더로 한 번 더 본다(둘 다 걸려야 한다).
+    run: () => {
+      const out: Violation[] = [];
+      const dir = "platform/charts/app";
+      for (const f of [`${dir}/ci/attach-claims.yaml`, `${dir}/ci/attach-claims-only.yaml`]) {
+        const claims = (Bun.YAML.parse(readText(f)) as any)?.attach?.claims ?? [];
+        if (!Array.isArray(claims) || claims.length === 0) {
+          out.push({ rule: "chart-claims", where: f, message: "attach.claims가 없다" });
+          continue;
+        }
+        const r = helmTemplate("app", dir, "app-app", [f]);
+        if (!r.ok) {
+          out.push({ rule: "chart-claims", where: f, message: `렌더 실패: ${r.out.trim()}` });
+          continue;
+        }
+        const docs = parseAll(r.out);
+        for (const e of claimMountErrors(docs, claims)) out.push({ rule: "chart-claims", where: f, message: e });
+        const noMount = structuredClone(docs);
+        for (const d of noMount) {
+          if (d?.kind !== "Deployment") continue;
+          for (const c of d.spec?.template?.spec?.containers ?? []) {
+            if (c?.name === "app") c.volumeMounts = (c.volumeMounts ?? []).filter((v: any) => !String(v?.name).startsWith("claim-"));
+          }
+        }
+        if (claimMountErrors(noMount, claims).length < claims.length) out.push({ rule: "chart-claims", where: f, message: "앱 컨테이너의 claim 마운트를 뺀 렌더를 잡지 못했다" });
+        const jobs = docs.filter((d) => d?.kind === "Job");
+        if (jobs.length > 0) {
+          const withJob = structuredClone(docs);
+          const job = withJob.find((d) => d?.kind === "Job");
+          const v = { name: `claim-${claims[0].name}`, persistentVolumeClaim: { claimName: claims[0].claimName } };
+          job.spec.template.spec.volumes = [...(job.spec.template.spec.volumes ?? []), v];
+          if (claimMountErrors(withJob, claims).length === 0) out.push({ rule: "chart-claims", where: f, message: "Job에 claim 볼륨을 넣은 렌더를 잡지 못했다" });
+        }
+        console.log(`${basename(f)}: claim ${claims.length}개, Job ${jobs.length}개`);
+      }
       return out;
     },
   },

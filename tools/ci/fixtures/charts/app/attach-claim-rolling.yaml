@@ -13,4 +13,4 @@ tailnetPrefix: ""
 strategy: RollingUpdate
 attach:
   claims:
-    - {name: spool, claimName: attach-probe-spool, mountPath: /var/lib/attach-probe/spool}
+    - {name: spool, claimName: attach-probe-spool, mountPath: /var/lib/app/spool}

@@ -1,5 +1,5 @@
 # expect: fail
-# match: persistence 경로 /var/lib/app/data와 겹친다
+# match: persistence 경로 /var/lib/app/data/ledger와 겹친다
 # persistence가 붙이기 PVC 아래에 있으면 붙이기 PVC 데이터 일부를 가린다(반대 방향).
 chartVersion: 1.5.0
 kind: worker
@@ -10,8 +10,8 @@ digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 revision: 0123456789abcdef0123456789abcdef01234567
 hold: false
 tailnetPrefix: ""
-persistence: {existingClaim: app-data, mountPath: /var/lib/app/data}
+persistence: {existingClaim: app-data, mountPath: /var/lib/app/data/ledger}
 strategy: Recreate
 attach:
   claims:
-    - {name: spool, claimName: attach-probe-spool, mountPath: /var/lib/app}
+    - {name: spool, claimName: attach-probe-spool, mountPath: /var/lib/app/data}
