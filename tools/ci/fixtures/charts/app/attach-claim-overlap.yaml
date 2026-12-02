@@ -1,0 +1,17 @@
+# expect: fail
+# match: attach.claims의 mountPath가 겹친다
+# 한 PVC가 다른 PVC 아래에 붙으면 아래 것이 위 것의 데이터 일부를 가린다. schema가 목록 안 값끼리는 못 봐 템플릿이 막는다.
+chartVersion: 1.5.0
+kind: worker
+resources: {cpu: 10m, memory: 32Mi}
+probes: {readiness: {command: ["/app/healthcheck"]}}
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""
+strategy: Recreate
+attach:
+  claims:
+    - {name: spool, claimName: attach-probe-spool, mountPath: /var/lib/app/spool}
+    - {name: spool-copy, claimName: attach-probe-spool-copy, mountPath: /var/lib/app/spool/copy}

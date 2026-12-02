@@ -1,0 +1,17 @@
+# expect: fail
+# match: claimName attach-probe-spool를 이미 attach.claims spool가 붙였다
+# 같은 PVC를 붙이기 칸에서 두 번 붙인다.
+chartVersion: 1.5.0
+kind: worker
+resources: {cpu: 10m, memory: 32Mi}
+probes: {readiness: {command: ["/app/healthcheck"]}}
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""
+strategy: Recreate
+attach:
+  claims:
+    - {name: spool, claimName: attach-probe-spool, mountPath: /var/lib/app/spool}
+    - {name: spool-copy, claimName: attach-probe-spool, mountPath: /var/lib/app/spool-copy}

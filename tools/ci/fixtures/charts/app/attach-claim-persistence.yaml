@@ -1,0 +1,17 @@
+# expect: fail
+# match: persistence 경로 /var/lib/app/data와 겹친다
+# 붙이기 PVC가 persistence 아래에 붙으면 persistence 데이터 일부를 가린다.
+chartVersion: 1.5.0
+kind: worker
+resources: {cpu: 10m, memory: 32Mi}
+probes: {readiness: {command: ["/app/healthcheck"]}}
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""
+persistence: {existingClaim: app-data, mountPath: /var/lib/app/data}
+strategy: Recreate
+attach:
+  claims:
+    - {name: spool, claimName: attach-probe-spool, mountPath: /var/lib/app/data/spool}

@@ -1,0 +1,26 @@
+# check: volume
+# expect: fail
+# rule: volume
+# match: fsGroup을 두지 않는다(볼륨 권한이 g+rw·setgid로 바뀐다)
+# origin: app:attach-probe[vm]
+# 붙이기 PVC를 붙인 파드에 fsGroup이 있으면 kubelet이 볼륨을 g+rw·setgid로 바꾼다.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: attach-probe
+  namespace: app-attach-probe
+  labels: {homelab.ukyi.app/chart: app-1.5.0}
+spec:
+  strategy: {type: Recreate}
+  replicas: 1
+  template:
+    metadata:
+      labels: {homelab.ukyi.app/app: attach-probe}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532}
+      containers:
+        - name: app
+          image: ghcr.io/ukyi-app/attach-probe@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      volumes:
+        - name: claim-spool
+          persistentVolumeClaim: {claimName: attach-probe-spool}

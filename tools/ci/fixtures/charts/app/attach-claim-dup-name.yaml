@@ -1,0 +1,17 @@
+# expect: fail
+# match: attach.claims의 name spool가 두 번 나온다
+# 볼륨 이름 claim-<name>이 겹치면 kubelet이 파드를 거부한다.
+chartVersion: 1.5.0
+kind: worker
+resources: {cpu: 10m, memory: 32Mi}
+probes: {readiness: {command: ["/app/healthcheck"]}}
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""
+strategy: Recreate
+attach:
+  claims:
+    - {name: spool, claimName: attach-probe-spool, mountPath: /var/lib/app/spool}
+    - {name: spool, claimName: attach-probe-spool-copy, mountPath: /var/lib/app/spool-copy}

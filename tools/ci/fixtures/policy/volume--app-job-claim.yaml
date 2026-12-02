@@ -1,0 +1,26 @@
+# check: volume
+# expect: fail
+# rule: volume
+# match: 마이그레이션 Job에는 볼륨이 /tmp뿐이다
+# origin: app:attach-probe[vm]
+# 공유 차트 마이그레이션 Job에 붙이기 PVC를 붙인다. Sync hook이 앱 파드와 함께 같은 볼륨에 쓴다.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: attach-probe-migrate
+  namespace: app-attach-probe
+  labels: {homelab.ukyi.app/chart: app-1.5.0}
+spec:
+  template:
+    metadata:
+      labels: {homelab.ukyi.app/app: attach-probe, homelab.ukyi.app/role: migration}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65532}
+      containers:
+        - name: migrate
+          image: ghcr.io/ukyi-app/attach-probe@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+        - name: claim-spool
+          persistentVolumeClaim: {claimName: attach-probe-spool}

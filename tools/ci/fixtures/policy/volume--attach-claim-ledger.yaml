@@ -1,0 +1,26 @@
+# check: volume
+# expect: fail
+# rule: volume
+# match: 원장은 persistence로만 붙인다
+# origin: app:attach-probe[vm]
+# 붙이기 칸(attach.claims)으로 원장 PVC를 붙인다. 클러스터별 주입 값이 원장 계약을 사람 값 밖에서 바꾼다.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: attach-probe
+  namespace: app-attach-probe
+  labels: {homelab.ukyi.app/chart: app-1.5.0}
+spec:
+  strategy: {type: Recreate}
+  replicas: 1
+  template:
+    metadata:
+      labels: {homelab.ukyi.app/app: attach-probe}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65532}
+      containers:
+        - name: app
+          image: ghcr.io/ukyi-app/attach-probe@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      volumes:
+        - name: claim-spool
+          persistentVolumeClaim: {claimName: deletion-ledger}

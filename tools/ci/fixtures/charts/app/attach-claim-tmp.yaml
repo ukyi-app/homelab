@@ -1,0 +1,16 @@
+# expect: fail
+# match: '/tmp/spool' does not match pattern
+# /tmp는 emptyDir 자리다. 그 아래 PVC는 /tmp 마운트와 얽히고, 경로만 보고 영속인지 알 수 없다.
+chartVersion: 1.5.0
+kind: worker
+resources: {cpu: 10m, memory: 32Mi}
+probes: {readiness: {command: ["/app/healthcheck"]}}
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""
+strategy: Recreate
+attach:
+  claims:
+    - {name: spool, claimName: attach-probe-spool, mountPath: /tmp/spool}

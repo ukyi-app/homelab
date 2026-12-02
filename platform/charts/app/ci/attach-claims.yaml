@@ -1,0 +1,29 @@
+# 시험 values: 붙이기 PVC(attach.claims, 1.5.0부터). ApplicationSet이 넣는 꼴로 PVC 둘을 persistence와 함께 붙인다.
+# 마이그레이션 Job에는 claim 볼륨이 없어야 한다(tools/ci/volume.ts가 공유 차트 Job의 PVC를 막는다). 경로 하나가 다른 경로의
+# 접두 문자열이어도(spool, spool-copy) 단계가 다르면 겹침이 아니다. 이름은 어느 앱과도 상관없는 시험 값이다.
+chartVersion: 1.5.0
+kind: web
+port: 8080
+resources: { cpu: 50m, memory: 128Mi }
+probes:
+  readiness: { path: /readyz }
+migration:
+  command: ["./migrate", "up"]
+persistence:
+  existingClaim: deletion-ledger
+  mountPath: /var/lib/app/ledger
+strategy: Recreate
+attach:
+  envFromConfigMaps: [link-env]
+  claims:
+    - name: spool
+      claimName: attach-probe-spool
+      mountPath: /var/lib/app/spool
+    - name: spool-copy
+      claimName: attach-probe-spool-copy
+      mountPath: /var/lib/app/spool-copy
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""

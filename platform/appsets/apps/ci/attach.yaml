@@ -17,3 +17,7 @@ attach:
       - name: probe-trust
         configMap: attach-probe-files
         mountPath: /run/attach-probe/trust
+    claims:
+      - name: probe-spool
+        claimName: attach-probe-spool
+        mountPath: /var/lib/homelab-smoke/spool

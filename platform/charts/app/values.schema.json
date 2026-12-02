@@ -123,7 +123,7 @@
       }
     },
     "strategy": {
-      "description": "Deployment 배포 전략(1.3.0부터). 없으면 RollingUpdate(maxSurge 1, maxUnavailable 0). Recreate는 옛 파드가 내려간 뒤 새 파드를 띄워 배포마다 잠깐 끊긴다. persistence와 함께면 Recreate만 된다.",
+      "description": "Deployment 배포 전략(1.3.0부터). 없으면 RollingUpdate(maxSurge 1, maxUnavailable 0). Recreate는 옛 파드가 내려간 뒤 새 파드를 띄워 배포마다 잠깐 끊긴다. persistence나 attach.claims와 함께면 Recreate만 된다.",
       "enum": ["RollingUpdate", "Recreate"]
     },
     "serviceAccountName": {
@@ -156,19 +156,20 @@
       "pattern": "^([a-z0-9-]*)$"
     },
     "attach": {
-      "description": "붙이기(1.4.0부터). ApplicationSet apps만 넣는다(D-227). 사람이 적지 않는다(ci가 막는다, tools/ci/render.ts). 다른 Application이 같은 ns에 낸 ConfigMap을 envFrom으로, Secret·ConfigMap을 /run/ 아래에 읽기 전용 파일(모드 0444)로 앱 컨테이너에만 붙인다. 마이그레이션 Job에는 붙지 않는다. 대상이 없으면 파드가 뜨지 않는다(optional 없음).",
+      "description": "붙이기. envFromConfigMaps·files는 1.4.0부터, claims는 1.5.0부터. ApplicationSet apps만 넣는다(D-227, D-234). 사람이 적지 않는다(ci가 막는다, tools/ci/render.ts). 다른 Application이 같은 ns에 낸 ConfigMap을 envFrom으로, Secret·ConfigMap을 /run/ 아래에 읽기 전용 파일(모드 0444)로, 같은 ns의 기존 PVC를 /var/lib/ 아래에 읽기·쓰기로 앱 컨테이너에만 붙인다. 마이그레이션 Job에는 붙지 않는다. 대상이 없으면 파드가 뜨지 않는다(optional 없음).",
       "type": "object",
       "additionalProperties": false,
       "minProperties": 1,
       "properties": {
         "envFromConfigMaps": {
-          "description": "envFrom으로 받을 ConfigMap 이름. 차트 env와 이름이 겹치면 차트 env가 이기고 알림이 없다. 키 목록은 그 ConfigMap을 내는 쪽의 ci가 본다.",
+          "description": "1.4.0부터. envFrom으로 받을 ConfigMap 이름. 차트 env와 이름이 겹치면 차트 env가 이기고 알림이 없다. 키 목록은 그 ConfigMap을 내는 쪽의 ci가 본다.",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
           "items": { "$ref": "#/definitions/objectName" }
         },
         "files": {
+          "description": "1.4.0부터.",
           "type": "array",
           "minItems": 1,
           "items": {
@@ -203,6 +204,27 @@
             },
             "oneOf": [{ "required": ["secret"] }, { "required": ["configMap"] }]
           }
+        },
+        "claims": {
+          "description": "1.5.0부터. 같은 ns의 기존 PVC를 앱 컨테이너에 읽기·쓰기로 붙인다. PVC·PV는 다른 Application이 만든다(이 차트는 claim을 만들지 않는다). 단일 작성자라 strategy: Recreate가 있어야 하고, 있으면 파드에 fsGroup을 두지 않는다(persistence와 같은 까닭). 그래서 차트는 볼륨 소유권을 고치지 않는다. PVC 폴더는 프로비저닝 쪽이 UID/GID 65532에 쓰기·탐색 권한을 주어 준비한다(root:root 0755면 붙어도 앱이 파일을 만들지 못한다. 0700을 요구하는 앱이면 UID 65532·0700). 같은 claim을 두 번 붙이거나 persistence와 같은 claim을 붙이면 템플릿이 막는다.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "claimName", "mountPath"],
+            "properties": {
+              "name": { "description": "볼륨 이름 claim-<name>(63자 안). files의 attach-<name>, tmp, persistence와 겹치지 않는다.", "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,55}[a-z0-9])?$" },
+              "claimName": { "description": "같은 ns의 PVC 이름. 삭제 원장 PVC는 persistence로만 붙인다(ci가 막는다, tools/ci/volume.ts).", "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" },
+              "mountPath": {
+                "description": "앱 폴더 /var/lib/<앱 이름>/ 아래 하위 절대 경로(앱 폴더 자체는 안 된다, 템플릿이 앱 이름과 대조). 앱 폴더는 이미지가 파일을 넣지 않는 PVC 전용 자리라는 전제다. 그래서 이미지가 채운 경로(예: Debian /var/lib/dpkg)를 가리지 않는다. 앱 이름이 이미지의 /var/lib 폴더 이름(dpkg, apt 등)과 같으면 이 전제가 깨진다. 각 단계는 영문 소문자·숫자로 시작하고 255자까지, 전체 4095자까지다(.. 불가). /var/lib/로 묶어 /tmp(emptyDir)와 files(/run/)와는 겹치지 않는다. persistence 경로나 다른 claims 경로와 같거나 한쪽이 다른 쪽 아래면 한 마운트가 다른 마운트를 가려 템플릿이 막는다.",
+                "$comment": "Linux 상한은 단계 255바이트(NAME_MAX), 종단 NUL을 뺀 전체 4095바이트(PATH_MAX 4096)다. JSON Schema는 글자 수만 재지만 pattern이 ASCII만 받아 글자 수가 곧 바이트 수다. 문자 집합을 넓히면 이 등식이 깨진다.",
+                "type": "string",
+                "maxLength": 4095,
+                "pattern": "^/var/lib/[a-z0-9][a-z0-9._-]{0,254}(/[a-z0-9][a-z0-9._-]{0,254})*$"
+              }
+            }
+          }
         }
       }
     },
@@ -229,6 +251,11 @@
     {
       "$comment": "단일 작성자(T20). RollingUpdate는 새 파드가 Ready가 될 때까지 옛 파드와 함께 돌아 두 프로세스가 같은 볼륨에 쓴다. RWO는 같은 노드의 두 파드를 막지 않는다.",
       "if": { "required": ["persistence"] },
+      "then": { "required": ["strategy"], "properties": { "strategy": { "const": "Recreate" } } }
+    },
+    {
+      "$comment": "붙이기 PVC(attach.claims)도 단일 작성자다. 위 persistence와 같은 까닭.",
+      "if": { "required": ["attach"], "properties": { "attach": { "required": ["claims"] } } },
       "then": { "required": ["strategy"], "properties": { "strategy": { "const": "Recreate" } } }
     },
     {

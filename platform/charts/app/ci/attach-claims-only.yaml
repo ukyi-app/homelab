@@ -1,0 +1,18 @@
+# 시험 values: persistence 없이 붙이기 PVC만 붙인 worker. persistence가 없어도 fsGroup이 빠지는지 본다
+# (tools/ci/volume.ts가 PVC를 붙인 공유 차트 앱의 fsGroup을 막는다).
+chartVersion: 1.5.0
+kind: worker
+resources: { cpu: 20m, memory: 64Mi }
+probes:
+  readiness: { command: ["/app/healthcheck"] }
+strategy: Recreate
+attach:
+  claims:
+    - name: spool
+      claimName: attach-probe-spool
+      mountPath: /var/lib/app/spool
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""

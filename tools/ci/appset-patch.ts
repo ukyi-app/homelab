@@ -171,7 +171,9 @@ export function checkAppsetPatches(renders: PatchRender[]): Violation[] {
     const names = [...new Set([...(c.kind === "apps" ? [...c.restore.suspendedApps, ...Object.keys(c.attach)] : Object.keys(c.restore.valkey)), OTHER])];
     for (const app of names) {
       // image.yaml의 repository는 앱 이름을 따른다(앱 차트가 ghcr.io/ukyi-app/<앱>을 요구한다).
-      const human = c.kind === "apps" ? { ...sample.apps, repository: `ghcr.io/ukyi-app/${app}` } : sample.data;
+      // 붙이기 PVC(attach.claims)를 받는 앱은 사람 값에 strategy: Recreate가 있어야 렌더된다(앱 차트 schema, 단일 작성자).
+      const claims = c.kind === "apps" && (c.attach[app] as { claims?: unknown } | undefined)?.claims !== undefined;
+      const human = c.kind === "apps" ? { ...sample.apps, repository: `ghcr.io/ukyi-app/${app}`, ...(claims ? { strategy: "Recreate" } : {}) } : sample.data;
       const dir = SAMPLE[c.kind].dir;
       // git 생성기가 넘기는 변수 모양(goTemplate: path는 객체, values는 생성기 values). merge 생성기가 두 파일 키를 합친다.
       const params = {

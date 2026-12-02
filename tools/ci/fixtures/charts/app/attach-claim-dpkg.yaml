@@ -1,0 +1,16 @@
+# expect: fail
+# match: attach.claims spool의 mountPath /var/lib/dpkg는 앱 폴더 /var/lib/app/ 아래 하위 경로여야 한다
+# Debian 패키지 데이터베이스 폴더. 앱 폴더 밖이라 이미지 파일을 가린다.
+chartVersion: 1.5.0
+kind: worker
+resources: {cpu: 10m, memory: 32Mi}
+probes: {readiness: {command: ["/app/healthcheck"]}}
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""
+strategy: Recreate
+attach:
+  claims:
+    - {name: spool, claimName: attach-probe-spool, mountPath: /var/lib/dpkg}

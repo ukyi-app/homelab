@@ -1,5 +1,6 @@
 // 앱 볼륨 검사(봇 기억 삭제 원장, 설계 C.5.5·C.8). 원장 계약 v1의 StorageClass·PV·PVC가 서로 맞는지, 원장을 게시 서버
-// Deployment 하나만 붙이는지, 공유 차트 앱이 PVC를 붙이면 Recreate인지(단일 작성자), 앱 ns에 직접 hostPath가 없는지 본다.
+// Deployment 하나만 붙이는지, 공유 차트 앱이 PVC를 붙이면 Recreate·fsGroup 없음인지(단일 작성자, persistence와 붙이기 칸 claims),
+// 공유 차트 Job에 PVC가 없는지, 앱 ns에 직접 hostPath가 없는지 본다.
 // 렌더 맥락(클러스터)마다 따로 잇는다. 운영과 VM은 같은 이름의 리소스를 따로 갖는다(policy.ts context).
 import { type Doc, type Violation } from "./lib";
 import { WORKLOAD_KINDS, context, expand, id, podSpec } from "./policy";
@@ -132,12 +133,25 @@ export function checkVolumes(input: Doc[]): Violation[] {
       }
       for (const [where, name] of refs) if (typeof name !== "string" || name === "") push(d, `${where}: 비지 않은 문자열이어야 한다(지금 ${JSON.stringify(name)}). 템플릿에서 | quote로 낸다`);
       const claims = vols.filter((v) => v?.persistentVolumeClaim).map((v) => String(v.persistentVolumeClaim.claimName));
-      const ledger = claims.some((c) => c === CLAIM || ledgerNames.has(`${ns}/${c}`));
+      const isLedger = (c: string) => c === CLAIM || ledgerNames.has(`${ns}/${c}`);
+      const ledger = claims.some(isLedger);
       const role = d.obj.spec?.template?.metadata?.labels?.["homelab.ukyi.app/role"];
       const sharedApp = String(d.obj.metadata?.labels?.["homelab.ukyi.app/chart"] ?? "").match(/^app-[0-9]/) !== null;
       // 공유 차트 앱의 영속 볼륨은 단일 작성자다. RollingUpdate는 새 파드가 Ready가 될 때까지 옛 파드와 함께 쓴다.
       if (d.obj.kind === "Deployment" && sharedApp && claims.length > 0 && d.obj.spec?.strategy?.type !== "Recreate") {
         push(d, `PVC(${claims.join(", ")})를 붙인 앱은 strategy Recreate여야 한다(단일 작성자, 지금 ${d.obj.spec?.strategy?.type})`);
+      }
+      if (sharedApp && !ledger) {
+        // 공유 차트의 PVC(persistence·붙이기 칸 claims)는 앱 컨테이너 몫이다. 마이그레이션 Job이 붙이면 Sync hook이 앱 파드와 함께 같은 볼륨에 쓴다.
+        // 원장은 아래 원장 규칙이 같은 것을 본다.
+        if (d.obj.kind !== "Deployment" && claims.length > 0) push(d, `공유 차트 ${d.obj.kind}에 PVC(${claims.join(", ")})를 붙이지 않는다. 마이그레이션 Job에는 볼륨이 /tmp뿐이다`);
+        // fsGroup이 있으면 kubelet이 볼륨을 g+rw·setgid로 바꿔 0700을 요구하는 앱이 시작을 거절한다(공유 차트 _helpers.tpl app.podSecurity).
+        if (d.obj.kind === "Deployment" && claims.length > 0 && spec.securityContext?.fsGroup !== undefined) push(d, `PVC(${claims.join(", ")})를 붙인 공유 차트 앱 파드에 fsGroup을 두지 않는다(볼륨 권한이 g+rw·setgid로 바뀐다)`);
+      }
+      // 원장은 persistence 볼륨으로만 붙인다. 붙이기 칸(attach.claims, 볼륨 claim-<이름>)은 ApplicationSet이 클러스터별로 넣는 값이라
+      // 원장을 가리키면 원장 계약(게시 서버 하나, 단일 작성자)을 사람 값 밖에서 바꾼다.
+      if (sharedApp) for (const v of vols) if (v?.persistentVolumeClaim && v.name !== "persistence" && isLedger(String(v.persistentVolumeClaim.claimName))) {
+        push(d, `원장 PVC ${v.persistentVolumeClaim.claimName}를 볼륨 ${v.name}로 붙인다. 원장은 persistence로만 붙인다(붙이기 칸 claims 불가)`);
       }
       if (!ledger) continue;
       users.push(d);
@@ -154,4 +168,41 @@ export function checkVolumes(input: Doc[]): Violation[] {
     if (users.length > 1) push(`${ctx} PVC/${CLAIM}`, `원장 PVC를 붙인 워크로드가 ${users.length}개다(${users.map((u) => `${u.obj.kind}/${u.obj.metadata?.name}`).join(", ")}). 게시 서버 하나만`);
   }
   return out;
+}
+
+// 붙이기 PVC(attach.claims) 하나마다 Deployment의 PVC 볼륨 claim-<name> 하나와 앱 컨테이너 app의 읽기·쓰기 마운트 하나가 정확히
+// 대응하는지. checkVolumes는 파드 volumes만 봐서 마운트가 빠지거나 다른 컨테이너로 가도 모른다. Job 등 다른 워크로드에는 claim이 없어야 한다.
+// 공유 차트 통과 표본 렌더 하나(문서 목록)를 받는다(tools/ci/main.ts app chart claims).
+export function claimMountErrors(docs: any[], claims: { name: string; claimName: string; mountPath: string }[]): string[] {
+  const errs: string[] = [];
+  const deps = docs.filter((d) => d?.kind === "Deployment");
+  if (deps.length !== 1) return [`Deployment가 ${deps.length}개다(하나여야 한다)`];
+  const spec = deps[0].spec?.template?.spec ?? {};
+  const apps = (spec.containers ?? []).filter((c: any) => c?.name === "app");
+  if (apps.length !== 1) return [`앱 컨테이너 app이 ${apps.length}개다(하나여야 한다)`];
+  const vols: any[] = spec.volumes ?? [];
+  const mounts: any[] = apps[0].volumeMounts ?? [];
+  const others = [...(spec.initContainers ?? []), ...(spec.containers ?? []).filter((c: any) => c !== apps[0])];
+  for (const c of claims) {
+    const vol = `claim-${c.name}`;
+    const v = vols.filter((x) => x?.persistentVolumeClaim?.claimName === c.claimName || x?.name === vol);
+    if (v.length !== 1 || v[0].name !== vol || v[0].persistentVolumeClaim?.claimName !== c.claimName || v[0].persistentVolumeClaim?.readOnly === true) {
+      errs.push(`claim ${c.name}: Deployment에 볼륨 ${vol}(PVC ${c.claimName}, 읽기·쓰기) 하나가 있어야 한다(지금 ${JSON.stringify(v)})`);
+    }
+    const m = mounts.filter((x) => x?.name === vol);
+    if (m.length !== 1 || m[0].mountPath !== c.mountPath || m[0].readOnly === true || m[0].subPath !== undefined || m[0].subPathExpr !== undefined) {
+      errs.push(`claim ${c.name}: 앱 컨테이너에 ${vol}의 읽기·쓰기 마운트 ${c.mountPath} 하나가 있어야 한다(지금 ${JSON.stringify(m)})`);
+    }
+    for (const o of others) if ((o?.volumeMounts ?? []).some((x: any) => x?.name === vol)) errs.push(`claim ${c.name}: 컨테이너 ${o.name}에도 ${vol}가 붙었다(앱 컨테이너만)`);
+  }
+  const want = new Set(claims.map((c) => `claim-${c.name}`));
+  for (const x of vols) if (String(x?.name).startsWith("claim-") && !want.has(x.name)) errs.push(`요청하지 않은 볼륨 ${x.name}가 있다`);
+  for (const d of docs) {
+    if (!d || d.kind === "Deployment" || !WORKLOAD_KINDS.has(d.kind)) continue;
+    const s = podSpec(d) ?? {};
+    const vs = (s.volumes ?? []).filter((x: any) => String(x?.name).startsWith("claim-") || x?.persistentVolumeClaim);
+    const ms = [...(s.initContainers ?? []), ...(s.containers ?? [])].flatMap((c: any) => c?.volumeMounts ?? []).filter((x: any) => String(x?.name).startsWith("claim-"));
+    if (vs.length > 0 || ms.length > 0) errs.push(`${d.kind}/${d.metadata?.name}에 PVC·claim 볼륨이나 마운트가 있다(앱 컨테이너만): ${[...vs, ...ms].map((x: any) => x.name).join(", ")}`);
+  }
+  return errs;
 }
