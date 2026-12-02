@@ -63,6 +63,54 @@ externalSecrets:
 {{- end }}
 
 {{/*
+실제 현관(O08, D-227)이 이 클러스터에 켜졌는지. 켜짐이면 "on", 아니면 빈 문자열.
+olive Application이 나오는 두 스위치(components.olive.enabled, cluster.olive.enabled)와 cluster.olive.frontDoor가 모두 true일 때만 켬이다.
+세 템플릿이 이 값 하나를 함께 읽는다: olive.yaml(봇 ns의 현관 재료와 감독 현관 env), appset-apps.yaml(봇 앱에 붙이기 칸),
+bot-slot.yaml(봇 → 감독 현관 포트 egress). 따로 읽으면 봇이 없는 ConfigMap을 envFrom으로 가리켜 컨테이너가 만들어지지 않거나,
+재료와 길만 남는다. 켤 수 있는 클러스터와 값 모양은 cluster-check.yaml이 본다.
+*/}}
+{{- define "homelab.frontDoorOn" -}}
+{{- $olive := .Values.cluster.olive | default dict -}}
+{{- if and .Values.components.olive.enabled $olive.enabled $olive.frontDoor -}}on{{- end -}}
+{{- end }}
+
+{{/*
+현관 봇 앱 이름(apps/<앱>). 네임스페이스는 ApplicationSet apps가 정하는 app-<앱>이고, 올리브 차트의 frontDoor.namespace로 넘어가
+현관 인증서 URI와 감독 env OLIVE_FRONTDOOR_NAMESPACE가 된다. platform/bot-slot/values.yaml target과 같은 앱이다(CI가 렌더에서 대조).
+*/}}
+{{- define "homelab.frontDoorApp" -}}homelab-bot{{- end }}
+
+{{/*
+현관 봇에 붙이는 칸(앱 차트 1.4.0 attach). 이름과 경로는 올리브 차트가 봇 ns에 내는 재료(platform/olive/templates/_helpers.tpl
+olive.frontDoor.*)와 짝이다. 차트가 달라 참조하지 못해 여기 다시 적고, CI(tools/ci/olive.ts olive-front-door)가 켠 렌더에서
+olive-link-env의 *_FILE 경로가 이 마운트의 항목으로 풀리는지, 원천이 그 재료인지 본다. 한쪽만 바꾸면 봇이 기동을 거절한다.
+items로 쓸 키만 붙인다: cert-manager Secret의 ca.crt는 신뢰 기준이 아니다(신뢰 묶음은 olive-link-files의 Git 값).
+subPath를 쓰지 않는다: kubelet은 subPath 마운트를 갱신하지 않아 봇이 갱신된 인증서를 다시 읽지 못한다(D-231).
+*/}}
+{{- define "homelab.frontDoorAttach" -}}
+envFromConfigMaps:
+  - olive-link-env
+files:
+  - name: olive-link-tls
+    secret: olive-front-door-tls
+    mountPath: /run/olive-link/tls
+    items:
+      - { key: tls.crt, path: tls.crt }
+      - { key: tls.key, path: tls.key }
+  - name: olive-link-trust
+    configMap: olive-link-files
+    mountPath: /run/olive-link/trust
+    items:
+      - { key: ca-bundle.pem, path: ca-bundle.pem }
+      - { key: supervisor-v2.pub, path: supervisor-v2.pub }
+  - name: olive-link-signing
+    secret: olive-front-door-signing-key
+    mountPath: /run/olive-link/signing
+    items:
+      - { key: EFFECT_SIGNING_KEY, path: EFFECT_SIGNING_KEY }
+{{- end }}
+
+{{/*
 모든 자식 Application의 retry: limit 10, backoff 30s에서 최대 5m(factor는 기본 2라 적지 않는다).
 retry가 소진되면 Argo CD는 다시 시도하지 않는다. 그때는 명시 sync가 필요하다(설계 B.8 E2).
 */}}

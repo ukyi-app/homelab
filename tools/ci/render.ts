@@ -121,7 +121,7 @@ function plainDir(dir: string): { ok: boolean; out: string } {
 
 // ApplicationSet 이름 → 그 모양이 render.ts의 전개와 같은지 보는 함수(true 또는 어긋난 이유).
 // 같은 모양일 때만 아래 단계가 생성될 Application을 대신 렌더한 것이 된다. 복구 멈춤 값은 클러스터마다 달라 함께 받는다.
-const APPSET_RENDERERS: Record<string, (set: any, restore: Restore) => true | string> = {};
+const APPSET_RENDERERS: Record<string, (set: any, restore: Restore, attach: Record<string, unknown>) => true | string> = {};
 // 클러스터 값 파일의 tailnet 접두(cluster.tailscale.prefix). ApplicationSet이 앱 values에 넣는 값과 같다.
 function clusterPrefixes(clusterFiles: string[]): [string, string][] {
   return clusterFiles.map((vf) => {
@@ -270,21 +270,39 @@ function esSwitchUnsupported(kind: "app" | "data", app: string, version: unknown
 // 여기에 적으면 운영 앱도 꺼지거나 운영 파드에 붙는다.
 export const APP_RESERVED_KEYS = ["path", "values", "tailnetPrefix", "cacheServer", "global", "externalSecrets", "attach"];
 export const APP_IMAGE_KEYS = ["repository", "digest", "revision", "hold"];
+// 올리브 실제 현관의 env 이름(봇 OLIVE_LINK*, 감독 OLIVE_LIVE_FRONTDOOR·OLIVE_FRONTDOOR_*·OLIVE_V2_SIGNING_KEY_FILE). 대소문자는 가리지 않는다.
+// 앱 values.yaml은 운영·VM 공용이라 env·secrets에 이 이름을 두면 운영 파드에 닿는다. 봇의 링크 값은 시험 클러스터에서만 붙이기 칸
+// (olive-link-env)으로 들어간다(D-227). 차트 env는 envFrom보다 이겨서, 공용 env에 같은 이름을 두면 VM에서도 붙인 값을 조용히 덮는다.
+export const FRONT_DOOR_ENV_LIKE = /^(olive_link|olive_live_frontdoor$|olive_frontdoor_|olive_v2_signing_key_file$)/i;
 export function appKeysError(human: Record<string, unknown>, image: Record<string, unknown>): string | undefined {
   const badHuman = Object.keys(human).filter((k) => APP_RESERVED_KEYS.includes(k) || APP_IMAGE_KEYS.includes(k));
   const badImage = Object.keys(image).filter((k) => !APP_IMAGE_KEYS.includes(k));
   if (badHuman.length > 0) return `values.yaml에 둘 수 없는 키: ${badHuman.join(", ")}(생성기 변수·클러스터 값·복구 스위치·붙이기·image.yaml 키)`;
   if (badImage.length > 0) return `image.yaml에는 ${APP_IMAGE_KEYS.join(", ")}만 둔다: ${badImage.join(", ")}`;
+  const env = human.env && typeof human.env === "object" && !Array.isArray(human.env) ? Object.keys(human.env) : [];
+  const secrets = Array.isArray(human.secrets) ? human.secrets.map(String) : [];
+  const link = [...env, ...secrets].filter((k) => FRONT_DOOR_ENV_LIKE.test(k));
+  if (link.length > 0) return `values.yaml의 env·secrets에 올리브 현관 키를 두지 않는다: ${link.join(", ")}(운영·VM 공용 값이라 운영 파드에 닿는다. 링크 값은 시험 클러스터에서만 붙이기 칸으로 들어간다, D-227)`;
   return undefined;
 }
 
 // ApplicationSet apps의 templatePatch가 만드는 앱 values(아래 5.와 tools/ci/appset-patch.ts가 함께 쓴다).
 // params는 values.yaml + image.yaml 키(생성기 변수 path·values 제외)다. tailnetPrefix는 클러스터 값이 이긴다.
-export function appValues(app: string, params: Record<string, any>, prefix: string, restore: Restore): Record<string, any> {
+// attach: 앱 이름 → 붙이기 칸 값(root가 appset-apps에 넘긴 valuesObject.attach, appsetAttach). 그 앱에만 들어간다.
+export function appValues(app: string, params: Record<string, any>, prefix: string, restore: Restore, attach: Record<string, unknown> = {}): Record<string, any> {
   const values: Record<string, any> = { ...params, tailnetPrefix: prefix };
   if (restore.suspendedApps.includes(app)) values.suspended = true;
   if (restore.externalSecretsOff) Object.assign(values, structuredClone(EXTERNAL_SECRETS_OFF));
+  if (attach[app] !== undefined) values.attach = structuredClone(attach[app]);
   return values;
+}
+
+// root가 ApplicationSet apps 차트에 넘긴 붙이기 칸(appset-apps Application의 valuesObject.attach). 실제 현관을 켠 클러스터에서만 있다
+// (platform/root/templates/appset-apps.yaml). 클러스터 값 파일이 아니라 root 렌더에서 읽어 root의 판정을 그대로 따른다.
+export function appsetAttach(docs: any[]): Record<string, unknown> {
+  const app = docs.find((d) => d?.kind === "Application" && d?.metadata?.name === "appset-apps");
+  const a = app?.spec?.source?.helm?.valuesObject?.attach;
+  return a && typeof a === "object" && !Array.isArray(a) ? a : {};
 }
 
 // ApplicationSet data의 templatePatch가 만드는 데이터 values(아래 6.와 tools/ci/appset-patch.ts가 함께 쓴다).
@@ -302,7 +320,7 @@ export function dataValues(app: string, human: Record<string, any>, bucket: stri
 
 // ApplicationSet apps(platform/appsets/apps/files/applicationset.yaml). 아래 5.가 그 Application을 대신 렌더하므로
 // 생성기·템플릿·값 합치기가 그 전개와 같은지 본다. 하나를 바꾸면 이 함수와 5.를 함께 바꾼다.
-APPSET_RENDERERS.apps = (set, restore) => {
+APPSET_RENDERERS.apps = (set, restore, attach) => {
   const gens: any[] = set.spec?.generators?.[0]?.merge?.generators ?? [];
   const files = gens.map((g) => (g.git?.files ?? []).map((f: any) => f.path).join(",")).join("|");
   if (set.spec?.generators?.length !== 1 || files !== "apps/*/values.yaml|apps/*/image.yaml") {
@@ -325,6 +343,9 @@ APPSET_RENDERERS.apps = (set, restore) => {
   const patch = String(set.spec?.templatePatch ?? "");
   // 복구 스위치 주입은 끈 클러스터에만 있어야 한다. 켠 클러스터에 있으면 아래 5.가 재현하지 않는 값이 앱에 들어간다.
   if (patch.includes(ES_PATCH_LINE) !== restore.externalSecretsOff) return "templatePatch의 복구 스위치 주입(externalSecrets)이 클러스터 값과 다르다";
+  // 붙이기 칸 주입은 root가 넘긴 앱에만 있어야 한다(값 자체는 tools/ci/appset-patch.ts가 실행해 아래 5.의 재현과 견준다).
+  const attachApps = [...patch.matchAll(/\{\{- if eq \.values\.app ("[^"]*") \}\}\n\s*attach:/g)].map((m) => JSON.parse(m[1]) as string).sort();
+  if (JSON.stringify(attachApps) !== JSON.stringify(Object.keys(attach).sort())) return `templatePatch의 붙이기 주입 앱(${JSON.stringify(attachApps)})이 root가 넘긴 attach(${JSON.stringify(Object.keys(attach).sort())})와 다르다`;
   if (restore.suspendedApps.length === 0 && !restore.externalSecretsOff) {
     if (!patch.includes('omit . "path" "values" "tailnetPrefix" | toYaml')) return "templatePatch의 값 합치기가 render.ts와 다르다";
     return true;
@@ -340,7 +361,7 @@ APPSET_RENDERERS.apps = (set, restore) => {
 };
 
 // ApplicationSet data(platform/appsets/data/files/applicationset.yaml). 아래 6.이 그 Application을 대신 렌더한다.
-APPSET_RENDERERS.data = (set, restore) => {
+APPSET_RENDERERS.data = (set, restore, _attach) => {
   const gens: any[] = set.spec?.generators ?? [];
   const files = (gens[0]?.git?.files ?? []).map((f: any) => f.path).join(",");
   if (gens.length !== 1 || files !== "data/*/values.yaml" || gens[0].git?.values?.app !== "{{ .path.basename }}") {
@@ -562,6 +583,8 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
   // 1. root, 클러스터마다(root-<클러스터>.yaml의 선언대로)
   const rootFiles = gitFiles("platform/root/root-*.yaml");
   const valueFiles = new Set(gitFiles("platform/root/values-*.yaml"));
+  // 클러스터 → root가 ApplicationSet apps에 넘긴 붙이기 칸(appsetAttach). 아래 5.가 앱 values에 넣는다.
+  const attachOf = new Map<string, Record<string, unknown>>();
   if (rootFiles.length === 0) fail("platform/root", "root Application 파일(root-<클러스터>.yaml)이 0개다");
   const clusterFiles: string[] = [];
   for (const rf of rootFiles) {
@@ -591,12 +614,14 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
     const overlay = rootOverlayFor(opts, cluster);
     const out = renderSource(roots[0], cluster, overlay ? { ...src, helm: { ...src.helm, valuesObject: overlay } } : src);
     if (out === undefined) continue;
+    const attach = appsetAttach(parseAll(out));
+    attachOf.set(cluster, attach);
     // 2. root가 만든 Application의 자기 저장소 source. 렌더 결과에 다시 Application이 있으면(app-of-apps) 그것도 따라간다.
     // 목록 안 Application·ApplicationSet은 add(parseRendered)가 거절한다. 여기서는 최상위 문서만 따라간다.
     const visit = (text: string, depth: number) => {
       // ApplicationSet이 만드는 Application도 검사해야 한다. 어느 단계에서 나오든 여기서 전개하는 것만 받는다(아래 5.).
       for (const set of parseAll(text).filter((d) => d?.kind === "ApplicationSet")) {
-        const ok = APPSET_RENDERERS[set.metadata?.name]?.(set, clusterRestore(`platform/root/values-${cluster}.yaml`, overlay));
+        const ok = APPSET_RENDERERS[set.metadata?.name]?.(set, clusterRestore(`platform/root/values-${cluster}.yaml`, overlay), attach);
         if (ok !== true) fail(`${set.metadata?.name}[${cluster}]`, `ApplicationSet ${set.metadata?.name}: ${ok ?? "render.ts가 전개하지 않는 ApplicationSet이다"}`);
       }
       for (const app of parseAll(text).filter((d) => d?.kind === "Application")) {
@@ -688,6 +713,7 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
   // 5. 등록된 앱(apps/<앱>/values.yaml). ApplicationSet apps(platform/appsets/apps/files/applicationset.yaml)와
   //    같게 values.yaml + image.yaml + 클러스터 tailnet 접두를 values로, 차트는 그 앱의 태그로 렌더한다.
   //    그 클러스터의 복구 멈춤 목록(cluster.restore.suspendedApps)에 있으면 suspended: true로 덮는다.
+  //    root가 그 클러스터의 ApplicationSet에 붙이기 칸을 넘겼으면(실제 현관, appsetAttach) 그 앱에 attach를 넣는다.
   //    복구 스위치를 끈 클러스터에서 스위치를 모르는 옛 차트 앱은 렌더하지 않고 원인을 적어 실패로 둔다(ES_SWITCH_SINCE).
   //    값 합치기가 실제 templatePatch 실행 결과와 같은지는 tools/ci/appset-patch.ts가 본다.
   //    앱이 0개인 것은 정상이라 세지 않는다.
@@ -702,7 +728,7 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
         const image = (existsSync(imageFile) ? Bun.YAML.parse(readFileSync(imageFile, "utf8")) ?? {} : {}) as Record<string, any>;
         const keyError = appKeysError(human, image);
         if (keyError) throw new Error(keyError);
-        const values = appValues(app, { ...human, ...image }, prefix, restore);
+        const values = appValues(app, { ...human, ...image }, prefix, restore, attachOf.get(cluster) ?? {});
         const old = restore.externalSecretsOff ? esSwitchUnsupported("app", app, values.chartVersion) : undefined;
         if (old) {
           res.violations.push({ rule: ES_CHART_RULE, where, message: old });

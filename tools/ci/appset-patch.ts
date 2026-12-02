@@ -6,6 +6,7 @@
 //    restoreMode)과 복구 스위치 값은 재현과 따로 한 번 더 본다. 재현과 patch가 같은 방향으로 틀리면 1.만으로는 못 잡는다.
 // 2. 그 valuesObject로 작업 트리 공유 차트를 렌더하면 스위치를 끈 경우 ExternalSecret 0개, 켠 경우 0이 아니다(0건 통과 금지).
 // 3. 끈 경우가 apps·data 모두 있고, 복구 멈춤과 함께 쓰는 경우(suspendedApps, valkey stopped·restoreMode)도 있다.
+//    붙이기 칸(attach, 실제 현관)도 넣은 앱과 넣지 않은 앱이 모두 실행된다. 기대값은 root가 appset-apps에 넘긴 attach(appsetAttach)다.
 //    ApplicationSet 차트 시험 values(platform/appsets/*/ci)가 빠지면 조용히 덜 보지 않게 실패로 둔다.
 //
 // 실행기는 Helm tpl(임시 차트)이다. Argo CD v3.6.1은 templatePatch를 text/template + sprig v3.3.0으로 실행해 그 YAML을
@@ -27,7 +28,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Doc, type Violation, parseAll, readText, tempDir } from "./lib";
-import { type Restore, type RootOverlay, appValues, clusterRestore, dataValues, helmTemplate } from "./render";
+import { type Restore, type RootOverlay, appValues, appsetAttach, clusterRestore, dataValues, helmTemplate } from "./render";
 
 type Kind = "apps" | "data";
 // 견본 입력. 공유 차트 시험 values 중 ExternalSecret을 모두 내는 것(앱: 앱 시크릿·DB·Valkey URL·캐시 인증, 데이터: DB 역할·영속 Valkey).
@@ -46,7 +47,7 @@ const HELM_ONLY = new Set([
 
 // 렌더 한 벌과 그 렌더에 얹은 값(tools/ci/switch.ts의 기본·켬·끔).
 export type PatchRender = { label: string; docs: Doc[]; rootOverlay?: RootOverlay; chartOverlay?: Record<string, unknown> };
-type Context = { kind: Kind; where: string; patch: string; restore: Restore; prefix: unknown; bucket: unknown };
+type Context = { kind: Kind; where: string; patch: string; restore: Restore; prefix: unknown; bucket: unknown; attach: Record<string, unknown> };
 
 function canon(v: unknown): string {
   const walk = (x: unknown): unknown => {
@@ -88,7 +89,9 @@ function contexts(r: PatchRender, out: Violation[]): Context[] {
     if (root) {
       const vf = `platform/root/values-${root[1]}.yaml`;
       const c = (Bun.YAML.parse(readText(vf)) as any)?.cluster ?? {};
-      ctx.push({ kind, where, patch, restore: clusterRestore(vf, r.rootOverlay), prefix: c.tailscale?.prefix, bucket: c.backup?.bucket });
+      // 붙이기 칸은 값 파일이 아니라 root 판정의 결과라 같은 렌더의 appset-apps Application에서 읽는다.
+      const sameCluster = r.docs.filter((x) => new RegExp(`^[^:[]+\\[${root[1]}\\]:`).test(x.origin)).map((x) => x.obj);
+      ctx.push({ kind, where, patch, restore: clusterRestore(vf, r.rootOverlay), prefix: c.tailscale?.prefix, bucket: c.backup?.bucket, attach: kind === "apps" ? appsetAttach(sameCluster) : {} });
       continue;
     }
     // ApplicationSet 차트 시험 values: 그 파일(+ 이 렌더의 차트 덧씌우기)이 기대값이다.
@@ -103,7 +106,8 @@ function contexts(r: PatchRender, out: Violation[]): Context[] {
       valkey: v.valkeyRestore && typeof v.valkeyRestore === "object" ? v.valkeyRestore : {},
       externalSecretsOff: v.externalSecrets?.enabled === false,
     };
-    ctx.push({ kind, where, patch, restore, prefix: v.tailscale?.prefix, bucket: v.backup?.bucket });
+    const attach = kind === "apps" && v.attach && typeof v.attach === "object" && !Array.isArray(v.attach) ? v.attach : {};
+    ctx.push({ kind, where, patch, restore, prefix: v.tailscale?.prefix, bucket: v.backup?.bucket, attach });
   }
   return ctx;
 }
@@ -134,7 +138,7 @@ export function checkAppsetPatches(renders: PatchRender[]): Violation[] {
   // 같은 patch·기대값은 한 번만 실행한다(기본 렌더와 켠 렌더는 대개 같다).
   const seen = new Set<string>();
   const ctx = renders.flatMap((r) => contexts(r, out)).filter((c) => {
-    const k = canon([c.kind, c.patch, c.restore, c.prefix, c.bucket]);
+    const k = canon([c.kind, c.patch, c.restore, c.prefix, c.bucket, c.attach]);
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
@@ -164,7 +168,7 @@ export function checkAppsetPatches(renders: PatchRender[]): Violation[] {
       v(c.where, "백업 버킷(클러스터 값)을 찾지 못했다");
       continue;
     }
-    const names = [...new Set([...(c.kind === "apps" ? c.restore.suspendedApps : Object.keys(c.restore.valkey)), OTHER])];
+    const names = [...new Set([...(c.kind === "apps" ? [...c.restore.suspendedApps, ...Object.keys(c.attach)] : Object.keys(c.restore.valkey)), OTHER])];
     for (const app of names) {
       // image.yaml의 repository는 앱 이름을 따른다(앱 차트가 ghcr.io/ukyi-app/<앱>을 요구한다).
       const human = c.kind === "apps" ? { ...sample.apps, repository: `ghcr.io/ukyi-app/${app}` } : sample.data;
@@ -175,7 +179,7 @@ export function checkAppsetPatches(renders: PatchRender[]): Violation[] {
         values: { app },
         path: { path: `${dir}/${app}`, basename: app, filename: "values.yaml", basenameNormalized: app, filenameNormalized: "values.yaml", segments: [dir, app] },
       };
-      const want = c.kind === "apps" ? appValues(app, human, c.prefix as string, c.restore) : dataValues(app, human, c.bucket as string, c.restore);
+      const want = c.kind === "apps" ? appValues(app, human, c.prefix as string, c.restore, c.attach) : dataValues(app, human, c.bucket as string, c.restore);
       cases.push({ c, app, params, want });
     }
   }
@@ -188,6 +192,8 @@ export function checkAppsetPatches(renders: PatchRender[]): Violation[] {
   const offCount: Record<Kind, number> = { apps: 0, data: 0 };
   const onEs: Record<Kind, number> = { apps: 0, data: 0 };
   let offSuspended = 0;
+  let attached = 0;
+  let notAttached = 0;
   const offModes = new Set<string>();
   const renderCache = new Map<string, number | string>();
   cases.forEach(({ c, app, want }, i) => {
@@ -211,6 +217,11 @@ export function checkAppsetPatches(renders: PatchRender[]): Violation[] {
       const s = c.restore.suspendedApps.includes(app);
       if ((got.suspended === true) !== s) v(where, `suspended가 ${s ? "true가 아니다" : "들어갔다"}`);
       if (c.restore.externalSecretsOff && s) offSuspended++;
+      // 붙이기 칸: 넘긴 앱에만 그 값 그대로, 다른 앱에는 없음.
+      const wantAttach = c.attach[app];
+      if (canon(got.attach) !== canon(wantAttach)) v(where, `attach가 root가 넘긴 값과 다르다(지금 ${JSON.stringify(got.attach)}, 기대 ${wantAttach === undefined ? "없음" : JSON.stringify(wantAttach)})`);
+      if (wantAttach !== undefined) attached++;
+      else if (Object.keys(c.attach).length > 0) notAttached++;
     } else {
       if (got.backup?.bucket !== c.bucket) v(where, `backup.bucket ${JSON.stringify(got.backup?.bucket)}가 클러스터 값 ${JSON.stringify(c.bucket)}와 다르다`);
       const mode = c.restore.valkey[app];
@@ -244,6 +255,7 @@ export function checkAppsetPatches(renders: PatchRender[]): Violation[] {
     if (onEs[k] === 0) v(`appset-patch:${k}`, `켠 templatePatch 결과의 ExternalSecret이 0개다. 견본(${SAMPLE[k].values})이 시크릿을 내지 않으면 끈 검사가 아무것도 보지 않는다`);
   }
   if (offSuspended === 0) v("appset-patch:apps", "복구 스위치와 suspendedApps를 함께 쓰는 실행이 0건이다(platform/appsets/apps/ci)");
+  if (attached === 0 || notAttached === 0) v("appset-patch:apps", `붙이기 칸 주입 실행이 넣은 앱 ${attached}건·넣지 않은 앱 ${notAttached}건이다. 둘 다 있어야 한다(platform/appsets/apps/ci/attach.yaml)`);
   for (const m of ["stopped", "restoreMode"]) if (!offModes.has(m)) v("appset-patch:data", `복구 스위치와 valkeyRestore ${m}를 함께 쓰는 실행이 0건이다(platform/appsets/data/ci)`);
   const n = (k: Kind) => cases.filter((x) => x.c.kind === k).length;
   console.log(`templatePatch 실행: apps ${n("apps")}건(끔 ${offCount.apps}), data ${n("data")}건(끔 ${offCount.data})`);

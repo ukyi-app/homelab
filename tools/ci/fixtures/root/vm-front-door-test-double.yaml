@@ -1,0 +1,18 @@
+# expect: fail
+# cluster: vm
+# match: 시험 현관 대역(cluster.olive.test.frontDoor)과 함께 켜지 않는다
+# 감독은 실제 현관과 대역을 함께 켜면 91로 끝난다.
+cluster:
+  olive:
+    test:
+      jobs: true
+      frontDoor: true
+    frontDoor: true
+    frontDoorSigningPublicKeyPem: |
+      -----BEGIN PUBLIC KEY-----
+      ci-placeholder-front-door
+      -----END PUBLIC KEY-----
+    supervisorV2SigningPublicKeyPem: |
+      -----BEGIN PUBLIC KEY-----
+      ci-placeholder-supervisor-v2
+      -----END PUBLIC KEY-----

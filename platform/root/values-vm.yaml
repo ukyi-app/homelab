@@ -65,6 +65,10 @@ cluster:
   #   함정: VM 계정 Secret의 가짜 토큰은 아래 글(program·cwd·argv·env 값)과 결과 JSON에 들어 있지 않은 값으로 둔다. 들어 있으면 실행기가
   #   띄우기를 거절하거나 결과를 실패로 바꾼다. 결과 role은 그 실행기의 역할이다.
   #   함정: 시험 전용 값이다. 운영 값에 옮겨 적지 않는다(운영은 모델 CLI가 든 역할 이미지와 실제 프로필, O11·O12).
+  # frontDoor(values-prod.yaml 주석): 실제 현관을 켤 수 있는 유일한 클러스터다. 아직 false인 이유: 공개 키 둘의 짝 개인 키가 VM Infisical(dev)에 없다.
+  #   켜는 PR은 관리자가 키 둘을 만든 뒤 공개 키 둘과 frontDoor: true를 함께 넣는다(O08 F4d, issues/O08-front-door.md).
+  #   시험 현관 대역(test.frontDoor)은 실제 현관과 함께 켤 수 없어 끈다. 대역을 쓴 장부는 실제 현관과 쓰지 않는다(VM을 다시 만들 때 새 장부로 시작한다).
+  #   함정: 켜도 VM 봇은 원장 PV(deletionLedger)가 없으면 PVC가 Pending이라 뜨지 않는다(위 deletionLedger 주석).
   olive:
     enabled: true
     pki:
@@ -90,7 +94,7 @@ cluster:
     registryEnvironment: vm
     test:
       jobs: true
-      frontDoor: true
+      frontDoor: false
     roleImages:
       diagnosis:
         repository: docker.io/library/debian
@@ -115,6 +119,9 @@ cluster:
         env:
           FIXED_RESULT: '{"role":"isolated_reader","outcome":"completed","summary":"T1 고정 시험 프로그램의 결과(모델 없음, D-118)","items":[],"refs":[]}'
         credentialEnv: CLAUDE_CODE_OAUTH_TOKEN
+    frontDoor: false
+    frontDoorSigningPublicKeyPem: ""
+    supervisorV2SigningPublicKeyPem: ""
 
   # 복구 동안 이 클러스터에서만 앱과 영속 Valkey를 멈춘다(restore.md 3절, 설계 C.6.4). 평소에는 빈 값이다.
   # apps/·data/의 values는 운영과 VM이 함께 읽어, VM 복구 PR이 거기에 suspended·running을 적으면 운영 앱도 멈춘다.

@@ -1,0 +1,10 @@
+# expect: fail
+# match: 올리브 현관 키를 두지 않는다: OLIVE_LINK_ENVIRONMENT, olive_link
+# 앱 values.yaml은 운영·VM 공용이라 여기 적은 링크 env는 운영 봇에도 들어간다. 이름 대소문자 변형도 막는다.
+chartVersion: 1.4.0
+kind: worker
+resources: {cpu: 10m, memory: 32Mi}
+probes: {readiness: {command: ["/app/healthcheck"]}}
+env:
+  OLIVE_LINK_ENVIRONMENT: vm
+secrets: [olive_link]
