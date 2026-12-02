@@ -194,7 +194,7 @@ sudo install -m 0600 -o root -g root /var/lib/homelab/backup/k3s-config.<시각>
   && sudo systemctl restart k3s
 ```
 
-그다음 운영자 기기 kubeconfig의 `server`를 `https://<새 MagicDNS 이름>:6443`으로 바꾼다. `--k3s`를 다시 돌리기 전에 급히 붙어야 하면 같은 cluster 항목에 `tls-server-name: <NODE_NAME>`(인증서에 있는 이름, prod는 `nuc-15-pro`)을 더하면 통과한다(2026-10-26 호스트에서 tailnet 주소로 `/readyz` 확인). SAN을 맞춘 뒤에는 지운다(둬도 동작한다).
+그다음 운영자 기기 kubeconfig의 `server`를 `https://<새 MagicDNS 이름>:6443`으로 바꾼다. `--k3s`를 다시 돌리기 전에 급히 붙어야 하면 같은 cluster 항목에 `tls-server-name: <NODE_NAME>`(인증서에 있는 이름, prod는 `homelab`)을 더하면 통과한다(2026-10-26 호스트에서 tailnet 주소로 `/readyz` 확인). SAN을 맞춘 뒤에는 지운다(둬도 동작한다).
 
 ### 1.1 파드 egress 규칙(노드 nftables)
 

@@ -29,7 +29,7 @@ spec:
     required:
       nodeSelectorTerms:
         - matchExpressions:
-            - {key: kubernetes.io/hostname, operator: In, values: [nuc-15-pro]}
+            - {key: kubernetes.io/hostname, operator: In, values: [homelab]}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
