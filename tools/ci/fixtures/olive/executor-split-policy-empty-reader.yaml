@@ -4,9 +4,10 @@
 # count: 1
 # 읽기 실행기의 OLIVE_POLICY_REVISION만 빈 값으로 렌더했다. 진입점이 81로 끝난다. 값 파일의 빈 값은 렌더가 먼저 멈춘다
 # (olive.ts policyRevisionRenderTest). 이 fixture는 렌더를 거치지 않은 모양도 CI가 잡는지 대상 하나씩 본다.
+# 차트 ci 렌더 가운데 ci/enabled.yaml 하나만 고친다(# count는 렌더 하나 기준이다).
 patch:
   - in: chart
-    select: {kind: Deployment, namespace: olive-reader, name: executor}
+    select: {kind: Deployment, namespace: olive-reader, name: executor, origin: "chart:olive/ci/enabled.yaml"}
     edit:
       spec.template.spec.containers.0.env:
         match: {name: OLIVE_POLICY_REVISION}

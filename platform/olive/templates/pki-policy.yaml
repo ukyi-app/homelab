@@ -1,6 +1,7 @@
 {{- /*
 올리브 발급 기관의 승인 규칙(D-207). cert-manager 승인 규칙 플러그인(approver-policy, platform/root/templates/cert-manager-approver-policy.yaml)이
 읽는 CertificateRequestPolicy를 leaf 대상마다 하나 낸다(targets.yaml에서 declaredBy가 platform/olive인 줄, templates/pki-leaf.yaml과 같은 줄).
+frontDoor.live면 현관 leaf의 규칙 olive-tls-front-door를 하나 더 내고(봇 ns 하나만 고른다) 아래 사용 권한 이름에 더한다.
 값은 leaf와 같은 helper olive.pki.leaf에서 받는다. 규칙은 그 대상의 네임스페이스에서 지금 세대의 ClusterIssuer를 가리키는 요청만 고르고,
 leaf와 같은 URI SAN·DNS SAN(감독만)·용도, isCA 아님, 수명 상한(leaf 수명), ECDSA P-256 키만 허용한다. allowed에 적지 않은 칸(commonName,
 subject, IP·이메일 SAN 등)은 요청에 있으면 거절된다. 목록 칸은 부분집합만 허용하고 required가 있는 칸은 비면 거절된다.
@@ -63,6 +64,43 @@ spec:
         {{- toYaml . | nindent 8 }}
       required: true
     {{- end }}
+  constraints:
+    maxDuration: {{ $s.duration }}
+    privateKey:
+      algorithm: {{ $s.privateKey.algorithm }}
+      minSize: {{ int $s.privateKey.size }}
+      maxSize: {{ int $s.privateKey.size }}
+{{- end }}
+{{- if include "olive.frontDoor.enabled" . }}
+{{- /* 현관 leaf(templates/pki-leaf.yaml olive-front-door)의 규칙. 위 대상 규칙과 같은 모양이고 DNS SAN 칸이 없다(현관 leaf에 없다). */}}
+{{- $ft := include "olive.frontDoor.target" . | fromYaml }}
+{{- $s := include "olive.pki.leaf" (dict "root" $ "target" $ft) | fromYaml }}
+{{- $name := include "olive.pki.policyName" $ft }}
+{{- $names = append $names $name }}
+---
+apiVersion: policy.cert-manager.io/v1alpha1
+kind: CertificateRequestPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "olive.frontDoor.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  selector:
+    issuerRef:
+      {{- toYaml $s.issuerRef | nindent 6 }}
+    namespace:
+      matchNames:
+        - {{ $ft.namespace }}
+  allowed:
+    isCA: false
+    usages:
+      {{- toYaml $s.usages | nindent 6 }}
+    uris:
+      values:
+        {{- toYaml $s.uris | nindent 8 }}
+      required: true
   constraints:
     maxDuration: {{ $s.duration }}
     privateKey:

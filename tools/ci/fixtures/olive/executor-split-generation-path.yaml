@@ -4,9 +4,10 @@
 # count: 2
 # init과 제어의 세대 표식 마운트를 함께 /opt/olive-gen으로 옮겼다. 서로는 맞지만 경로는 올리브 코드의 상수(/opt/olive-generation/marker)라
 # init은 95로 끝나고 제어는 표식을 읽지 못한다. 두 자리(init, 제어)가 각각 걸린다.
+# 차트 ci 렌더 가운데 ci/enabled.yaml 하나만 고친다(# count는 렌더 하나 기준이다).
 patch:
   - in: chart
-    select: {kind: Deployment, namespace: olive-reader, name: executor}
+    select: {kind: Deployment, namespace: olive-reader, name: executor, origin: "chart:olive/ci/enabled.yaml"}
     edit:
       spec.template.spec.initContainers:
         match: {name: olive-init}
@@ -15,7 +16,7 @@ patch:
             - {name: agent-bin, mountPath: /opt/olive-agent}
             - {name: olive-generation, mountPath: /opt/olive-gen}
   - in: chart
-    select: {kind: Deployment, namespace: olive-reader, name: executor}
+    select: {kind: Deployment, namespace: olive-reader, name: executor, origin: "chart:olive/ci/enabled.yaml"}
     edit:
       spec.template.spec.containers:
         match: {name: executor}

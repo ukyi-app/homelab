@@ -286,23 +286,109 @@ pki를 끄고 Secret을 직접 줄 때 스키마는 /run/ 아래 아무 경로�
 {{- end }}
 
 {{/*
-인증서가 증명하는 신원(URI SAN 하나). 받는 값: 대상 한 줄. 네임스페이스와 대상 id까지만 담는다.
+인증서가 증명하는 신원(URI SAN 하나). 받는 값: 대상 한 줄(현관은 olive.frontDoor.target). 네임스페이스와 대상 id까지만 담는다.
+현관 URI의 꼴은 봇(현관)과 감독이 함께 대조하는 계약이다(ns가 다르면 양쪽이 연결을 거절한다).
 인스턴스·저장소 ID는 파드보다 오래 사는 인증서에 넣을 수 없어 서명 봉투가 증명한다.
 */}}
 {{- define "olive.pki.uri" -}}
 {{- if eq .kind "supervisor" -}}
 spiffe://olive.internal/ns/{{ .namespace }}/supervisor
+{{- else if eq .kind "front-door" -}}
+spiffe://olive.internal/ns/{{ .namespace }}/front-door
 {{- else -}}
 spiffe://olive.internal/ns/{{ .namespace }}/executor/{{ .id }}
 {{- end -}}
 {{- end }}
+
+{{/*
+실제 현관(frontDoor.live, O08 F4, D-202). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 현관 문서와 감독의 현관 env·볼륨을 내는 템플릿이
+모두 이 결과 하나로 가른다. 켬인데 아래가 맞지 않으면 렌더를 멈춘다(파드가 뜬 뒤 91·기동 거절로 알게 되는 것보다 앞에서 막는다).
+  - pki.enabled와 신뢰 묶음: 현관 leaf·승인 규칙은 올리브 발급 기관에서 나오고, 봇은 Git의 신뢰 묶음으로만 감독을 확인한다.
+  - 시험 현관 대역(supervisor.test.frontDoor)과 함께 켜지 않는다: 감독은 둘 다 on이면 91로 끝난다(현관은 하나다).
+  - namespace는 올리브 대상 ns가 아니다: 같으면 현관 규칙과 대상 규칙이 같은 ns를 함께 골라 승인이 갈린다.
+  - 공개 키 둘과 v2 키 이름: 감독 v2 키는 지시 서명 키와 다른 새 키다(감독은 같은지 보지 않는다). 봇은 감독 키 자리에 자기 공개 키가
+    오면 기동을 거절하므로 현관 키와 감독 v2 키가 같아도 멈춘다.
+*/}}
+{{- define "olive.frontDoor.enabled" -}}
+{{- $fd := .Values.frontDoor -}}
+{{- if $fd.live -}}
+{{- if not .Values.pki.enabled -}}
+{{- fail "frontDoor.live needs pki.enabled (the front-door leaf and its approval rule come from the olive CA)" -}}
+{{- end -}}
+{{- if .Values.supervisor.test.frontDoor -}}
+{{- fail "frontDoor.live cannot be combined with supervisor.test.frontDoor: the supervisor exits 91 when the live front door and the test double are both on" -}}
+{{- end -}}
+{{- $ns := required "frontDoor.namespace is required when frontDoor.live is true (namespace of the front door)" $fd.namespace -}}
+{{- range (include "olive.targets" . | fromYaml).items -}}
+{{- if eq .namespace $ns -}}
+{{- fail (printf "frontDoor.namespace %s is the namespace of olive target %s; the front door needs its own namespace" $ns .id) -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := required "pki.trustBundlePem is required when frontDoor.live is true (the front door checks the supervisor only against this bundle)" .Values.pki.trustBundlePem -}}
+{{- $fdKey := required "frontDoor.signingPublicKeyPem is required when frontDoor.live is true (public key of the front-door v2 signing key)" $fd.signingPublicKeyPem -}}
+{{- $v2 := .Values.supervisor.v2SigningKey -}}
+{{- $v2Key := required "supervisor.v2SigningKey.publicKeyPem is required when frontDoor.live is true (public key of the supervisor v2 signing key)" $v2.publicKeyPem -}}
+{{- if eq $v2.key .Values.supervisor.signingKey.key -}}
+{{- fail "supervisor.v2SigningKey.key must differ from supervisor.signingKey.key (the v2 key is a new key, D-200)" -}}
+{{- end -}}
+{{- if eq (trim $v2Key) (trim .Values.supervisor.signingKey.publicKeyPem) -}}
+{{- fail "supervisor.v2SigningKey.publicKeyPem must differ from supervisor.signingKey.publicKeyPem (the v2 key is a new key, D-200)" -}}
+{{- end -}}
+{{- if eq (trim $fdKey) (trim $v2Key) -}}
+{{- fail "frontDoor.signingPublicKeyPem must differ from supervisor.v2SigningKey.publicKeyPem (the front door refuses to start when the supervisor key is its own key)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+현관을 PKI helper(olive.pki.leaf·olive.pki.policyName)에 넘길 때의 가짜 대상 한 줄. 받는 값: root. 실행 대상이 아니라 targets.yaml에 없다
+(비상 정지가 내리는 파드가 아니다). id front-door라 승인 규칙 이름은 olive-tls-front-door다.
+*/}}
+{{- define "olive.frontDoor.target" -}}
+{{- toYaml (dict "kind" "front-door" "id" "front-door" "namespace" .Values.frontDoor.namespace) -}}
+{{- end }}
+
+{{- define "olive.frontDoor.labels" -}}
+app.kubernetes.io/name: olive
+app.kubernetes.io/component: front-door
+app.kubernetes.io/part-of: olive
+{{- end }}
+
+{{/*
+현관 재료의 이름과 봇 안의 파일 경로. 봇(현관)이 읽는 env 이름은 봇 저장소 src/olive-link-config.ts가 정하고, 파일 경로는 봇 Deployment에
+붙이는 쪽(이 차트 밖)이 같은 자리에 마운트해야 한다. 그래서 경로는 값이 아니라 여기 하나에 고정하고 ConfigMap olive-link-env가 그대로 싣는다.
+  - tls: Secret olive-front-door-tls(cert-manager 출력)의 tls.crt·tls.key만. ca.crt는 쓰지 않는다(신뢰 기준은 Git 값).
+  - trust: ConfigMap olive-link-files의 ca-bundle.pem(pki.trustBundlePem)과 supervisor-v2.pub(감독 v2 공개 키).
+  - signing: Secret olive-front-door-signing-key의 EFFECT_SIGNING_KEY(키 이름 = Secret 키 = 파일 이름, 실행기와 같은 꼴).
+함정: 봇 파드에는 fsGroup이 없어(공유 앱 차트가 persistence를 쓰면 뺀다) Secret 파일을 0440으로 붙이면 uid 65532가 읽지 못한다. 0444로 붙인다.
+*/}}
+{{- define "olive.frontDoor.certName" -}}olive-front-door{{- end }}
+{{- define "olive.frontDoor.tlsSecret" -}}olive-front-door-tls{{- end }}
+{{- define "olive.frontDoor.envConfigMap" -}}olive-link-env{{- end }}
+{{- define "olive.frontDoor.filesConfigMap" -}}olive-link-files{{- end }}
+{{- define "olive.frontDoor.keySecret" -}}olive-front-door-signing-key{{- end }}
+{{- define "olive.frontDoor.store" -}}infisical-olive-front-door{{- end }}
+{{- define "olive.frontDoor.path" -}}/olive/front-door{{- end }}
+{{- define "olive.frontDoor.tlsDir" -}}/run/olive-link/tls{{- end }}
+{{- define "olive.frontDoor.trustDir" -}}/run/olive-link/trust{{- end }}
+{{- define "olive.frontDoor.signingDir" -}}/run/olive-link/signing{{- end }}
+
+{{/*
+감독 쪽 현관 재료. 현관 공개 키는 감독 ns의 olive-trust ConfigMap에 키 하나로 더하고(templates/pki-trust.yaml), 감독 v2 개인 키는
+감독 store(/olive/supervisor)의 supervisor.v2SigningKey.key를 Secret olive-v2-signing-key로 옮겨 이 폴더에 붙인다.
+*/}}
+{{- define "olive.frontDoor.supervisorKeyFile" -}}front-door-signing.pub{{- end }}
+{{- define "olive.v2Key.secretName" -}}olive-v2-signing-key{{- end }}
+{{- define "olive.v2Key.dir" -}}/run/olive/v2-signing{{- end }}
+{{- define "olive.v2Key.file" -}}supervisor-v2.key{{- end }}
 
 {{/* 감독 인증서의 DNS SAN. 받는 값: 대상 한 줄. */}}
 {{- define "olive.pki.dnsName" -}}
 supervisor.{{ .namespace }}.svc
 {{- end }}
 
-{{/* 대상의 확장 키 용도. 받는 값: 대상 한 줄. 실행기 인증서로 감독 행세를 하지 못하게 서버 용도는 감독에게만 준다. */}}
+{{/* 대상의 확장 키 용도. 받는 값: 대상 한 줄. 실행기·현관 인증서로 감독 행세를 하지 못하게 서버 용도는 감독에게만 준다. */}}
 {{- define "olive.pki.usage" -}}
 {{- if eq .kind "supervisor" -}}server auth{{- else -}}client auth{{- end -}}
 {{- end }}

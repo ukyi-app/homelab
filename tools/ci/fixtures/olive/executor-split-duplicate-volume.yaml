@@ -4,14 +4,15 @@
 # count: 1
 # 세대 표식 볼륨을 같은 이름으로 두 번 선언했다. 앞은 디스크 emptyDir, 마지막은 표와 같은 메모리 emptyDir라 마지막 항목만 보면 통과한다.
 # 쿠버네티스는 중복 이름을 거부해 실행기 Deployment를 적용하지 못한다.
+# 차트 ci 렌더 가운데 ci/enabled.yaml 하나만 고친다(# count는 렌더 하나 기준이다).
 patch:
   - in: chart
-    select: {kind: Deployment, namespace: olive-reader, name: executor}
+    select: {kind: Deployment, namespace: olive-reader, name: executor, origin: "chart:olive/ci/enabled.yaml"}
     edit:
       spec.template.spec.volumes:
         match: {name: olive-generation}
         set: {emptyDir: {}}
   - in: chart
-    select: {kind: Deployment, namespace: olive-reader, name: executor}
+    select: {kind: Deployment, namespace: olive-reader, name: executor, origin: "chart:olive/ci/enabled.yaml"}
     append:
       spec.template.spec.volumes: {name: olive-generation, emptyDir: {medium: Memory, sizeLimit: 1Mi}}

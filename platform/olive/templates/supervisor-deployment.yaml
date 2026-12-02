@@ -5,6 +5,8 @@ env 이름·꼴·파일 이름은 ukyi-app/olive의 감독 진입점(src/main/su
 배정 값 셋(OLIVE_ACCOUNT_NAME·OLIVE_ACCOUNT_REVISION·OLIVE_PROFILE_REVISIONS)은 없어도 뜨지만 그때 배정이 보류되고, 꼴이 틀리면 91이다.
 기대 프로필 revision과 실행기 역할 프로필의 대조는 olive-role-profile이 본다.
 시험 값 둘(OLIVE_TEST_JOBS·OLIVE_TEST_FRONTDOOR)은 켤 때만 렌더하고 olive-test-values가 본다. 관리 소켓의 조건은 olive-supervisor-admin이 본다.
+실제 현관 env 넷(OLIVE_LIVE_FRONTDOOR·OLIVE_FRONTDOOR_*·OLIVE_V2_SIGNING_KEY_FILE)과 v2 키 볼륨은 frontDoor.live일 때만 렌더한다(olive-supervisor-env의 표,
+시험 클러스터 밖 렌더의 거절은 olive-front-door).
 */}}
 {{- $t := include "olive.supervisorTarget" . | fromYaml }}
 {{- $tls := .Values.supervisor.tls }}
@@ -17,6 +19,7 @@ env 이름·꼴·파일 이름은 ukyi-app/olive의 감독 진입점(src/main/su
 {{- /* 결과 폴더는 장부 PVC의 이 하위 폴더다. 감독의 결과 마운트(subPath)와 init의 OLIVE_RESULT_DIR이 이 값 하나에서 나와야 같은 폴더를 본다. */}}
 {{- $resultSubPath := "results" }}
 {{- $test := .Values.supervisor.test }}
+{{- $frontDoor := include "olive.frontDoor.enabled" . }}
 {{- /* 감독은 OLIVE_TEST_JOBS가 on이 아닌데 대역이 on이면 운영 값으로 보고 91로 끝난다(D-109). 파드를 띄우기 전에 렌더에서 멈춘다. */}}
 {{- if and $test.frontDoor (not $test.jobs) }}
 {{- fail "supervisor.test.frontDoor needs supervisor.test.jobs: the supervisor reads a front-door double without test jobs as production values and exits 91" }}
@@ -139,6 +142,19 @@ spec:
             - name: OLIVE_TEST_FRONTDOOR
               value: "on"
             {{- end }}
+            {{- /* 실제 현관(D-202). 감독은 "on"을 OLIVE_ENVIRONMENT가 시험 클러스터 이름일 때만 받고(아니면 91), 이때만 아래 셋을 읽는다. */}}
+            {{- if $frontDoor }}
+            - name: OLIVE_LIVE_FRONTDOOR
+              value: "on"
+            # 현관 인증서 URI의 ns와 글자까지 대조한다. 현관 leaf(templates/pki-leaf.yaml)와 같은 값이다.
+            - name: OLIVE_FRONTDOOR_NAMESPACE
+              value: {{ .Values.frontDoor.namespace | quote }}
+            # 현관 v2 서명 공개 키. 신뢰 ConfigMap olive-trust의 키 하나다(templates/pki-trust.yaml).
+            - name: OLIVE_FRONTDOOR_KEY_FILE
+              value: {{ printf "/run/olive/trust/%s" (include "olive.frontDoor.supervisorKeyFile" .) | quote }}
+            - name: OLIVE_V2_SIGNING_KEY_FILE
+              value: {{ printf "%s/%s" (include "olive.v2Key.dir" .) (include "olive.v2Key.file" .) | quote }}
+            {{- end }}
           # 프로브는 두지 않는다. 건강 확인 포트는 아직 정하지 않았다(spec.md §5.3 "같은 파드의 공유 통로"). 감독 코드가 생긴 뒤 더한다.
           # 관리 통로(homelab olive)는 이 컨테이너에 exec로 들어와 /tmp/olive-admin.sock(0600)에 붙는다. 그래서 command를 셸로 감싸지 않고
           # (소켓 권한은 bind 때의 umask로 정해진다. 런타임 기본 022를 바꾸지 않는다), uid는 파드 값 하나로 둔다(CI olive-supervisor-admin).
@@ -170,6 +186,11 @@ spec:
             {{- if $trust }}
             - name: trust
               mountPath: /run/olive/trust
+              readOnly: true
+            {{- end }}
+            {{- if $frontDoor }}
+            - name: v2-signing
+              mountPath: {{ include "olive.v2Key.dir" . }}
               readOnly: true
             {{- end }}
             - name: tmp
@@ -220,6 +241,16 @@ spec:
           configMap:
             name: olive-trust
             defaultMode: 292
+        {{- end }}
+        {{- if $frontDoor }}
+        - name: v2-signing
+          secret:
+            secretName: {{ include "olive.v2Key.secretName" . }}
+            defaultMode: 288
+            # Secret 키(= Infisical 키 이름)와 env OLIVE_V2_SIGNING_KEY_FILE의 파일 이름을 잇는다.
+            items:
+              - key: {{ .Values.supervisor.v2SigningKey.key }}
+                path: {{ include "olive.v2Key.file" . }}
         {{- end }}
         # 이미지가 쓰는 유일한 자리(D-54). SQLite 임시 파일도 여기다. 크기는 [가정]이다. 넘으면 kubelet이 파드를 쫓아낸다.
         # 관리 소켓 /tmp/olive-admin.sock도 여기 생긴다. 읽기 전용으로 붙이거나 다른 컨테이너와 나누지 않는다(듣지 못하면 상태 조회가 늘 1이고,
