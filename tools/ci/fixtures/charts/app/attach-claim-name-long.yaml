@@ -1,0 +1,16 @@
+# expect: fail
+# match: does not match pattern
+# name 58자면 볼륨 이름 claim-<name>이 64자로 DNS 라벨 상한 63자를 넘는다.
+chartVersion: 1.5.0
+kind: worker
+resources: {cpu: 10m, memory: 32Mi}
+probes: {readiness: {command: ["/app/healthcheck"]}}
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""
+strategy: Recreate
+attach:
+  claims:
+    - {name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, claimName: attach-probe-spool, mountPath: /var/lib/attach-probe/spool}

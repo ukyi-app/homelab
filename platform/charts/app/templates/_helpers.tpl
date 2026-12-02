@@ -61,10 +61,10 @@ uid는 숫자로 준다. 이미지 USER가 이름(예: node)이면 runAsNonRoot�
 runAsNonRoot: true
 runAsUser: 65532
 runAsGroup: 65532
-{{- /* persistence 볼륨에는 fsGroup을 두지 않는다. 있으면 kubelet이 마운트 때 볼륨 전체를 g+rw, 디렉터리에 setgid로 바꿔
-       (Kubernetes volume_linux.go changeFilePermission, local PV도 같다) 원장 계약 v1의 0600·0750이 0660·2770이 된다.
-       소유자가 이미 65532라 fsGroup 없이도 쓴다. /tmp emptyDir은 0777이라 영향이 없다. */}}
-{{- if not .Values.persistence }}
+{{- /* persistence·붙이기 PVC(attach.claims) 볼륨에는 fsGroup을 두지 않는다. 있으면 kubelet이 마운트 때 볼륨 전체를 g+rw, 디렉터리에 setgid로 바꿔
+       (Kubernetes volume_linux.go changeFilePermission, local PV도 같다) 원장 계약 v1의 0600·0750이 0660·2770이 되고,
+       0700을 요구하는 앱은 권한이 넓다며 시작을 거절한다. 소유자가 이미 65532라 fsGroup 없이도 쓴다. /tmp emptyDir은 0777이라 영향이 없다. */}}
+{{- if not (or .Values.persistence (.Values.attach | default dict).claims) }}
 fsGroup: 65532
 {{- end }}
 seccompProfile:
@@ -138,7 +138,8 @@ limits:
 
 {{/*
 붙이기(attach) 검사. 렌더 결과는 없다. 볼륨 이름과 경로가 겹치면 kubelet이 파드를 거부하거나 한 마운트가 다른 마운트를 가린다.
-schema는 목록 안 값끼리의 대조를 못 해 여기서 본다. 경로는 schema가 /run/ 아래로 묶어 /tmp·persistence와는 겹치지 않는다.
+schema는 목록 안 값끼리의 대조를 못 해 여기서 본다. files 경로는 schema가 /run/ 아래로, claims 경로는 /var/lib/ 아래로 묶어
+둘끼리와 /tmp는 겹치지 않는다. claims는 같은 /var/lib/ 아래인 persistence와 따로 대조한다.
 */}}
 {{- define "app.attachCheck" -}}
 {{- $files := (.Values.attach | default dict).files | default list -}}
@@ -163,6 +164,35 @@ schema는 목록 안 값끼리의 대조를 못 해 여기서 본다. 경로는 
 {{- if and (ne $i $j) (or (eq $a.path $b.path) (hasPrefix (printf "%s/" $a.path) $b.path)) -}}
 {{- fail (printf "attach.files %s의 items 목적지가 겹친다: %s(키 %s), %s(키 %s)" $f.name $a.path $a.key $b.path $b.key) -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $claims := (.Values.attach | default dict).claims | default list -}}
+{{- $cnames := dict -}}
+{{- /* 같은 PVC를 두 볼륨으로 붙이면 한 프로세스가 두 경로로 같은 데이터를 쓴다. 사본이 다른 장치에 있다는 가정이 깨진다. */ -}}
+{{- $used := dict -}}
+{{- with .Values.persistence -}}
+{{- $_ := set $used .existingClaim "persistence" -}}
+{{- end -}}
+{{- range $claims -}}
+{{- if hasKey $cnames .name -}}
+{{- fail (printf "attach.claims의 name %s가 두 번 나온다(볼륨 claim-%s)" .name .name) -}}
+{{- end -}}
+{{- $_ := set $cnames .name true -}}
+{{- if hasKey $used .claimName -}}
+{{- fail (printf "attach.claims %s의 claimName %s를 이미 %s가 붙였다" .name .claimName (get $used .claimName)) -}}
+{{- end -}}
+{{- $_ := set $used .claimName (printf "attach.claims %s" .name) -}}
+{{- end -}}
+{{- range $a := $claims -}}
+{{- range $b := $claims -}}
+{{- if and (ne $a.name $b.name) (or (eq $a.mountPath $b.mountPath) (hasPrefix (printf "%s/" $a.mountPath) $b.mountPath)) -}}
+{{- fail (printf "attach.claims의 mountPath가 겹친다: %s(%s), %s(%s)" $a.mountPath $a.name $b.mountPath $b.name) -}}
+{{- end -}}
+{{- end -}}
+{{- with $.Values.persistence -}}
+{{- if or (eq $a.mountPath .mountPath) (hasPrefix (printf "%s/" $a.mountPath) .mountPath) (hasPrefix (printf "%s/" .mountPath) $a.mountPath) -}}
+{{- fail (printf "attach.claims %s의 mountPath %s가 persistence 경로 %s와 겹친다" $a.name $a.mountPath .mountPath) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

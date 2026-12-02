@@ -1,0 +1,17 @@
+# expect: fail
+# match: attach.claims의 mountPath가 겹친다
+# 두 PVC를 같은 경로에 붙이면 kubelet이 파드를 거부한다.
+chartVersion: 1.5.0
+kind: worker
+resources: {cpu: 10m, memory: 32Mi}
+probes: {readiness: {command: ["/app/healthcheck"]}}
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""
+strategy: Recreate
+attach:
+  claims:
+    - {name: spool, claimName: attach-probe-spool, mountPath: /var/lib/attach-probe/spool}
+    - {name: spool-copy, claimName: attach-probe-spool-copy, mountPath: /var/lib/attach-probe/spool}

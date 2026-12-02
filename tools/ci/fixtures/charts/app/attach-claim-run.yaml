@@ -1,0 +1,16 @@
+# expect: fail
+# match: '/run/attach-probe/spool' does not match pattern
+# /run/은 붙이기 파일(files) 자리다. PVC는 /var/lib/ 아래만 받아 둘이 겹치지 않는다.
+chartVersion: 1.5.0
+kind: worker
+resources: {cpu: 10m, memory: 32Mi}
+probes: {readiness: {command: ["/app/healthcheck"]}}
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""
+strategy: Recreate
+attach:
+  claims:
+    - {name: spool, claimName: attach-probe-spool, mountPath: /run/attach-probe/spool}

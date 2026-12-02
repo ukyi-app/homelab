@@ -97,6 +97,10 @@ spec:
               mountPath: {{ .mountPath }}
               readOnly: true
             {{- end }}
+            {{- range $attach.claims }}
+            - name: claim-{{ .name }}
+              mountPath: {{ .mountPath }}
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
@@ -124,4 +128,10 @@ spec:
                 path: {{ .path | quote }}
               {{- end }}
             {{- end }}
+        {{- end }}
+        {{- /* 붙이기 PVC: 읽기·쓰기. 마이그레이션 Job에는 붙이지 않는다(tools/ci/volume.ts가 공유 차트 Job의 PVC를 막는다). */}}
+        {{- range $attach.claims }}
+        - name: claim-{{ .name }}
+          persistentVolumeClaim:
+            claimName: {{ .claimName | quote }}
         {{- end }}

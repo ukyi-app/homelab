@@ -1,0 +1,16 @@
+# expect: fail
+# match: value must be 'Recreate'
+# 붙이기 PVC도 단일 작성자다. RollingUpdate는 새·옛 파드가 같은 볼륨에 함께 쓴다.
+chartVersion: 1.5.0
+kind: worker
+resources: {cpu: 10m, memory: 32Mi}
+probes: {readiness: {command: ["/app/healthcheck"]}}
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""
+strategy: RollingUpdate
+attach:
+  claims:
+    - {name: spool, claimName: attach-probe-spool, mountPath: /var/lib/attach-probe/spool}

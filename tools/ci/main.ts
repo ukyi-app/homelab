@@ -12,7 +12,7 @@ import { checkPgAclOrder, checkSecretPaths, checkValkeyWiring, checkVendoredChar
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir } from "./lib";
 import { checkOliveFixtures, checkOliveIsolation, checkOliveTargets, oliveInput } from "./olive";
 import { checkAll, checkBotSlotLastWave, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, readTailnetPolicy } from "./policy";
-import { appKeysError, kubeconform, renderAll } from "./render";
+import { appKeysError, helmTemplate, kubeconform, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
 import { checkVolumes } from "./volume";
 import { RULES, checkActionFile, checkWorkflow, checkWorkflows } from "./workflow-guard";
@@ -525,6 +525,51 @@ const steps: Step[] = [
         if (!files.some((f) => basename(dirname(f)) === c)) out.push({ rule: "fixture", where: `platform/charts/${c}`, message: "음성 values fixture가 없다(tools/ci/fixtures/charts/<차트>/)" });
       }
       console.log(`chart fixture ${files.length}개`);
+      return out;
+    },
+  },
+  {
+    name: "app chart compat",
+    // 공유 앱 차트 minor 판(선택 항목 추가, Chart.yaml 머리 주석)은 앞 판이 받는 값의 렌더를 바꾸지 않는다. 앱이 새 판을 고르면
+    // 파드가 한 번 바뀌므로, 새 항목을 쓰지 않는 앱에는 그 한 번 말고 다른 차이가 없어야 한다.
+    // 시험 values(ci/*.yaml)를 작업 트리와 앞 minor 판 태그(app-chart-v<X>.<Y-1>.0)로 렌더해 chart 라벨(app-<판>)만 빼고 바이트로
+    // 대조한다. 앞 판 schema가 거절하는 values(새 항목을 쓰는 것)는 건너뛴다. patch 판(버그 수정)과 major 판은 대조하지 않는다.
+    run: () => {
+      const out: Violation[] = [];
+      const dir = "platform/charts/app";
+      const version = String((Bun.YAML.parse(readText(`${dir}/Chart.yaml`)) as any)?.version ?? "");
+      const m = version.match(/^(\d+)\.(\d+)\.(\d+)$/);
+      if (!m) return [{ rule: "chart-compat", where: `${dir}/Chart.yaml`, message: `version ${version}을 읽지 못했다` }];
+      if (m[3] !== "0" || m[2] === "0") {
+        console.log(`app chart ${version}: minor 판이 아니라 대조하지 않는다`);
+        return out;
+      }
+      const base = `app-chart-v${m[1]}.${Number(m[2]) - 1}.0`;
+      const old = pathAtRevision(base, dir, tempDir("chart-compat"));
+      const norm = (s: string) => s.replace(/^(\s*homelab\.ukyi\.app\/chart: )app-\d+\.\d+\.\d+$/gm, "$1app-<판>");
+      let same = 0;
+      const skipped: string[] = [];
+      for (const f of gitFiles(`${dir}/ci/*.yaml`)) {
+        const prev = helmTemplate("app", old, "app-app", [f]);
+        if (!prev.ok) {
+          skipped.push(basename(f));
+          continue;
+        }
+        const cur = helmTemplate("app", dir, "app-app", [f]);
+        if (!cur.ok) {
+          out.push({ rule: "chart-compat", where: f, message: `${base}는 렌더하는데 작업 트리가 실패한다: ${cur.out.trim()}` });
+          continue;
+        }
+        const a = norm(prev.out).split("\n");
+        const b = norm(cur.out).split("\n");
+        const i = a.findIndex((l, k) => l !== b[k]);
+        if (i >= 0 || a.length !== b.length) {
+          const k = i >= 0 ? i : Math.min(a.length, b.length);
+          out.push({ rule: "chart-compat", where: f, message: `${base}와 렌더가 다르다(chart 라벨 빼고, ${k + 1}째 줄): ${JSON.stringify(a[k] ?? "")} → ${JSON.stringify(b[k] ?? "")}` });
+        } else same++;
+      }
+      if (same === 0) out.push({ rule: "chart-compat", where: dir, message: `${base}와 대조한 시험 values가 0개다` });
+      console.log(`app chart ${version} ↔ ${base}: 같음 ${same}개, 앞 판이 거절해 건너뜀 ${skipped.length}개(${skipped.join(", ")})`);
       return out;
     },
   },
