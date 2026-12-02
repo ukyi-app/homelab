@@ -1,0 +1,20 @@
+# expect: fail
+# match: attach.files tls의 items 목적지가 겹친다
+# 한 볼륨에서 두 키가 같은 파일로 가면 kubelet이 마지막 키만 남긴다. schema가 목록 안 값끼리는 못 봐 템플릿이 막는다.
+chartVersion: 1.4.0
+kind: worker
+resources: {cpu: 10m, memory: 32Mi}
+probes: {readiness: {command: ["/app/healthcheck"]}}
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""
+attach:
+  files:
+    - name: tls
+      secret: link-tls
+      mountPath: /run/link/tls
+      items:
+        - {key: tls.crt, path: pem}
+        - {key: tls.key, path: pem}

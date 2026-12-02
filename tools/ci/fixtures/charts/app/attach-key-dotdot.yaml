@@ -1,0 +1,19 @@
+# expect: fail
+# match: at '/attach/files/0/items/0/key': '..hidden' does not match pattern
+# ..로 시작하는 키는 Kubernetes가 데이터 키로 받지 않는다(kubelet이 쓰는 ..data 같은 이름과 부딪친다).
+chartVersion: 1.4.0
+kind: worker
+resources: {cpu: 10m, memory: 32Mi}
+probes: {readiness: {command: ["/app/healthcheck"]}}
+repository: ghcr.io/ukyi-app/app
+digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+revision: 0123456789abcdef0123456789abcdef01234567
+hold: false
+tailnetPrefix: ""
+attach:
+  files:
+    - name: tls
+      secret: link-tls
+      mountPath: /run/link/tls
+      items:
+        - {key: ..hidden, path: hidden}

@@ -70,7 +70,7 @@ spec:
           envFrom:
             {{- range . }}
             - configMapRef:
-                name: {{ . }}
+                name: {{ . | quote }}
             {{- end }}
           {{- end }}
           readinessProbe:
@@ -111,10 +111,10 @@ spec:
         - name: attach-{{ .name }}
           {{- if .secret }}
           secret:
-            secretName: {{ .secret }}
+            secretName: {{ .secret | quote }}
           {{- else }}
           configMap:
-            name: {{ .configMap }}
+            name: {{ .configMap | quote }}
           {{- end }}
             defaultMode: 292
             {{- with .items }}
