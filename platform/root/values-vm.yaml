@@ -45,6 +45,14 @@ cluster:
   # 실제 현관(아래 olive.frontDoor)이 꺼진 동안은 PV·PVC·env ConfigMap만 생기고 봇 파드에는 붙지 않는다.
   # 함정: 실제 현관을 켜는 PR(F4d) 전에 VM 안에서 sudo host/install.sh --cluster vm --front-raw가 끝나 있어야 한다. 폴더가 없으면 봇 파드가
   # 마운트에서 멈춘다(docs/runbooks-public/vm.md 2절).
+  # purgeImage(이 블록에 더하는 한 줄): 봇 밖 정리 CronJob의 이미지(platform/bot-slot/templates/front-raw-purge.yaml). 비면 CronJob이 없다.
+  #   값 꼴은 ghcr.io/ukyi-app/homelab-bot@sha256:<64자리 16진수>이고, 정리 전용 진입점(dist/src/front-raw-purge-main.js)과 두 폴더 잠금이 든
+  #   봇 main 빌드(app-build)가 GHCR에 올린 digest만 쓴다. 로컬 빌드 digest는 CI 빌드와 다르다.
+  #   사람 PR로만 바꾼다(platform/sandbox worker.image와 같은 이유). 봇 Deployment처럼 image.yaml 자동 병합을 따라가지 않는다.
+  #   함정: 봇을 두 폴더 잠금 이전 digest로 되돌릴 때는 이 줄을 먼저 비우고 CronJob이 사라진 것을 본 뒤 되돌린다. 잠금 없는 봇과 정리 작업이
+  #   같은 폴더를 함께 열면 보관소 전제(한 폴더 쌍은 보관소 하나만 연다)가 깨진다.
+  #   함정: 봇 보관소의 머리·하한 꼴이 바뀌는 봇 판(표식 판이 오름)을 배포하면 이 값도 그 판 이상으로 올린다. 옛 이미지는 새 표식을 거절해
+  #   지우지 않고 실패로 끝나 정리 실패 경보가 운다. 바꾸는 절차는 docs/runbooks-public/vm.md 5절이다.
   frontRaw:
     nodeName: vm-node
     primaryPath: /var/lib/homelab-bot/front-raw

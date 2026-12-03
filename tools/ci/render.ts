@@ -153,7 +153,7 @@ export function clusterRestore(vf: string, overlay?: RootOverlay): Restore {
 // 끈 렌더(tools/ci/switch.ts). root 값 위에 얹는 값과, 로컬 차트 시험 values 위에 얹는 값이다.
 // 덧씌우기가 있으면 3.(남은 kustomization) build는 건너뛴다. 배포되지 않는 디렉터리라 스위치와 상관없고, 켠 렌더가 이미 본다.
 // components와 cluster.olive는 꺼 둔 구성 요소를 켠 렌더(tools/ci/olive.ts)가 쓴다.
-export type RootOverlay = { cluster?: { restore?: Record<string, unknown>; olive?: Record<string, unknown> }; components?: Record<string, { enabled: boolean }> };
+export type RootOverlay = { cluster?: { restore?: Record<string, unknown>; olive?: Record<string, unknown>; frontRaw?: Record<string, unknown> }; components?: Record<string, { enabled: boolean }> };
 // fill: source path → 최종 값이 비었을 때만 채울 값. 배포 전이라 비어 있는 필수 입력(digest 등)을 보충해 실제 Application 값으로
 // 렌더한다(tools/ci/olive.ts RENDER_FILL). 최종 값은 Helm과 같은 순서(차트 values.yaml → valueFiles → valuesObject)로 합친 것이다.
 // rootText: 시험용. root 파일 경로 → 저장소 파일 대신 읽을 내용(tools/ci/olive.ts renderSelfTests가 root 파일 자체의 목록을 넣는다).

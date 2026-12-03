@@ -1,0 +1,10 @@
+# expect: fail
+# cluster: vm
+# match: cluster.frontRaw.purgeImage needs cluster.frontRaw.nodeName
+# 원문 볼륨 값 없이 정리 이미지만 둔다. 넘기지 않으면 CronJob이 조용히 생기지 않는다.
+cluster:
+  frontRaw:
+    nodeName: null
+    primaryPath: null
+    copyPath: null
+    purgeImage: ghcr.io/ukyi-app/homelab-bot@sha256:0000000000000000000000000000000000000000000000000000000000000000

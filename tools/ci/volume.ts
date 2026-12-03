@@ -178,8 +178,10 @@ export function checkVolumes(input: Doc[]): Violation[] {
 //   3. 붙이는 쪽: 둘 중 하나만 붙이면 안 된다(봇은 env 둘이 다 있어야 연다). 공유 차트 앱은 Deployment 하나, replicas 0·1(보관소는 한 프로세스만
 //      연다는 전제), 붙이기 칸 볼륨(claim-<이름>)으로만, 앱 컨테이너 app만. 그 컨테이너는 env ConfigMap front-raw-env를 envFrom으로 받고, 그 값
 //      FRONT_RAW_DIR·FRONT_RAW_COPY_DIR가 각각 주·사본 claim의 마운트 경로와 같다(바꿔 적으면 봇이 역할 표식이 달라 열지 않는다).
-//      공유 차트 밖 워크로드는 정리 CronJob 하나만(concurrencyPolicy Forbid, 원장 PVC·Secret 없음). 같은 uid라 정리 작업도 원문을 읽을 수 있어
-//      집행 자리는 파일 권한이 아니라 정리 컨테이너의 고정 명령이고, 원장·봇 자격·DB 접근을 주지 않는 것으로 범위를 묶는다.
+//      공유 차트 밖 워크로드는 정리 CronJob 하나만(platform/bot-slot/templates/front-raw-purge.yaml). 같은 uid라 정리 작업도 원문을 읽을 수 있어
+//      집행 자리는 파일 권한이 아니라 정리 컨테이너의 고정 명령이고, 원장·봇 자격·DB 접근을 주지 않는 것으로 범위를 묶는다. 그래서 정리 CronJob은
+//      Forbid, Job 기한, 컨테이너 하나(고정 command, 봇 이미지 digest, 읽기 전용 루트·권한 상승 없음·drop ALL·uid 65532), fsGroup 없음,
+//      서비스 계정 토큰·Service env 없음, 봇 selector 라벨 없음, 원장 PVC·Secret 없음, env·마운트 짝(봇과 같은 규칙)을 모두 지켜야 한다.
 export const FRONT_RAW_SC = "local-front-raw";
 export const FRONT_RAW_ENV_CM = "front-raw-env";
 // 역할 → PVC 이름·호스트 경로(host/lib.sh FRONT_RAW_COPY_REL, host/clusters/*.env FRONT_RAW_HOST_DIR, bot-slot schema)·봇 env 키(봇 src/front-raw-config.ts).
@@ -189,6 +191,16 @@ export const FRONT_RAW = [
 ] as const;
 // 원문 볼륨을 둘 수 있는 클러스터(D-234: 지금은 시험 클러스터만). 운영 연결 PR이 platform/root/values-prod.yaml frontRaw와 이 표를 함께 바꾼다.
 export const FRONT_RAW_CLUSTERS = ["vm"];
+// 정리 CronJob의 고정 명령(봇 src/front-raw-purge-main.ts)과 이미지. 봇 Dockerfile의 ENTRYPOINT가 비어 command가 그대로 돈다.
+export const FRONT_RAW_PURGE_COMMAND = ["node", "dist/src/front-raw-purge-main.js"];
+const FRONT_RAW_PURGE_IMAGE = /^ghcr\.io\/ukyi-app\/homelab-bot@sha256:[0-9a-f]{64}$/;
+// 봇 보관소는 폴더·파일 소유자가 자기 uid여야 연다(공유 차트 runAsUser와 같은 값).
+const BOT_UID = 65532;
+// 봇 파드 selector 키(platform/bot-slot/templates/_helpers.tpl botSlot.targetSelector). 정리 파드가 가지면 봇 전용 NetworkPolicy 허용을 받는다.
+const BOT_SELECTOR_KEY = "homelab.ukyi.app/app";
+// 파드 템플릿 라벨. CronJob은 jobTemplate 아래에 있어 spec.template만 보면 빈다.
+const podLabels = (o: any): Record<string, unknown> =>
+  (o?.kind === "Pod" ? o : o?.kind === "CronJob" ? o?.spec?.jobTemplate?.spec?.template : o?.spec?.template)?.metadata?.labels ?? {};
 
 export function checkFrontRaw(input: Doc[]): Violation[] {
   const docs = expand(input);
@@ -305,8 +317,30 @@ export function checkFrontRaw(input: Doc[]): Violation[] {
       for (const x of FRONT_RAW) if (!mounted.has(x.claim)) push(d, `원문 PVC ${x.claim}가 없다(지금 ${[...mounted].join(", ") || "없음"}). 원문 볼륨·env는 주·사본 둘을 함께 붙인다`);
       for (const c of r.envDirect) push(d, `컨테이너 ${c.name}의 env에 ${[...envKeys].join("·")}를 직접 둔다. 값은 bot-slot의 ConfigMap ${FRONT_RAW_ENV_CM} 하나로만 넘긴다(앱 values는 운영·VM 공용이다)`);
       if (ns === "sandbox" || !ns?.startsWith("app-")) push(d, `원문 볼륨을 ${ns ?? "ns 없음"} 워크로드에 붙이지 않는다(작업자에는 원문이 보이지 않아야 한다)`);
-      const role = d.obj.spec?.template?.metadata?.labels?.["homelab.ukyi.app/role"];
+      const role = podLabels(d.obj)["homelab.ukyi.app/role"];
       if (role !== undefined) push(d, `원문 볼륨을 role ${role} 파드에 붙이지 않는다`);
+      // 컨테이너 하나가 env ConfigMap을 그대로(prefix 없이) 받고, 그 두 값이 각 claim의 읽기·쓰기 마운트 경로와 같은지(봇·정리 작업 공통).
+      // 바꿔 적으면 보관소가 역할 표식이 다른 폴더를 받아 열지 않는다.
+      const envMountPair = (c: any, who: string) => {
+        const prefix = (c.envFrom ?? []).find((e: any) => e?.configMapRef?.name === FRONT_RAW_ENV_CM)?.prefix;
+        if (prefix !== undefined && prefix !== "") push(d, `envFrom ${FRONT_RAW_ENV_CM}에 prefix(${prefix})가 있다. ${who}가 ${[...envKeys].join("·")}를 찾지 못한다`);
+        const cms = envCms.filter((x) => x.obj.metadata?.name === FRONT_RAW_ENV_CM && nsOf(x) === ns);
+        if (cms.length !== 1) {
+          push(d, `같은 ns(${ns})의 ConfigMap ${FRONT_RAW_ENV_CM}가 이 렌더에 ${cms.length}개다(하나여야 한다, bot-slot frontRaw). 없으면 컨테이너가 만들어지지 않는다`);
+          return;
+        }
+        const data = cms[0].obj.data ?? {};
+        for (const x of FRONT_RAW) {
+          const vol = r.claims.find((v) => v.persistentVolumeClaim.claimName === x.claim);
+          if (!vol) continue; // 위에서 "없다"로 이미 걸렸다
+          const mounts = (c.volumeMounts ?? []).filter((m: any) => m?.name === vol?.name);
+          if (mounts.length !== 1 || mounts[0].readOnly === true || mounts[0].subPath !== undefined || mounts[0].subPathExpr !== undefined) {
+            push(d, `${who} 컨테이너에 원문 PVC ${x.claim}의 읽기·쓰기 마운트(subPath 없음)가 하나 있어야 한다(지금 ${JSON.stringify(mounts)})`);
+            continue;
+          }
+          if (data[x.env] !== mounts[0].mountPath) push(d, `env ${x.env}(${JSON.stringify(data[x.env])}, ConfigMap ${FRONT_RAW_ENV_CM})가 ${x.role} PVC ${x.claim}의 마운트 경로 ${mounts[0].mountPath}와 다르다. 보관소는 역할 표식이 맞지 않으면 열지 않는다`);
+        }
+      };
       if (sharedApp && d.obj.kind === "Deployment") {
         users.deploy.push(d);
         if (typeof d.obj.spec?.replicas !== "number" || d.obj.spec.replicas > 1) push(d, `원문 볼륨을 붙인 Deployment는 replicas 0 또는 1이다(지금 ${d.obj.spec?.replicas}). 보관소는 한 프로세스만 연다`);
@@ -322,24 +356,7 @@ export function checkFrontRaw(input: Doc[]): Violation[] {
           push(d, `앱 컨테이너 app이 ConfigMap ${FRONT_RAW_ENV_CM}를 envFrom으로 받지 않는다. 봇은 env가 없으면 원문 볼륨을 쓰지 않는다`);
           continue;
         }
-        const prefix = (app.envFrom ?? []).find((e: any) => e?.configMapRef?.name === FRONT_RAW_ENV_CM)?.prefix;
-        if (prefix !== undefined && prefix !== "") push(d, `envFrom ${FRONT_RAW_ENV_CM}에 prefix(${prefix})가 있다. 봇이 ${[...envKeys].join("·")}를 찾지 못한다`);
-        const cms = envCms.filter((c) => c.obj.metadata?.name === FRONT_RAW_ENV_CM && nsOf(c) === ns);
-        if (cms.length !== 1) {
-          push(d, `같은 ns(${ns})의 ConfigMap ${FRONT_RAW_ENV_CM}가 이 렌더에 ${cms.length}개다(하나여야 한다, bot-slot frontRaw). 없으면 컨테이너가 만들어지지 않는다`);
-          continue;
-        }
-        const data = cms[0].obj.data ?? {};
-        for (const x of FRONT_RAW) {
-          const vol = r.claims.find((v) => v.persistentVolumeClaim.claimName === x.claim);
-          if (!vol) continue; // 위에서 "없다"로 이미 걸렸다
-          const mounts = (app.volumeMounts ?? []).filter((m: any) => m?.name === vol?.name);
-          if (mounts.length !== 1 || mounts[0].readOnly === true || mounts[0].subPath !== undefined || mounts[0].subPathExpr !== undefined) {
-            push(d, `앱 컨테이너에 원문 PVC ${x.claim}의 읽기·쓰기 마운트(subPath 없음)가 하나 있어야 한다(지금 ${JSON.stringify(mounts)})`);
-            continue;
-          }
-          if (data[x.env] !== mounts[0].mountPath) push(d, `봇 env ${x.env}(${JSON.stringify(data[x.env])}, ConfigMap ${FRONT_RAW_ENV_CM})가 ${x.role} PVC ${x.claim}의 마운트 경로 ${mounts[0].mountPath}와 다르다. 봇은 역할 표식이 맞지 않으면 열지 않는다`);
-        }
+        envMountPair(app, "앱");
       } else if (!sharedApp && d.obj.kind === "CronJob") {
         users.cron.push(d);
         if (d.obj.spec?.concurrencyPolicy !== "Forbid") push(d, `원문 정리 CronJob의 concurrencyPolicy는 Forbid다(지금 ${d.obj.spec?.concurrencyPolicy}). 두 정리가 같은 폴더를 함께 열지 않는다`);
@@ -352,6 +369,41 @@ export function checkFrontRaw(input: Doc[]): Violation[] {
         for (const c of [...(spec.initContainers ?? []), ...(spec.containers ?? [])]) {
           if ((c?.envFrom ?? []).some((e: any) => e?.secretRef) || (c?.env ?? []).some((e: any) => e?.valueFrom?.secretKeyRef)) push(d, `원문 정리 CronJob 컨테이너 ${c?.name}가 Secret을 받는다(봇 자격 없음)`);
         }
+        // 마운트에서 멈춘 파드도 다음 정시(1시간) 전에 실패로 끝나야 Forbid가 다음 실행을 막지 않고 정리 실패 경보가 운다.
+        const deadline = d.obj.spec?.jobTemplate?.spec?.activeDeadlineSeconds;
+        if (!Number.isInteger(deadline) || deadline < 1 || deadline > 3599) push(d, `원문 정리 Job에 activeDeadlineSeconds(1~3599초)가 있어야 한다(지금 ${deadline}). 멈춘 파드가 끝나지 않으면 Forbid가 다음 정리를 막는다`);
+        // fsGroup이 있으면 kubelet이 두 폴더를 g+rw·setgid로 바꿔(0700 → 2770) 봇이 permissions_too_open으로 보관소를 열지 않는다.
+        if (spec.securityContext?.fsGroup !== undefined) push(d, `원문 정리 파드에 fsGroup(${spec.securityContext.fsGroup})을 두지 않는다. 두 폴더 권한이 g+rw·setgid로 바뀌어 봇이 보관소를 열지 않는다`);
+        if (spec.automountServiceAccountToken !== false) push(d, `원문 정리 파드는 automountServiceAccountToken: false다(지금 ${spec.automountServiceAccountToken}). 서비스 계정 토큰을 주지 않는다`);
+        if (spec.enableServiceLinks !== false) push(d, `원문 정리 파드는 enableServiceLinks: false다(지금 ${spec.enableServiceLinks}). 같은 ns Service 주소를 env로 받지 않는다`);
+        const selector = podLabels(d.obj)[BOT_SELECTOR_KEY];
+        if (selector !== undefined) push(d, `원문 정리 파드 라벨에 봇 selector ${BOT_SELECTOR_KEY}(${selector})를 두지 않는다. 봇 전용 NetworkPolicy 허용(작업자·Kubernetes API 등)을 함께 받는다`);
+        // 같은 uid라 정리 작업도 원문을 읽을 수 있다. 범위는 컨테이너 하나의 고정 명령이 정한다.
+        const ctrs: any[] = spec.containers ?? [];
+        if ((spec.initContainers ?? []).length > 0 || ctrs.length !== 1) {
+          push(d, `원문 정리 파드는 컨테이너 하나만 둔다(지금 init ${(spec.initContainers ?? []).length}개, 컨테이너 ${ctrs.length}개). 고정 명령 밖 프로세스가 두 폴더를 연다`);
+          continue;
+        }
+        const c = ctrs[0];
+        if (JSON.stringify(c.command) !== JSON.stringify(FRONT_RAW_PURGE_COMMAND) || (c.args ?? []).length > 0) {
+          push(d, `원문 정리 컨테이너 command는 정확히 ${JSON.stringify(FRONT_RAW_PURGE_COMMAND)}이고 args가 없다(지금 command ${JSON.stringify(c.command)}, args ${JSON.stringify(c.args)})`);
+        }
+        if (typeof c.image !== "string" || !FRONT_RAW_PURGE_IMAGE.test(c.image)) push(d, `원문 정리 컨테이너 이미지는 ghcr.io/ukyi-app/homelab-bot@sha256:<digest>다(지금 ${c.image}). 고정 명령은 봇 이미지의 정리 진입점이다`);
+        const sc = c.securityContext ?? {};
+        const pod = spec.securityContext ?? {};
+        const want: string[] = [];
+        if (sc.readOnlyRootFilesystem !== true) want.push("readOnlyRootFilesystem: true");
+        if (sc.allowPrivilegeEscalation !== false) want.push("allowPrivilegeEscalation: false");
+        if (sc.privileged === true) want.push("privileged 없음");
+        if (!(sc.capabilities?.drop ?? []).includes("ALL") || (sc.capabilities?.add ?? []).length > 0) want.push("capabilities drop [ALL]·add 없음");
+        if ((sc.runAsUser ?? pod.runAsUser) !== BOT_UID || (sc.runAsGroup ?? pod.runAsGroup) !== BOT_UID) want.push(`runAsUser·runAsGroup ${BOT_UID}`);
+        if ((sc.runAsNonRoot ?? pod.runAsNonRoot) !== true) want.push("runAsNonRoot: true");
+        if (want.length > 0) push(d, `원문 정리 컨테이너 securityContext가 ${want.join(", ")}를 지키지 않는다. 봇과 같은 uid로, 읽기 전용 루트·권한 상승 없이 돈다`);
+        if (!r.envFrom.includes(c)) {
+          push(d, `원문 정리 컨테이너가 ConfigMap ${FRONT_RAW_ENV_CM}를 envFrom으로 받지 않는다. 정리 진입점은 env가 없으면 설정 오류(종료 2)로 끝난다`);
+          continue;
+        }
+        envMountPair(c, "정리");
       } else {
         push(d, `원문 볼륨·env는 공유 차트 앱 Deployment(붙이기 칸)와 정리 CronJob만 붙인다(지금 ${d.obj.kind}${sharedApp ? ", 공유 차트" : ""})`);
       }

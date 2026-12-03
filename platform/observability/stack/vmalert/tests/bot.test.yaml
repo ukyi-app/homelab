@@ -584,7 +584,7 @@ tests:
               persistentvolume: homelab-bot-deletion-ledger
             exp_annotations:
               summary: 삭제 원장 PV homelab-bot-deletion-ledger가 있는데 /mnt/bulk(ext4)가 마운트돼 있지 않다
-              description: 봇 기억 삭제가 멈춘다. 파드를 재시작하지 말고 호스트에서 findmnt /mnt/bulk, sudo -v && host/verify.sh --cluster prod로 SSD를 본다.
+              description: 봇 기억 삭제가 멈춘다. 파드를 재시작하지 말고 그 클러스터 호스트(시험 클러스터면 VM 안)에서 findmnt /mnt/bulk, sudo -v && host/verify.sh --cluster prod(시험 클러스터면 vm)로 원장 디스크를 본다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/restore.md
 
   # 사람이 다시 마운트하면 풀린다.
@@ -607,7 +607,7 @@ tests:
               persistentvolume: homelab-bot-deletion-ledger
             exp_annotations:
               summary: 삭제 원장 PV homelab-bot-deletion-ledger가 있는데 /mnt/bulk(ext4)가 마운트돼 있지 않다
-              description: 봇 기억 삭제가 멈춘다. 파드를 재시작하지 말고 호스트에서 findmnt /mnt/bulk, sudo -v && host/verify.sh --cluster prod로 SSD를 본다.
+              description: 봇 기억 삭제가 멈춘다. 파드를 재시작하지 말고 그 클러스터 호스트(시험 클러스터면 VM 안)에서 findmnt /mnt/bulk, sudo -v && host/verify.sh --cluster prod(시험 클러스터면 vm)로 원장 디스크를 본다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/restore.md
       - eval_time: 10m
         groupname: deletion-ledger
@@ -1033,4 +1033,174 @@ tests:
       - eval_time: 20m
         groupname: bot
         alertname: HomelabBotModelPausedRateLimit
+        exp_alerts: []
+
+  # 원문 정리 작업(rules/bot.yaml front-raw 그룹). 라벨은 kube-state-metrics(honor_labels)가 내는 모양이다(v2.20.0 문서의 이름·라벨).
+  # 그 CronJob이 없는 클러스터(운영)에는 이 시계열이 없다.
+  - name: HomelabBotFrontRawPurgeStale은 마지막 성공이 3시간을 넘으면 발화한다
+    interval: 10m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", cronjob="front-raw-purge"}'
+        values: "946684800x30"
+      - series: 'kube_cronjob_created{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", cronjob="front-raw-purge"}'
+        values: "946000000x30"
+    alert_rule_test:
+      - eval_time: 2h50m
+        groupname: front-raw
+        alertname: HomelabBotFrontRawPurgeStale
+        exp_alerts: []
+      - eval_time: 3h10m
+        groupname: front-raw
+        alertname: HomelabBotFrontRawPurgeStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              cronjob: front-raw-purge
+            exp_annotations:
+              summary: 봇 밖 원문 정리 작업(front-raw-purge)이 3시간 넘게 성공하지 못했다
+              description: 봇이 보관소를 열지 않는 동안 만료 원문이 두 폴더에 남는다(읽기는 만료 정각부터 봇이 막는다). CronJob·Job 이벤트와 Job 로그 front_raw_purge_job의 outcome·reason을 보고, 파드가 Pending·ContainerCreating이면 두 원문 PV의 폴더를 본다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/vm.md
+
+  # 새 VM에서 처음부터 실패하면 마지막 성공 시각이 없다. 만든 시각으로 센다.
+  - name: HomelabBotFrontRawPurgeStale은 한 번도 성공하지 않으면 만든 뒤 3시간에 발화한다
+    interval: 10m
+    input_series:
+      - series: 'kube_cronjob_created{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", cronjob="front-raw-purge"}'
+        values: "946684800x30"
+    alert_rule_test:
+      - eval_time: 2h50m
+        groupname: front-raw
+        alertname: HomelabBotFrontRawPurgeStale
+        exp_alerts: []
+      - eval_time: 3h10m
+        groupname: front-raw
+        alertname: HomelabBotFrontRawPurgeStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              cronjob: front-raw-purge
+            exp_annotations:
+              summary: 봇 밖 원문 정리 작업(front-raw-purge)이 3시간 넘게 성공하지 못했다
+              description: 봇이 보관소를 열지 않는 동안 만료 원문이 두 폴더에 남는다(읽기는 만료 정각부터 봇이 막는다). CronJob·Job 이벤트와 Job 로그 front_raw_purge_job의 outcome·reason을 보고, 파드가 Pending·ContainerCreating이면 두 원문 PV의 폴더를 본다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/vm.md
+
+  # 매시 성공(건너뜀 포함)하면 마지막 성공 시각이 따라와 울리지 않는다. 다른 CronJob의 오래된 성공은 보지 않는다.
+  - name: HomelabBotFrontRawPurgeStale은 매시 성공하면 울리지 않는다
+    interval: 10m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", cronjob="front-raw-purge"}'
+        values: "946684800x5 946688400x5 946692000x5 946695600x5 946699200x5 946702800x5"
+      - series: 'kube_cronjob_created{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", cronjob="front-raw-purge"}'
+        values: "946684800x35"
+      - series: 'kube_cronjob_status_last_successful_time{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", cronjob="other"}'
+        values: "900000000x35"
+    alert_rule_test:
+      - eval_time: 5h50m
+        groupname: front-raw
+        alertname: HomelabBotFrontRawPurgeStale
+        exp_alerts: []
+
+  # 0분 성공(Job 100), 60분 실패(Job 101), 120분 시작해 130분 성공(Job 102). 성공 이력은 1개라 Job 102가 생기면 Job 100이 지워진다.
+  # 실패 Job 101은 이력(3개)에 남아 kube_job_failed가 계속 1이지만, 그보다 늦게 시작한 Job 102가 성공하면 풀린다.
+  - name: HomelabBotFrontRawPurgeFailed는 실패에 울고 그 뒤 실행이 성공하면 풀린다
+    interval: 10m
+    input_series:
+      - series: 'kube_job_status_start_time{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", job_name="front-raw-purge-100"}'
+        values: "946684800x11 _x8"
+      - series: 'kube_job_complete{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", job_name="front-raw-purge-100", condition="true"}'
+        values: "1x11 _x8"
+      - series: 'kube_job_owner{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", job_name="front-raw-purge-100", owner_kind="CronJob", owner_name="front-raw-purge", owner_is_controller="true"}'
+        values: "1x11 _x8"
+      - series: 'kube_job_status_start_time{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", job_name="front-raw-purge-101"}'
+        values: "_x6 946688400x14"
+      - series: 'kube_job_failed{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", job_name="front-raw-purge-101", condition="true"}'
+        values: "_x6 1x14"
+      - series: 'kube_job_complete{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", job_name="front-raw-purge-101", condition="true"}'
+        values: "_x6 0x14"
+      - series: 'kube_job_owner{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", job_name="front-raw-purge-101", owner_kind="CronJob", owner_name="front-raw-purge", owner_is_controller="true"}'
+        values: "_x6 1x14"
+      - series: 'kube_job_status_start_time{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", job_name="front-raw-purge-102"}'
+        values: "_x12 946692000x8"
+      - series: 'kube_job_complete{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", job_name="front-raw-purge-102", condition="true"}'
+        values: "_x13 1x7"
+      - series: 'kube_job_owner{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", job_name="front-raw-purge-102", owner_kind="CronJob", owner_name="front-raw-purge", owner_is_controller="true"}'
+        values: "_x12 1x8"
+    alert_rule_test:
+      - eval_time: 50m
+        groupname: front-raw
+        alertname: HomelabBotFrontRawPurgeFailed
+        exp_alerts: []
+      - eval_time: 70m
+        groupname: front-raw
+        alertname: HomelabBotFrontRawPurgeFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+            exp_annotations:
+              summary: 봇 밖 원문 정리 작업(front-raw-purge)의 마지막 실행이 실패했다
+              description: "다음 실행(매시 17분)이 성공하면 풀린다. Job 로그 front_raw_purge_job의 outcome·reason·stage를 본다: incomplete면 보관소 오류(표식·권한·장치), config_invalid면 env ConfigMap front-raw-env, 로그가 없고 DeadlineExceeded면 마운트·잠금에서 멈춘 것이다. 두 폴더의 원문을 손으로 지우지 않는다."
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/vm.md
+      # 다음 Job이 돌고 있는 동안은 아직 성공이 아니다.
+      - eval_time: 120m
+        groupname: front-raw
+        alertname: HomelabBotFrontRawPurgeFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+            exp_annotations:
+              summary: 봇 밖 원문 정리 작업(front-raw-purge)의 마지막 실행이 실패했다
+              description: "다음 실행(매시 17분)이 성공하면 풀린다. Job 로그 front_raw_purge_job의 outcome·reason·stage를 본다: incomplete면 보관소 오류(표식·권한·장치), config_invalid면 env ConfigMap front-raw-env, 로그가 없고 DeadlineExceeded면 마운트·잠금에서 멈춘 것이다. 두 폴더의 원문을 손으로 지우지 않는다."
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/vm.md
+      - eval_time: 140m
+        groupname: front-raw
+        alertname: HomelabBotFrontRawPurgeFailed
+        exp_alerts: []
+
+  # 첫 실행부터 실패해 성공 Job이 하나도 없어도 운다.
+  - name: HomelabBotFrontRawPurgeFailed는 성공 이력이 없어도 실패에 운다
+    interval: 10m
+    input_series:
+      - series: 'kube_job_status_start_time{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", job_name="front-raw-purge-200"}'
+        values: "946684800x10"
+      - series: 'kube_job_failed{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", job_name="front-raw-purge-200", condition="true"}'
+        values: "1x10"
+      - series: 'kube_job_owner{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", job_name="front-raw-purge-200", owner_kind="CronJob", owner_name="front-raw-purge", owner_is_controller="true"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: front-raw
+        alertname: HomelabBotFrontRawPurgeFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+            exp_annotations:
+              summary: 봇 밖 원문 정리 작업(front-raw-purge)의 마지막 실행이 실패했다
+              description: "다음 실행(매시 17분)이 성공하면 풀린다. Job 로그 front_raw_purge_job의 outcome·reason·stage를 본다: incomplete면 보관소 오류(표식·권한·장치), config_invalid면 env ConfigMap front-raw-env, 로그가 없고 DeadlineExceeded면 마운트·잠금에서 멈춘 것이다. 두 폴더의 원문을 손으로 지우지 않는다."
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/vm.md
+
+  # 같은 ns의 다른 CronJob Job, 다른 ns의 같은 이름 Job은 보지 않는다(소유 CronJob과 ns로 고른다).
+  - name: HomelabBotFrontRawPurgeFailed는 다른 Job의 실패에 울리지 않는다
+    interval: 10m
+    input_series:
+      - series: 'kube_job_status_start_time{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", job_name="report-300"}'
+        values: "946684800x10"
+      - series: 'kube_job_failed{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", job_name="report-300", condition="true"}'
+        values: "1x10"
+      - series: 'kube_job_owner{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-homelab-bot", job_name="report-300", owner_kind="CronJob", owner_name="report", owner_is_controller="true"}'
+        values: "1x10"
+      - series: 'kube_job_status_start_time{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-other", job_name="front-raw-purge-301"}'
+        values: "946684800x10"
+      - series: 'kube_job_failed{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-other", job_name="front-raw-purge-301", condition="true"}'
+        values: "1x10"
+      - series: 'kube_job_owner{job="kube-state-metrics", instance="kube-state-metrics", namespace="app-other", job_name="front-raw-purge-301", owner_kind="CronJob", owner_name="front-raw-purge", owner_is_controller="true"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: front-raw
+        alertname: HomelabBotFrontRawPurgeFailed
         exp_alerts: []

@@ -1,0 +1,93 @@
+{{- /*
+(6) 현관 원문 봇 밖 정리 작업(D-234, 봇 src/front-raw-purge.ts). 봇이 보관소를 열지 않는 동안(멈춤, 링크 꺼짐, 보관소 열기 실패)에도
+만료 원문을 두 폴더에서 지운다. frontRaw가 켜지고 frontRaw.purgeImage가 있을 때만 렌더한다. purgeImage를 비우면 CronJob이 prune된다(끄기 스위치).
+할 일은 봇 이미지의 고정 진입점 하나다: 보관소를 열어 정리 한 번 → 닫기 → 기록 front_raw_purge_job 한 줄. 만료 판정·하한·폴더 잠금은 봇과 같은
+보관소 모듈이 한다. 종료 코드 0은 완료 또는 건너뜀(떠 있는 봇이 두 폴더 잠금을 쥠, 그때는 봇이 정리한다), 1은 미완료·오류, 2는 설정 오류다.
+같은 uid라 이 파드도 원문을 읽을 수 있다. 그래서 범위는 파일 권한이 아니라 고정 명령, 원문 두 claim 밖 볼륨·Secret·서비스 계정 토큰 없음으로
+묶고, ci(tools/ci/volume.ts checkFrontRaw)가 렌더에서 하나씩 본다.
+함정: fsGroup을 두지 않는다. kubelet이 마운트 때 두 폴더를 g+rw·setgid로 바꿔 0700이 2770이 되고, 그 뒤로 봇이 permissions_too_open으로
+보관소를 열지 않는다(정리 작업 하나가 봇의 원문 경로 전체를 막는다).
+함정: 파드 라벨에 봇 selector(homelab.ukyi.app/app)를 두지 않는다. 두면 봇 전용 NetworkPolicy 허용(작업자·Grafana·Kubernetes API·감독)을 함께 받는다.
+한계: 공유 차트 정책이 봇 ns의 모든 파드에 DNS·Postgres·인터넷 443 egress를 열어 NetworkPolicy로는 이 파드의 나가는 연결을 막지 못한다
+(허용의 합집합). 자격이 없고 고정 명령이 연결을 만들지 않는 것으로 묶는다.
+노드는 적지 않는다. 두 local PV의 nodeAffinity가 스케줄을 PV 노드로 묶는다.
+*/}}
+{{- with .Values.frontRaw }}
+{{- if and .enabled .purgeImage }}
+{{- $app := $.Values.target.app }}
+{{- $ns := $.Values.target.namespace }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: front-raw-purge
+  namespace: {{ $ns }}
+  labels:
+    {{- include "botSlot.labels" $ | nindent 4 }}
+spec:
+  # 매시 17분. 봇 정리 주기(1시간)와 같은 상한이라 봇이 없을 때 물리 삭제는 만료 뒤 최대 약 1시간 + 실행 시간이다.
+  # 읽기 가림은 봇이 만료 정각부터 하므로 이 주기와 무관하다.
+  schedule: "17 * * * *"
+  # 두 정리가 같은 폴더를 함께 열지 않는다(ci 필수). 겹치면 뒤 실행은 폴더 잠금을 못 잡아 건너뛰지만, 앞 실행이 마운트에서 멈춘 경우까지
+  # 쌓이지 않게 한다.
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  # 실패 Job 이력은 성공해도 지워지지 않는다. 정리 실패 경보(vmalert rules/bot.yaml front-raw)는 그 뒤 성공으로 풀리고,
+  # 일반 KubeJobFailed는 이 CronJob의 Job을 빼고 본다(rules/kubernetes.yaml).
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # 재시도는 다음 정시가 한다. 같은 실패를 몇 번 되풀이해도 얻는 것이 없다.
+      backoffLimit: 0
+      # 마운트(ContainerCreating)나 잠금에서 멈춘 파드도 5분 뒤 실패로 끝나 경보가 운다. 정리 한 번은 초 단위다.
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            {{- include "botSlot.labels" $ | nindent 12 }}
+            app.kubernetes.io/component: front-raw-purge
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          # 봇과 같은 uid·gid다. 보관소는 폴더·파일 소유자가 자기 uid이고 정확히 0700·0600이어야 연다. fsGroup 없음(위 함정).
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: purge
+              image: {{ .purgeImage | quote }}
+              command: ["node", "dist/src/front-raw-purge-main.js"]
+              # 봇과 같은 env ConfigMap(templates/front-raw.yaml). 값은 아래 두 mountPath와 같아야 한다(ci가 짝을 본다).
+              envFrom:
+                - configMapRef:
+                    name: front-raw-env
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              # 실측 전 값이다. 보관소는 폴더를 한 줄씩 훑고 원문 한 건이 64KiB 이하라 작게 둔다.
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 64Mi
+                limits:
+                  memory: 128Mi
+              volumeMounts:
+                - name: front-raw
+                  mountPath: /var/lib/{{ $app }}/front-raw
+                - name: front-raw-copy
+                  mountPath: /var/lib/{{ $app }}/front-raw-copy
+          volumes:
+            - name: front-raw
+              persistentVolumeClaim:
+                claimName: front-raw
+            - name: front-raw-copy
+              persistentVolumeClaim:
+                claimName: front-raw-copy
+{{- end }}
+{{- end }}

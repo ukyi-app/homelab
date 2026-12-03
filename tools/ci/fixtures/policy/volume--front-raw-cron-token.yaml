@@ -1,0 +1,50 @@
+# check: volume
+# expect: fail
+# rule: front-raw
+# match: automountServiceAccountToken: false다
+# origin: bot-slot[vm]:platform/bot-slot
+# 서비스 계정 토큰 마운트를 끄지 않는다(기본값 켬). 원문을 읽을 수 있는 파드가 Kubernetes API 자격까지 받는다.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: front-raw-purge
+  namespace: app-homelab-bot
+spec:
+  schedule: "17 * * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels: {app.kubernetes.io/part-of: bot-slot, app.kubernetes.io/component: front-raw-purge}
+        spec:
+          restartPolicy: Never
+          enableServiceLinks: false
+          securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+          containers:
+            - name: purge
+              image: ghcr.io/ukyi-app/homelab-bot@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              command: [node, dist/src/front-raw-purge-main.js]
+              envFrom:
+                - configMapRef: {name: front-raw-env}
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+              resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 128Mi}}
+              volumeMounts:
+                - {name: front-raw, mountPath: /var/lib/homelab-bot/front-raw}
+                - {name: front-raw-copy, mountPath: /var/lib/homelab-bot/front-raw-copy}
+          volumes:
+            - name: front-raw
+              persistentVolumeClaim: {claimName: front-raw}
+            - name: front-raw-copy
+              persistentVolumeClaim: {claimName: front-raw-copy}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: front-raw-env
+  namespace: app-homelab-bot
+data:
+  FRONT_RAW_DIR: /var/lib/homelab-bot/front-raw
+  FRONT_RAW_COPY_DIR: /var/lib/homelab-bot/front-raw-copy

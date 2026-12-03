@@ -43,12 +43,17 @@ const FRONT_DOOR_ON = {
   },
 };
 
+// 정리 CronJob 렌더 검사. 가짜 digest다. 실제 값은 봇 정리 진입점 빌드 뒤 사람 PR이 platform/root/values-vm.yaml frontRaw.purgeImage에 넣는다.
+const PURGE_IMAGE = `ghcr.io/ukyi-app/homelab-bot@sha256:${"0".repeat(64)}`;
+const FRONT_RAW_PURGE_ON = { vm: { cluster: { ...FRONT_DOOR_ON.vm.cluster, frontRaw: { purgeImage: PURGE_IMAGE } } } };
+
 function frontRawRenders(): Violation[] {
   const out: Violation[] = [];
   const v = (where: string, message: string) => out.push({ rule: "front-raw", where, message });
   const base = renderAll();
   const on = renderAll({ clusterOverlay: FRONT_DOOR_ON });
-  for (const [name, r] of [["기본", base], ["vm 현관 켬", on]] as const) {
+  const purge = renderAll({ clusterOverlay: FRONT_RAW_PURGE_ON });
+  for (const [name, r] of [["기본", base], ["vm 현관 켬", on], ["vm 정리 켬", purge]] as const) {
     if (r.violations.length > 0) v(`${name} 렌더`, `렌더가 실패했다: ${r.violations.map(fmt).join("; ")}`);
   }
   if (out.length > 0) return out;
@@ -77,6 +82,16 @@ function frontRawRenders(): Violation[] {
   }
   const full = (docs: Doc[]) => JSON.stringify(of(docs, "prod").map((d) => [d.origin, d.ns ?? null, d.obj]));
   if (full(base.docs) !== full(on.docs)) v("vm 현관 켬 렌더[prod]", "vm 값이 운영 렌더에 번졌다(기본 렌더와 다르다)");
+  if (full(base.docs) !== full(purge.docs)) v("vm 정리 켬 렌더[prod]", "vm 정리 이미지 값이 운영 렌더에 번졌다(기본 렌더와 다르다)");
+  // 정리 CronJob: purgeImage가 있는 클러스터에만. 기본 렌더의 vm은 values-vm.yaml에 값이 들어가기 전(0)과 뒤(1) 모두 받는다.
+  const purgeJobs = (docs: Doc[], c: string) => of(docs, c).filter((d) => d.obj.kind === "CronJob" && d.obj.metadata?.name === "front-raw-purge");
+  for (const [name, r] of [["기본", base], ["vm 현관 켬", on], ["vm 정리 켬", purge]] as const) {
+    if (purgeJobs(r.docs, "prod").length !== 0) v(`${name} 렌더[prod]`, "운영 렌더에 원문 정리 CronJob이 있다(0이어야 한다, D-234)");
+  }
+  if (purgeJobs(base.docs, "vm").length > 1) v("기본 렌더[vm]", "원문 정리 CronJob이 둘 이상이다");
+  if (purgeJobs(purge.docs, "vm").length !== 1) v("vm 정리 켬 렌더[vm]", `원문 정리 CronJob이 ${purgeJobs(purge.docs, "vm").length}개다(1이어야 한다, cluster.frontRaw.purgeImage)`);
+  const purgeViol = checkVolumes(purge.docs);
+  for (const x of purgeViol) v(`vm 정리 켬 렌더 ${x.where}`, `${x.rule}: ${x.message}`);
 
   // 켠 렌더: 위반 0, 봇에 claim 둘과 env.
   const onViol = checkVolumes(on.docs);
@@ -108,13 +123,29 @@ function frontRawRenders(): Violation[] {
       pv.obj.spec.local.path = FRONT_RAW[0].hostPath;
     }, "같은 원문 폴더"],
   ];
-  for (const [name, mutate, want] of mutants) {
-    const docs = structuredClone(on.docs);
-    mutate(docs);
-    const got = checkVolumes(docs).filter((x) => !onViol.some((y) => y.where === x.where && y.message === x.message));
-    if (!got.some((x) => x.rule === "front-raw" && x.message.includes(want))) v(`변이 ${name}`, `front-raw 위반(${want})이 나지 않았다: ${got.map(fmt).join("; ") || "위반 없음"}`);
+  // 정리 CronJob 변이는 실제 렌더한 CronJob에 건다(정책 fixture와 달리 템플릿이 내는 모양 그대로).
+  const purgeSpec = (docs: Doc[]) => purgeJobs(docs, "vm")[0].obj.spec.jobTemplate.spec.template.spec;
+  const purgeMutants: [string, (docs: Doc[]) => void, string][] = [
+    ["운영 렌더에 정리 CronJob", (docs) => {
+      const job = purgeJobs(docs, "vm")[0];
+      docs.push({ ...structuredClone(job), origin: job.origin.replace("[vm]", "[prod]") });
+    }, "prod에서 현관 원문 볼륨·env를 가리킨다"],
+    ["정리 파드에 fsGroup", (docs) => { purgeSpec(docs).securityContext.fsGroup = 65532; }, "fsGroup"],
+    ["정리 command 바꾸기", (docs) => { purgeSpec(docs).containers[0].command = ["sh", "-c", "true"]; }, "command는 정확히"],
+    ["정리 마운트 경로 맞바꾸기", (docs) => {
+      const [a, b] = purgeSpec(docs).containers[0].volumeMounts;
+      [a.mountPath, b.mountPath] = [b.mountPath, a.mountPath];
+    }, "마운트 경로"],
+  ];
+  for (const [list, src, prev] of [[mutants, on, onViol], [purgeMutants, purge, purgeViol]] as const) {
+    for (const [name, mutate, want] of list) {
+      const docs = structuredClone(src.docs);
+      mutate(docs);
+      const got = checkVolumes(docs).filter((x) => !prev.some((y) => y.where === x.where && y.message === x.message));
+      if (!got.some((x) => x.rule === "front-raw" && x.message.includes(want))) v(`변이 ${name}`, `front-raw 위반(${want})이 나지 않았다: ${got.map(fmt).join("; ") || "위반 없음"}`);
+    }
   }
-  console.log(`기본 렌더[vm] 원문 ${got}, 켠 렌더 봇 볼륨 ${vols || "없음"}, 변이 ${mutants.length}개`);
+  console.log(`기본 렌더[vm] 원문 ${got}·정리 CronJob ${purgeJobs(base.docs, "vm").length}, 켠 렌더 봇 볼륨 ${vols || "없음"}, 정리 켠 렌더 CronJob ${purgeJobs(purge.docs, "vm").length}, 변이 ${mutants.length + purgeMutants.length}개`);
   return out;
 }
 
@@ -728,7 +759,9 @@ const steps: Step[] = [
     // 붙이는 쪽 규칙(env·마운트 짝, 둘 함께)을 지나지 않는다. 그래서 vm에 실제 현관을 켠 렌더를 따로 만들어 본다.
     //   - 기본 렌더: vm에 원문 SC 1·PV 2·PVC 2·env ConfigMap 1, 봇 Deployment에는 원문 볼륨 없음. 운영 렌더는 원문 리소스 0.
     //   - 켠 렌더: 위반 0, vm 봇 Deployment에 claim 둘과 env ConfigMap. 운영 렌더는 기본 렌더와 글자까지 같다.
-    //   - 변이 넷(env 바꾸기, 사본 claim 빼기, 운영에 PVC, 같은 폴더 PV)이 각각 걸린다(0건 통과 금지).
+    //   - 정리 켠 렌더(vm 실제 현관 + 가짜 digest purgeImage): 위반 0, vm 정리 CronJob 하나, 운영 렌더는 기본과 같고 CronJob 0.
+    //   - 변이 여덟(env 바꾸기, 사본 claim 빼기, 운영에 PVC, 같은 폴더 PV, 운영에 정리 CronJob, 정리 fsGroup, 정리 command, 정리 마운트 맞바꿈)이
+    //     각각 걸린다(0건 통과 금지).
     run: () => frontRawRenders(),
   },
   {

@@ -6,7 +6,7 @@
 봇 파드에 붙이는 것은 root의 붙이기 칸(platform/root/templates/_helpers.tpl homelab.frontDoorAttach)이고, 실제 현관을 켠 클러스터에서만이다.
 봇은 olive 링크가 켜졌을 때만 이 env를 읽는다. 그래서 링크를 켜기 전에는 이 PV·PVC가 묶이기만 하고 붙는 파드가 없다.
 값은 root가 cluster.frontRaw로 넘긴다(platform/root/templates/bot-slot.yaml). 값이 비면 아무것도 렌더하지 않는다(운영).
-봇 밖 정리 작업(만료 원문 삭제 CronJob)은 아직 없다. 봇 이미지에 정리 전용 진입점이 생긴 뒤 여기에 더한다(지금은 봇의 1시간 정리뿐이다).
+봇 밖 정리 작업(만료 원문 삭제 CronJob)은 templates/front-raw-purge.yaml이고 frontRaw.purgeImage가 있을 때만 생긴다.
 */}}
 {{- with .Values.frontRaw }}
 {{- if .enabled }}
