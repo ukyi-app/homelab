@@ -9,7 +9,7 @@
 #   마운트 전 루트 쪽 마운트 지점이 비어 있지 않으면 멈춘다.
 #   원장: 비었으면 빈 deletions.jsonl과 계약 v1 표식을 0600으로 만든다. 둘 다 있으면 그대로(내용·generation 유지).
 #   비어 있지 않은데 하나라도 없으면 멈추고 만들지 않는다. 소유·모드·표식 형식(달력 밖 시각 포함)이 다르면 고치지 않고 멈춘다.
-#   첫 초기화 중 두 파일 자리가 링크로 바뀌면 chown·chmod 전에 멈춘다.
+#   첫 초기화 쓰기는 O_EXCL이라, 빈 디렉터리를 본 뒤 두 파일 자리에 링크(FIFO·끊긴 링크·일반 파일로 가는)가 생기면 열지도 쓰지도 않고 멈춘다.
 #   값: BULK_SSD_LABEL·BULK_MOUNT가 빈 클러스터는 건너뛴다. 하나만 채우거나 형식이 틀리면 load_cluster가 멈춘다.
 #   원문 폴더: SSD 마운트·fstab이 --bulk-ssd 상태일 때만 주 폴더(루트 디스크)·사본 폴더(SSD)를 0700으로 만들고, 비었으면 역할별 표식을
 #   0600으로 쓴다. 있으면 내용 그대로. 두 폴더가 같은 장치, 표식 없는 비지 않은 폴더, 모드·역할 다름은 고치지 않고 멈춘다.
@@ -424,9 +424,8 @@ ledger_with_time "$D" 2028-02-29T23:59:59Z
 run_install "$D"
 expect "표식 시각이 달력 안(윤일 2028-02-29T23:59:59Z): 통과" "$D" rc:0 "out:원장이 이미 있다" "out:표식 형식 v1"
 
-# link_ledger_on_write <file|marker>: 빈 디렉터리 판정 뒤, 쓰기 전에 원장 파일이나 표식 자리를 FIFO 링크로 바꾼다
-# (봇 uid의 끼어들기 흉내). noclobber는 일반 파일이 아닌 대상에는 쓰기를 허용하므로, 설치기가 chown·chmod 전에 멈춰야 한다.
-# 대상이 /dev/null이면 root가 아닌 시험에서 chmod가 늘 실패해 "대상이 바뀌지 않음"을 볼 수 없다. 그래서 시험 uid 소유 FIFO를 쓴다.
+# link_ledger_on_write <file|marker>: 빈 디렉터리 판정 뒤, 쓰기 전에 원장 파일이나 표식 자리를 LINK_TARGET으로 가는 링크로 바꾼다
+# (봇 uid의 끼어들기 흉내). 첫 쓰기는 O_EXCL이라 설치기가 그 이름을 열지도 쓰지도 않고 멈춰야 한다.
 link_ledger_on_write() {
   LINK_AT="$1"
   eval "orig_$(declare -f ledger_marker_ok)"
@@ -439,24 +438,45 @@ link_ledger_on_write() {
     orig_ledger_marker_ok "$@"
   }
 }
-for c in "file|deletions.jsonl|만든" "marker|ledger.json|쓴"; do
-  IFS='|' read -r at name verb <<<"$c"
-  new_case "ledger-link-${at}"
-  LINK_TARGET="$D/fifo"
-  mkfifo "$LINK_TARGET"
-  chmod 0644 "$LINK_TARGET"
-  # 읽기·쓰기로 열어 두면 설치기의 쓰기가 막히지 않는다(FIFO는 읽는 쪽이 없으면 열기에서 멈춘다).
-  exec 3<>"$LINK_TARGET"
-  LINK_TARGET="$LINK_TARGET" LEDGER_BEFORE="link_ledger_on_write ${at}" run_install "$D"
-  exec 3<&-
-  expect "원장: 첫 초기화 중 ${name} 자리가 링크로 바뀌면 chown·chmod 전에 멈춤" "$D" rc:1 \
-    "out:${name}가 방금 ${verb} 일반 파일이 아니다" "!out:첫 초기화"
-  L="$(LD "$D")"
-  if [ -L "$L/${name}" ] && [ "$(readlink "$L/${name}")" = "$D/fifo" ] && [ "$(stat -c '%a %F' "$D/fifo")" = "644 fifo" ]; then
-    pass "원장 ${name} 링크: 링크와 대상(FIFO 0644)이 그대로"
-  else
-    fail "원장 ${name} 링크: 링크나 대상이 바뀌었다: $(stat -c '%n %a %F' "$L/${name}" "$D/fifo" 2>&1)"
+# link_target_new <fifo|dangling|regular>: $D 안에 링크 대상을 두고 LINK_TARGET에 경로를 둔다. /dev/null은 쓰기를 볼 수 없어
+# 시험 uid 소유 FIFO(fd 3으로 읽기·쓰기로 열어 둔다. 열기에서 막히지 않고, 쓰인 것이 있으면 read -t 0이 성공한다),
+# 없는 경로(끊긴 링크), 일반 파일을 쓴다.
+link_target_new() {
+  case "$1" in
+    fifo) LINK_TARGET="$D/fifo"; mkfifo "$LINK_TARGET"; chmod 0644 "$LINK_TARGET"; exec 3<>"$LINK_TARGET" ;;
+    dangling) LINK_TARGET="$D/nowhere" ;;
+    regular) LINK_TARGET="$D/victim"; printf 'victim\n' >"$LINK_TARGET"; chmod 0644 "$LINK_TARGET" ;;
+  esac
+  LINK_BEFORE="$(link_target_state "$LINK_TARGET")"
+}
+# link_target_state <대상>: 모드·종류와 일반 파일이면 내용 해시. 없으면 "없음".
+link_target_state() {
+  if [ ! -e "$1" ]; then echo 없음; return; fi
+  stat -c '%a %F' -- "$1"
+  if [ -f "$1" ]; then sha256sum <"$1"; fi
+}
+# link_target_check <설명> <링크> <fifo|dangling|regular>: 링크가 그대로 대상을 가리키고, 대상이 그대로이고, FIFO면 쓰인 것이 없다.
+link_target_check() {
+  local desc="$1" link="$2" kind="$3" written=no
+  if [ "$kind" = fifo ]; then
+    if read -r -t 0 -u 3; then written=yes; fi
+    exec 3<&-
   fi
+  if [ -L "$link" ] && [ "$(readlink "$link")" = "$LINK_TARGET" ] && [ "$(link_target_state "$LINK_TARGET")" = "$LINK_BEFORE" ] \
+    && [ "$written" = no ]; then
+    pass "${desc}: 링크와 대상이 그대로, 대상에 쓴 것 없음"
+  else
+    fail "${desc}: 링크나 대상이 바뀌었거나 대상에 썼다(쓰기 ${written}): $(stat -c '%n %a %F' "$link" "$LINK_TARGET" 2>&1)"
+  fi
+}
+for c in "file|deletions.jsonl|fifo" "marker|ledger.json|fifo" "file|deletions.jsonl|dangling" "marker|ledger.json|regular"; do
+  IFS='|' read -r at name kind <<<"$c"
+  new_case "ledger-link-${at}-${kind}"
+  link_target_new "$kind"
+  LINK_TARGET="$LINK_TARGET" LEDGER_BEFORE="link_ledger_on_write ${at}" run_install "$D"
+  expect "원장: 첫 초기화 중 ${name} 자리에 링크(${kind})가 생기면 열지 않고 멈춤" "$D" rc:1 \
+    "out:${name} 자리에 이 설치기가 만들지 않은 항목이 있다" "out:봇을 멈춘 뒤 확인한다" "out:restore.md 4.5" "!out:첫 초기화"
+  link_target_check "원장 ${name} 링크(${kind})" "$(LD "$D")/${name}" "$kind"
 done
 
 # ------------------------------------------------------------------------------ 포맷 명령 없음
@@ -465,10 +485,17 @@ done
 # 그 포맷은 블록 장치가 아니라 새 임시 파일에만 간다. 아래에서 함수와 대상을 보고, 동작은 tools/host-task-state.test.sh가 본다.
 # shellcheck disable=SC2016  # 작은따옴표 안은 스크립트 줄 글자 그대로다
 ALLOWED_REQUIRE='  require_cmds fallocate mkfs.ext4 blkid findmnt losetup systemctl stat sync mv chown chmod install find'
+# dd는 원장·원문 표식 첫 쓰기의 한 줄(new_file_excl)과 그 두 단계의 require_cmds만 뺀다. conv=excl(O_CREAT|O_EXCL)이라
+# 이미 있는 장치·파일은 열지 않는다. 자리와 대상은 아래에서 본다.
+# shellcheck disable=SC2016
+ALLOWED_DD='  if ! (umask 077 && dd of="$path" conv=excl status=none); then'
+ALLOWED_REQUIRE_BULK='  require_cmds blkid findmnt mount systemctl stat sync readlink find chown install dd'
+ALLOWED_REQUIRE_RAW='  require_cmds blkid findmnt stat sync readlink find chown install date wc dd'
 # shellcheck disable=SC2016,SC1003  # 줄 끝 역슬래시도 스크립트 줄 글자다
 ALLOWED_MKFS='  mkfs.ext4 -q -F -m 0 -L "$TASK_STATE_LABEL" -U "$uuid" -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 "$tmp" \'
 hits="$(grep -hE '^[^#]*\b(mkfs(\.[a-z0-9]+)?|mke2fs|wipefs|tune2fs|e2label|sgdisk|parted|fdisk|sfdisk|dd)\b' \
-  "$ROOT/host/install.sh" "$ROOT/host/lib.sh" "$ROOT/host/verify.sh" | grep -vxF -e "$ALLOWED_REQUIRE" -e "$ALLOWED_MKFS" || true)"
+  "$ROOT/host/install.sh" "$ROOT/host/lib.sh" "$ROOT/host/verify.sh" | grep -vxF -e "$ALLOWED_REQUIRE" -e "$ALLOWED_MKFS" \
+  -e "$ALLOWED_DD" -e "$ALLOWED_REQUIRE_BULK" -e "$ALLOWED_REQUIRE_RAW" || true)"
 if [ -n "$hits" ]; then
   fail "host 스크립트에 포맷·파티션·라벨 변경 명령이 있다: ${hits}"
 else
@@ -482,6 +509,13 @@ if [ "$(grep -cxF -- "$ALLOWED_MKFS" "$ROOT/host/install.sh")" = 1 ] && grep -q 
   pass "포맷은 task_state_make_image 안 한 곳이고 대상은 새 임시 파일이다"
 else
   fail "포맷 호출의 자리나 대상이 다르다"
+fi
+# shellcheck disable=SC2016
+new_file="$(bash -c '. "$1/host/install.sh" && declare -f new_file_excl' _ "$ROOT")"
+if [ "$(grep -cxF -- "$ALLOWED_DD" "$ROOT/host/install.sh")" = 1 ] && grep -qF 'conv=excl' <<<"$new_file"; then
+  pass "dd는 new_file_excl 안 한 곳이고 conv=excl(이미 있는 이름은 열지 않음)이다"
+else
+  fail "dd 호출의 자리나 옵션이 다르다"
 fi
 
 # ------------------------------------------------------------------------------ verify.sh check_bulk_ssd
@@ -689,21 +723,23 @@ chmod 0600 "$(PRIMARY "$D")/front-raw.json"
 run_raw "$D"
 expect "원문: 표식 시각이 달력에 없는 날(02-30)이면 멈춤" "$D" rc:1 "out:primary 한 줄이 아니다"
 
-# link_marker_on_write: 빈 폴더 판정 뒤, 표식을 쓰기 전에 주 폴더 표식 자리를 /dev/null 링크로 바꾼다(봇 uid의 끼어들기 흉내).
-# noclobber는 장치를 가리키는 링크에는 쓰기를 허용하므로, 설치기가 chown·chmod 전에 멈춰야 한다.
+# link_marker_on_write: 빈 폴더 판정 뒤, 표식을 쓰기 전에 주 폴더 표식 자리를 LINK_TARGET으로 가는 링크로 바꾼다(봇 uid의 끼어들기 흉내).
 link_marker_on_write() {
   eval "orig_$(declare -f front_raw_marker_ok)"
   # 설치기의 front_raw_dir_init이 이 이름으로 부른다(shellcheck는 source한 쪽 호출을 보지 못한다).
   # shellcheck disable=SC2329
   front_raw_marker_ok() {
-    if [ "$2" = primary ] && [ ! -e "$m" ] && [ ! -L "$m" ]; then ln -s /dev/null "$m"; fi
+    if [ "$2" = primary ] && [ ! -e "$m" ] && [ ! -L "$m" ]; then ln -s "$LINK_TARGET" "$m"; fi
     orig_front_raw_marker_ok "$@"
   }
 }
 new_case raw-link
 raw_ready "$D"
-RAW_BEFORE=link_marker_on_write run_raw "$D"
-expect "원문: 첫 초기화 중 표식 자리가 링크로 바뀌면 chown·chmod 전에 멈춤" "$D" rc:1 "out:방금 쓴 일반 파일이 아니다" "!out:첫 초기화(primary)"
+link_target_new fifo
+LINK_TARGET="$LINK_TARGET" RAW_BEFORE=link_marker_on_write run_raw "$D"
+expect "원문: 첫 초기화 중 표식 자리에 링크(fifo)가 생기면 열지 않고 멈춤" "$D" rc:1 \
+  "out:front-raw.json 자리에 이 설치기가 만들지 않은 항목이 있다" "out:restore.md 4.5" "!out:첫 초기화(primary)"
+link_target_check "원문 표식 링크(fifo)" "$(PRIMARY "$D")/front-raw.json" fifo
 
 new_case raw-markermode
 raw_ready "$D"
