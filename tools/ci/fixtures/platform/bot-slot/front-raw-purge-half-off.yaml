@@ -1,0 +1,7 @@
+# expect: fail
+# match: '/frontRaw': 'not' failed
+# 원문 볼륨을 끈 채 정리 이미지만 남기지 않는다(정리 작업이 있는 줄 알고 넘어가는 실수).
+kubernetesApi:
+  endpointCIDRs:
+    - 192.0.2.10/32
+frontRaw: {enabled: false, purgeImage: ghcr.io/ukyi-app/homelab-bot@sha256:0000000000000000000000000000000000000000000000000000000000000000}

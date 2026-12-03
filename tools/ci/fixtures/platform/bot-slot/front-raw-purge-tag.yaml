@@ -1,0 +1,12 @@
+# expect: fail
+# match: '/frontRaw/purgeImage': 'ghcr.io/ukyi-app/homelab-bot:latest' does not match pattern
+# 정리 CronJob 이미지를 태그로 고르면 같은 이름이 다른 이미지를 가리킬 수 있다. 봇 main 빌드 digest만 받는다.
+kubernetesApi:
+  endpointCIDRs:
+    - 192.0.2.10/32
+frontRaw:
+  enabled: true
+  nodeName: vm-node
+  primaryPath: /var/lib/homelab-bot/front-raw
+  copyPath: /mnt/bulk/homelab-bot/front-raw-copy
+  purgeImage: ghcr.io/ukyi-app/homelab-bot:latest

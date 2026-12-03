@@ -82,7 +82,12 @@
         "enabled": { "type": "boolean" },
         "nodeName": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" },
         "primaryPath": { "const": "/var/lib/homelab-bot/front-raw" },
-        "copyPath": { "const": "/mnt/bulk/homelab-bot/front-raw-copy" }
+        "copyPath": { "const": "/mnt/bulk/homelab-bot/front-raw-copy" },
+        "purgeImage": {
+          "description": "봇 밖 정리 작업 이미지(templates/front-raw-purge.yaml). 봇 main 빌드(app-build)가 GHCR에 올린 digest만 받는다. 비면 CronJob을 렌더하지 않는다.",
+          "type": "string",
+          "pattern": "^ghcr\\.io/ukyi-app/homelab-bot@sha256:[0-9a-f]{64}$"
+        }
       }
     }
   },
@@ -110,7 +115,7 @@
       "$comment": "원문 볼륨도 봇 ns의 PVC에만 묶인다. 시험 값(probe)과 함께 켜지 않고, 끌 때는 값을 반쯤 남기지 않는다.",
       "if": { "properties": { "frontRaw": { "properties": { "enabled": { "const": true } } } } },
       "then": { "properties": { "probe": { "const": false }, "frontRaw": { "required": ["nodeName", "primaryPath", "copyPath"] } } },
-      "else": { "properties": { "frontRaw": { "not": { "anyOf": [{ "required": ["nodeName"] }, { "required": ["primaryPath"] }, { "required": ["copyPath"] }] } } } }
+      "else": { "properties": { "frontRaw": { "not": { "anyOf": [{ "required": ["nodeName"] }, { "required": ["primaryPath"] }, { "required": ["copyPath"] }, { "required": ["purgeImage"] }] } } } }
     }
   ]
 }

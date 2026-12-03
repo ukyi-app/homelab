@@ -439,8 +439,8 @@ EOF
 ```
 
 - **원문 폴더는 지금 봇 파드에 붙지 않는다.** root가 PV·PVC·봇 env ConfigMap(`front-raw-env`)은 만들지만, 봇 Deployment에 붙이는 것은 실제 현관을 켜는 PR(O08 F4d)부터다(`platform/root/templates/_helpers.tpl` `homelab.frontRawOn`). 그 PR 전에 위 대조가 통과해 있어야 한다. 폴더가 없으면 봇 파드가 마운트(ContainerCreating)에서 멈춘다.
-- **만료 원문을 지우는 봇 밖 정리 작업은 아직 없다.** 봇 이미지에 정리 전용 진입점이 생긴 뒤 bot-slot의 CronJob으로 더한다. 그때까지 물리 삭제는 보관소를 연 봇의 1시간 정리뿐이다. 봇이 멈춰 있거나 보관소를 열지 못한 동안 만료 파일은 디스크에 남는다(읽기는 만료 정각부터 봇이 막는다).
-- **한계: 정리 작업도 원문을 읽을 수 있다.** 폴더 0700·파일 0600은 다른 uid만 막는다. 정리 작업은 봇과 같은 uid 65532로 돌아야 파일을 지울 수 있고, 같은 uid는 내용도 읽는다. 그래서 집행 자리는 파일 권한이 아니라 정리 컨테이너의 고정 명령(만료 머리 읽기 + unlink + 디렉터리 fsync)이고, 원장 볼륨·봇 자격·DB 접근을 주지 않는 것이다. 지금 CI(`tools/ci/volume.ts` checkFrontRaw)가 정리 CronJob에서 보는 것은 원장 PVC·Secret 볼륨·Secret env뿐이다. 서비스 계정 토큰, 실행 uid, DB로 가는 네트워크 경로는 정리 CronJob을 더하는 PR에서 정하고 그 검사도 함께 더한다.
+- **만료 원문을 지우는 봇 밖 정리 작업은 bot-slot의 CronJob `front-raw-purge`다**(`platform/bot-slot/templates/front-raw-purge.yaml`). `platform/root/values-vm.yaml`의 `cluster.frontRaw.purgeImage`(정리 진입점이 든 봇 main 빌드 digest, 사람 PR로만)가 있을 때만 생긴다. 매시 17분 봇 이미지의 고정 명령 `node dist/src/front-raw-purge-main.js`가 두 폴더를 열어 만료 원문을 지우고 기록 `front_raw_purge_job` 한 줄을 남긴다. 만료 판정·하한·폴더 잠금은 봇과 같은 보관소 모듈이 한다. 떠 있는 봇이 두 폴더 잠금을 쥐고 있으면 아무것도 열지 않고 `skipped`(종료 0)로 끝나고, 그때는 봇이 1시간마다 정리한다. `purgeImage`가 빈 동안에는 물리 삭제가 보관소를 연 봇의 1시간 정리뿐이라, 봇이 멈춰 있거나 보관소를 열지 못한 동안 만료 파일이 디스크에 남는다(읽기는 만료 정각부터 봇이 막는다). 경보는 `HomelabBotFrontRawPurgeStale`(마지막 성공이 3시간 넘음)과 `HomelabBotFrontRawPurgeFailed`(마지막 실행 실패, 다음 성공에 풀림)다(`platform/observability/stack/vmalert/rules/bot.yaml` front-raw 그룹). VM을 3시간 넘게 꺼 두었다 켜면 놓친 실행은 건너뛰어(`startingDeadlineSeconds` 600초) 고장이 없어도 다음 매시 17분 성공까지 `HomelabBotFrontRawPurgeStale`가 울 수 있고, 그 성공에 풀린다.
+- **한계: 정리 작업도 원문을 읽을 수 있다.** 폴더 0700·파일 0600은 다른 uid만 막는다. 정리 작업은 봇과 같은 uid 65532로 돌아야 파일을 지울 수 있고, 같은 uid는 내용도 읽는다. 그래서 집행 자리는 파일 권한이 아니라 정리 컨테이너의 고정 명령(만료 머리 읽기 + unlink + 디렉터리 fsync)이고, 원장 볼륨·봇 자격·DB 접근을 주지 않는 것이다. CI(`tools/ci/volume.ts` checkFrontRaw)는 정리 CronJob 렌더를 허용 목록으로 본다: 컨테이너 하나의 고정 command(args 없음)·봇 이미지 digest, 파드·컨테이너에 둘 수 있는 키(lifecycle·probe·env·workingDir·initContainers처럼 목록 밖 키는 걸린다), 볼륨·마운트는 원문 PVC 둘뿐(configMap 덧씌우기·원장 PVC·Secret 볼륨 없음), envFrom은 `front-raw-env` 하나(prefix 없음), 서비스 계정 토큰·Service env 없음, fsGroup 없음, uid 65532·읽기 전용 루트·권한 상승 없음, 봇 selector 라벨 없음, Job 기한, env와 두 마운트 경로의 짝. 이미지 안의 코드는 CI가 보지 않는다. 그 digest를 바꾸는 사람 PR이 본다. **한계: DB·인터넷으로 가는 네트워크 경로는 막지 못한다.** 공유 차트 정책이 봇 ns의 모든 파드에 DNS·Postgres·인터넷 443 egress를 열고, NetworkPolicy는 허용의 합집합이라 정리 파드만 뺄 수 없다. 정리 파드에 자격이 없고 고정 명령이 연결을 만들지 않는 것으로 묶는다.
 - **원문 폴더를 끄거나 VM을 지울 때** PV·PVC는 `Prune=false,Delete=false`라 Argo CD가 지우지 않는다. 안의 원문은 VM 디스크와 함께 사라진다(6절). VM을 남긴 채 끄면 사람이 두 폴더의 원문을 지운다.
 
 - `--host-config`가 `enp1s0`을 다시 구성하는 약 2초 동안 SSH가 멈췄다 돌아온다. DHCP 예약이라 주소는 그대로다. 돌아오지 않으면 콘솔로 본다.
@@ -522,7 +522,61 @@ echo "원문 PV·PVC 바인딩 통과"
 EOF
 ```
 
-- **원문 정리 확인(정리 작업이 생긴 뒤).** 봇·감독을 멈추고 실행 파드가 0인 상태에서 만료 표본을 남겨 두 폴더에서 함께 지워지는지, 마지막 성공 시각과 정리 지연·마운트 실패 경보가 오는지 본다. "지운 0건·남은 0건"만으로는 고장 난 정리기도 통과하므로 근거로 쓰지 않는다. 정리 작업이 없는 지금은 이 확인을 할 수 없다(2절 끝 목록).
+- **원문 정리 확인(`purgeImage`를 넣은 뒤).** 만료 표본을 두 폴더에 두고 지워지는 것을 본다. "지운 0건·남은 0건"만으로는 고장 난 정리기도 통과하므로 근거로 쓰지 않는다. 표본은 봇 보관소의 머리 꼴(`{"v":1,"id":…,"receivedAt":…,"expiresAt":receivedAt+168시간,"sha256":…,"size":…}` 한 줄 + 원문 바이트, 이름은 UUIDv4, 봇 uid 0600)을 바이트까지 따른다. 머리가 틀리면 정리는 깨진 파일로 보고 유예 없이 지워 만료 판정을 시험하지 못한다.
+
+  1. **봇이 보관소를 열지 않는 상태에서 지운다.** 실제 현관이 꺼진 VM은 봇 파드에 원문 볼륨이 붙지 않아 이 상태다. 현관을 켠 뒤라면 봇을 멈춘 동안(`values-vm.yaml` `cluster.restore.suspendedApps`에 `homelab-bot`, restore.md 3절) 한다. VM 안(`vmssh`, 작업 사본)에서 표본을 만들고 출력된 ID를 적어 둔다.
+
+```bash
+sudo bash -euo pipefail <<'EOF'
+. host/clusters/vm.env
+primary="$FRONT_RAW_HOST_DIR"
+copy="$BULK_MOUNT/homelab-bot/front-raw-copy"
+# 커널이 주는 UUID는 판 4다. 받은 때를 169시간 전으로 두어 이미 만료된 원문을 흉내 낸다(보존 168시간).
+id="$(cat /proc/sys/kernel/random/uuid)"
+received=$(( ($(date +%s) - 169 * 3600) * 1000 ))
+body="front-raw purge sample"
+sha="$(printf '%s' "$body" | sha256sum | cut -d' ' -f1)"
+head="$(printf '{"v":1,"id":"%s","receivedAt":%d,"expiresAt":%d,"sha256":"%s","size":%d}' "$id" "$received" "$((received + 604800000))" "$sha" "${#body}")"
+for dir in "$primary" "$copy"; do
+  # 봇 uid로 써야 소유자가 맞는다. umask 077이라 0600이다
+  setpriv --reuid=65532 --regid=65532 --clear-groups sh -c 'umask 077; printf "%s\n%s" "$1" "$2" > "$3/$4"' sh "$head" "$body" "$dir" "$id"
+done
+echo "표본 ${id}"
+EOF
+```
+
+  2. 호스트에서 정리를 손으로 한 번 돌리고 기록을 본다. 기대는 `"outcome":"completed"`, `"complete":true`, `purged`가 두 폴더의 표본 수(2)다. 매시 17분 정기 실행과 겹치면 한쪽이 `skipped`로 끝나니 매시 10~25분은 피한다.
+
+```bash
+bash -euo pipefail <<'EOF'
+export KUBECONFIG="$HOME/.kube/homelab-vm.yaml"
+host/verify.sh --cluster vm --identity
+job="front-raw-purge-check-$(date +%s)"
+kubectl -n app-homelab-bot create job "$job" --from=cronjob/front-raw-purge
+# 실패한 Job은 Complete가 되지 않아 wait가 시간 초과로 끝난다. 그때도 상태와 기록 줄을 찍고 멈춘다
+kubectl -n app-homelab-bot wait --for=condition=complete --timeout=300s "job/$job" || true
+conditions="$(kubectl -n app-homelab-bot get job "$job" -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type}{" "}{end}')"
+echo "Job 상태: ${conditions:-없음}"
+kubectl -n app-homelab-bot logs "job/$job" | grep -F front_raw_purge_job || echo "기록 줄이 없다"
+case " $conditions " in *" Complete "*) ;; *) echo "정리 Job이 Complete가 아니다"; exit 1 ;; esac
+EOF
+```
+
+  3. VM 안에서 두 폴더 모두에서 표본이 사라졌는지 본다(첫 인자는 1단계 출력의 ID). 하나라도 남으면 정리가 완료를 알린 채 지우지 못한 것이라 `purgeImage`를 비우고 원인을 본다.
+
+```bash
+sudo bash -euo pipefail -s -- "1단계-ID" <<'EOF'
+. host/clusters/vm.env
+for dir in "$FRONT_RAW_HOST_DIR" "$BULK_MOUNT/homelab-bot/front-raw-copy"; do
+  [ ! -e "$dir/$1" ] || { echo "표본이 남았다: $dir"; exit 1; }
+done
+echo "표본이 두 폴더에서 지워졌다"
+EOF
+```
+
+  4. **두 파드 사이 폴더 잠금 실측**(실제 현관을 켠 뒤). 봇 파드가 원문 볼륨을 붙이고 Ready가 된 뒤 2분 넘게 기다려(봇 접수대가 보관소를 연다) 2단계를 다시 돌린다. 기대는 `"outcome":"skipped"`, `"reason":"in_use"`다. 봇 파드와 정리 파드는 마운트 네임스페이스가 달라도 같은 노드·같은 디렉터리라 flock이 서로를 막아야 한다. 여기서 `completed`가 나오면 잠금이 파드 사이에 통하지 않는 것이다. 바로 `purgeImage`를 비운다(두 프로세스가 같은 폴더를 함께 열면 보관소가 하한과 쓰는 중인 임시 파일을 지켜 주지 못한다).
+  5. **지표 이름 실측.** 경보 식의 kube-state-metrics CronJob 지표는 운영에 CronJob이 없어 상류 문서(v2.20.0)로만 맞췄다. 호스트에서 `kubectl -n observability port-forward svc/vmsingle 8428:8428`을 띄운 채 `curl -fsS 'http://127.0.0.1:8428/api/v1/query' --data-urlencode 'query=kube_cronjob_status_last_successful_time{cronjob="front-raw-purge"}'`와 `query=kube_job_owner{owner_name="front-raw-purge"}`가 `namespace`·`cronjob`(Job은 `job_name`·`owner_kind`) 라벨로 나오는지 본다. 없으면 두 경보가 조용하다.
+  6. **되돌릴 때 순서.** 봇을 두 폴더 잠금 이전 digest로 되돌릴 때는 `purgeImage` 줄을 먼저 비우는 PR을 내고, CronJob이 prune된 것(`kubectl -n app-homelab-bot get cronjob front-raw-purge`가 NotFound)을 본 뒤 봇을 되돌린다. 정리 작업만 끌 때도 같은 줄을 비운다. PV·PVC·원문은 남는다(`Prune=false,Delete=false`).
 
 ## 6. 지우기 (호스트, sudo)
 

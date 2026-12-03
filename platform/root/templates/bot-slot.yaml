@@ -5,7 +5,8 @@
 클러스터 값은 cluster.kubernetesApi.endpointCIDRs(봇 파드 → Kubernetes API egress, T16b D8), cluster.deletionLedger(원장 PV),
 cluster.tailscale.prefix(R08 tailnet 이름 접두), cluster.r08.enabled(R08 수신 경로), cluster.frontRaw(현관 원문 볼륨)만 넘긴다. target은 넘기지 않는다.
 deletionLedger·frontRaw는 nodeName이 있을 때만, r08은 enabled가 true일 때만 enabled: true로 넘기고, 아니면(VM의 r08, 운영의 frontRaw) 키를 넘기지 않아
-bot-slot 기본값(꺼짐)이 그대로다.
+bot-slot 기본값(꺼짐)이 그대로다. frontRaw.purgeImage(정리 CronJob 이미지)는 nodeName과 함께일 때만 넘긴다. nodeName 없이 있으면 렌더를 멈춘다
+(값만 있고 CronJob이 조용히 안 생기는 실수).
 oliveLink(봇 → 감독 현관 포트 egress)도 실제 현관(_helpers.tpl homelab.frontDoorOn)이 켬일 때만 enabled: true로 넘긴다. 운영은 늘 꺼짐이다.
 켜기: values.yaml의 components.botSlot.enabled를 true로 바꾼다. 꺼져 있으면 아무것도 렌더하지 않는다.
 */}}
@@ -59,6 +60,11 @@ spec:
           nodeName: {{ $raw.nodeName | quote }}
           primaryPath: {{ required "cluster.frontRaw.primaryPath is required with nodeName" $raw.primaryPath | quote }}
           copyPath: {{ required "cluster.frontRaw.copyPath is required with nodeName" $raw.copyPath | quote }}
+          {{- with $raw.purgeImage }}
+          purgeImage: {{ . | quote }}
+          {{- end }}
+        {{- else if $raw.purgeImage }}
+        {{- fail "cluster.frontRaw.purgeImage needs cluster.frontRaw.nodeName (the purge CronJob mounts the two front-raw PVs)" }}
         {{- end }}
   destination:
     server: https://kubernetes.default.svc
