@@ -433,23 +433,29 @@ stat_problem() {
   [ "$got" = "$expect" ] || printf '%s: %s (기대 %s)\n' "$5" "${got:-없음}" "$expect"
 }
 
+# utc_second_ok <시각>: YYYY-MM-DDTHH:MM:SSZ 꼴의 시각이 달력에 있는 UTC 초이면 0. 두 표식 판정이 같이 쓴다.
+# 꼴만으로는 02-30·13월·24:00 같은 달력 밖 값이 통과한다. date가 그런 값을 거절하거나 다음 날로 넘기므로,
+# 파싱한 뒤 같은 문자열로 돌아오는지(왕복) 본다. 현관 원문 표식은 봇도 같은 왕복을 거쳐야 받는다.
+utc_second_ok() {
+  [ "$(date -u -d "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" = "$1" ]
+}
+
 # ledger_marker_ok <파일 내용>: 원장 계약 v1의 표식이면 0. 정확히 한 줄 + 개행이다. 봇(B2)이 같은 형식을 검사한다.
 ledger_marker_ok() {
   local re
-  re='^\{"format":"homelab-bot-deletion-ledger","version":1,"generation":"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}","initializedAt":"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"\}'$'\n''$'
-  [[ "$1" =~ $re ]]
+  re='^\{"format":"homelab-bot-deletion-ledger","version":1,"generation":"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}","initializedAt":"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)"\}'$'\n''$'
+  [[ "$1" =~ $re ]] || return 1
+  utc_second_ok "${BASH_REMATCH[1]}"
 }
 
 # front_raw_marker_ok <파일 내용> <역할>: 현관 원문 표식 계약 v1이면 0. 정확히 한 줄 + 개행이고 키 순서까지 봇
 # (src/front-raw-store.ts parseFrontRawMarker)이 받는 모양과 같다. 역할은 primary(주 폴더) 또는 copy(사본)이다.
-# 시각은 꼴만으로는 02-30·24:00 같은 달력 밖 값이 통과한다. 봇은 파싱 뒤 같은 문자열로 돌아와야 받으므로 date로 왕복해 본다.
 front_raw_marker_ok() {
-  local re ts
+  local re
   re='^\{"format":"homelab-bot-front-raw","version":1,"role":"'"$2"'","generation":"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}","initializedAt":"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)"\}'$'\n''$'
   case "$2" in primary | copy) ;; *) return 1 ;; esac
   [[ "$1" =~ $re ]] || return 1
-  ts="${BASH_REMATCH[1]}"
-  [ "$(date -u -d "$ts" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" = "$ts" ]
+  utc_second_ok "${BASH_REMATCH[1]}"
 }
 
 # path_dev <경로>: 경로가 놓인 파일시스템의 장치 번호. 원문 두 폴더가 다른 디스크인지 이 값으로 가른다.

@@ -8,7 +8,8 @@
 #   마운트: findmnt --mountpoint의 원본이 그 장치이고 ext4·rw일 때만 원장 디렉터리를 만든다. 아니면 아무것도 만들지 않는다.
 #   마운트 전 루트 쪽 마운트 지점이 비어 있지 않으면 멈춘다.
 #   원장: 비었으면 빈 deletions.jsonl과 계약 v1 표식을 0600으로 만든다. 둘 다 있으면 그대로(내용·generation 유지).
-#   비어 있지 않은데 하나라도 없으면 멈추고 만들지 않는다. 소유·모드·표식 형식이 다르면 고치지 않고 멈춘다.
+#   비어 있지 않은데 하나라도 없으면 멈추고 만들지 않는다. 소유·모드·표식 형식(달력 밖 시각 포함)이 다르면 고치지 않고 멈춘다.
+#   첫 초기화 중 두 파일 자리가 링크로 바뀌면 chown·chmod 전에 멈춘다.
 #   값: BULK_SSD_LABEL·BULK_MOUNT가 빈 클러스터는 건너뛴다. 하나만 채우거나 형식이 틀리면 load_cluster가 멈춘다.
 #   원문 폴더: SSD 마운트·fstab이 --bulk-ssd 상태일 때만 주 폴더(루트 디스크)·사본 폴더(SSD)를 0700으로 만들고, 비었으면 역할별 표식을
 #   0600으로 쓴다. 있으면 내용 그대로. 두 폴더가 같은 장치, 표식 없는 비지 않은 폴더, 모드·역할 다름은 고치지 않고 멈춘다.
@@ -140,6 +141,7 @@ ledger_dirs() { mkdir -p "$1/mnt/bulk/homelab-bot/deletion-ledger"; chmod 0755 "
 LD() { printf '%s/mnt/bulk/homelab-bot/deletion-ledger' "$1"; }
 
 # run_install <케이스 디렉터리> [클러스터]: install.sh를 source해 bulk_ssd만 부른다. 출력은 $D/out, 종료 코드는 $D/rc.
+# LEDGER_BEFORE에 명령(함수 이름과 인자)을 주면 source 뒤 bulk_ssd 전에 그 서브셸 안에서 부른다(설치기 함수를 감싸는 시험용).
 run_install() {
   local d="$1" cluster="${2:-prod}" rc=0
   (
@@ -149,6 +151,7 @@ run_install() {
     load_cluster "$cluster"
     if [ -n "$BULK_MOUNT" ]; then BULK_MOUNT="$d/mnt/bulk"; fi
     FSTAB="$d/fstab" TMPD="$d/tmpd" UUID_SRC="$d/uuid" LEDGER_OWNER="$ME" LEDGER_PARENT_OWNER="$ME"
+    ${LEDGER_BEFORE:-:}
     bulk_ssd
   ) >"$d/out" 2>&1 || rc=$?
   echo "$rc" >"$d/rc"
@@ -401,6 +404,61 @@ run_install "$D"
 expect "generation 원천이 UUID v4가 아님: 아무 파일도 만들지 않음" "$D" rc:1 "out:아무 파일도 만들지 않았다"
 if [ -z "$(find "$(LD "$D")" -mindepth 1 2>/dev/null)" ]; then pass "UUID 이상: 원장 파일 없음"; else fail "UUID 이상: 원장 파일이 생겼다"; fi
 
+# ledger_with_time <케이스 디렉터리> <시각>: 두 파일을 계약 모드로 두고 표식의 initializedAt만 바꾼다.
+ledger_with_time() {
+  local l
+  l="$(LD "$1")"
+  : >"$l/deletions.jsonl"
+  sed -E 's/"initializedAt":"[^"]*"/"initializedAt":"'"$2"'"/' "$FIRST/marker.first" >"$l/ledger.json"
+  chmod 0600 "$l/deletions.jsonl" "$l/ledger.json"
+}
+# 꼴은 맞지만 달력에 없는 시각은 표식으로 받지 않는다.
+for c in "feb30|2026-02-30T00:00:00Z" "month13|2026-13-01T00:00:00Z" "hour24|2026-11-02T24:00:00Z"; do
+  existing "date-${c%%|*}"
+  ledger_with_time "$D" "${c#*|}"
+  run_install "$D"
+  expect "표식 시각이 달력 밖(${c#*|}): 멈춤" "$D" rc:1 "out:한 줄 형식이 아니다"
+done
+existing date-leap
+ledger_with_time "$D" 2028-02-29T23:59:59Z
+run_install "$D"
+expect "표식 시각이 달력 안(윤일 2028-02-29T23:59:59Z): 통과" "$D" rc:0 "out:원장이 이미 있다" "out:표식 형식 v1"
+
+# link_ledger_on_write <file|marker>: 빈 디렉터리 판정 뒤, 쓰기 전에 원장 파일이나 표식 자리를 FIFO 링크로 바꾼다
+# (봇 uid의 끼어들기 흉내). noclobber는 일반 파일이 아닌 대상에는 쓰기를 허용하므로, 설치기가 chown·chmod 전에 멈춰야 한다.
+# 대상이 /dev/null이면 root가 아닌 시험에서 chmod가 늘 실패해 "대상이 바뀌지 않음"을 볼 수 없다. 그래서 시험 uid 소유 FIFO를 쓴다.
+link_ledger_on_write() {
+  LINK_AT="$1"
+  eval "orig_$(declare -f ledger_marker_ok)"
+  # 설치기의 ledger_init이 이 이름으로 부른다. f·m은 ledger_init의 지역 변수다(shellcheck는 source한 쪽 호출을 보지 못한다).
+  # shellcheck disable=SC2329,SC2154
+  ledger_marker_ok() {
+    local t="$f"
+    if [ "$LINK_AT" = marker ]; then t="$m"; fi
+    if [ ! -e "$t" ] && [ ! -L "$t" ]; then ln -s "$LINK_TARGET" "$t"; fi
+    orig_ledger_marker_ok "$@"
+  }
+}
+for c in "file|deletions.jsonl|만든" "marker|ledger.json|쓴"; do
+  IFS='|' read -r at name verb <<<"$c"
+  new_case "ledger-link-${at}"
+  LINK_TARGET="$D/fifo"
+  mkfifo "$LINK_TARGET"
+  chmod 0644 "$LINK_TARGET"
+  # 읽기·쓰기로 열어 두면 설치기의 쓰기가 막히지 않는다(FIFO는 읽는 쪽이 없으면 열기에서 멈춘다).
+  exec 3<>"$LINK_TARGET"
+  LINK_TARGET="$LINK_TARGET" LEDGER_BEFORE="link_ledger_on_write ${at}" run_install "$D"
+  exec 3<&-
+  expect "원장: 첫 초기화 중 ${name} 자리가 링크로 바뀌면 chown·chmod 전에 멈춤" "$D" rc:1 \
+    "out:${name}가 방금 ${verb} 일반 파일이 아니다" "!out:첫 초기화"
+  L="$(LD "$D")"
+  if [ -L "$L/${name}" ] && [ "$(readlink "$L/${name}")" = "$D/fifo" ] && [ "$(stat -c '%a %F' "$D/fifo")" = "644 fifo" ]; then
+    pass "원장 ${name} 링크: 링크와 대상(FIFO 0644)이 그대로"
+  else
+    fail "원장 ${name} 링크: 링크나 대상이 바뀌었다: $(stat -c '%n %a %F' "$L/${name}" "$D/fifo" 2>&1)"
+  fi
+done
+
 # ------------------------------------------------------------------------------ 포맷 명령 없음
 # 주석이 아닌 줄에 포맷·파티션·라벨 변경 명령이 나오면 실패한다. 설명 주석의 "mkfs"는 #에서 걸러진다.
 # 예외는 작업 레인 이미지를 새로 만드는 두 줄뿐이다(--task-state-volume, 사용자 결정 2026-11-05). 줄 전체가 같을 때만 뺀다.
@@ -482,6 +540,9 @@ want_line "$D" >"$D/fstab"
 mounted_now "$D"
 printf '{"format":"x"}\n' >"$(LD "$D")/ledger.json"
 vexpect "표식 형식 틀림: FAIL" "$(run_verify "$D")" "FAILS=1" "한 줄 형식이 아니다"
+
+sed -E 's/"initializedAt":"[^"]*"/"initializedAt":"2026-02-30T00:00:00Z"/' "$FIRST/marker.first" >"$(LD "$D")/ledger.json"
+vexpect "표식 시각이 달력 밖(02-30): FAIL" "$(run_verify "$D")" "FAILS=1" "한 줄 형식이 아니다"
 
 chmod 0640 "$(LD "$D")/deletions.jsonl"
 vexpect "원장 파일 모드 0640: FAIL" "$(run_verify "$D")" "FAILS=1" "원장 파일이 계약 v1과 다르다" "640 regular file"
