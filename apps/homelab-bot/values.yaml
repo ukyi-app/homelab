@@ -24,7 +24,7 @@ public: { host: hooks.ukyi.app }
 probes: { readiness: { path: /readyz } }
 # 적용된 버전은 건너뛰고 advisory lock으로 동시 실행을 막는다. Sync hook Job이라 매 sync마다 돈다.
 migration: { command: ["node", "dist/src/migrate-main.js"] }
-# 기억 삭제 원장(D-12 후속, 원장 계약 v1). PVC는 data/homelab-bot이, PV는 platform/bot-slot이 운영 SSD 경로로 만든다.
+# 기억 삭제 원장(D-12 후속, 원장 계약 v1). PVC는 data/homelab-bot이, PV는 platform/bot-slot이 클러스터 값(cluster.deletionLedger)의 경로로 만든다(운영 SSD, VM 가상 둘째 디스크).
 # 게시 서버 컨테이너에만 붙고 마이그레이션 Job·작업자(sandbox)에는 없다.
 # - 차트는 persistence가 있으면 파드에 fsGroup을 두지 않는다. kubelet이 local 볼륨을 붙일 때 fsGroup으로 파일 0660·
 #   디렉터리 2770을 OR해 계약 0600·0750이 깨지고 봇·host/verify.sh가 원장을 거부한다. 원장은 호스트에서 이미 65532 소유다.
