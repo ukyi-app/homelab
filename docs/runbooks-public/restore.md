@@ -2100,7 +2100,7 @@ PVC `deletion-ledger`만 지워지고 PV·SSD·원장은 그대로인 경우다.
 
 `install.sh --bulk-ssd`의 첫 초기화는 빈 `deletions.jsonl`을 먼저, `ledger.json`(표식)을 마지막에 만든다. 그 사이에 끊기면 표식 없는 빈 원장 파일만 남고, 다음 실행은 "비어 있지 않은데 ledger.json이 없다"로 멈춘다. 봇도 표식이 없으면 열지 않는다(`missing`). 그래서 그 파일에 기록이 들어간 적이 없다.
 
-1. **첫 초기화 끊김인지 확인(읽기만).** 디렉터리에 `deletions.jsonl` 하나만 있고 0바이트이며, 봇 DB에 원장 세대 행이 없어야 한다. 행이 있으면 이 원장이 한 번은 열렸던 것이라 이 절이 아니다(표식 유실, 4.5).
+1. **첫 초기화 끊김인지 확인(읽기만).** 디렉터리에 `deletions.jsonl` 하나만 있고 0바이트이며, 봇 DB에 원장 세대 행이 없어야 한다. 행이 있으면 이 원장이 한 번은 열렸던 것이라 이 절이 아니다(표식 유실, 4.5). `deletions.jsonl` 말고 다른 항목(링크 등)이 있어도 이 절이 아니다(4.5).
 
    ```bash
    sudo find /mnt/bulk/homelab-bot/deletion-ledger -mindepth 1 -maxdepth 1 -printf '%f %s %u:%g %m\n'
@@ -2127,6 +2127,8 @@ PVC `deletion-ledger`만 지워지고 PV·SSD·원장은 그대로인 경우다.
 ### 4.5 그 밖의 원장 손상
 
 표식만 없음(DB에 세대 행이 있음), 표식 형식·버전이 틀림(`marker_invalid`·`marker_version`), 소유·모드가 다름(`owner_mismatch`·`permissions_too_open`), 마지막 줄이 아닌 곳이 깨짐(`corrupt`), 세대가 DB와 다름(`generation_mismatch`)은 정해진 손 복구가 없다. 봇과 설치기는 멈춘 채로 둔다. 4.4 1의 `find` 출력(이름·크기·소유·모드)과 봇 로그의 `deletion_ledger_<사유>`·stage·errno를 모아 사람이 원인을 판단한다. 원장 내용은 옮기지 않는다. 원장을 버리고 새로 시작하는 것은 4.2와 같은 사용자 결정이다.
+
+설치기가 첫 초기화 중 "이 설치기가 만들지 않은 항목이 있다" 또는 "방금 만든 일반 파일이 아니다"로 멈췄으면, 빈 디렉터리를 본 뒤 그 이름을 봇 uid(디렉터리 소유자)가 만든 것이다. 봇 컨테이너 침해를 의심한다. 링크와 그 대상을 지우거나 고치지 않고, 봇을 멈춘 뒤(2절 3단계의 `suspended: true` PR) 4.4 1의 `find` 출력과 `sudo readlink`로 무엇을 가리키는지 기록해 사람이 판단한다. 같은 멈춤이 현관 원문 폴더(`--front-raw`)에서 나와도 같다.
 
 ## 5. 현관 원문 보관소 (`homelab-bot`, 시험 클러스터만)
 

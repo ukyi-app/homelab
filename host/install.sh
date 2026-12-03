@@ -737,10 +737,29 @@ resolve_bulk_device() {
   echo "    장치 ${BULK_DEV}, ext4, UUID ${uuid:-읽지 못함} (UUID는 대조용 출력이다. 저장소·공개 기록에 옮기지 않는다)"
 }
 
+# new_file_excl <경로> <다른 손 안내> <쓰기 실패 안내>: 표준 입력을 새 파일 <경로>로 쓴다. 못 쓰면 이유에 맞는 안내로 멈춘다.
+# 원장·원문 폴더는 봇 uid가 쓸 수 있어, 빈 폴더를 본 뒤 쓰기 전에 그 이름이 장치·FIFO를 가리키는 링크로 생길 수 있다.
+# bash noclobber(set -C)는 일반 파일이 아닌 대상을 그냥 열어 root로 링크 대상에 쓴다. dd conv=excl은 O_CREAT|O_EXCL이라
+# 이름이 이미 있으면(링크·끊긴 링크·FIFO 포함) 열지 않는다. 모드는 umask 077로 처음부터 0600이고 chmod는 하지 않는다
+# (chmod는 링크를 따라간다). 모드가 다르면 부르는 쪽 끝의 stat_problem이 멈춘다. 하드링크 바꿔치기는 막지 못한다.
+new_file_excl() {
+  local path="$1" other="$2" fail="$3"
+  if ! (umask 077 && dd of="$path" conv=excl status=none); then
+    # 쓰다가 실패했으면 이 설치기가 만든 일반 파일이 남는다. 그 밖의 것은 다른 손이 만든 것이다.
+    if [ -L "$path" ] || { [ -e "$path" ] && ! { [ -f "$path" ] && [ -O "$path" ]; }; }; then
+      die "${path} 자리에 이 설치기가 만들지 않은 항목이 있다(링크이거나 다른 종류). 열지 않고 멈춘다. ${other}"
+    fi
+    die "${path}를 만들지 못했다. ${fail}"
+  fi
+  # 만든 뒤 chown 전에 이름이 바꿔치기됐는지 본다. chown -h는 링크를 따라가지 않지만, 바뀐 것을 원장으로 받지 않는다.
+  { [ -f "$path" ] && [ ! -L "$path" ]; } \
+    || die "${path}가 방금 만든 일반 파일이 아니다(링크이거나 다른 종류). 소유를 바꾸지 않고 멈춘다. ${other}"
+}
+
 # 원장 디렉터리 초기화. 마운트 대조가 성공한 뒤에만 불린다.
 ledger_init() {
   local parent="${BULK_MOUNT}/${LEDGER_PARENT_REL}" dir="${BULK_MOUNT}/${LEDGER_DIR_REL}"
-  local f m p gen ts marker missing="" extra
+  local f m p gen ts marker other missing="" extra
   # 앞 단계와 사이에 마운트가 빠졌으면 루트 디스크에 만들게 된다. 만들기 직전에 다시 본다.
   p="$(bulk_mount_problem "$BULK_DEV")"
   [ -z "$p" ] || die "${p}. 원장 디렉터리를 만들지 않았다"
@@ -767,14 +786,11 @@ ledger_init() {
     marker="$(printf '{"format":"homelab-bot-deletion-ledger","version":1,"generation":"%s","initializedAt":"%s"}' "$gen" "$ts")"
     ledger_marker_ok "${marker}"$'\n' || die "만든 표식이 원장 계약 v1 형식이 아니다(generation ${gen}). 아무 파일도 만들지 않았다"
     # 원장 파일을 먼저, 표식을 마지막에 만든다. 중간에 끊기면 "표식 없음"이 남아 다음 실행과 봇이 멈춘다.
-    # set -C(noclobber): 그 사이 누가 만든 파일이 있으면 덮지 않고 실패한다. umask 077로 잠깐도 남이 읽지 못하게.
-    (umask 077 && set -C && : >"$f") || die "${f}를 만들지 못했다(이미 있으면 덮지 않는다)"
-    chown "$LEDGER_OWNER" "$f"
-    chmod 0600 "$f"
-    (umask 077 && set -C && printf '%s\n' "$marker" >"$m") \
-      || die "${m}를 만들지 못했다. ${LEDGER_FILE}만 남아 다음 실행은 멈춘다. restore.md의 T20 원장 절차를 따른다"
-    chown "$LEDGER_OWNER" "$m"
-    chmod 0600 "$m"
+    other="설치 중 원장 디렉터리에 다른 손(봇 uid)이 항목을 만들었다. 봇 컨테이너 침해를 의심한다. 링크·대상을 지우거나 고치지 말고 봇을 멈춘 뒤 확인한다(docs/runbooks-public/restore.md 4.5)"
+    new_file_excl "$f" "$other" "아무 원장 파일도 만들지 않았다" </dev/null
+    chown -h "$LEDGER_OWNER" "$f"
+    new_file_excl "$m" "$other" "다음 실행은 멈춘다. 디렉터리에 빈 ${LEDGER_FILE}만 있으면 docs/runbooks-public/restore.md 4.4, 아니면 4.5를 따른다" <<<"$marker"
+    chown -h "$LEDGER_OWNER" "$m"
     # 파일 내용과 각 디렉터리 항목을 디스크에 내린다(sync에 경로를 주면 그 파일·디렉터리를 fsync한다).
     # 봇은 표식이 있으면 초기화된 원장으로 믿으므로, 전원이 나가도 표식만 남고 원장 파일이 사라지면 안 된다.
     sync -- "$f" "$m" "$dir" "$parent" "$BULK_MOUNT"
@@ -808,7 +824,7 @@ bulk_ssd() {
     echo "    BULK_SSD_LABEL이 비어 있다(host/clusters/${CLUSTER}.env). 이 클러스터에는 삭제 원장 SSD가 없다. 건너뛴다"
     return 0
   fi
-  require_cmds blkid findmnt mount systemctl stat sync readlink find chown chmod install
+  require_cmds blkid findmnt mount systemctl stat sync readlink find chown install dd
   resolve_bulk_device
   fstab_want="$(bulk_fstab_line)"
   fl="$(fstab_bulk_lines)"
@@ -899,13 +915,10 @@ front_raw_dir_init() {
     ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     marker="$(printf '{"format":"homelab-bot-front-raw","version":1,"role":"%s","generation":"%s","initializedAt":"%s"}' "$role" "$gen" "$ts")"
     front_raw_marker_ok "${marker}"$'\n' "$role" || die "만든 표식이 표식 계약 v1 형식이 아니다(generation ${gen}). 아무 파일도 만들지 않았다"
-    # set -C(noclobber): 그 사이 누가 만든 파일이 있으면 덮지 않고 실패한다. umask 077로 잠깐도 남이 읽지 못하게.
-    (umask 077 && set -C && printf '%s\n' "$marker" >"$m") || die "${m}를 만들지 못했다(이미 있으면 덮지 않는다)"
-    # noclobber는 일반 파일이 아닌 대상(장치를 가리키는 링크 등)에는 쓰기를 허용한다. 폴더는 봇 uid 소유라 그 사이 링크가
-    # 생길 수 있고, chown·chmod는 링크를 따라가 대상의 소유·모드를 바꾼다. 그래서 바꾸기 전에 일반 파일인지 본다.
-    { [ -f "$m" ] && [ ! -L "$m" ]; } || die "${m}가 방금 쓴 일반 파일이 아니다(링크이거나 다른 종류). 소유·모드를 바꾸지 않고 멈춘다"
+    new_file_excl "$m" \
+      "설치 중 ${role} 폴더에 다른 손(봇 uid)이 항목을 만들었다. 봇 컨테이너 침해를 의심한다. 링크·대상을 지우거나 고치지 말고 봇을 멈춘 뒤 확인한다(docs/runbooks-public/restore.md 4.5)" \
+      "디스크·권한 오류를 확인한다. 폴더가 비어 있으면 다시 실행해 첫 초기화를 다시 한다" <<<"$marker"
     chown -h "$FRONT_RAW_OWNER" "$m"
-    chmod 0600 "$m"
     # 표식과 그 디렉터리 항목을 디스크에 내린다. 봇은 표식의 initializedAt보다 이른 시계를 믿지 않는다.
     sync -- "$m" "$dir" "$parent"
     echo "    첫 초기화(${role}): ${FRONT_RAW_MARKER} generation ${gen}, initializedAt ${ts}"
@@ -933,7 +946,7 @@ front_raw() {
     echo "    FRONT_RAW_HOST_DIR가 비어 있다(host/clusters/${CLUSTER}.env). 이 클러스터에는 현관 원문 폴더가 없다. 건너뛴다"
     return 0
   fi
-  require_cmds blkid findmnt stat sync readlink find chown chmod install date wc
+  require_cmds blkid findmnt stat sync readlink find chown install date wc dd
   primary="$FRONT_RAW_HOST_DIR"
   copy="${BULK_MOUNT}/${FRONT_RAW_COPY_REL}"
   # 사본 자리가 SSD인지. 마운트 안 된 BULK_MOUNT는 루트 디스크의 빈 디렉터리라 거기에 만들면 사본이 주 폴더와 같은 디스크로 샌다.
