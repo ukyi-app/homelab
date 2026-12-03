@@ -901,7 +901,10 @@ front_raw_dir_init() {
     front_raw_marker_ok "${marker}"$'\n' "$role" || die "만든 표식이 표식 계약 v1 형식이 아니다(generation ${gen}). 아무 파일도 만들지 않았다"
     # set -C(noclobber): 그 사이 누가 만든 파일이 있으면 덮지 않고 실패한다. umask 077로 잠깐도 남이 읽지 못하게.
     (umask 077 && set -C && printf '%s\n' "$marker" >"$m") || die "${m}를 만들지 못했다(이미 있으면 덮지 않는다)"
-    chown "$FRONT_RAW_OWNER" "$m"
+    # noclobber는 일반 파일이 아닌 대상(장치를 가리키는 링크 등)에는 쓰기를 허용한다. 폴더는 봇 uid 소유라 그 사이 링크가
+    # 생길 수 있고, chown·chmod는 링크를 따라가 대상의 소유·모드를 바꾼다. 그래서 바꾸기 전에 일반 파일인지 본다.
+    { [ -f "$m" ] && [ ! -L "$m" ]; } || die "${m}가 방금 쓴 일반 파일이 아니다(링크이거나 다른 종류). 소유·모드를 바꾸지 않고 멈춘다"
+    chown -h "$FRONT_RAW_OWNER" "$m"
     chmod 0600 "$m"
     # 표식과 그 디렉터리 항목을 디스크에 내린다. 봇은 표식의 initializedAt보다 이른 시계를 믿지 않는다.
     sync -- "$m" "$dir" "$parent"

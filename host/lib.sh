@@ -442,11 +442,14 @@ ledger_marker_ok() {
 
 # front_raw_marker_ok <파일 내용> <역할>: 현관 원문 표식 계약 v1이면 0. 정확히 한 줄 + 개행이고 키 순서까지 봇
 # (src/front-raw-store.ts parseFrontRawMarker)이 받는 모양과 같다. 역할은 primary(주 폴더) 또는 copy(사본)이다.
+# 시각은 꼴만으로는 02-30·24:00 같은 달력 밖 값이 통과한다. 봇은 파싱 뒤 같은 문자열로 돌아와야 받으므로 date로 왕복해 본다.
 front_raw_marker_ok() {
-  local re
-  re='^\{"format":"homelab-bot-front-raw","version":1,"role":"'"$2"'","generation":"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}","initializedAt":"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"\}'$'\n''$'
+  local re ts
+  re='^\{"format":"homelab-bot-front-raw","version":1,"role":"'"$2"'","generation":"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}","initializedAt":"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)"\}'$'\n''$'
   case "$2" in primary | copy) ;; *) return 1 ;; esac
-  [[ "$1" =~ $re ]]
+  [[ "$1" =~ $re ]] || return 1
+  ts="${BASH_REMATCH[1]}"
+  [ "$(date -u -d "$ts" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" = "$ts" ]
 }
 
 # path_dev <경로>: 경로가 놓인 파일시스템의 장치 번호. 원문 두 폴더가 다른 디스크인지 이 값으로 가른다.

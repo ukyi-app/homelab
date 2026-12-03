@@ -440,7 +440,7 @@ EOF
 
 - **원문 폴더는 지금 봇 파드에 붙지 않는다.** root가 PV·PVC·봇 env ConfigMap(`front-raw-env`)은 만들지만, 봇 Deployment에 붙이는 것은 실제 현관을 켜는 PR(O08 F4d)부터다(`platform/root/templates/_helpers.tpl` `homelab.frontRawOn`). 그 PR 전에 위 대조가 통과해 있어야 한다. 폴더가 없으면 봇 파드가 마운트(ContainerCreating)에서 멈춘다.
 - **만료 원문을 지우는 봇 밖 정리 작업은 아직 없다.** 봇 이미지에 정리 전용 진입점이 생긴 뒤 bot-slot의 CronJob으로 더한다. 그때까지 물리 삭제는 보관소를 연 봇의 1시간 정리뿐이다. 봇이 멈춰 있거나 보관소를 열지 못한 동안 만료 파일은 디스크에 남는다(읽기는 만료 정각부터 봇이 막는다).
-- **한계: 정리 작업도 원문을 읽을 수 있다.** 폴더 0700·파일 0600은 다른 uid만 막는다. 정리 작업은 봇과 같은 uid 65532로 돌아야 파일을 지울 수 있고, 같은 uid는 내용도 읽는다. 그래서 집행 자리는 파일 권한이 아니라 정리 컨테이너의 고정 명령(만료 머리 읽기 + unlink + 디렉터리 fsync)이고, 원장 볼륨·봇 자격·DB 접근을 주지 않는 것이다(CI `tools/ci/volume.ts` checkFrontRaw).
+- **한계: 정리 작업도 원문을 읽을 수 있다.** 폴더 0700·파일 0600은 다른 uid만 막는다. 정리 작업은 봇과 같은 uid 65532로 돌아야 파일을 지울 수 있고, 같은 uid는 내용도 읽는다. 그래서 집행 자리는 파일 권한이 아니라 정리 컨테이너의 고정 명령(만료 머리 읽기 + unlink + 디렉터리 fsync)이고, 원장 볼륨·봇 자격·DB 접근을 주지 않는 것이다. 지금 CI(`tools/ci/volume.ts` checkFrontRaw)가 정리 CronJob에서 보는 것은 원장 PVC·Secret 볼륨·Secret env뿐이다. 서비스 계정 토큰, 실행 uid, DB로 가는 네트워크 경로는 정리 CronJob을 더하는 PR에서 정하고 그 검사도 함께 더한다.
 - **원문 폴더를 끄거나 VM을 지울 때** PV·PVC는 `Prune=false,Delete=false`라 Argo CD가 지우지 않는다. 안의 원문은 VM 디스크와 함께 사라진다(6절). VM을 남긴 채 끄면 사람이 두 폴더의 원문을 지운다.
 
 - `--host-config`가 `enp1s0`을 다시 구성하는 약 2초 동안 SSH가 멈췄다 돌아온다. DHCP 예약이라 주소는 그대로다. 돌아오지 않으면 콘솔로 본다.

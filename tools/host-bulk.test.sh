@@ -503,6 +503,7 @@ fake_path_dev() {
 }
 
 # run_raw <케이스 디렉터리> [클러스터]: install.sh를 source해 front_raw만 부른다. 출력은 $D/out, 종료 코드는 $D/rc.
+# RAW_BEFORE에 함수 이름을 주면 source 뒤 front_raw 전에 그 서브셸 안에서 부른다(설치기 함수를 감싸는 시험용).
 run_raw() {
   local d="$1" cluster="${2:-t-raw}" rc=0
   (
@@ -514,6 +515,7 @@ run_raw() {
     if [ -n "$FRONT_RAW_HOST_DIR" ]; then FRONT_RAW_HOST_DIR="$(PRIMARY "$d")"; fi
     FSTAB="$d/fstab" TMPD="$d/tmpd" UUID_SRC="$d/uuid" FRONT_RAW_OWNER="$ME" FRONT_RAW_PARENT_OWNER="$ME"
     path_dev() { fake_path_dev "$@"; }
+    ${RAW_BEFORE:-:}
     front_raw
   ) >"$d/out" 2>&1 || rc=$?
   echo "$rc" >"$d/rc"
@@ -615,6 +617,32 @@ cp "$RAWOK/c.first" "$(PRIMARY "$D")/front-raw.json"
 chmod 0600 "$(PRIMARY "$D")/front-raw.json"
 run_raw "$D"
 expect "원문: 주 폴더에 사본 역할 표식이면 멈춤" "$D" rc:1 "out:primary 한 줄이 아니다"
+
+new_case raw-baddate
+raw_ready "$D"
+mkdir -p "$(PRIMARY "$D")"
+chmod 0755 "$(dirname "$(PRIMARY "$D")")"
+chmod 0700 "$(PRIMARY "$D")"
+sed -E 's/"initializedAt":"[^"]*"/"initializedAt":"2026-02-30T00:00:00Z"/' "$RAWOK/p.first" >"$(PRIMARY "$D")/front-raw.json"
+chmod 0600 "$(PRIMARY "$D")/front-raw.json"
+run_raw "$D"
+expect "원문: 표식 시각이 달력에 없는 날(02-30)이면 멈춤" "$D" rc:1 "out:primary 한 줄이 아니다"
+
+# link_marker_on_write: 빈 폴더 판정 뒤, 표식을 쓰기 전에 주 폴더 표식 자리를 /dev/null 링크로 바꾼다(봇 uid의 끼어들기 흉내).
+# noclobber는 장치를 가리키는 링크에는 쓰기를 허용하므로, 설치기가 chown·chmod 전에 멈춰야 한다.
+link_marker_on_write() {
+  eval "orig_$(declare -f front_raw_marker_ok)"
+  # 설치기의 front_raw_dir_init이 이 이름으로 부른다(shellcheck는 source한 쪽 호출을 보지 못한다).
+  # shellcheck disable=SC2329
+  front_raw_marker_ok() {
+    if [ "$2" = primary ] && [ ! -e "$m" ] && [ ! -L "$m" ]; then ln -s /dev/null "$m"; fi
+    orig_front_raw_marker_ok "$@"
+  }
+}
+new_case raw-link
+raw_ready "$D"
+RAW_BEFORE=link_marker_on_write run_raw "$D"
+expect "원문: 첫 초기화 중 표식 자리가 링크로 바뀌면 chown·chmod 전에 멈춤" "$D" rc:1 "out:방금 쓴 일반 파일이 아니다" "!out:첫 초기화(primary)"
 
 new_case raw-markermode
 raw_ready "$D"
