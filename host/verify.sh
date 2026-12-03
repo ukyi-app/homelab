@@ -7,7 +7,8 @@
 #   기본        정체성, 노드 Ready, k3s 버전, 라이브 node-args = 렌더한 k3s-config.yaml,
 #               serving cert SAN, local-retain StorageClass, 파드 egress(유닛, 규칙 파일, 대역, 커널 표),
 #               inotify 인스턴스 한도(설치된 sysctl 파일, 커널 값), 삭제 원장 SSD(마운트, fstab, 원장 디렉터리·
-#               파일 소유·모드, 표식 형식. BULK_SSD_LABEL이 빈 클러스터는 건너뜀), 샌드박스 프로필(containerd 판,
+#               파일 소유·모드, 표식 형식. BULK_SSD_LABEL이 빈 클러스터는 건너뜀), 현관 원문 폴더(두 폴더 소유·모드, 서로 다른
+#               장치, 표식 역할·형식. FRONT_RAW_HOST_DIR가 빈 클러스터는 건너뜀), 샌드박스 프로필(containerd 판,
 #               호스트 조건, 깔린 파일 소유·모드·해시, AppArmor enforce 적재), 작업 레인 볼륨(유닛, 마운트 원본·ext4·rw·크기,
 #               이미지 크기·할당·UUID, data 소유·모드), kubeconfig 권한.
 #   --identity  정체성만 본다. 파괴 명령(삭제, 복구, 제거) 앞에서 대상 클러스터를 확인할 때 쓴다.
@@ -401,6 +402,7 @@ main() {
   check_egress
   check_inotify
   check_bulk_ssd
+  check_front_raw
   check_sandbox_profiles
   check_task_state_volume
   check_tls_monitor
@@ -464,6 +466,58 @@ check_bulk_ssd() {
   fi
 }
 
+# 현관 원문 폴더(install.sh --front-raw). 읽기만 한다. 원문 파일의 이름·내용은 출력하지 않는다.
+# 사본 폴더는 SSD 마운트가 있을 때만 본다. 마운트가 없으면 루트 디스크 쪽에 사본 경로가 생겼는지 본다(봇이 사본을 루트 디스크에 쓰게 된다).
+# 두 폴더의 장치 번호가 같으면 봇이 쓰지 않는다(same_device). 표식은 0700 폴더 안이라 root만 읽는다.
+check_front_raw() {
+  local primary copy role dir p out
+  if [ -z "$FRONT_RAW_HOST_DIR" ]; then
+    ok "현관 원문 폴더: 이 클러스터는 쓰지 않는다(FRONT_RAW_HOST_DIR 빈 값)"
+    return
+  fi
+  primary="$FRONT_RAW_HOST_DIR"
+  copy="${BULK_MOUNT}/${FRONT_RAW_COPY_REL}"
+  p="$(bulk_mount_problem "")"
+  if [ -n "$p" ]; then
+    bad "현관 원문 사본 자리: ${p}. sudo host/install.sh --cluster ${CLUSTER} --bulk-ssd 뒤 --front-raw"
+    if [ -e "$copy" ] || [ -L "$copy" ]; then
+      bad "마운트 안 된 루트 디스크 쪽에 ${copy}가 있다. 봇이 사본을 주 폴더와 같은 디스크에 쓸 수 있다(봇은 같은 장치면 거절한다)"
+    fi
+    return
+  fi
+  p="$(stat_problem "$(stat -c '%u:%g %a %F' -- "$(dirname -- "$primary")" 2>/dev/null)" "$FRONT_RAW_PARENT_OWNER" 755 directory "$(dirname -- "$primary")")"
+  p+="$(stat_problem "$(stat -c '%u:%g %a %F' -- "$primary" 2>/dev/null)" "$FRONT_RAW_OWNER" 700 directory "$primary")"
+  p+="$(stat_problem "$(stat -c '%u:%g %a %F' -- "$(dirname -- "$copy")" 2>/dev/null)" "$FRONT_RAW_PARENT_OWNER" 755 directory "$(dirname -- "$copy")")"
+  p+="$(stat_problem "$(stat -c '%u:%g %a %F' -- "$copy" 2>/dev/null)" "$FRONT_RAW_OWNER" 700 directory "$copy")"
+  if [ -n "$p" ]; then
+    bad "현관 원문 폴더가 계약 v1과 다르다. sudo host/install.sh --cluster ${CLUSTER} --front-raw:"$'\n'"${p}"
+    return
+  fi
+  if [ "$(path_dev "$primary")" = "$(path_dev "$copy")" ]; then
+    bad "현관 원문 두 폴더(${primary}, ${copy})가 같은 장치다. 봇이 쓰지 않는다(same_device)"
+    return
+  fi
+  ok "현관 원문 폴더 ${primary}(주)·${copy}(사본, ${FRONT_RAW_OWNER} 0700, 서로 다른 장치)"
+  if ! as_root true; then
+    skip "현관 원문 표식: 0700 폴더 안이라 root만 읽는다. sudo -v 뒤 같은 터미널에서 다시 실행한다"
+    return
+  fi
+  for role in primary copy; do
+    if [ "$role" = primary ]; then dir="$primary"; else dir="$copy"; fi
+    p="$(stat_problem "$(as_root stat -c '%u:%g %a %F' -- "${dir}/${FRONT_RAW_MARKER}" 2>/dev/null)" "$FRONT_RAW_OWNER" 600 "regular file" "${dir}/${FRONT_RAW_MARKER}")"
+    if [ -n "$p" ]; then
+      bad "현관 원문 표식이 계약 v1과 다르다: ${p}"
+      continue
+    fi
+    read_exact out as_root cat -- "${dir}/${FRONT_RAW_MARKER}" 2>/dev/null || out=""
+    if front_raw_marker_ok "$out" "$role"; then
+      ok "현관 원문 표식 ${dir}/${FRONT_RAW_MARKER}(${FRONT_RAW_OWNER} 0600, 역할 ${role}, 형식 v1)"
+    else
+      bad "${dir}/${FRONT_RAW_MARKER}가 표식 계약 v1의 ${role} 한 줄이 아니다(역할이 다르거나 형식이 틀림)"
+    fi
+  done
+}
+
 # 실패가 하나라도 있으면 1, 실패 없이 미검증이 있으면 2, 모두 확인했을 때만 0.
 finish() {
   if [ "$FAILS" -gt 0 ]; then
@@ -476,6 +530,7 @@ finish() {
   log "verify 통과"
 }
 
-# tools/host-egress.test.sh(check_egress·finish), tools/host-k3s.test.sh(check_san·check_inotify), tools/host-sandbox-profiles.test.sh(check_sandbox_profiles),
+# tools/host-egress.test.sh(check_egress·finish), tools/host-k3s.test.sh(check_san·check_inotify), tools/host-bulk.test.sh(check_bulk_ssd·check_front_raw),
+# tools/host-sandbox-profiles.test.sh(check_sandbox_profiles),
 # tools/host-task-state.test.sh(check_task_state_volume)가 source한다. 그때는 main을 돌리지 않는다.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

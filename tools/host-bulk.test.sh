@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# host/install.sh --bulk-ssd와 verify.sh check_bulk_ssd의 시험(삭제 원장 SSD). ci가 부른다.
+# host/install.sh --bulk-ssd·--front-raw와 verify.sh check_bulk_ssd·check_front_raw의 시험(삭제 원장 SSD, 현관 원문 두 폴더). ci가 부른다.
 # root·실제 디스크·마운트 없이 돈다. 가짜 blkid·findmnt·mount·lsblk·systemctl·install·sudo와 임시 디렉터리
 # (가짜 fstab, 가짜 마운트 지점)를 쓴다. "마운트됨"은 가짜 findmnt가 상태 파일을 보고 답하는 것이다.
 # 실제 장치·fstab·systemd 마운트는 사람이 병합 뒤 sudo host/install.sh --cluster prod --bulk-ssd로 본다.
@@ -10,6 +10,9 @@
 #   원장: 비었으면 빈 deletions.jsonl과 계약 v1 표식을 0600으로 만든다. 둘 다 있으면 그대로(내용·generation 유지).
 #   비어 있지 않은데 하나라도 없으면 멈추고 만들지 않는다. 소유·모드·표식 형식이 다르면 고치지 않고 멈춘다.
 #   값: BULK_SSD_LABEL·BULK_MOUNT가 빈 클러스터는 건너뛴다. 하나만 채우거나 형식이 틀리면 load_cluster가 멈춘다.
+#   원문 폴더: SSD 마운트·fstab이 --bulk-ssd 상태일 때만 주 폴더(루트 디스크)·사본 폴더(SSD)를 0700으로 만들고, 비었으면 역할별 표식을
+#   0600으로 쓴다. 있으면 내용 그대로. 두 폴더가 같은 장치, 표식 없는 비지 않은 폴더, 모드·역할 다름은 고치지 않고 멈춘다.
+#   장치 번호는 path_dev를 바꿔 흉내 낸다(임시 디렉터리는 한 파일시스템에 있다).
 # 실행 틀(run_install·run_verify)은 시험마다 서브셸에서 값을 바꿔 서로 섞이지 않게 한다. 바깥으로 새지 않는 것이 의도다.
 # verify.sh가 source되며 정의하는 FAILS도 그 서브셸 안의 것이라 이 파일의 FAILS와 별개다.
 # shellcheck disable=SC2030,SC2031
@@ -105,6 +108,12 @@ mkenv t-root bulk-ssd /
 mkenv t-dotdot bulk-ssd /mnt/../etc
 mkenv t-space "bulk ssd" /mnt/bulk
 mkenv t-long "abcdefghijklmnopq" /mnt/bulk
+# 원문 폴더 값. 경로는 실행 틀이 임시 디렉터리로 바꾼다. 값 형식 시험은 그대로 쓴다.
+mkraw() { sed -e "s|^FRONT_RAW_HOST_DIR=.*|FRONT_RAW_HOST_DIR=\"$3\"|" "$TMP/host/clusters/$2.env" >"$TMP/host/clusters/$1.env"; }
+mkraw t-raw prod /var/lib/homelab-bot/front-raw
+mkraw t-raw-under prod /mnt/bulk/front-raw
+mkraw t-raw-nobulk t-empty /var/lib/homelab-bot/front-raw
+mkraw t-raw-short prod /front-raw
 
 # ------------------------------------------------------------------------------ 실행 틀
 # new_case <이름>: 새 가짜 루트. 장치 1개(ext4), 미마운트, 빈 마운트 지점, 기존 fstab 두 줄(끝 개행 없음).
@@ -482,6 +491,211 @@ if [ "$(id -u)" -ne 0 ]; then
     "FAILS=0 UNVERIFIED=1" "SKIP 원장 파일"
 fi
 
+# ------------------------------------------------------------------------------ 현관 원문 폴더(--front-raw)
+# 주 폴더는 케이스의 root/ 아래, 사본은 가짜 마운트 지점 아래다. path_dev는 마운트 지점 아래면 2, 아니면 1(서로 다른 디스크)을 낸다.
+# STUB_SAME_DEV면 모두 1(같은 디스크)이다.
+RAW_REL=root/var/lib/homelab-bot/front-raw
+PRIMARY() { printf '%s/%s' "$1" "$RAW_REL"; }
+COPY() { printf '%s/mnt/bulk/homelab-bot/front-raw-copy' "$1"; }
+fake_path_dev() {
+  if [ -z "${STUB_SAME_DEV:-}" ]; then case "$1" in "$BULK_MOUNT" | "$BULK_MOUNT"/*) echo 2; return ;; esac; fi
+  echo 1
+}
+
+# run_raw <케이스 디렉터리> [클러스터]: install.sh를 source해 front_raw만 부른다. 출력은 $D/out, 종료 코드는 $D/rc.
+# RAW_BEFORE에 함수 이름을 주면 source 뒤 front_raw 전에 그 서브셸 안에서 부른다(설치기 함수를 감싸는 시험용).
+run_raw() {
+  local d="$1" cluster="${2:-t-raw}" rc=0
+  (
+    export PATH="$STUB:$PATH" STUB_STATE="$d/state" STUB_LOG="$d/log" FAKE_UUID
+    # shellcheck source=../host/install.sh
+    . "$TMP/host/install.sh"
+    load_cluster "$cluster"
+    if [ -n "$BULK_MOUNT" ]; then BULK_MOUNT="$d/mnt/bulk"; fi
+    if [ -n "$FRONT_RAW_HOST_DIR" ]; then FRONT_RAW_HOST_DIR="$(PRIMARY "$d")"; fi
+    FSTAB="$d/fstab" TMPD="$d/tmpd" UUID_SRC="$d/uuid" FRONT_RAW_OWNER="$ME" FRONT_RAW_PARENT_OWNER="$ME"
+    path_dev() { fake_path_dev "$@"; }
+    ${RAW_BEFORE:-:}
+    front_raw
+  ) >"$d/out" 2>&1 || rc=$?
+  echo "$rc" >"$d/rc"
+}
+
+# raw_ready <케이스 디렉터리>: --bulk-ssd가 끝난 상태(fstab 줄, 마운트, 루트 쪽 /var/lib).
+raw_ready() { want_line "$1" >"$1/fstab"; mounted_now "$1"; mkdir -p "$1/root/var/lib"; }
+# noraw <케이스 디렉터리>: 원문 폴더가 하나도 생기지 않았다.
+noraw() { [ ! -e "$(PRIMARY "$1")" ] && [ ! -e "$(COPY "$1")" ]; }
+marker_re() { printf '^\\{"format":"homelab-bot-front-raw","version":1,"role":"%s","generation":"3f2a8c1e-5b7d-4e9a-8c0f-1a2b3c4d5e6f","initializedAt":"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"\\}\n\\.$' "$1"; }
+
+new_case raw-first
+raw_ready "$D"
+run_raw "$D"
+expect "원문 첫 실행: 두 폴더와 표식 첫 초기화, mount·fstab은 건드리지 않음" "$D" rc:0 want:1 backups:0 \
+  "out:첫 초기화(primary)" "out:첫 초기화(copy)" "!log:mount --" "!log:systemctl"
+P="$(PRIMARY "$D")" C="$(COPY "$D")"
+if [ "$(mode_of "$(dirname "$P")")" = 755 ] && [ "$(mode_of "$P")" = 700 ] && [ "$(mode_of "$C")" = 700 ] \
+  && [ "$(mode_of "$P/front-raw.json")" = 600 ] && [ "$(mode_of "$C/front-raw.json")" = 600 ]; then
+  pass "원문 첫 실행: 부모 0755, 두 폴더 0700, 표식 0600"
+else
+  fail "원문 첫 실행 모드: $(stat -c '%n %a' "$(dirname "$P")" "$P" "$C" "$P"/* "$C"/* 2>&1)"
+fi
+for r in primary copy; do
+  if [ "$r" = primary ]; then f="$P/front-raw.json"; else f="$C/front-raw.json"; fi
+  got="$(cat "$f"; printf .)"
+  re="$(marker_re "$r")"
+  if [[ "$got" =~ $re ]]; then pass "원문 첫 실행: ${r} 표식이 봇 계약 v1의 정확한 한 줄 + 개행"; else fail "원문 ${r} 표식: ${got}"; fi
+done
+cp "$P/front-raw.json" "$D/p.first"
+cp "$C/front-raw.json" "$D/c.first"
+# 봇이 쓴 것처럼 원문 파일과 시각 하한 파일을 둔다. 재실행은 이름·내용을 내지 않고 그대로 둔다.
+printf 'raw-secret-body\n' >"$P/0b6f1c3e-1d2a-4c5b-8e9f-0a1b2c3d4e5f"
+printf 'x\n' >"$C/front-raw-clock.json"
+run_raw "$D"
+expect "원문 재실행: 폴더·표식 그대로, 원문 파일 이름·내용 출력 없음" "$D" rc:0 "out:primary 폴더가 이미 있다" "out:copy 폴더가 이미 있다" \
+  "out:다른 항목 1개" "!out:첫 초기화" "!out:raw-secret-body" "!out:0b6f1c3e"
+if cmp -s "$P/front-raw.json" "$D/p.first" && cmp -s "$C/front-raw.json" "$D/c.first" && [ -s "$P/0b6f1c3e-1d2a-4c5b-8e9f-0a1b2c3d4e5f" ]; then
+  pass "원문 재실행: 표식·원문 파일을 덮거나 지우지 않음"
+else
+  fail "원문 재실행: 표식이나 원문 파일이 바뀌었다"
+fi
+RAWOK="$D"
+
+new_case raw-empty
+run_raw "$D" prod
+expect "원문 빈 값(운영): 건너뜀, blkid 없음" "$D" rc:0 "out:건너뛴다" "!log:blkid"
+if noraw "$D"; then pass "원문 빈 값: 폴더 없음"; else fail "원문 빈 값: 폴더가 생겼다"; fi
+
+new_case raw-unmounted
+want_line "$D" >"$D/fstab"
+mkdir -p "$D/root/var/lib"
+run_raw "$D"
+expect "원문: SSD 미마운트면 멈춤(--bulk-ssd 먼저), 아무것도 만들지 않음" "$D" rc:1 "out:마운트가 없다" "out:--bulk-ssd" "!log:mount --"
+if noraw "$D"; then pass "원문 미마운트: 두 폴더 모두 없음"; else fail "원문 미마운트: 폴더가 생겼다"; fi
+
+new_case raw-nofstab
+mounted_now "$D"
+mkdir -p "$D/root/var/lib"
+cp "$D/fstab" "$D/fstab.orig"
+run_raw "$D"
+expect "원문: fstab 줄 없음이면 멈춤, fstab을 바꾸지 않음" "$D" rc:1 "out:fstab의" "fstab=$D/fstab.orig"
+if noraw "$D"; then pass "원문 fstab 없음: 폴더 없음"; else fail "원문 fstab 없음: 폴더가 생겼다"; fi
+
+new_case raw-samedev
+raw_ready "$D"
+STUB_SAME_DEV=1 run_raw "$D"
+expect "원문: 주 폴더 자리가 SSD와 같은 장치면 멈춤" "$D" rc:1 "out:같은 장치다"
+if noraw "$D"; then pass "원문 같은 장치: 폴더 없음"; else fail "원문 같은 장치: 폴더가 생겼다"; fi
+
+new_case raw-mode
+raw_ready "$D"
+mkdir -p "$(PRIMARY "$D")"
+chmod 0755 "$(dirname "$(PRIMARY "$D")")" "$(PRIMARY "$D")"
+run_raw "$D"
+expect "원문: 주 폴더 모드 0755면 멈춤, 고치지 않음" "$D" rc:1 "out:755 directory (기대 ${ME} 700 directory)"
+if [ "$(mode_of "$(PRIMARY "$D")")" = 755 ] && [ ! -e "$(PRIMARY "$D")/front-raw.json" ] && [ ! -e "$(COPY "$D")" ]; then
+  pass "원문 모드 다름: chmod·표식·사본 없음"
+else
+  fail "원문 모드 다름: 무언가 바뀌었다"
+fi
+
+new_case raw-nomarker
+raw_ready "$D"
+mkdir -p "$(PRIMARY "$D")"
+chmod 0755 "$(dirname "$(PRIMARY "$D")")"
+chmod 0700 "$(PRIMARY "$D")"
+printf 'stray\n' >"$(PRIMARY "$D")/stray"
+run_raw "$D"
+expect "원문: 비어 있지 않은데 표식 없음이면 멈춤, 표식을 만들지 않음" "$D" rc:1 "out:front-raw.json가 없다(항목 1개)" "!out:stray"
+if [ ! -e "$(PRIMARY "$D")/front-raw.json" ]; then pass "원문 표식 없음: 표식을 만들지 않음"; else fail "원문 표식 없음: 표식이 생겼다"; fi
+
+new_case raw-role
+raw_ready "$D"
+mkdir -p "$(PRIMARY "$D")"
+chmod 0755 "$(dirname "$(PRIMARY "$D")")"
+chmod 0700 "$(PRIMARY "$D")"
+cp "$RAWOK/c.first" "$(PRIMARY "$D")/front-raw.json"
+chmod 0600 "$(PRIMARY "$D")/front-raw.json"
+run_raw "$D"
+expect "원문: 주 폴더에 사본 역할 표식이면 멈춤" "$D" rc:1 "out:primary 한 줄이 아니다"
+
+new_case raw-baddate
+raw_ready "$D"
+mkdir -p "$(PRIMARY "$D")"
+chmod 0755 "$(dirname "$(PRIMARY "$D")")"
+chmod 0700 "$(PRIMARY "$D")"
+sed -E 's/"initializedAt":"[^"]*"/"initializedAt":"2026-02-30T00:00:00Z"/' "$RAWOK/p.first" >"$(PRIMARY "$D")/front-raw.json"
+chmod 0600 "$(PRIMARY "$D")/front-raw.json"
+run_raw "$D"
+expect "원문: 표식 시각이 달력에 없는 날(02-30)이면 멈춤" "$D" rc:1 "out:primary 한 줄이 아니다"
+
+# link_marker_on_write: 빈 폴더 판정 뒤, 표식을 쓰기 전에 주 폴더 표식 자리를 /dev/null 링크로 바꾼다(봇 uid의 끼어들기 흉내).
+# noclobber는 장치를 가리키는 링크에는 쓰기를 허용하므로, 설치기가 chown·chmod 전에 멈춰야 한다.
+link_marker_on_write() {
+  eval "orig_$(declare -f front_raw_marker_ok)"
+  # 설치기의 front_raw_dir_init이 이 이름으로 부른다(shellcheck는 source한 쪽 호출을 보지 못한다).
+  # shellcheck disable=SC2329
+  front_raw_marker_ok() {
+    if [ "$2" = primary ] && [ ! -e "$m" ] && [ ! -L "$m" ]; then ln -s /dev/null "$m"; fi
+    orig_front_raw_marker_ok "$@"
+  }
+}
+new_case raw-link
+raw_ready "$D"
+RAW_BEFORE=link_marker_on_write run_raw "$D"
+expect "원문: 첫 초기화 중 표식 자리가 링크로 바뀌면 chown·chmod 전에 멈춤" "$D" rc:1 "out:방금 쓴 일반 파일이 아니다" "!out:첫 초기화(primary)"
+
+new_case raw-markermode
+raw_ready "$D"
+run_raw "$D"
+chmod 0644 "$(COPY "$D")/front-raw.json"
+run_raw "$D"
+expect "원문: 표식 모드 0644면 멈춤, 고치지 않음" "$D" rc:1 "out:표식의 소유·모드가 계약 v1과 다르다" "out:644"
+
+for c in "t-raw-under:BULK_MOUNT(/mnt/bulk) 아래다" "t-raw-nobulk:BULK_MOUNT가 비었다" "t-raw-short:두 단계 이상"; do
+  out="$(cd "$TMP" && bash -c '. "$1/host/lib.sh" && load_cluster "$2"' _ "$TMP" "${c%%:*}" 2>&1)" && rc=0 || rc=$?
+  if [ "$rc" -ne 0 ] && grep -qF -- "${c#*:}" <<<"$out"; then pass "원문 값 형식 ${c%%:*}: load_cluster가 멈춤"; else fail "원문 값 형식 ${c%%:*}: rc=${rc} ${out}"; fi
+done
+
+# run_raw_verify <케이스 디렉터리> [클러스터]: verify.sh를 source해 check_front_raw만 부른다.
+run_raw_verify() {
+  local d="$1" cluster="${2:-t-raw}"
+  (
+    export PATH="$STUB:$PATH" STUB_STATE="$d/state" STUB_LOG="$d/log"
+    # shellcheck source=../host/verify.sh
+    . "$TMP/host/verify.sh"
+    load_cluster "$cluster"
+    if [ -n "$BULK_MOUNT" ]; then BULK_MOUNT="$d/mnt/bulk"; fi
+    if [ -n "$FRONT_RAW_HOST_DIR" ]; then FRONT_RAW_HOST_DIR="$(PRIMARY "$d")"; fi
+    FSTAB="$d/fstab" FRONT_RAW_OWNER="$ME" FRONT_RAW_PARENT_OWNER="$ME"
+    path_dev() { fake_path_dev "$@"; }
+    check_front_raw
+    echo "FAILS=${FAILS} UNVERIFIED=${UNVERIFIED}"
+  ) 2>&1
+}
+
+vexpect "원문 정상: 폴더·장치·표식 둘 ok, 원문 파일 출력 없음" "$(run_raw_verify "$RAWOK")" "FAILS=0 UNVERIFIED=0" \
+  "서로 다른 장치" "역할 primary" "역할 copy" '!raw-secret-body' '!0b6f1c3e' '!FAIL '
+vexpect "원문 빈 값: 건너뜀" "$(run_raw_verify "$TMP/raw-empty" prod)" "FAILS=0 UNVERIFIED=0" "쓰지 않는다(FRONT_RAW_HOST_DIR 빈 값)"
+vexpect "원문 같은 장치: FAIL" "$(STUB_SAME_DEV=1 run_raw_verify "$RAWOK")" "FAILS=1" "같은 장치다"
+if [ "$(id -u)" -ne 0 ]; then
+  vexpect "원문 sudo 자격 없음: 표식은 SKIP(미검증)" "$(STUB_NO_SUDO=1 run_raw_verify "$RAWOK")" "FAILS=0 UNVERIFIED=1" "SKIP 현관 원문 표식"
+fi
+
+new_case v-raw-unmounted
+cp -R "$RAWOK/mnt" "$RAWOK/root" "$D/"
+want_line "$D" >"$D/fstab"
+vexpect "원문 미마운트 + 루트 쪽에 사본 경로: FAIL 둘" "$(run_raw_verify "$D")" "FAILS=2" "마운트가 없다" "루트 디스크 쪽에"
+
+new_case v-raw-role
+cp -R "$RAWOK/mnt" "$RAWOK/root" "$D/"
+want_line "$D" >"$D/fstab"
+mounted_now "$D"
+cp "$RAWOK/p.first" "$(COPY "$D")/front-raw.json"
+vexpect "원문 사본 폴더에 주 역할 표식: FAIL" "$(run_raw_verify "$D")" "FAILS=1" "copy 한 줄이 아니다"
+
+chmod 0750 "$(COPY "$D")"
+vexpect "원문 사본 폴더 모드 0750: FAIL" "$(run_raw_verify "$D")" "FAILS=1" "750 directory"
+
 # ------------------------------------------------------------------------------ 연결
 # 출력을 다 받은 뒤 grep에 넘긴다. 파이프로 이으면 grep -q가 먼저 끝날 때 pipefail이 실패로 읽는다.
 # shellcheck disable=SC2016
@@ -489,6 +703,25 @@ if grep -qw check_bulk_ssd <<<"$(bash -c '. "$1/host/verify.sh" && declare -f ma
   pass "verify main이 check_bulk_ssd를 부른다"
 else
   fail "verify main에 check_bulk_ssd가 없다"
+fi
+# shellcheck disable=SC2016
+if grep -qw check_front_raw <<<"$(bash -c '. "$1/host/verify.sh" && declare -f main' _ "$TMP")"; then
+  pass "verify main이 check_front_raw를 부른다"
+else
+  fail "verify main에 check_front_raw가 없다"
+fi
+# shellcheck disable=SC2016
+if grep -qw front_raw <<<"$(bash -c '. "$1/host/install.sh" && declare -f main' _ "$TMP")"; then
+  pass "install main이 --front-raw를 front_raw로 보낸다"
+else
+  fail "install main에 front_raw가 없다"
+fi
+# shellcheck disable=SC2016
+got="$(bash -c '. "$1/host/lib.sh" && load_cluster prod && printf "%s;" "$FRONT_RAW_HOST_DIR" && load_cluster vm && printf "%s" "$FRONT_RAW_HOST_DIR"' _ "$ROOT" 2>&1)" || true
+if [ "$got" = ";/var/lib/homelab-bot/front-raw" ]; then
+  pass "저장소 값: 운영 FRONT_RAW_HOST_DIR는 빈 값(건너뜀), vm은 루트 디스크 /var/lib/homelab-bot/front-raw"
+else
+  fail "저장소 원문 값이 다르다: ${got}"
 fi
 # shellcheck disable=SC2016
 if grep -qw bulk_ssd <<<"$(bash -c '. "$1/host/install.sh" && declare -f main' _ "$TMP")"; then

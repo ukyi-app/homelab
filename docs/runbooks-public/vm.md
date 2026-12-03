@@ -359,7 +359,7 @@ EOF
 
 ## 2. VM 안 호스트 단계
 
-`vmssh`로 들어가 VM 안에서 [bootstrap.md](bootstrap.md) 0.0(패키지, 작업 사본, main 일치)을 하고 1절을 `<이름>` = `vm`으로 한다. 순서는 1절과 같은 preflight → host-config → after → egress → sandbox-profiles → task-state-volume → tls-monitor → k3s → bulk-ssd → verify다. 1절이 기준이고, 1절의 순서가 바뀌면 이 블록도 같은 PR에서 고친다.
+`vmssh`로 들어가 VM 안에서 [bootstrap.md](bootstrap.md) 0.0(패키지, 작업 사본, main 일치)을 하고 1절을 `<이름>` = `vm`으로 한다. 순서는 1절과 같은 preflight → host-config → after → egress → sandbox-profiles → task-state-volume → tls-monitor → k3s → bulk-ssd → front-raw → verify다. 1절이 기준이고, 1절의 순서가 바뀌면 이 블록도 같은 PR에서 고친다.
 
 **먼저 원장 디스크를 ext4로 만든다(VM 안, VM을 만든 뒤 한 번).** `--bulk-ssd`는 포맷하지 않으므로 사슬 앞에 한다. 대상은 1.3이 만든 빈 가상 디스크 하나다. **루트 디스크를 고르지 않는다.** 장치 이름(`/dev/vdb`)은 순서로 바뀔 수 있어 쓰지 않고 1.4의 시리얼로 찾는다. 블록은 그 장치가 루트 디스크가 아니고 어디에도 마운트돼 있지 않으며, 20 GiB이고 파티션·파일시스템 서명이 없을 때만 포맷한다. 포맷 직전에 `lsblk` 표에서 대상 줄(SERIAL `homelab-vm-bulk`, 20G, FSTYPE 빈 칸, 마운트 없음)을 눈으로 확인하고 Enter를 누른다. 다른 줄이면 Ctrl+C로 멈춘다.
 
@@ -399,6 +399,7 @@ host/preflight.sh --cluster vm --before \
   && sudo host/install.sh --cluster vm --tls-monitor \
   && sudo host/install.sh --cluster vm --k3s \
   && sudo host/install.sh --cluster vm --bulk-ssd \
+  && sudo host/install.sh --cluster vm --front-raw \
   && host/verify.sh --cluster vm
 ```
 
@@ -419,6 +420,28 @@ root_src="$(findmnt -n -r -o SOURCE --mountpoint /)"
 echo "원장 디스크 대조 통과: ${mnt} <- ${dev}, 루트는 ${root_src}"
 EOF
 ```
+
+이어서 **현관 원문 두 폴더를 실제 장치와 대조한다**(D-234·D-235). `--front-raw`가 주 폴더(`FRONT_RAW_HOST_DIR`, VM 루트 디스크)와 사본 폴더(`/mnt/bulk/homelab-bot/front-raw-copy`, 원장 디스크)를 봇 uid 65532 소유 0700으로 만들고 비었을 때만 역할 표식 `front-raw.json`(0600)을 쓴다. 있으면 내용을 그대로 두고 대조만 한다. 봇은 표식이 없거나 역할·소유·모드가 다르거나 두 폴더가 같은 장치면 보관소를 열지 않는다. 원문 파일 이름·내용은 출력하지 않는다.
+
+```bash
+bash -euo pipefail <<'EOF'
+primary="$(. host/clusters/vm.env && echo "$FRONT_RAW_HOST_DIR")"
+copy="$(. host/clusters/vm.env && echo "$BULK_MOUNT")/homelab-bot/front-raw-copy"
+dev="$(readlink -e /dev/disk/by-id/virtio-homelab-vm-bulk)"
+# -T: 사본 폴더가 놓인 파일시스템의 원본. 원장 디스크여야 한다(마운트가 빠져 루트 쪽에 만들어졌으면 여기서 걸린다)
+[ "$(findmnt -n -r -o SOURCE -T "$copy")" = "$dev" ] || { echo "사본 폴더 ${copy}가 원장 디스크(${dev}) 위가 아니다"; exit 1; }
+[ "$(stat -c %d "$primary")" != "$(stat -c %d "$copy")" ] || { echo "주 폴더와 사본 폴더가 같은 장치다. 봇이 보관소를 열지 않는다"; exit 1; }
+for d in "$primary" "$copy"; do
+  [ "$(stat -c '%u %a' "$d")" = "65532 700" ] || { echo "${d}가 65532 0700이 아니다: $(stat -c '%u %a' "$d")"; exit 1; }
+done
+echo "원문 폴더 대조 통과: 주 ${primary}(루트 디스크), 사본 ${copy}(${dev})"
+EOF
+```
+
+- **원문 폴더는 지금 봇 파드에 붙지 않는다.** root가 PV·PVC·봇 env ConfigMap(`front-raw-env`)은 만들지만, 봇 Deployment에 붙이는 것은 실제 현관을 켜는 PR(O08 F4d)부터다(`platform/root/templates/_helpers.tpl` `homelab.frontRawOn`). 그 PR 전에 위 대조가 통과해 있어야 한다. 폴더가 없으면 봇 파드가 마운트(ContainerCreating)에서 멈춘다.
+- **만료 원문을 지우는 봇 밖 정리 작업은 아직 없다.** 봇 이미지에 정리 전용 진입점이 생긴 뒤 bot-slot의 CronJob으로 더한다. 그때까지 물리 삭제는 보관소를 연 봇의 1시간 정리뿐이다. 봇이 멈춰 있거나 보관소를 열지 못한 동안 만료 파일은 디스크에 남는다(읽기는 만료 정각부터 봇이 막는다).
+- **한계: 정리 작업도 원문을 읽을 수 있다.** 폴더 0700·파일 0600은 다른 uid만 막는다. 정리 작업은 봇과 같은 uid 65532로 돌아야 파일을 지울 수 있고, 같은 uid는 내용도 읽는다. 그래서 집행 자리는 파일 권한이 아니라 정리 컨테이너의 고정 명령(만료 머리 읽기 + unlink + 디렉터리 fsync)이고, 원장 볼륨·봇 자격·DB 접근을 주지 않는 것이다. 지금 CI(`tools/ci/volume.ts` checkFrontRaw)가 정리 CronJob에서 보는 것은 원장 PVC·Secret 볼륨·Secret env뿐이다. 서비스 계정 토큰, 실행 uid, DB로 가는 네트워크 경로는 정리 CronJob을 더하는 PR에서 정하고 그 검사도 함께 더한다.
+- **원문 폴더를 끄거나 VM을 지울 때** PV·PVC는 `Prune=false,Delete=false`라 Argo CD가 지우지 않는다. 안의 원문은 VM 디스크와 함께 사라진다(6절). VM을 남긴 채 끄면 사람이 두 폴더의 원문을 지운다.
 
 - `--host-config`가 `enp1s0`을 다시 구성하는 약 2초 동안 SSH가 멈췄다 돌아온다. DHCP 예약이라 주소는 그대로다. 돌아오지 않으면 콘솔로 본다.
 - **`--egress`는 VM 커널에 파드 egress 표 `inet homelab_egress`를 vm.env 값으로 올린다**(노드 `192.168.122.10`, 파드 `10.42.0.0/16`, 서비스 `10.43.0.0/16`, DNS는 `host/versions.env`의 `NODE_UPSTREAM_DNS`). 호스트에는 이름이 같은 운영 표(prod 값)와 격리 표 `inet homelab_vm`(1.2)이 따로 있다. 그래서 VM의 egress 확인(`verify`, `sudo nft list table inet homelab_egress`)은 VM 안에서 한다. 호스트에서 같은 이름을 보면 운영 표다.
@@ -478,6 +501,28 @@ pvc="$(kubectl -n app-homelab-bot get pvc deletion-ledger -o jsonpath='{.status.
 echo "원장 PV·PVC 바인딩 통과"
 EOF
 ```
+
+- **원문 PV 둘도 같은 방식으로 본다.** bot-slot이 만든 PVC `front-raw`·`front-raw-copy`가 각자의 PV(`homelab-bot-front-raw` → 주 폴더, `homelab-bot-front-raw-copy` → 사본 폴더)에 묶였는지다. 실제 폴더는 2절 대조가 본다.
+
+```bash
+bash -euo pipefail <<'EOF'
+export KUBECONFIG="$HOME/.kube/homelab-vm.yaml"
+host/verify.sh --cluster vm --identity
+node="$(. host/clusters/vm.env && echo "$NODE_NAME")"
+primary="$(. host/clusters/vm.env && echo "$FRONT_RAW_HOST_DIR")"
+copy="$(. host/clusters/vm.env && echo "$BULK_MOUNT")/homelab-bot/front-raw-copy"
+for pair in "front-raw ${primary}" "front-raw-copy ${copy}"; do
+  set -- $pair
+  pv="$(kubectl get pv "homelab-bot-$1" -o jsonpath='{.status.phase} {.spec.claimRef.namespace}/{.spec.claimRef.name} {.spec.local.path} {.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0]}')"
+  [ "$pv" = "Bound app-homelab-bot/$1 $2 ${node}" ] || { echo "원문 PV homelab-bot-$1이 기대와 다르다: ${pv}"; exit 1; }
+  pvc="$(kubectl -n app-homelab-bot get pvc "$1" -o jsonpath='{.status.phase} {.spec.volumeName}')"
+  [ "$pvc" = "Bound homelab-bot-$1" ] || { echo "원문 PVC $1이 기대와 다르다: ${pvc}"; exit 1; }
+done
+echo "원문 PV·PVC 바인딩 통과"
+EOF
+```
+
+- **원문 정리 확인(정리 작업이 생긴 뒤).** 봇·감독을 멈추고 실행 파드가 0인 상태에서 만료 표본을 남겨 두 폴더에서 함께 지워지는지, 마지막 성공 시각과 정리 지연·마운트 실패 경보가 오는지 본다. "지운 0건·남은 0건"만으로는 고장 난 정리기도 통과하므로 근거로 쓰지 않는다. 정리 작업이 없는 지금은 이 확인을 할 수 없다(2절 끝 목록).
 
 ## 6. 지우기 (호스트, sudo)
 

@@ -1,0 +1,7 @@
+# expect: fail
+# cluster: vm
+# match: cluster.frontRaw.copyPath is required with nodeName
+# 원문 볼륨 값을 반쯤 남긴다(사본 경로 없음). 주 폴더 PV만 생기면 봇은 두 폴더가 다 있어야 여는 보관소를 열지 못한다.
+cluster:
+  frontRaw:
+    copyPath: null

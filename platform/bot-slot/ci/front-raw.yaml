@@ -1,0 +1,11 @@
+# 현관 원문 볼륨을 켠 렌더. root 렌더는 cluster.frontRaw가 있는 클러스터(지금 vm)에서만 넘기므로, 이 파일이 켠 쪽의 kubeconform·정책 검사를 받는다.
+tailscale:
+  prefix: vm-
+kubernetesApi:
+  endpointCIDRs:
+    - 192.0.2.10/32
+frontRaw:
+  enabled: true
+  nodeName: vm-node
+  primaryPath: /var/lib/homelab-bot/front-raw
+  copyPath: /mnt/bulk/homelab-bot/front-raw-copy

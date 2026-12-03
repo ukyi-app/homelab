@@ -7,6 +7,7 @@
 #   sudo host/install.sh --cluster <이름> --k3s
 #   sudo host/install.sh --cluster <이름> --egress-off   (되돌리기: 파드 egress 규칙을 끄고 지운다)
 #   sudo host/install.sh --cluster <이름> --bulk-ssd     (삭제 원장 SSD 마운트와 원장 첫 초기화. 값이 빈 클러스터는 건너뜀)
+#   sudo host/install.sh --cluster <이름> --front-raw    (현관 원문 주 폴더·사본 폴더와 표식 첫 초기화. --bulk-ssd 뒤. 값이 빈 클러스터는 건너뜀)
 #   sudo host/install.sh --cluster <이름> --sandbox-profiles   (봇 작업 레인 worker와 node-exporter의 Localhost 프로필, containerd 기본 프로필의 덮개)
 #   sudo host/install.sh --cluster <이름> --task-state-volume  (봇 작업 레인의 2GiB 고정 크기 볼륨. 있는 이미지는 다시 포맷하지 않음)
 #   sudo host/install.sh --cluster <이름> --tls-monitor  (tailnet TLS 인증서 감시 타이머. tailnet에 들지 않는 클러스터는 디렉터리만)
@@ -26,6 +27,8 @@
 #   이미 떠 있고 봇만 열리지 않는다. 봇 원장 PV를 쓰기 전에는 한 번 끝나 있어야 한다.
 #   --host-config에 넣지 않은 까닭: 그 단계는 resolved·journald를 재시작하고 링크를 재구성한다. 마운트만
 #   다시 볼 때 그것까지 치르지 않는다.
+#   --front-raw는 --bulk-ssd 뒤에 돈다. 사본 폴더가 SSD 위라 마운트 대조가 먼저 끝나 있어야 하고, 이 단계는 마운트를 바꾸지 않는다.
+#   봇 파드에 두 폴더가 붙기(실제 현관을 켜는 PR) 전에 한 번 끝나 있어야 한다. 없으면 봇 파드가 마운트에서 멈춘다.
 # 각 모드는 확인을 모두 먼저 하고, 하나라도 실패하면 아무것도 바꾸지 않고 멈춘다.
 # 실패를 파이프나 || true로 삼키지 않는다. 삼키면 실패한 helm도 성공으로 찍힌다(L21).
 #
@@ -57,7 +60,7 @@ TARGETS=""
 NET_DROPINS=""
 KUBECONFIG_OUT=""
 
-usage() { die "사용: sudo host/install.sh --cluster <이름> --host-config|--egress|--k3s|--egress-off|--bulk-ssd|--sandbox-profiles|--task-state-volume|--tls-monitor"; }
+usage() { die "사용: sudo host/install.sh --cluster <이름> --host-config|--egress|--k3s|--egress-off|--bulk-ssd|--front-raw|--sandbox-profiles|--task-state-volume|--tls-monitor"; }
 cleanup() { [ -z "$TMPD" ] || rm -rf "$TMPD"; }
 trap cleanup EXIT
 
@@ -864,6 +867,103 @@ bulk_ssd() {
   echo "    다음: host/verify.sh --cluster ${CLUSTER} (sudo 없이. 원장 파일은 sudo -n으로 읽는다)"
 }
 
+# ---------------------------------------------------------------------------- --front-raw
+# 현관 원문 보관소의 두 폴더와 표식(D-201·D-234, 봇 src/front-raw-store.ts 표식 계약 v1). 주 폴더는 루트 디스크(FRONT_RAW_HOST_DIR),
+# 사본은 SSD(BULK_MOUNT 아래 FRONT_RAW_COPY_REL)다. 봇은 폴더·표식을 만들지 않고, 표식이 없거나 소유·권한·역할이 다르면 쓰지 않는다.
+# 이 단계는 마운트·fstab·포맷을 바꾸지 않는다. --bulk-ssd가 끝난 마운트를 대조만 하고, 아니면 아무것도 만들지 않고 멈춘다.
+# 이미 있는 폴더는 내용(원문 파일·시각 하한 파일)을 그대로 두고 소유·모드·표식만 대조한다. 다르면 고치지 않고 멈춘다.
+# 원문 파일의 이름·내용은 출력하지 않는다(개수만).
+
+# front_raw_dir_init <역할> <폴더>: 부모(root 0755)와 폴더(봇 uid 0700)를 없으면 만들고, 비었으면 표식을 처음 쓴다.
+front_raw_dir_init() {
+  local role="$1" dir="$2" parent m p gen ts marker n
+  parent="$(dirname -- "$dir")"
+  m="${dir}/${FRONT_RAW_MARKER}"
+  if [ ! -e "$parent" ] && [ ! -L "$parent" ]; then
+    install -d -m 0755 -o "${FRONT_RAW_PARENT_OWNER%:*}" -g "${FRONT_RAW_PARENT_OWNER#*:}" "$parent"
+    echo "    만듦 ${parent}"
+  fi
+  # 소유·모드가 다르면 고치지 않는다. 누가 왜 바꿨는지 모르는 채 chown하면 권한 사고를 덮는다.
+  p="$(stat_problem "$(stat -c '%u:%g %a %F' -- "$parent")" "$FRONT_RAW_PARENT_OWNER" 755 directory "$parent")"
+  [ -z "$p" ] || die "${p}. 고치지 않고 멈춘다"
+  if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
+    install -d -m 0700 -o "${FRONT_RAW_OWNER%:*}" -g "${FRONT_RAW_OWNER#*:}" "$dir"
+    echo "    만듦 ${dir}"
+  fi
+  # 봇은 폴더가 자기 uid 소유이고 정확히 0700일 때만 쓴다(group·other 비트, setgid도 거절).
+  p="$(stat_problem "$(stat -c '%u:%g %a %F' -- "$dir")" "$FRONT_RAW_OWNER" 700 directory "$dir")"
+  [ -z "$p" ] || die "${p}. 고치지 않고 멈춘다"
+
+  if [ -z "$(find "$dir" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+    gen="$(cat "$UUID_SRC")"
+    ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    marker="$(printf '{"format":"homelab-bot-front-raw","version":1,"role":"%s","generation":"%s","initializedAt":"%s"}' "$role" "$gen" "$ts")"
+    front_raw_marker_ok "${marker}"$'\n' "$role" || die "만든 표식이 표식 계약 v1 형식이 아니다(generation ${gen}). 아무 파일도 만들지 않았다"
+    # set -C(noclobber): 그 사이 누가 만든 파일이 있으면 덮지 않고 실패한다. umask 077로 잠깐도 남이 읽지 못하게.
+    (umask 077 && set -C && printf '%s\n' "$marker" >"$m") || die "${m}를 만들지 못했다(이미 있으면 덮지 않는다)"
+    # noclobber는 일반 파일이 아닌 대상(장치를 가리키는 링크 등)에는 쓰기를 허용한다. 폴더는 봇 uid 소유라 그 사이 링크가
+    # 생길 수 있고, chown·chmod는 링크를 따라가 대상의 소유·모드를 바꾼다. 그래서 바꾸기 전에 일반 파일인지 본다.
+    { [ -f "$m" ] && [ ! -L "$m" ]; } || die "${m}가 방금 쓴 일반 파일이 아니다(링크이거나 다른 종류). 소유·모드를 바꾸지 않고 멈춘다"
+    chown -h "$FRONT_RAW_OWNER" "$m"
+    chmod 0600 "$m"
+    # 표식과 그 디렉터리 항목을 디스크에 내린다. 봇은 표식의 initializedAt보다 이른 시계를 믿지 않는다.
+    sync -- "$m" "$dir" "$parent"
+    echo "    첫 초기화(${role}): ${FRONT_RAW_MARKER} generation ${gen}, initializedAt ${ts}"
+  elif [ ! -e "$m" ] && [ ! -L "$m" ]; then
+    # 봇은 표식 없는 폴더에 쓰지 않는다. 표식 없이 무언가 있으면 다른 손이 넣은 것이라, 표식으로 그것을 보관소로 받아들이지 않는다.
+    n="$(find "$dir" -mindepth 1 -maxdepth 1 -printf . | wc -c)"
+    die "${dir}가 비어 있지 않은데 ${FRONT_RAW_MARKER}가 없다(항목 ${n}개). 표식을 만들지 않고 멈춘다. 사람이 내용을 확인한다(docs/runbooks-public/vm.md 2절)"
+  else
+    echo "    ${role} 폴더가 이미 있다. 내용을 그대로 둔다"
+  fi
+
+  p="$(stat_problem "$(stat -c '%u:%g %a %F' -- "$m")" "$FRONT_RAW_OWNER" 600 "regular file" "$m")"
+  [ -z "$p" ] || die "표식의 소유·모드가 계약 v1과 다르다. 고치지 않고 멈춘다:"$'\n'"${p}"
+  read_exact marker cat -- "$m" || marker=""
+  front_raw_marker_ok "$marker" "$role" || die "${m}가 표식 계약 v1의 ${role} 한 줄이 아니다(역할이 다르거나 형식이 틀림). 고치지 않고 멈춘다"
+  n="$(find "$dir" -mindepth 1 -maxdepth 1 ! -name "$FRONT_RAW_MARKER" -printf . | wc -c)"
+  echo "    ${dir}: ${FRONT_RAW_OWNER} 0700, ${FRONT_RAW_MARKER} 0600 ${role}, 다른 항목 ${n}개"
+}
+
+front_raw() {
+  local primary copy p a dp dc
+
+  log "확인"
+  if [ -z "$FRONT_RAW_HOST_DIR" ]; then
+    echo "    FRONT_RAW_HOST_DIR가 비어 있다(host/clusters/${CLUSTER}.env). 이 클러스터에는 현관 원문 폴더가 없다. 건너뛴다"
+    return 0
+  fi
+  require_cmds blkid findmnt stat sync readlink find chown chmod install date wc
+  primary="$FRONT_RAW_HOST_DIR"
+  copy="${BULK_MOUNT}/${FRONT_RAW_COPY_REL}"
+  # 사본 자리가 SSD인지. 마운트 안 된 BULK_MOUNT는 루트 디스크의 빈 디렉터리라 거기에 만들면 사본이 주 폴더와 같은 디스크로 샌다.
+  resolve_bulk_device
+  [ "$(fstab_bulk_lines)" = "$(bulk_fstab_line)" ] \
+    || die "fstab의 ${BULK_MOUNT} 줄이 기대와 다르다. 먼저 sudo host/install.sh --cluster ${CLUSTER} --bulk-ssd. 원문 폴더를 만들지 않았다"
+  p="$(bulk_mount_problem "$BULK_DEV")"
+  [ -z "$p" ] || die "${p}. 먼저 sudo host/install.sh --cluster ${CLUSTER} --bulk-ssd. 원문 폴더를 만들지 않았다"
+  # 주 폴더 자리(있는 가장 가까운 조상)가 SSD와 같은 장치면 두 폴더가 한 디스크다(BULK_MOUNT로 가는 심링크·bind mount 등).
+  a="$primary"
+  while [ ! -e "$a" ] && [ ! -L "$a" ]; do a="$(dirname -- "$a")"; done
+  [ "$(path_dev "$a")" != "$(path_dev "$BULK_MOUNT")" ] \
+    || die "주 폴더 자리 ${a}가 ${BULK_MOUNT}와 같은 장치다. 주 폴더는 루트 디스크에 둔다. 원문 폴더를 만들지 않았다"
+
+  log "[1/2] 주 폴더(루트 디스크) ${primary}"
+  front_raw_dir_init primary "$primary"
+
+  log "[2/2] 사본 폴더(SSD) ${copy}"
+  # 앞 단계와 사이에 마운트가 빠졌으면 루트 디스크에 만들게 된다. 만들기 직전에 다시 본다.
+  p="$(bulk_mount_problem "$BULK_DEV")"
+  [ -z "$p" ] || die "${p}. 사본 폴더를 만들지 않았다"
+  front_raw_dir_init copy "$copy"
+
+  dp="$(path_dev "$primary")"
+  dc="$(path_dev "$copy")"
+  [ "$dp" != "$dc" ] || die "두 폴더가 같은 장치(${dp})다. 봇은 이 쌍을 쓰지 않는다(same_device). 사람이 경로와 마운트를 확인한다"
+  log "현관 원문 폴더 준비 완료"
+  echo "    다음: host/verify.sh --cluster ${CLUSTER} (sudo 없이. 표식은 0700 폴더 안이라 sudo -n으로 읽는다)"
+}
+
 # -------------------------------------------------------------------- --sandbox-profiles
 # 봇 작업 레인 worker의 Localhost seccomp·AppArmor 프로필, node-exporter의 AppArmor 프로필, containerd 기본 AppArmor 프로필의 덮개.
 # 만드는 법은 tools/sandbox-profiles/regen.sh다.
@@ -1111,7 +1211,7 @@ main() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --cluster) [ "$#" -ge 2 ] || usage; cluster="$2"; shift 2 ;;
-      --host-config | --egress | --egress-off | --k3s | --bulk-ssd | --sandbox-profiles | --task-state-volume | --tls-monitor) [ -z "$mode" ] || usage; mode="$1"; shift ;;
+      --host-config | --egress | --egress-off | --k3s | --bulk-ssd | --front-raw | --sandbox-profiles | --task-state-volume | --tls-monitor) [ -z "$mode" ] || usage; mode="$1"; shift ;;
       *) usage ;;
     esac
   done
@@ -1130,11 +1230,12 @@ main() {
     --egress-off) egress_off ;;
     --k3s) k3s_install ;;
     --bulk-ssd) bulk_ssd ;;
+    --front-raw) front_raw ;;
     --sandbox-profiles) sandbox_profiles ;;
     --task-state-volume) task_state_volume ;;
     --tls-monitor) tls_monitor ;;
   esac
 }
 
-# tools/host-*.test.sh가 check_install_time_keys·k3s_install·apply_services·bulk_ssd·sandbox_profiles·task_state_volume·tls_monitor를 쓰려고 source한다. 그때는 main을 돌리지 않는다.
+# tools/host-*.test.sh가 check_install_time_keys·k3s_install·apply_services·bulk_ssd·front_raw·sandbox_profiles·task_state_volume·tls_monitor를 쓰려고 source한다. 그때는 main을 돌리지 않는다.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

@@ -1,0 +1,106 @@
+{{- /*
+(5) 현관 원문 보관소의 두 볼륨(D-201·D-234, 봇 src/front-raw-store.ts). 주 폴더(루트 디스크)와 사본 폴더(SSD)를 정적 local PV 둘로 두고,
+봇 ns의 PVC 둘과 봇이 읽는 env ConfigMap까지 이 Application이 만든다. 원장(templates/deletion-ledger.yaml)과 달리 PVC도 여기서 만드는 까닭:
+클러스터별 값 길(root → bot-slot)이 이미 있고, 데이터 차트가 소유하면 그 차트의 새 판과 클러스터 한정 주입이 더 든다. 같은 PVC를 데이터
+차트가 함께 내지 않는다(이중 소유면 두 Application이 서로의 PVC를 덮고 지운다). platform 프로젝트는 모든 ns에 쓸 수 있다.
+봇 파드에 붙이는 것은 root의 붙이기 칸(platform/root/templates/_helpers.tpl homelab.frontDoorAttach)이고, 실제 현관을 켠 클러스터에서만이다.
+봇은 olive 링크가 켜졌을 때만 이 env를 읽는다. 그래서 링크를 켜기 전에는 이 PV·PVC가 묶이기만 하고 붙는 파드가 없다.
+값은 root가 cluster.frontRaw로 넘긴다(platform/root/templates/bot-slot.yaml). 값이 비면 아무것도 렌더하지 않는다(운영).
+봇 밖 정리 작업(만료 원문 삭제 CronJob)은 아직 없다. 봇 이미지에 정리 전용 진입점이 생긴 뒤 여기에 더한다(지금은 봇의 1시간 정리뿐이다).
+*/}}
+{{- with .Values.frontRaw }}
+{{- if .enabled }}
+{{- $app := $.Values.target.app }}
+{{- $ns := $.Values.target.namespace }}
+# 원장의 local-ledger와 따로 둔다. 원장 PVC 규칙(게시 서버 하나만, persistence로만)과 원문 PVC 규칙(붙이기 칸, 정리 작업)이 달라
+# ci(tools/ci/volume.ts)가 StorageClass로 둘을 가른다. no-provisioner라 이 클래스의 PVC는 아래 PV에만 묶인다.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: local-front-raw
+  labels:
+    {{- include "botSlot.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+provisioner: kubernetes.io/no-provisioner
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Retain
+allowVolumeExpansion: false
+{{- /*
+역할마다 PV 하나와 PVC 하나(주 front-raw, 사본 front-raw-copy).
+PV 원본은 호스트 폴더 하나다(봇 uid 65532 소유 0700, 안에 역할 표식 front-raw.json). 폴더·표식은 사람이 sudo host/install.sh --front-raw로만 만든다.
+함정: local PV는 경로가 없으면 마운트가 실패하지만, 사본 SSD가 빠진 채 루트 디스크에 같은 경로가 있으면 구분하지 못한다.
+그래서 설치기가 마운트를 확인한 뒤에만 사본 폴더를 만들고, 봇은 표식이 없거나 두 폴더가 같은 장치면 쓰지 않는다.
+Prune=false,Delete=false: bot-slot이나 이 파일을 지워도 PV·PVC가 남는다. 안의 원문은 정리 작업이나 봇이 기한에 지운다(Argo CD가 지우지 않는다).
+PVC가 남으므로 값을 껐다 다시 켜도 PV가 Released로 떨어지지 않고 같은 PV에 그대로 묶인다.
+claimRef는 이름·ns만 적는다. uid를 적으면 재구축 때 새 PVC에 묶이지 않는다. 용량은 표시일 뿐 상한이 아니다(봇이 한 건 크기를 묶는다).
+PVC는 volumeName으로 PV를 미리 골라 소비자가 없어도 Bound가 된다.
+*/}}
+{{- range $role := list "primary" "copy" }}
+{{- $suffix := ternary "" "-copy" (eq $role "primary") }}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ $app }}-front-raw{{ $suffix }}
+  labels:
+    {{- include "botSlot.labels" $ | nindent 4 }}
+    homelab.ukyi.app/volume: front-raw{{ $suffix }}
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  capacity:
+    storage: 1Gi
+  volumeMode: Filesystem
+  accessModes: ["ReadWriteOnce"]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: local-front-raw
+  claimRef:
+    namespace: {{ $ns }}
+    name: front-raw{{ $suffix }}
+  local:
+    path: {{ ternary $.Values.frontRaw.primaryPath $.Values.frontRaw.copyPath (eq $role "primary") }}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - {{ $.Values.frontRaw.nodeName }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: front-raw{{ $suffix }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "botSlot.labels" $ | nindent 4 }}
+    homelab.ukyi.app/volume: front-raw{{ $suffix }}
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: ["ReadWriteOnce"]
+  volumeMode: Filesystem
+  storageClassName: local-front-raw
+  volumeName: {{ $app }}-front-raw{{ $suffix }}
+  resources:
+    requests:
+      storage: 1Gi
+{{- end }}
+---
+# 봇 env(봇 src/front-raw-config.ts FRONT_RAW_KEYS). 값은 봇 컨테이너 안 경로이고, root 붙이기 칸의 두 claim mountPath와 같아야 한다
+# (platform/root/templates/_helpers.tpl homelab.frontDoorAttach). 차트가 달라 참조하지 못해 ci(tools/ci/volume.ts)가 붙인 렌더에서 짝을 본다.
+# 함정: 둘을 바꿔 적으면 봇은 역할 표식이 달라 보관소를 열지 않는다(marker_role). 하나만 있으면 봇이 기동을 거절한다.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: front-raw-env
+  namespace: {{ $ns }}
+  labels:
+    {{- include "botSlot.labels" $ | nindent 4 }}
+data:
+  FRONT_RAW_DIR: /var/lib/{{ $app }}/front-raw
+  FRONT_RAW_COPY_DIR: /var/lib/{{ $app }}/front-raw-copy
+{{- end }}
+{{- end }}

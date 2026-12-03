@@ -1,0 +1,39 @@
+# check: volume
+# expect: fail
+# rule: front-raw
+# match: 원문 PVC front-raw-copy가 없다
+# origin: app:homelab-bot[vm]
+# 주 폴더만 붙인다. 봇은 env 둘과 두 폴더가 다 있어야 보관소를 연다. 붙이기 칸은 둘을 함께 넣는다.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: front-raw-env
+  namespace: app-homelab-bot
+data:
+  FRONT_RAW_DIR: /var/lib/homelab-bot/front-raw
+  FRONT_RAW_COPY_DIR: /var/lib/homelab-bot/front-raw-copy
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: homelab-bot
+  namespace: app-homelab-bot
+  labels: {homelab.ukyi.app/chart: app-1.5.0}
+spec:
+  strategy: {type: Recreate}
+  replicas: 1
+  template:
+    metadata:
+      labels: {homelab.ukyi.app/app: homelab-bot}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65532}
+      containers:
+        - name: app
+          image: ghcr.io/ukyi-app/homelab-bot@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          envFrom:
+            - configMapRef: {name: front-raw-env}
+          volumeMounts:
+            - {name: claim-front-raw, mountPath: /var/lib/homelab-bot/front-raw}
+      volumes:
+        - name: claim-front-raw
+          persistentVolumeClaim: {claimName: front-raw}

@@ -13,7 +13,8 @@ IFACE_TOKEN='@NODE_IFACE@'
 CLUSTER_KEYS="NODE_NAME NODE_IP NODE_IFACE TAILNET_JOIN KUBE_CONTEXT POD_CIDR SERVICE_CIDR"
 # 비워 둘 수 있는 클러스터 값. TAILNET_DEVICE_NAME이 비면 NODE_NAME을 쓴다.
 # BULK_SSD_LABEL·BULK_MOUNT는 둘 다 비우거나 둘 다 채운다. 비면 SSD 단계(install --bulk-ssd, verify)를 건너뛴다.
-OPTIONAL_KEYS="TAILNET_DEVICE_NAME BULK_SSD_LABEL BULK_MOUNT"
+# FRONT_RAW_HOST_DIR가 비면 현관 원문 폴더 단계(install --front-raw, verify)를 건너뛴다. 채우면 BULK_*도 채워야 한다(사본이 그 아래다).
+OPTIONAL_KEYS="TAILNET_DEVICE_NAME BULK_SSD_LABEL BULK_MOUNT FRONT_RAW_HOST_DIR"
 COMMON_KEYS="INSTALL_K3S_VERSION SANDBOX_PROFILE_K3S SANDBOX_PROFILE_CONTAINERD TIMEZONE NODE_UPSTREAM_DNS"
 NODE_MAGICDNS=""
 # 파드 egress 규칙(install.sh --egress). 표 이름은 k3s·Tailscale의 표와 겹치지 않게 따로 둔다.
@@ -39,6 +40,17 @@ EGRESS_UNIT="/etc/systemd/system/${EGRESS_UNIT_NAME}"
   LEDGER_OWNER=65532:65532
   # 첫 초기화의 generation 원천. 시험이 바꾼다.
   UUID_SRC=/proc/sys/kernel/random/uuid
+}
+# 현관 원문 보관소의 두 폴더(봇 src/front-raw-store.ts의 표식 계약 v1). 주 폴더는 루트 디스크의 FRONT_RAW_HOST_DIR,
+# 사본은 BULK_MOUNT 아래 FRONT_RAW_COPY_REL이다. 봇은 두 폴더가 같은 장치(st_dev)면 쓰지 않으므로 사본을 SSD에 둔다.
+# 봇은 폴더·표식을 만들지 않고, 폴더가 봇 uid 소유 0700·표식이 0600·역할이 맞을 때만 쓴다. 첫 초기화는 install.sh --front-raw만 한다.
+# 경로는 PV(platform/bot-slot frontRaw)와 같은 값이고 ci가 대조한다. 소유는 tools/host-bulk.test.sh가 root 없이 돌리려고 바꾼다.
+# shellcheck disable=SC2034  # install.sh·verify.sh가 쓴다
+{
+  FRONT_RAW_COPY_REL=homelab-bot/front-raw-copy
+  FRONT_RAW_MARKER=front-raw.json
+  FRONT_RAW_PARENT_OWNER=0:0
+  FRONT_RAW_OWNER=65532:65532
 }
 # 샌드박스 프로필(install.sh --sandbox-profiles). 경로·소유는 tools/host-sandbox-profiles.test.sh가 root 없이 돌리려고 바꾼다.
 # seccomp는 kubelet이 <root-dir>/seccomp 아래에서 찾는다. 파드의 localhostProfile은 homelab/<파일>이다.
@@ -184,6 +196,17 @@ load_cluster() {
     [[ "$BULK_SSD_LABEL" =~ ^[A-Za-z0-9_-]{1,16}$ ]] || die "BULK_SSD_LABEL 형식이 아니다: ${BULK_SSD_LABEL}"
     # 루트(/)·상대 경로·..을 받지 않는다. 원장 경로가 이 아래에 붙는다.
     [[ "$BULK_MOUNT" =~ ^(/[A-Za-z0-9_-]+)+$ ]] || die "BULK_MOUNT는 /로 시작하는 절대 경로다(/ 자체, ., 공백 금지): ${BULK_MOUNT}"
+  fi
+  FRONT_RAW_HOST_DIR="${FRONT_RAW_HOST_DIR:-}"
+  if [ -n "$FRONT_RAW_HOST_DIR" ]; then
+    [ -n "$BULK_MOUNT" ] || die "FRONT_RAW_HOST_DIR가 있는데 BULK_MOUNT가 비었다(${file}). 원문 사본은 BULK_MOUNT 아래에 둔다"
+    # 마지막 단계가 표식을 담는 폴더이고 그 위가 부모다. 부모가 / 자체면 설치기가 / 의 소유·모드를 요구하게 된다.
+    [[ "$FRONT_RAW_HOST_DIR" =~ ^(/[A-Za-z0-9_-]+){2,}$ ]] \
+      || die "FRONT_RAW_HOST_DIR는 /로 시작하는 두 단계 이상의 절대 경로다(., 공백 금지): ${FRONT_RAW_HOST_DIR}"
+    # 주 폴더가 SSD 쪽이면 두 폴더가 같은 장치라 봇이 거절하고, SSD가 빠진 날 루트 디스크 쪽 빈 자리를 주 폴더로 볼 수 있다.
+    case "${FRONT_RAW_HOST_DIR}/" in
+      "${BULK_MOUNT}/"*) die "FRONT_RAW_HOST_DIR(${FRONT_RAW_HOST_DIR})가 BULK_MOUNT(${BULK_MOUNT}) 아래다. 주 폴더는 루트 디스크에 둔다" ;;
+    esac
   fi
 }
 
@@ -416,6 +439,22 @@ ledger_marker_ok() {
   re='^\{"format":"homelab-bot-deletion-ledger","version":1,"generation":"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}","initializedAt":"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"\}'$'\n''$'
   [[ "$1" =~ $re ]]
 }
+
+# front_raw_marker_ok <파일 내용> <역할>: 현관 원문 표식 계약 v1이면 0. 정확히 한 줄 + 개행이고 키 순서까지 봇
+# (src/front-raw-store.ts parseFrontRawMarker)이 받는 모양과 같다. 역할은 primary(주 폴더) 또는 copy(사본)이다.
+# 시각은 꼴만으로는 02-30·24:00 같은 달력 밖 값이 통과한다. 봇은 파싱 뒤 같은 문자열로 돌아와야 받으므로 date로 왕복해 본다.
+front_raw_marker_ok() {
+  local re ts
+  re='^\{"format":"homelab-bot-front-raw","version":1,"role":"'"$2"'","generation":"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}","initializedAt":"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)"\}'$'\n''$'
+  case "$2" in primary | copy) ;; *) return 1 ;; esac
+  [[ "$1" =~ $re ]] || return 1
+  ts="${BASH_REMATCH[1]}"
+  [ "$(date -u -d "$ts" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" = "$ts" ]
+}
+
+# path_dev <경로>: 경로가 놓인 파일시스템의 장치 번호. 원문 두 폴더가 다른 디스크인지 이 값으로 가른다.
+# tools/host-bulk.test.sh가 한 파일시스템의 임시 디렉터리로 돌리려고 바꾼다.
+path_dev() { stat -c '%d' -- "$1"; }
 
 # read_exact <변수> <명령...>: 명령 출력을 끝 개행까지 그대로 변수에 담는다. $(cat)은 끝 개행을 지워
 # "한 줄 + 개행"을 가릴 수 없다. 같은 이유로 이 함수의 결과도 $(...)로 받지 않고 변수로 넘긴다.

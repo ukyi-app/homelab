@@ -1,0 +1,115 @@
+# check: volume
+# expect: pass
+# origin: bot-slot[vm]:platform/bot-slot
+# 현관 원문 볼륨(시험 클러스터, 실제 현관 켬). SC·PV 둘·PVC 둘·env ConfigMap이 서로 가리키고, 봇 Deployment 하나가 붙이기 칸으로 둘을 함께 붙이며
+# env 두 값이 각 claim의 마운트 경로와 같다.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: local-front-raw
+  annotations: {argocd.argoproj.io/sync-options: "Prune=false,Delete=false"}
+provisioner: kubernetes.io/no-provisioner
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Retain
+allowVolumeExpansion: false
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: homelab-bot-front-raw
+  annotations: {argocd.argoproj.io/sync-options: "Prune=false,Delete=false"}
+spec:
+  capacity: {storage: 1Gi}
+  volumeMode: Filesystem
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: local-front-raw
+  claimRef: {namespace: app-homelab-bot, name: front-raw}
+  local: {path: /var/lib/homelab-bot/front-raw}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: kubernetes.io/hostname, operator: In, values: [vm-node]}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: homelab-bot-front-raw-copy
+  annotations: {argocd.argoproj.io/sync-options: "Prune=false,Delete=false"}
+spec:
+  capacity: {storage: 1Gi}
+  volumeMode: Filesystem
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: local-front-raw
+  claimRef: {namespace: app-homelab-bot, name: front-raw-copy}
+  local: {path: /mnt/bulk/homelab-bot/front-raw-copy}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: kubernetes.io/hostname, operator: In, values: [vm-node]}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: front-raw
+  namespace: app-homelab-bot
+  annotations: {argocd.argoproj.io/sync-options: "Prune=false,Delete=false"}
+spec:
+  accessModes: [ReadWriteOnce]
+  volumeMode: Filesystem
+  storageClassName: local-front-raw
+  volumeName: homelab-bot-front-raw
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: front-raw-copy
+  namespace: app-homelab-bot
+  annotations: {argocd.argoproj.io/sync-options: "Prune=false,Delete=false"}
+spec:
+  accessModes: [ReadWriteOnce]
+  volumeMode: Filesystem
+  storageClassName: local-front-raw
+  volumeName: homelab-bot-front-raw-copy
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: front-raw-env
+  namespace: app-homelab-bot
+data:
+  FRONT_RAW_DIR: /var/lib/homelab-bot/front-raw
+  FRONT_RAW_COPY_DIR: /var/lib/homelab-bot/front-raw-copy
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: homelab-bot
+  namespace: app-homelab-bot
+  labels: {homelab.ukyi.app/chart: app-1.5.0}
+spec:
+  strategy: {type: Recreate}
+  replicas: 1
+  template:
+    metadata:
+      labels: {homelab.ukyi.app/app: homelab-bot}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65532}
+      containers:
+        - name: app
+          image: ghcr.io/ukyi-app/homelab-bot@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          envFrom:
+            - configMapRef: {name: front-raw-env}
+          volumeMounts:
+            - {name: claim-front-raw, mountPath: /var/lib/homelab-bot/front-raw}
+            - {name: claim-front-raw-copy, mountPath: /var/lib/homelab-bot/front-raw-copy}
+      volumes:
+        - name: claim-front-raw
+          persistentVolumeClaim: {claimName: front-raw}
+        - name: claim-front-raw-copy
+          persistentVolumeClaim: {claimName: front-raw-copy}
