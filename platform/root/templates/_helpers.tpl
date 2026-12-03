@@ -81,15 +81,32 @@ bot-slot.yaml(봇 → 감독 현관 포트 egress). 따로 읽으면 봇이 없�
 {{- define "homelab.frontDoorApp" -}}homelab-bot{{- end }}
 
 {{/*
-현관 봇에 붙이는 칸(앱 차트 1.4.0 attach). 이름과 경로는 올리브 차트가 봇 ns에 내는 재료(platform/olive/templates/_helpers.tpl
+현관 원문 볼륨(D-201·D-234)을 봇에 붙일지. 켜짐이면 "on", 아니면 빈 문자열.
+실제 현관(homelab.frontDoorOn)이 켬이고 cluster.frontRaw.nodeName이 있을 때만 켬이다. 봇은 olive 링크가 켜졌을 때만 원문 env를 읽으므로
+링크 없이 붙이면 쓰지 않는 마운트가 봇 기동을 호스트 폴더에 묶는다. 그래서 PV·PVC·env(bot-slot, cluster.frontRaw만 보고 만든다)와 달리
+붙이기는 현관과 함께 켠다. 현관만 켜고 frontRaw가 없으면 봇은 보관소 없이 입력 갈래만 닫는다(봇 src/front-raw-config.ts).
+*/}}
+{{- define "homelab.frontRawOn" -}}
+{{- $raw := .Values.cluster.frontRaw | default dict -}}
+{{- if and (include "homelab.frontDoorOn" .) $raw.nodeName -}}on{{- end -}}
+{{- end }}
+
+{{/*
+현관 봇에 붙이는 칸(앱 차트 1.4.0 attach, claims는 1.5.0). 이름과 경로는 올리브 차트가 봇 ns에 내는 재료(platform/olive/templates/_helpers.tpl
 olive.frontDoor.*)와 짝이다. 차트가 달라 참조하지 못해 여기 다시 적고, CI(tools/ci/olive.ts olive-front-door)가 켠 렌더에서
 olive-link-env의 *_FILE 경로가 이 마운트의 항목으로 풀리는지, 원천이 그 재료인지 본다. 한쪽만 바꾸면 봇이 기동을 거절한다.
 items로 쓸 키만 붙인다: cert-manager Secret의 ca.crt는 신뢰 기준이 아니다(신뢰 묶음은 olive-link-files의 Git 값).
 subPath를 쓰지 않는다: kubelet은 subPath 마운트를 갱신하지 않아 봇이 갱신된 인증서를 다시 읽지 못한다(D-231).
+원문 볼륨(homelab.frontRawOn)이면 bot-slot이 만든 env ConfigMap front-raw-env와 PVC 둘을 더 붙인다. 두 mountPath는 그 ConfigMap의
+FRONT_RAW_DIR·FRONT_RAW_COPY_DIR 값과 같아야 하고(platform/bot-slot/templates/front-raw.yaml), CI(tools/ci/volume.ts)가 붙인 렌더에서 짝을 본다.
+함정: 앱 차트는 claims가 있으면 strategy Recreate를 요구한다(봇 values에 있다). 봇 보관소도 한 프로세스만 연다는 전제다.
 */}}
 {{- define "homelab.frontDoorAttach" -}}
 envFromConfigMaps:
   - olive-link-env
+{{- if include "homelab.frontRawOn" . }}
+  - front-raw-env
+{{- end }}
 files:
   - name: olive-link-tls
     secret: olive-front-door-tls
@@ -108,6 +125,15 @@ files:
     mountPath: /run/olive-link/signing
     items:
       - { key: EFFECT_SIGNING_KEY, path: EFFECT_SIGNING_KEY }
+{{- if include "homelab.frontRawOn" . }}
+claims:
+  - name: front-raw
+    claimName: front-raw
+    mountPath: /var/lib/homelab-bot/front-raw
+  - name: front-raw-copy
+    claimName: front-raw-copy
+    mountPath: /var/lib/homelab-bot/front-raw-copy
+{{- end }}
 {{- end }}
 
 {{/*

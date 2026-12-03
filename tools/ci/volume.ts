@@ -1,6 +1,7 @@
 // 앱 볼륨 검사(봇 기억 삭제 원장, 설계 C.5.5·C.8). 원장 계약 v1의 StorageClass·PV·PVC가 서로 맞는지, 원장을 게시 서버
 // Deployment 하나만 붙이는지, 공유 차트 앱이 PVC를 붙이면 Recreate·fsGroup 없음인지(단일 작성자, persistence와 붙이기 칸 claims),
 // 공유 차트 Job에 PVC가 없는지, 앱 ns에 직접 hostPath가 없는지 본다.
+// 현관 원문 볼륨(D-201·D-234)은 원장과 StorageClass로 갈라 따로 본다(checkFrontRaw).
 // 렌더 맥락(클러스터)마다 따로 잇는다. 운영과 VM은 같은 이름의 리소스를 따로 갖는다(policy.ts context).
 import { type Doc, type Violation } from "./lib";
 import { WORKLOAD_KINDS, context, expand, id, podSpec } from "./policy";
@@ -164,6 +165,199 @@ export function checkVolumes(input: Doc[]): Violation[] {
       if (spec.securityContext?.fsGroup !== undefined) push(d, "원장 PVC를 붙인 파드에 fsGroup을 두지 않는다(볼륨 권한이 0660·2770으로 바뀐다)");
     }
     if (users.length > 1) push(`${ctx} PVC/${CLAIM}`, `원장 PVC를 붙인 워크로드가 ${users.length}개다(${users.map((u) => `${u.obj.kind}/${u.obj.metadata?.name}`).join(", ")}). 게시 서버 하나만`);
+  }
+  return [...out, ...checkFrontRaw(input)];
+}
+
+// 현관 원문 보관소의 두 볼륨(D-201·D-234, platform/bot-slot/templates/front-raw.yaml, 봇 src/front-raw-store.ts).
+// 원장과 다른 점: PVC도 bot-slot이 만들고, 봇 Deployment에는 붙이기 칸(attach.claims)으로 붙고, 뒤에 정리 CronJob이 함께 붙을 수 있다.
+// 그래서 원장 규칙(게시 서버 Deployment 하나, persistence로만)에 넣지 않고 StorageClass local-front-raw로 갈라 여기서 본다.
+//   1. 켤 수 있는 클러스터: FRONT_RAW_CLUSTERS 밖 클러스터 렌더(운영)에는 원문 리소스가 하나도 없다(SC·PV·PVC·env ConfigMap·그것을 가리키는 파드·FRONT_RAW_ env).
+//   2. SC·PV·PVC: 원장과 같은 보호(Retain, no-provisioner, Prune=false,Delete=false, 노드 고정, claimRef 이름·ns만)에 더해, 역할마다 호스트 경로·PVC
+//      이름이 정해진 짝이고 두 PV는 같은 노드다. 클러스터 렌더에서 PVC는 둘이 함께 있고 각자 자기 PV를 고른다.
+//   3. 붙이는 쪽: 둘 중 하나만 붙이면 안 된다(봇은 env 둘이 다 있어야 연다). 공유 차트 앱은 Deployment 하나, replicas 0·1(보관소는 한 프로세스만
+//      연다는 전제), 붙이기 칸 볼륨(claim-<이름>)으로만, 앱 컨테이너 app만. 그 컨테이너는 env ConfigMap front-raw-env를 envFrom으로 받고, 그 값
+//      FRONT_RAW_DIR·FRONT_RAW_COPY_DIR가 각각 주·사본 claim의 마운트 경로와 같다(바꿔 적으면 봇이 역할 표식이 달라 열지 않는다).
+//      공유 차트 밖 워크로드는 정리 CronJob 하나만(concurrencyPolicy Forbid, 원장 PVC·Secret 없음). 같은 uid라 정리 작업도 원문을 읽을 수 있어
+//      집행 자리는 파일 권한이 아니라 정리 컨테이너의 고정 명령이고, 원장·봇 자격·DB 접근을 주지 않는 것으로 범위를 묶는다.
+export const FRONT_RAW_SC = "local-front-raw";
+export const FRONT_RAW_ENV_CM = "front-raw-env";
+// 역할 → PVC 이름·호스트 경로(host/lib.sh FRONT_RAW_COPY_REL, host/clusters/*.env FRONT_RAW_HOST_DIR, bot-slot schema)·봇 env 키(봇 src/front-raw-config.ts).
+export const FRONT_RAW = [
+  { role: "primary", claim: "front-raw", hostPath: "/var/lib/homelab-bot/front-raw", env: "FRONT_RAW_DIR" },
+  { role: "copy", claim: "front-raw-copy", hostPath: "/mnt/bulk/homelab-bot/front-raw-copy", env: "FRONT_RAW_COPY_DIR" },
+] as const;
+// 원문 볼륨을 둘 수 있는 클러스터(D-234: 지금은 시험 클러스터만). 운영 연결 PR이 platform/root/values-prod.yaml frontRaw와 이 표를 함께 바꾼다.
+export const FRONT_RAW_CLUSTERS = ["vm"];
+
+export function checkFrontRaw(input: Doc[]): Violation[] {
+  const docs = expand(input);
+  const out: Violation[] = [];
+  const push = (d: Doc | string, message: string) => out.push({ rule: "front-raw", where: typeof d === "string" ? d : id(d), message });
+  const byCtx = new Map<string, Doc[]>();
+  for (const d of docs) {
+    const c = context(d.origin);
+    byCtx.set(c, [...(byCtx.get(c) ?? []), d]);
+  }
+  const claimNames = new Set<string>(FRONT_RAW.map((r) => r.claim));
+  const hostPaths = new Set<string>(FRONT_RAW.map((r) => r.hostPath));
+  const envKeys = new Set<string>(FRONT_RAW.map((r) => r.env));
+
+  for (const [ctx, ds] of byCtx) {
+    const cluster = clusterOf(ds[0]?.origin ?? "");
+    const scs = ds.filter((d) => d.obj.kind === "StorageClass" && d.obj.metadata?.name === FRONT_RAW_SC);
+    const pvs = ds.filter((d) => d.obj.kind === "PersistentVolume");
+    const pvcs = ds.filter((d) => d.obj.kind === "PersistentVolumeClaim");
+    const rawPvs = pvs.filter((d) => d.obj.spec?.storageClassName === FRONT_RAW_SC || hostPaths.has(String(d.obj.spec?.local?.path ?? d.obj.spec?.hostPath?.path)));
+    const rawPvcs = pvcs.filter((d) => d.obj.spec?.storageClassName === FRONT_RAW_SC || claimNames.has(String(d.obj.metadata?.name)));
+    const envCms = ds.filter((d) => d.obj.kind === "ConfigMap" && (d.obj.metadata?.name === FRONT_RAW_ENV_CM || Object.keys(d.obj.data ?? {}).some((k) => envKeys.has(k))));
+    const isRaw = (c: string) => claimNames.has(c);
+    const workloads = ds.filter((d) => WORKLOAD_KINDS.has(d.obj.kind));
+    const refsOf = (spec: any) => {
+      const vols: any[] = spec?.volumes ?? [];
+      const claims = vols.filter((v) => v?.persistentVolumeClaim && isRaw(String(v.persistentVolumeClaim.claimName)));
+      const ctrs: any[] = [...(spec?.initContainers ?? []), ...(spec?.containers ?? [])];
+      const envFrom = ctrs.filter((c) => (c?.envFrom ?? []).some((e: any) => e?.configMapRef?.name === FRONT_RAW_ENV_CM));
+      const envDirect = ctrs.filter((c) => (c?.env ?? []).some((e: any) => envKeys.has(String(e?.name))));
+      return { claims, envFrom, envDirect };
+    };
+
+    // 1. 켤 수 있는 클러스터 밖(운영 렌더)에는 원문 리소스 0.
+    if (cluster !== undefined && !FRONT_RAW_CLUSTERS.includes(cluster)) {
+      for (const d of [...scs, ...rawPvs, ...rawPvcs, ...envCms]) push(d, `${cluster}에는 현관 원문 리소스를 두지 않는다(D-234: 지금은 ${FRONT_RAW_CLUSTERS.join(", ")}만, 표 tools/ci/volume.ts FRONT_RAW_CLUSTERS)`);
+      for (const d of workloads) {
+        const r = refsOf(podSpec(d.obj));
+        if (r.claims.length + r.envFrom.length + r.envDirect.length > 0) push(d, `${cluster}에서 현관 원문 볼륨·env를 가리킨다(D-234: 운영은 운영 연결 PR에서 붙인다)`);
+      }
+      continue;
+    }
+
+    // 2. SC·PV·PVC.
+    for (const d of scs) {
+      const o = d.obj;
+      if (o.provisioner !== "kubernetes.io/no-provisioner") push(d, `provisioner가 kubernetes.io/no-provisioner가 아니다(${o.provisioner}). 동적 생성이 원문을 다른 디스크에 만든다`);
+      if (o.volumeBindingMode !== "WaitForFirstConsumer") push(d, `volumeBindingMode가 WaitForFirstConsumer가 아니다(${o.volumeBindingMode})`);
+      if (o.reclaimPolicy !== "Retain") push(d, `reclaimPolicy가 Retain이 아니다(${o.reclaimPolicy})`);
+      if (o.allowVolumeExpansion === true) push(d, "allowVolumeExpansion을 켜지 않는다(local 볼륨은 확장되지 않는다)");
+      if (!protectedRes(d)) push(d, `${SYNC_OPTIONS}에 Prune=false,Delete=false가 없다`);
+    }
+    if (scs.length > 1) push(`${ctx} StorageClass/${FRONT_RAW_SC}`, "같은 렌더 맥락에 둘 이상이다");
+    const nodes = new Set<string>();
+    for (const d of rawPvs) {
+      const s = d.obj.spec ?? {};
+      if (s.storageClassName !== FRONT_RAW_SC) push(d, `원문 경로(${s.local?.path ?? s.hostPath?.path})의 PV는 StorageClass ${FRONT_RAW_SC}다(지금 ${s.storageClassName})`);
+      if (s.hostPath !== undefined) push(d, "hostPath PV를 쓰지 않는다. local(정적, 노드 고정)이어야 한다");
+      const want = FRONT_RAW.find((r) => r.hostPath === s.local?.path);
+      if (!want) push(d, `local.path가 원문 폴더(${[...hostPaths].join(", ")})가 아니다(${s.local?.path})`);
+      else if (s.claimRef?.name !== want.claim) push(d, `${want.role} 폴더 ${want.hostPath}의 PV는 PVC ${want.claim}에 묶는다(지금 claimRef.name ${s.claimRef?.name}). 바뀌면 봇이 역할 표식이 다른 폴더를 받는다`);
+      if (s.persistentVolumeReclaimPolicy !== "Retain") push(d, `persistentVolumeReclaimPolicy가 Retain이 아니다(${s.persistentVolumeReclaimPolicy})`);
+      if (JSON.stringify(s.accessModes) !== JSON.stringify(["ReadWriteOnce"])) push(d, `accessModes는 [ReadWriteOnce]다(${JSON.stringify(s.accessModes)})`);
+      if (s.volumeMode !== "Filesystem") push(d, `volumeMode가 Filesystem이 아니다(${s.volumeMode})`);
+      const terms: any[] = s.nodeAffinity?.required?.nodeSelectorTerms ?? [];
+      const e = terms[0]?.matchExpressions?.[0];
+      if (terms.length !== 1 || (terms[0]?.matchExpressions ?? []).length !== 1 || e?.key !== "kubernetes.io/hostname" || e?.operator !== "In" || !Array.isArray(e?.values) || e.values.length !== 1) {
+        push(d, "nodeAffinity는 kubernetes.io/hostname In [노드 하나] 하나여야 한다");
+      } else nodes.add(String(e.values[0]));
+      const refKeys = Object.keys(s.claimRef ?? {}).sort().join(",");
+      if (refKeys !== "name,namespace") push(d, `claimRef는 name·namespace만 적는다(지금 ${refKeys || "없음"}). uid를 고정하면 재구축 때 새 PVC에 묶이지 않는다`);
+      if (!protectedRes(d)) push(d, `${SYNC_OPTIONS}에 Prune=false,Delete=false가 없다`);
+      if (scs.length === 0) push(d, `같은 렌더 맥락에 StorageClass ${FRONT_RAW_SC}가 없다`);
+    }
+    if (nodes.size > 1) push(`${ctx} PersistentVolume(${FRONT_RAW_SC})`, `원문 PV 둘의 노드가 다르다(${[...nodes].join(", ")}). 봇 파드가 두 볼륨을 함께 붙일 노드가 없다`);
+    for (const r of FRONT_RAW) {
+      const n = rawPvs.filter((d) => d.obj.spec?.local?.path === r.hostPath).length;
+      if (n > 1) push(`${ctx} PersistentVolume(${r.hostPath})`, `같은 원문 폴더를 가리키는 PV가 ${n}개다`);
+    }
+    for (const d of rawPvcs) {
+      const s = d.obj.spec ?? {};
+      if (!claimNames.has(String(d.obj.metadata?.name))) push(d, `${FRONT_RAW_SC} PVC 이름은 ${[...claimNames].join("·")}다`);
+      if (s.storageClassName !== FRONT_RAW_SC) push(d, `원문 PVC ${d.obj.metadata?.name}의 storageClassName은 ${FRONT_RAW_SC}다(지금 ${s.storageClassName})`);
+      if (JSON.stringify(s.accessModes) !== JSON.stringify(["ReadWriteOnce"])) push(d, `accessModes는 [ReadWriteOnce]다(${JSON.stringify(s.accessModes)})`);
+      if (typeof s.volumeName !== "string" || s.volumeName === "") push(d, "volumeName으로 원문 PV를 정확히 고른다(다른 PV에 묶이지 않게)");
+      if (!protectedRes(d)) push(d, `${SYNC_OPTIONS}에 Prune=false,Delete=false가 없다. 값을 꺼도 claim이 남아야 PV가 Released로 떨어지지 않는다`);
+      if (cluster === undefined) continue; // 차트 시험 values 렌더에는 다른 차트의 PV가 없을 수 있다
+      const pv = pvs.find((p) => p.obj.metadata?.name === s.volumeName);
+      if (!pv) {
+        push(d, `같은 클러스터(${cluster})에 PV ${s.volumeName}가 없다. 원문 PVC가 Pending으로 남는다(platform/root/values-${cluster}.yaml의 cluster.frontRaw)`);
+        continue;
+      }
+      if (pv.obj.spec?.storageClassName !== s.storageClassName) push(d, `PV ${s.volumeName}의 storageClassName(${pv.obj.spec?.storageClassName})이 PVC(${s.storageClassName})와 다르다`);
+      const ref = pv.obj.spec?.claimRef ?? {};
+      if (ref.name !== d.obj.metadata?.name || ref.namespace !== nsOf(d)) push(d, `PV ${s.volumeName}의 claimRef(${ref.namespace}/${ref.name})가 이 PVC(${nsOf(d)}/${d.obj.metadata?.name})가 아니다`);
+      if (!(bytes(s.resources?.requests?.storage) <= bytes(pv.obj.spec?.capacity?.storage))) push(d, `요청 용량 ${s.resources?.requests?.storage}이 PV 용량 ${pv.obj.spec?.capacity?.storage}보다 크다(묶이지 않는다)`);
+    }
+    if (cluster !== undefined && rawPvcs.length > 0) {
+      for (const r of FRONT_RAW) {
+        const n = rawPvcs.filter((p) => p.obj.metadata?.name === r.claim).length;
+        if (n !== 1) push(`${ctx} PVC/${r.claim}`, `원문 PVC ${r.claim}가 ${n}개다. 주·사본 PVC는 하나씩 함께 있어야 한다(봇은 두 폴더가 다 있어야 연다)`);
+      }
+    }
+
+    // 3. 붙이는 쪽.
+    const users = { deploy: [] as Doc[], cron: [] as Doc[] };
+    for (const d of workloads) {
+      const spec = podSpec(d.obj) ?? {};
+      const r = refsOf(spec);
+      if (r.claims.length + r.envFrom.length + r.envDirect.length === 0) continue;
+      const ns = nsOf(d);
+      const sharedApp = String(d.obj.metadata?.labels?.["homelab.ukyi.app/chart"] ?? "").match(/^app-[0-9]/) !== null;
+      const mounted = new Set(r.claims.map((v) => String(v.persistentVolumeClaim.claimName)));
+      for (const x of FRONT_RAW) if (!mounted.has(x.claim)) push(d, `원문 PVC ${x.claim}가 없다(지금 ${[...mounted].join(", ") || "없음"}). 원문 볼륨·env는 주·사본 둘을 함께 붙인다`);
+      for (const c of r.envDirect) push(d, `컨테이너 ${c.name}의 env에 ${[...envKeys].join("·")}를 직접 둔다. 값은 bot-slot의 ConfigMap ${FRONT_RAW_ENV_CM} 하나로만 넘긴다(앱 values는 운영·VM 공용이다)`);
+      if (ns === "sandbox" || !ns?.startsWith("app-")) push(d, `원문 볼륨을 ${ns ?? "ns 없음"} 워크로드에 붙이지 않는다(작업자에는 원문이 보이지 않아야 한다)`);
+      const role = d.obj.spec?.template?.metadata?.labels?.["homelab.ukyi.app/role"];
+      if (role !== undefined) push(d, `원문 볼륨을 role ${role} 파드에 붙이지 않는다`);
+      if (sharedApp && d.obj.kind === "Deployment") {
+        users.deploy.push(d);
+        if (typeof d.obj.spec?.replicas !== "number" || d.obj.spec.replicas > 1) push(d, `원문 볼륨을 붙인 Deployment는 replicas 0 또는 1이다(지금 ${d.obj.spec?.replicas}). 보관소는 한 프로세스만 연다`);
+        for (const v of r.claims) if (!String(v.name).startsWith("claim-")) push(d, `원문 PVC ${v.persistentVolumeClaim.claimName}를 볼륨 ${v.name}로 붙인다. 붙이기 칸(attach.claims, 볼륨 claim-<이름>)으로만 붙인다`);
+        const app = (spec.containers ?? []).find((c: any) => c?.name === "app");
+        const ctrs: any[] = [...(spec.initContainers ?? []), ...(spec.containers ?? [])];
+        for (const c of ctrs) {
+          if (c === app) continue;
+          if ((c?.volumeMounts ?? []).some((m: any) => r.claims.some((v) => v.name === m?.name))) push(d, `컨테이너 ${c?.name}에 원문 볼륨이 붙었다(앱 컨테이너 app만)`);
+          if (r.envFrom.includes(c)) push(d, `컨테이너 ${c?.name}가 ${FRONT_RAW_ENV_CM}를 받는다(앱 컨테이너 app만)`);
+        }
+        if (!app || !r.envFrom.includes(app)) {
+          push(d, `앱 컨테이너 app이 ConfigMap ${FRONT_RAW_ENV_CM}를 envFrom으로 받지 않는다. 봇은 env가 없으면 원문 볼륨을 쓰지 않는다`);
+          continue;
+        }
+        const prefix = (app.envFrom ?? []).find((e: any) => e?.configMapRef?.name === FRONT_RAW_ENV_CM)?.prefix;
+        if (prefix !== undefined && prefix !== "") push(d, `envFrom ${FRONT_RAW_ENV_CM}에 prefix(${prefix})가 있다. 봇이 ${[...envKeys].join("·")}를 찾지 못한다`);
+        const cms = envCms.filter((c) => c.obj.metadata?.name === FRONT_RAW_ENV_CM && nsOf(c) === ns);
+        if (cms.length !== 1) {
+          push(d, `같은 ns(${ns})의 ConfigMap ${FRONT_RAW_ENV_CM}가 이 렌더에 ${cms.length}개다(하나여야 한다, bot-slot frontRaw). 없으면 컨테이너가 만들어지지 않는다`);
+          continue;
+        }
+        const data = cms[0].obj.data ?? {};
+        for (const x of FRONT_RAW) {
+          const vol = r.claims.find((v) => v.persistentVolumeClaim.claimName === x.claim);
+          if (!vol) continue; // 위에서 "없다"로 이미 걸렸다
+          const mounts = (app.volumeMounts ?? []).filter((m: any) => m?.name === vol?.name);
+          if (mounts.length !== 1 || mounts[0].readOnly === true || mounts[0].subPath !== undefined || mounts[0].subPathExpr !== undefined) {
+            push(d, `앱 컨테이너에 원문 PVC ${x.claim}의 읽기·쓰기 마운트(subPath 없음)가 하나 있어야 한다(지금 ${JSON.stringify(mounts)})`);
+            continue;
+          }
+          if (data[x.env] !== mounts[0].mountPath) push(d, `봇 env ${x.env}(${JSON.stringify(data[x.env])}, ConfigMap ${FRONT_RAW_ENV_CM})가 ${x.role} PVC ${x.claim}의 마운트 경로 ${mounts[0].mountPath}와 다르다. 봇은 역할 표식이 맞지 않으면 열지 않는다`);
+        }
+      } else if (!sharedApp && d.obj.kind === "CronJob") {
+        users.cron.push(d);
+        if (d.obj.spec?.concurrencyPolicy !== "Forbid") push(d, `원문 정리 CronJob의 concurrencyPolicy는 Forbid다(지금 ${d.obj.spec?.concurrencyPolicy}). 두 정리가 같은 폴더를 함께 열지 않는다`);
+        const vols: any[] = spec.volumes ?? [];
+        for (const v of vols) {
+          const c = v?.persistentVolumeClaim ? String(v.persistentVolumeClaim.claimName) : undefined;
+          if (c !== undefined && !isRaw(c)) push(d, `원문 정리 CronJob에 다른 PVC ${c}가 붙었다(정리 작업에는 원장·DB 볼륨을 주지 않는다)`);
+          if (v?.secret || v?.projected) push(d, `원문 정리 CronJob에 비밀·투영 볼륨 ${v.name}가 있다(봇 자격 없음)`);
+        }
+        for (const c of [...(spec.initContainers ?? []), ...(spec.containers ?? [])]) {
+          if ((c?.envFrom ?? []).some((e: any) => e?.secretRef) || (c?.env ?? []).some((e: any) => e?.valueFrom?.secretKeyRef)) push(d, `원문 정리 CronJob 컨테이너 ${c?.name}가 Secret을 받는다(봇 자격 없음)`);
+        }
+      } else {
+        push(d, `원문 볼륨·env는 공유 차트 앱 Deployment(붙이기 칸)와 정리 CronJob만 붙인다(지금 ${d.obj.kind}${sharedApp ? ", 공유 차트" : ""})`);
+      }
+    }
+    if (users.deploy.length > 1) push(`${ctx} PVC/front-raw`, `원문 볼륨을 붙인 Deployment가 ${users.deploy.length}개다(${users.deploy.map(id).join(", ")}). 봇 하나만`);
+    if (users.cron.length > 1) push(`${ctx} PVC/front-raw`, `원문 볼륨을 붙인 CronJob이 ${users.cron.length}개다(${users.cron.map(id).join(", ")}). 정리 작업 하나만`);
   }
   return out;
 }

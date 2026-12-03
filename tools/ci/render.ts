@@ -661,7 +661,7 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
     }
     // 원장·작업 레인 PV의 nodeAffinity 노드. 노드 이름이 다르면 PV에 묶인 파드가 어느 노드에도 뜨지 못한다. 값이 없으면 PV가 없다.
     const clusterValues = (Bun.YAML.parse(readFileSync(join(ROOT, vf), "utf8")) as any)?.cluster;
-    for (const key of ["deletionLedger", "taskStateVolume"]) {
+    for (const key of ["deletionLedger", "taskStateVolume", "frontRaw"]) {
       const pvNode = clusterValues?.[key]?.nodeName;
       if (pvNode === undefined) continue;
       const nodeName = existsSync(join(ROOT, env)) ? readFileSync(join(ROOT, env), "utf8").match(/^NODE_NAME=["']?([a-z0-9-]+)["']?\s*$/m)?.[1] : undefined;
@@ -677,6 +677,26 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
       else if (!ledgerRel) fail(vf, "host/lib.sh에서 LEDGER_DIR_REL을 읽지 못했다(cluster.deletionLedger.path 대조 기준)");
       else if (ledger.path !== `${bulkMount}/${ledgerRel}`) {
         fail(vf, `cluster.deletionLedger.path는 ${bulkMount}/${ledgerRel}(${env}의 BULK_MOUNT + host/lib.sh LEDGER_DIR_REL)이다. 지금 ${JSON.stringify(ledger.path)}`);
+      }
+    }
+    // 현관 원문 PV 경로(D-234). 주 폴더는 그 클러스터 호스트의 FRONT_RAW_HOST_DIR(루트 디스크), 사본은 BULK_MOUNT 아래 host/lib.sh FRONT_RAW_COPY_REL(SSD)이고
+    // install.sh --front-raw가 둘을 만든다. 값과 호스트 키는 함께 채우거나 함께 비운다. 값만 있으면 설치기가 건너뛰어 PV가 없는 폴더를 가리켜
+    // 현관을 켠 날 봇 파드가 마운트에서 멈추고, 호스트 키만 있으면 아무도 정리하지 않는 원문 폴더가 생긴다.
+    const raw = clusterValues?.frontRaw ?? {};
+    const envText = existsSync(join(ROOT, env)) ? readFileSync(join(ROOT, env), "utf8") : "";
+    const rawHost = envText.match(/^FRONT_RAW_HOST_DIR=["']?([^"'\s]*)["']?\s*$/m)?.[1];
+    if (clusterValues?.frontRaw === undefined) fail(vf, "cluster.frontRaw가 없다. 끈 클러스터도 빈 값({})으로 둔다(두 값 파일의 키 모양이 같다)");
+    if (rawHost === undefined) fail(vf, `${env}에 FRONT_RAW_HOST_DIR 줄이 없다. 끈 클러스터도 빈 값으로 둔다(두 env 파일의 키가 같다)`);
+    else if (Object.keys(raw).length === 0) {
+      if (rawHost !== "") fail(vf, `cluster.frontRaw가 비었는데 ${env}의 FRONT_RAW_HOST_DIR가 ${rawHost}다. 둘을 함께 채우거나 함께 비운다`);
+    } else {
+      const bulkMount = envText.match(/^BULK_MOUNT=["']?([^"'\s]*)["']?\s*$/m)?.[1];
+      const copyRel = readFileSync(join(ROOT, "host/lib.sh"), "utf8").match(/^\s*FRONT_RAW_COPY_REL=([A-Za-z0-9/_-]+)\s*$/m)?.[1];
+      if (raw.primaryPath !== rawHost) fail(vf, `cluster.frontRaw.primaryPath는 ${env}의 FRONT_RAW_HOST_DIR(${rawHost || "빈 값"})이다. 지금 ${JSON.stringify(raw.primaryPath)}`);
+      if (!bulkMount) fail(vf, `cluster.frontRaw가 있는데 ${env}의 BULK_MOUNT가 비었거나 읽지 못했다. 원문 사본 디스크가 마운트되지 않는다`);
+      else if (!copyRel) fail(vf, "host/lib.sh에서 FRONT_RAW_COPY_REL을 읽지 못했다(cluster.frontRaw.copyPath 대조 기준)");
+      else if (raw.copyPath !== `${bulkMount}/${copyRel}`) {
+        fail(vf, `cluster.frontRaw.copyPath는 ${bulkMount}/${copyRel}(${env}의 BULK_MOUNT + host/lib.sh FRONT_RAW_COPY_REL)이다. 지금 ${JSON.stringify(raw.copyPath)}`);
       }
     }
   }

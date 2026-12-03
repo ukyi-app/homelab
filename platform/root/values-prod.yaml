@@ -51,6 +51,14 @@ cluster:
     nodeName: nuc-15-pro
     path: /mnt/bulk/homelab-bot/deletion-ledger
 
+  # 현관 원문 보관소의 두 볼륨(D-201·D-234). bot-slot이 nodeName이 있을 때만 StorageClass local-front-raw, 정적 local PV 둘, 봇 ns의
+  # PVC 둘과 봇 env ConfigMap front-raw-env를 만든다(platform/bot-slot/templates/front-raw.yaml). 봇 파드에 붙이는 것은 실제 현관(olive.frontDoor)도
+  # 켠 클러스터에서만이다(templates/_helpers.tpl homelab.frontDoorAttach). 운영은 운영 연결 PR까지 비운다(D-234). 비우면 운영 렌더가 이 블록이 없을 때와 같다.
+  # 값: nodeName은 host/clusters/<클러스터>.env의 NODE_NAME, primaryPath는 같은 파일의 FRONT_RAW_HOST_DIR(루트 디스크),
+  # copyPath는 BULK_MOUNT + host/lib.sh FRONT_RAW_COPY_REL(SSD)이고 ci가 셋을 대조한다. 켤 수 있는 클러스터 표는 tools/ci/volume.ts FRONT_RAW_CLUSTERS다.
+  # 폴더와 표식은 사람이 sudo host/install.sh --cluster <클러스터> --front-raw로 만든다(--bulk-ssd 뒤).
+  frontRaw: {}
+
   # 봇 작업 레인 2GiB 고정 크기 볼륨의 노드(platform/sandbox PV worker-task-state). host/clusters/prod.env의 NODE_NAME이고 ci가 대조한다.
   # 볼륨은 사람이 sudo host/install.sh --task-state-volume으로 만든다. task.enabled가 꺼져 있으면 이 값을 쓰는 리소스가 없다.
   taskStateVolume:

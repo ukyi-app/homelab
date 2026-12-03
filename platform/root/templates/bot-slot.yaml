@@ -3,8 +3,9 @@
 작은 Helm 차트 platform/bot-slot이고 대상 값 target은 그 차트의 values.yaml에 둔다(지금 봇 ns).
 대상 ns를 만들지 않는다(CreateNamespace 없음). 봇 ns는 앱 Application(ApplicationSet apps, wave 0)이 만든다.
 클러스터 값은 cluster.kubernetesApi.endpointCIDRs(봇 파드 → Kubernetes API egress, T16b D8), cluster.deletionLedger(원장 PV),
-cluster.tailscale.prefix(R08 tailnet 이름 접두), cluster.r08.enabled(R08 수신 경로)만 넘긴다. target은 넘기지 않는다.
-deletionLedger는 nodeName이 있을 때만, r08은 enabled가 true일 때만 enabled: true로 넘기고, 아니면(VM의 r08) 키를 넘기지 않아 bot-slot 기본값(꺼짐)이 그대로다.
+cluster.tailscale.prefix(R08 tailnet 이름 접두), cluster.r08.enabled(R08 수신 경로), cluster.frontRaw(현관 원문 볼륨)만 넘긴다. target은 넘기지 않는다.
+deletionLedger·frontRaw는 nodeName이 있을 때만, r08은 enabled가 true일 때만 enabled: true로 넘기고, 아니면(VM의 r08, 운영의 frontRaw) 키를 넘기지 않아
+bot-slot 기본값(꺼짐)이 그대로다.
 oliveLink(봇 → 감독 현관 포트 egress)도 실제 현관(_helpers.tpl homelab.frontDoorOn)이 켬일 때만 enabled: true로 넘긴다. 운영은 늘 꺼짐이다.
 켜기: values.yaml의 components.botSlot.enabled를 true로 바꾼다. 꺼져 있으면 아무것도 렌더하지 않는다.
 */}}
@@ -13,6 +14,7 @@ oliveLink(봇 → 감독 현관 포트 egress)도 실제 현관(_helpers.tpl hom
 {{- $ledger := .Values.cluster.deletionLedger | default dict }}
 {{- $ts := .Values.cluster.tailscale | default dict }}
 {{- $r08 := .Values.cluster.r08 | default dict }}
+{{- $raw := .Values.cluster.frontRaw | default dict }}
 {{- /* 운영 접두는 빈 문자열이라 required를 쓸 수 없다. 키가 있는지로 확인한다. */}}
 {{- if not (hasKey $ts "prefix") }}
 {{- fail "cluster.tailscale.prefix is missing in values-<cluster>.yaml (prod \"\", vm \"vm-\")" }}
@@ -50,6 +52,13 @@ spec:
           enabled: true
           nodeName: {{ $ledger.nodeName | quote }}
           path: {{ required "cluster.deletionLedger.path is required with nodeName" $ledger.path | quote }}
+        {{- end }}
+        {{- if $raw.nodeName }}
+        frontRaw:
+          enabled: true
+          nodeName: {{ $raw.nodeName | quote }}
+          primaryPath: {{ required "cluster.frontRaw.primaryPath is required with nodeName" $raw.primaryPath | quote }}
+          copyPath: {{ required "cluster.frontRaw.copyPath is required with nodeName" $raw.copyPath | quote }}
         {{- end }}
   destination:
     server: https://kubernetes.default.svc

@@ -1,0 +1,31 @@
+# check: volume
+# expect: fail
+# rule: front-raw
+# match: concurrencyPolicy는 Forbid
+# origin: bot-slot[vm]:platform/bot-slot
+# 원문 정리 CronJob이 겹쳐 돌 수 있다. 두 정리가 같은 폴더를 함께 열면 봇 보관소의 "한 프로세스만 연다" 전제가 깨진다.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: front-raw-purge
+  namespace: app-homelab-bot
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Allow
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext: {runAsNonRoot: true, runAsUser: 65532}
+          containers:
+            - name: purge
+              image: ghcr.io/ukyi-app/homelab-bot@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+              volumeMounts:
+                - {name: primary, mountPath: /var/lib/homelab-bot/front-raw}
+                - {name: copy, mountPath: /var/lib/homelab-bot/front-raw-copy}
+          volumes:
+            - name: primary
+              persistentVolumeClaim: {claimName: front-raw}
+            - name: copy
+              persistentVolumeClaim: {claimName: front-raw-copy}

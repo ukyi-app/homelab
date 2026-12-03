@@ -1,0 +1,18 @@
+# check: volume
+# expect: fail
+# rule: front-raw
+# match: prod에는 현관 원문 리소스를 두지 않는다
+# origin: bot-slot[prod]:platform/bot-slot
+# 운영 렌더에 원문 PVC. 원문 볼륨은 지금 시험 클러스터에만 둔다(D-234). 운영은 운영 연결 PR이 values-prod.yaml과 FRONT_RAW_CLUSTERS를 함께 바꾼다.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: front-raw
+  namespace: app-homelab-bot
+  annotations: {argocd.argoproj.io/sync-options: "Prune=false,Delete=false"}
+spec:
+  accessModes: [ReadWriteOnce]
+  volumeMode: Filesystem
+  storageClassName: local-front-raw
+  volumeName: homelab-bot-front-raw
+  resources: {requests: {storage: 1Gi}}
