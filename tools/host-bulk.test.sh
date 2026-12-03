@@ -9,7 +9,7 @@
 #   마운트 전 루트 쪽 마운트 지점이 비어 있지 않으면 멈춘다.
 #   원장: 비었으면 빈 deletions.jsonl과 계약 v1 표식을 0600으로 만든다. 둘 다 있으면 그대로(내용·generation 유지).
 #   비어 있지 않은데 하나라도 없으면 멈추고 만들지 않는다. 소유·모드·표식 형식이 다르면 고치지 않고 멈춘다.
-#   값: BULK_SSD_LABEL·BULK_MOUNT가 빈 클러스터(vm)는 건너뛴다. 하나만 채우거나 형식이 틀리면 load_cluster가 멈춘다.
+#   값: BULK_SSD_LABEL·BULK_MOUNT가 빈 클러스터는 건너뛴다. 하나만 채우거나 형식이 틀리면 load_cluster가 멈춘다.
 # 실행 틀(run_install·run_verify)은 시험마다 서브셸에서 값을 바꿔 서로 섞이지 않게 한다. 바깥으로 새지 않는 것이 의도다.
 # verify.sh가 source되며 정의하는 FAILS도 그 서브셸 안의 것이라 이 파일의 FAILS와 별개다.
 # shellcheck disable=SC2030,SC2031
@@ -99,6 +99,7 @@ chmod +x "$STUB"/*
 cp -R "$ROOT/host" "$TMP/host"
 mkenv() { sed -e "s|^BULK_SSD_LABEL=.*|BULK_SSD_LABEL=\"$2\"|" -e "s|^BULK_MOUNT=.*|BULK_MOUNT=\"$3\"|" \
   "$ROOT/host/clusters/prod.env" >"$TMP/host/clusters/$1.env"; }
+mkenv t-empty "" ""
 mkenv t-label-only bulk-ssd ""
 mkenv t-root bulk-ssd /
 mkenv t-dotdot bulk-ssd /mnt/../etc
@@ -224,10 +225,10 @@ expect "계약 밖 항목이 있어도 두 파일이 맞으면 통과하고 알�
 FIRST="$D"
 
 # ------------------------------------------------------------------------------ 건너뜀·값 형식
-new_case vm
+new_case empty
 cp "$D/fstab" "$D/fstab.orig"
-run_install "$D" vm
-expect "VM(빈 값): 건너뜀, blkid·mount 없음, fstab 그대로" "$D" rc:0 "out:건너뛴다" "!log:blkid" "!log:mount" nodir "fstab=$D/fstab.orig"
+run_install "$D" t-empty
+expect "빈 값: 건너뜀, blkid·mount 없음, fstab 그대로" "$D" rc:0 "out:건너뛴다" "!log:blkid" "!log:mount" nodir "fstab=$D/fstab.orig"
 
 for c in "t-label-only:둘 다 비우거나 둘 다 채운다" "t-root:BULK_MOUNT는" "t-dotdot:BULK_MOUNT는" \
   "t-space:BULK_SSD_LABEL 형식" "t-long:BULK_SSD_LABEL 형식"; do
@@ -448,7 +449,7 @@ vexpect() {
 # 원장 내용은 출력하지 않는다(기억 ID). FIRST의 원장에는 m-1 기록이 있다.
 vexpect "정상(install 뒤): 모두 ok, 원장 내용 출력 없음" "$(run_verify "$FIRST")" "FAILS=0 UNVERIFIED=0" \
   "ok   라벨 bulk-ssd 블록 장치 1개" "ok   fstab" "마운트(ext4, rw, 라벨 bulk-ssd)" "표식 형식 v1" '!m-1' '!FAIL '
-vexpect "VM(빈 값): 건너뜀" "$(run_verify "$TMP/vm" vm)" "FAILS=0 UNVERIFIED=0" "쓰지 않는다(BULK_SSD_LABEL 빈 값)"
+vexpect "빈 값: 건너뜀" "$(run_verify "$TMP/empty" t-empty)" "FAILS=0 UNVERIFIED=0" "쓰지 않는다(BULK_SSD_LABEL 빈 값)"
 
 new_case v-unmounted
 cp -R "$FIRST/mnt" "$D/"
@@ -497,8 +498,8 @@ else
 fi
 # shellcheck disable=SC2016
 got="$(bash -c '. "$1/host/lib.sh" && load_cluster prod && printf "%s|%s;" "$BULK_SSD_LABEL" "$BULK_MOUNT" && load_cluster vm && printf "%s|%s" "$BULK_SSD_LABEL" "$BULK_MOUNT"' _ "$ROOT" 2>&1)" || true
-if [ "$got" = "bulk-ssd|/mnt/bulk;|" ]; then
-  pass "저장소 값: prod는 bulk-ssd·/mnt/bulk(원장 계약 v1), vm은 둘 다 빈 값"
+if [ "$got" = "bulk-ssd|/mnt/bulk;vm-bulk|/mnt/bulk" ]; then
+  pass "저장소 값: prod는 bulk-ssd·/mnt/bulk, vm은 vm-bulk·/mnt/bulk(원장 계약 v1 경로는 같고 라벨만 다르다)"
 else
   fail "저장소 값이 계약과 다르다: ${got}"
 fi

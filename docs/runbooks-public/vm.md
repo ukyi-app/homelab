@@ -14,8 +14,9 @@
 | 파드 egress nft 표(VM 안) | `inet homelab_egress`(vm.env 값, `homelab-egress.service`). 호스트의 운영 표와 이름만 같다 | 2절 |
 | VM MAC → 주소 | `52:54:00:13:00:10` → `192.168.122.10`(DHCP 예약) | `vm.env`의 `NODE_IP` |
 | VM 노드 이름·인터페이스 | `vm-node`, `enp1s0` | `vm.env`의 `NODE_NAME`·`NODE_IFACE` |
-| 크기 | vCPU 4, 메모리 16 GiB, 디스크 80 GiB(qcow2, 쓴 만큼만 찬다) | 1.4 |
-| 디스크·seed | `/var/lib/libvirt/images/homelab-vm.qcow2`, `homelab-vm-seed.iso` | 1.3, 6절 |
+| 크기 | vCPU 4, 메모리 16 GiB, 디스크 80 GiB와 원장 디스크 20 GiB(둘 다 qcow2, 쓴 만큼만 찬다) | 1.3·1.4 |
+| 디스크·seed | `/var/lib/libvirt/images/homelab-vm.qcow2`, `homelab-vm-bulk.qcow2`(원장 디스크, 시리얼 `homelab-vm-bulk`), `homelab-vm-seed.iso` | 1.3·1.4, 6절 |
+| 원장 디스크(VM 안) | ext4 라벨 `vm-bulk` → `/mnt/bulk`, 원장 `/mnt/bulk/homelab-bot/deletion-ledger`, PV 노드 `vm-node` | `vm.env`의 `BULK_SSD_LABEL`·`BULK_MOUNT`, `values-vm.yaml`의 `deletionLedger`, 2·5절 |
 | 이미지 | Ubuntu 26.04 클라우드 이미지 `release-20261016`, sha256 `5645d031…7eb5`(1.3에 전체) | 1.3 |
 | 호스트 쪽 상태 | `~/.local/state/homelab-vm/`(새로 깐 패키지 목록, VM SSH known_hosts). 저장소 밖 | 1·6절 |
 | VM kubeconfig(호스트) | `~/.kube/homelab-vm.yaml`, context `homelab-vm` | 3·4절 |
@@ -25,6 +26,8 @@
 - **vCPU 4:** VM이 다 써도 운영에 10코어가 남는다. 단일 노드 k3s와 복구 Job에는 충분하다.
 - **메모리 16 GiB:** VM 안 워크로드가 운영과 같으므로 운영 limit 합 8.5 GiB에 kubelet 예약 1 GiB(`system-reserved`), 축출 여유 0.5 GiB, OS를 더하고 남게 잡았다. 만들 때 MemAvailable이 32 GiB 이상인지 본다. 그러면 VM을 띄운 뒤에도 운영에 16 GiB 이상 남는다.
 - **디스크 80 GiB:** 운영 PV 요청 합이 58 GiB다. local-path는 크기를 강제하지 않아 실제 사용은 더 작고, qcow2는 쓴 블록만 호스트 디스크(여유 512 GiB)를 쓴다.
+- **원장 디스크 20 GiB(올리브 D-235):** 운영의 둘째 SSD를 대신하는 VM 전용 디스크다. 운영 SSD를 VM에 넘기지 않는다. 운영과 같은 `install.sh --bulk-ssd`로 마운트를 대조하고 원장을 초기화하려면 루트와 다른 블록 장치가 있어야 한다(루트 디스크 폴더로는 "디스크가 빠지면 멈춤·경보"를 시험할 수 없다). 형식·버스는 첫 디스크와 같은 qcow2·virtio다. qcow2라 쓴 블록만 호스트 디스크를 쓰고, virtio라 시리얼을 붙여 VM 안에서 장치 이름 순서(`vda`·`vdb`)가 아니라 `/dev/disk/by-id/virtio-homelab-vm-bulk`로 고른다. 크기는 원장(PV 표시 1Gi)과 뒤 조각 X2h가 같은 디스크에 따로 둘 원문 사본 폴더에 넉넉하게 잡았다.
+- **한계:** 원장 디스크도 같은 호스트 디스크 위 파일이다. 호스트와 원장 디스크를 함께 잃는 경우([restore.md](restore.md) 4.2)는 VM에서 시험하지 못한다.
 
 **네트워크 근거.**
 
@@ -227,6 +230,8 @@ cloud-localds --network-config="$w/network-config" "$w/seed.iso" "$w/user-data" 
 # 뒷받침 파일 없는 독립 qcow2로 만든다. 받은 이미지는 블록 끝에서 지운다
 sudo qemu-img convert -O qcow2 "$w/base.img" /var/lib/libvirt/images/homelab-vm.qcow2
 sudo qemu-img resize /var/lib/libvirt/images/homelab-vm.qcow2 80G
+# 원장 디스크(0절). 빈 디스크로 만든다. ext4와 라벨은 VM 안에서 붙인다(2절)
+sudo qemu-img create -f qcow2 /var/lib/libvirt/images/homelab-vm-bulk.qcow2 20G
 sudo install -m 0600 -o root -g root "$w/seed.iso" /var/lib/libvirt/images/homelab-vm-seed.iso
 EOF
 ```
@@ -242,9 +247,11 @@ sudo nft list table inet homelab_vm >/dev/null 2>&1 || { echo "격리 표 inet h
 # osinfo-db(0.20250606)에 ubuntu26.04가 없어 24.04에서 파생된 일반 항목 linux2024를 쓴다.
 # q35 + virtio NIC라 인터페이스가 enp1s0이고, network-config가 MAC으로 같은 이름을 고정한다.
 # --autostart를 주지 않는다. 임시 VM이 호스트 재부팅 뒤 저절로 자원을 쓰지 않게 한다
+# 원장 디스크는 시리얼로 VM 안에 /dev/disk/by-id/virtio-homelab-vm-bulk를 만든다. 2절이 이 이름으로만 고른다
 sudo virt-install --name homelab-vm --osinfo linux2024 --machine q35 --cpu host-passthrough \
   --vcpus 4 --memory 16384 \
   --disk path=/var/lib/libvirt/images/homelab-vm.qcow2,format=qcow2,bus=virtio \
+  --disk path=/var/lib/libvirt/images/homelab-vm-bulk.qcow2,format=qcow2,bus=virtio,serial=homelab-vm-bulk \
   --disk path=/var/lib/libvirt/images/homelab-vm-seed.iso,device=cdrom \
   --network network=homelab-vm,mac=52:54:00:13:00:10,model=virtio \
   --graphics none --console pty,target_type=serial \
@@ -293,6 +300,8 @@ done
 st="$(vmssh 'cloud-init status --wait' || true)"
 grep -qx 'status: done' <<<"$st" || { echo "cloud-init: ${st}"; exit 1; }
 test "$(vmssh hostname)" = vm-node
+# 원장 디스크(1.4의 시리얼)가 VM에 보이는지
+vmssh 'test -b /dev/disk/by-id/virtio-homelab-vm-bulk' || { echo "VM에 원장 디스크가 없다. 1.3·1.4를 본다"; exit 1; }
 grep -qF ' 192.168.122.10/24 ' <<<"$(vmssh 'ip -4 -o addr show dev enp1s0')"
 # DNS: 전역은 NODE_UPSTREAM_DNS, enp1s0 링크는 비어 있어야 한다(DHCP DNS를 받지 않음, 1.3)
 want="$(. host/versions.env && echo "$NODE_UPSTREAM_DNS")"
@@ -350,7 +359,35 @@ EOF
 
 ## 2. VM 안 호스트 단계
 
-`vmssh`로 들어가 VM 안에서 [bootstrap.md](bootstrap.md) 0.0(패키지, 작업 사본, main 일치)을 하고 1절을 `<이름>` = `vm`으로 한다. 순서는 1절과 같은 preflight → host-config → after → egress → sandbox-profiles → task-state-volume → k3s → verify다. 1절이 기준이고, 1절의 순서가 바뀌면 이 블록도 같은 PR에서 고친다.
+`vmssh`로 들어가 VM 안에서 [bootstrap.md](bootstrap.md) 0.0(패키지, 작업 사본, main 일치)을 하고 1절을 `<이름>` = `vm`으로 한다. 순서는 1절과 같은 preflight → host-config → after → egress → sandbox-profiles → task-state-volume → tls-monitor → k3s → bulk-ssd → verify다. 1절이 기준이고, 1절의 순서가 바뀌면 이 블록도 같은 PR에서 고친다.
+
+**먼저 원장 디스크를 ext4로 만든다(VM 안, VM을 만든 뒤 한 번).** `--bulk-ssd`는 포맷하지 않으므로 사슬 앞에 한다. 대상은 1.3이 만든 빈 가상 디스크 하나다. **루트 디스크를 고르지 않는다.** 장치 이름(`/dev/vdb`)은 순서로 바뀔 수 있어 쓰지 않고 1.4의 시리얼로 찾는다. 블록은 그 장치가 루트 디스크가 아니고 어디에도 마운트돼 있지 않으며, 20 GiB이고 파티션·파일시스템 서명이 없을 때만 포맷한다. 포맷 직전에 `lsblk` 표에서 대상 줄(SERIAL `homelab-vm-bulk`, 20G, FSTYPE 빈 칸, 마운트 없음)을 눈으로 확인하고 Enter를 누른다. 다른 줄이면 Ctrl+C로 멈춘다.
+
+```bash
+bash -euo pipefail <<'EOF'
+label="$(. host/clusters/vm.env && echo "$BULK_SSD_LABEL")"
+[ "$label" = vm-bulk ] || { echo "vm.env의 BULK_SSD_LABEL이 vm-bulk가 아니다: ${label}"; exit 1; }
+dev="$(readlink -e /dev/disk/by-id/virtio-homelab-vm-bulk)" || { echo "원장 디스크(시리얼 homelab-vm-bulk)가 없다. 호스트에서 1.3·1.4를 본다"; exit 1; }
+# 루트 파일시스템이 놓인 디스크. 원장 디스크가 그것이거나 그 아래 무엇이 마운트돼 있으면 멈춘다
+root_src="$(findmnt -n -r -o SOURCE --mountpoint /)"
+root_disk="/dev/$(lsblk -r -n -o PKNAME "$root_src" | head -n 1)"
+[ "$dev" != "$root_disk" ] && [ "$dev" != "$root_src" ] || { echo "${dev}가 루트 디스크다. 멈춘다"; exit 1; }
+[ -z "$(lsblk -r -n -o MOUNTPOINTS "$dev" | tr -d '[:space:]')" ] || { echo "${dev}(또는 그 파티션)가 마운트돼 있다. 멈춘다"; exit 1; }
+[ "$(lsblk -r -n -d -o TYPE "$dev")" = disk ]
+[ "$(lsblk -b -r -n -d -o SIZE "$dev")" -eq $((20 * 1024 * 1024 * 1024)) ] || { echo "${dev}가 20 GiB가 아니다. 멈춘다"; exit 1; }
+# 새 빈 디스크만 포맷한다. 이미 포맷한 디스크(이 블록을 두 번 돌린 경우 포함)는 원장이 들어 있을 수 있다
+[ "$(lsblk -r -n -o NAME "$dev" | wc -l)" -eq 1 ] || { echo "${dev}에 파티션이 있다. 멈춘다"; exit 1; }
+[ -z "$(sudo wipefs "$dev")" ] || { echo "${dev}에 파일시스템·파티션 서명이 있다. 포맷하지 않는다"; exit 1; }
+lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,SERIAL,MOUNTPOINTS
+read -r -p "${dev}(SERIAL homelab-vm-bulk, 20G, FSTYPE 빈 칸)를 ext4 ${label}로 포맷한다. 위 표에서 그 줄을 확인했으면 Enter, 아니면 Ctrl+C: " _ </dev/tty
+# stdin을 닫는다. mkfs가 무언가 물으면 이 스크립트의 다음 줄을 답으로 먹지 않고 멈춘다
+sudo mkfs.ext4 -L "$label" "$dev" </dev/null
+[ "$(sudo blkid -c /dev/null -s LABEL -o value "$dev")" = "$label" ]
+echo "원장 디스크 포맷 끝: ${dev}"
+EOF
+```
+
+그다음 사슬을 돌린다.
 
 ```bash
 host/preflight.sh --cluster vm --before \
@@ -361,7 +398,26 @@ host/preflight.sh --cluster vm --before \
   && sudo host/install.sh --cluster vm --task-state-volume \
   && sudo host/install.sh --cluster vm --tls-monitor \
   && sudo host/install.sh --cluster vm --k3s \
+  && sudo host/install.sh --cluster vm --bulk-ssd \
   && host/verify.sh --cluster vm
+```
+
+사슬 뒤 VM 안에서 **원장 디스크 마운트를 실제 장치와 대조한다.** `verify`의 삭제 원장 항목(라벨 장치 하나, fstab 줄, ext4·rw 마운트)에 더해, `/mnt/bulk`의 마운트 원본이 1.4의 시리얼 장치이고 원장 디렉터리가 루트와 다른 장치에 있는지 본다.
+
+```bash
+bash -euo pipefail <<'EOF'
+mnt="$(. host/clusters/vm.env && echo "$BULK_MOUNT")"
+dev="$(readlink -e /dev/disk/by-id/virtio-homelab-vm-bulk)"
+# --mountpoint로 마운트 지점 자체를 읽는다. -T는 마운트가 없으면 위의 루트 파일시스템을 답한다
+src="$(findmnt -n -r -o SOURCE --mountpoint "$mnt" || true)"
+[ "$src" = "$dev" ] || { echo "${mnt}의 마운트 원본이 ${src:-없음}이다(기대 ${dev})"; exit 1; }
+root_src="$(findmnt -n -r -o SOURCE --mountpoint /)"
+[ "$root_src" != "$dev" ] && [ "/dev/$(lsblk -r -n -o PKNAME "$root_src" | head -n 1)" != "$dev" ] \
+  || { echo "루트(${root_src})가 원장 디스크 위에 있다"; exit 1; }
+# 파일시스템이 같으면 장치 번호가 같다. 원장 디렉터리가 루트 디스크 쪽에 만들어졌으면 여기서 걸린다
+[ "$(stat -c %d "$mnt/homelab-bot/deletion-ledger")" != "$(stat -c %d /)" ] || { echo "원장 디렉터리가 루트와 같은 장치에 있다"; exit 1; }
+echo "원장 디스크 대조 통과: ${mnt} <- ${dev}, 루트는 ${root_src}"
+EOF
 ```
 
 - `--host-config`가 `enp1s0`을 다시 구성하는 약 2초 동안 SSH가 멈췄다 돌아온다. DHCP 예약이라 주소는 그대로다. 돌아오지 않으면 콘솔로 본다.
@@ -405,6 +461,21 @@ export KUBECONFIG=~/.kube/homelab-vm.yaml && host/verify.sh --cluster vm --ident
 
 - VM 안(`vmssh`)에서 bootstrap.md 3절 블록을 `<이름>` = `vm`, `<KUBE_CONTEXT>` = `homelab-vm`으로 돌린다. `host/preflight.sh`가 VM 호스트를 보므로 호스트에서 돌리지 않는다.
 - 공개 경로·시험 터널(설계 E8 VM 격리 5번)과 DB 복구를 시험할 때의 복구 확인(restore.md 3절)은 호스트에서 `KUBECONFIG=~/.kube/homelab-vm.yaml`로 한다. port-forward도 호스트의 127.0.0.1에 열린다.
+- **원장 PV 바인딩은 호스트에서 본다.** root가 `bot-slot`과 `homelab-bot-data`를 동기화한 뒤, VM 원장 PV가 vm.env 값(노드 `NODE_NAME`, 경로 `BULK_MOUNT` 아래 원장)으로 원장 PVC에 묶였는지 본다. PVC는 `volumeName`으로 미리 묶이므로 봇 파드가 뜨기 전에도 Bound다. 그래서 이 확인은 값의 짝까지만 보고, 실제 디스크는 2절의 마운트 대조가 본다.
+
+```bash
+bash -euo pipefail <<'EOF'
+export KUBECONFIG="$HOME/.kube/homelab-vm.yaml"
+host/verify.sh --cluster vm --identity
+node="$(. host/clusters/vm.env && echo "$NODE_NAME")"
+path="$(. host/clusters/vm.env && echo "$BULK_MOUNT")/homelab-bot/deletion-ledger"
+pv="$(kubectl get pv homelab-bot-deletion-ledger -o jsonpath='{.status.phase} {.spec.claimRef.namespace}/{.spec.claimRef.name} {.spec.local.path} {.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0]}')"
+[ "$pv" = "Bound app-homelab-bot/deletion-ledger ${path} ${node}" ] || { echo "원장 PV가 기대와 다르다: ${pv}"; exit 1; }
+pvc="$(kubectl -n app-homelab-bot get pvc deletion-ledger -o jsonpath='{.status.phase} {.spec.volumeName}')"
+[ "$pvc" = "Bound homelab-bot-deletion-ledger" ] || { echo "원장 PVC가 기대와 다르다: ${pvc}"; exit 1; }
+echo "원장 PV·PVC 바인딩 통과"
+EOF
+```
 
 ## 6. 지우기 (호스트, sudo)
 
@@ -425,6 +496,8 @@ DB 복구를 시험한 VM은 운영 DB 사본을 담고 있다. 지운 뒤에는
 
 VM 안의 파드 egress 표(2절)는 VM과 함께 사라진다. 호스트에서 `--egress-off`를 돌리지 않는다(운영 표가 지워진다, 2절).
 
+원장 디스크 파일 `homelab-vm-bulk.qcow2`도 아래 6.1에서 VM 디스크와 함께 지운다. 시험 원장이 그 안에 있고, 지우면 되돌릴 수 없다. 다음 VM은 1.3에서 빈 디스크로 새로 시작한다. 운영 SSD와 운영 원장은 이 절차가 건드리지 않는다.
+
 ### 6.1 VM·디스크·네트워크
 
 ```bash
@@ -433,7 +506,7 @@ if sudo virsh dominfo homelab-vm >/dev/null 2>&1; then
   if [ "$(sudo virsh domstate homelab-vm)" != "shut off" ]; then sudo virsh destroy homelab-vm; fi
   sudo virsh undefine homelab-vm
 fi
-sudo rm -f /var/lib/libvirt/images/homelab-vm.qcow2 /var/lib/libvirt/images/homelab-vm-seed.iso
+sudo rm -f /var/lib/libvirt/images/homelab-vm.qcow2 /var/lib/libvirt/images/homelab-vm-bulk.qcow2 /var/lib/libvirt/images/homelab-vm-seed.iso
 if info="$(sudo virsh net-info homelab-vm 2>/dev/null)"; then
   if grep -Eq '^Active:[[:space:]]+yes' <<<"$info"; then sudo virsh net-destroy homelab-vm; fi
   sudo virsh net-undefine homelab-vm

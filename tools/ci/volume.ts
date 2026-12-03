@@ -10,9 +10,6 @@ const CLAIM = "deletion-ledger";
 // 원장 계약 v1의 호스트 경로. platform/bot-slot/values.schema.json의 deletionLedger.path와 같다.
 const HOST_PATH = "/mnt/bulk/homelab-bot/deletion-ledger";
 const SYNC_OPTIONS = "argocd.argoproj.io/sync-options";
-// 이 클러스터에서는 원장 PVC에 PV가 꼭 있어야 한다. VM은 운영 SSD가 없어 PV 없이 PVC가 Pending인 것을 받아들인다
-// (platform/root/values-vm.yaml deletionLedger 주석). 클러스터 이름 분기는 리소스를 내지 않는 검사에만 둔다(cluster-check.yaml과 같다).
-const PV_REQUIRED_CLUSTERS = new Set(["prod"]);
 
 const nsOf = (d: Doc): string | undefined => d.obj.metadata?.namespace ?? d.ns;
 const clusterOf = (origin: string): string | undefined => origin.match(/\[([a-z0-9-]+)\]/)?.[1];
@@ -88,8 +85,9 @@ export function checkVolumes(input: Doc[]): Violation[] {
       const cluster = clusterOf(d.origin);
       if (cluster === undefined) continue; // 차트 시험 values 렌더에는 PV가 없다
       const pv = pvs.find((p) => p.obj.metadata?.name === s.volumeName);
+      // 클러스터 렌더에는 원장 PV가 꼭 있어야 한다. 운영은 SSD, VM은 VM 안 가상 둘째 디스크다(docs/runbooks-public/vm.md).
       if (!pv) {
-        if (PV_REQUIRED_CLUSTERS.has(cluster)) push(d, `같은 클러스터(${cluster})에 PV ${s.volumeName}가 없다. 원장 PVC가 Pending으로 남는다(platform/root/values-${cluster}.yaml의 cluster.deletionLedger)`);
+        push(d, `같은 클러스터(${cluster})에 PV ${s.volumeName}가 없다. 원장 PVC가 Pending으로 남는다(platform/root/values-${cluster}.yaml의 cluster.deletionLedger)`);
         continue;
       }
       if (pv.obj.spec?.storageClassName !== s.storageClassName) push(d, `PV ${s.volumeName}의 storageClassName(${pv.obj.spec?.storageClassName})이 PVC(${s.storageClassName})와 다르다`);

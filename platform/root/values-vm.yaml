@@ -33,10 +33,13 @@ cluster:
     endpointCIDRs:
       - 192.168.122.10/32
 
-  # 원장 PV(values-prod.yaml 주석). VM에는 운영 SSD가 없어 비운다. 비면 bot-slot이 PV·StorageClass를 만들지 않아
-  # 원장을 쓰는 봇의 PVC(data/homelab-bot)는 Pending이고 봇 파드도 뜨지 않는다. VM에서 봇을 띄우려면 VM 디스크의 합성 원장
-  # 경로를 정해 여기에 nodeName(host/clusters/vm.env의 NODE_NAME)과 path를 넣는다(그 경로 준비는 VM 호스트에서).
-  deletionLedger: {}
+  # 원장 PV(values-prod.yaml 주석). path는 VM 안 가상 둘째 디스크(host/clusters/vm.env의 LABEL=vm-bulk → /mnt/bulk)의
+  # 원장 디렉터리이고 운영과 같은 원장 계약 v1 경로다. 디스크와 디렉터리는 사람이 VM 안에서 만든다(vm.md 2절, install.sh --bulk-ssd).
+  # nodeName은 vm.env의 NODE_NAME, path는 vm.env의 BULK_MOUNT 아래 원장 경로이고 ci가 둘 다 대조한다.
+  # 함정: 그 단계를 건너뛴 VM에서도 PVC는 PV에 묶인다(volumeName으로 미리 묶음). 경로가 없어 봇 파드가 마운트에서 멈춘다.
+  deletionLedger:
+    nodeName: vm-node
+    path: /mnt/bulk/homelab-bot/deletion-ledger
 
   # 봇 작업 레인 볼륨의 노드(values-prod.yaml 주석). 원장과 달리 VM에도 둔다. task.enabled는 운영과 VM이 함께 쓴다.
   taskStateVolume:
@@ -68,7 +71,7 @@ cluster:
   # frontDoor(values-prod.yaml 주석): 실제 현관을 켤 수 있는 유일한 클러스터다. 아직 false인 이유: 공개 키 둘의 짝 개인 키가 VM Infisical(dev)에 없다.
   #   켜는 PR은 관리자가 키 둘을 만든 뒤 공개 키 둘과 frontDoor: true를 함께 넣는다(O08 F4d, issues/O08-front-door.md).
   #   시험 현관 대역(test.frontDoor)은 실제 현관과 함께 켤 수 없어 끈다. 대역을 쓴 장부는 실제 현관과 쓰지 않는다(VM을 다시 만들 때 새 장부로 시작한다).
-  #   함정: 켜도 VM 봇은 원장 PV(deletionLedger)가 없으면 PVC가 Pending이라 뜨지 않는다(위 deletionLedger 주석).
+  #   함정: 켜도 VM 봇은 원장 디스크(위 deletionLedger 주석, vm.md 2절)가 VM 안에 마운트돼 있지 않으면 뜨지 않는다.
   olive:
     enabled: true
     pki:

@@ -1128,7 +1128,7 @@ sudo -v && host/verify.sh --cluster prod     # 삭제 원장 SSD 항목이 모�
 
 **전체 복구는 다르다.** 3절 빈 호스트 복구는 CNPG 물리 복구라 timeline이 올라가 봇이 스스로 모든 연결을 닫는다. 세대를 올리지 않아도 되고, 4단계의 다시 연결만 한다(Postgres·봇 시험 기준, 이 절차로는 실측 전).
 
-**VM 복원 시험에서는 올리지 않는다.** `apps/homelab-bot/values.yaml`은 운영과 VM이 함께 읽어, VM 시험 PR에 넣으면 운영 봇이 재기동하며 운영 연결이 모두 닫힌다. 같은 이유로 VM kubeconfig로 `homelab db restore homelab-bot`을 돌리지 않는다. 앱 멈춤 PR부터 운영 봇을 멈추고 재개 PR이 세대를 올린다. VM에는 지킬 연결도 없다. `cluster.r08.enabled`가 꺼져 수신 경로가 없고 봇 파드도 Pending이다(4절 머리).
+**VM 복원 시험에서는 올리지 않는다.** `apps/homelab-bot/values.yaml`은 운영과 VM이 함께 읽어, VM 시험 PR에 넣으면 운영 봇이 재기동하며 운영 연결이 모두 닫힌다. 같은 이유로 VM kubeconfig로 `homelab db restore homelab-bot`을 돌리지 않는다. 앱 멈춤 PR부터 운영 봇을 멈추고 재개 PR이 세대를 올린다. VM에는 지킬 연결도 없다. `cluster.r08.enabled`가 꺼져 수신 경로가 없다.
 
 ### 2.2 복원 시험 `homelab db restore-check`와 결과 기록 (T24)
 
@@ -1238,7 +1238,7 @@ VM 시험(시나리오 13, 설계 E8 VM 격리)도 같은 순서다. 다른 점�
    - `recoverySource.serverName`에 지금 Git의 `serverName`을 옮겨 적고,
    - `serverName`을 새 세대 `pg-<복구일 YYYYMMDD>`로 바꾼다.
    - 영속 Valkey가 있는 앱마다 `data/<앱>/values.yaml`에 `valkey.running: false`, `apps/<앱>/values.yaml`에 `suspended: true`(앱 차트 1.1.0 이상)를 같은 PR에 넣는다. root apply가 ApplicationSet을 바로 동기화하므로, 넣지 않으면 빈 PVC 위의 Valkey와 앱이 먼저 떠 빈 큐로 돌거나 새로 쓴 데이터가 RDB 복원에서 사라진다.
-   - 삭제 원장을 쓰는 `homelab-bot`은 `apps/homelab-bot/values.yaml`에 `suspended: true`를 같은 PR에 넣는다. 원장 SSD를 확인하기 전에 봇이 뜨지 않게 한다(4.1). VM 시험에서는 넣지 않는다. VM에는 원장 PV가 없어 봇이 어차피 Pending이다(4절 머리).
+   - 삭제 원장을 쓰는 `homelab-bot`은 `apps/homelab-bot/values.yaml`에 `suspended: true`를 같은 PR에 넣는다. 원장 SSD를 확인하기 전에 봇이 뜨지 않게 한다(4.1). VM 시험에서는 공용 values 대신 아래 VM 줄의 `suspendedApps`에 `homelab-bot`을 넣는다. VM에도 원장 디스크와 PV가 있어(4절 머리) 멈추지 않으면 봇이 복구한 DB로 VM 원장을 연다.
    - **VM 시험(시나리오 13)은 위 두 값을 공용 `apps/`·`data/` values에 넣지 않는다**(운영 앱·Valkey도 멈춘다). `platform/root/values-vm.yaml`의 `cluster.restore`에 `suspendedApps: [<앱>]`와 `valkey: {<앱>: stopped}`를 넣는다. 1절 3단계(복원 모드로 올림)는 `valkey: {<앱>: restoreMode}`, 1절 5단계와 아래 5단계의 앱 재개는 그 항목을 지우는 values-vm PR이다. 공용 values를 고치는 CLI(`homelab cache restore`·`db restore`)는 VM에 쓰지 않는다.
    - **VM 시험의 복구 PR은 `values-vm.yaml` 하나만 고친다.** `values-prod.yaml`·`apps/`·`data/`는 그대로라 운영 렌더가 바뀌지 않는다. VM 격리 값은 root 렌더가 단언한다(`platform/root/templates/cluster-check.yaml`: 접두 `vm-`, `homelab-dev`/`dev`, 운영과 다른 버킷, 운영과 다른 `pg-vm-<YYYYMMDD>`).
 
@@ -2009,7 +2009,7 @@ EOF
 - 원장 내용(기억 ID·시각)과 디스크 UUID·시리얼은 출력·공개 기록에 옮기지 않는다. 아래 확인은 개수·모드·상태만 본다.
 - `mkfs`·`rm`처럼 지우는 명령은 사람이 대상을 확인한 뒤 친다(블록마다 표시). 에이전트는 실행하지 않는다.
 - 원장 파일·표식을 손으로 고치거나 만들지 않는다(4.4의 빈 파일 하나 지우기만 예외). 권한을 고치려고 chown·chmod하지 않는다. 원인(예: 파드 fsGroup)을 모른 채 고치면 같은 사고를 덮는다.
-- **VM:** VM에는 SSD가 없어 원장 PV·StorageClass가 없다(`values-vm.yaml` `deletionLedger: {}`). 공용 `data/homelab-bot`의 PVC와 봇 파드는 VM에서 Pending이고 `homelab-bot`·`homelab-bot-data` Application은 Progressing이다. 의도된 상태다. 원장 경보는 원장 PV가 있는 클러스터에서만 SSD를 기대해 VM에서 울리지 않는다. VM에서 봇을 띄우려면 VM 디스크에 합성 원장을 준비하고 `values-vm.yaml`에 노드·경로를 넣는다(그 준비 절차는 아직 없다).
+- **VM:** VM은 운영 SSD 대신 VM 안 가상 둘째 디스크(ext4 라벨 `vm-bulk`)를 같은 `/mnt/bulk`에 마운트하고, 운영과 같은 `sudo host/install.sh --cluster vm --bulk-ssd`로 원장을 초기화한다([vm.md](vm.md) 2절). StorageClass·PV·PVC 모양과 원장 경로는 운영과 같고 PV 노드만 `vm-node`다(`values-vm.yaml` `deletionLedger`). 원장 PV가 있으므로 원장 경보도 VM 안 `/mnt/bulk`를 본다. 한계: 그 디스크는 호스트 디스크 위 파일이라 호스트와 원장 디스크를 함께 잃는 경우(4.2)는 VM에서 시험하지 못한다. VM 원장은 시험용이고 VM과 함께 지운다(vm.md 6절).
 
 ### 4.1 빈 호스트 복구에서 SSD가 살아 있을 때
 
