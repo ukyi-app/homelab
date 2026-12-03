@@ -4,7 +4,7 @@
 대상 ns를 만들지 않는다(CreateNamespace 없음). 봇 ns는 앱 Application(ApplicationSet apps, wave 0)이 만든다.
 클러스터 값은 cluster.kubernetesApi.endpointCIDRs(봇 파드 → Kubernetes API egress, T16b D8), cluster.deletionLedger(원장 PV),
 cluster.tailscale.prefix(R08 tailnet 이름 접두), cluster.r08.enabled(R08 수신 경로)만 넘긴다. target은 넘기지 않는다.
-deletionLedger는 nodeName이 있을 때만, r08은 enabled가 true일 때만 enabled: true로 넘기고, 아니면(VM) 키를 넘기지 않아 bot-slot 기본값(꺼짐)이 그대로다.
+deletionLedger는 nodeName이 있을 때만, r08은 enabled가 true일 때만 enabled: true로 넘기고, 아니면(VM의 r08) 키를 넘기지 않아 bot-slot 기본값(꺼짐)이 그대로다.
 oliveLink(봇 → 감독 현관 포트 egress)도 실제 현관(_helpers.tpl homelab.frontDoorOn)이 켬일 때만 enabled: true로 넘긴다. 운영은 늘 꺼짐이다.
 켜기: values.yaml의 components.botSlot.enabled를 true로 바꾼다. 꺼져 있으면 아무것도 렌더하지 않는다.
 */}}

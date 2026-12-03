@@ -2,8 +2,8 @@
 (4) 봇 기억 삭제 원장 볼륨(설계 C.5.5·C.8). 정적 local PV와 그 StorageClass를 둔다. PVC는 데이터 차트(data/<봇>의
 volumes.deletionLedger)가, 마운트는 공유 차트 persistence가 맡는다. PV·SC는 cluster-scoped라 data·apps 프로젝트는 못 만들고
 platform 프로젝트인 이 Application이 맡는다(AppProject 권한을 넓히지 않는다).
-값은 root가 cluster.deletionLedger로 넘긴다(platform/root/templates/bot-slot.yaml). VM은 운영 SSD가 없어 값을 비우고, 그러면
-아무것도 렌더하지 않는다. 그때 VM의 봇 PVC는 Pending이고 봇 파드도 뜨지 않는다(VM에서 봇을 띄울 때 VM 전용 원장을 정한다).
+값은 root가 cluster.deletionLedger로 넘긴다(platform/root/templates/bot-slot.yaml). 값이 비면 아무것도 렌더하지 않고, 그 클러스터의
+봇 PVC는 Pending이며 봇 파드도 뜨지 않는다. VM은 운영 SSD 대신 VM 안 가상 둘째 디스크에 같은 경로를 둔다(docs/runbooks-public/vm.md).
 */}}
 {{- with .Values.deletionLedger }}
 {{- if .enabled }}

@@ -1,7 +1,9 @@
 # check: volume
-# expect: pass
+# expect: fail
+# rule: volume
+# match: 같은 클러스터(vm)에 PV
 # origin: data:homelab-bot[vm]
-# VM에는 운영 SSD가 없어 PV 없이 PVC만 있다(Pending을 받아들인다, values-vm.yaml).
+# VM도 원장 PV가 있어야 한다(VM 안 가상 둘째 디스크, values-vm.yaml deletionLedger). PV 없이 PVC만 있으면 봇이 뜨지 않는다.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

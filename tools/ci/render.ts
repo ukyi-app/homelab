@@ -667,6 +667,18 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
       const nodeName = existsSync(join(ROOT, env)) ? readFileSync(join(ROOT, env), "utf8").match(/^NODE_NAME=["']?([a-z0-9-]+)["']?\s*$/m)?.[1] : undefined;
       if (pvNode !== nodeName) fail(vf, `cluster.${key}.nodeName은 ${env}의 NODE_NAME(${nodeName ?? "못 읽음"})이다. 지금 ${JSON.stringify(pvNode)}`);
     }
+    // 원장 PV 경로는 그 클러스터 호스트가 install.sh --bulk-ssd로 마운트하는 BULK_MOUNT 아래 원장 디렉터리(host/lib.sh LEDGER_DIR_REL)다.
+    // BULK_MOUNT가 비면 설치기가 디스크 단계를 건너뛰어 그 경로가 없고, 다르면 PV가 마운트 안 된 루트 디스크 쪽 경로를 가리킨다.
+    const ledger = clusterValues?.deletionLedger;
+    if (ledger?.nodeName !== undefined || ledger?.path !== undefined) {
+      const bulkMount = existsSync(join(ROOT, env)) ? readFileSync(join(ROOT, env), "utf8").match(/^BULK_MOUNT=["']?([^"'\s]*)["']?\s*$/m)?.[1] : undefined;
+      const ledgerRel = readFileSync(join(ROOT, "host/lib.sh"), "utf8").match(/^\s*LEDGER_DIR_REL=([A-Za-z0-9/_-]+)\s*$/m)?.[1];
+      if (!bulkMount) fail(vf, `cluster.deletionLedger가 있는데 ${env}의 BULK_MOUNT가 비었거나 읽지 못했다. 원장 디스크가 마운트되지 않는다`);
+      else if (!ledgerRel) fail(vf, "host/lib.sh에서 LEDGER_DIR_REL을 읽지 못했다(cluster.deletionLedger.path 대조 기준)");
+      else if (ledger.path !== `${bulkMount}/${ledgerRel}`) {
+        fail(vf, `cluster.deletionLedger.path는 ${bulkMount}/${ledgerRel}(${env}의 BULK_MOUNT + host/lib.sh LEDGER_DIR_REL)이다. 지금 ${JSON.stringify(ledger.path)}`);
+      }
+    }
   }
 
   // 3. 나머지 kustomization(덧씌운 렌더는 건너뛴다, RenderOptions)

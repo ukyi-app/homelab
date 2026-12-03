@@ -525,7 +525,7 @@ tests:
         alertname: HomelabBotExternalTaskUnavailable
         exp_alerts: []
 
-  # 스위치를 끄거나 봇 파드가 Pending이면(VM은 원장 PV가 없다) 시계열이 없다.
+  # 스위치를 끄거나 봇 파드가 뜨지 않으면(원장 PV가 없거나 원장 디스크가 마운트되지 않음) 시계열이 없다.
   - name: R08 시계열이 없으면 external-task 경보는 조용하다
     interval: 1m
     input_series:
@@ -560,7 +560,7 @@ tests:
         exp_alerts: []
 
   # 삭제 원장(rules/bot.yaml deletion-ledger 그룹). 라벨은 kube-state-metrics(honor_labels)·node-exporter(instance = 노드 이름)·
-  # bot-slot job이 붙이는 모양이다. 원장 PV는 운영에만 있다(VM은 values-vm.yaml deletionLedger: {}).
+  # bot-slot job이 붙이는 모양이다. 원장 PV는 values-<클러스터>.yaml deletionLedger가 있는 클러스터에만 있다.
   - name: HomelabBotLedgerDiskNotMounted는 원장 PV가 있는데 /mnt/bulk가 없으면 5분 뒤 발화한다
     interval: 1m
     input_series:
@@ -614,8 +614,8 @@ tests:
         alertname: HomelabBotLedgerDiskNotMounted
         exp_alerts: []
 
-  # VM에는 원장 PV가 없다. /mnt/bulk가 없어도 울리지 않는다.
-  - name: HomelabBotLedgerDiskNotMounted는 원장 PV가 없는 클러스터(VM)에서 울리지 않는다
+  # 원장 PV가 없는 클러스터는 /mnt/bulk가 없어도 울리지 않는다.
+  - name: HomelabBotLedgerDiskNotMounted는 원장 PV가 없는 클러스터에서 울리지 않는다
     interval: 1m
     input_series:
       - series: 'up{job="node-exporter", instance="vm-node", namespace="observability"}'
