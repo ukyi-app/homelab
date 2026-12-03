@@ -308,7 +308,7 @@ groups:
           severity: warning
         annotations:
           summary: 봇 밖 원문 정리 작업(front-raw-purge)이 3시간 넘게 성공하지 못했다
-          description: "봇이 보관소를 열지 않는 동안 만료 원문이 두 폴더에 남는다(읽기는 만료 정각부터 봇이 막는다). CronJob·Job 이벤트와 Job 로그 front_raw_purge_job의 outcome·reason을 보고, 파드가 Pending·ContainerCreating이면 두 원문 PV의 폴더를 본다."
+          description: "봇이 보관소를 열지 않는 동안 만료 원문이 두 폴더에 남는다(읽기는 만료 정각부터 봇이 막는다). CronJob·Job 이벤트와 Job 로그 front_raw_purge_job의 outcome·reason을 보고, 파드가 Pending·ContainerCreating이면 두 원문 PV의 폴더를 본다. 시험 VM을 3시간 넘게 꺼 두었다 켜면 고장이 없어도 다음 매시 17분 성공까지 울 수 있다(놓친 실행은 건너뛴다)."
           runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/vm.md
 
       # 가장 최근에 실패한 정리 Job보다 늦게 시작한 Job이 성공하지 않았다. 그 뒤 실행이 성공하면(건너뜀 포함) 풀린다.

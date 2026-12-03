@@ -181,7 +181,8 @@ export function checkVolumes(input: Doc[]): Violation[] {
 //      공유 차트 밖 워크로드는 정리 CronJob 하나만(platform/bot-slot/templates/front-raw-purge.yaml). 같은 uid라 정리 작업도 원문을 읽을 수 있어
 //      집행 자리는 파일 권한이 아니라 정리 컨테이너의 고정 명령이고, 원장·봇 자격·DB 접근을 주지 않는 것으로 범위를 묶는다. 그래서 정리 CronJob은
 //      Forbid, Job 기한, 컨테이너 하나(고정 command, 봇 이미지 digest, 읽기 전용 루트·권한 상승 없음·drop ALL·uid 65532), fsGroup 없음,
-//      서비스 계정 토큰·Service env 없음, 봇 selector 라벨 없음, 원장 PVC·Secret 없음, env·마운트 짝(봇과 같은 규칙)을 모두 지켜야 한다.
+//      서비스 계정 토큰·Service env 없음, 봇 selector 라벨 없음, env·마운트 짝(봇과 같은 규칙)을 모두 지켜야 하고, 파드·컨테이너 키와 볼륨·마운트·
+//      envFrom은 허용 목록(FRONT_RAW_PURGE_*_KEYS, 원문 PVC 둘, front-raw-env 하나) 밖을 두지 않는다.
 export const FRONT_RAW_SC = "local-front-raw";
 export const FRONT_RAW_ENV_CM = "front-raw-env";
 // 역할 → PVC 이름·호스트 경로(host/lib.sh FRONT_RAW_COPY_REL, host/clusters/*.env FRONT_RAW_HOST_DIR, bot-slot schema)·봇 env 키(봇 src/front-raw-config.ts).
@@ -194,6 +195,23 @@ export const FRONT_RAW_CLUSTERS = ["vm"];
 // 정리 CronJob의 고정 명령(봇 src/front-raw-purge-main.ts)과 이미지. 봇 Dockerfile의 ENTRYPOINT가 비어 command가 그대로 돈다.
 export const FRONT_RAW_PURGE_COMMAND = ["node", "dist/src/front-raw-purge-main.js"];
 const FRONT_RAW_PURGE_IMAGE = /^ghcr\.io\/ukyi-app\/homelab-bot@sha256:[0-9a-f]{64}$/;
+// 정리 CronJob 파드·컨테이너에 둘 수 있는 키(허용 목록). 정리 작업은 봇과 같은 uid라 이 밖의 키 하나로 고정 명령 옆에서 다른 코드가
+// 원문을 읽는다(lifecycle·probe의 exec, env NODE_OPTIONS, workingDir, 진입점을 덮는 볼륨). 막을 키를 나열하면 빠진 키가 그대로 길이 된다.
+// 파드 키는 템플릿(platform/bot-slot/templates/front-raw-purge.yaml)이 쓰는 것뿐이다. API 서버가 채우는 기본 키(dnsPolicy·schedulerName 등)는
+// 렌더에 없어 받지 않는다. initContainers도 여기서 막는다. 키를 더할 때는 그 키가 다른 프로세스·파일·env를 들이지 않는지 먼저 본다.
+const FRONT_RAW_PURGE_POD_KEYS = new Set(["restartPolicy", "automountServiceAccountToken", "enableServiceLinks", "securityContext", "containers", "volumes"]);
+const FRONT_RAW_PURGE_CONTAINER_KEYS = new Set([
+  "name",
+  "image",
+  "imagePullPolicy",
+  "command",
+  "envFrom",
+  "securityContext",
+  "resources",
+  "volumeMounts",
+  "terminationMessagePath",
+  "terminationMessagePolicy",
+]);
 // 봇 보관소는 폴더·파일 소유자가 자기 uid여야 연다(공유 차트 runAsUser와 같은 값).
 const BOT_UID = 65532;
 // 봇 파드 selector 키(platform/bot-slot/templates/_helpers.tpl botSlot.targetSelector). 정리 파드가 가지면 봇 전용 NetworkPolicy 허용을 받는다.
@@ -360,14 +378,17 @@ export function checkFrontRaw(input: Doc[]): Violation[] {
       } else if (!sharedApp && d.obj.kind === "CronJob") {
         users.cron.push(d);
         if (d.obj.spec?.concurrencyPolicy !== "Forbid") push(d, `원문 정리 CronJob의 concurrencyPolicy는 Forbid다(지금 ${d.obj.spec?.concurrencyPolicy}). 두 정리가 같은 폴더를 함께 열지 않는다`);
+        // 같은 uid라 정리 작업도 원문을 읽을 수 있다. 범위는 허용 목록이 정한다: 파드·컨테이너 키(FRONT_RAW_PURGE_*_KEYS), 원문 PVC 볼륨 둘과
+        // 그 마운트 둘, envFrom front-raw-env 하나, 고정 command. Secret·원장 PVC·configMap 덧씌우기도 이 목록 밖이라 걸린다.
+        const extraKeys = (o: any, keys: string[]) => Object.keys(o ?? {}).filter((k) => !keys.includes(k));
+        const podExtra = extraKeys(spec, [...FRONT_RAW_PURGE_POD_KEYS]);
+        if (podExtra.length > 0) push(d, `원문 정리 파드 spec에 허용 목록 밖 키(${podExtra.join(", ")})가 있다. 허용: ${[...FRONT_RAW_PURGE_POD_KEYS].join("·")}`);
+        // 원문 claim이 빠진 경우는 위 "원문 PVC …가 없다"가 본다. 여기서는 그 밖의 볼륨과 같은 claim을 두 번 붙인 볼륨을 본다.
         const vols: any[] = spec.volumes ?? [];
-        for (const v of vols) {
-          const c = v?.persistentVolumeClaim ? String(v.persistentVolumeClaim.claimName) : undefined;
-          if (c !== undefined && !isRaw(c)) push(d, `원문 정리 CronJob에 다른 PVC ${c}가 붙었다(정리 작업에는 원장·DB 볼륨을 주지 않는다)`);
-          if (v?.secret || v?.projected) push(d, `원문 정리 CronJob에 비밀·투영 볼륨 ${v.name}가 있다(봇 자격 없음)`);
-        }
-        for (const c of [...(spec.initContainers ?? []), ...(spec.containers ?? [])]) {
-          if ((c?.envFrom ?? []).some((e: any) => e?.secretRef) || (c?.env ?? []).some((e: any) => e?.valueFrom?.secretKeyRef)) push(d, `원문 정리 CronJob 컨테이너 ${c?.name}가 Secret을 받는다(봇 자격 없음)`);
+        const rawVol = (v: any) => extraKeys(v, ["name", "persistentVolumeClaim"]).length === 0 && extraKeys(v?.persistentVolumeClaim, ["claimName"]).length === 0 && isRaw(String(v?.persistentVolumeClaim?.claimName));
+        const volClaims = vols.map((v) => String(v?.persistentVolumeClaim?.claimName));
+        if (!vols.every(rawVol) || new Set(volClaims).size !== vols.length) {
+          push(d, `원문 정리 파드 볼륨은 원문 PVC 볼륨 둘만 둔다(${[...claimNames].join("·")}, 키 name·persistentVolumeClaim.claimName. 지금 ${JSON.stringify(vols)}). 다른 볼륨은 진입점을 덮거나 자격·원장을 준다`);
         }
         // 마운트에서 멈춘 파드도 다음 정시(1시간) 전에 실패로 끝나야 Forbid가 다음 실행을 막지 않고 정리 실패 경보가 운다.
         const deadline = d.obj.spec?.jobTemplate?.spec?.activeDeadlineSeconds;
@@ -378,13 +399,22 @@ export function checkFrontRaw(input: Doc[]): Violation[] {
         if (spec.enableServiceLinks !== false) push(d, `원문 정리 파드는 enableServiceLinks: false다(지금 ${spec.enableServiceLinks}). 같은 ns Service 주소를 env로 받지 않는다`);
         const selector = podLabels(d.obj)[BOT_SELECTOR_KEY];
         if (selector !== undefined) push(d, `원문 정리 파드 라벨에 봇 selector ${BOT_SELECTOR_KEY}(${selector})를 두지 않는다. 봇 전용 NetworkPolicy 허용(작업자·Kubernetes API 등)을 함께 받는다`);
-        // 같은 uid라 정리 작업도 원문을 읽을 수 있다. 범위는 컨테이너 하나의 고정 명령이 정한다.
         const ctrs: any[] = spec.containers ?? [];
-        if ((spec.initContainers ?? []).length > 0 || ctrs.length !== 1) {
-          push(d, `원문 정리 파드는 컨테이너 하나만 둔다(지금 init ${(spec.initContainers ?? []).length}개, 컨테이너 ${ctrs.length}개). 고정 명령 밖 프로세스가 두 폴더를 연다`);
+        if (ctrs.length !== 1) {
+          push(d, `원문 정리 파드는 컨테이너 하나만 둔다(지금 ${ctrs.length}개). 고정 명령 밖 프로세스가 두 폴더를 연다`);
           continue;
         }
         const c = ctrs[0];
+        const ctrExtra = extraKeys(c, [...FRONT_RAW_PURGE_CONTAINER_KEYS]);
+        if (ctrExtra.length > 0) push(d, `원문 정리 컨테이너 ${c.name}에 허용 목록 밖 키(${ctrExtra.join(", ")})가 있다. 허용: ${[...FRONT_RAW_PURGE_CONTAINER_KEYS].join("·")}`);
+        // 원문 마운트의 모양(하나씩, 읽기·쓰기, subPath 없음, 경로 짝)은 아래 envMountPair가 본다. 여기서는 원문 볼륨이 아닌 마운트와 그 밖의 키를 본다.
+        const rawVolNames = new Set(vols.filter(rawVol).map((v) => String(v.name)));
+        const badMounts = (c.volumeMounts ?? []).filter((m: any) => !rawVolNames.has(String(m?.name)) || extraKeys(m, ["name", "mountPath", "readOnly", "subPath", "subPathExpr"]).length > 0);
+        if (badMounts.length > 0) push(d, `원문 정리 컨테이너 마운트는 원문 PVC 볼륨 둘만 둔다(키 name·mountPath. 지금 ${JSON.stringify(badMounts)})`);
+        // prefix는 envMountPair가 본다. 둘째 envFrom은 같은 키(FRONT_RAW_DIR 등)를 덮거나 다른 값을 env로 들인다.
+        const envFroms: any[] = c.envFrom ?? [];
+        const envFromOk = (e: any) => extraKeys(e, ["configMapRef", "prefix"]).length === 0 && extraKeys(e?.configMapRef, ["name"]).length === 0 && e?.configMapRef?.name === FRONT_RAW_ENV_CM;
+        if (envFroms.length > 1 || !envFroms.every(envFromOk)) push(d, `원문 정리 컨테이너 envFrom은 ConfigMap ${FRONT_RAW_ENV_CM} 하나뿐이다(지금 ${JSON.stringify(envFroms)})`);
         if (JSON.stringify(c.command) !== JSON.stringify(FRONT_RAW_PURGE_COMMAND) || (c.args ?? []).length > 0) {
           push(d, `원문 정리 컨테이너 command는 정확히 ${JSON.stringify(FRONT_RAW_PURGE_COMMAND)}이고 args가 없다(지금 command ${JSON.stringify(c.command)}, args ${JSON.stringify(c.args)})`);
         }

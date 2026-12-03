@@ -43,7 +43,7 @@ const FRONT_DOOR_ON = {
   },
 };
 
-// 정리 CronJob 렌더 검사. 가짜 digest다. 실제 값은 봇 정리 진입점 빌드 뒤 사람 PR이 platform/root/values-vm.yaml frontRaw.purgeImage에 넣는다.
+// 정리 CronJob 렌더 검사. 가짜 digest다. 실제 값은 platform/root/values-vm.yaml frontRaw.purgeImage(사람 PR)다.
 const PURGE_IMAGE = `ghcr.io/ukyi-app/homelab-bot@sha256:${"0".repeat(64)}`;
 const FRONT_RAW_PURGE_ON = { vm: { cluster: { ...FRONT_DOOR_ON.vm.cluster, frontRaw: { purgeImage: PURGE_IMAGE } } } };
 
@@ -83,7 +83,7 @@ function frontRawRenders(): Violation[] {
   const full = (docs: Doc[]) => JSON.stringify(of(docs, "prod").map((d) => [d.origin, d.ns ?? null, d.obj]));
   if (full(base.docs) !== full(on.docs)) v("vm 현관 켬 렌더[prod]", "vm 값이 운영 렌더에 번졌다(기본 렌더와 다르다)");
   if (full(base.docs) !== full(purge.docs)) v("vm 정리 켬 렌더[prod]", "vm 정리 이미지 값이 운영 렌더에 번졌다(기본 렌더와 다르다)");
-  // 정리 CronJob: purgeImage가 있는 클러스터에만. 기본 렌더의 vm은 values-vm.yaml에 값이 들어가기 전(0)과 뒤(1) 모두 받는다.
+  // 정리 CronJob: purgeImage가 있는 클러스터에만. 기본 렌더의 vm은 값이 있을 때(1)와 비웠을 때(0, 정리 끄기·봇 되돌리기 첫 단계) 모두 받는다.
   const purgeJobs = (docs: Doc[], c: string) => of(docs, c).filter((d) => d.obj.kind === "CronJob" && d.obj.metadata?.name === "front-raw-purge");
   for (const [name, r] of [["기본", base], ["vm 현관 켬", on], ["vm 정리 켬", purge]] as const) {
     if (purgeJobs(r.docs, "prod").length !== 0) v(`${name} 렌더[prod]`, "운영 렌더에 원문 정리 CronJob이 있다(0이어야 한다, D-234)");
@@ -132,6 +132,7 @@ function frontRawRenders(): Violation[] {
     }, "prod에서 현관 원문 볼륨·env를 가리킨다"],
     ["정리 파드에 fsGroup", (docs) => { purgeSpec(docs).securityContext.fsGroup = 65532; }, "fsGroup"],
     ["정리 command 바꾸기", (docs) => { purgeSpec(docs).containers[0].command = ["sh", "-c", "true"]; }, "command는 정확히"],
+    ["정리 컨테이너에 postStart 훅", (docs) => { purgeSpec(docs).containers[0].lifecycle = { postStart: { exec: { command: ["sh", "-c", "true"] } } }; }, "허용 목록 밖 키(lifecycle)"],
     ["정리 마운트 경로 맞바꾸기", (docs) => {
       const [a, b] = purgeSpec(docs).containers[0].volumeMounts;
       [a.mountPath, b.mountPath] = [b.mountPath, a.mountPath];
@@ -757,11 +758,12 @@ const steps: Step[] = [
     name: "front raw",
     // 현관 원문 볼륨(D-234, tools/ci/volume.ts checkFrontRaw). 기본 렌더에서는 시험 클러스터도 실제 현관이 꺼져 봇 파드에 붙지 않아
     // 붙이는 쪽 규칙(env·마운트 짝, 둘 함께)을 지나지 않는다. 그래서 vm에 실제 현관을 켠 렌더를 따로 만들어 본다.
-    //   - 기본 렌더: vm에 원문 SC 1·PV 2·PVC 2·env ConfigMap 1, 봇 Deployment에는 원문 볼륨 없음. 운영 렌더는 원문 리소스 0.
+    //   - 기본 렌더: vm에 원문 SC 1·PV 2·PVC 2·env ConfigMap 1, 정리 CronJob 0 또는 1(values-vm.yaml purgeImage), 봇 Deployment에는 원문 볼륨 없음.
+    //     운영 렌더는 원문 리소스 0.
     //   - 켠 렌더: 위반 0, vm 봇 Deployment에 claim 둘과 env ConfigMap. 운영 렌더는 기본 렌더와 글자까지 같다.
     //   - 정리 켠 렌더(vm 실제 현관 + 가짜 digest purgeImage): 위반 0, vm 정리 CronJob 하나, 운영 렌더는 기본과 같고 CronJob 0.
-    //   - 변이 여덟(env 바꾸기, 사본 claim 빼기, 운영에 PVC, 같은 폴더 PV, 운영에 정리 CronJob, 정리 fsGroup, 정리 command, 정리 마운트 맞바꿈)이
-    //     각각 걸린다(0건 통과 금지).
+    //   - 변이 아홉(env 바꾸기, 사본 claim 빼기, 운영에 PVC, 같은 폴더 PV, 운영에 정리 CronJob, 정리 fsGroup, 정리 command, 정리 postStart 훅,
+    //     정리 마운트 맞바꿈)이 각각 걸린다(0건 통과 금지).
     run: () => frontRawRenders(),
   },
   {
