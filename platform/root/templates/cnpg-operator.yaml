@@ -20,7 +20,7 @@ spec:
     # EOL 약 2026-12라 1.31이 나오면 올린다(설계 C.5.3). in-tree barmanObjectStore는 1.31.0에서 빠진다.
     - repoURL: https://cloudnative-pg.io/charts
       chart: cloudnative-pg
-      targetRevision: 0.29.1
+      targetRevision: 0.30.0
       helm:
         valuesObject:
           image:
