@@ -1,0 +1,4 @@
+# path: cli/test/core/sample.test.ts
+# expect: pass
+// 02:00 백업이 성공했다. 기록은 아직 없다.
+export const a = 1;

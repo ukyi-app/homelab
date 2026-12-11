@@ -7,6 +7,7 @@
 - 문서 지도 `docs/plans/2026-10-17-homelab-rebuild/README.md`: 어떤 문서가 무엇의 기준인지, 읽는 순서.
 - 계획 명세 `docs/plans/2026-10-17-homelab-rebuild/spec.md`: 결정(§5), 인수 조건, 티켓 목록(§8), 계획 문서를 고칠 때의 규칙(§12).
 - 티켓을 맡았으면: 그 티켓(`issues/`) → `platform/design.md` E.1의 같은 단계 → 티켓이 가리키는 설계 절.
+- 코드·주석·시험을 쓰거나 고치기 전: `docs/code-rules.md`.
 
 ## 배치와 소유
 

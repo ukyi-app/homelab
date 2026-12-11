@@ -8,8 +8,9 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { checkAlerting } from "./alerting";
+import { CLAIM_RULES, checkCommentClaims, scanned } from "./comment-claims";
 import { checkPgAclOrder, checkSecretPaths, checkValkeyWiring, checkVendoredCharts } from "./data";
-import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion } from "./lib";
+import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
 import { checkOliveFixtures, checkOliveIsolation, checkOliveTargets, oliveInput } from "./olive";
 import { checkAll, checkBotSlotLastWave, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, readTailnetPolicy } from "./policy";
 import { appKeysError, helmTemplate, kubeconform, pathAtRevision, renderAll } from "./render";
@@ -809,6 +810,37 @@ const steps: Step[] = [
       }
       if (files.length === 0) out.push({ rule: "fixture", where: "tools/ci/fixtures/root", message: "root 음성 fixture가 없다(VM 격리 단언)" });
       console.log(`root fixture ${files.length}개`);
+      return out;
+    },
+  },
+  {
+    name: "comment claims",
+    // 저장소 훑기는 경고만 낸다(comment-claims.ts 머리 주석). fixture는 실패로 본다: 규칙이 걸리지 않게 되면 경고 0건과 구별되지 않는다.
+    run: () => {
+      const out: Violation[] = [];
+      const covered = new Set<string>();
+      const fixtures = gitFiles("tools/ci/fixtures/comment-claims/*");
+      for (const f of fixtures) {
+        const text = readText(f);
+        const path = header(text, "path");
+        const expect = header(text, "expect");
+        if (!path || !expect) {
+          out.push({ rule: "fixture", where: f, message: "머리 주석 # path:와 # expect:가 필요하다" });
+          continue;
+        }
+        const got = (scanned(path) ? checkCommentClaims([{ path, text }]) : []).map((c) => c.rule);
+        if (expect === "pass") {
+          if (got.length > 0) out.push({ rule: "fixture", where: f, message: `대조군이 걸렸다: ${got.join(", ")}` });
+        } else {
+          covered.add(expect);
+          if (got.length !== 1 || got[0] !== expect) out.push({ rule: "fixture", where: f, message: `${expect} 하나만 걸려야 한다(걸린 것: ${got.join(", ") || "없음"})` });
+        }
+      }
+      for (const r of CLAIM_RULES) if (!covered.has(r)) out.push({ rule: "fixture", where: "tools/ci/fixtures/comment-claims", message: `규칙 ${r}의 음성 fixture가 없다` });
+      const files = gitFiles().filter(scanned);
+      const claims = checkCommentClaims(files.map((path) => ({ path, text: readText(path) })));
+      for (const c of claims) warnLine(c.path, c.line, `[${c.rule}] 결정·티켓 번호 없는 시점 주장(docs/code-rules.md "주석"): ${c.text}`);
+      console.log(`fixture ${fixtures.length}개, 주석 ${files.length}파일, 경고 ${claims.length}건`);
       return out;
     },
   },

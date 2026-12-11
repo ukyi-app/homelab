@@ -1,0 +1,5 @@
+# path: platform/sample/values.yaml
+# expect: pass
+
+# 그쪽 클라이언트가 아직 없다. 티켓 O10의 PR이 자기 이름을 더한다.
+clients: []

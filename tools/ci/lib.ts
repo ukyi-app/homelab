@@ -119,6 +119,10 @@ export function group(title: string): void {
 export function endGroup(): void {
   if (inActions) console.log("::endgroup::");
 }
+// 실패로 세지 않는 알림. Actions에서는 그 줄의 annotation으로 뜬다.
+export function warnLine(path: string, line: number, message: string): void {
+  console.log(inActions ? `::warning file=${path},line=${line}::${message.replaceAll("\n", "%0A")}` : `WARN ${path}:${line}: ${message}`);
+}
 export function errorLine(message: string): void {
   console.log(inActions ? `::error::${message.replaceAll("\n", "%0A")}` : `ERROR ${message}`);
 }

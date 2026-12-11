@@ -1,0 +1,6 @@
+# path: platform/sample/templates/np.yaml
+# expect: for-now
+{{- /*
+다른 파드에는 걸지 않는다. 지금은 프록시뿐이다.
+*/ -}}
+kind: NetworkPolicy

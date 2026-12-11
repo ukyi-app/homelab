@@ -1,0 +1,4 @@
+# path: cli/src/core/sample.ts
+# expect: not-yet
+// 걸기와 풀기는 이 CLI에 아직 없다. 보기만 부른다.
+export const a = 1;
