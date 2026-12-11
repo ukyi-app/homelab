@@ -111,6 +111,8 @@ worker:
     # API 크레딧 방식도 모델 요청은 api.anthropic.com이다(Claude Code 네트워크 문서: claude.ai·platform.claude.com은 구독 로그인·OAuth,
     # Datadog 호스트는 작업자가 끄는 원격 측정). API 방식의 실제 프록시 로그는 아직 보지 않았다(S5).
     # 나중에 거부 로그가 필요를 보이면 그 근거와 함께 더한다.
+    # 남는 위험: 모델 API는 받기와 쓰기가 같은 다중 테넌트 호스트다. 프록시는 이름만 봐서 작업자 안 프로세스가 자기 API 키로
+    # 자격·작업 내용을 내보낼 수 있다(설계 C.8 "남는 위험(쓰기 유출)"). 모델 호출을 고정 자격 중계로 보내는 일은 올리브 O27이다.
     egressHosts:
       - api.anthropic.com
 
