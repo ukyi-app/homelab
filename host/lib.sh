@@ -10,7 +10,7 @@ shopt -s inherit_errexit
 HOST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # host/etc/ 안에서 경로를 클러스터 값으로 바꾸는 유일한 자리표시(networkd drop-in 디렉터리).
 IFACE_TOKEN='@NODE_IFACE@'
-CLUSTER_KEYS="NODE_NAME NODE_IP NODE_IFACE TAILNET_JOIN KUBE_CONTEXT POD_CIDR SERVICE_CIDR"
+CLUSTER_KEYS="NODE_NAME NODE_IP NODE_IFACE TAILNET_JOIN HW_WATCHDOG KUBE_CONTEXT POD_CIDR SERVICE_CIDR"
 # 비워 둘 수 있는 클러스터 값. TAILNET_DEVICE_NAME이 비면 NODE_NAME을 쓴다.
 # BULK_SSD_LABEL·BULK_MOUNT는 둘 다 비우거나 둘 다 채운다. 비면 SSD 단계(install --bulk-ssd, verify)를 건너뛴다.
 # FRONT_RAW_HOST_DIR가 비면 현관 원문 폴더 단계(install --front-raw, verify)를 건너뛴다. 채우면 BULK_*도 채워야 한다(사본이 그 아래다).
@@ -101,6 +101,21 @@ EGRESS_UNIT="/etc/systemd/system/${EGRESS_UNIT_NAME}"
   # TailnetTLSMissing이 이 지표를 보고 조용하다. 클러스터별 값을 Helm에 두지 않으려고 호스트 값(TAILNET_JOIN)에서 내보낸다.
   TLS_MONITOR_DISABLED_LINE="homelab_tailnet_tls_disabled 1"
 }
+# 하드웨어 감시(install.sh --watchdog). 모듈 이름과 초는 host/watchdog/의 두 파일에도 글자로 있고 install.sh가 대조한다.
+# 경로·소유는 tools/host-watchdog.test.sh가 root와 실제 장치 없이 돌리려고 바꾼다.
+# shellcheck disable=SC2034  # install.sh·verify.sh가 쓴다
+{
+  WATCHDOG_MODULE=wdat_wdt
+  WATCHDOG_SEC=300
+  WATCHDOG_SERVICE=homelab-watchdog.service
+  WATCHDOG_UNIT_DIR=/etc/systemd/system
+  WATCHDOG_CONF_NAME=10-homelab-watchdog.conf
+  WATCHDOG_CONF_DIR=/etc/systemd/system.conf.d
+  WATCHDOG_ACPI_TABLE=/sys/firmware/acpi/tables/WDAT
+  # PID1은 /dev/watchdog0을 연다(systemd 기본 WatchdogDevice).
+  WATCHDOG_SYSFS=/sys/class/watchdog/watchdog0
+  WATCHDOG_FILE_OWNER=0:0
+}
 
 die() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 log() { printf '==> %s\n' "$*"; }
@@ -186,6 +201,10 @@ load_cluster() {
   case "$TAILNET_JOIN" in
     true | false) ;;
     *) die "TAILNET_JOIN은 true 또는 false다: ${TAILNET_JOIN}" ;;
+  esac
+  case "$HW_WATCHDOG" in
+    true | false) ;;
+    *) die "HW_WATCHDOG은 true 또는 false다: ${HW_WATCHDOG}" ;;
   esac
   BULK_SSD_LABEL="${BULK_SSD_LABEL:-}"
   BULK_MOUNT="${BULK_MOUNT:-}"
@@ -378,6 +397,27 @@ tls_monitor_output_problems() {
   failed="$(sed -n 's/^homelab_tailnet_tls_probe_success{tls_host="\([^"]*\)"} 0$/\1/p' "$TLS_MONITOR_PROM" \
     | LC_ALL=C sed '/^[a-z0-9-]\{1,63\}$/!s/.*/(이름 형식 밖)/')"
   [ -z "$failed" ] || printf '인증서 검증 실패: %s. journalctl -u %s\n' "$(printf '%s' "$failed" | paste -sd ' ')" "$TLS_MONITOR_SERVICE"
+}
+
+# ---------------------------------------------------------------- 하드웨어 감시
+
+# 깔 파일을 "원본<TAB>대상" 줄로 낸다. 모드는 모두 0644다.
+watchdog_files() {
+  printf '%s\t%s\n' "${HOST_DIR}/watchdog/${WATCHDOG_SERVICE}" "${WATCHDOG_UNIT_DIR}/${WATCHDOG_SERVICE}"
+  printf '%s\t%s\n' "${HOST_DIR}/watchdog/${WATCHDOG_CONF_NAME}" "${WATCHDOG_CONF_DIR}/${WATCHDOG_CONF_NAME}"
+}
+
+# 감시 장치를 커널 쪽에서 본다(install.sh 마지막 확인, verify.sh). 문제를 한 줄씩 내고 빈 출력이 통과다.
+# 다른 드라이버가 먼저 올라와 0번을 차지하면 PID1은 그 장치를 연다. 드라이버 이름까지 본다.
+watchdog_problems() {
+  local v
+  v="$(cat "${WATCHDOG_SYSFS}/identity" 2>/dev/null || true)"
+  [ "$v" = "$WATCHDOG_MODULE" ] \
+    || printf '감시 장치 드라이버가 다르다: %s(기대 %s, %s/identity)\n' "${v:-없음}" "$WATCHDOG_MODULE" "$WATCHDOG_SYSFS"
+  v="$(cat "${WATCHDOG_SYSFS}/state" 2>/dev/null || true)"
+  [ "$v" = active ] || printf '감시 장치가 켜져 있지 않다(state: %s). PID1이 장치를 열지 않았다\n' "${v:-없음}"
+  v="$(cat "${WATCHDOG_SYSFS}/timeout" 2>/dev/null || true)"
+  [ "$v" = "$WATCHDOG_SEC" ] || printf '감시 장치 시간이 다르다: %s(기대 %s초)\n' "${v:-없음}" "$WATCHDOG_SEC"
 }
 
 # ------------------------------------------------------------------ 삭제 원장 SSD

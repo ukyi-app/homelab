@@ -10,7 +10,8 @@
 #               파일 소유·모드, 표식 형식. BULK_SSD_LABEL이 빈 클러스터는 건너뜀), 현관 원문 폴더(두 폴더 소유·모드, 서로 다른
 #               장치, 표식 역할·형식. FRONT_RAW_HOST_DIR가 빈 클러스터는 건너뜀), 샌드박스 프로필(containerd 판,
 #               호스트 조건, 깔린 파일 소유·모드·해시, AppArmor enforce 적재), 작업 레인 볼륨(유닛, 마운트 원본·ext4·rw·크기,
-#               이미지 크기·할당·UUID, data 소유·모드), kubeconfig 권한.
+#               이미지 크기·할당·UUID, data 소유·모드), 하드웨어 감시(유닛·설정 파일, enabled, 장치 드라이버·켜짐·시간.
+#               HW_WATCHDOG=false인 클러스터는 건너뜀), kubeconfig 권한.
 #   --identity  정체성만 본다. 파괴 명령(삭제, 복구, 제거) 앞에서 대상 클러스터를 확인할 때 쓴다.
 #
 # 종료 코드: 0 통과, 1 실패, 2 실패는 없지만 위 예외 가운데 못 읽은 것이 있어 미검증(sudo 자격이 없다).
@@ -349,6 +350,34 @@ check_tls_monitor() {
 }
 
 # kubeconfig에는 cluster-admin 자격이 있다.
+# 하드웨어 감시(install.sh --watchdog). 감시 장치 상태는 sysfs라 sudo 없이 읽는다.
+check_hw_watchdog() {
+  local src dest en p
+  if [ "$HW_WATCHDOG" != "true" ]; then
+    ok "하드웨어 감시를 쓰지 않는 클러스터(HW_WATCHDOG=false)"
+    return
+  fi
+  while IFS=$'\t' read -r src dest; do
+    if cmp -s "$src" "$dest"; then
+      ok "${dest}가 Git과 같다"
+    else
+      bad "${dest}가 없거나 ${src#"$HOST_DIR"/}와 다르다. sudo host/install.sh --cluster ${CLUSTER} --watchdog"
+    fi
+  done < <(watchdog_files)
+  en="$(systemctl is-enabled "$WATCHDOG_SERVICE" 2>/dev/null || true)"
+  if [ "$en" = enabled ]; then
+    ok "${WATCHDOG_SERVICE} enabled"
+  else
+    bad "${WATCHDOG_SERVICE}가 enabled가 아니다(${en:-없음}). 다음 부팅에 드라이버가 올라오지 않는다"
+  fi
+  p="$(watchdog_problems)"
+  if [ -z "$p" ]; then
+    ok "감시 장치 ${WATCHDOG_MODULE} 켜짐(${WATCHDOG_SEC}초)"
+  else
+    bad "하드웨어 감시:"$'\n'"${p}. sudo host/install.sh --cluster ${CLUSTER} --watchdog"
+  fi
+}
+
 check_kubeconfig_mode() {
   local m
   if [ ! -f "$KUBECONFIG" ]; then
@@ -406,6 +435,7 @@ main() {
   check_sandbox_profiles
   check_task_state_volume
   check_tls_monitor
+  check_hw_watchdog
   check_kubeconfig_mode
   finish
 }
@@ -532,5 +562,6 @@ finish() {
 
 # tools/host-egress.test.sh(check_egress·finish), tools/host-k3s.test.sh(check_san·check_inotify), tools/host-bulk.test.sh(check_bulk_ssd·check_front_raw),
 # tools/host-sandbox-profiles.test.sh(check_sandbox_profiles),
-# tools/host-task-state.test.sh(check_task_state_volume)가 source한다. 그때는 main을 돌리지 않는다.
+# tools/host-task-state.test.sh(check_task_state_volume), tools/host-tls-monitor.test.sh(check_tls_monitor),
+# tools/host-watchdog.test.sh(check_hw_watchdog)가 source한다. 그때는 main을 돌리지 않는다.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

@@ -11,9 +11,10 @@
 #   sudo host/install.sh --cluster <이름> --sandbox-profiles   (봇 작업 레인 worker와 node-exporter의 Localhost 프로필, containerd 기본 프로필의 덮개)
 #   sudo host/install.sh --cluster <이름> --task-state-volume  (봇 작업 레인의 2GiB 고정 크기 볼륨. 있는 이미지는 다시 포맷하지 않음)
 #   sudo host/install.sh --cluster <이름> --tls-monitor  (tailnet TLS 인증서 감시 타이머. tailnet에 들지 않는 클러스터는 디렉터리만)
+#   sudo host/install.sh --cluster <이름> --watchdog     (하드웨어 감시 장치를 PID1이 열게 한다. 감시 장치가 없는 클러스터는 건너뜀)
 #
 # 순서가 계약이다: preflight --before -> install --host-config -> preflight --after
-#   -> install --egress -> install --sandbox-profiles -> install --task-state-volume -> install --tls-monitor -> install --k3s -> verify. sudo 단계를 한 파이프라인이나 다른 스크립트로 잇지 않는다.
+#   -> install --egress -> install --sandbox-profiles -> install --task-state-volume -> install --tls-monitor -> install --watchdog -> install --k3s -> verify. sudo 단계를 한 파이프라인이나 다른 스크립트로 잇지 않는다.
 #   --task-state-volume을 --k3s보다 먼저 두는 까닭은 --sandbox-profiles와 같다. 이 볼륨을 쓰는 파드는 없으면 뜨지 않는다. 이미 도는 클러스터에는
 #   따로 실행해도 된다(k3s를 다시 시작하지 않는다). k3s-uninstall.sh는 /var/lib/taskstate를 지우지 않아 k3s를 다시 깔아도 볼륨이 남는다.
 #   --sandbox-profiles를 --k3s보다 먼저 두는 까닭: 이 프로필을 참조하는 파드는 프로필이 없으면 뜨지 않고, k3s가 서면 곧 Argo CD가
@@ -60,7 +61,7 @@ TARGETS=""
 NET_DROPINS=""
 KUBECONFIG_OUT=""
 
-usage() { die "사용: sudo host/install.sh --cluster <이름> --host-config|--egress|--k3s|--egress-off|--bulk-ssd|--front-raw|--sandbox-profiles|--task-state-volume|--tls-monitor"; }
+usage() { die "사용: sudo host/install.sh --cluster <이름> --host-config|--egress|--k3s|--egress-off|--bulk-ssd|--front-raw|--sandbox-profiles|--task-state-volume|--tls-monitor|--watchdog"; }
 cleanup() { [ -z "$TMPD" ] || rm -rf "$TMPD"; }
 trap cleanup EXIT
 
@@ -1217,6 +1218,55 @@ tls_monitor() {
   echo "    다음: host/verify.sh --cluster ${CLUSTER} (sudo 없이)"
 }
 
+# --------------------------------------------------------------------------- --watchdog
+# 하드웨어 감시. 호스트가 통째로 멈춰 PID1이 감시 장치를 건드리지 못하면 보드가 재부팅한다. 커널 기록도 남지 않는 멈춤을
+# 사람이 돌아올 때까지 두지 않으려는 것이다. 감시 장치가 없는 클러스터(HW_WATCHDOG=false)는 건너뛴다.
+# 이미 도는 클러스터에는 따로 실행해도 된다(k3s를 다시 시작하지 않는다).
+
+hw_watchdog() {
+  local src dest problems
+  local unit_src="${HOST_DIR}/watchdog/${WATCHDOG_SERVICE}" conf_src="${HOST_DIR}/watchdog/${WATCHDOG_CONF_NAME}"
+
+  log "확인"
+  if [ "$HW_WATCHDOG" != "true" ]; then
+    echo "    HW_WATCHDOG=false라 건너뛴다"
+    return 0
+  fi
+  require_cmds systemctl busctl install grep
+  [ -e "$WATCHDOG_ACPI_TABLE" ] \
+    || die "ACPI WDAT 표(${WATCHDOG_ACPI_TABLE})가 없다. ${WATCHDOG_MODULE}가 붙을 장치가 없다. 아무것도 바꾸지 않았다"
+  # 두 파일에는 모듈 이름과 초가 글자로 있다. lib.sh 값과 어긋나면 다른 모듈을 올리거나 마지막 확인이 다른 초를 기다린다.
+  grep -qxF "ExecStart=/usr/sbin/modprobe ${WATCHDOG_MODULE}" "$unit_src" \
+    || die "${unit_src}의 ExecStart가 lib.sh WATCHDOG_MODULE(${WATCHDOG_MODULE})과 다르다. 아무것도 바꾸지 않았다"
+  grep -qxF "RuntimeWatchdogSec=${WATCHDOG_SEC}s" "$conf_src" \
+    || die "${conf_src}에 lib.sh WATCHDOG_SEC과 같은 RuntimeWatchdogSec=${WATCHDOG_SEC}s 줄이 없다. 아무것도 바꾸지 않았다"
+
+  log "[1/3] 유닛·설정 파일"
+  while IFS=$'\t' read -r src dest; do
+    install -D -m 0644 -o "${WATCHDOG_FILE_OWNER%:*}" -g "${WATCHDOG_FILE_OWNER#*:}" "$src" "$dest"
+    echo "    ${dest}"
+  done < <(watchdog_files)
+
+  log "[2/3] ${WATCHDOG_MODULE} 올리고 PID1에 ${WATCHDOG_SEC}초 걸기"
+  # daemon-reload가 새 유닛과 system.conf.d를 읽는다. 그때 모듈이 없었으면 PID1은 장치를 열지 못한 채 넘어간다.
+  systemctl daemon-reload
+  systemctl enable --now "$WATCHDOG_SERVICE" || die "${WATCHDOG_SERVICE}를 켜지 못했다. journalctl -u ${WATCHDOG_SERVICE}"
+  # 같은 값을 D-Bus로 다시 걸어 장치를 지금 열게 한다. 앞서 손으로 건 값이 있으면 설정 파일이 가려지는데, 이 호출이 그 값도
+  # 설정과 같게 만든다. 이 값은 재부팅하면 사라지고, 부팅 때는 설정 파일이 정한다.
+  busctl set-property org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager \
+    RuntimeWatchdogUSec t "$((WATCHDOG_SEC * 1000000))"
+
+  log "[3/3] 확인"
+  problems="$(watchdog_problems)"
+  [ -z "$problems" ] || die "감시 장치가 기대와 다르다:"$'\n'"${problems}"
+
+  log "하드웨어 감시 켬"
+  echo "    호스트가 멈춰 PID1이 ${WATCHDOG_SEC}초 동안 장치를 건드리지 못하면 보드가 재부팅한다"
+  echo "    끄기: sudo busctl set-property org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager RuntimeWatchdogUSec t 0"
+  echo "          그리고 sudo rm ${WATCHDOG_CONF_DIR}/${WATCHDOG_CONF_NAME} && sudo systemctl disable ${WATCHDOG_SERVICE}"
+  echo "    다음: host/verify.sh --cluster ${CLUSTER} (sudo 없이)"
+}
+
 # ------------------------------------------------------------------------------ main
 
 main() {
@@ -1224,7 +1274,7 @@ main() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --cluster) [ "$#" -ge 2 ] || usage; cluster="$2"; shift 2 ;;
-      --host-config | --egress | --egress-off | --k3s | --bulk-ssd | --front-raw | --sandbox-profiles | --task-state-volume | --tls-monitor) [ -z "$mode" ] || usage; mode="$1"; shift ;;
+      --host-config | --egress | --egress-off | --k3s | --bulk-ssd | --front-raw | --sandbox-profiles | --task-state-volume | --tls-monitor | --watchdog) [ -z "$mode" ] || usage; mode="$1"; shift ;;
       *) usage ;;
     esac
   done
@@ -1247,8 +1297,9 @@ main() {
     --sandbox-profiles) sandbox_profiles ;;
     --task-state-volume) task_state_volume ;;
     --tls-monitor) tls_monitor ;;
+    --watchdog) hw_watchdog ;;
   esac
 }
 
-# tools/host-*.test.sh가 check_install_time_keys·k3s_install·apply_services·bulk_ssd·front_raw·sandbox_profiles·task_state_volume·tls_monitor를 쓰려고 source한다. 그때는 main을 돌리지 않는다.
+# tools/host-*.test.sh가 check_install_time_keys·k3s_install·apply_services·bulk_ssd·front_raw·sandbox_profiles·task_state_volume·tls_monitor·hw_watchdog를 쓰려고 source한다. 그때는 main을 돌리지 않는다.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

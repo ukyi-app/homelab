@@ -397,6 +397,7 @@ host/preflight.sh --cluster vm --before \
   && sudo host/install.sh --cluster vm --sandbox-profiles \
   && sudo host/install.sh --cluster vm --task-state-volume \
   && sudo host/install.sh --cluster vm --tls-monitor \
+  && sudo host/install.sh --cluster vm --watchdog \
   && sudo host/install.sh --cluster vm --k3s \
   && sudo host/install.sh --cluster vm --bulk-ssd \
   && sudo host/install.sh --cluster vm --front-raw \
