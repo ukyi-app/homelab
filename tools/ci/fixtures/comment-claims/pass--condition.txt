@@ -1,0 +1,4 @@
+# path: cli/src/core/sample.ts
+# expect: pass
+// 파드가 아직 없으면 실패로 보지 않고 다시 읽는다.
+export const a = 1;

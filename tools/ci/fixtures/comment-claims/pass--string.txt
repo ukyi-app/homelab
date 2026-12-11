@@ -1,0 +1,3 @@
+# path: cli/src/core/sample.ts
+# expect: pass
+export const detail = "새 값이 아직 없다";
