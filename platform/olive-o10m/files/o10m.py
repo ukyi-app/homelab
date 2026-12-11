@@ -1119,7 +1119,7 @@ def cmd_scan(args):
 def scan_core(mark, roots, proc="/proc"):
     """cmd_scan의 본체. 출력 줄 목록. 정확 일치는 file, 정확 일치가 없는 파일의 토큰 꼴(sk-ant-)은 derived로 따로 센다."""
     out = []
-    # 줄을 바로 찍지 않고 모은다. 아래 줄 모양은 cmd_scan이 찍던 그대로다.
+    # 줄을 바로 찍지 않고 모은다. cmd_scan이 이 목록을 그대로 찍으므로 줄 모양이 곧 cmd_scan의 출력 계약이다.
     print = out.append
     me = os.getpid()
     args = roots
@@ -1715,12 +1715,19 @@ ABSTRACT_RE = re.compile(r"@[A-Za-z0-9._/:@-]{0,100}")
 
 
 def net_entries(read=lambda p: open(p).read()):
-    """(종류, 상태, 로컬 주소, 로컬 포트, 상대 주소, 상대 포트, inode)의 집합. TIME_WAIT 등 inode 0도 넣는다."""
+    """(종류, 상태, 로컬 주소, 로컬 포트, 상대 주소, 상대 포트, inode)의 집합. TIME_WAIT 등 inode 0도 넣는다.
+
+    IPv6를 끈 노드에는 tcp6·udp6 파일이 없다. 그 둘이 없는 것(FileNotFoundError)만 소켓 없음으로 건너뛴다.
+    그 밖에 파일 하나라도 읽지 못하면 OSError를 그대로 올린다. 빈 집합으로 돌리면 수신점이 없는 조용한 표본과 같아져 net_report가 됨을
+    낸다. 수집기는 그 바퀴를 error 줄로 남기고, error 줄은 살아 있음으로 세지 않아 계속 실패하면 빈 구간(판단 필요)이 된다.
+    """
     out = set()
     for proto, path in NET_FILES:
         try:
             text = read(path)
-        except OSError:
+        except FileNotFoundError:
+            if not proto.endswith("6"):
+                raise
             continue
         for line in text.splitlines()[1:]:
             p = line.split()
@@ -1736,10 +1743,7 @@ def net_entries(read=lambda p: open(p).read()):
                 # UDP는 상태가 없다. 상대가 정해지지 않은 소켓(07)은 아무 데서나 받으므로 수신점으로 본다.
                 state = "BOUND" if int(rp, 16) == 0 else "CONNECTED"
             out.add((proto, state, la, int(lp, 16), ra, int(rp, 16), p[9]))
-    try:
-        text = read("/proc/net/unix")
-    except OSError:
-        text = ""
+    text = read("/proc/net/unix")
     for line in text.splitlines()[1:]:
         p = line.split()
         # 경로 소켓은 파일 권한·마운트가 가린다. 같은 netns에서 이름만으로 닿는 abstract만 본다.

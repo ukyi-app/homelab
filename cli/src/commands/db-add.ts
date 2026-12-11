@@ -1,49 +1,17 @@
 // homelab db add: PostgreSQL 연결(설계 C.7, G 시나리오 2).
 // 데이터 values(역할·DB)와 앱 values(uses.postgres)를 한 PR에 넣는다. 데이터 Application이 늦으면 마이그레이션 Job이
 // 한 번 실패하고 retry로 수렴한다(실측). 마이그레이션 명령은 앱 values의 몫이라 건드리지 않는다.
-// 명령끼리 도우미를 나눌 수 없어(정적 시험: 자기 접두만 import) app add와 같은 작은 조각을 여기 다시 둔다.
 import { defineCommand, type Observation, type ReadCtx, type Step } from "../core/command";
 import { APP_NAME, appNameProblem } from "../core/names";
 import { prStep } from "../core/pr";
 import { CliError, UsageError } from "../core/result";
-import { parseYaml, setTopLevel } from "../core/values";
+import { DATA_VALUES_HEADER as HEADER, editValues as edit, envProblem, valuesMap as obj } from "../core/values";
 
-type Obj = Record<string, any>;
 const same = (detail: string): Observation => ({ state: "same", action: "none", detail });
-const HEADER = "# homelab CLI가 만들었다(설계 C.5). 이 앱 데이터는 앱을 지워도 남는다(data purge로만 지운다).\n";
-
-function canon(v: unknown): string {
-  const sort = (x: unknown): unknown => (Array.isArray(x) ? x.map(sort) : x && typeof x === "object" ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sort((x as Obj)[k])])) : x);
-  return JSON.stringify(sort(v)) ?? "undefined";
-}
-
-function obj(text: string | null): Obj {
-  const v = text === null ? null : parseYaml(text);
-  if (v === null || v === undefined) return {};
-  if (typeof v !== "object" || Array.isArray(v)) throw new Error("values: 최상위가 매핑이 아니다");
-  return v as Obj;
-}
-
-// 바뀌는 키만 고친다. 같은 값을 다시 쓰면 사람이 쓴 블록 꼴이 flow로 바뀌어 재실행이 same이 되지 않는다.
-function edit(text: string | null, header: string, edits: Obj): string | null {
-  const now = obj(text);
-  const changed = Object.fromEntries(Object.entries(edits).filter(([k, v]) => canon(now[k]) !== canon(v)));
-  if (text !== null && Object.keys(changed).length === 0) return text;
-  return setTopLevel(text ?? header, changed);
-}
 
 export function dbValues(current: string | null, latestChart: string): string | null {
   const now = obj(current);
   return edit(current, HEADER, { ...(current === null ? { chartVersion: latestChart } : {}), postgres: { ...(now.postgres ?? {}), enabled: true } });
-}
-
-// 앱 차트 app.env와 같은 규칙(platform/charts/app/templates/_helpers.tpl): PORT(web)·DATABASE_URL(uses.postgres)·
-// VALKEY_URL(uses.valkey)은 차트가 넣고, env 키와 secrets는 그것들과도 서로도 겹치면 렌더가 막힌다.
-// 병합할 수 없는 PR을 만들지 않게 쓰기 전에 멈춘다. 덮거나 조용히 빼지 않는다.
-function envProblem(v: Record<string, any>): string | null {
-  const names = [...(v.kind === "web" ? ["PORT"] : []), ...(v.uses?.postgres ? ["DATABASE_URL"] : []), ...(v.uses?.valkey ? ["VALKEY_URL"] : []), ...Object.keys(v.env ?? {}), ...(Array.isArray(v.secrets) ? v.secrets : [])];
-  const dup = names.filter((n, i) => names.indexOf(n) !== i);
-  return dup.length ? `env 이름 ${[...new Set(dup)].join(", ")}가 두 번 나온다(차트가 넣는 PORT·DATABASE_URL·VALKEY_URL, values env, secrets가 겹친다). 겹치는 쪽을 정리한 뒤 다시 실행한다` : null;
 }
 
 export function appUsesPostgres(current: string): string | null {

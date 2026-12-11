@@ -1,6 +1,6 @@
 // app add의 파일 계산(순수 함수). prStep의 edit가 읽을 때와 apply 때 같은 결과를 내야 해서 바깥을 읽지 않는다.
 import { fullMatch, GIT_SHA, IMAGE_DIGEST } from "../core/names";
-import { parseYaml, setTopLevel } from "../core/values";
+import { DATA_VALUES_HEADER as DATA_HEADER, envProblem, parseYaml, setTopLevel } from "../core/values";
 
 export type CacheMode = "none" | "cache" | "persistent";
 export type AddFlags = { public?: string; internal?: string; postgres: boolean; cache: CacheMode };
@@ -12,7 +12,6 @@ export const DEFAULTS = { kind: "web", port: 8080, resources: { cpu: "50m", memo
 // 캐시 Valkey(cache.enabled)는 앱 차트 1.1.0부터다(설계 C.5.6).
 export const CACHE_MIN_CHART = "1.1.0";
 const HEADER = "# homelab app add가 만들었다(설계 C.7). 이 파일은 사람이 고쳐도 된다. CLI는 다루는 키만 바꾼다.\n";
-const DATA_HEADER = "# homelab CLI가 만들었다(설계 C.5). 이 앱 데이터는 앱을 지워도 남는다(data purge로만 지운다).\n";
 
 export function cmpVersion(a: string, b: string): number {
   const x = a.split(".").map(Number);
@@ -54,15 +53,6 @@ export function applyEdits(current: string | null, header: string, edits: Obj): 
   const changed = Object.fromEntries(Object.entries(edits).filter(([k, v]) => !sameValue(before[k], v)));
   if (current !== null && Object.keys(changed).length === 0) return current;
   return setTopLevel(current ?? header, changed);
-}
-
-// 앱 차트 app.env와 같은 규칙(platform/charts/app/templates/_helpers.tpl): PORT(web)·DATABASE_URL(uses.postgres)·
-// VALKEY_URL(uses.valkey)은 차트가 넣고, env 키와 secrets는 그것들과도 서로도 겹치면 렌더가 막힌다.
-// 병합할 수 없는 PR을 만들지 않게 쓰기 전에 멈춘다. 덮거나 조용히 빼지 않는다.
-export function envProblem(v: Record<string, any>): string | null {
-  const names = [...(v.kind === "web" ? ["PORT"] : []), ...(v.uses?.postgres ? ["DATABASE_URL"] : []), ...(v.uses?.valkey ? ["VALKEY_URL"] : []), ...Object.keys(v.env ?? {}), ...(Array.isArray(v.secrets) ? v.secrets : [])];
-  const dup = names.filter((n, i) => names.indexOf(n) !== i);
-  return dup.length ? `env 이름 ${[...new Set(dup)].join(", ")}가 두 번 나온다(차트가 넣는 PORT·DATABASE_URL·VALKEY_URL, values env, secrets가 겹친다). 겹치는 쪽을 정리한 뒤 다시 실행한다` : null;
 }
 
 export function appValues(current: string | null, flags: AddFlags, ctx: { secrets: string[]; latestChart: string }): string | null {

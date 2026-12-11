@@ -151,9 +151,13 @@ f=sans
 if [ "$n" -le "${STUB_SAN_STALE:-0}" ]; then f=sans.old; fi
 printf 'X509v3 Subject Alternative Name: \n    %s\n' "$(cat "$STUB_STATE/$f")"
 EOF
+# STUB_CLOCK(가짜 시계 파일, 밀리초)이 있으면 실제로 자지 않고 그만큼 시계를 민다(k3s_run의 가짜 timeout 주석).
 cat >"$STUB/dig" <<'EOF'
 #!/usr/bin/env bash
-if [ -n "${STUB_DIG_SLEEP:-}" ]; then sleep "$STUB_DIG_SLEEP"; exit 9; fi
+if [ -n "${STUB_DIG_SLEEP:-}" ]; then
+  if [ -n "${STUB_CLOCK:-}" ]; then echo $(($(cat "$STUB_CLOCK") + STUB_DIG_SLEEP * 1000)) >"$STUB_CLOCK"; else sleep "$STUB_DIG_SLEEP"; fi
+  exit 9
+fi
 echo "${STUB_DIG_ANSWER:-10.43.0.1}"
 EOF
 cat >"$STUB/tailscale" <<'EOF'
@@ -166,7 +170,13 @@ case " $* " in
   *" --version "*) echo "k3s version $(cat "$STUB_STATE/version") (stub)" ;;
   *" --raw=/readyz "*) echo ok ;;
   # STUB_K3S_HANG: /readyz 뒤 API가 멈춘 경우. 상한이 없으면 20초 뒤에야 끝나 시험이 시간으로 잡는다.
-  *" svc kube-dns "*) [ -z "${STUB_K3S_HANG:-}" ] || exec sleep 20; printf '10.43.0.10' ;;
+  *" svc kube-dns "*)
+    if [ -n "${STUB_K3S_HANG:-}" ]; then
+      if [ -n "${STUB_CLOCK:-}" ]; then echo $(($(cat "$STUB_CLOCK") + 20000)) >"$STUB_CLOCK"; exit 0; fi
+      exec sleep 20
+    fi
+    printf '10.43.0.10'
+    ;;
   *" svc kubernetes "*) printf '10.43.0.1' ;;
   # 노드 podCIDR. 처음 STUB_PODCIDR_LATE번은 배정 전이다(첫 번째는 노드 등록 전이라 NotFound, 그 뒤는 빈 값).
   # 읽을 때마다 로그에 "podcidr read <번째>"를 남긴다.
@@ -209,12 +219,33 @@ san_line() {
   printf '%s' "$san_text"
 }
 
+# 가짜 시계. 상한(NET_CHECK_MAX·SAN_WAIT_MAX·PODCIDR_WAIT_MAX)이 전체를 묶는지를 벽시계로 재면 호스트 부하에 흔들린다.
+# k3s_run은 install.sh의 now_ms·sleep·timeout을 이 시계로 바꾼다. sleep은 시계를 밀고, 가짜 dig·k3s는 지연만큼 시계를 민다.
+# fake_timeout은 명령이 민 시간이 상한을 넘으면 시계를 상한까지만 두고 124로 끝난다(실제 timeout이 죽이는 시점). 그래서
+# 걸린 시간이 상한과 정확히 비교된다. timeout을 빼거나 대기를 횟수로 세면 가짜 명령의 지연이 그대로 더해져 maxms에서 실패한다.
+CLOCK0=1000000
+clock_ms() { local s="$1" i f; i="${s%%.*}"; f="000"; [ "$i" = "$s" ] || f="${s#*.}000"; printf '%d' $((10#$i * 1000 + 10#${f:0:3})); }
+clock_add() { echo $(($(cat "$STUB_CLOCK") + $1)) >"$STUB_CLOCK"; }
+fake_timeout() {
+  local lim t0 rc=0 out
+  lim="$(clock_ms "$1")"
+  shift
+  t0="$(cat "$STUB_CLOCK")"
+  out="$("$@")" || rc=$?
+  if [ $(($(cat "$STUB_CLOCK") - t0)) -gt "$lim" ]; then
+    echo $((t0 + lim)) >"$STUB_CLOCK"
+    return 124
+  fi
+  [ -z "$out" ] || printf '%s\n' "$out"
+  return "$rc"
+}
+
 # k3s_run <이름> <기존 config 모양> [k3s 버전] [dig 답]: k3s_install을 돌리고 TMP/<이름>/에 결과를 남긴다.
 #   기존 config 모양: none(처음 설치), same, san(tls-san 하나 더), sanadd(tls-san 하나 덜, 렌더가 이름을 더한다),
 #   other(kubelet-arg 다름), comment(주석만 더함),
 #   empty(cluster-domain: "" 더함), emptysan(empty + san), null(값 없는 cluster-domain: 더함),
 #   quote(write-kubeconfig-mode의 따옴표를 뺌. YAML 0600은 8진수 정수다)
-#   T_NET_MAX(기본 5)·T_HANG·T_DIG_SLEEP으로 NET_CHECK_MAX와 가짜 k3s·dig의 지연을 정한다. 걸린 시간은 TMP/<이름>/ms.
+#   T_NET_MAX(기본 5)·T_HANG·T_DIG_SLEEP으로 NET_CHECK_MAX와 가짜 k3s·dig의 지연을 정한다. 걸린 시간은 TMP/<이름>/ms(가짜 시계).
 #   T_SAN_MAX(기본 5)는 SAN_WAIT_MAX, T_SAN_STALE은 재시작 뒤 옛 인증서가 나가는 횟수, T_NOBIN이면 k3s 바이너리가
 #   없다(config만 남은 첫 설치), T_UNIT_CHANGE면 가짜 설치 스크립트가 같은 버전에서도 재시작한다.
 #   T_PODCIDR_MAX(기본 5)는 PODCIDR_WAIT_MAX, T_PODCIDR_LATE는 podCIDR가 배정되기 전에 읽히는 횟수다.
@@ -247,9 +278,9 @@ k3s_run() {
   san_line "$RENDER" >"$d/state/sans"
   if [ -e "$d/old.yaml" ]; then san_line "$(cat "$d/old.yaml")"; else san_line "$RENDER"; fi >"$d/state/sans.old"
   : >"$d/log"
-  t0="${EPOCHREALTIME//[!0-9]/}"
+  echo "$CLOCK0" >"$d/state/clock"
   (
-    export PATH="$STUB_PATH" STUB_DIR="$STUB" STUB_LOG="$d/log" STUB_STATE="$d/state" STUB_BIN="$d/bin/k3s" \
+    export PATH="$STUB_PATH" STUB_DIR="$STUB" STUB_LOG="$d/log" STUB_STATE="$d/state" STUB_BIN="$d/bin/k3s" STUB_CLOCK="$d/state/clock" \
       STUB_DIG_ANSWER="${4:-10.43.0.1}" STUB_K3S_HANG="${T_HANG:-}" STUB_DIG_SLEEP="${T_DIG_SLEEP:-}" \
       STUB_SAN_STALE="${T_SAN_STALE:-}" STUB_UNIT_CHANGE="${T_UNIT_CHANGE:-}" STUB_PODCIDR_LATE="${T_PODCIDR_LATE:-}"
     # shellcheck source=../host/install.sh
@@ -258,15 +289,18 @@ k3s_run() {
     K3S_ETC="$d/etc" K3S_CONFIG="$d/etc/config.yaml" K3S_SERVER_DIR="$d/server" K3S_MANIFESTS="$d/server/manifests"
     K3S_BIN="$d/bin/k3s" K3S_BACKUP_DIR="$d/backup/homelab" TMPD="$d/tmpd" NET_CHECK_MAX="${T_NET_MAX:-5}"
     SAN_WAIT_MAX="${T_SAN_MAX:-5}" PODCIDR_WAIT_MAX="${T_PODCIDR_MAX:-5}"
+    now_ms() { cat "$STUB_CLOCK"; }
+    sleep() { clock_add "$(clock_ms "$1")"; }
+    timeout() { fake_timeout "$@"; }
     tcp_open() { echo "tcp $*" >>"$STUB_LOG"; }
     write_user_kubeconfig() { KUBECONFIG_OUT="$d/kubeconfig"; }
     k3s_install
   ) >"$TMP/$name/out" 2>&1 || echo "rc=$?" >>"$TMP/$name/log"
-  echo $(((${EPOCHREALTIME//[!0-9]/} - t0) / 1000)) >"$TMP/$name/ms"
+  echo $(($(cat "$TMP/$name/state/clock") - CLOCK0)) >"$TMP/$name/ms"
 }
 
 # expect_run <설명> <이름> <조건...>: 조건은 log:<글자>, !log:<글자>, out:<글자>, !out:<글자>, backup:<개수>,
-#   config=render, maxms:<밀리초>(k3s_install 전체가 이 안에 끝남)
+#   config=render, maxms:<밀리초>(k3s_install 전체가 가짜 시계로 이 안에 끝남)
 expect_run() {
   local desc="$1" d="$TMP/$2" c bad="" n f
   shift 2
@@ -323,11 +357,11 @@ expect_run "처음 설치: 노드 등록 전(NotFound)·배정 전(빈 값)을 �
 T_PODCIDR_MAX=1 T_PODCIDR_LATE=99 k3s_run cidrtimeout none
 expect_run "podCIDR가 PODCIDR_WAIT_MAX(1초) 안에 배정되지 않으면 멈추고 로그 위치를 알린다" cidrtimeout \
   'log:rc=1' 'out:podCIDR가 1초 안에 배정되지 않았다' 'out:journalctl -u k3s -g PodCIDR' \
-  'out:이전 config 백업 없음(처음 설치)' '!out:kubeconfig:' maxms:3500
+  'out:이전 config 백업 없음(처음 설치)' '!out:kubeconfig:' maxms:1000
 T_NET_MAX=1 k3s_run netfail san "" 10.43.0.99
 expect_run "재시작 뒤 DNS 답이 틀리면 NET_CHECK_MAX(1초) 뒤 멈추고 되돌리기를 알린다" netfail \
   'log:rc=1' 'log:systemctl restart k3s.service' 'out:1초 안에 돌아오지 않았다' 'out:되돌리기: sudo install -m 0600' \
-  backup:1 maxms:3000
+  backup:1 maxms:1000
 
 # config 값은 같고 k3s가 다시 뜬 경우. restart=false만 보면 확인을 건너뛴다.
 k3s_run veronly same v1.0.0+k3s1
@@ -340,7 +374,7 @@ expect_run "같은 버전인데 설치 스크립트가 스스로 재시작(유�
 T_NET_MAX=1 k3s_run vernetfail same v1.0.0+k3s1 10.43.0.99
 expect_run "버전만 바꾼 재시작 뒤 DNS가 틀리면 멈추고, 백업 없음·버전 되돌리기 절차를 알린다" vernetfail \
   'log:rc=1' 'out:1초 안에 돌아오지 않았다' 'out:config는 그대로라 백업이 없다' \
-  'out:k3s를 v1.0.0+k3s1에서' 'out:docs.k3s.io/upgrades/roll-back' '!out:처음 설치' backup:0 maxms:3000
+  'out:k3s를 v1.0.0+k3s1에서' 'out:docs.k3s.io/upgrades/roll-back' '!out:처음 설치' backup:0 maxms:1000
 T_NOBIN=1 k3s_run nobin other
 expect_run "config만 있고 바이너리 없음(첫 설치가 중간에 실패): 처음 설치처럼 확인 없음" nobin \
   'log:installer force=true' 'log:installer restart' '!log:tcp ' '!log:rc=' backup:1 config=render
@@ -353,7 +387,7 @@ expect_run "tls-san 더함: 옛 인증서가 두 번 나와도 세 번째에 새
 T_SAN_MAX=1 T_SAN_STALE=99 k3s_run santimeout sanadd
 expect_run "새 SAN이 SAN_WAIT_MAX(1초) 안에 안 나오면 멈추고 로그·되돌리기를 알린다" santimeout \
   'log:rc=1' 'out:1초 안에 모두 나오지 않았다(없는 SAN: t-node)' 'out:journalctl -u k3s -g k3s-serving' \
-  'out:되돌리기: sudo install -m 0600' backup:1 maxms:3500
+  'out:되돌리기: sudo install -m 0600' backup:1 maxms:1000
 
 # 빈 값·따옴표가 다른 기존 config. 이 줄을 버리거나 따옴표를 벗기면 같다고 보고 재시작하지 않는다.
 k3s_run empty empty
@@ -373,10 +407,10 @@ expect_run "write-kubeconfig-mode 따옴표만 다름(0600은 8진수 정수): �
 # NET_CHECK_MAX가 전체 상한이다. Service 조회가 멈춰도 끝나야 하고, 느린 dig 시간도 센다.
 T_NET_MAX=1 T_HANG=1 k3s_run hang san
 expect_run "재시작 뒤 Service 조회가 멈춤: 1초 상한에서 멈추고 되돌리기를 알린다" hang \
-  'log:rc=1' 'out:kube-dns Service를 1초 안에 읽지 못했다' 'out:되돌리기: sudo install -m 0600' '!log:tcp ' maxms:3000
+  'log:rc=1' 'out:kube-dns Service를 1초 안에 읽지 못했다' 'out:되돌리기: sudo install -m 0600' '!log:tcp ' maxms:1000
 T_NET_MAX=2 T_DIG_SLEEP=1 k3s_run slowdig san
 expect_run "dig가 1초씩 걸려 실패: 2초 상한 안에 멈춘다" slowdig \
-  'log:rc=1' 'out:2초 안에 돌아오지 않았다' 'out:되돌리기: sudo install -m 0600' maxms:3500
+  'log:rc=1' 'out:2초 안에 돌아오지 않았다' 'out:되돌리기: sudo install -m 0600' maxms:2000
 
 # ------------------------------------------------------------------ verify.sh check_san
 # vsan <설명> <인증서 SAN 줄> <있어야 할 글자>: 가짜 openssl로 check_san만 부른다. 렌더 tls-san은 t-node, 192.0.2.10.

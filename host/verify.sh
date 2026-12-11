@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # k3s 설치 뒤 라이브 클러스터가 Git(host/)과 같은지 본다. 읽기만 하고 sudo 없이 실행한다(C.3.2 4번).
-# 예외 넷: 커널 nft 표, 삭제 원장 파일(0750 디렉터리 안), 샌드박스 프로필(kubelet 디렉터리, 커널 AppArmor 목록), 작업 레인 이미지의
+# 예외 다섯: 커널 nft 표, 삭제 원장 파일(0750 디렉터리 안), 현관 원문 표식(0700 폴더 안), 샌드박스 프로필(kubelet 디렉터리, 커널 AppArmor 목록), 작업 레인 이미지의
 # 파일시스템(0600 파일)은 root만 읽어서 sudo -n(비밀번호를 묻지 않음)으로 읽어 본다.
 #
 # 사용: host/verify.sh --cluster <이름> [--identity]
@@ -13,7 +13,7 @@
 #               이미지 크기·할당·UUID, data 소유·모드), kubeconfig 권한.
 #   --identity  정체성만 본다. 파괴 명령(삭제, 복구, 제거) 앞에서 대상 클러스터를 확인할 때 쓴다.
 #
-# 종료 코드: 0 통과, 1 실패, 2 실패는 없지만 커널 표를 못 읽어 미검증(sudo 자격이 없다).
+# 종료 코드: 0 통과, 1 실패, 2 실패는 없지만 위 예외 가운데 못 읽은 것이 있어 미검증(sudo 자격이 없다).
 # 2를 통과로 읽지 않는다. sudo -v로 자격을 받아 둔 같은 터미널에서 다시 실행하면 0이나 1이 된다.
 #
 # kubeconfig는 KUBECONFIG가 있으면 그것, 없으면 ~/.kube/<KUBE_CONTEXT>.yaml(install.sh가 씀)이다.
@@ -435,7 +435,7 @@ check_bulk_ssd() {
   p="$(bulk_mount_problem "")"
   if [ -n "$p" ]; then
     bad "${p}. sudo host/install.sh --cluster ${CLUSTER} --bulk-ssd"
-    if [ -e "$parent" ] || [ -L "$parent" ]; then
+    if [ -z "$(bulk_mount_lines)" ] && { [ -e "$parent" ] || [ -L "$parent" ]; }; then
       bad "마운트 안 된 루트 디스크 쪽에 ${parent}가 있다. SSD 없이 원장 PV가 이 디렉터리를 붙일 수 있다"
     fi
     return
@@ -480,7 +480,7 @@ check_front_raw() {
   p="$(bulk_mount_problem "")"
   if [ -n "$p" ]; then
     bad "현관 원문 사본 자리: ${p}. sudo host/install.sh --cluster ${CLUSTER} --bulk-ssd 뒤 --front-raw"
-    if [ -e "$copy" ] || [ -L "$copy" ]; then
+    if [ -z "$(bulk_mount_lines)" ] && { [ -e "$copy" ] || [ -L "$copy" ]; }; then
       bad "마운트 안 된 루트 디스크 쪽에 ${copy}가 있다. 봇이 사본을 주 폴더와 같은 디스크에 쓸 수 있다(봇은 같은 장치면 거절한다)"
     fi
     return

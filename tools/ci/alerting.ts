@@ -115,6 +115,32 @@ function checkOliveAlertFixtures(oliveText: string, rawTargets: unknown): Violat
   return out;
 }
 
+const KSM_FILE = `${STACK}/kube-state-metrics.yaml`;
+
+// kube-state-metrics는 --resources의 자원마다 list·watch를 한다. ClusterRole에 그 자원이 없으면 그 자원 지표가 오류 로그만 남기고
+// 조용히 비어 경보가 울리지 않는다. 반대로 --resources에 없는 권한은 쓰이지 않는 권한이다. 두 목록이 같아야 한다.
+export function checkKubeStateMetrics(text: string): Violation[] {
+  const out: Violation[] = [];
+  const bad = (message: string) => out.push({ rule: "kube-state-metrics", where: KSM_FILE, message });
+  const docs = parseAll(text);
+  const role = docs.find((d) => d.kind === "ClusterRole");
+  const deploy = docs.find((d) => d.kind === "Deployment" && d.metadata?.name === "kube-state-metrics");
+  if (!role) bad("ClusterRole이 없다");
+  if (!deploy) bad("Deployment kube-state-metrics가 없다");
+  if (!role || !deploy) return out;
+  const granted = new Set<string>((role.rules ?? []).flatMap((r: { resources?: string[] }) => r.resources ?? []));
+  const container = (deploy.spec?.template?.spec?.containers ?? []).find((c: { name?: string }) => c.name === "kube-state-metrics");
+  const flags: string[] = (container?.args ?? []).filter((a: string) => String(a).startsWith("--resources="));
+  if (flags.length !== 1) {
+    bad(`kube-state-metrics 컨테이너의 --resources= 인자가 ${flags.length}개다(기대 1)`);
+    return out;
+  }
+  const listed = new Set(flags[0].slice("--resources=".length).split(",").filter(Boolean));
+  for (const r of listed) if (!granted.has(r)) bad(`--resources의 ${r}가 ClusterRole에 없다(그 지표가 조용히 빈다)`);
+  for (const r of granted) if (!listed.has(r)) bad(`ClusterRole의 ${r}가 --resources에 없다`);
+  return out;
+}
+
 export function checkAlerting(): Violation[] {
   const out: Violation[] = [];
   const ruleFiles = gitFiles(`${RULES}/*.yaml`);
@@ -130,10 +156,13 @@ export function checkAlerting(): Violation[] {
     out.push({ rule: "alert-rules", where: `${STACK}/kustomization.yaml`, message: `vmalert-rules 목록(${listed.join(", ")})이 ${RULES}의 파일(${want.join(", ")})과 다르다` });
   }
 
+  out.push(...checkKubeStateMetrics(readText(KSM_FILE)));
+
   // 경보 룰마다 발화를 기대하는 시험이 하나 이상 있어야 한다(비어 있지 않은 exp_alerts). 이름이 겹치면 어느 쪽을 시험했는지 모른다.
   const alerts = new Map<string, string>();
   for (const f of ruleFiles) {
-    for (const g of (parseAll(readText(f))[0] as RuleFile).groups ?? []) {
+    // vmalert는 한 파일의 YAML 문서를 모두 읽는다(checkOliveAlerts의 groupsOf와 같은 이유).
+    for (const g of (parseAll(readText(f)) as RuleFile[]).flatMap((d) => d?.groups ?? [])) {
       for (const r of g.rules ?? []) {
         if (!r.alert) continue;
         if (alerts.has(r.alert)) out.push({ rule: "alert-rules", where: f, message: `경보 이름 ${r.alert}가 ${alerts.get(r.alert)}에도 있다` });

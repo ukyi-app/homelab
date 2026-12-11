@@ -85,7 +85,9 @@ export default defineCommand({
         // 이 실행이 값을 쓰지 않았으면 발급일을 바꾸지 않는다. 기록이 없을 때만(앞 실행이 값을 쓰고 여기서 멈춘 경우) 적는다.
         if (written === null) {
           const list = w.bot.admin({ name: "account", action: "list" });
-          if (list.exit === 0 && list.accounts?.some((a) => a.name === name && a.method === method)) {
+          // 목록을 읽지 못하면 기록이 있는지 모른다. 그대로 기록하면 있던 기록의 발급일을 바꿀 수 있어 멈춘다.
+          if (list.exit !== 0) throw new CliError(`봇 계정 목록을 읽지 못해 기록하지 않았다: ${list.result}`, "같은 명령을 다시 실행한다(저장한 값은 그대로 두고 기록이 있는지 다시 본다)");
+          if (list.accounts?.some((a) => a.name === name && a.method === method)) {
             recorded = true;
             return;
           }

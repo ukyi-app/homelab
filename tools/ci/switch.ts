@@ -11,7 +11,7 @@
 // 등록 앱·데이터가 스위치를 모르는 옛 차트(render.ts ES_SWITCH_SINCE)면 가상 끔 렌더에서는 정보 줄만 낸다. 기존 앱은 옛 태그에
 // 머물 수 있다(설계 C.4.5). 값 파일에서 스위치를 실제로 끈 클러스터는 기본 렌더(render 단계)와 여기서 함께 실패한다.
 // 끌 때 빠지는 것(Store와 ExternalSecret 대상 Secret)을 출력한다. 손으로 만들 Secret은 이 중 Store를 뺀 것이다
-// (앱 0개일 때 13개 중 10개, restore.md 3.1).
+// (prod 값에서 등록 앱 0개일 때 14개 중 11개. 등록 앱의 Secret은 더해진다. restore.md 3.1).
 import { checkAppsetPatches } from "./appset-patch";
 import { checkSecretPaths } from "./data";
 import { type Doc, type Violation, gitFiles, readText } from "./lib";

@@ -240,9 +240,10 @@ export class World {
       createRestoreObject(ns: string, m: Obj) {
         w.write(`create ${m.kind} ${ns}/${m.metadata.name}`);
         const kind = String(m.kind).toLowerCase();
-        if (w.obj(kind, ns, m.metadata.name)) throw new Error(`kubectl create ${m.kind}: AlreadyExists`);
+        if (w.obj(kind, ns, m.metadata.name)) return "exists";
         w.put(kind, ns, m.metadata.name, m);
         w.onCreate?.(m);
+        return "created";
       },
     };
     const pg = {

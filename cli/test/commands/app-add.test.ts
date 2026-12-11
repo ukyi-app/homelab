@@ -13,8 +13,19 @@ const P = { values: `apps/${APP}/values.yaml`, image: `apps/${APP}/image.yaml`, 
 const FLAGS = { public: "memo.ukyi.app", postgres: true, cache: "persistent" as const };
 const ARGS = ["app", "add", APP, "--public", "memo.ukyi.app", "--postgres", "--cache=persistent"];
 
-const wantValues = appValues(null, FLAGS, { secrets: [], latestChart: "1.1.0" })!;
-const wantData = dataValues(null, FLAGS, "1.0.1")!;
+// 기대값은 글자로 적는다(appValues·dataValues가 틀려도 함께 바뀌지 않게). 새 앱의 기본값(kind·port·resources)과
+// 플래그(--public, --postgres, --cache=persistent → uses.valkey, 캐시 키 없음), 최신 차트 1.1.0·데이터 차트 1.0.1이다.
+const wantValues = [
+  "# homelab app add가 만들었다(설계 C.7). 이 파일은 사람이 고쳐도 된다. CLI는 다루는 키만 바꾼다.",
+  "chartVersion: 1.1.0",
+  "kind: web",
+  "port: 8080",
+  'resources: { cpu: "50m", memory: "128Mi" }',
+  "public: { host: memo.ukyi.app }",
+  "uses: { postgres: true, valkey: true }",
+  "",
+].join("\n");
+const wantData = ["# homelab CLI가 만들었다(설계 C.5). 이 앱 데이터는 앱을 지워도 남는다(data purge로만 지운다).", "chartVersion: 1.0.1", "postgres: { enabled: true }", "valkey: { persistent: true }", ""].join("\n");
 const wantImage = imageText({ repository: `ghcr.io/ukyi-app/${APP}`, digest: DIGEST, revision: APP_HEAD, hold: false });
 const done = { [P.values]: wantValues, [P.image]: wantImage, [P.data]: wantData };
 
@@ -247,7 +258,7 @@ describe("app add", () => {
   });
 
   test("DB·Valkey 없는 app add는 없는 data 파일을 tree에 넣지 않는다(#890 1라운드 P2-4)", async () => {
-    const plain = { [P.values]: appValues(null, { public: "memo.ukyi.app", postgres: false, cache: "none" }, { secrets: [], latestChart: "1.1.0" })!, [P.image]: wantImage };
+    const plain = { [P.values]: wantValues.replace("uses: { postgres: true, valkey: true }\n", ""), [P.image]: wantImage };
     const rules = [...homelab({ [P.values]: null, [P.image]: null, [P.data]: null }), ...chartTags(), argo(), ...appRepo(APP), ...allFolders(), infisicalList(`/apps/${APP}`, {}), ...prCreate(BRANCH, "app add", plain, { readOnly: { [P.data]: null } })];
     const r = await runCli(["app", "add", APP, "--public", "memo.ukyi.app", "--apply", "--json"], rules);
     expect(r.code).toBe(3);

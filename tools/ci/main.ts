@@ -9,13 +9,13 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { checkAlerting } from "./alerting";
 import { checkPgAclOrder, checkSecretPaths, checkValkeyWiring, checkVendoredCharts } from "./data";
-import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir } from "./lib";
+import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion } from "./lib";
 import { checkOliveFixtures, checkOliveIsolation, checkOliveTargets, oliveInput } from "./olive";
 import { checkAll, checkBotSlotLastWave, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, readTailnetPolicy } from "./policy";
 import { appKeysError, helmTemplate, kubeconform, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
 import { FRONT_RAW, FRONT_RAW_ENV_CM, FRONT_RAW_SC, checkVolumes, claimMountErrors } from "./volume";
-import { RULES, checkActionFile, checkWorkflow, checkWorkflows } from "./workflow-guard";
+import { RULES, checkActionFile, checkBunPins, checkWorkflow, checkWorkflows } from "./workflow-guard";
 import { type Facts, evaluate } from "../deploy-merge/conditions";
 
 // needsDeps: npm 패키지(node_modules)가 있어야 도는 단계. NPM_DEPS 단계가 먼저 한 번 받는다.
@@ -486,7 +486,7 @@ const steps: Step[] = [
       // 로컬 composite action(action.yml)의 step uses도 같은 고정·허용 목록 규칙을 받는다. actionlint는 그 step을 보지 않는다.
       const actions = gitFiles("**/action.yml", "**/action.yaml", "action.yml", "action.yaml").map((path) => ({ path, text: readText(path) }));
       console.log(`워크플로 ${files.length}개, 로컬 action ${actions.length}개`);
-      return [...checkWorkflows(files), ...actions.flatMap(checkActionFile)];
+      return [...checkWorkflows(files), ...actions.flatMap(checkActionFile), ...checkBunPins(files, toolVersion("bun"))];
     },
   },
   {
@@ -940,6 +940,12 @@ function main(): number {
   const early = steps.filter((s, i) => s.needsDeps && i < depsAt).map((s) => s.name);
   if (depsAt < 0 || early.length > 0) {
     errorLine(`${NPM_DEPS} 단계가 needsDeps 단계보다 앞에 있어야 한다: ${early.join(", ") || "단계 없음"}`);
+    return 2;
+  }
+  // 모르는 이름을 조용히 빼면 오타 난 단계가 돌지 않았는데 통과로 보인다.
+  const unknown = [...(wanted ?? [])].filter((w) => !steps.some((s) => s.name === w || s.name.split(/[ ,]/)[0] === w));
+  if (unknown.length > 0) {
+    errorLine(`--only의 모르는 단계: ${unknown.join(", ")}. 단계: ${steps.map((s) => s.name).join(" | ")}`);
     return 2;
   }
   const matched = wanted ? steps.filter((s) => wanted.has(s.name) || wanted.has(s.name.split(/[ ,]/)[0])) : steps;

@@ -1,5 +1,5 @@
 # CI(.github/workflows/ci.yaml)와 pre-commit이 --config로 이 파일을 읽는다.
-# 기본 룰셋에 D-23 룰 둘(tailnet 이름, Tailscale IP)을 더한다. 기본 룰은 둘 다 잡지 않는다.
+# 기본 룰셋에 D-23 룰 셋(tailnet 이름, Tailscale IPv4, Tailscale IPv6)을 더한다. 기본 룰은 셋 다 잡지 않는다.
 # 검사 범위는 CI가 작업 트리(gitleaks dir), pre-commit이 staged 변경뿐이라 히스토리는 보지 않는다.
 # 모든 호출에 --ignore-gitleaks-allow를 둔다. 없으면 같은 줄의 gitleaks:allow 주석 하나로 어느 룰이든 비켜 간다.
 # .gitleaksignore도 두지 않는다. 그 fingerprint의 finding은 버려진다(ci와 pre-commit 훅이 파일을 거부한다).

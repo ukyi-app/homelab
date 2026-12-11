@@ -8,6 +8,7 @@ import { kubectlArgv } from "../../src/core/kubectl";
 import { STARTED_MARK, STARTED_MARK_VALUE } from "../../src/core/olive";
 import { EXIT } from "../../src/core/result";
 import { makeOlive } from "../../src/commands/olive";
+import { REGISTRY } from "../../src/registry";
 import { expectNoSecrets, expectPlanReadOnly, kubectlRule, rule, runCli, testCtx, type Call, type Resp, type Rule } from "../harness";
 
 const TARGETS = [
@@ -177,6 +178,15 @@ describe("plan", () => {
       expect(r.calls).toEqual([]);
       expectUnsupportedWords(args, r.json.error.message);
     }
+  });
+
+  test("stop on의 안내는 olive 동작과 따로 등록된 olive 하위 명령을 모두 적는다(등록 표와 대조)", async () => {
+    const r = await runCli(["olive", "stop", "on", "--json"], []);
+    const olive = REGISTRY.find((c) => c.path.join(" ") === "olive")!;
+    const actions = (olive.help.actions ?? []).map((a) => [a.name, a.target].filter(Boolean).join(" "));
+    const commands = REGISTRY.filter((c) => c.path[0] === "olive" && c.path.length > 1).map((c) => c.path.slice(1).join(" "));
+    expect(actions.length * commands.length).toBeGreaterThan(0);
+    for (const word of [...actions, ...commands]) expect([word, r.json.error.message.includes(word)]).toEqual([word, true]);
   });
 
   test("정지 걸기(stop on)는 없는 동작이라 사용법 오류이고 아무것도 읽지 않는다. start에 뒤 인자를 줘도 사용법 오류다", async () => {

@@ -275,6 +275,21 @@ describe("4-2 입력 고정", () => {
     await expect(applyWith(ctx, (w) => w.k8s.restoreRecordCreate("app-smoke", "restore-pg", RUN, { "in.main": "x" }))).rejects.toThrow("core만");
     expect(calls().calls.filter((c) => c.argv.includes("patch") || c.argv.includes("create"))).toEqual([]);
   });
+
+  test("inputsOk: in.*가 바뀌었으면 false, 기록을 읽지 못하거나 시간 초과·다른 실행의 기록이면 false로 바꾸지 않고 던진다", async () => {
+    const ok = testCtx("apply", rules());
+    expect((await applyWith(ok.ctx, (w) => w.pgRestore.inputsOk("smoke", RUN))).value).toBe(true);
+    const changed = testCtx("apply", rules({ inputs: { sha: "0".repeat(64) } }));
+    expect((await applyWith(changed.ctx, (w) => w.pgRestore.inputsOk("smoke", RUN))).value).toBe(false);
+    const recordGet = ["-n", "app-smoke", "get", "configmaps", "restore-pg", "-o", "json"];
+    const rest = rules().filter((r) => !(r.argv.includes("configmaps") && r.argv.includes("get")));
+    const unread = testCtx("apply", [kubectlRule(recordGet, { code: 1, stderr: "error: You must be logged in to the server (Unauthorized)\n" }), ...rest]);
+    await expect(applyWith(unread.ctx, (w) => w.pgRestore.inputsOk("smoke", RUN))).rejects.toThrow("Unauthorized");
+    const slow = testCtx("apply", [kubectlRule(recordGet, { stdout: "{}", sleepMs: 5000 }), ...rest]);
+    await expect(applyWith(slow.ctx, (w) => w.pgRestore.inputsOk("smoke", RUN))).rejects.toBeInstanceOf(ExecTimeout);
+    const other = testCtx("apply", rules({ run: "run2" }));
+    await expect(applyWith(other.ctx, (w) => w.pgRestore.inputsOk("smoke", RUN))).rejects.toThrow("이 실행");
+  }, 20_000);
 });
 
 describe("4-3·4-4·4-5 파괴 단계 앞 확인", () => {

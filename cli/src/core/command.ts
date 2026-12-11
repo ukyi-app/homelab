@@ -78,6 +78,7 @@ export type KubeRead = {
   restoreRecord(ns: string, name: RestoreRecordName): RestoreRecord | null;
   logs(ns: string, target: LogTarget, opts?: { since?: string; tail?: number; previous?: boolean; container?: string }): string;
   canI(verb: "get" | "list" | "create" | "delete" | "patch", kind: KubeKind, ns: string): boolean;
+  // 끝나면 true, timeoutSec 안에 끝나지 않으면 false. Deployment 없음·API 오류·진행 기한 초과는 던진다.
   rolloutStatus(ns: string, deployment: string, timeoutSec?: number): boolean;
   currentContext(): string | null;
 };
@@ -99,7 +100,8 @@ export type KubeWrite = {
   // data purge 전용. PVC가 묶인 PV(storageClass local-retain, claimRef 확인)의 reclaim을 Delete로.
   setPvReclaimDelete(ns: string, pvc: string): void;
   // GitOps 밖 일회성 복원 객체(C.5.7). 라벨 homelab.ukyi.app/restore 필수, 어디에도 Secret이 있으면 거부.
-  createRestoreObject(ns: string, manifest: Record<string, unknown>): void;
+  // 같은 이름이 이미 있으면 "exists"(만들지 않았다). 그 밖의 실패는 던진다.
+  createRestoreObject(ns: string, manifest: Record<string, unknown>): "created" | "exists";
   deleteRestoreObjects(ns: string, runId: string): void;
   // restore-check 결과를 Cluster database/pg의 전용 annotation 두 키에만 쓰고 되읽어 확인한다(범용 patch가 아니다).
   restoreCheckMark(m: RestoreCheckMark): void;
@@ -188,7 +190,7 @@ export type PgRestoreWrite = {
   jobAuth(app: string, run: string, db: "app" | "postgres"): void;
   // 4-2: 목록·확장·ACL을 만들고 검증해 기록 in.*에 고정한다(DB는 그대로).
   prepareInputs(app: string, run: string): Promise<RestoreInputs>;
-  // 기록 in.*가 4-2 그대로이고 형식이 맞는지.
+  // 기록 in.*가 4-2 그대로이고 형식이 맞는지. 기록을 읽지 못하거나 이 실행의 기록이 아니면 던진다.
   inputsOk(app: string, run: string): boolean;
   // 4-3: 잠금·앱 멈춤·입력·원본·덤프 읽기를 다시 보고, dropped 표시 뒤 DB를 지우고 다시 만든다.
   recreateDatabase(app: string, run: string, v: { t1: string; srv: string }): Promise<"recreated" | "created">;

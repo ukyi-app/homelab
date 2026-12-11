@@ -402,7 +402,7 @@ function mainSteps(n: Names, object: string, backupFirst: boolean, acceptFlag: b
           if (up.length) throw new Error(`서버가 내려가 있지 않다(${up.join(", ")}). 다시 실행하면 서버 내림부터 잇는다`);
           const { image, bucket } = uploadContainer(w, n);
           mark(w, n, { touched: "1", "ok.cleanup": null });
-          w.k8s.createRestoreObject(n.ns, restoreJob(n, run, mine(w, n).data.object ?? object, image, bucket));
+          if (w.k8s.createRestoreObject(n.ns, restoreJob(n, run, mine(w, n).data.object ?? object, image, bucket)) === "exists") throw new Error(`복원 Job ${JOB}이 이미 있어 만들지 않았다(kubectl -n ${n.ns} get job ${JOB})`);
         }
         if (!w.k8s.waitCondition("job", n.ns, { name: JOB }, "complete", 900)) throw new Error(`복원 Job이 15분 안에 끝나지 않았다(kubectl -n ${n.ns} get job,pod -L ${LABEL})`);
         mark(w, n, { "ok.job": "1", got: jobFinished(w, n) });

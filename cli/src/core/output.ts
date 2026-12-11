@@ -5,6 +5,7 @@ import { log, outro } from "@clack/prompts";
 import type { Writable } from "node:stream";
 import { jsonStringify } from "./intrinsics";
 import { findSecretPath } from "./guard";
+import { width } from "./help";
 import { containsTracked } from "./secret";
 import type { Result, StepResult } from "./result";
 
@@ -39,13 +40,6 @@ export function renderJson(r: Result): string {
   if (r.error) doc.error = r.error;
   if (r.exitCode !== undefined) doc.exitCode = r.exitCode;
   return jsonStringify(doc) + "\n";
-}
-
-// 한글·CJK는 터미널에서 두 칸이다. 열 맞춤에 쓴다.
-function width(s: string): number {
-  let w = 0;
-  for (const ch of s) w += /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]/.test(ch) ? 2 : 1;
-  return w;
 }
 
 const SUFFIX: Partial<Record<StepResult, string>> = { skipped: "건너뜀", applied: "했다", waiting: "대기", failed: "실패", "not-run": "안 함" };

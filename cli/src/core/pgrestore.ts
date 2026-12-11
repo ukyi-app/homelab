@@ -228,9 +228,8 @@ export function pgRestoreWrite(exec: Exec, k8s: KubeRead, pipe: Pipe, pollJob: (
     const live = k8s.list("pod", appNs(app), `homelab.ukyi.app/app=${app}`).filter((p) => p?.status?.phase !== "Succeeded" && p?.status?.phase !== "Failed");
     if (d.spec?.replicas !== 0 || (d.status?.replicas ?? 0) !== 0 || live.length > 0) throw new Error("멈춤: 앱이 멈춰 있지 않다(suspended PR 병합을 확인한다)");
   };
-  // same: 기록의 in.*가 4-2가 고정한 그대로이고 형식이 맞는지.
-  const inputs = (app: string, run: string): { ext: ExtEntry[]; main: string; acl: string; aclsu: string } => {
-    const d = record(app, run).data;
+  // same: 기록의 in.*가 4-2가 고정한 그대로이고 형식이 맞는지. 기록 읽기는 inputs가 하고, 이것은 읽은 값만 본다(입출력 없음).
+  const fixedInputs = (app: string, d: Record<string, string>): { ext: ExtEntry[]; main: string; acl: string; aclsu: string } => {
     const i = { ext: d["in.ext"], main: d["in.main"], acl: d["in.acl"], aclsu: d["in.aclsu"] };
     if ([i.ext, i.main, i.acl, i.aclsu].some((x) => typeof x !== "string") || d["in.sha"] !== inputsSha(i as Required<typeof i>)) throw new Error("4-2 뒤 입력이 없어졌거나 바뀌었다. 4-2(prepareInputs)를 다시 돈다");
     const ext = parseExt(i.ext!, app);
@@ -240,6 +239,7 @@ export function pgRestoreWrite(exec: Exec, k8s: KubeRead, pipe: Pipe, pollJob: (
     if (bad.length) throw new Error(`postgres로 넣을 ACL에 허용하지 않는 문장이 있다: ${bad.slice(0, 5).join(" | ")}`);
     return { ext, main: i.main!, acl: i.acl!, aclsu: i.aclsu! };
   };
+  const inputs = (app: string, run: string) => fixedInputs(app, record(app, run).data);
   const guard = (app: string, run: string) => {
     record(app, run);
     stopped(app);
@@ -448,8 +448,10 @@ export function pgRestoreWrite(exec: Exec, k8s: KubeRead, pipe: Pipe, pollJob: (
     },
     inputsOk(app, run) {
       check(app, run);
+      // 기록 읽기 실패·시간 초과·잠금이 남의 것은 "입력이 바뀌었다"가 아니라 그대로 던진다. false는 읽은 in.*가 틀린 때뿐이다.
+      const d = record(app, run).data;
       try {
-        inputs(app, run);
+        fixedInputs(app, d);
         return true;
       } catch {
         return false;

@@ -297,7 +297,7 @@ case $cmd in
       say "apply 실패. 이 plan의 갱신 ruleset을 state rm 뒤 다시 import한다(#3519)"
       if [[ -n $rulesets ]]; then
         # rm은 됐는데 import가 실패하면(같은 장애) 주소만 state에서 사라져 다음 plan이 기존 ruleset을 새로 만들려 한다.
-        # 그래서 rm 직전 state를 받아 두고, import가 하나라도 실패하면 그 state로 되돌린 뒤 멈춘다.
+        # 그래서 실패한 주소마다 마칠 import 명령을 남기고 멈춘다.
         while IFS=$'\t' read -r addr id; do
           [[ -n $addr ]] || continue
           if tf state rm "$addr" >/dev/null && tf import -input=false "$addr" "$id" >/dev/null; then

@@ -302,6 +302,53 @@ export function checkActionFile(file: WorkflowFile): Violation[] {
   return [...out, ...pins(file, uses, actionStepUses)];
 }
 
+// deploy-merge.yaml은 ci가 끝난 뒤 main의 파일로 돌아, PR의 ci는 그 bun 설치를 시험하지 않는다.
+// 두 파일의 BUN_SHA256이 갈라지면 bun을 올린 뒤 자동 병합만 sha256 불일치로 멈춘다. ci.yaml의 값을 기준으로 맞춘다.
+// 값은 파서로 읽고, 버전은 같은 줄의 주석("# <버전> linux-x64")으로 본다(파싱하면 주석이 사라진다).
+const BUN_PIN_FILES = [".github/workflows/ci.yaml", ".github/workflows/deploy-merge.yaml"];
+export function checkBunPins(files: WorkflowFile[], bunVersion: string): Violation[] {
+  const out: Violation[] = [];
+  const add = (where: string, message: string) => out.push({ rule: "bun-pin", where, message });
+  const found = new Map<string, Set<string>>();
+  for (const path of BUN_PIN_FILES) {
+    const file = files.find((f) => f.path === path);
+    if (!file) {
+      add(path, "파일이 없다. bun 고정값을 대조할 수 없다");
+      continue;
+    }
+    let doc: any;
+    try {
+      doc = parseAll(file.text)[0];
+    } catch (e) {
+      add(path, `YAML을 읽지 못했다: ${(e as Error).message}`);
+      continue;
+    }
+    // 워크플로·job·step의 env 어디에 두어도 같은 값이어야 한다.
+    const envs: any[] = [doc?.env];
+    for (const job of Object.values(doc?.jobs ?? {}) as any[]) {
+      envs.push(job?.env);
+      for (const st of Array.isArray(job?.steps) ? job.steps : []) envs.push(st?.env);
+    }
+    const values = new Set(envs.filter((e) => e && typeof e === "object" && "BUN_SHA256" in e).map((e) => String(e.BUN_SHA256)));
+    if (values.size === 0) add(path, "BUN_SHA256이 없다");
+    for (const v of values) {
+      if (!/^[0-9a-f]{64}$/.test(v)) add(path, `BUN_SHA256이 64자 hex가 아니다: ${v}`);
+      const lines = file.text.split("\n").filter((l) => /^\s*BUN_SHA256:/.test(l) && l.includes(v));
+      if (lines.length === 0) add(path, `BUN_SHA256 ${v}의 줄을 찾지 못했다`);
+      for (const l of lines) {
+        const ver = l.match(/#\s*(\S+)/)?.[1];
+        if (ver !== bunVersion) add(path, `BUN_SHA256 줄의 버전 주석(${ver ?? "없음"})이 .tool-versions의 bun ${bunVersion}과 다르다`);
+      }
+    }
+    found.set(path, values);
+  }
+  const all = new Set([...found.values()].flatMap((s) => [...s]));
+  if (all.size > 1) {
+    add(BUN_PIN_FILES.join(", "), `BUN_SHA256이 갈라졌다: ${[...found].map(([p, s]) => `${p}=${[...s].join("|")}`).join(", ")}. ci.yaml 값으로 맞춘다`);
+  }
+  return out;
+}
+
 export function checkWorkflows(files: WorkflowFile[]): Violation[] {
   if (files.length === 0) return [{ rule: "parse", where: ".github/workflows", message: "워크플로 파일이 0개다(L40)" }];
   return files.flatMap(checkWorkflow);

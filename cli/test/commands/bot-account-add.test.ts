@@ -80,6 +80,22 @@ describe("bot account add", () => {
     expect(sets(r)).toEqual([`CLAUDE_CODE_OAUTH_TOKEN=${OAT}\n`, `CLAUDE_CODE_OAUTH_TOKEN_TASK=${OAT}\n`]);
   });
 
+  test("값을 이번에 쓰지 않았는데 봇 계정 목록을 읽지 못하면 기록하지 않고 실패한다(발급일을 바꾸지 않는다)", async () => {
+    const stored = { stdout: JSON.stringify(Object.entries(BOTH).map(([secretKey, secretValue]) => ({ secretKey, secretValue }))) };
+    const rules: Rule[] = [
+      rule(infArgv.folders(FAKE_PROJECT, "/bot-accounts"), { stdout: folderJson("/bot-accounts", ["main"]) }),
+      infisicalList(FOLDER, [stored]),
+      pods(pod()),
+      rule(adminArgv("account", "list"), { code: 1, stdout: report("account list", "failed") }),
+      rule(adminArgv("account", "record", "main", "subscription"), { stdout: report("account record", "recorded") }),
+    ];
+    const r = await runCli(["bot", "account", "add", "main", "--apply", "--json"], rules, { stdin: "" });
+    expect(r.code).toBe(1);
+    expect([r.json.error, r.json.steps.map((s: any) => [s.state, s.result])]).toEqual([expect.anything(), [["same", "skipped"], ["differs", "failed"]]]);
+    expect(execCalls(r)).toEqual([adminArgv("account", "list")]);
+    expect(r.json.error.message).toContain("목록을 읽지 못해");
+  });
+
   // API 크레딧 방식(AC-22): Console API 키를 레인마다 하나씩, 보이지 않는 입력(파이프면 stdin 두 줄)으로 받는다.
   const apiWorld = (after: Record<string, string>): Rule[] => [
     ...world(after).slice(0, 3),

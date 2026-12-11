@@ -200,10 +200,34 @@ export function renderAppArmor(base: string, name: string, changes: [string, str
   return text.replace(/\n{3,}/g, "\n\n").replaceAll(NAME_PLACEHOLDER, name);
 }
 
+const USAGE = "사용: bun tools/sandbox-profiles/generate.ts [--check] [--host-dir <host 경로>]";
+
+// 모르는 인자를 무시하면 --chek 같은 오타가 쓰기 갈래로 가 커밋한 프로필을 덮는다. 아무것도 쓰기 전에 거절한다.
+export function parseArgs(argv: string[]): { check: boolean; hostDir?: string } | { error: string } {
+  let check = false;
+  let hostDir: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--check" && !check) check = true;
+    else if (a === "--host-dir" && hostDir === undefined) {
+      const v = argv[i + 1];
+      // 값이 빠지면 resolve("")가 현재 폴더가 되어 엉뚱한 곳에 쓴다.
+      if (v === undefined || v === "" || v.startsWith("--")) return { error: "--host-dir에 경로 값이 없다" };
+      hostDir = v;
+      i++;
+    } else return { error: `모르는 인자이거나 두 번 준 인자다: ${a}` };
+  }
+  return { check, hostDir };
+}
+
 function main(argv: string[]): number {
-  const check = argv.includes("--check");
-  const hostFlag = argv.indexOf("--host-dir");
-  const hostDir = hostFlag >= 0 ? resolve(argv[hostFlag + 1] ?? "") : resolve(HERE, "../../host");
+  const args = parseArgs(argv);
+  if ("error" in args) {
+    console.error(`${args.error}\n${USAGE}`);
+    return 2;
+  }
+  const check = args.check;
+  const hostDir = args.hostDir !== undefined ? resolve(args.hostDir) : resolve(HERE, "../../host");
   const baseAppArmor = readFileSync(join(HERE, "base/apparmor.txt"), "utf8");
   const outputs: [string, string][] = [
     [join(hostDir, "sandbox-profiles/seccomp", SECCOMP_FILE), renderSeccomp(readFileSync(join(HERE, "base/seccomp.json"), "utf8"))],

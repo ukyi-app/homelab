@@ -4,6 +4,7 @@ import "./core/intrinsics";
 import { readSync } from "node:fs";
 import { GLOBAL_FLAGS, parseInput, usageLine } from "./core/args";
 import type { CommandSpec } from "./core/command";
+import { shellWord } from "./core/names";
 import { allFlags, closest, commandJson, groupJson, overviewJson, renderCommand, renderGroup, renderOverview, shortUsage } from "./core/help";
 import { helpStyle, OutputBlocked, render, stdoutIsTerminal, stepLine, writeStderr, writeStdout } from "./core/output";
 import { CliError, EXIT, UsageError, type Mode, type Result } from "./core/result";
@@ -34,10 +35,6 @@ function groupOf(argv: string[]): string[] {
   let best: string[] = [];
   for (let n = 1; n <= words.length; n++) if (under(words.slice(0, n)).length > 0) best = words.slice(0, n);
   return best;
-}
-
-function quote(t: string): string {
-  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(t) ? t : `'${t.replaceAll("'", `'\\''`)}'`;
 }
 
 // 사람용 사용법 오류. 긴 사용법 한 줄 대신 짧은 꼴과 도움말 위치를 보인다(--json 결과는 지금 꼴 그대로).
@@ -180,7 +177,7 @@ async function main(argv: string[]): Promise<number> {
   }
 
   const mode: Mode = cmd.kind === "change" ? (input.apply ? "apply" : "plan") : cmd.kind === "delegate" && cmd.delegateMode === "apply" ? "apply" : "read";
-  const line = ["homelab", ...argv.filter((a) => a !== "--json")].map(quote).join(" ");
+  const line = ["homelab", ...argv.filter((a) => a !== "--json")].map(shellWord).join(" ");
   // 터미널 요약은 결과가 사람 터미널로 갈 때만(stdout). 파일·파이프로 가면 지금의 단계 표 그대로다.
   const summary = cmd.terminalSummary === true && !json && input.flags.verbose !== true && stdoutIsTerminal();
   const progress = summary ? (l: string) => writeStderr(stepLine(l)) : (l: string) => writeStderr(`${l}\n`);

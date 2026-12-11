@@ -9,7 +9,7 @@
 // 함정: 감독의 "자리 사용 가능"은 감독 장부만 본다. 실행기 저장소에 남은 기록 때문에 실행기가 새 시작을 거절하는 것은 보이지 않는다.
 // 관리 기능이라 이 CLI에만 있다(Discord에서 하지 않는다).
 import { defineCommand, type OliveAdminExit, type OliveAdminWrite, type OliveHoldObservation, type OliveHoldRun, type OliveHolds, type OliveReleaseCall, type OliveSupervisorMissing, type OliveSupervisorTarget, type OliveWorkerPod, type ReadCtx, type Step, type WriteCtx } from "../core/command";
-import { oliveTargets, supervisorTarget } from "../core/names";
+import { oliveTargets, shellWord, supervisorTarget } from "../core/names";
 import { UsageError, type Result, type Status } from "../core/result";
 
 type Outcome = { status: Status; label: string; headline: string; lines: string[]; next?: string | null };
@@ -303,9 +303,6 @@ function waiveExited(r: OliveAdminExit, lines: string[], runId: string, executor
   if (reason?.kind === "unknown" && reason.word === "write_unknown") return waiveUnsure(`장부에 적혔는지 모른다(write_unknown${reason.detail ? `:${reason.detail}` : ""})`, lines, runId, executor, pod);
   return asWaive(writeExited(r, lines, null));
 }
-
-// plan의 "실행:" 줄은 사람이 복사해 붙일 수 있어 셸 인용 꼴로 보인다. 실제 실행은 셸 없이 argv 배열로 간다.
-const shellWord = (t: string) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(t) ? t : `'${t.replaceAll("'", `'\\''`)}'`);
 
 function planned(c: ReadCtx, req: Request): Outcome {
   const waive = req.confirm?.kind === "waive-finalize" ? req.confirm : null;

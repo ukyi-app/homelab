@@ -1,7 +1,7 @@
 // 도움말 계약(C48). 등록 표의 모든 명령·접두사가 도움말을 갖고, 도움말의 플래그는 실제 파서와 같고, 80칸을 넘지 않는다.
 // 기대값은 등록 표가 아니라 바깥에서 본 동작(파서가 받는 플래그, Bun.stringWidth의 칸 수)과 맞춘다.
 import { describe, expect, test } from "bun:test";
-import { renderCommand, renderGroup, renderOverview } from "../../src/core/help";
+import { renderCommand, renderGroup, renderOverview, width } from "../../src/core/help";
 import { REGISTRY, SECTIONS } from "../../src/registry";
 import { runCli, runCliTty } from "../harness";
 
@@ -339,35 +339,42 @@ describe("되돌릴 수 없는 명령의 예", () => {
   });
 });
 
-describe("설명이 실제 동작과 맞다", () => {
+describe("칸 수", () => {
+  test("width는 Bun.stringWidth와 같다(한글·한자·호환 한자·전각은 두 칸, 사설 영역·Vai·라틴은 한 칸)", () => {
+    for (const ch of ["a", "가", "\u4e00", "\uf900", "\ufa0e", "\uff01", "\ue000", "\uf8ff", "\ua500"]) expect([ch, width(ch)]).toEqual([ch, Bun.stringWidth(ch)]);
+  });
+});
+
+// 동작 자체는 보지 않는다. 동작이 바뀐 뒤 남은 옛 설명이 다시 들어오지 않게 도움말에 실을 낱말만 본다(동작은 각 명령 시험이 본다).
+describe("도움말 문구가 정한 설명을 싣는다", () => {
   const about = (path: string) => REGISTRY.find((c) => c.path.join(" ") === path)!;
-  test("app remove: DB·영속 Valkey는 남고 일반 캐시는 함께 지워진다", () => {
+  test("app remove: 설명에 '일반 캐시'·'영속 Valkey', 요약에 '영속'이 있고 옛 문구 'DB·Valkey 데이터는 그대로'는 없다", () => {
     const c = about("app remove");
     expect(c.help.about).toContain("일반 캐시");
     expect(c.help.about).toContain("영속 Valkey");
     expect(c.help.about).not.toContain("DB·Valkey 데이터는 그대로");
     expect(c.summary).toContain("영속");
   });
-  test("secret set: 새 키는 app add PR 병합 뒤, 선언된 키 교체는 바로 secret sync", () => {
+  test("secret set: 설명에 'app add'·'secret sync'가 있고 관련 명령에 app add가 있다", () => {
     const c = about("secret set");
     expect(c.help.about).toContain("app add");
     expect(c.help.about).toContain("secret sync");
     expect(c.help.related).toContain("app add");
   });
-  test("status: 앱 없이 --platform만 주면 플랫폼만 본다", () => {
+  test("status: 설명과 --platform 플래그 설명에 '플랫폼만'이 있다", () => {
     const c = about("status");
     expect(c.help.about).toContain("플랫폼만");
     expect(c.flags.find((f) => f.name === "platform")!.help).toContain("플랫폼만");
   });
-  test("db restore: 마지막 백업 뒤 시각이면 CLI가 멈추고 사람이 수동 백업을 만든다", () => {
+  test("db restore: 설명에 '수동'이 있고 옛 문구 '먼저 백업을 하나 만듭니다'는 없다", () => {
     const c = about("db restore");
     expect(c.help.about).not.toContain("먼저 백업을 하나 만듭니다");
     expect(c.help.about).toContain("수동");
   });
-  test("cache rotate: 비워지는 것은 일반 캐시뿐이다", () => {
+  test("cache rotate: 설명에 '일반 캐시'가 있다", () => {
     expect(about("cache rotate").help.about).toContain("일반 캐시");
   });
-  test("db restore-check: 이어 가기는 내용 확인이 끝난 뒤뿐이고 그 전은 --abort 뒤 새로 시작한다", () => {
+  test("db restore-check: 설명에 '내용 확인까지 끝난 뒤'·'--abort'·'새로 시작'이 있다", () => {
     const text = about("db restore-check").help.about;
     expect(text).toContain("내용 확인까지 끝난 뒤");
     expect(text).toContain("--abort");
