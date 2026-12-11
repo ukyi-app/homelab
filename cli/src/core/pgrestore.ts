@@ -9,7 +9,7 @@
 // - 앱이 만든 이름(확장·스키마)은 psql 변수(:"x", :'x')로만 SQL에 들어간다.
 import type { KubeRead, PgRestoreWrite, RestoreInputs } from "./command";
 import { ExecTimeout, why, type Exec, type Pipe } from "./exec";
-import { jsonStringify } from "./intrinsics";
+import { isArray, jsonParse, jsonStringify } from "./intrinsics";
 import { updateRecord } from "./kubectl";
 import { APP_NAME, fullMatch } from "./names";
 
@@ -29,10 +29,13 @@ export const SIZE = /^[0-9]+(Mi|Gi|Ti)$/;
 const BUCKET = /^s3:\/\/([a-z0-9][a-z0-9-]{1,61}[a-z0-9])\//;
 const BUCKET_NAME = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 
-export const EXT_SQL = "select e.extname, n.nspname, e.extversion, pg_get_userbyid(e.extowner) from pg_extension e join pg_namespace n on n.oid = e.extnamespace where e.extname <> 'plpgsql' order by e.oid";
+// 행마다 JSON 배열 한 줄. 스키마 이름은 앱이 만든 값이라 줄바꿈·공백이 들 수 있다. 칸을 공백, 행을 줄로 받으면 한 행이
+// 소유자가 postgres인 여러 행으로 읽힌다. JSON은 값 안의 줄바꿈·제어 문자를 이스케이프해 경계를 값이 만들 수 없다.
+export const EXT_SQL = "select json_build_array(e.extname, n.nspname, e.extversion, pg_get_userbyid(e.extowner))::text from pg_extension e join pg_namespace n on n.oid = e.extnamespace where e.extname <> 'plpgsql' order by e.oid";
 
-// 4-5의 ACL 대조 조회(restore.md ACL_SQL 그대로).
-export const ACL_SQL = `select kind, name, coalesce(acl, '-') from (
+// 4-5의 ACL 대조 조회(restore.md ACL_SQL 그대로). 이름은 앱이 만든 값이라 EXT_SQL과 같은 이유로 행마다 JSON 배열 한 줄로 낸다.
+// 정렬에 acl까지 넣는다. 런북은 diff로 줄 순서째 비교해, kind·이름이 같은 행의 순서가 갈리면 거짓 차이가 난다.
+export const ACL_SQL = `select json_build_array(kind, name, coalesce(acl, '-'))::text from (
   select 'function' kind, p.oid::regprocedure::text name, p.proacl::text acl from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname not in ('pg_catalog', 'information_schema')
   union all
@@ -45,7 +48,7 @@ export const ACL_SQL = `select kind, name, coalesce(acl, '-') from (
    where t.typacl is not null and n.nspname not in ('pg_catalog', 'information_schema')
   union all
   select 'default', pg_get_userbyid(a.defaclrole) || ' ' || coalesce(a.defaclnamespace::regnamespace::text, '*') || ' ' || a.defaclobjtype::text, a.defaclacl::text from pg_default_acl a
-) x order by 1, 2;
+) x order by kind, name, acl;
 `;
 
 // 4-1 복원 Job 시작 스크립트(restore.md 그대로). DATABASE_URL에서 비밀번호만 꺼내 메모리 pgpass로 둔다(argv에 없다).
@@ -78,16 +81,49 @@ export type ExtEntry = { name: string; schema: string; version: string; owner: s
 // 출력용: 제어 문자를 보이는 꼴로(cat -v 대신).
 const shown = (l: string) => l.replace(/[\u0000-\u001f\u007f-\u009f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}`).slice(0, 200);
 
-// extok: 네 칸 모양, 소유자는 postgres 또는 앱 역할만. 빈 값은 확장 없음.
+// 줄 하나가 문자열 n칸의 JSON 배열이면 그 칸들, 아니면 null(JSON이 아님 포함).
+function jsonRow(l: string, n: number): string[] | null {
+  let v: unknown;
+  try {
+    v = jsonParse(l);
+  } catch {
+    return null;
+  }
+  return isArray(v) && v.length === n && v.every((x) => typeof x === "string") ? (v as string[]) : null;
+}
+
+const EXT_NAME = /^[a-z][a-z0-9_-]{0,62}$/;
+const EXT_SCHEMA = /^[a-z_][a-z0-9_]{0,62}$/;
+const EXT_VERSION = /^[A-Za-z0-9._-]{1,32}$/;
+
+// extok: 줄마다 EXT_SQL의 네 칸 JSON 배열이고, 칸마다 이름·스키마·버전 모양, 소유자는 postgres 또는 앱 역할만. 빈 값은 확장 없음.
+// 공백 구분 줄(JSON 전 기록 in.ext 포함)은 거절한다. 그 형식은 경계를 값이 위조할 수 있어 4-2부터 다시 만든다.
 export function parseExt(text: string, app: string): ExtEntry[] {
-  const re = new RegExp(`^[a-z][a-z0-9_-]{0,62} [a-z_][a-z0-9_]{0,62} [A-Za-z0-9._-]{1,32} (postgres|${app.replace(/-/g, "\\-")})$`);
   const lines = text.split("\n").filter((l) => l !== "");
-  const bad = lines.filter((l) => !re.test(l));
-  if (bad.length) throw new Error(`이름·버전·소유자 모양이 이상한 확장 줄이 있다: ${bad.slice(0, 5).map(shown).join(" | ")}`);
-  return lines.map((l) => {
-    const [name, schema, version, owner] = l.split(" ");
-    return { name, schema, version, owner };
+  const rows = lines.map((l) => {
+    const r = jsonRow(l, 4);
+    if (!r) return null;
+    const [name, schema, version, owner] = r;
+    const ok = EXT_NAME.test(name) && EXT_SCHEMA.test(schema) && EXT_VERSION.test(version) && (owner === "postgres" || owner === app);
+    return ok ? { name, schema, version, owner } : null;
   });
+  const bad = lines.filter((_, i) => rows[i] === null);
+  if (bad.length) throw new Error(`네 칸 JSON 배열이 아니거나 이름·버전·소유자 모양이 이상한 확장 줄이 있다: ${bad.slice(0, 5).map(shown).join(" | ")}`);
+  return rows as ExtEntry[];
+}
+
+// ACL_SQL 결과 둘의 차이 줄. 줄마다 세 칸 JSON 배열인지 먼저 본다. 꼴이 아닌 줄(경계를 값이 위조할 수 있는 출력)이
+// 있으면 "같음"을 내지 않고 던진다.
+function aclDiff(src: string, dst: string): string[] {
+  const rows = (text: string) => {
+    const ls = text.split("\n");
+    const bad = ls.find((l) => !jsonRow(l, 3));
+    if (bad !== undefined) throw new Error(`ACL 조회 줄이 세 칸 JSON 배열이 아니다: ${shown(bad)}`);
+    return new Set(ls);
+  };
+  const a = rows(src);
+  const b = rows(dst);
+  return [...[...a].filter((l) => !b.has(l)).map((l) => `- ${shown(l)}`), ...[...b].filter((l) => !a.has(l)).map((l) => `+ ${shown(l)}`)];
 }
 
 // 4-2의 awk 세 개: 본 복원 목록(미리 만들 확장과 그 스키마를 주석으로), ACL 항목을 객체 소유자로 나누기.
@@ -418,7 +454,7 @@ export function pgRestoreWrite(exec: Exec, k8s: KubeRead, pipe: Pipe, pollJob: (
       const tmp = pinnedTmp(app, run);
       const list = await piped(dumpArgv(app, run), jobArgv(app, run, drained(["--list"]), false), "덤프 목록");
       if (!list.trim()) throw new Error("덤프 목록이 비었다");
-      const extText = q(tmp, `${EXT_SQL}\n`, {}, app, ["-F", " "]);
+      const extText = q(tmp, `${EXT_SQL}\n`, {}, app);
       const ext = parseExt(extText, app);
       // 대상 이미지가 실제로 설치할 수 있는 이름·버전만. 앱 역할 소유는 trusted일 때만.
       for (const e of ext) {
@@ -520,9 +556,7 @@ export function pgRestoreWrite(exec: Exec, k8s: KubeRead, pipe: Pipe, pollJob: (
       const dst = q(primary(), ACL_SQL, {}, app, ["-q"]);
       // 둘 다 비면 "같음"이 된다. public 스키마 줄이 늘 있어 비지 않는다.
       if (!src || !dst) throw new Error("ACL 조회 결과가 비었다");
-      const a = new Set(src.split("\n"));
-      const b = new Set(dst.split("\n"));
-      const diff = [...[...a].filter((l) => !b.has(l)).map((l) => `- ${shown(l)}`), ...[...b].filter((l) => !a.has(l)).map((l) => `+ ${shown(l)}`)];
+      const diff = aclDiff(src, dst);
       return { same: diff.length === 0, diff: diff.slice(0, 50) };
     },
   };

@@ -26,16 +26,29 @@ describe("런북과 같은 텍스트", () => {
   });
 });
 
+const EXT_BAD = "네 칸 JSON 배열이 아니거나 이름·버전·소유자 모양이 이상한 확장 줄이 있다";
+
 describe("순수 판정", () => {
-  test("extok: 네 칸, 소유자는 postgres·앱 역할만, 따옴표·세미콜론 든 이름 거부", () => {
-    expect(parseExt("uuid-ossp public 1.1 postgres\npgcrypto ext 1.3 smoke\n", "smoke")).toEqual([
+  test("extok: 네 칸 JSON 배열, 소유자는 postgres·앱 역할만, 따옴표·세미콜론 든 이름 거부", () => {
+    expect(parseExt('["uuid-ossp", "public", "1.1", "postgres"]\n["pgcrypto", "ext", "1.3", "smoke"]\n', "smoke")).toEqual([
       { name: "uuid-ossp", schema: "public", version: "1.1", owner: "postgres" },
       { name: "pgcrypto", schema: "ext", version: "1.3", owner: "smoke" },
     ]);
     expect(parseExt("", "smoke")).toEqual([]);
-    expect(() => parseExt('e";DROP ROLE x public 1 postgres', "smoke")).toThrow("모양");
-    expect(() => parseExt("pgcrypto public 1.3 other", "smoke")).toThrow("모양");
-    expect(() => parseExt("pgcrypto public 1.3 postgres extra", "smoke")).toThrow("모양");
+    for (const bad of ['["e\\";DROP ROLE x", "public", "1", "postgres"]', '["pgcrypto", "public", "1.3", "other"]', '["pgcrypto", "public", "1.3", "postgres", "extra"]', '["pgcrypto", "public", "1.3"]', '["pgcrypto", "public", 1.3, "postgres"]']) {
+      expect(() => parseExt(bad, "smoke")).toThrow(`${EXT_BAD}: ${bad}`);
+    }
+  });
+
+  test("extok: 줄바꿈·공백이 든 스키마 이름이 확장 행·칸 경계를 위조하지 못한다(F-6e0e2ad42f)", () => {
+    // 공백·줄 구분 출력에서 이 스키마 이름은 citext·file_fdw·pg_trgm 세 줄이 되고, file_fdw는 postgres 소유로 읽혀
+    // trusted 검사 없이 슈퍼유저가 만든다. 그 꼴의 출력은 받지 않는다.
+    expect(() => parseExt("citext public 1.6 postgres\nfile_fdw public 1.0 postgres\npg_trgm public 1.6 smoke\n", "smoke")).toThrow(`${EXT_BAD}: citext public 1.6 postgres`);
+    // JSON 행에서는 한 행이고, 스키마 칸이 모양 검사에 걸린다.
+    const forged = '["citext", "public 1.6 postgres\\nfile_fdw public 1.0 postgres\\npg_trgm public", "1.6", "smoke"]';
+    expect(() => parseExt(forged, "smoke")).toThrow(`${EXT_BAD}: ${forged}`);
+    const spaced = '["pgcrypto", "my schema", "1.3", "postgres"]';
+    expect(() => parseExt(spaced, "smoke")).toThrow(`${EXT_BAD}: ${spaced}`);
   });
 
   const LIST = [
@@ -86,7 +99,7 @@ describe("순수 판정", () => {
 
 const RUN = "run1";
 const TMP = "pg-restore-run1-1";
-const ext = "pgcrypto public 1.3 postgres";
+const ext = '["pgcrypto", "public", "1.3", "postgres"]';
 const list = "220; 1259 16400 TABLE public t smoke\n4101; 0 0 ACL public TABLE t smoke\n4102; 0 0 ACL public FUNCTION f() postgres\n";
 const lists = buildLists(list, parseExt(ext, "smoke"), "smoke");
 const aclsu = "GRANT ALL ON FUNCTION public.f() TO smoke;\n";
@@ -135,11 +148,11 @@ function rules(w: World = {}): Rule[] {
     psql(["-v", "app=smoke"], [{ stdout: `${w.dbCount ?? "1"}\n` }, { stdout: "smoke\n" }, {}]),
     psql(["-v", "e=pgcrypto", "-v", "v=1.3"], { stdout: "t\n" }),
     psql(["-d", "smoke", "-q", "-o", "/dev/null"], {}),
-    psql(["-d", "smoke", "-q"], { stdout: "schema|public|-\n" }),
+    psql(["-d", "smoke", "-q"], { stdout: '["schema", "public", "-"]\n' }),
     psql(["-d", "smoke"], { stdout: `${w.publicConnect ?? "f"}\n` }),
     psql([REST], {}),
-    rule(["kubectl", "-n", "database", "exec", "-i", TMP, "-c", "postgres", "--request-timeout=20s", "--", "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-tA", "-d", "smoke", "-F", " "], { stdout: `${ext}\n` }),
-    rule(["kubectl", "-n", "database", "exec", "-i", TMP, "-c", "postgres", "--request-timeout=20s", "--", "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-tA", "-d", "smoke", "-q"], { stdout: "schema|public|-\n" }),
+    rule(["kubectl", "-n", "database", "exec", "-i", TMP, "-c", "postgres", "--request-timeout=20s", "--", "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-tA", "-d", "smoke"], { stdout: `${ext}\n` }),
+    rule(["kubectl", "-n", "database", "exec", "-i", TMP, "-c", "postgres", "--request-timeout=20s", "--", "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-tA", "-d", "smoke", "-q"], { stdout: '["schema", "public", "-"]\n' }),
     // R2 도우미
     rule(["kubectl", "-n", "database", "exec", "-i", `job/restore-${RUN}-r2`, "--request-timeout=20s", "--", "rclone", "lsf", REST], { stdout: w.r2Have ?? "" }),
     rule(["kubectl", "-n", "database", "exec", "-i", `job/restore-${RUN}-r2`, "--", "rclone", REST], { stdout: "PGDMP-fake-dump" }),
@@ -262,6 +275,14 @@ describe("4-2 입력 고정", () => {
     expect(drops(calls().calls)).toEqual([]);
   });
 
+  test("prepareInputs: 위조 스키마 이름이 든 확장 행이면 기록하지 않고, 위조한 확장(file_fdw)을 조회하지도 않는다", async () => {
+    const forged = '["citext", "public 1.6 postgres\\nfile_fdw public 1.0 postgres\\npg_trgm public", "1.6", "smoke"]';
+    const evil = rules().map((r) => (r.argv.includes(TMP) && r.argv.includes("psql") && r.argv.at(-1) === "smoke" ? { ...r, responses: [{ stdout: `${forged}\n` }] } : r));
+    const { ctx, calls } = testCtx("apply", evil);
+    await expect(applyWith(ctx, (w) => w.pgRestore.prepareInputs("smoke", RUN))).rejects.toThrow(`${EXT_BAD}: ${forged}`);
+    expect(calls().calls.filter((c) => c.argv.includes("patch") || c.argv.includes("e=file_fdw"))).toEqual([]);
+  });
+
   test("postgres용 ACL SQL에 허용 밖 문장이 있으면 기록하지 않는다", async () => {
     const evil = rules().map((r) => (r.argv.includes("/tmp/acl-su.list") ? { ...r, responses: [{ stdout: "GRANT ALL ON FUNCTION public.f() TO smoke;\nALTER ROLE smoke SUPERUSER;\n" }] } : r));
     const { ctx, calls } = testCtx("apply", evil);
@@ -340,6 +361,15 @@ describe("4-3·4-4·4-5 파괴 단계 앞 확인", () => {
     });
   }
 
+  test("JSON 전 형식(공백 구분)의 in.ext는 sha가 맞아도 거절한다: inputsOk false, DROP·확장 만들기 0건", async () => {
+    const { ctx, calls } = testCtx("apply", rules({ inputs: { ext: "pgcrypto public 1.3 postgres\n" } }));
+    expect((await applyWith(ctx, (w) => w.pgRestore.inputsOk("smoke", RUN))).value).toBe(false);
+    await expect(applyWith(ctx, (w) => w.pgRestore.recreateDatabase("smoke", RUN, v))).rejects.toThrow(`${EXT_BAD}: pgcrypto public 1.3 postgres`);
+    await expect(applyWith(ctx, (w) => w.pgRestore.createExtensions("smoke", RUN))).rejects.toThrow(`${EXT_BAD}: pgcrypto public 1.3 postgres`);
+    expect(drops(calls().calls)).toEqual([]);
+    expect(calls().calls.filter((c) => c.stdinSha256 === sha256("CREATE EXTENSION :\"e\" SCHEMA :\"sch\" VERSION :'v'\n"))).toEqual([]);
+  });
+
   test("ACL 복원: 앱 역할 ACL과 core가 검증한 postgres SQL만 넣는다", async () => {
     const { ctx, calls } = testCtx("apply", rules());
     await applyWith(ctx, (w) => w.pgRestore.restoreAcl("smoke", RUN));
@@ -351,9 +381,28 @@ describe("4-3·4-4·4-5 파괴 단계 앞 확인", () => {
   test("aclCompare: 같으면 same, 다르면 차이 줄(제어 문자는 보이는 꼴)", async () => {
     const same = testCtx("apply", rules());
     expect((await applyWith(same.ctx, (w) => w.pgRestore.aclCompare("smoke", RUN))).value).toEqual({ same: true, diff: [] });
-    const diff = rules().map((r) => (r.argv.includes(TMP) && r.argv.includes("-q") ? { ...r, responses: [{ stdout: "schema|public|-\nfunction|f\u001b()|{x}\n" }] } : r));
+    // PostgreSQL JSON은 0x20 아래 제어 문자만 이스케이프한다. DEL은 그대로 와 보이는 꼴로 바꾼다.
+    const diff = rules().map((r) => (r.argv.includes(TMP) && r.argv.includes("-q") ? { ...r, responses: [{ stdout: '["schema", "public", "-"]\n["function", "f\u007f()", "{x}"]\n' }] } : r));
     const d = testCtx("apply", diff);
-    expect((await applyWith(d.ctx, (w) => w.pgRestore.aclCompare("smoke", RUN))).value).toEqual({ same: false, diff: ["- function|f\\x1b()|{x}"] });
+    expect((await applyWith(d.ctx, (w) => w.pgRestore.aclCompare("smoke", RUN))).value).toEqual({ same: false, diff: ['- ["function", "f\\x7f()", "{x}"]'] });
+  });
+
+  test("aclCompare: 줄바꿈이 든 함수 이름이 ACL 차이를 가리지 못한다(X-2c2a322cc9)", async () => {
+    // 원본 g()에는 PUBLIC 실행이 없고 복원본에는 있다. 함수 h의 이름에 두 g 줄을 심으면 줄 단위(kind|이름|ACL) 출력에서는
+    // 양쪽 줄 집합이 같아진다. 그 꼴의 출력은 비교하지 않고 던진다.
+    const withAcl = (tmp: string, live: string) => rules().map((r) => (r.argv.includes("-q") && !r.argv.includes("/dev/null") ? { ...r, responses: [{ stdout: r.argv.includes(TMP) ? tmp : live }] } : r));
+    const gSrc = "function|public.g()|{smoke=X/smoke}";
+    const gDst = "function|public.g()|{=X/smoke,smoke=X/smoke}";
+    const h = `function|public."h\n${gDst}\n${gSrc}\n"()|-`;
+    const plain = testCtx("apply", withAcl(`${gSrc}\n${h}\n`, `${gDst}\n${h}\n`));
+    await expect(applyWith(plain.ctx, (w) => w.pgRestore.aclCompare("smoke", RUN))).rejects.toThrow("ACL 조회 줄이 세 칸 JSON 배열이 아니다: function|public.g()|{smoke=X/smoke}");
+    // JSON 행에서는 h의 이름이 한 줄 안에 이스케이프돼 g의 차이가 그대로 드러난다.
+    const jh = '["function", "public.\\"h\\n[\\"function\\", \\"public.g()\\", \\"{=X/smoke,smoke=X/smoke}\\"]\\n[\\"function\\", \\"public.g()\\", \\"{smoke=X/smoke}\\"]\\n\\"()", "-"]';
+    const json = testCtx("apply", withAcl(`["function", "public.g()", "{smoke=X/smoke}"]\n${jh}\n`, `["function", "public.g()", "{=X/smoke,smoke=X/smoke}"]\n${jh}\n`));
+    expect((await applyWith(json.ctx, (w) => w.pgRestore.aclCompare("smoke", RUN))).value).toEqual({
+      same: false,
+      diff: ['- ["function", "public.g()", "{smoke=X/smoke}"]', '+ ["function", "public.g()", "{=X/smoke,smoke=X/smoke}"]'],
+    });
   });
 
   test("tmpDbCount: 임시 클러스터 주 파드에서 그 앱 DB 개수(0·1만)", async () => {

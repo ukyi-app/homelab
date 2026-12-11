@@ -63,6 +63,8 @@ function gh(args: string[]): Verdict {
     pr: ["list", "view", "checks", "diff", "status"],
     run: ["list", "view"],
     repo: ["view"],
+    // 서명 검증. GitHub API·sigstore를 읽고, 쓰는 것은 로컬 TUF 메타데이터 캐시뿐이다.
+    attestation: ["verify"],
   };
   // gh auth token, auth status --show-token은 토큰을 낸다.
   const token = sub === "auth" && (verb === "token" || args.includes("-t") || args.includes("--show-token"));

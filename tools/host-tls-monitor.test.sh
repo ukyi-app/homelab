@@ -398,6 +398,24 @@ D="$(installed v-probe)"
 run_verify "$D"
 expect "verify: 검증 실패 대상을 이름으로 알린다" "$D" rc:1 "out:인증서 검증 실패: grafana argocd"
 
+# 결과 파일은 감시 계정이 쓴다. 그 계정이 쓴 글자가 root로 도는 install·verify에서 명령이 되거나 터미널을 조작하면 안 된다.
+D="$(installed v-ts-inject)"
+# 배열 이름은 늘 있는 변수여야 하고(verify는 set -u라 없는 이름이면 첨자를 펼치기 전에 멈춘다) 명령에 공백이 없어야 한다
+# (lib.sh의 awk가 공백에서 칸을 끊는다). $(>파일)은 파일만 만든다.
+# shellcheck disable=SC2016  # 작은따옴표 안은 결과 파일에 넣을 글자 그대로다
+printf 'homelab_tailnet_tls_collect_success 1\nhomelab_tailnet_tls_collect_timestamp_seconds BASH_VERSINFO[$(>%s/ran)]\n' "$D" >"$D/data/out/tailnet_tls.prom"
+run_verify "$D"
+expect "verify: 숫자가 아닌 실행 시각은 실패로 알린다" "$D" rc:1 "out:결과의 실행 시각이 숫자가 아니다"
+if [ ! -e "$D/ran" ]; then pass "verify: 실행 시각 칸의 글자를 명령으로 실행하지 않는다"; else fail "verify: 실행 시각 칸의 명령이 실행됐다"; fi
+
+D="$(installed v-host-ctrl)"
+{
+  printf 'homelab_tailnet_tls_probe_success{tls_host="gra\033]0;x\007fana"} 0\n'
+  printf 'homelab_tailnet_tls_collect_success 1\nhomelab_tailnet_tls_collect_timestamp_seconds %s\n' "$(date +%s)"
+} >"$D/data/out/tailnet_tls.prom"
+run_verify "$D"
+expect "verify: 모양이 다른 대상 이름은 고정 문구로 알린다" "$D" rc:1 "out:인증서 검증 실패: (이름 형식 밖)" "!out:$(printf '\033')"
+
 # ------------------------------------------------------------------------- 유닛과 값의 짝
 # 유닛에는 경로가 글자로 있다. lib.sh 값과 어긋나면 설치는 되는데 수집기가 못 돈다.
 unit_mismatch="$(

@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix, relative } from "node:path";
-import { type Doc, type Violation, ROOT, effectiveSources, fmt, gitFiles, parseAll, readText, sameRepo, tempDir } from "./lib";
+import { type Doc, type Violation, ROOT, effectiveSources, fmt, gitFiles, parseAll, podObjectRefs, readText, sameRepo, tempDir } from "./lib";
 import { WORKLOAD_KINDS, context, expand, id, podSpec } from "./policy";
 import { type RenderOptions, clusterRestore, fillEmpty, filledValuesObject, helmTemplate, listShapeErrors, listedArgoApps, loadValues, parseRendered, renderAll } from "./render";
 
@@ -2365,18 +2365,9 @@ function selects(sel: any, labels: Record<string, string>): boolean {
   }
   return true;
 }
-// 파드가 이름으로 가리키는 ConfigMap·Secret(envFrom, env valueFrom, 볼륨, projected).
+// 파드가 이름으로 가리키는 ConfigMap·Secret 이름(종류는 가리지 않는다).
 function podRefs(spec: any): string[] {
-  const out: string[] = [];
-  for (const c of [...(spec.containers ?? []), ...(spec.initContainers ?? []), ...(spec.ephemeralContainers ?? [])]) {
-    for (const f of c?.envFrom ?? []) out.push(f?.configMapRef?.name, f?.secretRef?.name);
-    for (const e of c?.env ?? []) out.push(e?.valueFrom?.configMapKeyRef?.name, e?.valueFrom?.secretKeyRef?.name);
-  }
-  for (const v of spec.volumes ?? []) {
-    out.push(v?.secret?.secretName, v?.configMap?.name);
-    for (const s of v?.projected?.sources ?? []) out.push(s?.secret?.name, s?.configMap?.name);
-  }
-  return out.filter(isString);
+  return podObjectRefs(spec).map((r) => r.name);
 }
 // 없음과 "off"·빈 값만 끔이다(감독과 봇의 읽기). valueFrom처럼 값을 확정할 수 없으면 켬으로 본다.
 const envOn = (list: any[]) => list.length > 0 && !(list.length === 1 && (plainOne(list) === "off" || plainOne(list) === ""));

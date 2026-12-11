@@ -1,7 +1,7 @@
 // 렌더 결과 정책 검사(설계 C.4.6 "렌더 결과 정책"). 입력은 render.ts의 Doc 목록이고, 위반 목록을 돌려준다.
 // 규칙마다 "대상 0건이면 실패"는 main.ts가 아니라 여기서 센다(L40). 앱이 없는 저장소처럼 대상이 0일 수 있는 규칙은
 // 세지 않는다.
-import { type Doc, type Violation, effectiveSources, gitFiles, readText, sameRepo } from "./lib";
+import { type Doc, type Violation, effectiveSources, gitFiles, podObjectRefs, readText, sameRepo } from "./lib";
 
 // 렌더에 나오는 상류 매니페스트의 예외. Argo CD는 공식 install.yaml을 그대로 쓴다(설계 C.3.3).
 // 이미지는 URL의 버전 태그로 고정되고(digest 아님), 자원 상한이 없고, 빈 Secret 둘을 낸다. 값은 저장소에 없다.
@@ -492,7 +492,8 @@ function checkSandboxLaneSplit(docs: Doc[], nsOf: (d: Doc) => string | undefined
     if (!WORKLOAD_KINDS.has(d.obj.kind)) continue;
     const isTask = d.obj.kind === "Deployment" && d.obj.metadata?.name === SANDBOX_TASK;
     const vols: any[] = podSpec(d.obj)?.volumes ?? [];
-    const secrets = vols.flatMap((v) => [v?.secret?.secretName, ...(v?.projected?.sources ?? []).map((s: any) => s?.secret?.name)]).filter(Boolean);
+    // env·envFrom으로 붙인 Secret도 센다. 같은 Secret을 두 자리에서 가리키는 것은 한 번으로 본다.
+    const secrets = [...new Set(podObjectRefs(podSpec(d.obj)).filter((r) => r.kind === "Secret").map((r) => r.name))];
     const claims = vols.map((v) => v?.persistentVolumeClaim?.claimName).filter(Boolean);
     const where = id(d);
     if (isTask) {

@@ -531,7 +531,13 @@ sqlok() { awk -v app="$APP" '
   $0 == "SELECT pg_catalog.set_config(\047search_path\047, \047\047, false);" { next }
   /^\\(un)?restrict [A-Za-z0-9]+$/ || /^--/ || /^$/ { next }
   { print; bad = 1 } END { exit bad }' "$1"; }
-# 확장 목록(4-2가 만든 $W/ext의 내용)의 모든 줄이 네 칸 모양인지: 이름(소문자로 시작, 소문자·숫자·_·-), 스키마(소문자·
+# 확장 목록 파일($W/ext, 4-2)의 행을 "이름 스키마 버전 소유자" 공백 구분 줄로 꺼낸다. 파일은 행마다 네 칸 JSON 배열 한 줄이다.
+# 스키마 이름은 앱이 만든 값이라 줄바꿈·공백이 들 수 있어, 공백·줄로 받으면 한 행이 소유자가 postgres인 여러 줄로 읽힌다.
+# 그래서 칸마다 공백·제어 문자 없이 [A-Za-z0-9._-]만인지 jq가 먼저 보고, 아니면(JSON 아님, 공백 구분 옛 파일 포함) 실패한다.
+# 이 검사를 지난 줄만 아래 extok가 칸 모양을 본다.
+extrows() { LC_ALL=C jq -r 'if type == "array" and length == 4 and all(.[]; type == "string" and length > 0 and (test("[^A-Za-z0-9._-]") | not))
+    then join(" ") else error("네 칸 JSON 배열이 아니거나 칸에 허용 밖 글자가 있는 확장 행이다: \(tojson)") end' "$1"; }
+# extrows가 꺼낸 확장 줄이 모두 네 칸 모양인지: 이름(소문자로 시작, 소문자·숫자·_·-), 스키마(소문자·
 # 숫자·_), 버전, 소유자. grep -v의 종료 코드를 나눈다: 0은 맞지 않는 줄이 있음, 1은 없음, 2 이상은 검사 실패.
 # "if grep"으로 쓰면 2(읽기 오류)도 "없음"처럼 지나간다. 빈 값(확장 없음)은 통과. -a·LC_ALL=C는 fit과 같은 이유.
 extok() { local rc=0 re="^[a-z][a-z0-9_-]{0,62} [a-z_][a-z0-9_]{0,62} [A-Za-z0-9._-]{1,32} (postgres|$APP)\$"
@@ -831,26 +837,28 @@ YAML
      rm -f "$W/inputs.sha"      # 이 블록이 끝까지 성공할 때만 기준이 다시 생긴다
      dump | JR --list > "$W/list"
      [ -s "$W/list" ]
-     kubectl -n database exec "$TMP" -c postgres -- psql -U postgres -d "$APP" -v ON_ERROR_STOP=1 -tA -F ' ' -c \
-       "select e.extname, n.nspname, e.extversion, pg_get_userbyid(e.extowner) from pg_extension e join pg_namespace n on n.oid = e.extnamespace where e.extname <> 'plpgsql' order by e.oid" > "$W/ext"
-     # 앱이 만든 값이다. 네 칸 모양을 거른다(extok). 읽기는 독립 할당으로(실패면 set -e가 멈춘다).
-     ext=$(cat "$W/ext")
+     kubectl -n database exec "$TMP" -c postgres -- psql -U postgres -d "$APP" -v ON_ERROR_STOP=1 -tA -c \
+       "select json_build_array(e.extname, n.nspname, e.extversion, pg_get_userbyid(e.extowner))::text from pg_extension e join pg_namespace n on n.oid = e.extnamespace where e.extname <> 'plpgsql' order by e.oid" > "$W/ext"
+     # 앱이 만든 값이다. 행·칸 경계(extrows)와 네 칸 모양(extok)을 거른다. 읽기는 독립 할당으로(실패면 set -e가 멈춘다).
+     ext=$(extrows "$W/ext")
      extok "$ext"
      # 대상 이미지가 실제로 설치할 수 있는 이름·버전 조합만 받는다. 앱 역할 소유는 trusted일 때만.
      while read -r e sch v own; do
+       [ -n "$e" ] || continue
        [ -n "$e" ] || continue
        tr=$(printf '%s\n' "select trusted from pg_available_extension_versions where name = :'e' and version = :'v'" \
          | kubectl -n database exec -i "$PRIMARY" -c postgres -- psql -U postgres -v ON_ERROR_STOP=1 -tA -v e="$e" -v v="$v")
        if [ "$tr" != t ] && [ "$tr" != f ]; then echo "대상 이미지에 없는 확장·버전이다" >&2; exit 1; fi
        if [ "$own" = "$APP" ] && [ "$tr" != t ]; then echo "앱 역할 소유인데 trusted가 아닌 확장이다" >&2; exit 1; fi
-     done < "$W/ext"
+     done <<< "$ext"
      # 4-4 목록: 미리 만들 확장(EXTENSION, COMMENT - EXTENSION)과 그 확장이 사는 public이 아닌 스키마(SCHEMA)를 주석(;)으로 뺀다.
      # TOC 줄: "<id>; <cat> <oid> EXTENSION - <이름>", "... COMMENT - EXTENSION <이름>"(-가 든 이름은 "uuid-ossp"처럼 따옴표), "... SCHEMA - <이름> <소유자>"
-     awk 'FILENAME == ARGV[1] { ext[$1] = 1; ext["\"" $1 "\""] = 1; if ($2 != "public") sch[$2] = 1; next }
+     # 첫 입력은 extrows가 꺼낸 줄이다($W/ext는 JSON이라 칸을 나눌 수 없다). 확장이 없으면 빈 줄 하나라 NF로 거른다.
+     awk 'FILENAME == ARGV[1] { if (NF) { ext[$1] = 1; ext["\"" $1 "\""] = 1; if ($2 != "public") sch[$2] = 1 }; next }
           ($4 == "EXTENSION" && $5 == "-" && ($6 in ext)) ||
           ($4 == "COMMENT" && $6 == "EXTENSION" && ($7 in ext)) ||
           ($4 == "SCHEMA" && $5 == "-" && ($6 in sch)) { print ";" $0; next }
-          { print }' "$W/ext" "$W/list" > "$W/main.list"
+          { print }' <(printf '%s\n' "$ext") "$W/list" > "$W/main.list"
      [ -s "$W/main.list" ]
      # ACL 항목을 객체 소유자(줄 끝 칸)로 나눈다
      grep -E '^[0-9]+; [0-9]+ [0-9]+ (ACL|DEFAULT ACL) ' "$W/list" > "$W/acl-all.list" || [ $? -eq 1 ]
@@ -902,8 +910,8 @@ YAML
      # 4-3·4-4·4-5가 쓸 입력(확장 목록, 본 복원 목록, ACL 목록·SQL)이 4-2가 검증한 그대로인지 DROP 전에 본다.
      # 없어지거나 못 읽거나 바뀌었으면 DROP 뒤가 아니라 여기서 멈춘다. 고치려면 4-2부터 다시 돌린다(기준은 4-2만 만든다).
      same >/dev/null || { echo "4-2 뒤 입력 파일이 없어졌거나 바뀌었다(위). 4-2를 다시 돌린다" >&2; exit 1; }
-     # 확장 목록은 한 번 읽고 뒤에서는 이 값만 쓴다(DROP 뒤에 파일을 다시 읽다 실패하지 않게). 모양 검사도 한 번 더.
-     ext=$(cat "$W/ext")
+     # 확장 목록은 한 번 읽고 뒤에서는 이 값만 쓴다(DROP 뒤에 파일을 다시 읽다 실패하지 않게). 경계·모양 검사도 한 번 더.
+     ext=$(extrows "$W/ext")
      extok "$ext"
      [ -s "$W/main.list" ] || { echo "본 복원 목록 main.list가 비었다. 4-2를 다시 돌린다" >&2; exit 1; }
      sqlok "$W/acl-su.sql" | cat -v || { echo "postgres로 넣을 ACL에 허용하지 않는 문장이 있다(위 줄)" >&2; exit 1; }
@@ -973,7 +981,7 @@ YAML
 
    ```bash
    ACL_SQL=$(cat <<'SQL'
-   select kind, name, coalesce(acl, '-') from (
+   select json_build_array(kind, name, coalesce(acl, '-'))::text from (
      select 'function' kind, p.oid::regprocedure::text name, p.proacl::text acl from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname not in ('pg_catalog', 'information_schema')
      union all
@@ -986,7 +994,7 @@ YAML
       where t.typacl is not null and n.nspname not in ('pg_catalog', 'information_schema')
      union all
      select 'default', pg_get_userbyid(a.defaclrole) || ' ' || coalesce(a.defaclnamespace::regnamespace::text, '*') || ' ' || a.defaclobjtype::text, a.defaclacl::text from pg_default_acl a
-   ) x order by 1, 2;
+   ) x order by kind, name, acl;
    SQL
    )
    ( set -euo pipefail; step acl
@@ -1015,7 +1023,7 @@ YAML
    [ -f "$W/ok-acl" ] && echo "ACL 원본과 같음" || echo "멈춤: ACL 복원·조회에 실패했거나 원본과 다르다(재개하지 않는다)"
    ```
 
-   다르면 차이 줄(`kind|이름|ACL`)을 보고 원본 ACL대로 그 객체의 소유자로 GRANT·REVOKE한 뒤 이 블록을 다시 돌린다.
+   다르면 차이 줄(행마다 JSON 배열 `["kind", "이름", "ACL"]` 한 줄. 이름에 든 줄바꿈은 `\n`으로 보인다)을 보고 원본 ACL대로 그 객체의 소유자로 GRANT·REVOKE한 뒤 이 블록을 다시 돌린다.
 
    **4-6. 확인.**
 

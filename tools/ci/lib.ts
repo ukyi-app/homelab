@@ -127,6 +127,23 @@ export function errorLine(message: string): void {
   console.log(inActions ? `::error::${message.replaceAll("\n", "%0A")}` : `ERROR ${message}`);
 }
 
+export type PodRef = { kind: "ConfigMap" | "Secret"; name: string };
+
+// 파드 스펙이 이름으로 가리키는 ConfigMap·Secret. 컨테이너 세 종류의 envFrom·env valueFrom과 볼륨·projected를 모두 본다.
+// 볼륨만 세면 env로 붙인 자격이 검사에서 빠진다. 새 참조 자리는 여기 한 곳에 더한다.
+export function podObjectRefs(spec: any): PodRef[] {
+  const out: { kind: PodRef["kind"]; name: unknown }[] = [];
+  for (const c of [...(spec?.containers ?? []), ...(spec?.initContainers ?? []), ...(spec?.ephemeralContainers ?? [])]) {
+    for (const f of c?.envFrom ?? []) out.push({ kind: "ConfigMap", name: f?.configMapRef?.name }, { kind: "Secret", name: f?.secretRef?.name });
+    for (const e of c?.env ?? []) out.push({ kind: "ConfigMap", name: e?.valueFrom?.configMapKeyRef?.name }, { kind: "Secret", name: e?.valueFrom?.secretKeyRef?.name });
+  }
+  for (const v of spec?.volumes ?? []) {
+    out.push({ kind: "Secret", name: v?.secret?.secretName }, { kind: "ConfigMap", name: v?.configMap?.name });
+    for (const s of v?.projected?.sources ?? []) out.push({ kind: "Secret", name: s?.secret?.name }, { kind: "ConfigMap", name: s?.configMap?.name });
+  }
+  return out.filter((r): r is PodRef => typeof r.name === "string");
+}
+
 export function sameRepo(url: unknown): boolean {
   if (typeof url !== "string") return false;
   const norm = url
