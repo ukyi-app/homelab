@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { attestationMatches, passwordStep } from "../../src/commands/app-add";
+import { passwordStep } from "../../src/commands/app-add";
 import { appValues, dataValues, describeFile, imageText, parseImage } from "../../src/commands/app-add-values";
 import { argvFor as infArgv } from "../../src/core/infisical";
-import { FAKE_PROJECT, FAKE_SECRETS, applyWith, expectNoSecrets, expectPlanReadOnly, ghGet, ghResponse, infisicalSet, kubectlRule, runCli, testCtx, type Rule } from "../harness";
-import { APP_HEAD, DIGEST, appRepo, attestation, chartTags, createFolder, folders, homelab, imageYaml, infisicalList, noPr, prCreate, prOpen } from "../fixtures/app-add-world/world";
+import { FAKE_PROJECT, FAKE_SECRETS, applyWith, expectNoSecrets, expectPlanReadOnly, ghGet, ghResponse, infisicalSet, kubectlRule, runCli, testCtx, type Resp, type Rule } from "../harness";
+import { APP_HEAD, ATTEST, DIGEST, appRepo, attestation, chartTags, createFolder, folders, homelab, imageYaml, infisicalList, noPr, prCreate, prOpen } from "../fixtures/app-add-world/world";
 
 // 타임아웃 주입(스텁 5초 지연 > exec 상한 3초)이 든 시험은 3초를 넘는다. bun 기본 시험 제한(5초)에 걸리지 않게 늘린다.
 const SLOW = 20_000;
@@ -41,13 +41,13 @@ function doneWorld(): Rule[] {
 }
 
 // 새 앱: main에 아무것도 없고 폴더는 있지만 비밀번호는 없다. 비밀번호 목록은 [전체 읽기, 직전 읽기, apply 안, 재조회] 순서.
-function newWorld(opts: { setCode?: number; setSleep?: number; tree?: number } = {}): Rule[] {
+function newWorld(opts: { setCode?: number; setSleep?: number; tree?: number; attest?: Resp } = {}): Rule[] {
   const none = { stdout: "[]" };
   const has = (v: string) => ({ stdout: JSON.stringify([{ secretKey: "PASSWORD", secretValue: v }]) });
   return [
     ...homelab({ [P.values]: null, [P.image]: null, [P.data]: null }),
     ...chartTags(), argo(),
-    ...appRepo(APP),
+    ...appRepo(APP, { attest: opts.attest }),
     ...allFolders(),
     infisicalList(`/apps/${APP}`, {}),
     infisicalList(pg, [none, none, none, has(FAKE_SECRETS[0])]),
@@ -156,7 +156,7 @@ describe("app add", () => {
     for (const [o, id] of [
       [{ visibility: "private" }, "app-repo"],
       [{ anon: 401 }, "ghcr-anon"],
-      [{ attest: attestation(APP, DIGEST, APP_HEAD, "refs/heads/feature") }, "image"],
+      [{ attest: ATTEST.policy }, "image"],
       [{ built: false }, "image"],
     ] as const) {
       const r = await runCli([...ARGS, "--apply", "--json"], base(o));
@@ -166,9 +166,54 @@ describe("app add", () => {
     }
   });
 
-  test("GitHub 조회 실패를 'app-main 없음'·'이미지 없음'·'provenance 불일치'로 읽지 않는다(#884 P2-5 같은 부류)", async () => {
+  test("서명 검증: 자동 병합(deploy-merge)과 같은 서명자·main·커밋·runner 조건을 글자 그대로 넘긴다(F-841ae2fbcc)", async () => {
+    const r = await runCli([...ARGS, "--json"], newWorld());
+    expect(r.code).toBe(0);
+    expectPlanReadOnly(r);
+    expect(r.calls.filter((c) => c.argv[0] === "gh" && c.argv[1] === "attestation").map((c) => c.argv)).toEqual([
+      [
+        "gh", "attestation", "verify", `oci://ghcr.io/ukyi-app/memo@${DIGEST}`,
+        "--repo", "ukyi-app/memo",
+        "--cert-identity-regex", "^https://github\\.com/ukyi-app/homelab/\\.github/workflows/app-build\\.yaml@refs/tags/app-build-v",
+        "--source-ref", "refs/heads/main",
+        "--source-digest", APP_HEAD,
+        "--deny-self-hosted-runners",
+      ],
+    ]);
+    expect(r.json.steps.find((s: any) => s.id === "image").detail).toContain("provenance 서명 확인");
+  });
+
+  test("attestations API의 payload 글자가 맞아도 서명 검증이 실패하면 아무것도 쓰기 전에 멈춘다(F-841ae2fbcc)", async () => {
+    for (const [attest, why] of [
+      [ATTEST.policy, "서명자(homelab app-build)·main·커밋 조건과 맞지 않는다"],
+      [ATTEST.signature, "서명이 맞지 않는다"],
+      [ATTEST.none, "attestation이 없다"],
+    ] as const) {
+      // 서명 없이 글자만 맞춘 payload(다른 워크플로가 올린 bundle 흉내). 이것만으로 등록되면 안 된다.
+      const forged = ghGet(`repos/ukyi-app/${APP}/attestations/${DIGEST}`, 200, attestation(APP));
+      const r = await runCli([...ARGS, "--apply", "--json"], [forged, ...newWorld({ attest })]);
+      const image = r.json.steps.find((s: any) => s.id === "image");
+      expect(image.result).toBe("failed");
+      expect(image.detail).toContain(`provenance가 이 저장소 main ${APP_HEAD.slice(0, 7)}와 맞지 않는다(${why})`);
+      expect(r.code).toBe(1);
+      expect(r.writes).toEqual([]);
+    }
+  });
+
+  test("서명 검증을 끝내지 못하면(API·TUF·인증·시간 초과) '맞지 않음'이 아니라 읽기 실패로 멈춘다", async () => {
+    for (const attest of [ATTEST.api, ATTEST.tuf, ATTEST.auth, ATTEST.timeout]) {
+      const r = await runCli([...ARGS, "--apply", "--json"], newWorld({ attest }));
+      expect(r.code).toBe(1);
+      expect(r.json.error.message).toContain("build provenance 서명 검증을 끝내지 못했다");
+      expect(r.json.error.message).not.toContain("맞지 않는다");
+      expect(r.json.error.next).toBe("gh auth status로 로그인을 확인하고 네트워크가 되는지 본 뒤 다시 실행한다");
+      expect(r.writes).toEqual([]);
+    }
+  }, SLOW);
+
+  test("GitHub 조회 실패를 'app-main 없음'·'이미지 없음'으로 읽지 않는다(#884 P2-5 같은 부류)", async () => {
     const swap = (path: string, status: number) => newWorld().map((x) => (String(x.argv.at(-1)) === path ? ghGet(path, status, { message: "x" }) : x));
-    for (const path of [`repos/ukyi-app/${APP}/rulesets`, `orgs/ukyi-app/packages/container/${APP}/versions?per_page=100`, `repos/ukyi-app/${APP}/attestations/${DIGEST}`, `repos/ukyi-app/${APP}/git/ref/heads/main`]) {
+    for (const path of [`repos/ukyi-app/${APP}/rulesets`, `orgs/ukyi-app/packages/container/${APP}/versions?per_page=100`, `repos/ukyi-app/${APP}/git/ref/heads/main`]) {
       const r = await runCli([...ARGS, "--apply", "--json"], swap(path, 503));
       expect(r.code).toBe(1);
       expect(r.writes).toEqual([]);
@@ -334,12 +379,5 @@ migration:
     expect(parseImage(imageYaml(APP), APP).digest).toBe(DIGEST);
     expect(() => parseImage(`${imageYaml(APP)}extra: 1\n`, APP)).toThrow();
     expect(() => parseImage(imageYaml("other"), APP)).toThrow();
-  });
-
-  test("provenance는 저장소·ref·커밋·digest가 모두 맞아야 한다", () => {
-    expect(attestationMatches(attestation(APP), APP, DIGEST, APP_HEAD)).toBe(true);
-    expect(attestationMatches(attestation("other"), APP, DIGEST, APP_HEAD)).toBe(false);
-    expect(attestationMatches(attestation(APP, DIGEST, "3".repeat(40)), APP, DIGEST, APP_HEAD)).toBe(false);
-    expect(attestationMatches({ attestations: [{ bundle: { dsseEnvelope: { payload: "!!" } } }] }, APP, DIGEST, APP_HEAD)).toBe(false);
   });
 });

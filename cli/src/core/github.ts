@@ -4,7 +4,7 @@ import { constants as osConstants } from "node:os";
 import { jsonParse, jsonStringify } from "./intrinsics";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { AppRepoWrite, GhcrRead, GhRead, GhResponse, GithubDelegate, PlanChanges, WebRead } from "./command";
+import type { AppRepoWrite, AttestationCheck, GhcrRead, GhRead, GhResponse, GithubDelegate, PlanChanges, WebRead } from "./command";
 import { ExecTimeout, why, type Exec } from "./exec";
 import { findSecretPath } from "./guard";
 import { APP_NAME, PUBLIC_HOST, fullMatch, hasControl } from "./names";
@@ -38,13 +38,53 @@ function call(exec: Exec, argv: string[], what: string, input?: string): GhRespo
   return parse(r.stdout, what);
 }
 
+// build provenance 서명자: homelab의 재사용 워크플로 app-build.yaml을 태그 app-build-v*로 부른 실행만 받는다.
+// 자동 병합(tools/deploy-merge/main.ts의 SIGNER)과 같은 조건이어야 한다. ci 단계 `attestation args`가 두 쪽의 argv 전체를 대조한다
+// (tools/ci/attestation-args.ts).
+export const ATTESTATION_SIGNER = "^https://github\\.com/ukyi-app/homelab/\\.github/workflows/app-build\\.yaml@refs/tags/app-build-v";
+
 // argv 꼴. 시험 장치도 이 함수로 스텁 규칙을 만든다.
 export const argvFor = {
   get: (path: string) => ["gh", "api", "-i", path],
   send: (method: string, path: string) => ["gh", "api", "-i", "-X", method, path, "--input", "-"],
   ghcr: (app: string) => ["curl", "-q", "-s", "-o", "/dev/null", "-w", "%{http_code}", "-m", "20", `https://ghcr.io/token?scope=repository:ukyi-app/${app}:pull`],
   web: (host: string, path: string) => ["curl", "-q", "-s", "-o", "/dev/null", "-w", "%{http_code}", "-m", "10", `https://${host}${path}`],
+  attest: (app: string, digest: string, revision: string) => [
+    "gh",
+    "attestation",
+    "verify",
+    `oci://ghcr.io/${OWNER}/${app}@${digest}`,
+    "--repo",
+    `${OWNER}/${app}`,
+    "--cert-identity-regex",
+    ATTESTATION_SIGNER,
+    "--source-ref",
+    "refs/heads/main",
+    "--source-digest",
+    revision,
+    "--deny-self-hosted-runners",
+  ],
 };
+
+// gh attestation verify는 검증 실패와 읽기 실패에 같은 exit 1을 낸다. 그래서 검증까지 간 실패만 문구로 고르고 나머지
+// (API·TUF 읽기, 인증, 시간 초과, 모르는 문구)는 읽기 실패로 둔다. 문구는 gh 2.106.1 바이너리에 든 것이다.
+// 함정: gh가 문구를 바꾸면 맞지 않음도 읽기 실패로 보인다(등록은 어느 쪽이든 멈춘다).
+const ATTEST_MISMATCH: Record<"policy" | "signature" | "none", RegExp> = {
+  policy: /Policy verification failed/,
+  signature: /Sigstore verification failed/,
+  none: /No attestations found for subject/,
+};
+
+function verifyAttestation(exec: Exec, app: string, digest: string, revision: string): AttestationCheck {
+  if (!fullMatch(APP_NAME, app)) throw new Error("앱 이름 형식이 아니다");
+  if (!/^sha256:[0-9a-f]{64}$/.test(digest) || !/^[0-9a-f]{40}$/.test(revision)) throw new Error("digest·커밋 형식이 아니다");
+  // 처음 실행은 sigstore TUF 메타데이터를 받아 읽기 기본 상한(30초)보다 오래 걸릴 수 있다.
+  const r = exec(argvFor.attest(app, digest, revision), { timeoutMs: 60_000, signals: ATTEST_MISMATCH });
+  if (r.errKind) return { kind: "unreadable", why: why(r) };
+  if (r.code === 0) return { kind: "verified" };
+  const reason = (["policy", "signature", "none"] as const).find((k) => r.signals?.includes(k));
+  return reason ? { kind: "mismatch", reason } : { kind: "unreadable", why: why(r) };
+}
 
 // GET 경로. ukyi-app의 저장소·org와 로그인 사용자만. graphql·다른 owner는 받지 않는다.
 const GET_PATH = /^(user|(repos|orgs)\/ukyi-app(\/[A-Za-z0-9._~%:@!$&'()*+,;=?\/-]*)?)$/;
@@ -74,6 +114,7 @@ export function ok(r: GhResponse, what: string): GhResponse {
 export function ghRead(exec: Exec): GhRead {
   return {
     get: (path) => ghGetRaw(exec, path),
+    verifyAttestation: (app, digest, revision) => verifyAttestation(exec, app, digest, revision),
     login() {
       const login = ok(ghGetRaw(exec, "user"), "gh 로그인 사용자").json?.login;
       if (typeof login !== "string" || !login) throw new Error("gh 로그인 사용자를 읽지 못했다");

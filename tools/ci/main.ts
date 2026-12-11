@@ -8,6 +8,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { checkAlerting } from "./alerting";
+import { checkAttestationArgs } from "./attestation-args";
 import { CLAIM_RULES, checkCommentClaims, scanned } from "./comment-claims";
 import { checkPgAclOrder, checkSecretPaths, checkValkeyWiring, checkVendoredCharts } from "./data";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
@@ -574,6 +575,12 @@ const steps: Step[] = [
       if (pass === 0) return [{ rule: "deploy-merge-merge", where: "tools/deploy-merge/", message: "통과한 시험이 0건이다" }];
       return [];
     },
+  },
+  {
+    name: "attestation args",
+    // 앱 등록(app add)과 자동 병합의 build provenance 서명 검증 argv가 같은지. 자식이 CLI core를 불러 npm 패키지가 필요하다.
+    needsDeps: true,
+    run: checkAttestationArgs,
   },
   {
     name: "render, policy, kubeconform",

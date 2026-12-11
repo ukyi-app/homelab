@@ -10,6 +10,8 @@ const READS: string[][] = [
   ["gh", "pr", "list"],
   ["gh", "pr", "view", "1"],
   ["gh", "run", "view", "1"],
+  // app add의 build provenance 서명 검증(core github.ts argvFor.attest).
+  ["gh", "attestation", "verify", "oci://ghcr.io/ukyi-app/x@sha256:00", "--repo", "ukyi-app/x", "--deny-self-hosted-runners"],
   ["gh", "--version"],
   ["git", "--version"],
   ["kubectl", "config", "current-context"],
@@ -42,6 +44,8 @@ const WRITES: string[][] = [
   ["gh", "pr", "merge", "1"],
   ["gh", "repo", "create", "x"],
   ["gh", "workflow", "run", "x"],
+  // download는 bundle 파일을 현재 폴더에 쓴다. 읽기 목록은 verify만이다.
+  ["gh", "attestation", "download", "oci://ghcr.io/ukyi-app/x@sha256:00", "--repo", "ukyi-app/x"],
   ["git", "push", "origin", "HEAD"],
   // 명령은 git을 못 부른다. clone은 core 임시 폴더 목적지만 exec가 따로 허용한다. 읽기 하위 명령도 --output으로 파일을 쓴다.
   ["git", "clone", "--depth", "1", "https://github.com/ukyi-app/homelab", "/tmp/x"],

@@ -31,31 +31,6 @@ function latestChart(ctx: ReadCtx, prefix: string): string {
   return v;
 }
 
-// DSSE payload(in-toto)가 이 앱 저장소 main의 그 커밋에서 만든 SLSA provenance인지.
-export function attestationMatches(json: unknown, app: string, digest: string, revision: string): boolean {
-  const list = (json as { attestations?: unknown })?.attestations;
-  if (!Array.isArray(list)) return false;
-  return list.some((a) => {
-    try {
-      const payload = a?.bundle?.dsseEnvelope?.payload;
-      if (typeof payload !== "string") return false;
-      const st = JSON.parse(Buffer.from(payload, "base64").toString("utf8"));
-      const def = st?.predicate?.buildDefinition;
-      return (
-        st?.predicateType === "https://slsa.dev/provenance/v1" &&
-        Array.isArray(st.subject) &&
-        st.subject.some((s: { digest?: { sha256?: string } }) => `sha256:${s?.digest?.sha256}` === digest) &&
-        def?.externalParameters?.workflow?.repository === `https://github.com/ukyi-app/${app}` &&
-        def?.externalParameters?.workflow?.ref === "refs/heads/main" &&
-        Array.isArray(def?.resolvedDependencies) &&
-        def.resolvedDependencies.some((d: { digest?: { gitCommit?: string } }) => d?.digest?.gitCommit === revision)
-      );
-    } catch {
-      return false;
-    }
-  });
-}
-
 // 앱 저장소 main HEAD의 이미지(태그 sha-<HEAD>, app-build.yaml push job)와 그 출처 확인.
 function findImage(ctx: ReadCtx, app: string): ImageFound {
   const next = `빌드가 끝난 뒤 다시: ${ctx.line}`;
@@ -75,10 +50,14 @@ function findImage(ctx: ReadCtx, app: string): ImageFound {
     return { problem: bad("missing", `HEAD ${head.slice(0, 7)}의 이미지가 없다(${how})`, run?.status === "completed" ? `앱 저장소 Actions에서 빌드 실패 원인을 고친다(gh run view -R ukyi-app/${app} ${run.id})` : next) };
   }
   const digest: string = hit.name;
-  // attestation이 없으면 404다. 그 밖의 실패는 "맞지 않음"이 아니라 읽기 실패다.
-  const att = gh(ctx, `repos/ukyi-app/${app}/attestations/${digest}`, "build provenance", true);
-  if (att === null || !attestationMatches(att, app, digest, head)) {
-    return { problem: bad("differs", `이미지 ${digest.slice(0, 19)}…의 build provenance가 이 저장소 main ${head.slice(0, 7)}와 맞지 않는다`, `앱 저장소 main의 빌드(app-build)가 attestation을 만들었는지 본다: gh attestation verify oci://ghcr.io/ukyi-app/${app}@${digest} -R ukyi-app/${app}`) };
+  // 서명까지 검증한다. attestations API의 payload는 앱 저장소의 다른 워크플로도 올릴 수 있어 글자 비교로는 출처가 되지 않는다.
+  // 조건은 core argvFor.attest가 정하고 자동 병합(deploy-merge)과 같은지는 ci 단계 attestation args가 본다.
+  // 읽지 못함은 "맞지 않음"으로 바꾸지 않고 실패로 올린다.
+  const check = ctx.gh.verifyAttestation(app, digest, head);
+  if (check.kind === "unreadable") throw new CliError(`build provenance 서명 검증을 끝내지 못했다(${check.why})`, "gh auth status로 로그인을 확인하고 네트워크가 되는지 본 뒤 다시 실행한다");
+  if (check.kind === "mismatch") {
+    const why = check.reason === "none" ? "attestation이 없다" : check.reason === "signature" ? "서명이 맞지 않는다" : "서명자(homelab app-build)·main·커밋 조건과 맞지 않는다";
+    return { problem: bad("differs", `이미지 ${digest.slice(0, 19)}…의 build provenance가 이 저장소 main ${head.slice(0, 7)}와 맞지 않는다(${why})`, `앱 저장소 main의 빌드(app-build)가 서명한 attestation인지 본다: gh attestation verify oci://ghcr.io/ukyi-app/${app}@${digest} -R ukyi-app/${app}`) };
   }
   return { image: { repository: `ghcr.io/ukyi-app/${app}`, digest, revision: head, hold: false } };
 }
@@ -188,7 +167,7 @@ export default defineCommand({
           if (found === null) throw new Error("이미지 조회가 빠졌다");
           if ("problem" in found) return found.problem;
           const i = found.image;
-          return same(`${i.digest.slice(0, 19)}… revision ${i.revision.slice(0, 7)} (main HEAD, provenance 확인)`);
+          return same(`${i.digest.slice(0, 19)}… revision ${i.revision.slice(0, 7)} (main HEAD, provenance 서명 확인)`);
         },
       },
       {

@@ -488,10 +488,17 @@ export type PlanChanges = {
 
 export type GhResponse = { status: number; json: any };
 
+// mismatch: 검증까지 가서 맞지 않음(policy: 서명자·ref·커밋·runner, signature: 서명, none: attestation 없음).
+// unreadable: gh 실행·인증·네트워크 실패로 검증을 끝내지 못함. 둘 다 등록을 멈추지만 다음 행동이 다르다.
+export type AttestationCheck = { kind: "verified" } | { kind: "mismatch"; reason: "policy" | "signature" | "none" } | { kind: "unreadable"; why: string };
+
 export type GhRead = {
   // GitHub REST GET. 경로는 repos/ukyi-app/…, orgs/ukyi-app/…, user만.
   get(path: string): GhResponse;
   login(): string;
+  // ghcr.io/ukyi-app/<app>@<digest>의 build provenance 서명 검증(gh attestation verify). 서명자·source ref·source digest·
+  // self-hosted 거부 조건은 core가 고정한다(github.ts argvFor.attest). 명령은 앱·digest·커밋만 넘긴다.
+  verifyAttestation(app: string, digest: string, revision: string): AttestationCheck;
 };
 
 export type RepoRead = {

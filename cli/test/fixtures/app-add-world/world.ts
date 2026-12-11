@@ -64,6 +64,7 @@ export function prCreate(branch: string, command: string, files: Record<string, 
   ];
 }
 
+// attestations API가 돌려주는 서명 전 payload 모양. 글자가 맞아도 서명 검증을 대신하지 못함을 보이는 시험에 쓴다.
 export function attestation(app: string, digest = DIGEST, revision = APP_HEAD, ref = "refs/heads/main") {
   const statement = {
     predicateType: "https://slsa.dev/provenance/v1",
@@ -73,7 +74,19 @@ export function attestation(app: string, digest = DIGEST, revision = APP_HEAD, r
   return { attestations: [{ bundle: { dsseEnvelope: { payload: b64(JSON.stringify(statement)) } } }] };
 }
 
-export type AppRepoOpts = { visibility?: string; appMain?: boolean; built?: boolean; attest?: unknown; anon?: number; missing?: boolean };
+// gh attestation verify의 응답. 실패 문구는 gh 2.106.1 바이너리에 든 문구다(core 대조 정규식과 따로 적는다: 정규식이 틀리면 시험이 잡는다).
+export const ATTEST = {
+  ok: { stdout: "" },
+  policy: { code: 1, stderr: "Loaded 1 attestation from GitHub API\n✗ Policy verification failed\nError: verifying with issuer \"sigstore.dev\"\n" },
+  signature: { code: 1, stderr: "Loaded 1 attestation from GitHub API\n✗ Sigstore verification failed\nError: failed to verify signature\n" },
+  none: { code: 1, stderr: `✗ No attestations found for subject ${DIGEST}\n` },
+  api: { code: 1, stderr: "✗ Loading attestations from GitHub API failed\nError: failed to fetch attestations: HTTP 503\n" },
+  tuf: { code: 1, stderr: "Error: failed to create TUF client: connection refused\n" },
+  auth: { code: 4, stderr: "To get started with GitHub CLI, please run:  gh auth login\n" },
+  timeout: { sleepMs: 5000 },
+} satisfies Record<string, Resp>;
+
+export type AppRepoOpts = { visibility?: string; appMain?: boolean; built?: boolean; attest?: Resp; anon?: number; missing?: boolean };
 
 // 앱 저장소(public, app-main active, main HEAD 이미지 있음, provenance 맞음)와 GHCR 익명 pull 200.
 export function appRepo(app: string, o: AppRepoOpts = {}): Rule[] {
@@ -84,7 +97,7 @@ export function appRepo(app: string, o: AppRepoOpts = {}): Rule[] {
     ghGet(`repos/ukyi-app/${app}/git/ref/heads/main`, 200, { object: { sha: APP_HEAD } }),
     ghGet(`orgs/ukyi-app/packages/container/${app}/versions?per_page=100`, 200, o.built === false ? [] : [{ name: DIGEST, metadata: { container: { tags: [`sha-${APP_HEAD}`] } } }, { name: OLD_DIGEST, metadata: { container: { tags: [`sha-${OLD_REV}`] } } }]),
     ghGet(`repos/ukyi-app/${app}/actions/runs?branch=main&head_sha=${APP_HEAD}&per_page=5`, 200, { workflow_runs: [{ id: 99, status: "in_progress", conclusion: null }] }),
-    ghGet(`repos/ukyi-app/${app}/attestations/${DIGEST}`, 200, o.attest ?? attestation(app)),
+    rule(ghArgv.attest(app, DIGEST, APP_HEAD), o.attest ?? ATTEST.ok),
     rule(ghArgv.ghcr(app), { stdout: String(o.anon ?? 200) }),
   ];
 }

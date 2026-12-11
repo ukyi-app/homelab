@@ -363,12 +363,20 @@ tls_monitor_output_problems() {
     return 0
   fi
   ts="$(awk '$1 == "homelab_tailnet_tls_collect_timestamp_seconds" { print $2 }' "$TLS_MONITOR_PROM")"
-  if [ -z "$ts" ] || [ $(($(date +%s) - ts)) -gt "$TLS_MONITOR_MAX_AGE" ]; then
-    printf '결과가 %s초보다 오래됐다. systemctl status %s\n' "$TLS_MONITOR_MAX_AGE" "$TLS_MONITOR_TIMER"
-  fi
+  # 이 파일은 감시 계정이 쓴다. 숫자만 산술식에 넣는다: bash 산술은 a[$(명령)] 꼴의 글자를 명령으로 실행한다.
+  case "$ts" in
+    *[!0-9]*) printf '결과의 실행 시각이 숫자가 아니다. journalctl -u %s\n' "$TLS_MONITOR_SERVICE" ;;
+    *)
+      if [ -z "$ts" ] || [ "${#ts}" -gt 12 ] || [ $(($(date +%s) - 10#$ts)) -gt "$TLS_MONITOR_MAX_AGE" ]; then
+        printf '결과가 %s초보다 오래됐다. systemctl status %s\n' "$TLS_MONITOR_MAX_AGE" "$TLS_MONITOR_TIMER"
+      fi
+      ;;
+  esac
   grep -qxF 'homelab_tailnet_tls_collect_success 1' "$TLS_MONITOR_PROM" \
     || printf '대상 목록을 못 읽었다. journalctl -u %s\n' "$TLS_MONITOR_SERVICE"
-  failed="$(sed -n 's/^homelab_tailnet_tls_probe_success{tls_host="\([^"]*\)"} 0$/\1/p' "$TLS_MONITOR_PROM")"
+  # 이름도 감시 계정이 쓴 글자라 운영자 터미널에 그대로 내지 않는다. collect.py HOST_LABEL 모양이 아니면 고정 문구로 바꾼다.
+  failed="$(sed -n 's/^homelab_tailnet_tls_probe_success{tls_host="\([^"]*\)"} 0$/\1/p' "$TLS_MONITOR_PROM" \
+    | LC_ALL=C sed '/^[a-z0-9-]\{1,63\}$/!s/.*/(이름 형식 밖)/')"
   [ -z "$failed" ] || printf '인증서 검증 실패: %s. journalctl -u %s\n' "$(printf '%s' "$failed" | paste -sd ' ')" "$TLS_MONITOR_SERVICE"
 }
 
