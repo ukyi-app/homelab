@@ -1,0 +1,18 @@
+# 하드웨어 감시 장치(ACPI WDAT)의 드라이버를 올린다. 장치는 PID1이 연다(같은 폴더의 10-homelab-watchdog.conf).
+# 배포판이 감시 장치 모듈을 blacklist에 둘 수 있다(Ubuntu 커널 패키지의 /lib/modprobe.d/blacklist_linux_<커널>.conf).
+# systemd-modules-load는 blacklist를 따라 /etc/modules-load.d로는 올라가지 않을 수 있다. 이름을 준 modprobe는 blacklist를 보지 않는다.
+# PID1은 부팅 때 장치가 없으면 이후 매니저 반복에서 다시 연다(systemd 259 src/shared/watchdog.c watchdog_ping). 그래서 이 유닛이 PID1보다 늦게 돌아도 된다.
+# 모듈 이름은 host/lib.sh WATCHDOG_MODULE과 같아야 한다(install.sh가 대조한다).
+[Unit]
+Description=Load the ACPI WDAT hardware watchdog driver
+DefaultDependencies=no
+After=systemd-modules-load.service
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/modprobe wdat_wdt
+
+[Install]
+WantedBy=sysinit.target
