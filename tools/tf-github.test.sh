@@ -124,7 +124,8 @@ chmod +x "$t/bin/"*
 
 printf 'HTTP/2.0 200 OK\r\nX-Oauth-Scopes: admin:org, repo, workflow\r\n\r\n{}\n' >"$t/h-ok"
 printf 'HTTP/2.0 200 OK\r\nX-Oauth-Scopes: gist, read:org, repo\r\n\r\n{}\n' >"$t/h-noadminorg"
-printf 'HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo, delete_repo\r\n\r\n{}\n' >"$t/h-delete"
+# delete_repo 말고는 h-ok와 같은 범위다. 다른 범위 검사가 대신 거부하면 delete_repo 거부를 본 것이 아니다.
+printf 'HTTP/2.0 200 OK\r\nX-Oauth-Scopes: admin:org, repo, delete_repo, workflow\r\n\r\n{}\n' >"$t/h-delete"
 printf 'HTTP/2.0 200 OK\r\nX-Oauth-Scopes: \r\n\r\n{}\n' >"$t/h-empty"
 printf 'HTTP/2.0 200 OK\r\nGitHub-Authentication-Token-Expiration: 2026-12-01 00:00:00 UTC\r\n\r\n{}\n' >"$t/h-pat"
 printf 'HTTP/2.0 200 OK\r\nX-Github-Request-Id: x\r\n\r\n{}\n' >"$t/h-pat-noexp"
@@ -171,6 +172,7 @@ expect() {
     GITHUB_APP_ID=1 GITHUB_APP_INSTALLATION_ID=2 GITHUB_APP_PEM_FILE=/dev/null TF_CLI_ARGS=-var=x TF_CLI_ARGS_plan=-target=x \
     TF_VAR_homelab_merge_app_id=9 TF_LOG=DEBUG \
     "${envs[@]}" bash "$wrapper" "$@" 2>&1) || rc=$?
+  last_out=$out
   if [[ $want == 0 && $rc != 0 ]] || [[ $want != 0 && $rc == 0 ]] || [[ $want =~ ^[0-9]+$ && $want != 0 && $rc != "$want" ]]; then
     echo "FAIL: $desc (exit $rc)"
     printf '    %s\n' "${out//$'\n'/$'\n'    }"
@@ -180,10 +182,23 @@ expect() {
   fi
 }
 
+# expect_said <설명> <문구>: 바로 앞 expect의 출력에 그 래퍼 거부 문구가 있는지 본다.
+# nonzero만으로는 다른 검사나 가짜의 실패도 통과한다.
+expect_said() {
+  if [[ $last_out == *"tf-github: $2"* ]]; then
+    echo "ok: $1"
+  else
+    echo "FAIL: $1: '$2'가 출력에 없다"
+    printf '    %s\n' "${last_out//$'\n'/$'\n'    }"
+    fails=$((fails + 1))
+  fi
+}
+
 expect "classic 토큰, 정상 범위, 변경 없음" 0 -- verify
 expect "verify 차이는 exit 2" 2 STUB_PLAN_EXIT=2 -- verify
 expect "guard 실패(plan exit 1)는 exit 1" 1 STUB_PLAN_EXIT=1 -- verify
 expect "delete_repo 범위 토큰 거부" nonzero STUB_HEADERS="$t/h-delete" -- verify
+expect_said "delete_repo 거부 문구" "토큰에 delete_repo 범위가 있다"
 expect "admin:org 없는 gh 기본 범위 토큰 거부" nonzero STUB_HEADERS="$t/h-noadminorg" -- verify
 expect "범위 머리글이 빈 classic 토큰 거부" nonzero STUB_HEADERS="$t/h-empty" -- verify
 expect "만료 없는 fine-grained PAT 거부" nonzero STUB_TOKEN=github_pat_stub STUB_HEADERS="$t/h-pat-noexp" -- verify
@@ -253,6 +268,8 @@ git -C "$t/seed" add -A
 git -C "$t/seed" -c user.name=t -c user.email=t@example.invalid commit -q -m override
 git -C "$t/seed" push -q "$t/origin.git" main
 expect "main에 커밋된 override 파일 거부" nonzero -- verify
+# 래퍼가 사본 검사를 건너뛰어도 가짜 terraform이 override를 보고 exit 9로 멈춘다. 래퍼의 거부 문구로 가른다.
+expect_said "override 거부 문구" "사본에 override·tfvars 파일이 있다"
 
 # Infisical은 정확한 이름 둘의 조회로만 부른다(infisical run 없음).
 bad_calls=$(grep -vE '^secrets get (AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY) --plain --silent .*--env=prod --path=/terraform/state$' "$t/infisical-calls" || true)

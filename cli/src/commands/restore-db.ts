@@ -299,12 +299,7 @@ function leaseJob(n: Names, r: RestoreRecord, step: string): Record<string, unkn
 
 async function withLease(w: WriteCtx, n: Names, step: string, body: (r: RestoreRecord) => Promise<void>, isDone: (r: RestoreRecord) => boolean = (r) => ok(r, step)): Promise<void> {
   const r0 = mine(w, n);
-  try {
-    w.k8s.createRestoreObject(n.ns, leaseJob(n, r0, step));
-  } catch (e) {
-    if (/AlreadyExists|already exists/.test((e as Error).message)) throw new Error(`다른 호출이 이 복원(실행 ${r0.run})을 진행 중이다(Job ${leaseName(r0.run)}). 그 호출이 없는데 남았으면 kubectl -n ${n.ns} delete job ${leaseName(r0.run)} 뒤 다시`);
-    throw e;
-  }
+  if (w.k8s.createRestoreObject(n.ns, leaseJob(n, r0, step)) === "exists") throw new Error(`다른 호출이 이 복원(실행 ${r0.run})을 진행 중이다(Job ${leaseName(r0.run)}). 그 호출이 없는데 남았으면 kubectl -n ${n.ns} delete job ${leaseName(r0.run)} 뒤 다시`);
   let failure: unknown;
   try {
     const r = mine(w, n);

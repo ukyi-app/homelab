@@ -16,7 +16,8 @@ const MISSING_WORD: Record<OliveSupervisorMissing["state"], string> = {
   multiple: "파드가 여럿이라 고르지 않았다",
 };
 
-const UNSUPPORTED = "이 CLI가 지원하는 동작은 status, start, stop status, stop verify와 시험 클러스터 전용 test-job입니다. 정지 걸기·풀기, 노드 확인, 런타임 대조는 아직 지원하지 않습니다.";
+// 따로 등록된 olive 하위 명령(registry.ts)도 적는다. 시험(olive.test.ts)이 등록 표와 대조한다.
+const UNSUPPORTED = "이 CLI가 지원하는 olive 동작은 status, start, stop status, stop verify이고, 따로 된 명령으로 ledger-init, 시험 클러스터 전용 test-job, release가 있습니다. 정지 걸기·풀기, 노드 확인, 런타임 대조는 아직 지원하지 않습니다.";
 
 // next: 감독 줄이 정한 다음 행동. 없으면 상태마다의 기본이다. target: 감독에 exec한 결과의 대상 줄(exec하지 않았으면 없다).
 type Supervisor = { line: string; status: "ok" | "waiting" | "failed"; next?: string; target?: string };

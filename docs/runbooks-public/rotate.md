@@ -45,7 +45,7 @@
    kubectl -n argocd annotate externalsecret argocd-owner force-sync="$(date +%s)" --overwrite
    kubectl -n argocd get externalsecret argocd-owner \
      -o jsonpath='{.status.refreshTime} {.status.conditions[0].reason}{"\n"}'   # 교체 시각 뒤, SecretSynced
-   kubectl get clustersecretstore            # 둘 다 READY True. Store는 5분마다 다시 검증한다
+   kubectl get clustersecretstore            # 모두 READY True. Store는 5분마다 다시 검증한다
    ```
 
    새 값이 틀렸으면 이 동기화가 `SecretSyncedError`가 된다. 기존 Secret은 그대로이니 3단계를 맞는 값(또는 옛 값)으로 다시 한다.

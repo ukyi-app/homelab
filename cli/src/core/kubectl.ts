@@ -157,6 +157,29 @@ export function parseRecord(doc: any, name: string): RestoreRecord {
   return { run, data: { ...data }, resourceVersion: rv, uid: uid ?? "", created: created ?? "" };
 }
 
+// podSecretsCurrent의 판정과 restartForSecrets가 쓰는 해시가 같아야 재시작 뒤 current가 된다. 둘 다 이것으로 계산한다.
+function podSecrets(exec: Exec, read: Pick<KubeRead, "get">, ns: string, deployment: string) {
+  checkName("namespace", ns);
+  checkName("Deployment", deployment);
+  const d = read.get("deployment", ns, deployment);
+  if (!d) throw new Error(`Deployment ${deployment}이 없다`);
+  const secrets = referencedSecrets(d.spec?.template);
+  const pairs = secrets.map((name) => {
+    const r = run(exec, ["-n", ns, "get", "secrets", name, "-o", "jsonpath={.metadata.resourceVersion}"], { secretStdout: true });
+    if (r.errKind === "timeout") throw new ExecTimeout(`Secret ${name} 버전: 시간 초과`);
+    if (r.code !== 0 && r.notFound) return `${name}@none`;
+    if (r.code !== 0 || !r.stdoutSecret) throw new Error(`Secret ${name} 버전: ${why(r)}`);
+    const rv = revealSecret(r.stdoutSecret).trim();
+    if (!RV.test(rv)) throw new Error(`Secret ${name} 버전 형식이 아니다`);
+    return `${name}@${rv}`;
+  });
+  const hash = secretsHash(pairs);
+  const s = d.status ?? {};
+  const want = d.spec?.replicas ?? 1;
+  const rolledOut = (s.observedGeneration ?? 0) >= (d.metadata?.generation ?? 0) && (s.updatedReplicas ?? 0) === want && (s.availableReplicas ?? 0) === want && (s.replicas ?? 0) === want;
+  return { hash, state: { current: d.spec?.template?.metadata?.annotations?.[SECRETS_RV] === hash, rolledOut, secrets } };
+}
+
 export function kubeRead(exec: Exec, opts: KubeOpts = {}): KubeRead {
   const pollMs = opts.pollMs ?? POLL_MS;
   // 값은 이 함수 안에서만 원문으로 비교하고 돌려주지 않는다.
@@ -181,27 +204,6 @@ export function kubeRead(exec: Exec, opts: KubeOpts = {}): KubeRead {
     if (r.notFound) throw new Error(`kubectl wait ${what}: 대상이 없다`);
     if (r.errKind === "timeout" || /timed out waiting/i.test(r.stderr)) return false;
     throw new Error(`kubectl wait ${what}: ${why(r)}`);
-  };
-  const podSecrets = (ns: string, deployment: string) => {
-    checkName("namespace", ns);
-    checkName("Deployment", deployment);
-    const d = self.get("deployment", ns, deployment);
-    if (!d) throw new Error(`Deployment ${deployment}이 없다`);
-    const secrets = referencedSecrets(d.spec?.template);
-    const pairs = secrets.map((name) => {
-      const r = run(exec, ["-n", ns, "get", "secrets", name, "-o", "jsonpath={.metadata.resourceVersion}"], { secretStdout: true });
-      if (r.errKind === "timeout") throw new ExecTimeout(`Secret ${name} 버전: 시간 초과`);
-      if (r.code !== 0 && r.notFound) return `${name}@none`;
-      if (r.code !== 0 || !r.stdoutSecret) throw new Error(`Secret ${name} 버전: ${why(r)}`);
-      const rv = revealSecret(r.stdoutSecret).trim();
-      if (!RV.test(rv)) throw new Error(`Secret ${name} 버전 형식이 아니다`);
-      return `${name}@${rv}`;
-    });
-    const hash = secretsHash(pairs);
-    const s = d.status ?? {};
-    const want = d.spec?.replicas ?? 1;
-    const rolledOut = (s.observedGeneration ?? 0) >= (d.metadata?.generation ?? 0) && (s.updatedReplicas ?? 0) === want && (s.availableReplicas ?? 0) === want && (s.replicas ?? 0) === want;
-    return { hash, state: { current: d.spec?.template?.metadata?.annotations?.[SECRETS_RV] === hash, rolledOut, secrets } };
   };
   const self: KubeRead = {
     get(kind, ns, name) {
@@ -296,7 +298,7 @@ export function kubeRead(exec: Exec, opts: KubeOpts = {}): KubeRead {
       }
     },
     podSecretsCurrent(ns, deployment) {
-      return podSecrets(ns, deployment).state;
+      return podSecrets(exec, self, ns, deployment).state;
     },
     restoreRecord(ns, name) {
       checkName("namespace", ns);
@@ -333,7 +335,10 @@ export function kubeRead(exec: Exec, opts: KubeOpts = {}): KubeRead {
       checkName("namespace", ns);
       checkName("Deployment", deployment);
       const r = run(exec, ["-n", ns, "rollout", "status", `deploy/${deployment}`, `--timeout=${timeoutSec}s`], { timeoutMs: (timeoutSec + 20) * 1000 });
-      return r.code === 0;
+      if (r.code === 0) return true;
+      // false는 시간 초과뿐이다. Deployment 없음·API 오류·진행 기한 초과(progress deadline)는 기다려도 풀리지 않아 원인을 담아 던진다.
+      if (r.errKind === "timeout" || /timed out waiting/i.test(r.stderr)) return false;
+      throw new Error(`kubectl rollout status ${deployment}: ${why(r)}`);
     },
     currentContext() {
       // 서버 주소는 읽지 않는다(tailnet 이름일 수 있다, D-23).
@@ -421,20 +426,6 @@ export function parseLedgerMetrics(text: string): LedgerMetrics {
 export function kubeWrite(exec: Exec, opts: KubeOpts = {}): KubeWrite {
   const pollMs = opts.pollMs ?? POLL_MS;
   const r = kubeRead(exec, opts);
-  // podSecretsCurrent와 같은 계산(해시까지). kubeRead 안의 함수를 다시 쓰려고 상태를 한 번 더 읽는다.
-  const secretsHashOf = (ns: string, deployment: string): string => {
-    const d = r.get("deployment", ns, deployment);
-    if (!d) throw new Error(`Deployment ${deployment}이 없다`);
-    const pairs = referencedSecrets(d.spec?.template).map((name) => {
-      const x = run(exec, ["-n", ns, "get", "secrets", name, "-o", "jsonpath={.metadata.resourceVersion}"], { secretStdout: true });
-      if (x.code !== 0 && x.notFound) return `${name}@none`;
-      if (x.code !== 0 || !x.stdoutSecret) throw new Error(`Secret ${name} 버전: ${why(x)}`);
-      const rv = revealSecret(x.stdoutSecret).trim();
-      if (!RV.test(rv)) throw new Error(`Secret ${name} 버전 형식이 아니다`);
-      return `${name}@${rv}`;
-    });
-    return secretsHash(pairs);
-  };
   return {
     forceSync(ns, externalSecret, o = {}) {
       checkName("namespace", ns);
@@ -462,7 +453,7 @@ export function kubeWrite(exec: Exec, opts: KubeOpts = {}): KubeWrite {
     restartForSecrets(ns, deployment) {
       checkName("namespace", ns);
       checkName("Deployment", deployment);
-      const hash = secretsHashOf(ns, deployment);
+      const hash = podSecrets(exec, r, ns, deployment).hash;
       const patch = jsonStringify({ spec: { template: { metadata: { annotations: { [SECRETS_RV]: hash } } } } });
       must(run(exec, ["-n", ns, "patch", KINDS.deployment, deployment, "--type=merge", "--patch-file=/dev/stdin"], { input: patch }), `재시작 ${deployment}`);
     },
@@ -573,7 +564,10 @@ export function kubeWrite(exec: Exec, opts: KubeOpts = {}): KubeWrite {
       if (typeof runId !== "string" || !/^[a-z0-9]{1,22}$/.test(runId)) throw new Error(`복원 객체에 라벨 ${RESTORE_LABEL}=<실행 id>가 없다`);
       const text = jsonStringify(manifest);
       if (hasControl(text)) throw new Error("매니페스트에 제어 문자가 있다");
-      must(run(exec, ["-n", ns, "create", "-f", "-"], { input: text }), `kubectl create ${kind}`);
+      const x = run(exec, ["-n", ns, "create", "-f", "-"], { input: text });
+      if (x.code !== 0 && /AlreadyExists/.test(x.stderr)) return "exists";
+      must(x, `kubectl create ${kind}`);
+      return "created";
     },
     deleteRestoreObjects(ns, runId) {
       checkName("namespace", ns);

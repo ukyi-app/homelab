@@ -50,6 +50,23 @@ else
   pass "손으로 고친 containerd 기본 프로필 덮개를 --check가 잡는다"
 fi
 
+# 모르는 인자·값 없는 --host-dir는 쓰기 전에 exit 2로 거절한다. 거절하지 않으면 쓸 곳은 임시 폴더라 저장소는 안전하다.
+mkdir -p "$TMP/badarg" "$TMP/noval"
+rc=0
+bun "$ROOT/tools/sandbox-profiles/generate.ts" --chek --host-dir "$TMP/badarg" >"$TMP/gen.out" 2>&1 || rc=$?
+if [ "$rc" = 2 ] && [ -z "$(find "$TMP/badarg" -mindepth 1 -print -quit)" ] && grep -q -- '--chek' "$TMP/gen.out"; then
+  pass "모르는 인자(--chek)는 쓰지 않고 exit 2"
+else
+  fail "모르는 인자(--chek): exit ${rc}, 쓴 파일 $(find "$TMP/badarg" -mindepth 1 | tr '\n' ' '): $(cat "$TMP/gen.out")"
+fi
+rc=0
+(cd "$TMP/noval" && bun "$ROOT/tools/sandbox-profiles/generate.ts" --host-dir) >"$TMP/gen.out" 2>&1 || rc=$?
+if [ "$rc" = 2 ] && [ -z "$(find "$TMP/noval" -mindepth 1 -print -quit)" ] && grep -q -- '--host-dir에 경로 값이 없다' "$TMP/gen.out"; then
+  pass "값 없는 --host-dir는 쓰지 않고 exit 2"
+else
+  fail "값 없는 --host-dir: exit ${rc}, 쓴 파일 $(find "$TMP/noval" -mindepth 1 | tr '\n' ' '): $(cat "$TMP/gen.out")"
+fi
+
 # base의 줄이 바뀌면 조용히 지나가지 않고 멈춰야 한다. generate.ts를 복사해 base만 바꾼 사본으로 돌린다.
 mkdir -p "$TMP/driftgen/base"
 cp "$ROOT/tools/sandbox-profiles/generate.ts" "$TMP/driftgen/"

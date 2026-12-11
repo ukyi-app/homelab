@@ -101,7 +101,7 @@ spec:
             - name: OLIVE_ACCOUNTS_DIR
               value: /run/olive/accounts
             # 정책 판 번호(values.yaml policy.revision). 실행기와 같은 helper라 값이 한 곳에서만 정해진다.
-            # 현관(apps/homelab-bot)도 같은 값을 받아야 하는데 그 차트에는 아직 자리가 없다. 그 자리와 CI 대조는 현관 차트 PR이 더한다.
+            # 현관도 같은 helper에서 OLIVE_LINK_POLICY_REVISION으로 받는다(templates/front-door.yaml, CI olive-front-door가 대조).
             - name: OLIVE_POLICY_REVISION
               value: {{ include "olive.policyRevision" . | quote }}
             # TLS·신뢰 폴더는 볼륨이 없어도 늘 준다. 진입점에는 필수라 빼면 91이고, 주면 파일이 없어 92로 끝난다(재료가 없다는 원인이 코드에 남는다).

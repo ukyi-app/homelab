@@ -23,10 +23,12 @@ export function allFlags(c: CommandSpec): FlagSpec[] {
   return [...c.flags, ...(c.kind === "change" ? [APPLY_FLAG] : []), ...GLOBAL_FLAGS];
 }
 
-// 한글·CJK는 터미널에서 두 칸이다.
+// 한글·CJK는 터미널에서 두 칸이다. 출력 계층의 열 맞춤도 이것을 쓴다.
+// 범위 끝값은 \u로 쓴다: 호환 한자 U+F900을 글자로 두면 편집기의 NFC 정규화가 U+8C48로 바꿔 사설 영역까지 두 칸이 된다.
+const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/;
 export function width(s: string): number {
   let w = 0;
-  for (const ch of s) w += /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]/.test(ch) ? 2 : 1;
+  for (const ch of s) w += WIDE.test(ch) ? 2 : 1;
   return w;
 }
 

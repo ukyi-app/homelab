@@ -319,6 +319,22 @@ describe("kubectl 쓰기 확장", () => {
     expect(JSON.parse(p.stdin!)).toEqual({ spec: { template: { metadata: { annotations: { "homelab.ukyi.app/secrets-rv": sha256("smoke-app@11").slice(0, 16) } } } } });
   });
 
+  test("restartForSecrets: Secret 버전 읽기가 시간 초과면 ExecTimeout이고 patch하지 않는다(podSecretsCurrent와 같은 갈래)", async () => {
+    const dep = JSON.stringify({ spec: { template: { spec: { containers: [{ envFrom: [{ secretRef: { name: "smoke-app" } }] }] } } } });
+    const { ctx, calls } = testCtx("apply", [kubectlRule(["-n", "app-smoke", "get", "deployments.apps", "smoke", "-o", "json"], { stdout: dep }), kubectlRule(["-n", "app-smoke", "get", "secrets", "smoke-app", "-o", "jsonpath={.metadata.resourceVersion}"], { stdout: "11", sleepMs: 5000 }), kubectlRule(["-n", "app-smoke", "patch", "deployments.apps", "smoke", "--type=merge", "--patch-file=/dev/stdin"])]);
+    await expect(applyWith(ctx, (w) => w.k8s.restartForSecrets("app-smoke", "smoke"))).rejects.toBeInstanceOf(ExecTimeout);
+    expect(calls().calls.some((c) => c.argv.includes("patch"))).toBe(false);
+  }, 20_000);
+
+  test("rolloutStatus: 끝나면 true, 시간 초과만 false, Deployment 없음·인증 실패는 원인과 함께 던진다", () => {
+    const argv = ["-n", "app-smoke", "rollout", "status", "deploy/smoke", "--timeout=300s"];
+    const { ctx } = testCtx("read", [kubectlRule(argv, [{}, { code: 1, stderr: "error: timed out waiting for the condition\n" }, { code: 1, stderr: 'Error from server (NotFound): deployments.apps "smoke" not found\n' }, { code: 1, stderr: "error: You must be logged in to the server (Unauthorized)\n" }])]);
+    expect(ctx.k8s.rolloutStatus("app-smoke", "smoke", 300)).toBe(true);
+    expect(ctx.k8s.rolloutStatus("app-smoke", "smoke", 300)).toBe(false);
+    expect(() => ctx.k8s.rolloutStatus("app-smoke", "smoke", 300)).toThrow("NotFound");
+    expect(() => ctx.k8s.rolloutStatus("app-smoke", "smoke", 300)).toThrow("Unauthorized");
+  });
+
   const RUN = "20261026000000abcdef";
   const recDoc = (data: Record<string, string>, run = RUN) => JSON.stringify({ metadata: { resourceVersion: "5", labels: { "homelab.ukyi.app/restore": run } }, data: { run, ...data } });
   const recGet = (resps: { stdout: string }[]) => kubectlRule(["-n", "app-smoke", "get", "configmaps", "restore-vk", "-o", "json"], resps);
@@ -331,6 +347,15 @@ describe("kubectl 쓰기 확장", () => {
     const again = testCtx("apply", [create]);
     await applyWith(again.ctx, (w) => w.k8s.restoreRecordCreate("app-smoke", "restore-vk", RUN, {}));
     expect((await applyWith(again.ctx, (w) => w.k8s.restoreRecordCreate("app-smoke", "restore-vk", RUN, {}))).value).toBe("exists");
+  });
+
+  test("createRestoreObject: 만들면 created, 같은 이름이 있으면 exists, 그 밖의 거절은 던진다", async () => {
+    const job = { kind: "Job", metadata: { name: `restore-${RUN}-lease`, labels: { "homelab.ukyi.app/restore": RUN } } };
+    const create = kubectlRule(["-n", "app-smoke", "create", "-f", "-"], [{}, { code: 1, stderr: `Error from server (AlreadyExists): jobs.batch "restore-${RUN}-lease" already exists\n` }, { code: 1, stderr: 'Error from server (Forbidden): jobs.batch is forbidden: User "x" cannot create resource "jobs"\n' }]);
+    const { ctx } = testCtx("apply", [create]);
+    expect((await applyWith(ctx, (w) => w.k8s.createRestoreObject("app-smoke", job))).value).toBe("created");
+    expect((await applyWith(ctx, (w) => w.k8s.createRestoreObject("app-smoke", job))).value).toBe("exists");
+    await expect(applyWith(ctx, (w) => w.k8s.createRestoreObject("app-smoke", job))).rejects.toThrow("Forbidden");
   });
 
   test("restoreRecordUpdate: 첫 op는 test /data/run, 없는 키는 remove하지 않는다. 남의 기록이면 patch 0건", async () => {

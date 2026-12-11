@@ -143,3 +143,38 @@ export function setMapString(text: string, parent: string, key: string, value: s
   if (canonical(asObject(parseYaml(out))) !== canonical({ ...original, [parent]: merged })) throw new Error("values: 고친 결과를 다시 읽은 값이 기대와 다르다(파일을 고치지 않았다)");
   return out;
 }
+
+// 데이터 values(data/<app>/values.yaml)를 CLI가 새로 만들 때의 머리 주석. db add·cache add·app add가 같은 글을 쓴다.
+export const DATA_VALUES_HEADER = "# homelab CLI가 만들었다(설계 C.5). 이 앱 데이터는 앱을 지워도 남는다(data purge로만 지운다).\n";
+
+// 키 순서와 무관한 비교. 같은 값이면 키를 다시 쓰지 않아야 사람이 쓴 꼴(블록·주석)이 남고 재실행이 same이 된다.
+function canon(v: unknown): string {
+  const sort = (x: unknown): unknown => (isArray(x) ? x.map(sort) : x && typeof x === "object" ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sort((x as Record<string, unknown>)[k])])) : x);
+  return jsonStringify(sort(v)) ?? "undefined";
+}
+
+// 최상위가 매핑인 values. 없는 파일·빈 파일은 {}.
+export function valuesMap(text: string | null): Record<string, any> {
+  const v = text === null ? null : parseYaml(text);
+  if (v === null || v === undefined) return {};
+  if (typeof v !== "object" || isArray(v)) throw new Error("values: 최상위가 매핑이 아니다");
+  return v as Record<string, any>;
+}
+
+// 바뀌는 키만 setTopLevel에 넘긴다. 같은 값을 다시 쓰면 사람이 쓴 블록 꼴이 flow로 바뀌어 재실행이 same이 되지 않는다.
+// edits 값이 undefined면 그 키를 지운다. 없던 파일이면 header 아래에 쓴다.
+export function editValues(text: string | null, header: string, edits: Record<string, unknown>): string | null {
+  const now = valuesMap(text);
+  const changed = Object.fromEntries(Object.entries(edits).filter(([k, v]) => canon(now[k]) !== canon(v)));
+  if (text !== null && Object.keys(changed).length === 0) return text;
+  return setTopLevel(text ?? header, changed);
+}
+
+// 앱 차트 app.env와 같은 규칙(platform/charts/app/templates/_helpers.tpl): PORT(web)·DATABASE_URL(uses.postgres)·
+// VALKEY_URL(uses.valkey)은 차트가 넣고, env 키와 secrets는 그것들과도 서로도 겹치면 렌더가 막힌다.
+// 병합할 수 없는 PR을 만들지 않게 쓰기 전에 멈춘다. 덮거나 조용히 빼지 않는다.
+export function envProblem(v: Record<string, any>): string | null {
+  const names = [...(v.kind === "web" ? ["PORT"] : []), ...(v.uses?.postgres ? ["DATABASE_URL"] : []), ...(v.uses?.valkey ? ["VALKEY_URL"] : []), ...Object.keys(v.env ?? {}), ...(isArray(v.secrets) ? v.secrets : [])];
+  const dup = names.filter((n, i) => names.indexOf(n) !== i);
+  return dup.length ? `env 이름 ${[...new Set(dup)].join(", ")}가 두 번 나온다(차트가 넣는 PORT·DATABASE_URL·VALKEY_URL, values env, secrets가 겹친다). 겹치는 쪽을 정리한 뒤 다시 실행한다` : null;
+}

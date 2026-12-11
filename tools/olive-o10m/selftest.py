@@ -163,9 +163,33 @@ class Shell(unittest.TestCase):
                     bad.append(f"{os.path.relpath(p, ROOT)}:{i - 1}")
         self.assertEqual(bad, [])
 
-    def test_control_uses_shape_function(self):
-        text = open(os.path.join(FILES, "control.sh"), encoding="utf-8").read()
-        self.assertIn('! cred_shape_ok "$v"', text)
+    def test_receive_cred_refuses_bad_shape(self):
+        # control.sh를 source하면 실행기 루프가 돈다. receive_cred 함수만 잘라 가짜 ledger·deliver_cred와 함께 돌린다.
+        # 값은 FIFO 대신 일반 파일로 준다(<>로 열고 NUL까지 읽는 방식은 같다).
+        with open(os.path.join(FILES, "control.sh"), encoding="utf-8") as f:
+            src = f.read()
+        fn = re.search(r"^receive_cred\(\) \{\n.*?^\}\n", src, re.M | re.S)
+        self.assertIsNotNone(fn)
+        lib = os.path.join(FILES, "lib.sh")
+        # lib.sh가 O10M_CTL·O10M_LEDGER·O10M_GEN을 파드 경로에서 정하므로 source 뒤에 임시 폴더·시험 세대로 바꾼다.
+        script = ('. "$1"; O10M_CTL=$T O10M_LEDGER=$T/ledger O10M_GEN=$G; eval "$2"; ledger() { printf "%s\\n" "$*" >>"$O10M_LEDGER"; }; logline() { :; }; '
+                  'deliver_cred() { echo delivered >>"$O10M_LEDGER"; }; receive_cred "cred1 $O10M_GEN 0123456789ab 1 1"; cat "$O10M_LEDGER"')
+
+        def run(value):
+            with tempfile.TemporaryDirectory(prefix="o10m-cred-") as d:
+                os.makedirs(os.path.join(d, "ack"))
+                with open(os.path.join(d, "cred.in"), "wb") as f:
+                    f.write(value.encode() + b"\0")
+                env = {"PATH": os.environ["PATH"], "G": GEN, "T": d}
+                r = subprocess.run(["bash", "-c", script, "_", lib, fn.group(0)], env=env, capture_output=True, text=True)
+                return r.stdout
+        good = run(FAKE)
+        self.assertIn("cred-received", good)
+        self.assertIn("delivered", good)
+        for bad in (FAKE + " x", "A" * 7):
+            out = run(bad)
+            self.assertIn("reason=bad-value", out)
+            self.assertNotIn("delivered", out)
 
 
 class Scan(unittest.TestCase):
@@ -399,12 +423,54 @@ class Net(unittest.TestCase):
             "0000: 00000002 00000000 00010000 0001 01 5001 @ctl-abs\n"
             "0000: 00000002 00000000 00010000 0001 01 5002 /c/g/x/rt/herdr-core/o10m.sock\n")
 
+    HEAD = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+
     def read(self, p):
         if p == "/proc/net/tcp":
             return self.TCP
         if p == "/proc/net/unix":
             return self.UNIX
+        if p in ("/proc/net/tcp6", "/proc/net/udp", "/proc/net/udp6"):
+            return self.HEAD
         raise OSError(2, "no")
+
+    def test_net_entries_read_error_is_not_empty(self):
+        # 읽기 실패를 빈 집합으로 돌리면 조용한 표본과 같아져 됨이 나온다. 실패는 OSError로 올라와야 한다.
+        for bad in ("/proc/net/tcp6", "/proc/net/unix"):
+            def read(p, bad=bad):
+                if p == bad:
+                    raise PermissionError(13, "denied")
+                return self.read(p)
+            with self.assertRaises(OSError):
+                o10m.net_entries(read)
+
+    def test_net_entries_missing_ipv6_files_mean_no_sockets(self):
+        # IPv6를 끈 노드: tcp6·udp6가 없어도 나머지로 집합을 낸다. IPv4 파일이 없는 것은 실패다.
+        def read(p, missing=("/proc/net/tcp6", "/proc/net/udp6")):
+            if p in missing:
+                raise FileNotFoundError(2, "no")
+            return self.read(p)
+        self.assertEqual(o10m.net_entries(read), o10m.net_entries(self.read))
+        with self.assertRaises(FileNotFoundError):
+            o10m.net_entries(lambda p: read(p, missing=("/proc/net/udp",)))
+
+    def test_netwatch_read_error_leaves_no_alive_sample(self):
+        # 수집기는 실패한 바퀴를 error 줄로 남기고 tick을 쓰지 않는다. 계속 실패하면 빈 구간이 되어 됨이 나오지 않는다.
+        def read(p):
+            if p == "/proc/net/udp6":
+                raise PermissionError(13, "denied")
+            return self.read(p)
+        with tempfile.TemporaryDirectory(prefix="o10m-netwatch-") as d:
+            path = os.path.join(d, "net.log")
+            o10m.cmd_netwatch([path], tick_s=0, sleep=lambda _s: None, entries=lambda: o10m.net_entries(read),
+                              holders=lambda: ({}, 0), rounds=3)
+            log = open(path).read()
+        lines = log.splitlines()
+        self.assertEqual(sum(" error PermissionError" in ln for ln in lines), 3, lines)
+        self.assertFalse(any(" tick " in ln or " + " in ln for ln in lines), lines)
+        t0 = int(lines[0].split()[0])
+        text = "\n".join(o10m.net_report(log, f"{t0} phase first-screen gen={GEN}", GEN, now=t0 + o10m.NET_GAP_NS + 10**9))
+        self.assertIn("결과 나.제어-수신점-없음 판단 필요", text)
 
     def test_net_entries(self):
         e = o10m.net_entries(self.read)

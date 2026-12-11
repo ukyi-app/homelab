@@ -83,7 +83,7 @@ gh api repos/ukyi-app/homelab/rules/branches/main --jq '[.[] | .type] | sort'   
   gh api -X DELETE orgs/ukyi-app/interaction-limits   # 되돌리기
   ```
 
-  PR 생성 Collaborators only는 저장소마다다(`gh api -X PATCH repos/ukyi-app/<저장소> -f pull_request_creation_policy=collaborators_only`, 되돌리기는 `all`). 이 필드는 저장소 GET 응답에 있고 PATCH가 받지만 공식 REST 문서에는 아직 없다. guard 2가 저장소 다섯(homelab, `app-repos.json`과 템플릿)에서 `collaborators_only`인지 확인하고, 필드 이름이 바뀌어 응답에서 빠져도 막는 쪽으로 실패한다. 새 앱 저장소는 만들 때 켠다(위 "새 앱"의 하드닝).
+  PR 생성 Collaborators only는 저장소마다다(`gh api -X PATCH repos/ukyi-app/<저장소> -f pull_request_creation_policy=collaborators_only`, 되돌리기는 `all`). 이 필드는 저장소 GET 응답에 있고 PATCH가 받지만 공식 REST 문서에는 아직 없다. guard 2가 homelab, `app-repos.json`의 앱 저장소, 템플릿 모두에서 `collaborators_only`인지 확인하고, 필드 이름이 바뀌어 응답에서 빠져도 막는 쪽으로 실패한다. 새 앱 저장소는 만들 때 켠다(위 "새 앱"의 하드닝).
 
 ## 3. apply가 실패했을 때
 

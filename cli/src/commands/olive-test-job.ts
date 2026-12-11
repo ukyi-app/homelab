@@ -3,7 +3,7 @@
 // 값은 꼴만 거르고 뜻(UUID, 역할, 해시)은 감독이 장부 규칙으로 본다. 감독은 OLIVE_TEST_JOBS=on일 때만 받고 운영 값은 꺼짐이라 disabled다.
 // 감독의 답은 닫힌 목록의 낱말로만 받는다. 함정: 답을 받지 못한 경우는 장부에 적혔을 수 있어 "넣지 않았다"로 말하지 않는다.
 import { defineCommand, type OliveAdminExit, type OliveSupervisorMissing, type OliveSupervisorTarget, type OliveTestJob, type OliveTestJobOutcome, type ReadCtx, type Step, type WriteCtx } from "../core/command";
-import { OLIVE_TEST_JOB_VALUE, oliveTestJobFits, supervisorTarget } from "../core/names";
+import { OLIVE_TEST_JOB_VALUE, oliveTestJobFits, shellWord, supervisorTarget } from "../core/names";
 import { UsageError, type Result, type Status } from "../core/result";
 
 type Outcome = { status: Status; label: string; headline: string; lines: string[]; next?: string | null };
@@ -63,9 +63,6 @@ function exited(r: OliveAdminExit, verbose: boolean): Outcome {
   if (reason.word === "write_unknown") return notSure("장부에 적혔는지 모른다(write_unknown)", lines);
   return notWritten(`감독이 쓰기 전에 멈췄다(${reason.word})`, lines);
 }
-
-// plan의 "실행:" 줄은 사람이 복사해 붙일 수 있어 셸 인용 꼴로 보인다. 실제 실행은 셸 없이 argv 배열로 간다.
-const shellWord = (t: string) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(t) ? t : `'${t.replaceAll("'", `'\\''`)}'`);
 
 function planned(c: ReadCtx, job: OliveTestJob): Outcome {
   let t: OliveSupervisorTarget;

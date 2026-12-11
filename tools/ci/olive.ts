@@ -3,7 +3,8 @@
 // CLI가 내리고 올리는 대상이 이 목록과 어긋나면 정지가 덮지 못하는 파드가 생긴다. 규칙 이름은 OLIVE_RULES, 각 함수 머리 주석이 이유다.
 // 구성 요소를 root에서 꺼 둬도 돈다. 차트의 ci/*.yaml 렌더, 지금 root와 대상 차트를 켠 root의 실제 Application 값 렌더,
 // 호스트가 설치하는 매니페스트(host/k3s-manifests)를 함께 본다.
-// CLI의 올리브 명령은 아직 없다. 생기면 대상을 이 파일에서 읽어야 하고, 손으로 적은 목록을 두면 이 검사가 그 목록을 보지 못한다.
+// CLI의 올리브 명령(cli/src/commands/olive-*.ts)이 쓰는 대상은 이 검사가 대조하지 않는다. 그 명령은 대상을 이 파일에서 읽어야 하고,
+// 손으로 적은 목록을 두면 이 검사가 그 목록을 보지 못한다.
 import { createHash } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix, relative } from "node:path";
@@ -304,7 +305,7 @@ function checkExecutorStore(targets: Target[], charts: Record<string, Doc[]>, de
 //     고른다. olive-limits가 없으면 그 네임스페이스의 총량 상한이 사라진다.
 //   감독: 실행기에서 뺀 fsGroup 65532가 감독 파드에는 있다. 감독은 0440 Secret(서명 키·계정·TLS)을 그 그룹으로 읽는다.
 //     감독 컨테이너의 OLIVE_POLICY_REVISION도 계약 v1 revision 꼴이어야 한다(실행기 값과 견주는 기준).
-//     함정: 현관(apps/homelab-bot)의 정책 값 자리는 아직 없어 여기서 견주지 않는다. 현관 차트 PR이 그 대조를 더한다.
+//     현관의 정책 값(templates/front-door.yaml의 OLIVE_LINK_POLICY_REVISION)은 여기서 견주지 않는다. olive-front-door 검사가 감독 값과 견준다.
 const ROLE_CONTAINER = "role";
 const SUPERVISOR_CONTAINER = "supervisor";
 // 효과 서명 키(D-73·D-100, templates/_helpers.tpl olive.effectKey.*). 템플릿 값을 바꾸면 여기도 함께 고친다.
@@ -3167,7 +3168,7 @@ export function applyPatch(input: OliveInput, ops: PatchOp[]): string | undefine
 // 호스트 매니페스트의 몫은 checkOliveTargets 안의 호출이 한 번 본다.
 export const allChecks = (input: OliveInput) => [...oliveChecks(input), ...checkOliveIsolation(Object.values(input.charts).flat(), input.targets, null)];
 
-// 대조군. "지금"은 patch 없는 입력(이 PR의 sandbox CI 값 포함), 나머지는 정상 전환을 그린 양성 fixture를 얹은 입력이다.
+// 대조군. "지금"은 patch 없는 입력(작업 트리의 sandbox CI 값 포함), 나머지는 정상 전환을 그린 양성 fixture를 얹은 입력이다.
 // fixture 묶음 전체가 대조군마다 같은 결과여야 한다. 한 대조군에서만 맞는 음성 fixture는 정상 전환 PR을 막거나 그 뒤 아무것도 증명하지 않는다.
 const FIXTURE_DIR = "tools/ci/fixtures/olive";
 // 차트 ci 렌더의 출처 둘. 음성 사례는 대부분 enabled.yaml 하나만 고친다(기대 위반 수가 렌더 하나 기준이다). front-door.yaml은 실제 현관 켬이다.
@@ -3508,7 +3509,7 @@ function hostScopeTest(): string[] {
   return bad;
 }
 
-// 목록 모양의 거절(render.ts listShapeErrors)이 렌더·호스트 입력 양쪽에 걸리는지. 리뷰의 입력을 그대로 쓴다.
+// 목록 모양의 거절(render.ts listShapeErrors)이 렌더·호스트 입력 양쪽에 걸리는지.
 // 타입을 생략한 자식은 "선언이 없다"가 아니라 거절 메시지로 실패해야 한다(복원하지 않는다는 것이 보이게).
 const UNTYPED_SC = "apiVersion: storage.k8s.io/v1\nkind: StorageClassList\nitems:\n  - metadata: {name: local-retain}\n    provisioner: rancher.io/local-path\n    reclaimPolicy: Retain\n    volumeBindingMode: WaitForFirstConsumer\n";
 const UNTYPED_PV = "apiVersion: v1\nkind: PersistentVolumeList\nitems:\n  - metadata: {name: stray}\n    spec: {capacity: {storage: 1Gi}, accessModes: [ReadWriteOnce], storageClassName: local-retain, hostPath: {path: /var/lib/stray}}\n";

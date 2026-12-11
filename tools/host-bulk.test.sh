@@ -557,6 +557,14 @@ cp -R "$FIRST/mnt" "$D/"
 want_line "$D" >"$D/fstab"
 vexpect "미마운트 + 루트 쪽에 원장 경로: FAIL 둘" "$(run_verify "$D")" "FAILS=2" "마운트가 없다" "루트 디스크 쪽에"
 
+# SSD가 ro로 마운트돼 있으면 보이는 원장 경로는 SSD 위의 것이다. 루트 디스크 쪽 경고를 내면 원인을 잘못 가리킨다.
+new_case v-ro
+cp -R "$FIRST/mnt" "$D/"
+want_line "$D" >"$D/fstab"
+printf '%s ext4 ro,relatime bulk-ssd\n' "$DEV" >"$D/state/mounted"
+vexpect "ro 마운트 + 원장 경로 있음: rw 아님 FAIL 하나, 루트 디스크 경고 없음" "$(run_verify "$D")" "FAILS=1" \
+  "쓰기 가능(rw)이 아니다" '!루트 디스크 쪽에'
+
 new_case v-nofstab
 mounted_now "$D"
 vexpect "fstab 줄 없음·마운트만 있음: FAIL" "$(run_verify "$D")" "FAIL fstab" "줄이 기대와 다르다"
@@ -782,6 +790,13 @@ new_case v-raw-unmounted
 cp -R "$RAWOK/mnt" "$RAWOK/root" "$D/"
 want_line "$D" >"$D/fstab"
 vexpect "원문 미마운트 + 루트 쪽에 사본 경로: FAIL 둘" "$(run_raw_verify "$D")" "FAILS=2" "마운트가 없다" "루트 디스크 쪽에"
+
+new_case v-raw-ro
+cp -R "$RAWOK/mnt" "$RAWOK/root" "$D/"
+want_line "$D" >"$D/fstab"
+printf '%s ext4 ro,relatime bulk-ssd\n' "$DEV" >"$D/state/mounted"
+vexpect "원문 ro 마운트 + 사본 경로 있음: rw 아님 FAIL 하나, 루트 디스크 경고 없음" "$(run_raw_verify "$D")" "FAILS=1" \
+  "쓰기 가능(rw)이 아니다" '!루트 디스크 쪽에'
 
 new_case v-raw-role
 cp -R "$RAWOK/mnt" "$RAWOK/root" "$D/"

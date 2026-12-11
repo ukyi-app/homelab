@@ -10,6 +10,11 @@ export { oliveTargets, type OliveTarget } from "./olive-targets";
 
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
+// 화면에 보이는 명령 줄의 낱말을 사람이 복사해 붙일 수 있는 셸 인용 꼴로 바꾼다. 보이기 전용이고, 실제 실행은 셸 없이 argv 배열로 간다.
+export function shellWord(t: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(t) ? t : `'${t.replaceAll("'", `'\\''`)}'`;
+}
+
 export function hasControl(value: string): boolean {
   return CONTROL.test(value);
 }

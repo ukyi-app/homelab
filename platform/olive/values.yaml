@@ -3,7 +3,7 @@ infisical:
   projectSlug: ""
   environmentSlug: ""
 
-# 감독과 실행기가 함께 쓰는 이미지 하나(D-54). 역할은 command로 고른다(templates/_helpers.tpl olive.pod).
+# 감독과 실행기가 함께 쓰는 이미지 하나(D-54). 역할은 각 Deployment 템플릿의 command로 고른다(templates/supervisor-deployment.yaml, executor-deployments.yaml).
 # ukyi-app/olive main 빌드(app-build)가 GHCR에 올린 digest만 쓰고 사람 PR로만 바꾼다. 실행기는 모델 자격을 받으므로
 # apps/의 digest 자동 병합 경로에 넣지 않는다(설계 C.4.4·C.4.7, platform/sandbox worker.image와 같은 이유).
 # 빈 값이면 렌더가 실패한다(templates/_helpers.tpl olive.image). 켠 클러스터가 모두 이 값 하나를 쓴다(클러스터별 값이 아니다).

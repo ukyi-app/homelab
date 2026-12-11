@@ -1,6 +1,6 @@
 # 호스트 커널 고정과 AppArmor 시그널 차단
 
-운영 호스트의 커널 고정은 2026-11-23 14:28에 풀었고, 지금 커널은 `7.0.0-44`다. `7.0.0-42`와 `7.0.0-44`에서는 AppArmor가 컨테이너 안 시그널을 막아 Postgres가 멈춘다. containerd 기본 프로필의 덮개가 깔려 있으면 막히지 않는다.
+운영 호스트의 커널 고정은 2026-11-23 14:28에 풀었고, 2026-12-11 기준 커널은 `7.0.0-48`이다. `7.0.0-42`와 `7.0.0-44`에서는 AppArmor가 컨테이너 안 시그널을 막아 Postgres가 멈춘다. containerd 기본 프로필의 덮개가 깔려 있으면 막히지 않는다.
 이 문서는 증상 확인, 복구, 지금의 고정 상태, 커널을 다시 고정하거나 푸는 절차다.
 
 ## 언제 쓰나
@@ -70,7 +70,7 @@ kubectl -n database exec pg-1 -c postgres -- sh -c \
 GRUB_DEFAULT="Advanced options for Ubuntu>Ubuntu, with Linux <버전>-generic"
 ```
 
-고정이 없으면 GRUB은 설치된 커널 중 가장 새 것으로 부팅한다(`/etc/default/grub`의 `GRUB_DEFAULT=0`). 지금은 `7.0.0-44`다(2026-11-23 15:26에 고정 없이 재부팅해 `7.0.0-44`로 뜨고 10분 동안 시그널 차단 0건인 것을 쟀다). `7.0.0-43`도 설치돼 있지만 부팅해 본 적은 없다. `7.0.0-38` 패키지는 `apt-mark auto`로 되돌려 APT의 자동 제거 대상이다. 풀 때 옮겨 둔 고정 파일은 `/root/99-homelab-kernel.cfg.pinned-44`다.
+고정이 없으면 GRUB은 설치된 커널 중 가장 새 것으로 부팅한다(`/etc/default/grub`의 `GRUB_DEFAULT=0`). 2026-11-23 15:26에 고정 없이 재부팅했을 때는 `7.0.0-44`로 떴고 10분 동안 시그널 차단 0건인 것을 쟀다. 2026-12-11에는 `7.0.0-48`로 떠 있다. `7.0.0-43`도 설치돼 있지만 부팅해 본 적은 없다. `7.0.0-38` 패키지는 `apt-mark auto`로 되돌려 APT의 자동 제거 대상이다. 풀 때 옮겨 둔 고정 파일은 `/root/99-homelab-kernel.cfg.pinned-44`다.
 
 **`host/install.sh`는 커널 고정을 관리하지 않는다.** 덮개는 `--sandbox-profiles`가 깔고 `host/verify.sh`가 파일 해시와 enforce 적재를 본다.
 

@@ -287,7 +287,9 @@ export class World {
         return w.jobLogs.get(target.job) ?? "";
       },
       rolloutStatus(ns: string, d: string) {
-        return w.deploys.get(`${ns}/${d}`)?.rolledOut ?? false;
+        const dep = w.deploys.get(`${ns}/${d}`);
+        if (!dep) throw new Error(`kubectl rollout status ${d}: Deployment ${ns}/${d} 없음`);
+        return dep.rolledOut;
       },
     };
     const infRead = {
@@ -363,8 +365,9 @@ export class World {
       },
       createRestoreObject(ns: string, m: Obj) {
         w.write(`create ${m.kind} ${ns}/${m.metadata.name}`);
-        if (w.obj(m.kind.toLowerCase(), ns, m.metadata.name)) throw new Error(`AlreadyExists ${m.metadata.name}`);
+        if (w.obj(m.kind.toLowerCase(), ns, m.metadata.name)) return "exists";
         w.put(m.kind.toLowerCase(), ns, m.metadata.name, m);
+        return "created";
       },
       deleteRestoreObjects(ns: string, run: string) {
         w.write(`deleteRestoreObjects ${ns}/${run}`);

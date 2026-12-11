@@ -30,7 +30,7 @@ worker:
   # main 빌드(app-build)가 GHCR에 올린 digest만 쓴다. 로컬 빌드 digest는 CI 빌드와 다르다.
   # 사람 PR로만 바꾼다(D2). 게시 서버는 apps/homelab-bot/image.yaml 자동 병합으로 따라가지만, 모델 자격을 든 sandbox까지
   # 자동 경로를 넓히지 않는다(설계 C.4.4·C.4.7). 작업자 요청 계약(version)을 바꾸는 봇 PR은 이 값을 바꾸는 PR과 짝으로 낸다.
-  # 지금 값: 봇 main 02f5f3f 빌드(게시 서버 apps/homelab-bot/image.yaml과 같은 digest). 대화·리뷰 요청 계약 v1·v2를 받고(동료 봇 C02)
+  # 지금 값: 봇 main 02f5f3f 빌드. 대화·리뷰 요청 계약 v1·v2를 받고(동료 봇 C02)
   # 응답에 한도 정보 칸을 싣는다(C03). 작업자 출력의 제안 동작 ID에 review_request(C30)·change_amend(C27)가 있고, 대화 지시문에
   # 답장 대상 글·세션 연결 설명(C18 3a·3b)과 "할 수 있는 일"의 변경 PR 수정(확인 버튼을 거치는 실행, C36 F-10)이 있다.
   # 대화 신뢰 문맥은 namespace·deployment를 싣지 않고, 서비스·명령 목록을 답에 옮기지 않고 owner를 "관리자"로 부르라는 답 규칙이
