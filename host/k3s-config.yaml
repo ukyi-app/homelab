@@ -8,8 +8,8 @@
 # 서빙 인증서에 더해진다. 뺀 이름은 인증서에 남는다(install.sh check_install_time_keys 주석).
 # verify.sh는 라이브 k3s.io/node-args 어노테이션을 이 파일의 렌더 결과와 대조한다.
 #
-# 유지하는 내장 구성: servicelb(AdGuard :53 LoadBalancer), local-path(PV, 옛 구성은 껐지만
-# 이번에는 켠다. local-retain StorageClass는 host/k3s-manifests/), CoreDNS, flannel,
+# 유지하는 내장 구성: servicelb(AdGuard :53 LoadBalancer), local-path(PV. local-retain StorageClass는
+# host/k3s-manifests/), CoreDNS, flannel,
 # kube-router netpol.
 node-name: ${NODE_NAME}
 node-ip: ${NODE_IP}               # 자동 검출에 맡기지 않는다. tailscale0이 먼저 떠 있어도 LAN 주소로 고정
