@@ -44,7 +44,7 @@ groups:
       # 그래서 진짜로 풀린 해소도 5분 늦게 온다. 수집이 오래 끊기면 TargetDown이 본다.
       # KST: 템플릿에 시간대 함수가 없다. 한국은 서머타임이 없어 UTC에 9시간(32400000000000ns)을 더해 적는다. .UTC로 파드 TZ와 떼어 둔다.
       # 지금 계정은 봇이 homelab_bot_model_account{account,method}로 낸다. 계정 전환(봇 C22) 전에는 method="none"이라 "미등록"이다.
-      # 명령은 봇 COLLEAGUE_SPEC §4.8의 이름(homelab bot account use, --by api)이다. CLI에 생길 때(봇 C22·C23) 이름이 같은지 본다.
+      # 명령은 봇 COLLEAGUE_SPEC §4.8의 이름(homelab bot account use, --by api)이고 CLI의 명령(cli/src/commands/bot-account-use.ts)과 같아야 한다.
       # 아래 세 규칙의 식·계정 줄·할 일 2·3은 같아야 한다. kind 값만 다르다.
       - alert: HomelabBotModelPausedRateLimit
         expr: |
