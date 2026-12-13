@@ -16,7 +16,7 @@ permissions: {}
 env:
   LC_ALL: C
   # 두 job의 bun 설치가 함께 쓴다. ci.yaml과 같은 방식: 버전은 .tool-versions, 받은 파일은 sha256과 대조한다.
-  BUN_SHA256: "bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c" # 1.4.4 linux-x64
+  BUN_SHA256: "94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb" # 1.4.5 linux-x64
   # 조건 판정 입력이다. check job과 merge job의 재검사가 같은 값을 봐야 판정이 같다.
   # ukyi-deploy[bot]의 숫자 사용자 ID(조건 1).
   # 함정: 이름 homelab-deploy[bot]은 남의 App이다. 그 ID를 넣으면 조건 1이 남의 PR을 통과시킨다.
