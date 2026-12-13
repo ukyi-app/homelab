@@ -16,7 +16,7 @@ version: 1.2.0
 # 0.12.0 tgz sha256: 64d43433d6b80addb012dd7c21a1bf674bf034dc51210b6bf8eae9ddaf83740f
 dependencies:
   - name: valkey
-    version: 0.12.0
+    version: 0.12.1
     repository: https://valkey.io/valkey-helm/
     alias: valkeyServer
     condition: valkey.running,valkey.persistent
