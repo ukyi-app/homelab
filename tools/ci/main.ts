@@ -13,8 +13,8 @@ import { CLAIM_RULES, checkCommentClaims, scanned } from "./comment-claims";
 import { checkPgAclOrder, checkSecretPaths, checkValkeyWiring, checkVendoredCharts } from "./data";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
 import { checkOliveFixtures, checkOliveIsolation, checkOliveTargets, oliveInput } from "./olive";
-import { checkAll, checkBotSlotLastWave, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, readTailnetPolicy } from "./policy";
-import { appKeysError, helmTemplate, kubeconform, pathAtRevision, renderAll } from "./render";
+import { checkAll, checkAppNames, checkBotSlotLastWave, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, readTailnetPolicy } from "./policy";
+import { appKeysError, helmTemplate, kubeconform, parseRendered, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
 import { FRONT_RAW, FRONT_RAW_ENV_CM, FRONT_RAW_SC, checkVolumes, claimMountErrors } from "./volume";
 import { RULES, checkActionFile, checkBunPins, checkWorkflow, checkWorkflows } from "./workflow-guard";
@@ -804,6 +804,28 @@ const steps: Step[] = [
     },
   },
   {
+    name: "render parse fixtures",
+    // 렌더 결과를 문서로 나누는 parseRendered(render.ts)의 음성 사례(tools/ci/fixtures/render/*.yaml).
+    // Argo CD와 다르게 나뉘는 입력을 거절하지 않으면 적용되는 문서가 검사 없이 지나간다.
+    run: () => {
+      const out: Violation[] = [];
+      const files = gitFiles("tools/ci/fixtures/render/*.yaml");
+      for (const f of files) {
+        const text = readText(f);
+        const match = header(text, "match");
+        if (header(text, "expect") !== "fail" || !match) {
+          out.push({ rule: "fixture", where: f, message: "머리 주석 # expect: fail과 # match:(기대 위반 문구 일부)가 필요하다" });
+          continue;
+        }
+        const got = parseRendered(f, text).violations.map((v) => v.message);
+        if (!got.some((m) => m.includes(match))) out.push({ rule: "fixture", where: f, message: `기대한 위반(${match})이 없다: ${got.join("; ") || "없음"}` });
+      }
+      if (files.length === 0) out.push({ rule: "fixture", where: "tools/ci/fixtures/render", message: "렌더 파싱 음성 fixture가 없다" });
+      console.log(`render parse fixture ${files.length}개`);
+      return out;
+    },
+  },
+  {
     name: "root fixtures",
     // root 클러스터 값의 음성 값(tools/ci/fixtures/root/*.yaml). 머리 주석 # cluster: <클러스터>의 values-<클러스터>.yaml 위에
     // 얹어 root-<클러스터>로 렌더하면 실패해야 한다. VM 격리 단언(platform/root/templates/cluster-check.yaml)이 빠지면 드러난다.
@@ -877,6 +899,7 @@ const steps: Step[] = [
         ingress: checkIngress,
         sandbox: checkSandbox,
         "secret-path": checkSecretPaths,
+        "app-name": checkAppNames,
         "pg-acl-order": checkPgAclOrder,
         volume: checkVolumes,
       };

@@ -202,6 +202,10 @@ function walkGenerators(gens: any[] | undefined, where: string, out: Violation[]
   }
 }
 
+// spec.sourceHydrator가 있으면 Argo CD v3.6.1 GetSource·GetSources가 source·sources 대신 syncSource를 돌려준다(types.go).
+// effectiveSources는 그 필드를 보지 않으므로 렌더와 위 revision 검사를 비켜 간다. 쓰지 않는 기능이라 두지 않는다.
+const HYDRATOR_MESSAGE = "spec.sourceHydrator를 두지 않는다(있으면 Argo CD가 source·sources 대신 syncSource로 동기화해 ci 렌더와 revision 검사를 비켜 간다)";
+
 export function checkRevisions(docs: Doc[]): Violation[] {
   docs = expand(docs);
   const out: Violation[] = [];
@@ -211,10 +215,12 @@ export function checkRevisions(docs: Doc[]): Violation[] {
     if (d.obj.kind === "Application" && d.obj.apiVersion?.startsWith("argoproj.io/")) {
       seen++;
       for (const s of effectiveSources(d.obj.spec)) checkRevision(where, s, out);
+      if (d.obj.spec?.sourceHydrator !== undefined) out.push({ rule: "revision", where, message: HYDRATOR_MESSAGE });
     }
     if (d.obj.kind === "ApplicationSet" && d.obj.apiVersion?.startsWith("argoproj.io/")) {
       seen++;
       for (const s of effectiveSources(d.obj.spec?.template?.spec)) checkRevision(where, s, out);
+      if (d.obj.spec?.template?.spec?.sourceHydrator !== undefined) out.push({ rule: "revision", where, message: HYDRATOR_MESSAGE });
       walkGenerators(d.obj.spec?.generators, where, out);
     }
   }
@@ -726,8 +732,37 @@ export function checkBotSlotLastWave(docs: Doc[]): Violation[] {
   return out;
 }
 
+// ApplicationSet apps·data가 만드는 Application 이름(<앱>, <앱>-data)은 root가 렌더한 Application이나 서로와 겹치지 않는다.
+// ApplicationSet은 ownerReference 없는 같은 이름 Application을 덮어쓰고 자기를 controller로 단다(argo-cd v3.6.1
+// applicationset_controller.go의 CreateOrUpdate → SetControllerReference). 그 앱 디렉터리를 지우면 덮인 Application도 지운다.
+// 생성 이름은 render.ts가 앱·데이터 렌더에 붙인 출처(app:<앱>[클러스터], data:<앱>[클러스터])에서 읽는다.
+export function checkAppNames(docs: Doc[]): Violation[] {
+  const owners = new Map<string, Set<string>>();
+  const put = (cluster: string, name: string, who: string) => {
+    const key = `${cluster} ${name}`;
+    owners.set(key, (owners.get(key) ?? new Set<string>()).add(who));
+  };
+  for (const d of docs) {
+    const gen = d.origin.match(/^(app|data):([a-z0-9-]+)\[([a-z0-9-]+)\]$/);
+    if (gen) put(gen[3], gen[1] === "app" ? gen[2] : `${gen[2]}-data`, `${gen[1]}:${gen[2]}`);
+    if (d.obj?.kind === "Application" && d.obj.apiVersion?.startsWith("argoproj.io/") && typeof d.obj.metadata?.name === "string") {
+      // root 파일 자체(platform/root/root-<클러스터>.yaml)는 출처에 [클러스터]가 없다.
+      const root = d.origin.match(/^platform\/root\/root-([a-z0-9-]+)\.yaml$/);
+      put(root?.[1] ?? context(d.origin), d.obj.metadata.name, "Application");
+    }
+  }
+  const out: Violation[] = [];
+  for (const [key, who] of owners) {
+    if (who.size < 2) continue;
+    const [cluster, name] = key.split(" ");
+    out.push({ rule: "app-name", where: `${name}[${cluster}]`, message: `Application 이름 ${name}을 여럿이 만든다(${[...who].sort().join(", ")}). ApplicationSet이 같은 이름의 Application을 덮어쓰고 controller가 된다` });
+  }
+  return out;
+}
+
 export function checkAll(docs: Doc[]): Violation[] {
   return [
+    ...checkAppNames(docs),
     ...checkNoSecrets(docs),
     ...checkWorkloads(docs),
     ...checkRevisions(docs),

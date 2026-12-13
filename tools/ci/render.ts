@@ -447,7 +447,13 @@ export function parseRendered(origin: string, text: string, ns?: string): { docs
   const violations: Violation[] = [];
   try {
     for (const obj of parseAll(text)) {
-      if (typeof obj !== "object" || Array.isArray(obj)) continue;
+      // 최상위 목록: '---' 없이 '...'(문서 끝)으로만 이은 문서를 Bun은 목록으로 돌려주는데, Argo CD는 '---'로만 나눈 조각의
+      // 첫 문서만 적용한다. 건너뛰면 적용되는 문서가 검사 없이 지나간다. 진짜 최상위 목록도 Argo CD가 적용하지 않으니 함께 거절한다.
+      if (Array.isArray(obj)) {
+        violations.push({ rule: "render", where: origin, message: "최상위가 목록인 YAML 문서다. 문서 사이는 '...'가 아니라 '---'로 나눈다(Argo CD는 '---'로 나눈 조각의 첫 문서만 적용한다)" });
+        continue;
+      }
+      if (typeof obj !== "object") continue;
       docs.push({ origin, obj, ns });
       const nested = listedArgoApps(obj);
       if (nested.length > 0) violations.push({ rule: "render", where: origin, message: `목록(items) 안의 ${nested.join(", ")}는 render.ts가 따라가지 않는다. 최상위 문서로 둔다` });
