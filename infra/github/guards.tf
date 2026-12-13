@@ -107,13 +107,14 @@ data "github_rest_api" "rulesets_homelab" {
     github_repository_ruleset.deploy_branches,
     github_repository_ruleset.release_tags_lock,
     github_repository_ruleset.release_tags_create,
+    github_repository_ruleset.release_name_branches,
     github_repository_ruleset.bot_branches,
   ]
 
   lifecycle {
     postcondition {
       condition     = try(jsonencode(sort([for r in jsondecode(self.body) : r.name])) == jsonencode(local.homelab_ruleset_names), false)
-      error_message = "guard 3: homelab의 ruleset 이름 집합·개수가 선언과 다르다(선언 밖 ruleset 또는 중복. writer_repos에 homelab이 있으면 bot-branches까지 일곱)."
+      error_message = "guard 3: homelab의 ruleset 이름 집합·개수가 선언과 다르다(선언 밖 ruleset 또는 중복. writer_repos에 homelab이 있으면 bot-branches까지 여덟)."
     }
   }
 }
@@ -145,12 +146,13 @@ data "github_rest_api" "rulesets_app" {
 #    provider state를 거치지 않는 GET이라 #3519로 state가 낡아도 bypass는 잡는다.
 locals {
   homelab_rulesets = {
-    "main-interim"        = github_repository_ruleset.main_interim
-    "main-checks"         = github_repository_ruleset.main_checks
-    "main-review"         = github_repository_ruleset.main_review
-    "deploy-branches"     = github_repository_ruleset.deploy_branches
-    "release-tags-lock"   = github_repository_ruleset.release_tags_lock
-    "release-tags-create" = github_repository_ruleset.release_tags_create
+    "main-interim"          = github_repository_ruleset.main_interim
+    "main-checks"           = github_repository_ruleset.main_checks
+    "main-review"           = github_repository_ruleset.main_review
+    "deploy-branches"       = github_repository_ruleset.deploy_branches
+    "release-tags-lock"     = github_repository_ruleset.release_tags_lock
+    "release-tags-create"   = github_repository_ruleset.release_tags_create
+    "release-name-branches" = github_repository_ruleset.release_name_branches
   }
 }
 
@@ -239,6 +241,30 @@ data "github_rest_api" "codeowners_content" {
         false
       )
       error_message = "guard 5: main의 CODEOWNERS 규칙이 \"* @ukkiee\" 한 줄이 아니다(주석뿐, 일부 경로만, 다른 소유자)."
+    }
+  }
+}
+
+# 5(가림). GitHub은 .github/, 루트, docs/ 순서로 먼저 있는 CODEOWNERS 하나만 쓴다(deploy-merge 조건 9의 CODEOWNERS_PATHS와
+#    같은 순서). 내용 검사가 읽는 파일보다 앞 순서에 파일이 생기면 GitHub은 그 파일을 쓰는데 내용 검사는 계속 통과한다.
+#    그래서 앞 자리는 404여야 한다.
+locals {
+  codeowners_order = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]
+  codeowners_shadow = merge([
+    for r in local.public_repos : {
+      for p in slice(local.codeowners_order, 0, index(local.codeowners_order, local.codeowners_path[r])) : "${r}:${p}" => { repo = r, path = p }
+    }
+  ]...)
+}
+
+data "github_rest_api" "codeowners_shadow" {
+  for_each = local.codeowners_shadow
+  endpoint = "repos/ukyi-app/${each.value.repo}/contents/${each.value.path}?ref=main"
+
+  lifecycle {
+    postcondition {
+      condition     = self.code == 404
+      error_message = "guard 5: main에 내용 검사가 읽는 CODEOWNERS보다 앞 순서(.github/ → 루트 → docs/)의 파일이 있다. GitHub은 그 파일을 쓴다."
     }
   }
 }

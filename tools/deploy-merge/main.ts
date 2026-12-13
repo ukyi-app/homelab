@@ -16,7 +16,7 @@ export function logField(s: string): string {
 const API = "https://api.github.com";
 const HOMELAB = "ukyi-app/homelab";
 const MARKER = "<!-- deploy-merge -->";
-const SIGNER = "^https://github\\.com/ukyi-app/homelab/\\.github/workflows/app-build\\.yaml@refs/tags/app-build-v";
+const SIGNER = "^https://github\\.com/ukyi-app/homelab/\\.github/workflows/app-build\\.yaml@refs/tags/app-build-v[0-9]+\\.[0-9]+\\.[0-9]+$";
 
 const token = process.env.GH_TOKEN ?? "";
 
