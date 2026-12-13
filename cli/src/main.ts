@@ -6,7 +6,7 @@ import { GLOBAL_FLAGS, parseInput, usageLine } from "./core/args";
 import type { CommandSpec } from "./core/command";
 import { shellWord } from "./core/names";
 import { allFlags, closest, commandJson, groupJson, overviewJson, renderCommand, renderGroup, renderOverview, shortUsage } from "./core/help";
-import { helpStyle, OutputBlocked, render, stdoutIsTerminal, stepLine, writeStderr, writeStdout } from "./core/output";
+import { helpStyle, OutputBlocked, progressLine, render, stdoutIsTerminal, stepLine, writeStderr, writeStdout } from "./core/output";
 import { CliError, EXIT, UsageError, type Mode, type Result } from "./core/result";
 import { makeRuntime } from "./core/runtime";
 import { versionLine } from "./core/version";
@@ -180,7 +180,7 @@ async function main(argv: string[]): Promise<number> {
   const line = ["homelab", ...argv.filter((a) => a !== "--json")].map(shellWord).join(" ");
   // 터미널 요약은 결과가 사람 터미널로 갈 때만(stdout). 파일·파이프로 가면 지금의 단계 표 그대로다.
   const summary = cmd.terminalSummary === true && !json && input.flags.verbose !== true && stdoutIsTerminal();
-  const progress = summary ? (l: string) => writeStderr(stepLine(l)) : (l: string) => writeStderr(`${l}\n`);
+  const progress = summary ? (l: string) => writeStderr(stepLine(l)) : (l: string) => writeStderr(progressLine(l));
   const ctx = makeRuntime({ mode, json, summary, line, env: { ...process.env }, isTTY: Boolean(process.stdin.isTTY), ask, progress, delegate: cmd.kind === "delegate", wrapper: cmd.wrapper === "plan-json" });
 
   let result: Result;

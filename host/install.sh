@@ -800,7 +800,7 @@ ledger_init() {
     if [ ! -e "$f" ] && [ ! -L "$f" ]; then missing+=" ${LEDGER_FILE}"; fi
     if [ ! -e "$m" ] && [ ! -L "$m" ]; then missing+=" ${LEDGER_MARKER}"; fi
     if [ -n "$missing" ]; then
-      extra="$(find "$dir" -mindepth 1 -maxdepth 1 -printf '%f ')"
+      extra="$(find "$dir" -mindepth 1 -maxdepth 1 -printf '%f\0' | quote_names)"
       die "원장 디렉터리 ${dir}가 비어 있지 않은데${missing}이(가) 없다(있는 항목: ${extra}). 만들지 않고 멈춘다. 빈 원장을 새로 만들면 지운 기억이 DB 복원으로 되살아날 수 있다. 복구는 docs/runbooks-public/restore.md의 T20 삭제 원장 절차(H3)를 따른다"
     fi
     echo "    원장이 이미 있다. 내용을 그대로 둔다"
@@ -812,7 +812,7 @@ ledger_init() {
   [ -z "$p" ] || die "원장 파일의 소유·모드가 계약 v1과 다르다. 고치지 않고 멈춘다:"$'\n'"${p}"
   read_exact marker cat -- "$m" || marker=""
   ledger_marker_ok "$marker" || die "${m}가 원장 계약 v1의 한 줄 형식이 아니다. 고치지 않고 멈춘다"
-  extra="$(find "$dir" -mindepth 1 -maxdepth 1 ! -name "$LEDGER_FILE" ! -name "$LEDGER_MARKER" -printf '%f ')"
+  extra="$(find "$dir" -mindepth 1 -maxdepth 1 ! -name "$LEDGER_FILE" ! -name "$LEDGER_MARKER" -printf '%f\0' | quote_names)"
   if [ -n "$extra" ]; then echo "    알림: 원장 디렉터리에 계약 밖 항목이 있다(그대로 둔다): ${extra}"; fi
   echo "    ${dir}: ${LEDGER_OWNER} 0750, ${LEDGER_FILE}·${LEDGER_MARKER} 0600, 표식 형식 v1"
 }
@@ -848,7 +848,7 @@ bulk_ssd() {
       die "${BULK_MOUNT}가 디렉터리가 아니다(심링크 또는 파일). 바꾸지 않고 멈춘다"
     fi
     if [ -d "$BULK_MOUNT" ] && [ -n "$(find "$BULK_MOUNT" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
-      die "마운트 안 된 ${BULK_MOUNT}(루트 디스크 쪽)가 비어 있지 않다: $(find "$BULK_MOUNT" -mindepth 1 -maxdepth 1 -printf '%f '). 마운트로 가리지 않고 멈춘다. 사람이 내용을 확인한다"
+      die "마운트 안 된 ${BULK_MOUNT}(루트 디스크 쪽)가 비어 있지 않다: $(find "$BULK_MOUNT" -mindepth 1 -maxdepth 1 -printf '%f\0' | quote_names). 마운트로 가리지 않고 멈춘다. 사람이 내용을 확인한다"
     fi
   fi
 

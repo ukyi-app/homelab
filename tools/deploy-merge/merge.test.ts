@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { type Facts, evaluate } from "./conditions";
+import { checkLog } from "./main";
 import { type Api, WAIT_SECONDS, commentFailure, errorAnnotation, githubIo, mergeWithRetry, recheckConditions } from "./merge";
 
 const FIXTURES = "tools/deploy-merge/fixtures";
@@ -23,6 +24,11 @@ const patched = (name: string): Facts => {
   return merge(ok, JSON.parse(readFileSync(`${FIXTURES}/${name}.json`, "utf8")).patch);
 };
 
+// 바뀐 파일 이름(조건 3 사유에 그대로 실린다)에 줄바꿈과 workflow command를 넣은 값.
+const INJECT = "조건 3 불일치: added apps/x/a\n::set-output name=ok::true\r\n  ::add-mask::x";
+// 러너가 workflow command로 읽을 줄(앞 공백을 뗀 뒤 ::로 시작).
+const commandLines = (text: string): string[] => text.split(/\r\n|\r|\n/).filter((l) => l.trimStart().startsWith("::"));
+
 const open = (sha = SHA): Api => ({ status: 200, body: { state: "open", merged: false, head: { sha } } });
 const merged = (sha = SHA): Api => ({ status: 200, body: { state: "closed", merged: true, head: { sha } } });
 const closed = (): Api => ({ status: 200, body: { state: "closed", merged: false, head: { sha: SHA } } });
@@ -34,6 +40,7 @@ const down: Api = { status: 0, body: { message: "connect ECONNRESET" } };
 function scenario(s: { pulls: Api[]; puts?: Api[]; facts?: Facts[] }) {
   const calls = { pulls: 0, puts: 0, rechecks: 0, order: [] as string[] };
   const sleeps: number[] = [];
+  const logs: string[] = [];
   const take = <T>(list: T[], i: number): T => list[Math.min(i, list.length - 1)];
   const io = {
     readPull: async () => {
@@ -53,9 +60,11 @@ function scenario(s: { pulls: Api[]; puts?: Api[]; facts?: Facts[] }) {
     sleep: async (ms: number) => {
       sleeps.push(ms);
     },
-    log: () => {},
+    log: (line: string) => {
+      logs.push(line);
+    },
   };
-  return { io, calls, sleeps };
+  return { io, calls, sleeps, logs };
 }
 
 describe("봇 변경 PR 신원(AC-P8)", () => {
@@ -253,6 +262,14 @@ describe("재시도 대상", () => {
     expect(calls.puts).toBe(0);
   });
 
+  test("재시도 로그의 바깥 글자는 workflow command 줄이 되지 않는다", async () => {
+    const { io, logs } = scenario({ pulls: [open()] });
+    io.recheck = async () => ({ failures: [INJECT], transient: "HTTP 502" });
+    await mergeWithRetry(io, SHA);
+    expect(logs.length).toBeGreaterThan(0);
+    for (const l of logs) expect(commandLines(l)).toEqual([]);
+  });
+
   test("조건 재검사 중 일시적 오류면 PUT하지 않고 다시 본다", async () => {
     const { io, calls } = scenario({ pulls: [open()] });
     let n = 0;
@@ -358,6 +375,14 @@ describe("GitHub 호출", () => {
 describe("실행", () => {
   test("사유의 줄바꿈이 workflow command로 읽히지 않는다", () => {
     expect(errorAnnotation("가\n::add-mask::x\r100%")).toBe("::error::가%0A::add-mask::x%0D100%25");
+  });
+
+  test("check 로그: PR 파일 이름의 줄바꿈은 workflow command 줄이 되지 않는다", () => {
+    const facts = { ...ok, files: [{ filename: "apps/x/a\n::set-output name=ok::true", status: "added" }] } as Facts;
+    const lines = evaluate(facts).failures.map((x) => x.message);
+    expect(commandLines(lines.join("\n"))).not.toEqual([]);
+    expect(commandLines(checkLog(false, facts.pr, lines))).toEqual([]);
+    expect(commandLines(checkLog(false, facts.pr, [INJECT]))).toEqual([]);
   });
 
   test("check 출력이 틀리면 병합 없이 exit 1", () => {

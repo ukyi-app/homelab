@@ -481,6 +481,13 @@ stat_problem() {
   [ "$got" = "$expect" ] || printf '%s: %s (기대 %s)\n' "$5" "${got:-없음}" "$expect"
 }
 
+# quote_names: find -printf '%f\0'가 낸 NUL 구분 이름을 이름마다 %q로 인용해 한 줄로 낸다. 원장 디렉터리 같은 곳의 이름은
+# 봇 uid가 정한다. 그대로 sudo 터미널에 내면 이름 속 ESC 시퀀스가 화면을 지우거나 꾸민다. %q는 제어 문자를 $'\E…' 꼴 글자로 바꾼다.
+quote_names() {
+  local name
+  while IFS= read -r -d '' name; do printf '%q ' "$name"; done
+}
+
 # utc_second_ok <시각>: YYYY-MM-DDTHH:MM:SSZ 꼴의 시각이 달력에 있는 UTC 초이면 0. 두 표식 판정이 같이 쓴다.
 # 꼴만으로는 02-30·13월·24:00 같은 달력 밖 값이 통과한다. date가 그런 값을 거절하거나 다음 날로 넘기므로,
 # 파싱한 뒤 같은 문자열로 돌아오는지(왕복) 본다. 두 표식 모두 봇이 같은 왕복을 거쳐야 받는다.
