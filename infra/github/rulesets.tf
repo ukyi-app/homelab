@@ -215,9 +215,9 @@ resource "github_repository_ruleset" "release_tags_create" {
 }
 
 # D3. 버전 태그와 같은 이름의 브랜치는 아무도 만들거나 갱신하지 못한다. bypass 없음(관리자 포함). 삭제는 막지 않는다.
-# ApplicationSet은 차트를 짧은 이름(app-chart-v1.5.0)으로 가리키는데 Argo CD는 짧은 이름을 같은 이름의 브랜치로도 풀 수 있다.
-# 그러면 ci가 refs/tags/로 렌더해 검사한 차트 대신 PR·리뷰를 거치지 않은 브랜치의 차트가 배포된다. D1·D2는 target이 tag라
-# 브랜치를 보지 않는다.
+# Argo CD는 짧은 targetRevision(app-chart-v1.5.0)을 같은 이름의 브랜치로도 풀 수 있다. 그러면 ci가 refs/tags/로 렌더해
+# 검사한 차트 대신 PR·리뷰를 거치지 않은 브랜치의 차트가 배포된다. ApplicationSet은 전체 ref를 쓰고 ci가 그것만 받지만,
+# 짧은 이름이 다시 들어오는 경우에도 서버 쪽에서 막는다. D1·D2는 target이 tag라 브랜치를 보지 않는다.
 resource "github_repository_ruleset" "release_name_branches" {
   repository  = local.homelab
   name        = "release-name-branches"

@@ -335,10 +335,10 @@ APPSET_RENDERERS.apps = (set, restore, attach) => {
     t.metadata?.name !== "{{ .values.app }}" ||
     t.spec?.destination?.namespace !== "app-{{ .values.app }}" ||
     src.path !== "platform/charts/app" ||
-    src.targetRevision !== "app-chart-v{{ .chartVersion }}" ||
+    src.targetRevision !== "refs/tags/app-chart-v{{ .chartVersion }}" ||
     t.spec?.sources !== undefined
   ) {
-    return "템플릿 이름·ns·source가 render.ts의 앱 렌더(app-<앱>, platform/charts/app@app-chart-v<chartVersion>)와 다르다";
+    return "템플릿 이름·ns·source가 render.ts의 앱 렌더(app-<앱>, platform/charts/app@refs/tags/app-chart-v<chartVersion>)와 다르다";
   }
   const patch = String(set.spec?.templatePatch ?? "");
   // 복구 스위치 주입은 끈 클러스터에만 있어야 한다. 켠 클러스터에 있으면 아래 5.가 재현하지 않는 값이 앱에 들어간다.
@@ -373,11 +373,11 @@ APPSET_RENDERERS.data = (set, restore, _attach) => {
     t.metadata?.name !== "{{ .values.app }}-data" ||
     t.spec?.destination?.namespace !== "app-{{ .values.app }}" ||
     src.path !== "platform/charts/app-data" ||
-    src.targetRevision !== "data-chart-v{{ .chartVersion }}" ||
+    src.targetRevision !== "refs/tags/data-chart-v{{ .chartVersion }}" ||
     JSON.stringify(src.helm) !== '{"releaseName":"{{ .values.app }}"}' ||
     t.spec?.sources !== undefined
   ) {
-    return "템플릿 이름·ns·source가 render.ts의 데이터 렌더(<앱>-data, 릴리스 <앱>, platform/charts/app-data@data-chart-v<chartVersion>)와 다르다";
+    return "템플릿 이름·ns·source가 render.ts의 데이터 렌더(<앱>-data, 릴리스 <앱>, platform/charts/app-data@refs/tags/data-chart-v<chartVersion>)와 다르다";
   }
   const patch = String(set.spec?.templatePatch ?? "");
   if (patch.includes(ES_PATCH_LINE) !== restore.externalSecretsOff) return "templatePatch의 복구 스위치 주입(externalSecrets)이 클러스터 값과 다르다";
@@ -520,8 +520,13 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
     // 태그 뒤에 바뀐 차트를 검사해 Argo CD가 실제로 쓰는 옛 차트를 놓친다.
     let srcDir = path;
     if (src.targetRevision !== "main") {
+      const rev = String(src.targetRevision);
+      if (!rev.startsWith("refs/tags/")) {
+        fail(where, `main이 아닌 revision은 태그의 전체 ref(refs/tags/...)여야 한다: ${rev}`);
+        return undefined;
+      }
       try {
-        srcDir = pathAtRevision(String(src.targetRevision), path, tmp);
+        srcDir = pathAtRevision(rev.slice("refs/tags/".length), path, tmp);
       } catch (e) {
         fail(where, (e as Error).message);
         return undefined;

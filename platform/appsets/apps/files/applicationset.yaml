@@ -57,7 +57,9 @@ spec:
       project: apps
       source:
         repoURL: https://github.com/ukyi-app/homelab
-        targetRevision: "app-chart-v{{ .chartVersion }}"
+        # 전체 ref로 쓴다. Argo CD는 짧은 이름을 ref 목록에서 이름이 처음 맞는 ref로 풀어, 같은 이름의 브랜치가 있으면
+        # 태그 대신 그 브랜치를 쓸 수 있다(서버 쪽은 infra/github ruleset release-name-branches가 그런 브랜치를 막는다).
+        targetRevision: "refs/tags/app-chart-v{{ .chartVersion }}"
         path: platform/charts/app
       destination:
         server: https://kubernetes.default.svc
