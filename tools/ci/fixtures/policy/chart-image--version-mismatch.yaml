@@ -1,0 +1,29 @@
+# check: chart-image
+# expect: fail
+# rule: chart-image
+# match: v2.14.0@sha256:<64 hex>(차트 2.14.0의 이미지)가 아니다: v2.13.0@
+# Renovate가 차트만 올리고 컨트롤러 이미지 고정값은 옛 버전에 남은 경우.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: external-secrets
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://charts.external-secrets.io
+    chart: external-secrets
+    targetRevision: 2.14.0
+    helm:
+      valuesObject:
+        image:
+          tag: v2.13.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        webhook:
+          image:
+            tag: v2.14.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        certController:
+          image:
+            tag: v2.14.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: external-secrets
