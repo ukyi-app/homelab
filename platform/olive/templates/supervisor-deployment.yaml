@@ -97,7 +97,7 @@ spec:
             # 지시 서명 키 파일이 든 디렉터리. 파일 이름은 진입점이 supervisor-signing.key로 정해 아래 signing 볼륨의 items가 맞춘다.
             - name: OLIVE_SIGNING_KEY_DIR
               value: /run/olive/signing
-            # 계정 묶음 디렉터리. 계정마다 하위 디렉터리 <별칭>/<키 이름> 파일이다(지금은 고정 계정 하나).
+            # 계정 묶음 디렉터리. 계정마다 하위 디렉터리 <별칭>/<키 이름> 파일이다. 붙이는 계정은 supervisor.account 하나다(여러 계정과 전환은 O17).
             - name: OLIVE_ACCOUNTS_DIR
               value: /run/olive/accounts
             # 정책 판 번호(values.yaml policy.revision). 실행기와 같은 helper라 값이 한 곳에서만 정해진다.

@@ -193,7 +193,7 @@ function botWords(cmd: BotAdminCommand): string[] {
       if ((cmd.action === "record" || cmd.action === "use") && (cmd.method === "subscription" || cmd.method === "api")) return ["account", cmd.action, id(BOT_ACCOUNT, cmd.account), cmd.method];
       break;
     case "olive-stop":
-      // 걸기·풀기(on·off)는 이 CLI에 아직 없다. 보기만 부른다.
+      // 보기(status)만 부른다. 걸기·풀기(on·off)는 현관 관리 진입점에서 내고, CLI로 옮기는 일은 D-21(걸기·풀기는 CLI 전용)의 남은 몫이다.
       if (cmd.action === "status") return ["olive-stop", "status"];
       break;
   }

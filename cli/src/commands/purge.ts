@@ -379,7 +379,7 @@ function steps(n: Names, dataFiles: string[]): Step[] {
         if ("problem" in base) return { state: "differs", action: "none", detail: base.problem, next: "GitHub 이력을 확인한 뒤 다시 실행한다(기준 시각 없이는 백업을 판단하지 않는다)" };
         const { date, removed, what } = base;
         const gone = goneAt(ctx, n, removed);
-        // 앞 단계(writes-stopped)가 apply에서 기록한 뒤 다시 읽힌다. plan과 첫 읽기에서는 아직 없다. apply 중에 여기까지 왔는데
+        // 앞 단계(writes-stopped)가 apply에서 기록한 뒤 다시 읽힌다. plan과 첫 읽기 때는 앞 단계가 기록하기 전이다. apply 중에 여기까지 왔는데
         // 없으면 앞 단계가 기록하지 않은 것이라 통과시키지 않고 멈춘다(hold는 plan에서는 알림으로만 보인다).
         if (!gone) return same("앱 워크로드 없음을 기록한 뒤, 그 뒤에 시작·완료한 백업을 본다", { hold: "폐기 확인 기록이 아직 없다" });
         const since = Math.max(removed, Date.parse(gone));

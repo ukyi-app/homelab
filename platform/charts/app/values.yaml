@@ -14,7 +14,7 @@ cache:
 # 캐시 Valkey(공식 차트 valkey, Chart.yaml의 cacheServer) 내부 값. 앱 values에 적지 않는다(ci가 막는다).
 # 데이터 차트(platform/charts/app-data)의 valkeyServer와 같은 이미지·인증 모양이다. 바꿀 때 둘을 함께 바꾼다.
 # 크기는 고정이다(설계 C.5.6 기본값): maxmemory 64mb, memory limit = 64 × 1.5 + 64 = 160Mi.
-# subchart 값은 템플릿으로 계산할 수 없어 앱마다 크기를 바꾸는 값은 아직 없다.
+# subchart 값은 템플릿으로 계산할 수 없어 앱마다 크기를 바꾸는 값을 두지 않는다.
 cacheServer:
   # Service·Deployment 이름이 <릴리스>-valkey = <앱>-valkey가 된다(앱 차트 연결 Secret의 주소).
   # 앱 이름에 valkey가 들어가면 차트가 릴리스 이름만 써서 앱 Service와 겹친다. _helpers.tpl이 막는다.
