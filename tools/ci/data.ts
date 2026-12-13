@@ -13,19 +13,35 @@ const ABSOLUTE_ALLOWED_PREFIX = "/platform/backup/";
 // root가 렌더한 platform/cnpg 아래 source(<Application>[클러스터]:platform/cnpg...), 그 차트의 시험 values(chart:cnpg/...).
 const ABSOLUTE_ALLOWED_ORIGINS = [/^data:/, /^chart:charts\/app-data\//, /:platform\/cnpg(\/|$)/, /^chart:cnpg(\/|$)/];
 
+// 키를 ESO v2.13.0 infisical provider와 Infisical이 읽는 대로 본다.
+// - 항목의 sourceRef.storeRef가 있으면 최상위 secretStoreRef 대신 그 store를 쓴다(client_manager.go).
+// - remoteRef.key·extract.key: /로 시작하면 store 폴더를 무시한 절대 경로, 아니면 store 폴더 아래 상대 경로다(getSecretAddress).
+// - find.path: ESO가 그대로 넘기고 Infisical이 앞에 /를 붙여 읽는다(platform → /platform). 그래서 늘 절대 경로다.
+// - 상대 키의 .·.. 성분은 ESO가 store 폴더와 합쳐 정리하므로(path.Join) 폴더 밖을 읽는다. 글자로는 안인지 알 수 없어 성분 자체를 거절한다.
 export function checkSecretPaths(docs: Doc[]): Violation[] {
   const out: Violation[] = [];
   for (const d of docs) {
     if (d.obj?.kind !== "ExternalSecret") continue;
-    const ref = d.obj.spec?.secretStoreRef ?? {};
-    if (ref.name !== APPS_STORE) continue;
-    const where = `${d.origin} ExternalSecret/${d.obj.metadata?.namespace ? `${d.obj.metadata.namespace}/` : ""}${d.obj.metadata?.name}`;
-    const keys: unknown[] = [
-      ...(d.obj.spec?.data ?? []).map((x: any) => x?.remoteRef?.key),
-      ...(d.obj.spec?.dataFrom ?? []).flatMap((x: any) => [x?.extract?.key, x?.find?.path]),
+    const top = d.obj.spec?.secretStoreRef?.name;
+    const storeOf = (x: any) => x?.sourceRef?.storeRef?.name ?? top;
+    const refs: { k: unknown; find: boolean; store: unknown }[] = [
+      ...(d.obj.spec?.data ?? []).map((x: any) => ({ k: x?.remoteRef?.key, find: false, store: storeOf(x) })),
+      ...(d.obj.spec?.dataFrom ?? []).flatMap((x: any) => [
+        { k: x?.extract?.key, find: false, store: storeOf(x) },
+        { k: x?.find?.path, find: true, store: storeOf(x) },
+      ]),
     ];
-    for (const k of keys) {
-      if (typeof k !== "string" || !k.startsWith("/")) continue;
+    const where = `${d.origin} ExternalSecret/${d.obj.metadata?.namespace ? `${d.obj.metadata.namespace}/` : ""}${d.obj.metadata?.name}`;
+    for (const r of refs) {
+      if (r.store !== APPS_STORE || typeof r.k !== "string") continue;
+      const segs = r.k.split("/").filter((s) => s !== "");
+      if (segs.some((s) => s === "." || s === "..")) {
+        out.push({ rule: "secret-path", where, message: `${APPS_STORE}의 키 ${r.k}에 . 또는 .. 성분이 있다(ESO가 store 폴더와 합쳐 정리해 폴더 밖을 읽는다)` });
+        continue;
+      }
+      if (!r.find && !r.k.startsWith("/")) continue;
+      // Infisical은 빈 성분을 지운 경로로 읽는다(//platform → /platform). find.path는 폴더라 끝에 /를 붙여 접두와 맞춘다.
+      const k = `/${segs.join("/")}${r.find ? "/" : ""}`;
       if (!k.startsWith(ABSOLUTE_ALLOWED_PREFIX)) {
         out.push({ rule: "secret-path", where, message: `${APPS_STORE}의 절대 키 ${k}는 ${ABSOLUTE_ALLOWED_PREFIX} 아래만 된다` });
       } else if (!ABSOLUTE_ALLOWED_ORIGINS.some((re) => re.test(d.origin))) {

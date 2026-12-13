@@ -1,0 +1,26 @@
+# check: revision
+# expect: fail
+# rule: revision
+# match: spec.sourceHydrator를 두지 않는다
+# sourceHydrator가 있으면 Argo CD는 source 대신 syncSource로 동기화한다. source만 보면 main이라 통과해 버린다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: x
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/ukyi-app/homelab
+    targetRevision: main
+    path: platform/x
+  sourceHydrator:
+    drySource:
+      repoURL: https://github.com/ukyi-app/homelab
+      targetRevision: main
+      path: platform/x
+    syncSource:
+      targetBranch: hydrated
+      path: platform/x
+  destination:
+    server: https://kubernetes.default.svc

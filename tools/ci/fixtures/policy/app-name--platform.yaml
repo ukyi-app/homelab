@@ -1,0 +1,19 @@
+# check: app-name
+# expect: fail
+# rule: app-name
+# match: Application 이름 traefik을 여럿이 만든다
+# 앱 디렉터리 apps/traefik은 ApplicationSet이 root의 Application traefik을 덮어쓰게 한다.
+# origin: app:traefik[prod]
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: traefik
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/ukyi-app/homelab
+    targetRevision: main
+    path: platform/traefik
+  destination:
+    server: https://kubernetes.default.svc
