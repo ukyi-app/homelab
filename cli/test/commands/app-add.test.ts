@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { passwordStep } from "../../src/commands/app-add";
 import { appValues, dataValues, describeFile, imageText, parseImage } from "../../src/commands/app-add-values";
+import { ATTESTATION_SIGNER } from "../../src/core/github";
 import { argvFor as infArgv } from "../../src/core/infisical";
 import { FAKE_PROJECT, FAKE_SECRETS, applyWith, expectNoSecrets, expectPlanReadOnly, ghGet, ghResponse, infisicalSet, kubectlRule, runCli, testCtx, type Resp, type Rule } from "../harness";
 import { APP_HEAD, ATTEST, DIGEST, appRepo, attestation, chartTags, createFolder, folders, homelab, imageYaml, infisicalList, noPr, prCreate, prOpen } from "../fixtures/app-add-world/world";
@@ -166,6 +167,16 @@ describe("app add", () => {
     }
   });
 
+  test("서명자 정규식은 app-build-vX.Y.Z 태그로 부른 실행만 받는다(중첩 태그 이름 거절)", () => {
+    // gh는 Go RE2로 맞춘다. 이 꼴(문자 집합, +, $)은 JS RegExp와 뜻이 같다.
+    const signer = new RegExp(ATTESTATION_SIGNER);
+    const at = (ref: string) => `https://github.com/ukyi-app/homelab/.github/workflows/app-build.yaml@${ref}`;
+    expect(signer.test(at("refs/tags/app-build-v1.0.1"))).toBe(true);
+    for (const ref of ["refs/tags/app-build-v1.0.1/x", "refs/tags/app-build-v9/x", "refs/tags/app-build-v1.0.1-rc", "refs/heads/app-build-v1.0.1"]) {
+      expect(signer.test(at(ref))).toBe(false);
+    }
+  });
+
   test("서명 검증: 자동 병합(deploy-merge)과 같은 서명자·main·커밋·runner 조건을 글자 그대로 넘긴다(F-841ae2fbcc)", async () => {
     const r = await runCli([...ARGS, "--json"], newWorld());
     expect(r.code).toBe(0);
@@ -174,7 +185,7 @@ describe("app add", () => {
       [
         "gh", "attestation", "verify", `oci://ghcr.io/ukyi-app/memo@${DIGEST}`,
         "--repo", "ukyi-app/memo",
-        "--cert-identity-regex", "^https://github\\.com/ukyi-app/homelab/\\.github/workflows/app-build\\.yaml@refs/tags/app-build-v",
+        "--cert-identity-regex", "^https://github\\.com/ukyi-app/homelab/\\.github/workflows/app-build\\.yaml@refs/tags/app-build-v[0-9]+\\.[0-9]+\\.[0-9]+$",
         "--source-ref", "refs/heads/main",
         "--source-digest", APP_HEAD,
         "--deny-self-hosted-runners",

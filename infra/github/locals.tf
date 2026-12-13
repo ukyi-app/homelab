@@ -23,18 +23,25 @@ locals {
   # 필수 검사 ci의 출처 GitHub Actions App(integration ID 15368, 라이브 ruleset ci에서 확인).
   github_actions_app = 15368
 
-  release_tags = ["refs/tags/app-chart-v*", "refs/tags/data-chart-v*", "refs/tags/app-build-v*"]
+  # 버전 이름(차트·빌드 태그). 태그 ruleset D1·D2의 대상과, 같은 이름의 브랜치를 막는 D3의 대상이 이 목록 하나에서 나온다.
+  # GitHub은 ref 패턴을 File.fnmatch(FNM_PATHNAME)로 맞춰 `*`가 `/`를 넘지 않는다. 이름 뒤 `/**/*`가 `app-build-v1/x` 같은
+  # 중첩 이름까지 덮는다(deploy-branches와 같은 함정). 배포 키 identity의 job_workflow_ref glob(`app-build-v*`)은 Infisical 쪽
+  # 규칙이라, 그 glob이 `/`를 넘더라도 관리자 밖 신원이 그런 태그를 만들 수 없게 여기서 막는다.
+  release_names    = ["app-chart-v*", "data-chart-v*", "app-build-v*"]
+  release_tags     = flatten([for n in local.release_names : ["refs/tags/${n}", "refs/tags/${n}/**/*"]])
+  release_branches = flatten([for n in local.release_names : ["refs/heads/${n}", "refs/heads/${n}/**/*"]])
 
   # guard 4의 bypass 허용 목록. "<actor_type>:<actor_id>:<bypass_mode>". exempt는 어디에도 두지 않는다.
   # homelab의 E는 여기 없다. E의 bypass는 bypass_bot_branches가 bot_branches_bypass로 본다. writer App을 이 표에 넣으면
   # guard 4가 main·deploy에 복사된 bypass를 통과시킨다.
   homelab_bypass = {
-    "main-interim"        = ["RepositoryRole:${local.admin_role}:pull_request"]
-    "main-checks"         = []
-    "main-review"         = ["Integration:${var.homelab_merge_app_id}:pull_request", "RepositoryRole:${local.admin_role}:pull_request"]
-    "deploy-branches"     = ["Integration:${var.homelab_deploy_app_id}:always"]
-    "release-tags-lock"   = []
-    "release-tags-create" = ["RepositoryRole:${local.admin_role}:always"]
+    "main-interim"          = ["RepositoryRole:${local.admin_role}:pull_request"]
+    "main-checks"           = []
+    "main-review"           = ["Integration:${var.homelab_merge_app_id}:pull_request", "RepositoryRole:${local.admin_role}:pull_request"]
+    "deploy-branches"       = ["Integration:${var.homelab_deploy_app_id}:always"]
+    "release-tags-lock"     = []
+    "release-tags-create"   = ["RepositoryRole:${local.admin_role}:always"]
+    "release-name-branches" = []
   }
   app_main_bypass     = ["RepositoryRole:${local.admin_role}:pull_request"]
   bot_branches_bypass = ["Integration:${var.homelab_writer_app_id}:always"]

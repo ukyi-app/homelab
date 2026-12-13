@@ -38,10 +38,11 @@ function call(exec: Exec, argv: string[], what: string, input?: string): GhRespo
   return parse(r.stdout, what);
 }
 
-// build provenance 서명자: homelab의 재사용 워크플로 app-build.yaml을 태그 app-build-v*로 부른 실행만 받는다.
+// build provenance 서명자: homelab의 재사용 워크플로 app-build.yaml을 태그 app-build-vX.Y.Z로 부른 실행만 받는다. 끝을 고정해
+// 중첩 태그(app-build-v1/x)로 부른 실행은 받지 않는다(태그 ruleset이 막지만 소비자도 접두만 믿지 않는다).
 // 자동 병합(tools/deploy-merge/main.ts의 SIGNER)과 같은 조건이어야 한다. ci 단계 `attestation args`가 두 쪽의 argv 전체를 대조한다
 // (tools/ci/attestation-args.ts).
-export const ATTESTATION_SIGNER = "^https://github\\.com/ukyi-app/homelab/\\.github/workflows/app-build\\.yaml@refs/tags/app-build-v";
+export const ATTESTATION_SIGNER = "^https://github\\.com/ukyi-app/homelab/\\.github/workflows/app-build\\.yaml@refs/tags/app-build-v[0-9]+\\.[0-9]+\\.[0-9]+$";
 
 // argv 꼴. 시험 장치도 이 함수로 스텁 규칙을 만든다.
 export const argvFor = {

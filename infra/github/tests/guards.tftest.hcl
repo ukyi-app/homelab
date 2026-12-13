@@ -50,7 +50,7 @@ override_data {
 
 override_data {
   target = data.github_rest_api.rulesets_homelab
-  values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"bot-branches\"}]" }
+  values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"bot-branches\"}]" }
 }
 
 override_data {
@@ -100,6 +100,11 @@ override_data {
 }
 
 override_data {
+  target = data.github_rest_api.bypass_homelab["release-name-branches"]
+  values = { code = 200, body = "{\"bypass_actors\":[]}" }
+}
+
+override_data {
   target = data.github_rest_api.bypass_app
   values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"pull_request\"}]}" }
 }
@@ -112,6 +117,11 @@ override_data {
 override_data {
   target = data.github_rest_api.codeowners_content
   values = { code = 200, body = "{\"content\":\"IyDsvZTrk5wg7IaM7Jyg7J6QCiogQHVra2llZQo=\"}" }
+}
+
+override_data {
+  target = data.github_rest_api.codeowners_shadow
+  values = { code = 404, body = "{\"message\":\"Not Found\"}" }
 }
 
 override_data {
@@ -349,7 +359,7 @@ run "g3_extra_ruleset" {
   state_key = "g3_extra_ruleset"
   override_data {
     target = data.github_rest_api.rulesets_homelab
-    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"bot-branches\"},{\"name\":\"probe\"}]" }
+    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"bot-branches\"},{\"name\":\"probe\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_homelab]
 }
@@ -360,7 +370,7 @@ run "g3_duplicate_name" {
   state_key = "g3_duplicate_name"
   override_data {
     target = data.github_rest_api.rulesets_homelab
-    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"bot-branches\"}]" }
+    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"bot-branches\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_homelab]
 }
@@ -370,7 +380,7 @@ run "g3_homelab_without_bot_branches" {
   command = plan
   override_data {
     target = data.github_rest_api.rulesets_homelab
-    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"}]" }
+    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_homelab]
 }
@@ -379,7 +389,7 @@ run "g3_homelab_duplicate_bot_branches" {
   command = plan
   override_data {
     target = data.github_rest_api.rulesets_homelab
-    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"bot-branches\"},{\"name\":\"bot-branches\"}]" }
+    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"bot-branches\"},{\"name\":\"bot-branches\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_homelab]
 }
@@ -389,7 +399,7 @@ run "g3_homelab_any_order" {
   command = plan
   override_data {
     target = data.github_rest_api.rulesets_homelab
-    values = { code = 200, body = "[{\"name\":\"bot-branches\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-tags-lock\"},{\"name\":\"deploy-branches\"},{\"name\":\"main-review\"},{\"name\":\"main-checks\"},{\"name\":\"main-interim\"}]" }
+    values = { code = 200, body = "[{\"name\":\"bot-branches\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"deploy-branches\"},{\"name\":\"main-review\"},{\"name\":\"main-checks\"},{\"name\":\"main-interim\"}]" }
   }
 }
 
@@ -406,7 +416,7 @@ run "g3_homelab_waits_for_bot_branches_change" {
   }
   override_data {
     target = data.github_rest_api.rulesets_homelab
-    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"}]" }
+    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"}]" }
   }
 }
 
@@ -507,6 +517,16 @@ run "g4_checks_bypass" {
   override_data {
     target = data.github_rest_api.bypass_homelab["main-checks"]
     values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"pull_request\"}]}" }
+  }
+  expect_failures = [data.github_rest_api.bypass_homelab]
+}
+
+run "g4_release_name_branches_bypass" {
+  # 같은 이름의 브랜치 금지(D3)에 관리자 bypass가 생기면 관리자 쪽 신원이 태그 이름의 브랜치를 만들 수 있다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.bypass_homelab["release-name-branches"]
+    values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"always\"}]}" }
   }
   expect_failures = [data.github_rest_api.bypass_homelab]
 }
@@ -871,6 +891,16 @@ run "g5_codeowners_partial" {
     values = { code = 200, body = "{\"content\":\"L2RvY3MvIEB1a2tpZWUK\"}" }
   }
   expect_failures = [data.github_rest_api.codeowners_content]
+}
+
+run "g5_codeowners_shadowed" {
+  # homelab 루트 CODEOWNERS는 그대로인데 앞 순서의 .github/CODEOWNERS가 생겼다. GitHub은 .github/ 쪽을 쓴다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.codeowners_shadow["homelab:.github/CODEOWNERS"]
+    values = { code = 200, body = "{\"content\":\"IyDso7zshJ3rp4wK\"}" }
+  }
+  expect_failures = [data.github_rest_api.codeowners_shadow]
 }
 
 run "g5_codeowners_override" {

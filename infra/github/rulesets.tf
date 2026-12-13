@@ -1,4 +1,4 @@
-# homelab ruleset 여섯(설계 C.4.7 서버 쪽 장치)과 E. 여섯은 지우지 않고 enforcement를 disabled로만 끈다. 정답은 이 HCL이다.
+# homelab ruleset 일곱(설계 C.4.7 서버 쪽 장치)과 E. 일곱은 지우지 않고 enforcement를 disabled로만 끈다. 정답은 이 HCL이다.
 # 콘솔·gh api로 바꾸면 다음 verify가 차이(exit 2)나 guard 오류(exit 1)로 보인다.
 
 # 임시 ruleset(E1, gh api로 만듦). E5 1단계에서 active 그대로 import하고, ruleset B가 main에 걸린 것을 확인한 뒤
@@ -207,6 +207,33 @@ resource "github_repository_ruleset" "release_tags_create" {
 
   rules {
     creation = true
+  }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# D3. 버전 태그와 같은 이름의 브랜치는 아무도 만들거나 갱신하지 못한다. bypass 없음(관리자 포함). 삭제는 막지 않는다.
+# ApplicationSet은 차트를 짧은 이름(app-chart-v1.5.0)으로 가리키는데 Argo CD는 짧은 이름을 같은 이름의 브랜치로도 풀 수 있다.
+# 그러면 ci가 refs/tags/로 렌더해 검사한 차트 대신 PR·리뷰를 거치지 않은 브랜치의 차트가 배포된다. D1·D2는 target이 tag라
+# 브랜치를 보지 않는다.
+resource "github_repository_ruleset" "release_name_branches" {
+  repository  = local.homelab
+  name        = "release-name-branches"
+  target      = "branch"
+  enforcement = "active"
+
+  conditions {
+    ref_name {
+      include = local.release_branches
+      exclude = []
+    }
+  }
+
+  rules {
+    creation = true
+    update   = true
   }
 
   lifecycle {
