@@ -1,0 +1,30 @@
+# check: chart-image
+# expect: fail
+# rule: chart-image
+# match: (차트 2.13.0의 이미지)가 아니다: undefined
+# 한 곳이라도 고정이 빠지면 그 이미지는 차트 기본값(digest 없는 태그)으로 뜬다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: external-secrets
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://charts.external-secrets.io
+    chart: external-secrets
+    targetRevision: 2.13.0
+    helm:
+      valuesObject:
+        image:
+          tag: v2.13.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        webhook:
+          image:
+            tag: v2.13.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        certController:
+          resources:
+            requests:
+              cpu: 10m
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: external-secrets

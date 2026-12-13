@@ -13,7 +13,7 @@ import { CLAIM_RULES, checkCommentClaims, scanned } from "./comment-claims";
 import { checkPgAclOrder, checkSecretPaths, checkValkeyWiring, checkVendoredCharts } from "./data";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
 import { checkOliveFixtures, checkOliveIsolation, checkOliveTargets, oliveInput } from "./olive";
-import { checkAll, checkAppNames, checkBotSlotLastWave, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, readTailnetPolicy } from "./policy";
+import { checkAll, checkAppNames, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, readTailnetPolicy } from "./policy";
 import { appKeysError, helmTemplate, kubeconform, parseRendered, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
 import { FRONT_RAW, FRONT_RAW_ENV_CM, FRONT_RAW_SC, checkVolumes, claimMountErrors } from "./volume";
@@ -900,6 +900,7 @@ const steps: Step[] = [
         sandbox: checkSandbox,
         "secret-path": checkSecretPaths,
         "app-name": checkAppNames,
+        "chart-image": checkChartImages,
         "pg-acl-order": checkPgAclOrder,
         volume: checkVolumes,
       };

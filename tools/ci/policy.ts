@@ -194,6 +194,36 @@ function checkRevision(where: string, src: any, out: Violation[]): void {
   if (rev !== "main") out.push({ rule: "revision", where, message: `자기 저장소 참조의 revision이 main이 아니다: ${rev} (L31)` });
 }
 
+// 외부 차트 가운데 digest 칸이 없어 이미지를 values의 tag에 "<태그>@sha256:<digest>"로 고정하는 차트와, 그 태그를 차트 버전에서 구하는 식.
+// 외부 차트는 렌더하지 않아(위 checkRevision 주석) L27 digest 검사가 이 이미지에 닿지 않는다. Renovate(argocd 매니저)는
+// targetRevision만 올리므로, 태그가 옛 버전에 남으면 새 차트의 CRD를 옛 컨트롤러가 다룬다. 그래서 태그를 차트 버전과 대조한다.
+// digest가 그 태그의 것인지는 외부 레지스트리 조회라 보지 않는다.
+const CHART_IMAGES: Record<string, { tag: (rev: string) => string; paths: string[][] }> = {
+  // ESO 차트는 appVersion이 v + 차트 버전이고, 컨트롤러·webhook·cert-controller가 같은 이미지다(platform/root/templates/external-secrets.yaml).
+  "https://charts.external-secrets.io external-secrets": {
+    tag: (rev) => `v${rev}`,
+    paths: [["image", "tag"], ["webhook", "image", "tag"], ["certController", "image", "tag"]],
+  },
+};
+
+export function checkChartImages(docs: Doc[]): Violation[] {
+  const out: Violation[] = [];
+  for (const d of expand(docs)) {
+    if (d.obj.kind !== "Application" || !d.obj.apiVersion?.startsWith("argoproj.io/")) continue;
+    for (const s of effectiveSources(d.obj.spec)) {
+      const rule = CHART_IMAGES[`${s?.repoURL} ${s?.chart}`];
+      if (!rule) continue;
+      const want = rule.tag(String(s.targetRevision));
+      for (const p of rule.paths) {
+        const got = p.reduce((o: any, k) => o?.[k], s.helm?.valuesObject);
+        const m = typeof got === "string" ? got.match(/^(.+)@sha256:[0-9a-f]{64}$/) : null;
+        if (m?.[1] !== want) out.push({ rule: "chart-image", where: `${id(d)} ${s.chart} ${p.join(".")}`, message: `이미지 태그가 ${want}@sha256:<64 hex>(차트 ${s.targetRevision}의 이미지)가 아니다: ${got}` });
+      }
+    }
+  }
+  return out;
+}
+
 function walkGenerators(gens: any[] | undefined, where: string, out: Violation[]): void {
   for (const g of gens ?? []) {
     if (g.git) checkRevision(`${where} generator.git`, g.git, out);
@@ -763,6 +793,7 @@ export function checkAppNames(docs: Doc[]): Violation[] {
 export function checkAll(docs: Doc[]): Violation[] {
   return [
     ...checkAppNames(docs),
+    ...checkChartImages(docs),
     ...checkNoSecrets(docs),
     ...checkWorkloads(docs),
     ...checkRevisions(docs),
