@@ -8,7 +8,7 @@
 // 실패 job만 재실행하면 check 판정이 재사용되므로, 조건 9개는 첫 시도를 포함해 PUT 직전마다 다시 본다.
 import { readFileSync } from "node:fs";
 import { evaluate } from "./conditions";
-import { gather } from "./main";
+import { gather, logField } from "./main";
 
 const API = "https://api.github.com";
 const HOMELAB = "ukyi-app/homelab";
@@ -93,7 +93,7 @@ export async function mergeWithRetry(io: Io, sha: string, waits: number[] = WAIT
       }
     }
 
-    io.log(`${round + 1}번째 시도 실패(${last}). ${waits[round]}초 뒤 다시 본다.`);
+    io.log(`${round + 1}번째 시도 실패(${logField(last)}). ${waits[round]}초 뒤 다시 본다.`);
     await io.sleep(waits[round] * 1000);
   }
 }
@@ -170,7 +170,7 @@ export function githubIo(o: { pr: number; sha: string; readToken: string; mergeT
 
 // 사유에는 API 메시지와 PR의 파일 이름이 들어간다. 줄바꿈을 살려 두면 뒷줄이 workflow command로 읽힌다.
 export function errorAnnotation(reason: string): string {
-  return `::error::${reason.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")}`;
+  return `::error::${logField(reason)}`;
 }
 
 // 사유는 run 로그만으로는 PR에서 보이지 않아(workflow_run 실행은 PR 검사 목록에 없다) 댓글로도 남긴다.
@@ -178,7 +178,7 @@ export function errorAnnotation(reason: string): string {
 export async function commentFailure(pr: number, sha: string, outcome: Outcome, mergeToken: string): Promise<void> {
   const body = `${MARKER}\n자동 병합을 끝내지 못했다(${outcome.kind}, 검사한 head ${sha}). 사람이 보고 판단한다.\n\n${outcome.reason}`;
   const r = await call(`repos/${HOMELAB}/issues/${pr}/comments`, mergeToken, { method: "POST", body: JSON.stringify({ body }) });
-  if (r.status >= 300 || r.status === 0) console.log(`댓글 실패: ${describe(r)}`);
+  if (r.status >= 300 || r.status === 0) console.log(`댓글 실패: ${logField(describe(r))}`);
 }
 
 async function main(): Promise<number> {

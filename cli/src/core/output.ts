@@ -48,21 +48,21 @@ export function renderHuman(r: Result): string {
   const lines: string[] = [];
   const head = r.title ?? (r.mode === "plan" ? "계획 (아무것도 바꾸지 않았다)" : r.mode === "apply" ? "실행" : `homelab ${r.command}${r.app ? ` ${r.app}` : ""}`);
   lines.push(head);
-  const col = Math.max(0, ...r.steps.map((s) => width(s.target)));
+  // 단계·주의·실패 문구에도 바깥 입력(GitHub 디렉터리 이름, kubectl stderr 첫 줄)이 실린다. body처럼 모든 줄을 safeBody로 내고
+  // 칸 너비는 바꾼 글자로 잰다.
+  const targets = r.steps.map((s) => safeBody(s.target));
+  const col = Math.max(0, ...targets.map((t) => width(t)));
   const num = String(r.steps.length).length;
   r.steps.forEach((s, i) => {
     // plan은 결과가 없고, 읽기 명령은 실패만 표시한다.
     const label = r.mode === "apply" || (r.mode === "read" && s.result === "failed") ? SUFFIX[s.result] : undefined;
-    lines.push(`  ${String(i + 1).padStart(num)} ${s.target}${" ".repeat(col - width(s.target))}   ${s.detail}${label ? ` (${label})` : ""}`);
+    lines.push(`  ${String(i + 1).padStart(num)} ${targets[i]}${" ".repeat(col - width(targets[i]))}   ${s.detail}${label ? ` (${label})` : ""}`);
   });
-  if (r.body !== undefined) {
-    const b = safeBody(r.body);
-    lines.push(b.endsWith("\n") ? b.slice(0, -1) : b);
-  }
+  if (r.body !== undefined) lines.push(r.body.endsWith("\n") ? r.body.slice(0, -1) : r.body);
   for (const n of r.notes) lines.push(`주의: ${n}`);
   if (r.error) lines.push(`실패: ${r.error.message}`);
   lines.push(`다음: ${r.next ?? "없음"}`);
-  return lines.join("\n") + "\n";
+  return lines.map(safeBody).join("\n") + "\n";
 }
 
 // clack 글 꼴을 문자열로 받는다. clack은 output에 바로 쓰므로 모았다가 이 계층의 writeStdout·writeStderr로 낸다
@@ -72,6 +72,11 @@ function clackText(draw: (output: Writable) => void): string {
   const out = { write: (s: string) => ((text += s), true), columns: screenSize().cols, isTTY: true, on: () => out, off: () => out };
   draw(out as unknown as Writable);
   return text;
+}
+
+// 요약 없는 명령의 진행 줄 하나(stderr). 단계 detail이 실려 stepLine과 같이 거른다.
+export function progressLine(text: string): string {
+  return `${safeBody(text)}\n`;
 }
 
 // 터미널 요약의 진행 줄 하나(stderr).

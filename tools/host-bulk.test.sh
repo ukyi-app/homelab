@@ -343,9 +343,18 @@ if [ ! -e "$L/deletions.jsonl" ]; then pass "원장 파일 없음: 빈 원장을
 
 existing other-only
 L="$(LD "$D")"
-touch "$L/stray"
+touch "$L/stray" "$L/$(printf 'x\033[2Jy')"
 run_install "$D"
 expect "비어 있지 않은데 둘 다 없음(다른 파일만): 멈춤" "$D" rc:1 "out: deletions.jsonl ledger.json이(가) 없다" "out:stray"
+# 항목 이름은 봇 uid가 정한다. 이름 속 ESC가 sudo 터미널에 그대로 나가면 화면을 지우거나 꾸민다.
+expect "멈춤 문구의 항목 이름: 제어 문자를 인용해 낸다" "$D" "!out:"$'\033' "out:x\\E[2Jy"
+
+new_case extra-ctrl
+run_install "$D"
+L="$(LD "$D")"
+touch "$L/$(printf 'n\033]0;t\007')"
+run_install "$D"
+expect "계약 밖 항목 알림의 이름: 제어 문자를 인용해 낸다" "$D" rc:0 "out:계약 밖 항목이 있다" "!out:"$'\033' "!out:"$'\007'
 
 existing bad-mode
 L="$(LD "$D")"

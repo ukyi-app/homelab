@@ -7,6 +7,12 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { CODEOWNERS_PATHS, type Facts, appFromBranch, evaluate } from "./conditions";
 
+// 로그 줄에 바깥 글자(PR의 파일 이름, gh·API 메시지)를 넣을 때 쓴다. 줄바꿈을 살려 두면 뒷줄이 workflow command
+// (::error::·::add-mask::·::stop-commands:: 등)로 읽힌다. %도 바꿔야 원래 글자에 있던 %0A와 가를 수 있다.
+export function logField(s: string): string {
+  return s.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+}
+
 const API = "https://api.github.com";
 const HOMELAB = "ukyi-app/homelab";
 const MARKER = "<!-- deploy-merge -->";
@@ -102,7 +108,7 @@ export function verifyAttestation(app: string, digest: string, revision: string)
     { stdout: "pipe", stderr: "pipe", env: process.env },
   );
   console.log(`gh attestation verify: exit ${p.exitCode}`);
-  if (p.exitCode !== 0) console.log(p.stderr.toString().trim());
+  if (p.exitCode !== 0) console.log(logField(p.stderr.toString().trim()));
   return p.exitCode === 0;
 }
 
@@ -189,6 +195,11 @@ async function comment(pr: number, text: string): Promise<void> {
   if (r.status >= 300) console.log(`댓글 실패: HTTP ${r.status}`);
 }
 
+// check 단계의 로그. 실패 줄은 우리가 만든 머리 뒤에 바깥 글자(파일 이름)가 붙으므로 줄마다 logField를 거친다.
+export function checkLog(ok: boolean, pr: Facts["pr"], lines: string[]): string {
+  return ok ? `병합 대상: PR #${pr?.number} ${pr?.headSha}` : [`병합하지 않음(PR #${pr?.number ?? "없음"})`, ...lines.map(logField)].join("\n");
+}
+
 async function main(): Promise<number> {
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH ?? "", "utf8"));
   const facts = await gather(event);
@@ -199,7 +210,7 @@ async function main(): Promise<number> {
   if (out) appendFileSync(out, `ok=${ok}\npr=${pr?.number ?? ""}\nsha=${pr?.headSha ?? ""}\n`);
 
   const lines = verdict.failures.map((x) => `- 조건 ${x.cond} 불일치: ${x.message}`);
-  console.log(ok ? `병합 대상: PR #${pr?.number} ${pr?.headSha}` : `병합하지 않음(PR #${pr?.number ?? "없음"})\n${lines.join("\n")}`);
+  console.log(checkLog(ok, pr, lines));
   if (!ok && pr && facts.deployBotId > 0 && pr.userId === facts.deployBotId) {
     await comment(pr.number, `자동 병합 조건 불일치로 병합하지 않았다(검사한 head ${pr.headSha}). 사람이 보고 판단한다.\n\n${lines.join("\n")}`);
   }
