@@ -1,0 +1,14 @@
+# expect: fail
+# rule: olive-isolation
+# match: 대상 네임스페이스 sandbox에 postgresql.cnpg.io/Cluster를 두지 않는다
+# sandbox는 격리 검사를 policy.ts checkSandbox에 맡기지만, 종류 제한은 모든 대상 ns에 같다(비상 정지 대상 writer의 ns다).
+patch:
+  - in: chart
+    chart: platform/sandbox
+    add:
+      apiVersion: postgresql.cnpg.io/v1
+      kind: Cluster
+      metadata: {name: ci-pg, namespace: sandbox}
+      spec:
+        instances: 1
+        storage: {size: 1Gi}
