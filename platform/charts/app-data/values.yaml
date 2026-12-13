@@ -4,7 +4,7 @@ postgres:
 valkey:
   persistent: false
   restoreMode: false
-# 앱 볼륨(1.2.0부터). 지금은 봇 기억 삭제 원장 하나다(templates/volumes.yaml). 평소에는 적지 않는다.
+# 앱 볼륨(1.2.0부터). 받는 키는 values.schema.json이 허용하는 deletionLedger(봇 기억 삭제 원장, templates/volumes.yaml)뿐이다. 평소에는 적지 않는다.
 volumes: {}
 # 폐기 PR 1(설계 C.5.5). 평소에는 적지 않는다.
 purge: false
