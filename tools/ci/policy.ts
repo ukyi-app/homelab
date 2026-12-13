@@ -163,11 +163,12 @@ export function checkWorkloads(docs: Doc[]): Violation[] {
 
 // L31 자기 저장소를 가리키는 Argo CD 참조는 main. 공유 차트만 자기 태그(app-chart-v*, data-chart-v*)다.
 // ApplicationSet git 생성기의 키는 targetRevision이 아니라 revision이라 따로 본다.
-// 정확한 릴리스 태그만. 접두만 보면 app-chart-v-dev 같은 움직이는 브랜치를 가리킬 수 있다.
+// 정확한 릴리스 태그의 전체 ref만. 접두만 보면 app-chart-v-dev 같은 움직이는 브랜치를 가리킬 수 있고, 짧은 이름은
+// Argo CD가 같은 이름의 브랜치로 풀 수 있다(render.ts는 refs/tags/로 렌더하므로 검사한 차트와 배포 차트가 갈린다).
 // ApplicationSet 템플릿은 앱마다 고른 버전을 쓰므로 그 템플릿 식 하나만 더 받는다(값은 차트 schema가 semver로 묶는다).
 const CHART_TAGS: Record<string, RegExp> = {
-  "platform/charts/app": /^app-chart-v(\d+\.\d+\.\d+|\{\{ \.chartVersion \}\})$/,
-  "platform/charts/app-data": /^data-chart-v(\d+\.\d+\.\d+|\{\{ \.chartVersion \}\})$/,
+  "platform/charts/app": /^refs\/tags\/app-chart-v(\d+\.\d+\.\d+|\{\{ \.chartVersion \}\})$/,
+  "platform/charts/app-data": /^refs\/tags\/data-chart-v(\d+\.\d+\.\d+|\{\{ \.chartVersion \}\})$/,
 };
 
 // 외부 source는 움직이지 않는 revision만: Helm 차트는 정확한 semver, 그 밖(git)은 40자 커밋 SHA.
@@ -187,7 +188,7 @@ function checkRevision(where: string, src: any, out: Violation[]): void {
   const rev = src.targetRevision ?? src.revision;
   const tag = src.path ? CHART_TAGS[src.path] : undefined;
   if (tag) {
-    if (typeof rev !== "string" || !tag.test(rev)) out.push({ rule: "revision", where, message: `공유 차트 ${src.path}는 자기 태그로 고정한다: ${rev}` });
+    if (typeof rev !== "string" || !tag.test(rev)) out.push({ rule: "revision", where, message: `공유 차트 ${src.path}는 자기 태그의 전체 ref(refs/tags/<이름>-vX.Y.Z)로 고정한다: ${rev}` });
     return;
   }
   if (rev !== "main") out.push({ rule: "revision", where, message: `자기 저장소 참조의 revision이 main이 아니다: ${rev} (L31)` });

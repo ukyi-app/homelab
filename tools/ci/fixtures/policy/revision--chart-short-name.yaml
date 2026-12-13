@@ -1,0 +1,18 @@
+# check: revision
+# expect: fail
+# rule: revision
+# match: 로 고정한다: app-chart-v1.0.0
+# 짧은 태그 이름은 Argo CD가 같은 이름의 브랜치로 풀 수 있다. 공유 차트는 전체 ref(refs/tags/...)로만 가리킨다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: x
+  namespace: argocd
+spec:
+  project: apps
+  source:
+    repoURL: https://github.com/ukyi-app/homelab
+    targetRevision: app-chart-v1.0.0
+    path: platform/charts/app
+  destination:
+    server: https://kubernetes.default.svc
