@@ -2800,6 +2800,29 @@ export function readHostManifests(tracked: string[] = gitFiles(HOST_MANIFESTS), 
   }
   return out;
 }
+// 대상 네임스페이스(sandbox 포함, targets.yaml)에 둘 수 있는 리소스 종류(그룹/kind). CNPG·ESO·tailscale·cert-manager 오퍼레이터는
+// 클러스터 전체를 보고 자기 CR이 있는 ns에 파드·SA·Role을 만든다. 그 파드는 대상 자료 밖이라 비상 정지가 내리지 못하고,
+// 아래 워크로드 검사도 렌더에 없는 그 파드를 보지 못한다. 그래서 금지 목록이 아니라 허용 목록이다.
+// 워크로드 kind는 목록에 두지 않는다. 아래 대상 검사(sandbox는 policy.ts checkSandbox)가 따로 본다.
+// 목록의 두 CR은 파드를 만들지 않고 Secret만 만든다: ExternalSecret(ESO), Certificate(올리브 ns에서는 platform/olive만 내고
+// 발급 기관은 올리브 CA다, olive-pki-*). 새 종류가 필요하면 그 컨트롤러가 그 ns에 무엇을 만드는지 확인한 뒤 더한다.
+const TARGET_NS_KINDS = new Set([
+  "/ConfigMap",
+  "/PersistentVolumeClaim",
+  "/ResourceQuota",
+  "/Service",
+  "/ServiceAccount",
+  "networking.k8s.io/NetworkPolicy",
+  "external-secrets.io/ExternalSecret",
+  "cert-manager.io/Certificate",
+]);
+// metadata.namespace 없이 렌더돼도 렌더 ns(Application destination)에 들지 않는 클러스터 범위 종류.
+const CLUSTER_SCOPED_KINDS = new Set(["/Namespace", "/PersistentVolume", "storage.k8s.io/StorageClass", "rbac.authorization.k8s.io/ClusterRole", "rbac.authorization.k8s.io/ClusterRoleBinding"]);
+const groupKind = (d: Doc): string => {
+  const v = String(d.obj.apiVersion ?? "");
+  return `${v.includes("/") ? v.split("/")[0] : ""}/${d.obj.kind}`;
+};
+
 // host: 호스트 매니페스트. null이면 그 몫(읽기 실패, 허용 클래스 선언)을 보지 않는다(같은 입력을 두 번 부를 때 한 번만 보려고).
 export function checkOliveIsolation(docs: Doc[], raw: any = readOliveTargets(), host: HostManifests | null = readHostManifests()): Violation[] {
   const out: Violation[] = [];
@@ -2815,6 +2838,7 @@ export function checkOliveIsolation(docs: Doc[], raw: any = readOliveTargets(), 
   const targets = targetList(raw);
   const nss = new Set(targets.map((t) => t.namespace).filter((ns) => !Object.hasOwn(ISOLATION_DELEGATED, ns)));
   const inOlive = (d: Doc) => nss.has(nsOf(d) ?? "");
+  const targetNss = new Set(targets.map((t) => t.namespace));
   const coversOlive = (s: any, bindingNs: string | undefined) => {
     // 빈 namespace의 SA 주체는 바인딩의 ns로 풀린다(RBAC authorizer appliesToUser).
     if (s?.kind === "ServiceAccount") return nss.has(s.namespace || bindingNs || "");
@@ -2869,6 +2893,10 @@ export function checkOliveIsolation(docs: Doc[], raw: any = readOliveTargets(), 
     if (k === "StorageClass" && OLIVE_PVC_CLASSES.has(d.obj.metadata?.name)) {
       const want = OLIVE_PVC_CLASSES.get(d.obj.metadata.name);
       if (d.obj.provisioner !== want) push(where, `허용 클래스 ${d.obj.metadata.name}의 provisioner가 ${JSON.stringify(d.obj.provisioner)}다(${want}여야 올리브 PVC가 동적 프로비저닝된다)`);
+    }
+    const gk = groupKind(d);
+    if (targetNss.has(nsOf(d) ?? "") && !WORKLOAD_KINDS.has(k) && !TARGET_NS_KINDS.has(gk) && !(d.obj.metadata?.namespace === undefined && CLUSTER_SCOPED_KINDS.has(gk))) {
+      push(where, `대상 네임스페이스 ${nsOf(d)}에 ${gk}를 두지 않는다(허용 종류 밖이다. 오퍼레이터가 이런 CR로 비상 정지가 모르는 파드·RBAC를 만든다. 클러스터 범위 종류면 CLUSTER_SCOPED_KINDS에 더한다)`);
     }
     if (!WORKLOAD_KINDS.has(k) || !inOlive(d)) continue;
     seen++;
