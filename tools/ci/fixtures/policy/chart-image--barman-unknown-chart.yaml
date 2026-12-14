@@ -1,0 +1,25 @@
+# check: chart-image
+# expect: fail
+# rule: chart-image
+# match: 차트 0.9.1의 이미지 판을 모른다
+# 표(CHART_IMAGES)에 없는 차트 버전. 이미지 tag가 무엇이든 표를 고치기 전에는 통과하지 않는다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cnpg-operator
+  namespace: argocd
+spec:
+  project: platform
+  sources:
+    - repoURL: https://cloudnative-pg.io/charts
+      chart: plugin-barman-cloud
+      targetRevision: 0.9.1
+      helm:
+        valuesObject:
+          image:
+            tag: v0.16.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          sidecarImage:
+            tag: v0.16.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cnpg-system

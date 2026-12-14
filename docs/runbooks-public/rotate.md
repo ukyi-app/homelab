@@ -377,7 +377,7 @@ h cloudflared cloudflared-tunnel token                         # 전
 
 **알아 둘 것**
 
-- 키 쌍만 바꾸면 PostgreSQL을 다시 띄우지 않아도 된다는 것이 소스를 읽은 판단이다. Plugin v0.15.1은 WAL 작업과 base backup마다 Secret에서 자격을 읽고 약 10초 기억한다. 초 단위로 견줘서 11초까지 옛 값이 남을 수 있다([wal.go](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.15.1/internal/cnpgi/common/wal.go#L126), [client.go](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.15.1/internal/cnpgi/instance/internal/client/client.go#L36)). 공식 문서에는 회전 때 재시작이 필요한지가 적혀 있지 않다. 다른 plugin 버전에는 이 판단을 옮기지 않는다.
+- 키 쌍만 바꾸면 PostgreSQL을 다시 띄우지 않아도 된다는 것이 소스를 읽은 판단이다. Plugin v0.15.1은 WAL 작업과 base backup마다 Secret에서 자격을 읽고 약 10초 기억한다. 초 단위로 견줘서 11초까지 옛 값이 남을 수 있다([wal.go](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.15.1/internal/cnpgi/common/wal.go#L126), [client.go](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.15.1/internal/cnpgi/instance/internal/client/client.go#L36)). v0.16.0은 2026-12-14에 두 파일을 v0.15.1과 대조했다. client.go는 같고 wal.go는 WAL 복원 부분만 바뀌어 이 판단이 그대로다([wal.go](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.16.0/internal/cnpgi/common/wal.go#L126), [client.go](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.16.0/internal/cnpgi/instance/internal/client/client.go#L36)). 공식 문서에는 회전 때 재시작이 필요한지가 적혀 있지 않다. 다른 plugin 버전에는 이 판단을 옮기지 않는다.
 - `R2_ENDPOINT`는 바꾸지 않는다. endpoint는 환경변수로 들어가서 바꾸면 파드를 다시 만들어야 하고, Cluster `pg`는 인스턴스가 하나라 DB가 끊긴다. endpoint나 버킷을 바꾸는 일은 따로 한다.
 - 두 키의 저장과 ESO 동기화는 한 번에 일어나지 않는다. 한 키만 바뀐 채 동기화되면 백업과 WAL이 잠깐 실패한다. 두 키를 연달아 저장하고 곧바로 동기화한다.
 - 이미 시작한 백업과 Job은 시작할 때 읽은 키로 끝까지 간다. 그래서 확인하는 때와 철회하는 때를 나눈다.
