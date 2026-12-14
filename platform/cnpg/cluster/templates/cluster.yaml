@@ -16,7 +16,7 @@ spec:
   # 복원·덤프 Job도 이 이미지를 쓴다(major가 같아야 한다, 설계 B.8 E6). 올릴 때 함께 옮긴다. 데이터 차트의 pg-acl hook도
   # 같은 이미지다(platform/charts/app-data/templates/postgres.yaml, 차트 버전을 올려야 한다).
   # renovate: image=ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie
-  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:1c9eaa2c2ac01df8deb789cd992f50d5814fa5b47e97e9ee83849638bd62c93f
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:4c7059a6c3e560e40347075e8a929c6a62aa3ca87daa0b7d53129f90212de6d5
   # 파라미터는 노드 RAM(64GB)이 아니라 이 파드의 memory limit 기준이다. 노드 기준이면 shared_buffers가 limit을 넘어 OOM이다.
   # limit 1Gi, PGDATA 49MB 구성의 값에서 앱 여러 개가 함께 쓰는 만큼 두 배로 잡는다.
   resources:
