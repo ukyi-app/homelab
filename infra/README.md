@@ -17,10 +17,10 @@ GitHub 보호 설정 root `infra/github`는 이 문서의 `tf` 함수가 아니�
 그 파일의 암호 문구는 `~/.infisical/infisical-config.json`에 함께 있어 디스크에서는 평문과 다를 바 없다(2026-10-20 호스트에서 확인).
 그래서 이 런북의 Terraform 작업이 끝나면 같은 날 `infisical reset`으로 로그인·보관소·설정을 지우고, 다음 작업 때 다시 로그인한다.
 OS 키링이 있는 운영자 기기에서 실행하면 이 문제가 없다.
-Provider는 Cloudflare 5.28.0, Tailscale 0.29.2와 root별 `.terraform.lock.hcl`로 고정한다.
-2026-10-20 확인한 최신 안정판이다:
-[Cloudflare 릴리스](https://github.com/cloudflare/terraform-provider-cloudflare/releases/tag/v5.28.0),
-[Tailscale 릴리스](https://github.com/tailscale/terraform-provider-tailscale/releases/tag/v0.29.2).
+Provider는 Cloudflare 5.30.0, Tailscale 0.30.0과 root별 `.terraform.lock.hcl`로 고정한다.
+2026-12-14 확인한 최신 안정판이다:
+[Cloudflare 릴리스](https://github.com/cloudflare/terraform-provider-cloudflare/releases/tag/v5.30.0),
+[Tailscale 릴리스](https://github.com/tailscale/terraform-provider-tailscale/releases/tag/v0.30.0).
 Terraform은 2026-12-14 확인한 최신 안정판 [1.17.3](https://github.com/hashicorp/terraform/releases/tag/v1.17.3)이다.
 CI도 같은 버전을 받으므로 올릴 때는 각 root의 `required_version`과 `ci.yaml` sha256을 같은 커밋에서 바꾼다.
 
@@ -36,7 +36,7 @@ Infisical에 로그인한 owner가 다음 키를 준비한다. 모두 `prod` 환
 
 Cloudflare account ID와 zone ID는 HCL에 저장하지 않는다.
 옛 root는 account ID를 변수로 받았지만, 새 root는 공개 zone 이름 `ukyi.app`으로
-[`cloudflare_zone`](https://registry.terraform.io/providers/cloudflare/cloudflare/5.28.0/docs/data-sources/zone)을 찾아 `account.id`를 사용한다.
+[`cloudflare_zone`](https://registry.terraform.io/providers/cloudflare/cloudflare/5.30.0/docs/data-sources/zone)을 찾아 `account.id`를 사용한다.
 따라서 `TF_VAR_cloudflare_account_id`와 zone ID 변수는 필요 없다.
 Backend 초기화는 provider 조회보다 먼저이므로 R2 콘솔의 S3 API endpoint를 실행 시 입력한다.
 Endpoint에는 자격이 없지만 account ID가 포함되며 `.terraform` 캐시에 남는다. Git에는 넣지 않는다(D-23).
@@ -259,7 +259,7 @@ tf tailscale-dns plan -input=false -lock-timeout=0s
 
 HCL의 import 블록이 기존 singleton 설정을 읽는다.
 Import ID `dns_configuration`은 tailnet 이름이 아니라
-[provider가 허용하는 임의 ID](https://registry.terraform.io/providers/tailscale/tailscale/0.29.2/docs/resources/dns_configuration)다.
+[provider가 허용하는 임의 ID](https://registry.terraform.io/providers/tailscale/tailscale/0.30.0/docs/resources/dns_configuration)다.
 **첫 계획은 `1 to import, 0 to add, 0 to change, 0 to destroy` 또는 sensitive 표시만 바뀌는 `1 to change`여야 한다.**
 입력이 sensitive 변수라 값이 같아도 provider가 속성마다 sensitive 표시를 새로 붙여 `1 to change`가 나올 수 있다
 (2026-10-20 실제 첫 계획: `1 to import, 0 to add, 1 to change`).
@@ -305,8 +305,8 @@ DNS 실환경 검증 U34는 시나리오 14의 집 Wi-Fi·셀룰러·호스트 �
 호스트 자신은 `accept-dns=false`를 유지한다.
 
 **Provider 주의:** 설계는 v0.29.2를 정식이라고 적었지만,
-[고정 버전 소스의 Read](https://github.com/tailscale/terraform-provider-tailscale/blob/v0.29.2/tailscale/resource_dns_configuration.go)는
-아직 `Alpha Resource` 경고를 낸다. 2026-10-20~21 T08a에서 import·무변경 plan·목표 apply·호스트 태그 precondition 통과와 실패 쪽 중단(7절 끝)을 확인했다(U34 통과).
+[v0.29.2 소스의 Read](https://github.com/tailscale/terraform-provider-tailscale/blob/v0.29.2/tailscale/resource_dns_configuration.go)는
+`Alpha Resource` 경고를 냈다. v0.29.3이 그 경고를 지웠다([5a87aef](https://github.com/tailscale/terraform-provider-tailscale/commit/5a87aefe6b45907551da9ce82f9c0a3b25b91d78)). 2026-10-20~21 T08a에서 import·무변경 plan·목표 apply·호스트 태그 precondition 통과와 실패 쪽 중단(7절 끝)을 확인했다(U34 통과).
 이후 버전에서 실패하면 목표 apply를 멈춘다. 설계의 대안대로 사람이 콘솔에서 한 번 설정하고,
 플랫폼 담당자가 `bootstrap.md`에 값의 출처·확인 명령과 IaC 밖 관리임을 기록한다.
 이때 선언을 그냥 삭제하거나 destroy하지 말고 state 소유권 전환을 별도로 검토한다.
