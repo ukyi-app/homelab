@@ -70,6 +70,10 @@ table inet homelab_egress {
 		tcp dport $LAN_TCP counter accept
 		# mDNS·SSDP 같은 LAN 방송은 소리 없이 버린다. 로그에 두면 분당 상한을 채워 진짜 차단이 묻힌다.
 		meta pkttype { broadcast, multicast } counter drop
+		# SSDP(UPnP 탐색)의 답도 소리 없이 버린다. 노드가 멀티캐스트로 물으면 LAN 기기가 유니캐스트로 여러 줄씩 답해
+		# established에 들지 않고, 로그에 두면 분당 상한을 다 써 진짜 차단이 묻힌다.
+		# 받아 주지 않는다: 출발 포트 1900을 열면 LAN 기기가 출발 포트를 꾸며 8472 같은 다른 UDP 포트에 닿는다.
+		udp sport 1900 counter drop
 		limit rate 10/minute burst 20 packets log prefix "homelab-egress lan drop: "
 		counter drop
 	}

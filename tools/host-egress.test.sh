@@ -120,13 +120,14 @@ render_tests() {
     '^iifname \$LAN_IFACE jump lan_to_node$' \
     '^iifname != "lo" ip saddr \$POD_CIDR jump pod_to_node$'
   # shellcheck disable=SC2016
-  check_order "$TMP/prod.nft" lan_to_node "established -> ICMP -> DHCP -> Tailscale -> LAN_TCP -> 방송 drop -> 로그 -> drop" \
+  check_order "$TMP/prod.nft" lan_to_node "established -> ICMP -> DHCP -> Tailscale -> LAN_TCP -> 방송 drop -> SSDP 답 drop -> 로그 -> drop" \
     '^ct state established,related counter accept$' \
     '^meta l4proto \{ icmp, ipv6-icmp \} counter accept$' \
     '^udp dport \{ 68, 546 \} counter accept$' \
     '^udp dport 41641 counter accept$' \
     '^tcp dport \$LAN_TCP counter accept$' \
     '^meta pkttype \{ broadcast, multicast \} counter drop$' \
+    '^udp sport 1900 counter drop$' \
     '^limit rate [0-9]+/minute burst [0-9]+ packets log prefix "homelab-egress lan drop: "$' \
     '^counter drop$'
 
@@ -174,7 +175,7 @@ render_tests() {
   # --- 체인별 규칙 수(verify.sh가 커널 규칙 수와 대조한다)
   # shellcheck source=../host/lib.sh
   got="$(. "$TMP/base/host/lib.sh" && egress_rule_counts <"$TMP/prod.nft")"
-  want='{"forward":1,"input":2,"lan_to_node":8,"pod_to_node":4,"pod_egress":8}'
+  want='{"forward":1,"input":2,"lan_to_node":9,"pod_to_node":4,"pod_egress":8}'
   if [ "$got" = "$want" ]; then pass "규칙 수 ${want}"; else fail "규칙 수가 다르다: ${got}"; fi
 
   # --- 공개가 아닌 대역(443·7844에서 뺌)
@@ -356,6 +357,7 @@ kernel_json_tests() {
 {"rule":{"family":"inet","table":"homelab_egress","chain":"lan_to_node","handle":47,"expr":[{"match":{"op":"==","left":{"payload":{"protocol":"udp","field":"dport"}},"right":41641}},{"counter":{"packets":0,"bytes":0}},{"accept":null}]}},
 {"rule":{"family":"inet","table":"homelab_egress","chain":"lan_to_node","handle":48,"expr":[{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":22}},{"counter":{"packets":0,"bytes":0}},{"accept":null}]}},
 {"rule":{"family":"inet","table":"homelab_egress","chain":"lan_to_node","handle":50,"expr":[{"match":{"op":"==","left":{"meta":{"key":"pkttype"}},"right":{"set":["broadcast","multicast"]}}},{"counter":{"packets":0,"bytes":0}},{"drop":null}]}},
+{"rule":{"family":"inet","table":"homelab_egress","chain":"lan_to_node","handle":53,"expr":[{"match":{"op":"==","left":{"payload":{"protocol":"udp","field":"sport"}},"right":1900}},{"counter":{"packets":0,"bytes":0}},{"drop":null}]}},
 {"rule":{"family":"inet","table":"homelab_egress","chain":"lan_to_node","handle":51,"expr":[{"limit":{"rate":10,"burst":20,"per":"minute"}},{"log":{"prefix":"homelab-egress lan drop: "}}]}},
 {"rule":{"family":"inet","table":"homelab_egress","chain":"lan_to_node","handle":52,"expr":[{"counter":{"packets":0,"bytes":0}},{"drop":null}]}},
 {"rule":{"family":"inet","table":"homelab_egress","chain":"pod_to_node","handle":8,"expr":[{"match":{"op":"in","left":{"ct":{"key":"state"}},"right":["established","related"]}},{"counter":{"packets":0,"bytes":0}},{"accept":null}]}},
@@ -402,8 +404,9 @@ JSON
     "input: 1번째 규칙이 렌더의 LAN 인터페이스 -> lan_to_node 규칙과 다르다|LAN 점프의 인터페이스를 바꿈|setr(\"input\"; 0; r(\"input\"; 0) | (.[0].match.right = \"eth9\"))"
     "lan_to_node: 5번째 규칙이 렌더의 LAN_OPEN_TCP 규칙과 다르다|LAN 허용에 6443을 더함|setr(\"lan_to_node\"; 4; r(\"lan_to_node\"; 4) | (.[0].match.right = {set: [22, 6443]}))"
     "lan_to_node: 6번째 규칙이 렌더의 LAN 방송 drop 규칙과 다르다|방송 drop을 accept로|setr(\"lan_to_node\"; 5; r(\"lan_to_node\"; 5) | (.[-1] = {accept: null}))"
-    "lan_to_node: 7번째 규칙이 렌더의 verdict 없는 로그 규칙과 다르다|lan_to_node 로그 자리를 counter accept로|setr(\"lan_to_node\"; 6; [{counter: {packets: 0, bytes: 0}}, {accept: null}])"
-    "lan_to_node: 규칙 수 7, 렌더 8|lan_to_node의 끝 drop을 지움|del(.nftables[ridx(\"lan_to_node\")[7]])"
+    "lan_to_node: 7번째 규칙이 렌더의 SSDP 답 drop 규칙과 다르다|SSDP 답 drop을 accept로|setr(\"lan_to_node\"; 6; r(\"lan_to_node\"; 6) | (.[-1] = {accept: null}))"
+    "lan_to_node: 8번째 규칙이 렌더의 verdict 없는 로그 규칙과 다르다|lan_to_node 로그 자리를 counter accept로|setr(\"lan_to_node\"; 7; [{counter: {packets: 0, bytes: 0}}, {accept: null}])"
+    "lan_to_node: 규칙 수 8, 렌더 9|lan_to_node의 끝 drop을 지움|del(.nftables[ridx(\"lan_to_node\")[8]])"
   )
   for row in "${cases[@]}"; do
     IFS='|' read -r want desc mut <<<"$row"
@@ -579,13 +582,15 @@ sleep 1
 
 # -t2: 입력이 끝난 뒤 답을 기다리는 시간. 기본 0.5초면 서버 fork가 늦을 때 답을 놓쳐 허용을 차단으로 읽는다.
 # grep -q를 파이프 끝에 두지 않는다. 먼저 끝난 grep이 앞 명령을 SIGPIPE로 죽이면 pipefail이 결과를 뒤집는다.
-probe() { # probe <netns|-> <tcp|tcp6|udp> <주소> <포트>
+probe() { # probe <netns|-> <tcp|tcp6|udp|ssdp> <주소> <포트>. ssdp는 출발 포트 1900의 UDP(SSDP 답 꼴)
   local run=()
   [ "$1" = - ] || run=(nsenter --net="/run/netns/$1")
   if [ "$2" = tcp ]; then
     "${run[@]}" timeout 4 socat -t2 -T2 - "TCP4:$3:$4,connect-timeout=1" </dev/null 2>/dev/null | grep -x ok >/dev/null
   elif [ "$2" = tcp6 ]; then
     "${run[@]}" timeout 4 socat -t2 -T2 - "TCP6:[$3]:$4,connect-timeout=1" </dev/null 2>/dev/null | grep -x ok >/dev/null
+  elif [ "$2" = ssdp ]; then
+    echo x | "${run[@]}" timeout 4 socat -t2 -T2 - "UDP4:$3:$4,sourceport=1900" 2>/dev/null | grep -x ok >/dev/null
   else
     echo x | "${run[@]}" timeout 4 socat -t2 -T2 - "UDP4:$3:$4" 2>/dev/null | grep -x ok >/dev/null
   fi
@@ -646,12 +651,13 @@ matrix() {
   expect drop "LAN -> 노드 kubelet" world tcp "$NODE_IP" 10250
   expect drop "LAN -> 노드의 다른 포트" world tcp "$NODE_IP" 9100
   expect drop "LAN -> flannel VXLAN" world udp "$NODE_IP" 8472
+  expect drop "LAN 출발 포트 1900(SSDP 답 꼴) -> flannel VXLAN" world ssdp "$NODE_IP" 8472
   expect pass "LAN -> Tailscale direct" world udp "$NODE_IP" 41641
   expect pass "LAN -> DHCP 클라이언트 포트" world udp "$NODE_IP" 68
   expect pass "LAN 밖 인터페이스 -> 노드 kube API" other tcp 10.99.0.1 6443
 }
 
-# lan_to_node의 끝 drop 카운터와 방송 drop 카운터
+# lan_to_node의 끝 drop 카운터와 방송·SSDP 답 drop 카운터
 lan_count() { nft list chain inet homelab_egress lan_to_node | sed -n "s/^[[:space:]]*$1 *counter packets \([0-9]*\) bytes [0-9]* drop$/\1/p"; }
 
 echo "== 1. 규칙만"
@@ -662,6 +668,12 @@ sleep 0.5
 D1="$(lan_count "")"; B1="$(lan_count "meta pkttype { broadcast, multicast }")"
 if [ "$B1" -gt "$B0" ] && [ "$D1" = "$D0" ]; then echo "ok   LAN 방송(mDNS)은 방송 drop에서 끝나고 로그 뒤 drop에 오지 않는다"
 else echo "FAIL LAN 방송: 방송 drop ${B0}->${B1}, 끝 drop ${D0}->${D1}" >&2; FAILS=$((FAILS + 1)); fi
+D0="$(lan_count "")"; S0="$(lan_count "udp sport 1900")"
+echo x | ns world timeout 3 socat - "UDP4-SENDTO:$NODE_IP:45000,sourceport=1900" 2>/dev/null || true
+sleep 0.5
+D1="$(lan_count "")"; S1="$(lan_count "udp sport 1900")"
+if [ "${S1:-0}" -gt "${S0:-0}" ] && [ "$D1" = "$D0" ]; then echo "ok   LAN 기기의 SSDP 답(출발 포트 1900)은 SSDP 답 drop에서 끝나고 로그 뒤 drop에 오지 않는다"
+else echo "FAIL SSDP 답: SSDP 답 drop ${S0:-없음}->${S1:-없음}, 끝 drop ${D0}->${D1}" >&2; FAILS=$((FAILS + 1)); fi
 NODE_HITS="$(nft list chain inet homelab_egress pod_egress | sed -n "s/.*dport { 6443, 10250 } counter packets \([0-9]*\) .*/\1/p")"
 if [ "$NODE_HITS" = 0 ]; then echo "ok   노드 6443·10250 허용 줄 카운터 0: 파드 -> 노드 IP는 INPUT이라 이 체인에 오지 않는다"
 else echo "FAIL 노드 6443·10250 허용 줄 카운터 ${NODE_HITS:-?}" >&2; FAILS=$((FAILS + 1)); fi
@@ -738,6 +750,9 @@ vexpect 1 "LAN 허용에 6443을 더함" /host "lan_to_node: 5번째 규칙이 �
 nft delete rule inet homelab_egress input handle "$(handle input "jump lan_to_node")"
 expect pass "LAN 점프를 지움: LAN에서 kube API가 열림" world tcp "$NODE_IP" 6443
 vexpect 1 "LAN 점프를 지움" /host "input: 규칙 수 1, 렌더 2"; nft -f "$R"
+nft replace rule inet homelab_egress lan_to_node handle "$(handle lan_to_node "udp sport 1900")" udp sport 1900 counter accept
+expect pass "SSDP 답 drop을 accept로: 출발 포트만 꾸며 VXLAN이 열림" world ssdp "$NODE_IP" 8472
+vexpect 1 "SSDP 답 drop을 accept로" /host "lan_to_node: 7번째 규칙이 렌더의 SSDP 답 drop 규칙과 다르다"; nft -f "$R"
 nft replace rule inet homelab_egress pod_egress handle "$(handle pod_egress "ip daddr [{] 10[.]")" ip daddr 10.0.0.0/8 counter accept
 expect pass "클러스터 대역을 10/8로 넓힘: 10.0.0.5:443이 열림" pod tcp 10.0.0.5 443
 vexpect 1 "클러스터 대역을 10.0.0.0/8로 넓힘" /host "pod_egress: 2번째 규칙이 렌더의 파드·서비스 대역 규칙과 다르다"; nft -f "$R"

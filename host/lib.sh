@@ -897,6 +897,7 @@ egress_kernel_problems() {
         ["LAN_OPEN_TCP", [eq({payload: {protocol: "tcp", field: "dport"}};
           (if ($lantcp | length) == 1 then $lantcp[0] else {set: $lantcp} end)), r_accept]],
         ["LAN 방송 drop", [eq({meta: {key: "pkttype"}}; {set: ["broadcast", "multicast"]}), {drop: null}]],
+        ["SSDP 답 drop", [eq({payload: {protocol: "udp", field: "sport"}}; 1900), {drop: null}]],
         w_log("lan_to_node"), w_drop],
       pod_egress: [w_estab,
         ["파드·서비스 대역", [eq(ip("daddr"); {set: [pfx($pod), pfx($svc)]}), r_accept]],
