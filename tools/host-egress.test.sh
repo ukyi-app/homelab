@@ -105,7 +105,7 @@ render_tests() {
     if grep -qxF -- "$want" "$TMP/prod.nft"; then pass "값: ${want}"; else fail "렌더에 '${want}'가 없다"; fi
   done
   # 호스트가 libvirt NAT 너머에서 VM의 SSH·kubectl을 쓴다. 6443이 빠지면 VM 클러스터에 붙지 못한다.
-  if render base vm | grep -qxF 'define LAN_TCP = { 22, 6443 }'; then pass "vm 값: LAN_TCP = { 22, 6443 }"
+  if render base vm | grep -xF 'define LAN_TCP = { 22, 6443 }' >/dev/null; then pass "vm 값: LAN_TCP = { 22, 6443 }"
   else fail "vm 렌더의 LAN_TCP가 { 22, 6443 }이 아니다"; fi
 
   # --- base chain 둘: 파드 대역 출발만 넘기고 나머지는 지나간다. input은 LAN 인터페이스를 먼저 가르고
@@ -150,7 +150,7 @@ render_tests() {
     '^counter drop$'
   # 열지 않기로 한 포트(Tailscale direct·STUN, 22, 80)가 허용에 끼면 안 된다.
   lines="$(chain_lines "$TMP/prod.nft" pod_egress; chain_lines "$TMP/prod.nft" pod_to_node)"
-  if grep -E 'accept' <<<"$lines" | grep -qE '41641|3478|dport (22|80)\b'; then
+  if grep -E 'accept' <<<"$lines" | grep -E '41641|3478|dport (22|80)\b' >/dev/null; then
     fail "허용에 41641·3478·22·80이 있다"
   else
     pass "41641·3478·22·80은 허용에 없다"
@@ -233,7 +233,7 @@ render_tests() {
     else fail "${c} 거부 문구가 다르다(기대 '${wtext}'): ${out}"; fi
   done
   fake_env base tlanmax "LAN_OPEN_TCP=22 65535"
-  if render base tlanmax | grep -qxF 'define LAN_TCP = { 22, 65535 }'; then pass "LAN_OPEN_TCP 65535 받음"
+  if render base tlanmax | grep -xF 'define LAN_TCP = { 22, 65535 }' >/dev/null; then pass "LAN_OPEN_TCP 65535 받음"
   else fail "LAN_OPEN_TCP=22 65535 렌더가 실패했다"; fi
 
   copy_host dnsname
