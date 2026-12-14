@@ -5,7 +5,7 @@
 # 안 바꾸면 ci의 설치 단계가 sha256 불일치로 실패한다.
 actionlint 1.7.12
 # amtool: Alertmanager 설정 검사(tools/ci/alerting.ts). 배포 이미지(platform/observability/stack/alertmanager.yaml)와 같은 버전.
-aqua:prometheus/alertmanager 0.35.0
+aqua:prometheus/alertmanager 0.35.1
 # bun: ci 검사 실행기(bun run ci, tools/ci/). 외부 패키지 없이 내장 YAML 파서만 쓴다. homelab CLI도 같은 bun을 쓴다.
 bun 1.4.5
 gitleaks 8.30.1

@@ -770,7 +770,7 @@ homelab/                          (목표 예시)
 | cloudflared | 원격 관리 터널 커넥터 | 2026.10.1(2026.8.0·8.1은 쓰지 말라는 경고)[S133] | 이미지 태그 + digest | -5 | 커넥터 `/ready` 200, `curl -sI https://<시험 host>.ukyi.app` |
 | Tailscale operator | 내부 UI Ingress(`*.ts.net`) | chart 1.106.5[S114][S116] | chart semver | -5 | operator Ready, Ingress `status.loadBalancer.ingress[0].hostname`이 `*.ts.net` |
 | AdGuard Home | LAN `:53` | v1.0.2[S152] | 이미지 digest | -5 | `dig @192.168.117.15 example.com +short` 응답 |
-| 관측 | VictoriaMetrics single, vmalert, Alertmanager, Grafana, VictoriaLogs single, vector, node-exporter, kube-state-metrics | Alertmanager 0.34.1[S164], 나머지 미검증(E4) | chart semver | -4 | C.3.7 |
+| 관측 | VictoriaMetrics single, vmalert, Alertmanager, Grafana, VictoriaLogs single, vector, node-exporter, kube-state-metrics | Alertmanager 0.35.1[S164], 나머지 미검증(E4) | chart semver | -4 | C.3.7 |
 | CNPG 클러스터 `pg` + ObjectStore + ScheduledBackup | 공유 클러스터 | PostgreSQL 18.7, 이미지 `18.7-standard-trixie`(T11). 1.30.1 기본은 `-system-` 변형(standard + barman-cloud 바이너리, in-tree `barmanObjectStore`용)이다. postgres-containers README가 system을 deprecated로 두고 in-tree Barman Cloud 지원이 빠질 때(1.31.0 예정) 없앤다고 적어 plugin과 함께 쓰는 standard로 한다[S36] | 이미지 태그 + digest | -3 | `kubectl -n database get cluster pg`가 "Cluster in healthy state", 첫 백업 `completed` |
 | 격리 작업 공간 + egress 프록시 | C.8 | 프록시 이미지 미검증(E4) | 이미지 digest | -2 | C.8 준비 확인 |
 | ApplicationSet `apps`, `data` | 앱·데이터 등록 | 해당 없음 | Git | 0 | `kubectl -n argocd get applicationsets` |
@@ -997,7 +997,7 @@ kubectl apply -f platform/root/root-prod.yaml                               # 3.
 |---|---|---|
 | VictoriaMetrics single | 메트릭 저장 + 스크레이프. vmsingle이 `-promscrape.config`로 직접 수집하므로 vmagent를 두지 않는다[S167] | 보존 30일, `-memory.allowedBytes` 절대값(B.8 E4). v1.154.1(T08b) |
 | vmalert | 룰 평가 → Alertmanager | `-configCheckInterval=30s`, 룰은 Git, 단위 시험은 CI(`vmalert-tool unittest`, U11 확인 T08b). v1.154.1 |
-| Alertmanager | 라우팅 | 0.34.1[S164]. 설정은 configMapGenerator 해시로 롤아웃 |
+| Alertmanager | 라우팅 | 0.35.1[S164]. 설정은 configMapGenerator 해시로 롤아웃 |
 | Grafana | 사람 UI, 봇의 읽기 API(Viewer 서비스 계정, C.8) | 대시보드는 Git provisioning, Tailscale Ingress. 13.2.4. 플러그인은 VictoriaLogs 데이터소스 `victoriametrics-logs-datasource` v0.33.1 하나(서명 commercial, VictoriaMetrics). init 컨테이너가 GitHub 릴리스 zip을 sha256 확인 뒤 `grafana-data` PVC에 넣고, 표시 파일이 맞으면 받지 않는다. 런타임 다운로드는 끈다(`GF_PLUGINS_PREINSTALL_DISABLED`). 그래서 Grafana 파드 egress에 인터넷 443(사설망·tailnet·link-local 제외)이 열린다. 로그 플러그인이 응답의 약 15배를 메모리에 올려 데이터소스 응답 상한 4 MiB(`GF_DATAPROXY_RESPONSE_LIMIT`)와 memory limit 512Mi를 둔다(T08b 실측) |
 | vmauth | Grafana 데이터소스와 vmsingle·VictoriaLogs 사이 읽기 전용 프록시(U12 대안) | Viewer도 데이터소스 resources 경로로 임의 경로에 POST해 vmsingle 직결이면 `delete_series`·import에, VictoriaLogs 직결이면 `/insert/*`·`/internal/force_merge`에 닿는다(T08b 실측). 질의 API 경로만 허용하고 Grafana의 vmsingle·VictoriaLogs 직접 연결은 NetworkPolicy로 막는다. VictoriaLogs는 플러그인이 부르는 `/select/logsql/*` 질의 경로와 `/select/tenant_ids`만 열고, 시간·동시 제한이 없는 `/select/logsql/tail`은 열지 않는다(Explore Live 보기가 안 되는 대가). vmsingle의 `-deleteAuthKey`는 import·write를 막지 못해 쓰지 않는다. v1.154.1 |
 | VictoriaLogs single + vector | 로그 14일 | vector는 root(privileged ns `observability`). VictoriaLogs v1.53.0, vector 0.60.0. Grafana 데이터소스(uid `victorialogs`)는 vmauth를 거친다 |
