@@ -54,8 +54,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: vector
-          # 0.60.0, Docker Hub 멀티 아키텍처 index. kubernetes_logs의 glibc 의존이 없는 libc판.
-          image: timberio/vector:0.60.0-distroless-libc@sha256:a9ed9a4710bdc2efa66e94c1e8edc7b439709e6e50079f1e1b2b1bf479d387da
+          # 0.63.0, Docker Hub 멀티 아키텍처 index. kubernetes_logs의 glibc 의존이 없는 libc판.
+          image: timberio/vector:0.63.0-distroless-libc@sha256:5f46b23416108245581f8b87550ca1c1b23be78fb7dac9c4f51207ad03afc904
           # tokio 워커는 기본으로 코어 수만큼 뜬다. 위생상 묶는다(OOM의 원인은 아니다).
           args: ["--config", "/etc/vector/vector.yaml", "--threads", "4"]
           env:
