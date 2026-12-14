@@ -162,6 +162,13 @@
       "description": "CI가 받는 도구는 ci.yaml(bun은 deploy-merge.yaml도)에 sha256이 있다. Renovate는 이 값을 못 바꿔 PR의 ci가 sha256 불일치로 실패한다. 그 실패를 신호로 사람이 같은 PR에 sha256 커밋을 더한다(AGENTS.md의 '같은 커밋'은 병합되는 squash 커밋 기준).",
       "matchDepNames": ["actionlint", "bun", "gitleaks", "shellcheck", "kubeconform", "terraform", "hashicorp/terraform"],
       "prBodyNotes": ["ci.yaml의 sha256(bun은 deploy-merge.yaml도)을 새 버전 linux amd64 파일 값으로 바꾸는 커밋을 이 PR에 더한다. 안 하면 ci가 sha256 불일치로 실패한다."]
+    },
+    {
+      "description": "PostgreSQL 이미지(platform/cnpg/cluster/templates/cluster.yaml, platform/charts/app-data/templates/postgres.yaml)의 같은 태그 digest 갱신은 매달 첫 화요일 하루(Asia/Seoul)에만 연다. 업스트림 cloudnative-pg/postgres-containers가 매주 월요일 08:00 UTC(17:00 KST)에 같은 태그를 다시 빌드해 digest PR이 매주 오고, 병합할 때마다 공유 PostgreSQL pg-1이 몇 분 재시작한다(봇 원장이 fenced가 될 수 있다). 일과 요일을 함께 적으면 둘 다 맞는 날만이다(Renovate cron domAndDow). 첫 화요일은 정기 재빌드 바로 뒤이고 그날 안에 정기 재빌드가 없어 PR이 한 번 열린다. 일 1-7만 적으면 그 주 월요일 재빌드 뒤 두 번째 PR이 열릴 수 있다. 판 갱신(18.7 → 18.8)은 digest가 아니라 이 규칙에 안 걸리고 전역 월요일 일정을 따른다. 함정: 기반 OS 보안 갱신이 최대 약 한 달 늦다. 급하면 사람이 Dependency Dashboard에서 이 항목을 체크하거나(일정을 건너뛴다) 손 PR로 두 파일의 digest를 함께 옮긴다. 이미 열린 digest PR은 창 밖에서도 새 digest로 갱신된다(updateNotScheduled 기본값 true).",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/cloudnative-pg/postgresql"],
+      "matchUpdateTypes": ["digest"],
+      "schedule": ["* * 1-7 * 2"]
     }
   ]
 }
