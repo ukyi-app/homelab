@@ -1,0 +1,22 @@
+# check: chart-image
+# expect: pass
+# 대조군: 차트 43.3.0과 그 appVersion v3.8.2. 표시 줄은 renovate.json의 docker 매니저 규칙으로 읽는다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: traefik
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://traefik.github.io/charts
+    chart: traefik
+    targetRevision: 43.3.0
+    helm:
+      valuesObject:
+        image:
+          # renovate: image=docker.io/library/traefik:v3.8.2
+          digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: traefik

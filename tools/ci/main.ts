@@ -13,7 +13,7 @@ import { CLAIM_RULES, checkCommentClaims, scanned } from "./comment-claims";
 import { checkPgAclOrder, checkSecretPaths, checkValkeyWiring, checkVendoredCharts } from "./data";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
 import { checkOliveFixtures, checkOliveIsolation, checkOliveTargets, oliveInput } from "./olive";
-import { checkAll, checkAppNames, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, readTailnetPolicy } from "./policy";
+import { checkAll, checkAppNames, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, imageMarkers, readTailnetPolicy } from "./policy";
 import { appKeysError, helmTemplate, kubeconform, parseRendered, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
 import { FRONT_RAW, FRONT_RAW_ENV_CM, FRONT_RAW_SC, checkVolumes, claimMountErrors } from "./volume";
@@ -887,7 +887,7 @@ const steps: Step[] = [
   {
     name: "policy fixtures",
     run: () => {
-      const checks: Record<string, (d: Doc[]) => Violation[]> = {
+      const checks: Record<string, (d: Doc[], text: string, file: string) => Violation[]> = {
         "tailnet-tags": (d) => checkTailnetTags(d),
         // 파일의 첫 문서가 정책 본문이다(hujson 대신 같은 모양의 YAML).
         "tailnet-policy": (d) => checkTailnetPolicy(d[0].obj),
@@ -900,7 +900,8 @@ const steps: Step[] = [
         sandbox: checkSandbox,
         "secret-path": checkSecretPaths,
         "app-name": checkAppNames,
-        "chart-image": checkChartImages,
+        // 렌더된 값에는 주석이 없어, Renovate 표시 줄은 fixture 파일 내용에서 같은 규칙(policy.ts imageMarkers)으로 읽는다.
+        "chart-image": (d, text, file) => checkChartImages(d, () => imageMarkers(file, text)),
         "pg-acl-order": checkPgAclOrder,
         volume: checkVolumes,
       };
@@ -923,7 +924,7 @@ const steps: Step[] = [
         // # origin: 렌더 출처(render.ts의 Doc.origin)를 흉내 낸다. 출처로 허용을 가르는 검사(secret-path)용.
         const origin = header(text, "origin") ?? `fixture:${basename(f)}`;
         const docs = parseAll(text).map((obj) => ({ origin, obj, ns }));
-        const got = fn(docs);
+        const got = fn(docs, text, f);
         if (expect === "pass" && got.length > 0) out.push({ rule: "fixture", where: f, message: `대조군이 걸렸다: ${got.map(fmt).join("; ")}` });
         if (expect === "fail") {
           covered.add(check!);

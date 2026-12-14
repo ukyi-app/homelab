@@ -194,12 +194,20 @@ function checkRevision(where: string, src: any, out: Violation[]): void {
   if (rev !== "main") out.push({ rule: "revision", where, message: `자기 저장소 참조의 revision이 main이 아니다: ${rev} (L31)` });
 }
 
-// 외부 차트 가운데 digest 칸이 없어 이미지를 values의 tag에 "<태그>@sha256:<digest>"로 고정하는 차트와, 그 태그를 차트 버전에서 구하는 식.
-// 외부 차트는 렌더하지 않아(위 checkRevision 주석) L27 digest 검사가 이 이미지에 닿지 않는다. Renovate(argocd 매니저)는
-// targetRevision만 올리므로, 태그가 옛 버전에 남으면 새 차트의 CRD를 옛 컨트롤러가 다룬다. 그래서 태그를 차트 버전과 대조한다.
+// 외부 차트의 이미지 판을 차트 버전과 대조하는 표. 외부 차트는 렌더하지 않아(위 checkRevision 주석) L27 digest 검사가 이 이미지에
+// 닿지 않는다. Renovate(argocd 매니저)는 targetRevision만 올리므로, 이미지가 옛 버전에 남으면 새 차트의 CRD를 옛 컨트롤러가 다룬다.
 // digest가 그 태그의 것인지는 외부 레지스트리 조회라 보지 않는다.
 // tag가 undefined를 돌려주면 그 차트 버전의 이미지 판을 모른다는 뜻이고, 그것도 위반이다.
-const CHART_IMAGES: Record<string, { tag: (rev: string) => string | undefined; paths: string[][] }> = {
+type ChartImage = {
+  tag: (rev: string) => string | undefined;
+  // digest 칸이 없는 차트: values의 tag에 "<태그>@sha256:<digest>"로 고정한다.
+  paths?: string[][];
+  // values에는 digest만 있고 태그는 바로 위 Renovate 표시 줄(# renovate: image=<image>:<태그>)에만 있는 칸.
+  // 표시 줄은 renovate.json의 매니저 규칙 그대로 읽는다(imageMarkers). 줄이 없거나 깨지면 태그를 모르므로 위반이다.
+  marked?: { image: string; path: string[] }[];
+};
+
+const CHART_IMAGES: Record<string, ChartImage> = {
   // ESO 차트는 appVersion이 v + 차트 버전이고, 컨트롤러·webhook·cert-controller가 같은 이미지다(platform/root/templates/external-secrets.yaml).
   "https://charts.external-secrets.io external-secrets": {
     tag: (rev) => `v${rev}`,
@@ -217,9 +225,70 @@ const CHART_IMAGES: Record<string, { tag: (rev: string) => string | undefined; p
     tag: (rev) => new Map([["0.9.0", "v0.16.0"]]).get(rev),
     paths: [["image", "tag"], ["sidecarImage", "tag"]],
   },
+  // 표는 https://traefik.github.io/charts/index.yaml 의 appVersion이다. 범위(proxy-min-version~proxy-max-version)가 아니라
+  // 정확히 같아야 한다: image.tag 없이 digest만 주면 차트는 Proxy 판을 appVersion으로 보고(_helpers.tpl traefik.proxyVersion)
+  // 그 판으로 값의 판 요건(requirements.yaml)과 라벨 app.kubernetes.io/version을 정한다. 이미지가 낮으면 그 판정이 거짓이 된다.
+  // 차트 Chart.yaml의 traefik.io/proxy-max-version도 appVersion과 같은 값이라(43.3.0: v3.8.2), 차트보다 먼저 나온 Traefik 패치도 막힌다.
+  "https://traefik.github.io/charts traefik": {
+    tag: (rev) => new Map([["43.3.0", "v3.8.2"]]).get(rev),
+    marked: [{ image: "docker.io/library/traefik", path: ["image", "digest"] }],
+  },
 };
 
-export function checkChartImages(docs: Doc[]): Violation[] {
+// Renovate 표시 줄에서 읽은 이미지 하나(renovate.json customManagers의 정규식 이름 그룹).
+export type ImageMarker = { file: string; depName: string; currentValue: string; currentDigest: string };
+type DockerManager = { files: RegExp[]; matches: RegExp[] };
+
+// Renovate 설정 값의 정규식 꼴은 "/…/" 또는 "/…/i"다(Renovate util/string-match.ts isRegexMatch). 그 밖(glob, "!" 부정)은
+// 여기서 재현하지 않으므로 규칙을 모른다고 실패한다.
+function renovateRegex(pattern: string): RegExp {
+  const m = pattern.match(/^\/(.+)\/(i?)$/);
+  if (!m) throw new Error(`renovate.json의 managerFilePatterns ${pattern}는 /정규식/ 꼴이 아니다. tools/ci/policy.ts imageMarkers가 읽지 못한다`);
+  return new RegExp(m[1], m[2]);
+}
+
+// 표시 줄 규칙의 원천은 renovate.json의 datasource docker regex 매니저다. 사본을 두지 않아 Renovate가 읽는 태그와 ci가 대조하는 태그가
+// 갈라지지 않는다. Renovate는 matchStrings를 'g' 플래그로 따로따로 전체 내용에 건다(matchStringsStrategy any,
+// custom/regex/strategies.ts handleAny). 다른 strategy는 재현하지 않으므로 실패로 둔다.
+function dockerManagers(): DockerManager[] {
+  const cfg = JSON.parse(readText("renovate.json"));
+  const managers = (cfg.customManagers ?? []).filter((m: any) => m.customType === "regex" && m.datasourceTemplate === "docker");
+  if (managers.length === 0) throw new Error("renovate.json에 datasourceTemplate docker인 regex customManager가 없다. tools/ci/policy.ts imageMarkers가 표시 줄을 읽지 못한다");
+  return managers.map((m: any) => {
+    if ((m.matchStringsStrategy ?? "any") !== "any") throw new Error(`renovate.json docker 매니저의 matchStringsStrategy ${m.matchStringsStrategy}는 tools/ci/policy.ts imageMarkers가 재현하지 않는다`);
+    return { files: m.managerFilePatterns.map(renovateRegex), matches: m.matchStrings.map((s: string) => new RegExp(s, "g")) };
+  });
+}
+
+// 한 파일 내용에서 표시 줄을 찾는다. 파일 이름 규칙은 보지 않는다(fixture는 platform/ 밖에 있다).
+export function imageMarkers(file: string, text: string, managers: DockerManager[] = dockerManagers()): ImageMarker[] {
+  const out: ImageMarker[] = [];
+  for (const mgr of managers)
+    for (const re of mgr.matches)
+      for (const m of text.matchAll(re)) {
+        const g = m.groups ?? {};
+        if (g.depName && g.currentValue && g.currentDigest) out.push({ file, depName: g.depName, currentValue: g.currentValue, currentDigest: g.currentDigest });
+      }
+  return out;
+}
+
+// 저장소에서 Renovate가 읽는 파일(managerFilePatterns, ignorePaths 뺌)의 표시 줄 전부.
+// ignorePaths는 Renovate filterIgnoredFiles(부분 문자열 포함 또는 minimatch dot:true)를 Bun.Glob으로 흉내 낸다.
+let repoMarkers: ImageMarker[] | undefined;
+function repoImageMarkers(): ImageMarker[] {
+  if (repoMarkers) return repoMarkers;
+  const managers = dockerManagers();
+  const ignore: string[] = JSON.parse(readText("renovate.json")).ignorePaths ?? [];
+  const ignored = (f: string) => ignore.some((p) => f.includes(p) || new Bun.Glob(p).match(f));
+  repoMarkers = [];
+  for (const mgr of managers)
+    for (const f of gitFiles().filter((f) => mgr.files.some((re) => re.test(f)) && !ignored(f)))
+      repoMarkers.push(...imageMarkers(f, readText(f), [mgr]));
+  return repoMarkers;
+}
+
+// markers: 표시 줄 목록을 돌려주는 함수. 기본은 저장소 전체이고, fixture는 그 파일의 표시 줄을 넘긴다.
+export function checkChartImages(docs: Doc[], markers: () => ImageMarker[] = repoImageMarkers): Violation[] {
   const out: Violation[] = [];
   for (const d of expand(docs)) {
     if (d.obj.kind !== "Application" || !d.obj.apiVersion?.startsWith("argoproj.io/")) continue;
@@ -231,10 +300,24 @@ export function checkChartImages(docs: Doc[]): Violation[] {
         out.push({ rule: "chart-image", where: `${id(d)} ${s.chart}`, message: `차트 ${s.targetRevision}의 이미지 판을 모른다. 차트 index의 appVersion을 tools/ci/policy.ts CHART_IMAGES에 더하고 이미지 tag도 그 판으로 옮긴다` });
         continue;
       }
-      for (const p of rule.paths) {
-        const got = p.reduce((o: any, k) => o?.[k], s.helm?.valuesObject);
+      const values = s.helm?.valuesObject;
+      for (const p of rule.paths ?? []) {
+        const got = p.reduce((o: any, k) => o?.[k], values);
         const m = typeof got === "string" ? got.match(/^(.+)@sha256:[0-9a-f]{64}$/) : null;
         if (m?.[1] !== want) out.push({ rule: "chart-image", where: `${id(d)} ${s.chart} ${p.join(".")}`, message: `이미지 태그가 ${want}@sha256:<64 hex>(차트 ${s.targetRevision}의 이미지)가 아니다: ${got}` });
+      }
+      for (const { image, path } of rule.marked ?? []) {
+        const where = `${id(d)} ${s.chart} ${path.join(".")}`;
+        const got = path.reduce((o: any, k) => o?.[k], values);
+        if (typeof got !== "string" || !/^sha256:[0-9a-f]{64}$/.test(got)) {
+          out.push({ rule: "chart-image", where, message: `이미지 digest가 sha256:<64 hex>가 아니다: ${got}` });
+          continue;
+        }
+        // 렌더된 값에는 주석이 없어 표시 줄을 digest로 잇는다. 정규식이 표시 줄과 바로 아래 digest 줄을 한 번에 잡으므로 짝이 맞다.
+        const tags = [...new Set(markers().filter((x) => x.depName === image && x.currentDigest === got).map((x) => x.currentValue))];
+        if (tags.length === 0) out.push({ rule: "chart-image", where, message: `digest 바로 위에 Renovate 표시 줄(# renovate: image=${image}:<태그>)이 없거나 renovate.json 규칙과 맞지 않아 태그를 모른다(차트 ${s.targetRevision}의 이미지는 ${want})` });
+        else if (tags.length > 1) out.push({ rule: "chart-image", where, message: `같은 digest의 표시 줄 태그가 여럿이다(${tags.join(", ")}). 차트 ${s.targetRevision}의 이미지 ${want} 하나로 맞춘다` });
+        else if (tags[0] !== want) out.push({ rule: "chart-image", where, message: `이미지 태그가 ${want}(차트 ${s.targetRevision}의 이미지)가 아니다: ${tags[0]}` });
       }
     }
   }

@@ -1,0 +1,25 @@
+# check: chart-image
+# expect: fail
+# rule: chart-image
+# match: digest 바로 위에 Renovate 표시 줄(# renovate: image=docker.io/library/traefik:<태그>)이 없거나
+# 표시 줄과 digest 사이에 다른 줄이 끼었다. Renovate 정규식은 표시 줄 바로 아래 digest만 잡아 이 digest를 갱신하지 못한다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: traefik
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://traefik.github.io/charts
+    chart: traefik
+    targetRevision: 43.3.0
+    helm:
+      valuesObject:
+        image:
+          # renovate: image=docker.io/library/traefik:v3.8.2
+          # 사이에 낀 주석
+          digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: traefik
