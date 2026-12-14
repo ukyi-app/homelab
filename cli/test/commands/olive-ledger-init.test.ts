@@ -493,7 +493,7 @@ describe("만들기 응답을 잃음", () => {
     }
   }, 60_000);
 
-  // kubectl 1.36.6이 거절을 내는 꼴(cmd/util/helpers.go의 checkErr·StandardErrorMessage). Invalid와 Unauthorized는
+  // kubectl 1.36.8이 거절을 내는 꼴(cmd/util/helpers.go의 checkErr·StandardErrorMessage). Invalid와 Unauthorized는
   // "Error from server (이유)" 꼴로 나오지 않는다.
   const refusals: [string, string][] = [
     ["BadRequest", `Error from server (BadRequest): ${CANARY}\n`],
