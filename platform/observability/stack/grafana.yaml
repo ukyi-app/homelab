@@ -57,7 +57,7 @@ spec:
         # "signature does not match"로 거부되고(실측) 이 init은 다시 받지 않는다. 표시 파일을 지우고 재시작하면 다시 받는다.
         - name: install-plugins
           # Grafana와 같은 이미지. Alpine busybox의 unzip·sha256sum과 curl이 들어 있다.
-          image: grafana/grafana:13.2.4@sha256:dbbc38ea21103cefb50396340cd88afec779c7e070b0a7bf5a75b4ce46651d3f
+          image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
           command: ["/bin/sh", "-c"]
           args:
             - |
@@ -108,8 +108,8 @@ spec:
               mountPath: /var/lib/grafana
       containers:
         - name: grafana
-          # 13.2.4, Docker Hub 멀티 아키텍처 index.
-          image: grafana/grafana:13.2.4@sha256:dbbc38ea21103cefb50396340cd88afec779c7e070b0a7bf5a75b4ce46651d3f
+          # 13.4.0, Docker Hub 멀티 아키텍처 index.
+          image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
           env:
             # 관리자 자격은 DB를 처음 만들 때만 적용된다. 그 뒤 Infisical 값을 바꿔도 비밀번호는 그대로다.
             # 회전은 grafana cli admin reset-admin-password로 한다.
