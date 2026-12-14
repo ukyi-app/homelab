@@ -22,7 +22,8 @@ cacheServer:
   image:
     registry: docker.io
     repository: valkey/valkey
-    # 이미지 index digest(멀티 아키텍처). 9.1.2는 차트 0.12.0의 appVersion이다.
+    # 이미지 index digest(멀티 아키텍처). 차트 0.12.1의 appVersion은 9.1.3이지만 이미지는 9.1.2에 둔다. 아래 probe와
+    # 데이터 차트의 복원 모드(U18)가 9.1.2에서 실측한 동작이라, 이미지는 그 실측을 다시 하며 따로 올린다.
     tag: "9.1.2@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd"
   serviceAccount:
     create: false
