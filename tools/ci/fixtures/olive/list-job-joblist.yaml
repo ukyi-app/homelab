@@ -1,7 +1,7 @@
 # expect: fail
 # rule: olive-isolation
 # match: 대상 자료 밖의 워크로드다
-# list-job-top의 Job을 batch/v1 JobList로 묶었다. Argo CD v3.6.1은 kind가 아니라 최상위 items 배열로 목록을 고른다(apimachinery IsList).
+# list-job-top의 Job을 batch/v1 JobList로 묶었다. Argo CD v3.6.6은 kind가 아니라 최상위 items 배열로 목록을 고른다(apimachinery IsList).
 # kind: List만 펴면 이 Job이 격리 검사에서 빠지고 비상 정지 대상 목록에도 없다.
 patch:
   - in: render

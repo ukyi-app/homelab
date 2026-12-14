@@ -45,7 +45,7 @@ export type Target = { id: string; kind: string; namespace: string; deployment: 
 //   차트 기본값(켬)으로 돌아가 끈 클러스터에 store·ES를 요구한다.
 export type OliveInput = { targets: any; charts: Record<string, Doc[]>; chartRenders: Record<string, string[]>; deployed: Record<string, Doc[]>; host: HostManifests; keySwitch: Record<string, boolean> };
 
-// 빈 문자열도 생략과 같다. Argo CD는 namespaced 리소스의 빈 namespace를 Application destination으로 채운다(v3.6.1 controller/state.go).
+// 빈 문자열도 생략과 같다. Argo CD는 namespaced 리소스의 빈 namespace를 Application destination으로 채운다(v3.6.6 controller/state.go).
 const nsOf = (d: Doc): string | undefined => d.obj.metadata?.namespace || d.ns;
 const isString = (v: unknown): v is string => typeof v === "string";
 
@@ -146,7 +146,7 @@ function replicasViolations(d: Doc, t: Target): Violation[] {
   return [];
 }
 
-// 대상 Deployment 자신에 두면 Argo CD v3.6.1이 그 리소스의 diff·동기 상태를 바꾸는 주석. 예외를 둘 자리는 소유 Application의
+// 대상 Deployment 자신에 두면 Argo CD v3.6.6이 그 리소스의 diff·동기 상태를 바꾸는 주석. 예외를 둘 자리는 소유 Application의
 // ignoreDifferences 하나다(checkIgnoreDifferences가 모양을 본다). 값과 상관없이 키가 있으면 거절한다.
 //   ignore-differences: Application 예외에 더해 diff에서 뺀다(util/argo/diff/ignore.go ExtractIgnoreDifferencesFromAnnotations, diff.go StateDiffs).
 //   compare-options: 리소스 비교 옵션(IgnoreExtraneous, controller/state.go).
@@ -1000,7 +1000,7 @@ function checkDeployed(targets: Target[], deployed: Record<string, Doc[]>): Viol
   return out;
 }
 
-// Argo CD v3.6.1 util/argo/normalizers/diff_normalizer.go(ignoreNormalizer.Normalize)의 선택: group·kind는 glob(gobwas, 빈 값은 빈
+// Argo CD v3.6.6 util/argo/normalizers/diff_normalizer.go(ignoreNormalizer.Normalize)의 선택: group·kind는 glob(gobwas, 빈 값은 빈
 // group·kind에만 맞는다), name·namespace는 빈 값이면 전부, 아니면 정확히 같을 때. 이 검사는 glob을 풀지 않고 glob 문자가 든 값과
 // 문자열이 아닌 값을 "적용된다"로 본다(보수적: 대상과 겹치지 않는 glob, 예 kind Stateful*도 거절한다).
 // jqPathExpressions·managedFieldsManagers도 같은 선택을 거친다.
