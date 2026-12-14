@@ -198,11 +198,24 @@ function checkRevision(where: string, src: any, out: Violation[]): void {
 // 외부 차트는 렌더하지 않아(위 checkRevision 주석) L27 digest 검사가 이 이미지에 닿지 않는다. Renovate(argocd 매니저)는
 // targetRevision만 올리므로, 태그가 옛 버전에 남으면 새 차트의 CRD를 옛 컨트롤러가 다룬다. 그래서 태그를 차트 버전과 대조한다.
 // digest가 그 태그의 것인지는 외부 레지스트리 조회라 보지 않는다.
-const CHART_IMAGES: Record<string, { tag: (rev: string) => string; paths: string[][] }> = {
+// tag가 undefined를 돌려주면 그 차트 버전의 이미지 판을 모른다는 뜻이고, 그것도 위반이다.
+const CHART_IMAGES: Record<string, { tag: (rev: string) => string | undefined; paths: string[][] }> = {
   // ESO 차트는 appVersion이 v + 차트 버전이고, 컨트롤러·webhook·cert-controller가 같은 이미지다(platform/root/templates/external-secrets.yaml).
   "https://charts.external-secrets.io external-secrets": {
     tag: (rev) => `v${rev}`,
     paths: [["image", "tag"], ["webhook", "image", "tag"], ["certController", "image", "tag"]],
+  },
+  // CNPG 차트는 버전과 appVersion이 따로 간다. 그래서 https://cloudnative-pg.io/charts/index.yaml 의 appVersion을 표로 옮긴다.
+  // 표에 없는 차트 버전은 위반이라, 차트만 올린 PR은 이 표와 이미지 tag를 함께 고치기 전에는 ci를 통과하지 않는다.
+  "https://cloudnative-pg.io/charts cloudnative-pg": {
+    tag: (rev) => new Map([["0.30.0", "1.31.0"]]).get(rev),
+    paths: [["image", "tag"]],
+  },
+  // sidecar(인스턴스 파드에 주입)도 plugin과 같은 판이어야 한다. 업스트림 문서는 판이 다른 sidecar를 운영에 권하지 않는다
+  // (plugin-barman-cloud v0.16.0 web/docs/images.md).
+  "https://cloudnative-pg.io/charts plugin-barman-cloud": {
+    tag: (rev) => new Map([["0.9.0", "v0.16.0"]]).get(rev),
+    paths: [["image", "tag"], ["sidecarImage", "tag"]],
   },
 };
 
@@ -214,6 +227,10 @@ export function checkChartImages(docs: Doc[]): Violation[] {
       const rule = CHART_IMAGES[`${s?.repoURL} ${s?.chart}`];
       if (!rule) continue;
       const want = rule.tag(String(s.targetRevision));
+      if (want === undefined) {
+        out.push({ rule: "chart-image", where: `${id(d)} ${s.chart}`, message: `차트 ${s.targetRevision}의 이미지 판을 모른다. 차트 index의 appVersion을 tools/ci/policy.ts CHART_IMAGES에 더하고 이미지 tag도 그 판으로 옮긴다` });
+        continue;
+      }
       for (const p of rule.paths) {
         const got = p.reduce((o: any, k) => o?.[k], s.helm?.valuesObject);
         const m = typeof got === "string" ? got.match(/^(.+)@sha256:[0-9a-f]{64}$/) : null;

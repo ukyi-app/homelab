@@ -1,0 +1,25 @@
+# check: chart-image
+# expect: fail
+# rule: chart-image
+# match: v0.16.0@sha256:<64 hex>(차트 0.9.0의 이미지)가 아니다: v0.15.1@
+# plugin 이미지만 옮기고 sidecar는 옛 판에 남은 경우. sidecar 경로를 대조에서 빼면 이 fixture가 통과해 드러난다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cnpg-operator
+  namespace: argocd
+spec:
+  project: platform
+  sources:
+    - repoURL: https://cloudnative-pg.io/charts
+      chart: plugin-barman-cloud
+      targetRevision: 0.9.0
+      helm:
+        valuesObject:
+          image:
+            tag: v0.16.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          sidecarImage:
+            tag: v0.15.1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cnpg-system

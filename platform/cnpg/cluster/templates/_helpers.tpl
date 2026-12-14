@@ -43,7 +43,7 @@ data:
 
 {{/*
 plugin sidecar env. plugin은 Cluster가 참조하는 모든 ObjectStore의 env를 이름 기준으로 합친다(먼저 온 값이 이긴다,
-plugin v0.15.1 lifecycle.go). 그래서 운영 ObjectStore와 복구 원본 ObjectStore에 같은 env를 둔다.
+plugin v0.16.0 lifecycle_envs.go). 그래서 운영 ObjectStore와 복구 원본 ObjectStore에 같은 env를 둔다.
 - region은 AWS_DEFAULT_REGION만 읽힌다. AWS_REGION은 botocore가 무시해 us-east-1이 된다(sidecar 이미지 실측).
 - checksum 두 줄: boto3 1.36부터 기본 checksum 헤더를 R2가 받지 않는 경우가 있어 필요할 때만 보낸다(CNPG 문서 S35).
 */}}
