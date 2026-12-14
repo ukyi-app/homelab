@@ -16,17 +16,19 @@ metadata:
 spec:
   project: platform
   sources:
-    # 0.29.1(operator 1.30.1). 출처: cloudnative-pg.io/charts index. 1.30은 Kubernetes 1.34~1.36,
-    # EOL 약 2026-12라 1.31이 나오면 올린다(설계 C.5.3). in-tree barmanObjectStore는 1.31.0에서 빠진다.
+    # 0.30.0(operator 1.31.0). 출처: cloudnative-pg.io/charts index. 1.31은 Kubernetes 1.35~1.37, EOL 약 2027-06
+    # (업스트림 supported_releases.md, 설계 C.5.3). in-tree barmanObjectStore는 1.32.0에서 빠진다. 이 저장소는 plugin만 쓴다.
     - repoURL: https://cloudnative-pg.io/charts
       chart: cloudnative-pg
-      targetRevision: 0.29.1
+      targetRevision: 0.30.0
       helm:
         valuesObject:
           image:
             # ghcr.io 멀티 아키텍처 index digest. 차트가 repository:tag로 이어 붙여 tag에 digest를 함께 둔다.
-            # renovate: image=ghcr.io/cloudnative-pg/cloudnative-pg:1.30.1
-            tag: 1.30.1@sha256:923c267ec29636db3bee20f993d0ec4973fa22998e1adad37da79e4d32b5bc07
+            # 이 값이 차트 appVersion을 덮어쓰므로 차트를 올릴 때 그 appVersion과 같은 판으로 함께 옮긴다.
+            # 어긋나면 CRD·RBAC는 새 판, operator는 옛 판인 지원 밖 조합이 된다.
+            # renovate: image=ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0
+            tag: 1.31.0@sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e
           resources:
             requests:
               cpu: 50m

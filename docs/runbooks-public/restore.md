@@ -465,7 +465,7 @@ CNPG 복원은 제자리가 아니라 항상 새 클러스터다. 그래서 임�
 
 **삭제 원장이 있는 앱(`homelab-bot`, T20)은 2.1을 함께 따른다.** DB만 T1로 되돌리고 SSD의 삭제 원장은 되감지 않는다. 재개의 끝은 Deployment Ready가 아니라 2.1의 원장 확인이다.
 
-**T1 뒤에 끝난 completed base backup이 있어야 한다.** 그 백업이 WAL이 T1까지 R2에 있다는 근거다(`pg_backup_stop`은 끝 WAL이 아카이브될 때까지 기다린다). CNPG 1.30.1 Cluster에는 마지막 아카이브 시각이 없어 다른 근거가 없고, 그래서 `homelab db restore`는 이 백업이 없으면 멈춘다(T13 시나리오 10). T1 뒤 정기 백업(매일 03:00 KST)이 아직 없으면 온디맨드 Backup CR을 하나 만들고 completed를 기다린 뒤 시작한다.
+**T1 뒤에 끝난 completed base backup이 있어야 한다.** 그 백업이 WAL이 T1까지 R2에 있다는 근거다(`pg_backup_stop`은 끝 WAL이 아카이브될 때까지 기다린다). CNPG Cluster status(1.30.1·1.31.0)에는 마지막 아카이브 시각이 없어 다른 근거가 없고, 그래서 `homelab db restore`는 이 백업이 없으면 멈춘다(T13 시나리오 10). T1 뒤 정기 백업(매일 03:00 KST)이 아직 없으면 온디맨드 Backup CR을 하나 만들고 completed를 기다린 뒤 시작한다.
 
 ```bash
 B=ondemand-$(date -u +%Y%m%d%H%M%S)   # 이름이 겹치지 않게 시각을 붙인다
@@ -1378,7 +1378,7 @@ VM 시험(시나리오 13, 설계 E8 VM 격리)도 같은 순서다. 다른 점�
 
    VM 시험은 이 블록 앞에 `export KUBECONFIG=~/.kube/homelab-vm.yaml`과 `host/verify.sh --cluster vm --identity`를 둔다. Cluster가 healthy이고 시험 직전 운영 `homelab-smoke` DB에 넣은 표식 행이 VM에 있으면 **U27 통과**다(운영 버킷에만 한정한 읽기 전용 토큰으로 plugin 복구, 설계 부록 1). 새 base backup은 VM 버킷의 `pg/pg-vm-<시험일>/`에 생긴다.
 
-   **U27 실패 때(VM 시험):** Cluster가 `Setting up primary`에 머물고 복구 파드(`kubectl -n database get pods -l cnpg.io/jobRole=full-recovery`)가 Error이며 로그에 `AccessDenied`·`403`이 있으면, plugin이 읽기 전용 토큰으로 안 되는 요청(예: HeadBucket, R2 Object 토큰은 ListBuckets·HeadBucket이 안 된다, 설계 B.8 E4)을 보낸 것이다. 로그를 기록으로 옮길 때 endpoint(계정 ID)를 빼고 응답 코드만 남긴다. 대안(설계 부록 1 U27)은 같은 읽기 전용 토큰으로 운영 아카이브를 VM 버킷에 복사한 뒤 그 사본에서 복구하는 것이다. rclone은 `no_check_bucket`이라 HeadBucket을 부르지 않는다.
+   **U27 실패 때(VM 시험):** Cluster가 `Setting up primary`나 `Cluster is unrecoverable and needs manual intervention`에 머물고, 인스턴스 파드(`kubectl -n database get pods -l cnpg.io/cluster=pg`)가 `Init:Error`·`Init:CrashLoopBackOff`이며, 그 파드의 로그(`kubectl -n database logs <파드> -c bootstrap-instance`와 `-c plugin-barman-cloud`)에 `AccessDenied`·`403`이 있으면, plugin이 읽기 전용 토큰으로 안 되는 요청(예: HeadBucket, R2 Object 토큰은 ListBuckets·HeadBucket이 안 된다, 설계 B.8 E4)을 보낸 것이다. 로그를 기록으로 옮길 때 endpoint(계정 ID)를 빼고 응답 코드만 남긴다. 대안(설계 부록 1 U27)은 같은 읽기 전용 토큰으로 운영 아카이브를 VM 버킷에 복사한 뒤 그 사본에서 복구하는 것이다. rclone은 `no_check_bucket`이라 HeadBucket을 부르지 않는다.
 
    ```bash
    bash -euo pipefail <<'EOF'
