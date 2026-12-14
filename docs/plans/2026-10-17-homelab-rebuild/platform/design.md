@@ -543,7 +543,7 @@ spec·design-prompt가 깔고 있던 전제와 다르게 가는 것이다. 각 �
 | Tailscale SSH ACL에 root가 있어 비밀번호 없이 root 접속이 된다. 옛 구성은 이것을 비대화형 검증 경로로 썼고, 좁히면 그 경로가 사라진다 | `infra/tailscale/acl.tf:32-40` | 옛 규칙(`accept`, nonroot + root) 유지(C.3.5. F D-11 (a), 확정(사용자 2026-10-18, T05)). `check` + nonroot로 좁히는 F D-11 (b)는 고르지 않았다. 2026-10-21: 호스트의 Tailscale SSH를 켜지 않기로 해(사용자) 원격 SSH는 sshd(키 인증, root 로그인 금지)이고 이 root 경로는 쓰이지 않는다 |
 | Cloudflare Free: WAF 사용자 규칙 5개, 정규식 불가, rate-limit 1개·10초, 일부 값은 apply에서만 400 | `infra/cloudflare/waf.tf:11-14`, `:29-46`, [S136][S137] | `eq`·`ne`만 쓰는 규칙. apply는 사람이 보며 |
 | R2 lifecycle `prefix = ""`는 버킷 전체 만료다. R2 Object R&W 토큰은 ListBuckets·HeadBucket이 안 된다 | `infra/cloudflare/r2.tf:16-21`, TD:61-63 | lifecycle은 prefix 명시, rclone `no_check_bucket=true` |
-| cloudflared 2026.8.0과 2026.8.1은 쓰지 말라는 경고가 있다. 같은 토큰으로 커넥터 둘이면 비결정 분배 | [S133], `platform/argocd/root/appset.yaml:29-34` | 2026.10.1 고정, 새 터널 |
+| cloudflared 2026.8.0과 2026.8.1은 쓰지 말라는 경고가 있다. 같은 토큰으로 커넥터 둘이면 비결정 분배 | [S133], `platform/argocd/root/appset.yaml:29-34` | 2026.12.0 고정, 새 터널 |
 | vector·VictoriaLogs OOM 결합 루프: GOMEMLIMIT으로 못 막고, 장애 뒤 백로그 버스트가 OOM을 일으킨다. VictoriaMetrics는 GOMEMLIMIT과 allowedPercent 두 경로가 따로 산다 | TD:126-160, TD:2306-2327 | limit에 백로그 여유, `--memory.allowedBytes` 절대값 |
 | vmalert는 `configCheckInterval` 없으면 룰 변경을 무시하고, ConfigMap 변경은 롤아웃을 일으키지 않는다 | TD:1783-1794, TD:338-349 | `-configCheckInterval=30s`, configMapGenerator 해시 |
 | vector는 root여야 `/var/log/pods`를 읽고, 아니면 수집이 조용히 0이다. VictoriaLogs·vmalert는 distroless라 exec 질의가 빈 출력 | TD:300-316 | vector root + privileged ns, 진단은 HTTP API로 |
@@ -767,7 +767,7 @@ homelab/                          (목표 예시)
 | CNPG operator + Barman Cloud Plugin | 공식 차트 | operator 1.31.0(chart `cloudnative-pg` 0.30.0, 2026-12-14 최신), plugin v0.15.1(chart 0.8.1)[S36]. plugin 최신은 v0.16.0(chart 0.9.0)이고 operator 1.31.0이 요구하지 않아 따로 올린다 | chart semver + 이미지 digest(sidecar 포함) | -6 | `kubectl -n cnpg-system get deploy` Ready |
 | cert-manager-approver-policy | 올리브 ClusterIssuer 요청 승인(D-207). 규칙은 `platform/olive`가 leaf 대상마다 낸다. VM만 켜고 운영은 꺼 둔다(`cluster.certManagerApproverPolicy.enabled`, 올리브 `pki.enabled`와 짝) | v0.29.0 | chart semver + 이미지 digest | -6 | `kubectl -n cert-manager get deploy cert-manager-approver-policy` Ready |
 | Traefik | 공개 HTTP 라우팅만, Service는 ClusterIP | 미검증(E4) | chart semver | -5 | `kubectl -n traefik get deploy` Ready, 시험 Ingress 응답 |
-| cloudflared | 원격 관리 터널 커넥터 | 2026.10.1(2026.8.0·8.1은 쓰지 말라는 경고)[S133] | 이미지 태그 + digest | -5 | 커넥터 `/ready` 200, `curl -sI https://<시험 host>.ukyi.app` |
+| cloudflared | 원격 관리 터널 커넥터 | 2026.12.0(2026.8.0·8.1은 쓰지 말라는 경고)[S133] | 이미지 태그 + digest | -5 | 커넥터 `/ready` 200, `curl -sI https://<시험 host>.ukyi.app` |
 | Tailscale operator | 내부 UI Ingress(`*.ts.net`) | chart 1.106.5[S114][S116] | chart semver | -5 | operator Ready, Ingress `status.loadBalancer.ingress[0].hostname`이 `*.ts.net` |
 | AdGuard Home | LAN `:53` | v1.0.2[S152] | 이미지 digest | -5 | `dig @192.168.117.15 example.com +short` 응답 |
 | 관측 | VictoriaMetrics single, vmalert, Alertmanager, Grafana, VictoriaLogs single, vector, node-exporter, kube-state-metrics | Alertmanager 0.35.1[S164], 나머지 미검증(E4) | chart semver | -4 | C.3.7 |
