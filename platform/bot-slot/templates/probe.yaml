@@ -4,7 +4,7 @@
 허용 목록은 실제 차트 렌더가 내고, 손으로 옮긴 정책과의 차이는 E9가 같은 확인을 실제 봇으로 다시 해서 잡는다.
 */}}
 {{- if .Values.probe }}
-{{- $image := "docker.io/nicolaka/netshoot:v0.16@sha256:b09d9b21381f47a79b3cbcb30da25266dc17186ea00ae65e99fdc51396f48e70" }}
+{{- $image := "docker.io/nicolaka/netshoot:v0.17@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a" }}
 apiVersion: v1
 kind: Namespace
 metadata:

@@ -56,7 +56,7 @@ worker-task-credential-{{ .Values.worker.profile.id }}
 {{- end }}
 
 {{/*
-init 방화벽. 작업자 파드 둘이 같은 규칙을 쓴다. 이미지는 netshoot v0.16(Docker Hub 멀티 아키텍처 index)이다. iptables(nft)가 있고,
+init 방화벽. 작업자 파드 둘이 같은 규칙을 쓴다. 이미지는 netshoot v0.17(Docker Hub 멀티 아키텍처 index)이다. iptables(nft)가 있고,
 tools/ci/policy.ts가 이 이미지·명령을 고정본과 맞춘다. 봇 이미지에는 iptables가 없다.
 */}}
 {{- define "sandbox.egressFirewall" -}}
@@ -66,7 +66,7 @@ tools/ci/policy.ts가 이 이미지·명령을 고정본과 맞춘다. 봇 이�
 # NET_ADMIN은 이 컨테이너에만 있다. 본 컨테이너는 규칙을 못 바꾸고, 규칙은 파드 netns에 남아 본 컨테이너 재시작에도 유지된다.
 # 규칙을 못 걸면 여기서 실패해 파드가 뜨지 않는다(열린 채로 뜨지 않는다).
 - name: egress-firewall
-  image: docker.io/nicolaka/netshoot:v0.16@sha256:b09d9b21381f47a79b3cbcb30da25266dc17186ea00ae65e99fdc51396f48e70
+  image: docker.io/nicolaka/netshoot:v0.17@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a
   command: ["/bin/sh", "-euc"]
   args:
     - |
