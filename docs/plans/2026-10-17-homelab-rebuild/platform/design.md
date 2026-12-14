@@ -771,7 +771,7 @@ homelab/                          (목표 예시)
 | Tailscale operator | 내부 UI Ingress(`*.ts.net`) | chart 1.104.7[S114][S116] | chart semver | -5 | operator Ready, Ingress `status.loadBalancer.ingress[0].hostname`이 `*.ts.net` |
 | AdGuard Home | LAN `:53` | v0.107.79[S152] | 이미지 digest | -5 | `dig @192.168.117.15 example.com +short` 응답 |
 | 관측 | VictoriaMetrics single, vmalert, Alertmanager, Grafana, VictoriaLogs single, vector, node-exporter, kube-state-metrics | Alertmanager 0.34.1[S164], 나머지 미검증(E4) | chart semver | -4 | C.3.7 |
-| CNPG 클러스터 `pg` + ObjectStore + ScheduledBackup | 공유 클러스터 | PostgreSQL 18.6, 이미지 `18.6-standard-trixie`(T11). 1.30.1 기본은 `-system-` 변형(standard + barman-cloud 바이너리, in-tree `barmanObjectStore`용)이다. postgres-containers README가 system을 deprecated로 두고 in-tree Barman Cloud 지원이 빠질 때(1.31.0 예정) 없앤다고 적어 plugin과 함께 쓰는 standard로 한다[S36] | 이미지 태그 + digest | -3 | `kubectl -n database get cluster pg`가 "Cluster in healthy state", 첫 백업 `completed` |
+| CNPG 클러스터 `pg` + ObjectStore + ScheduledBackup | 공유 클러스터 | PostgreSQL 18.7, 이미지 `18.7-standard-trixie`(T11). 1.30.1 기본은 `-system-` 변형(standard + barman-cloud 바이너리, in-tree `barmanObjectStore`용)이다. postgres-containers README가 system을 deprecated로 두고 in-tree Barman Cloud 지원이 빠질 때(1.31.0 예정) 없앤다고 적어 plugin과 함께 쓰는 standard로 한다[S36] | 이미지 태그 + digest | -3 | `kubectl -n database get cluster pg`가 "Cluster in healthy state", 첫 백업 `completed` |
 | 격리 작업 공간 + egress 프록시 | C.8 | 프록시 이미지 미검증(E4) | 이미지 digest | -2 | C.8 준비 확인 |
 | ApplicationSet `apps`, `data` | 앱·데이터 등록 | 해당 없음 | Git | 0 | `kubectl -n argocd get applicationsets` |
 | 짧은 주소 리다이렉터 `go` | C.3.5(nginx-unprivileged, operator LoadBalancer Service HTTP 80, ns `go` restricted). D-30 | nginx 1.30.6(2026-10-21 stable) | 이미지 digest | 1(맨 뒤. 실패해도 다른 구성 요소를 막지 않는다) | C.3.5 준비 확인 |
@@ -1477,7 +1477,7 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   instances: 1
-  imageName: ghcr.io/cloudnative-pg/postgresql:18.6-standard-trixie@sha256:<digest>
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:<digest>
   storage: { storageClass: local-retain, size: 20Gi }
   walStorage: { storageClass: local-retain, size: 5Gi }
   bootstrap:
