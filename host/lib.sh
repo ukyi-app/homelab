@@ -10,14 +10,14 @@ shopt -s inherit_errexit
 HOST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # host/etc/ 안에서 경로를 클러스터 값으로 바꾸는 유일한 자리표시(networkd drop-in 디렉터리).
 IFACE_TOKEN='@NODE_IFACE@'
-CLUSTER_KEYS="NODE_NAME NODE_IP NODE_IFACE TAILNET_JOIN HW_WATCHDOG KUBE_CONTEXT POD_CIDR SERVICE_CIDR"
+CLUSTER_KEYS="NODE_NAME NODE_IP NODE_IFACE LAN_OPEN_TCP TAILNET_JOIN HW_WATCHDOG KUBE_CONTEXT POD_CIDR SERVICE_CIDR"
 # 비워 둘 수 있는 클러스터 값. TAILNET_DEVICE_NAME이 비면 NODE_NAME을 쓴다.
 # BULK_SSD_LABEL·BULK_MOUNT는 둘 다 비우거나 둘 다 채운다. 비면 SSD 단계(install --bulk-ssd, verify)를 건너뛴다.
 # FRONT_RAW_HOST_DIR가 비면 현관 원문 폴더 단계(install --front-raw, verify)를 건너뛴다. 채우면 BULK_*도 채워야 한다(사본이 그 아래다).
 OPTIONAL_KEYS="TAILNET_DEVICE_NAME BULK_SSD_LABEL BULK_MOUNT FRONT_RAW_HOST_DIR"
 COMMON_KEYS="INSTALL_K3S_VERSION SANDBOX_PROFILE_K3S SANDBOX_PROFILE_CONTAINERD TIMEZONE NODE_UPSTREAM_DNS"
 NODE_MAGICDNS=""
-# 파드 egress 규칙(install.sh --egress). 표 이름은 k3s·Tailscale의 표와 겹치지 않게 따로 둔다.
+# 노드 nft 규칙(install.sh --egress: 파드 egress와 LAN 입력). 표 이름은 k3s·Tailscale의 표와 겹치지 않게 따로 둔다.
 # 표 이름과 경로는 host/egress/의 두 파일에도 글자로 있다. 바꾸면 셋을 함께 바꾼다.
 # shellcheck disable=SC2034  # install.sh·verify.sh가 쓴다
 EGRESS_TABLE=homelab_egress
@@ -752,7 +752,7 @@ cidr_within() {
 
 # 해시 자리표시(@EGRESS_HASH@)를 남긴 렌더. 해시는 이 글자 전체의 sha256이다.
 egress_unhashed() {
-  local d dns=""
+  local d dns="" p tcp=""
   # LAN이 10.0.0.0/8이면 노드 IP가 파드·서비스 대역 안에 들 수 있다(B.8 E4). 그러면 대역 허용이
   # LAN 호스트까지 열고, k3s 자체도 경로가 꼬인다.
   if cidr_within "$POD_CIDR" "$NODE_IP" || cidr_within "$SERVICE_CIDR" "$NODE_IP"; then
@@ -762,12 +762,21 @@ egress_unhashed() {
     ipv4_int "$d" >/dev/null || die "NODE_UPSTREAM_DNS에 IPv4가 아닌 값이 있다: ${d}"
     dns+="${dns:+, }${d}"
   done
+  # nft 집합 안의 글자로 그대로 들어간다. 숫자가 아닌 값은 규칙을 바꿀 수 있어 여기서 거절한다.
+  # 겹친 값은 커널이 하나로 합쳐 올려 verify의 규칙 대조가 늘 어긋나므로 함께 거절한다.
+  for p in $LAN_OPEN_TCP; do
+    [[ "$p" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$p" -le 65535 ] || die "LAN_OPEN_TCP에 TCP 포트가 아닌 값이 있다: ${p}"
+    [[ ", ${tcp}, " != *", ${p}, "* ]] || die "LAN_OPEN_TCP에 같은 포트가 두 번 있다: ${p}"
+    tcp+="${tcp:+, }${p}"
+  done
   printf '# host/install.sh --egress가 쓴 파일이다. 고치려면 Git의 원본을 고치고 다시 실행한다.\n'
   printf '# 원본: host/egress/egress.nft, 값: host/clusters/%s.env, host/versions.env\n' "$CLUSTER"
   printf 'define NODE_IP = %s\n' "$NODE_IP"
   printf 'define POD_CIDR = %s\n' "$POD_CIDR"
   printf 'define SERVICE_CIDR = %s\n' "$SERVICE_CIDR"
-  printf 'define UPSTREAM_DNS = { %s }\n\n' "$dns"
+  printf 'define UPSTREAM_DNS = { %s }\n' "$dns"
+  printf 'define LAN_IFACE = "%s"\n' "$NODE_IFACE"
+  printf 'define LAN_TCP = { %s }\n\n' "$tcp"
   cat "$HOST_DIR/egress/egress.nft"
 }
 
@@ -830,7 +839,7 @@ egress_kernel_json() {
 # 아래 want는 host/egress/egress.nft의 규칙 줄과 하나씩 짝이다. 규칙을 바꾸면 둘을 함께 고친다. 줄 수가
 # 어긋나면 여기서 실패하고, 실제 nft 출력과의 대조는 tools/host-egress.test.sh(--netns 포함)가 한다.
 egress_kernel_problems() {
-  local js rendered hash counts logs nonpublic dns
+  local js rendered hash counts logs nonpublic dns lantcp
   js="$(cat)"
   rendered="$(render_egress)" || exit 1
   hash="$(sed -n 's/^[[:space:]]*comment "\(sha256:[0-9a-f]*\)"$/\1/p' <<<"$rendered")"
@@ -839,7 +848,10 @@ egress_kernel_problems() {
   nonpublic="$(sed -n 's/^[[:space:]]*elements = { \(.*\) }$/\1/p' <<<"$rendered" | tr -d ' ' | tr ',' '\n' | jq -R . | jq -cs .)"
   # shellcheck disable=SC2086  # 공백으로 나눈 목록이다
   dns="$(printf '%s\n' $NODE_UPSTREAM_DNS | jq -R . | jq -cs .)"
+  # shellcheck disable=SC2086  # 공백으로 나눈 목록이다. 형식은 render_egress가 이미 거절했다
+  lantcp="$(printf '%s\n' $LAN_OPEN_TCP | jq -R 'tonumber' | jq -cs .)"
   jq -r --arg hash "$hash" --arg pod "$POD_CIDR" --arg svc "$SERVICE_CIDR" --arg node "$NODE_IP" \
+    --arg iface "$NODE_IFACE" --argjson lantcp "$lantcp" \
     --argjson counts "$counts" --argjson logs "$logs" --argjson nonpublic "$nonpublic" --argjson dns "$dns" '
     def ipint: if type == "string" and test("^[0-9]+([.][0-9]+){3}$")
       then split(".") | map(tonumber) | .[0] * 16777216 + .[1] * 65536 + .[2] * 256 + .[3] else null end;
@@ -874,8 +886,18 @@ egress_kernel_problems() {
     def w_drop: ["끝 drop", [{drop: null}]];
     def want: {
       forward: [["파드 대역 출발 -> pod_egress", [eq(ip("saddr"); pfx($pod)), {jump: {target: "pod_egress"}}]]],
-      input: [["lo 밖 파드 대역 출발 -> pod_to_node",
+      input: [["LAN 인터페이스 -> lan_to_node", [eq({meta: {key: "iifname"}}; $iface), {jump: {target: "lan_to_node"}}]],
+        ["lo 밖 파드 대역 출발 -> pod_to_node",
         [ne({meta: {key: "iifname"}}; "lo"), eq(ip("saddr"); pfx($pod)), {jump: {target: "pod_to_node"}}]]],
+      # 원소가 하나인 집합은 nft가 값 하나로 올린다(tcp dport { 22 } -> tcp dport 22).
+      lan_to_node: [w_estab,
+        ["ICMP·ICMPv6", [eq({meta: {key: "l4proto"}}; {set: ["icmp", "ipv6-icmp"]}), r_accept]],
+        ["DHCP 68·546", [eq({payload: {protocol: "udp", field: "dport"}}; {set: [68, 546]}), r_accept]],
+        ["Tailscale 41641", [eq({payload: {protocol: "udp", field: "dport"}}; 41641), r_accept]],
+        ["LAN_OPEN_TCP", [eq({payload: {protocol: "tcp", field: "dport"}};
+          (if ($lantcp | length) == 1 then $lantcp[0] else {set: $lantcp} end)), r_accept]],
+        ["LAN 방송 drop", [eq({meta: {key: "pkttype"}}; {set: ["broadcast", "multicast"]}), {drop: null}]],
+        w_log("lan_to_node"), w_drop],
       pod_egress: [w_estab,
         ["파드·서비스 대역", [eq(ip("daddr"); {set: [pfx($pod), pfx($svc)]}), r_accept]],
         w_node,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 파드 egress 규칙(host/egress/, host/lib.sh render_egress) 시험. 같은 host/lib.sh의 Tailscale 기기 이름 대조
+# 노드 nft 규칙(파드 egress와 LAN 입력. host/egress/, host/lib.sh render_egress) 시험. 같은 host/lib.sh의 Tailscale 기기 이름 대조
 # (resolve_magicdns, TAILNET_DEVICE_NAME)도 여기서 본다.
 #
 #   bash tools/host-egress.test.sh          렌더 시험과 verify.sh 판정(가짜 sudo·nft). ci가 부른다. root·nft 없이 돈다.
@@ -93,25 +93,42 @@ render_tests() {
     fail "prod 렌더 실패: ${out}"
     return
   fi
-  local node dns pod svc
+  local node dns pod svc iface lantcp
   node="$(env_val "$ROOT/host/clusters/prod.env" NODE_IP)"
   pod="$(env_val "$ROOT/host/clusters/prod.env" POD_CIDR)"
   svc="$(env_val "$ROOT/host/clusters/prod.env" SERVICE_CIDR)"
+  iface="$(env_val "$ROOT/host/clusters/prod.env" NODE_IFACE)"
+  lantcp="$(env_val "$ROOT/host/clusters/prod.env" LAN_OPEN_TCP)"
   dns="$(env_val "$ROOT/host/versions.env" NODE_UPSTREAM_DNS)"
   for want in "define NODE_IP = ${node}" "define POD_CIDR = ${pod}" "define SERVICE_CIDR = ${svc}" \
-    "define UPSTREAM_DNS = { ${dns// /, } }"; do
+    "define UPSTREAM_DNS = { ${dns// /, } }" "define LAN_IFACE = \"${iface}\"" "define LAN_TCP = { ${lantcp// /, } }"; do
     if grep -qxF -- "$want" "$TMP/prod.nft"; then pass "값: ${want}"; else fail "렌더에 '${want}'가 없다"; fi
   done
+  # 호스트가 libvirt NAT 너머에서 VM의 SSH·kubectl을 쓴다. 6443이 빠지면 VM 클러스터에 붙지 못한다.
+  if render base vm | grep -qxF 'define LAN_TCP = { 22, 6443 }'; then pass "vm 값: LAN_TCP = { 22, 6443 }"
+  else fail "vm 렌더의 LAN_TCP가 { 22, 6443 }이 아니다"; fi
 
-  # --- base chain 둘: 파드 대역 출발만 넘기고 나머지는 지나간다. input은 노드 자신이 보낸 것(lo)을 뺀다.
+  # --- base chain 둘: 파드 대역 출발만 넘기고 나머지는 지나간다. input은 LAN 인터페이스를 먼저 가르고
+  # 노드 자신이 보낸 것(lo)을 뺀다.
   # shellcheck disable=SC2016  # $POD_CIDR 등은 nft 변수 글자 그대로다
   check_order "$TMP/prod.nft" forward "파드 대역 출발만 pod_egress로" \
     '^type filter hook forward priority filter; policy accept;$' \
     '^ip saddr \$POD_CIDR jump pod_egress$'
   # shellcheck disable=SC2016
-  check_order "$TMP/prod.nft" input "lo 밖의 파드 대역 출발만 pod_to_node로" \
+  check_order "$TMP/prod.nft" input "LAN 인터페이스는 lan_to_node로, 그다음 lo 밖의 파드 대역 출발만 pod_to_node로" \
     '^type filter hook input priority filter; policy accept;$' \
+    '^iifname \$LAN_IFACE jump lan_to_node$' \
     '^iifname != "lo" ip saddr \$POD_CIDR jump pod_to_node$'
+  # shellcheck disable=SC2016
+  check_order "$TMP/prod.nft" lan_to_node "established -> ICMP -> DHCP -> Tailscale -> LAN_TCP -> 방송 drop -> 로그 -> drop" \
+    '^ct state established,related counter accept$' \
+    '^meta l4proto \{ icmp, ipv6-icmp \} counter accept$' \
+    '^udp dport \{ 68, 546 \} counter accept$' \
+    '^udp dport 41641 counter accept$' \
+    '^tcp dport \$LAN_TCP counter accept$' \
+    '^meta pkttype \{ broadcast, multicast \} counter drop$' \
+    '^limit rate [0-9]+/minute burst [0-9]+ packets log prefix "homelab-egress lan drop: "$' \
+    '^counter drop$'
 
   # --- 순서: 허용 -> 로그 -> drop. 허용이 drop 뒤에 오면 쓰이지 않는다.
   # shellcheck disable=SC2016
@@ -157,7 +174,7 @@ render_tests() {
   # --- 체인별 규칙 수(verify.sh가 커널 규칙 수와 대조한다)
   # shellcheck source=../host/lib.sh
   got="$(. "$TMP/base/host/lib.sh" && egress_rule_counts <"$TMP/prod.nft")"
-  want='{"forward":1,"input":1,"pod_to_node":4,"pod_egress":8}'
+  want='{"forward":1,"input":2,"lan_to_node":8,"pod_to_node":4,"pod_egress":8}'
   if [ "$got" = "$want" ]; then pass "규칙 수 ${want}"; else fail "규칙 수가 다르다: ${got}"; fi
 
   # --- 공개가 아닌 대역(443·7844에서 뺌)
@@ -197,6 +214,27 @@ render_tests() {
     fake_env base "$name" "$c"
     if out="$(render base "$name" 2>&1)"; then fail "${c}를 받아들였다"; else pass "${c} 거부: ${out#FAIL: }"; fi
   done
+  # LAN_OPEN_TCP는 nft 집합에 글자로 들어간다. 거절마다 그 거절만 내는 문구를 본다.
+  local -a badtcp=(
+    "tlanname|LAN_OPEN_TCP에 TCP 포트가 아닌 값이 있다: ssh|LAN_OPEN_TCP=22 ssh"
+    "tlaninj|LAN_OPEN_TCP에 TCP 포트가 아닌 값이 있다: 22}|LAN_OPEN_TCP=22}"
+    "tlanzero|LAN_OPEN_TCP에 TCP 포트가 아닌 값이 있다: 0|LAN_OPEN_TCP=0"
+    "tlanbig|LAN_OPEN_TCP에 TCP 포트가 아닌 값이 있다: 65536|LAN_OPEN_TCP=22 65536"
+    "tlandup|LAN_OPEN_TCP에 같은 포트가 두 번 있다: 22|LAN_OPEN_TCP=22 6443 22"
+    "tlanempty|LAN_OPEN_TCP가 비어 있다|LAN_OPEN_TCP="
+  )
+  local wtext
+  for c in "${badtcp[@]}"; do
+    IFS='|' read -r name wtext c <<<"$c"
+    fake_env base "$name" "$c"
+    if out="$(render base "$name" 2>&1)"; then fail "${c}를 받아들였다"
+    elif grep -qF -- "$wtext" <<<"$out"; then pass "${c} 거부: ${wtext}"
+    else fail "${c} 거부 문구가 다르다(기대 '${wtext}'): ${out}"; fi
+  done
+  fake_env base tlanmax "LAN_OPEN_TCP=22 65535"
+  if render base tlanmax | grep -qxF 'define LAN_TCP = { 22, 65535 }'; then pass "LAN_OPEN_TCP 65535 받음"
+  else fail "LAN_OPEN_TCP=22 65535 렌더가 실패했다"; fi
+
   copy_host dnsname
   sed -i -E 's|^NODE_UPSTREAM_DNS=.*$|NODE_UPSTREAM_DNS="1.1.1.1 dns.quad9.net"|' "$TMP/dnsname/host/versions.env"
   if out="$(render dnsname prod 2>&1)"; then fail "이름으로 된 업스트림을 받아들였다"; else pass "이름 업스트림 거부: ${out#FAIL: }"; fi
@@ -305,11 +343,21 @@ kernel_json_tests() {
 {"table":{"family":"inet","name":"homelab_egress","handle":2,"comment":"@HASH@"}},
 {"chain":{"family":"inet","table":"homelab_egress","name":"forward","handle":1,"type":"filter","hook":"forward","prio":0,"policy":"accept"}},
 {"chain":{"family":"inet","table":"homelab_egress","name":"input","handle":2,"type":"filter","hook":"input","prio":0,"policy":"accept"}},
+{"chain":{"family":"inet","table":"homelab_egress","name":"lan_to_node","handle":40}},
 {"chain":{"family":"inet","table":"homelab_egress","name":"pod_to_node","handle":3}},
 {"chain":{"family":"inet","table":"homelab_egress","name":"pod_egress","handle":4}},
 {"set":{"family":"inet","name":"nonpublic","table":"homelab_egress","type":"ipv4_addr","handle":5,"flags":["interval"],"elem":"@NONPUBLIC@"}},
 {"rule":{"family":"inet","table":"homelab_egress","chain":"forward","handle":6,"expr":[{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"saddr"}},"right":{"prefix":{"addr":"10.42.0.0","len":16}}}},{"jump":{"target":"pod_egress"}}]}},
+{"rule":{"family":"inet","table":"homelab_egress","chain":"input","handle":41,"expr":[{"match":{"op":"==","left":{"meta":{"key":"iifname"}},"right":"wlo1"}},{"jump":{"target":"lan_to_node"}}]}},
 {"rule":{"family":"inet","table":"homelab_egress","chain":"input","handle":7,"expr":[{"match":{"op":"!=","left":{"meta":{"key":"iifname"}},"right":"lo"}},{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"saddr"}},"right":{"prefix":{"addr":"10.42.0.0","len":16}}}},{"jump":{"target":"pod_to_node"}}]}},
+{"rule":{"family":"inet","table":"homelab_egress","chain":"lan_to_node","handle":42,"expr":[{"match":{"op":"in","left":{"ct":{"key":"state"}},"right":["established","related"]}},{"counter":{"packets":0,"bytes":0}},{"accept":null}]}},
+{"rule":{"family":"inet","table":"homelab_egress","chain":"lan_to_node","handle":44,"expr":[{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":{"set":["icmp","ipv6-icmp"]}}},{"counter":{"packets":0,"bytes":0}},{"accept":null}]}},
+{"rule":{"family":"inet","table":"homelab_egress","chain":"lan_to_node","handle":46,"expr":[{"match":{"op":"==","left":{"payload":{"protocol":"udp","field":"dport"}},"right":{"set":[68,546]}}},{"counter":{"packets":0,"bytes":0}},{"accept":null}]}},
+{"rule":{"family":"inet","table":"homelab_egress","chain":"lan_to_node","handle":47,"expr":[{"match":{"op":"==","left":{"payload":{"protocol":"udp","field":"dport"}},"right":41641}},{"counter":{"packets":0,"bytes":0}},{"accept":null}]}},
+{"rule":{"family":"inet","table":"homelab_egress","chain":"lan_to_node","handle":48,"expr":[{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":22}},{"counter":{"packets":0,"bytes":0}},{"accept":null}]}},
+{"rule":{"family":"inet","table":"homelab_egress","chain":"lan_to_node","handle":50,"expr":[{"match":{"op":"==","left":{"meta":{"key":"pkttype"}},"right":{"set":["broadcast","multicast"]}}},{"counter":{"packets":0,"bytes":0}},{"drop":null}]}},
+{"rule":{"family":"inet","table":"homelab_egress","chain":"lan_to_node","handle":51,"expr":[{"limit":{"rate":10,"burst":20,"per":"minute"}},{"log":{"prefix":"homelab-egress lan drop: "}}]}},
+{"rule":{"family":"inet","table":"homelab_egress","chain":"lan_to_node","handle":52,"expr":[{"counter":{"packets":0,"bytes":0}},{"drop":null}]}},
 {"rule":{"family":"inet","table":"homelab_egress","chain":"pod_to_node","handle":8,"expr":[{"match":{"op":"in","left":{"ct":{"key":"state"}},"right":["established","related"]}},{"counter":{"packets":0,"bytes":0}},{"accept":null}]}},
 {"rule":{"family":"inet","table":"homelab_egress","chain":"pod_to_node","handle":10,"expr":[{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"daddr"}},"right":"192.168.117.15"}},{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":{"set":[6443,10250]}}},{"counter":{"packets":0,"bytes":0}},{"accept":null}]}},
 {"rule":{"family":"inet","table":"homelab_egress","chain":"pod_to_node","handle":11,"expr":[{"limit":{"rate":10,"burst":20,"per":"minute"}},{"log":{"prefix":"homelab-egress node drop: "}}]}},
@@ -350,6 +398,12 @@ JSON
     "pod_egress: 5번째 규칙이 렌더의 공개 TCP 443 규칙과 다르다|공개 443에서 nonpublic 조건을 뺌|setr(\"pod_egress\"; 4; r(\"pod_egress\"; 4) | .[1:])"
     "base chain이 forward·input(filter, priority 0, policy accept) 둘이 아니다|forward priority를 바꿈|(.nftables[] | select(.chain.name? == \"forward\") | .chain.prio) = -300"
     "set nonpublic 원소가 렌더와 다르다|nonpublic에서 LAN 대역을 뺌|(.nftables[] | select(.set) | .set.elem) |= map(select(.prefix.addr != \"192.168.0.0\"))"
+    "input: 규칙 수 1, 렌더 2|LAN 점프를 지움|del(.nftables[ridx(\"input\")[0]])"
+    "input: 1번째 규칙이 렌더의 LAN 인터페이스 -> lan_to_node 규칙과 다르다|LAN 점프의 인터페이스를 바꿈|setr(\"input\"; 0; r(\"input\"; 0) | (.[0].match.right = \"eth9\"))"
+    "lan_to_node: 5번째 규칙이 렌더의 LAN_OPEN_TCP 규칙과 다르다|LAN 허용에 6443을 더함|setr(\"lan_to_node\"; 4; r(\"lan_to_node\"; 4) | (.[0].match.right = {set: [22, 6443]}))"
+    "lan_to_node: 6번째 규칙이 렌더의 LAN 방송 drop 규칙과 다르다|방송 drop을 accept로|setr(\"lan_to_node\"; 5; r(\"lan_to_node\"; 5) | (.[-1] = {accept: null}))"
+    "lan_to_node: 7번째 규칙이 렌더의 verdict 없는 로그 규칙과 다르다|lan_to_node 로그 자리를 counter accept로|setr(\"lan_to_node\"; 6; [{counter: {packets: 0, bytes: 0}}, {accept: null}])"
+    "lan_to_node: 규칙 수 7, 렌더 8|lan_to_node의 끝 drop을 지움|del(.nftables[ridx(\"lan_to_node\")[7]])"
   )
   for row in "${cases[@]}"; do
     IFS='|' read -r want desc mut <<<"$row"
@@ -357,6 +411,31 @@ JSON
       # shellcheck source=../host/lib.sh
       . "$TMP/kj/host/lib.sh"
       load_cluster tkj
+      egress_kernel_problems
+    ) 2>&1)" || { fail "커널 판정 ${desc}: 실행 실패: ${out}"; continue; }
+    if [ -z "$want" ]; then
+      if [ -z "$out" ]; then pass "커널 판정 통과: ${desc}"; else fail "커널 판정 ${desc}: 통과여야 한다:"$'\n'"${out}"; fi
+    elif grep -qF -- "$want" <<<"$out"; then
+      pass "커널 판정 실패: ${desc}"
+    else
+      fail "커널 판정 ${desc}: '${want}'가 없다:"$'\n'"${out:-출력 없음}"
+    fi
+  done
+
+  # LAN_OPEN_TCP가 둘 이상이면(vm.env) nft가 집합으로 올린다. 순서가 달라도 같은 집합이고, 값 하나만 올라와 있으면 다르다.
+  fake_env kj tkj2 NODE_IP=192.168.117.15 POD_CIDR=10.42.0.0/16 SERVICE_CIDR=10.43.0.0/16 "LAN_OPEN_TCP=22 6443"
+  local hash2
+  hash2="$(render kj tkj2 | sed -n 's/^[[:space:]]*comment "\(sha256:[0-9a-f]*\)"$/\1/p')"
+  local -a sets=(
+    "|LAN_OPEN_TCP 둘을 집합으로(순서 다름)|setr(\"lan_to_node\"; 4; r(\"lan_to_node\"; 4) | (.[0].match.right = {set: [6443, 22]}))"
+    "lan_to_node: 5번째 규칙이 렌더의 LAN_OPEN_TCP 규칙과 다르다|LAN_OPEN_TCP 둘인데 22 하나만 올라옴|."
+  )
+  for row in "${sets[@]}"; do
+    IFS='|' read -r want desc mut <<<"$row"
+    out="$(jq -c --arg h "$hash2" "${defs} (.nftables[] | select(.table) | .table.comment) = \$h | ${mut}" <<<"$base" | (
+      # shellcheck source=../host/lib.sh
+      . "$TMP/kj/host/lib.sh"
+      load_cluster tkj2
       egress_kernel_problems
     ) 2>&1)" || { fail "커널 판정 ${desc}: 실행 실패: ${out}"; continue; }
     if [ -z "$want" ]; then
@@ -437,7 +516,8 @@ upstream_tests() {
 
 # 컨테이너 안에서 돈다. 컨테이너의 netns가 노드, pod·pod2·other·world netns를 veth로 붙인다.
 # /host는 host/ 사본, /stub·/vh.sh는 make_verify_kit의 도구다.
-# world는 LAN·tailnet·인터넷을 한데 모은 곳이다(목적지 주소를 lo에 붙이고 모든 포트에 socat이 ok로 답한다).
+# world는 LAN·인터넷을 한데 모은 곳이다(목적지 주소를 lo에 붙이고 모든 포트에 socat이 ok로 답한다).
+# 노드 쪽 veth 이름이 렌더의 LAN_IFACE라 world에서 노드로 오는 것은 lan_to_node를 탄다. tailnet 기기는 1b의 tsnet이다.
 # shellcheck disable=SC2016  # 컨테이너 안에서 펼친다
 NETNS_SCRIPT='
 set -euo pipefail
@@ -445,6 +525,8 @@ R=/rules.nft
 nft -c -f "$R"
 nft -f "$R"
 NODE_IP="$(sed -n "s/^define NODE_IP = //p" "$R")"
+LAN_IF="$(sed -n "s/^define LAN_IFACE = \"\(.*\)\"$/\1/p" "$R")"
+[ -n "$LAN_IF" ] || { echo "FAIL 렌더에 LAN_IFACE가 없다" >&2; exit 1; }
 LAN="${NODE_IP%.*}"
 FAILS=0
 ns() { local n="$1"; shift; nsenter --net="/run/netns/$n" "$@"; }
@@ -459,8 +541,8 @@ link() { # link <netns> <노드쪽 주소/길이> <ns쪽 주소/길이> <ns 기�
 link pod 10.42.0.1/24 10.42.0.5/24 10.42.0.1
 link pod2 10.42.1.1/24 10.42.1.6/24 10.42.1.1
 link other 10.99.0.1/24 10.99.0.5/24 10.99.0.1
-ip link add wan0 type veth peer name eth0 netns world
-ip addr add "$NODE_IP/24" dev wan0; ip link set wan0 up
+ip link add "$LAN_IF" type veth peer name eth0 netns world
+ip addr add "$NODE_IP/24" dev "$LAN_IF"; ip link set "$LAN_IF" up
 ip route add default via "$LAN.1"
 ns world ip addr add "$LAN.1/24" dev eth0; ns world ip link set eth0 up
 for a in "$LAN.20" 100.100.100.100 172.16.0.1 10.0.0.5 169.254.1.1 1.1.1.1 9.9.9.9 8.8.8.8 203.0.113.10 10.43.0.99; do
@@ -478,8 +560,10 @@ serve() { # serve <netns|-> <tcp|udp:주소> <포트...>
   local -a cmd
   for port in "$@"; do
     # UDP는 받은 주소에 묶는다. 0.0.0.0에 묶으면 답이 경로상의 다른 주소에서 나가 클라이언트가 버린다.
+    # tcp6은 v6만 받는다(ipv6only). 같은 포트의 TCP4 0.0.0.0 리스너와 겹치지 않는다.
     case "$p" in
       tcp) cmd=(socat "TCP4-LISTEN:$port,fork,reuseaddr" "SYSTEM:echo ok") ;;
+      tcp6) cmd=(socat "TCP6-LISTEN:$port,ipv6only=1,fork,reuseaddr" "SYSTEM:echo ok") ;;
       udp:*) cmd=(socat "UDP4-RECVFROM:$port,bind=${p#udp:},fork" "SYSTEM:echo ok") ;;
     esac
     if [ "$n" = - ]; then "${cmd[@]}" 2>/dev/null & else ns "$n" "${cmd[@]}" 2>/dev/null & fi
@@ -488,17 +572,20 @@ serve() { # serve <netns|-> <tcp|udp:주소> <포트...>
 serve world tcp 22 53 80 443 7844 8443
 for a in 1.1.1.1 9.9.9.9 8.8.8.8 203.0.113.10 "$LAN.1"; do serve world "udp:$a" 53 443 3478 7844 41641; done
 serve - tcp 6443 10250 22 9100
+serve - "udp:$NODE_IP" 8472 41641 68
 serve pod tcp 8080
 serve pod2 tcp 8080
 sleep 1
 
 # -t2: 입력이 끝난 뒤 답을 기다리는 시간. 기본 0.5초면 서버 fork가 늦을 때 답을 놓쳐 허용을 차단으로 읽는다.
 # grep -q를 파이프 끝에 두지 않는다. 먼저 끝난 grep이 앞 명령을 SIGPIPE로 죽이면 pipefail이 결과를 뒤집는다.
-probe() { # probe <netns|-> <tcp|udp> <주소> <포트>
+probe() { # probe <netns|-> <tcp|tcp6|udp> <주소> <포트>
   local run=()
   [ "$1" = - ] || run=(nsenter --net="/run/netns/$1")
   if [ "$2" = tcp ]; then
     "${run[@]}" timeout 4 socat -t2 -T2 - "TCP4:$3:$4,connect-timeout=1" </dev/null 2>/dev/null | grep -x ok >/dev/null
+  elif [ "$2" = tcp6 ]; then
+    "${run[@]}" timeout 4 socat -t2 -T2 - "TCP6:[$3]:$4,connect-timeout=1" </dev/null 2>/dev/null | grep -x ok >/dev/null
   else
     echo x | "${run[@]}" timeout 4 socat -t2 -T2 - "UDP4:$3:$4" 2>/dev/null | grep -x ok >/dev/null
   fi
@@ -550,28 +637,59 @@ matrix() {
   expect drop "노드 sshd(LAN 주소)" pod tcp "$NODE_IP" 22
   expect drop "노드의 다른 포트" pod tcp "$NODE_IP" 9100
   expect drop "cni0 게이트웨이 sshd" pod tcp 10.42.0.1 22
-  expect pass "LAN -> hostPort" world tcp "$NODE_IP" 1053
-  expect pass "관리자 LAN SSH" world tcp "$NODE_IP" 22
   expect pass "노드 자신 -> cni0 주소(lo, 출발이 파드 대역)" - tcp 10.42.0.1 22
   expect pass "노드 -> 파드(probe)와 응답" - tcp 10.42.0.5 8080
+  # LAN -> 노드(LAN 인터페이스로 들어옴, lan_to_node). hostPort는 DNAT로 forward라 열려 있다.
+  expect pass "LAN -> hostPort(DNAT -> 파드)" world tcp "$NODE_IP" 1053
+  expect pass "관리자 LAN SSH(LAN_OPEN_TCP)" world tcp "$NODE_IP" 22
+  expect drop "LAN -> 노드 kube API" world tcp "$NODE_IP" 6443
+  expect drop "LAN -> 노드 kubelet" world tcp "$NODE_IP" 10250
+  expect drop "LAN -> 노드의 다른 포트" world tcp "$NODE_IP" 9100
+  expect drop "LAN -> flannel VXLAN" world udp "$NODE_IP" 8472
+  expect pass "LAN -> Tailscale direct" world udp "$NODE_IP" 41641
+  expect pass "LAN -> DHCP 클라이언트 포트" world udp "$NODE_IP" 68
+  expect pass "LAN 밖 인터페이스 -> 노드 kube API" other tcp 10.99.0.1 6443
 }
+
+# lan_to_node의 끝 drop 카운터와 방송 drop 카운터
+lan_count() { nft list chain inet homelab_egress lan_to_node | sed -n "s/^[[:space:]]*$1 *counter packets \([0-9]*\) bytes [0-9]* drop$/\1/p"; }
 
 echo "== 1. 규칙만"
 matrix
+D0="$(lan_count "")"; B0="$(lan_count "meta pkttype { broadcast, multicast }")"
+echo x | ns world timeout 3 socat - "UDP4-DATAGRAM:$LAN.255:5353,broadcast" 2>/dev/null || true
+sleep 0.5
+D1="$(lan_count "")"; B1="$(lan_count "meta pkttype { broadcast, multicast }")"
+if [ "$B1" -gt "$B0" ] && [ "$D1" = "$D0" ]; then echo "ok   LAN 방송(mDNS)은 방송 drop에서 끝나고 로그 뒤 drop에 오지 않는다"
+else echo "FAIL LAN 방송: 방송 drop ${B0}->${B1}, 끝 drop ${D0}->${D1}" >&2; FAILS=$((FAILS + 1)); fi
 NODE_HITS="$(nft list chain inet homelab_egress pod_egress | sed -n "s/.*dport { 6443, 10250 } counter packets \([0-9]*\) .*/\1/p")"
 if [ "$NODE_HITS" = 0 ]; then echo "ok   노드 6443·10250 허용 줄 카운터 0: 파드 -> 노드 IP는 INPUT이라 이 체인에 오지 않는다"
 else echo "FAIL 노드 6443·10250 허용 줄 카운터 ${NODE_HITS:-?}" >&2; FAILS=$((FAILS + 1)); fi
 
-echo "== 1b. 노드의 tailnet 주소(world의 100.100.100.100을 노드로 옮겨 본다)"
+echo "== 1b. 노드의 tailnet 주소(world의 100.100.100.100을 노드의 tailscale0로 옮기고 tailnet 기기 tsnet을 붙인다)"
 # 주소를 변수로 둔다. gitleaks는 이 고정 주소 글자만 면제하고 /32가 붙은 꼴은 잡는다.
 TSA=100.100.100.100
+TSP="${TSA%.*}.101"
 ns world ip addr del "$TSA/32" dev lo
-ip link add ts0 type dummy; ip addr add "$TSA/32" dev ts0; ip link set ts0 up
+ip netns add tsnet; ns tsnet ip link set lo up
+ip link add tailscale0 type veth peer name eth0 netns tsnet
+ip addr add "$TSA/32" dev tailscale0; ip link set tailscale0 up; ip route add "$TSP/32" dev tailscale0
+ns tsnet ip addr add "$TSP/32" dev eth0; ns tsnet ip link set eth0 up; ns tsnet ip route add "$TSA/32" dev eth0
 ns world ip route add "$TSA/32" via "$NODE_IP"
 expect drop "노드 tailnet 주소 sshd" pod tcp 100.100.100.100 22
-expect pass "관리자 tailnet SSH" world tcp 100.100.100.100 22
+expect pass "관리자 tailnet SSH" tsnet tcp 100.100.100.100 22
+expect pass "tailnet -> 노드 kube API(LAN 인터페이스 밖)" tsnet tcp 100.100.100.100 6443
+expect drop "LAN -> 노드 tailnet 주소 kube API(LAN 인터페이스로 들어옴)" world tcp 100.100.100.100 6443
 expect pass "노드 자신 -> tailnet 주소" - tcp 100.100.100.100 22
-ns world ip route del "$TSA/32"; ip link del ts0; ns world ip addr add "$TSA/32" dev lo
+ns world ip route del "$TSA/32"; ip link del tailscale0; ip netns del tsnet; ns world ip addr add "$TSA/32" dev lo
+
+echo "== 1c. LAN IPv6(같은 규칙이 inet이라 v6에도 걸린다). ICMPv6 이웃 탐색을 막으면 허용 포트도 닿지 않는다"
+ip -6 addr add 2001:db8:117::1/64 dev "$LAN_IF" nodad
+ns world ip -6 addr add 2001:db8:117::2/64 dev eth0 nodad
+serve - tcp6 22 6443
+sleep 1
+expect pass "LAN IPv6 SSH" world tcp6 2001:db8:117::1 22
+expect drop "LAN IPv6 kube API" world tcp6 2001:db8:117::1 6443
 
 echo "== 2. k3s 흉내: 같은 hook의 ip filter FORWARD가 모두 accept해도 이 표의 drop이 이긴다"
 printf "%s\n" "table ip filter {" "  chain FORWARD {" "    type filter hook forward priority filter; policy accept;" "    counter accept" "  }" "}" | nft -f -
@@ -614,6 +732,12 @@ vexpect 1 "pod_to_node 로그 자리를 counter accept로 바꿈" /host "pod_to_
 nft replace rule inet homelab_egress pod_egress handle "$(handle pod_egress "log prefix")" counter accept
 expect pass "pod_egress 로그 자리를 accept로: 공개 80이 열림" pod tcp 203.0.113.10 80
 vexpect 1 "pod_egress 로그 자리를 counter accept로 바꿈" /host "pod_egress: 7번째 규칙이 렌더의 verdict 없는 로그 규칙과 다르다"; nft -f "$R"
+nft replace rule inet homelab_egress lan_to_node handle "$(handle lan_to_node "tcp dport")" tcp dport "{ 22, 6443 }" counter accept
+expect pass "LAN 허용에 6443을 더함: LAN에서 kube API가 열림" world tcp "$NODE_IP" 6443
+vexpect 1 "LAN 허용에 6443을 더함" /host "lan_to_node: 5번째 규칙이 렌더의 LAN_OPEN_TCP 규칙과 다르다"; nft -f "$R"
+nft delete rule inet homelab_egress input handle "$(handle input "jump lan_to_node")"
+expect pass "LAN 점프를 지움: LAN에서 kube API가 열림" world tcp "$NODE_IP" 6443
+vexpect 1 "LAN 점프를 지움" /host "input: 규칙 수 1, 렌더 2"; nft -f "$R"
 nft replace rule inet homelab_egress pod_egress handle "$(handle pod_egress "ip daddr [{] 10[.]")" ip daddr 10.0.0.0/8 counter accept
 expect pass "클러스터 대역을 10/8로 넓힘: 10.0.0.5:443이 열림" pod tcp 10.0.0.5 443
 vexpect 1 "클러스터 대역을 10.0.0.0/8로 넓힘" /host "pod_egress: 2번째 규칙이 렌더의 파드·서비스 대역 규칙과 다르다"; nft -f "$R"
@@ -630,6 +754,7 @@ vexpect 0 "다시 원래 렌더" /host
 echo "== 5. 끄기(--egress-off의 nft 부분) 뒤에는 막히지 않는다"
 nft delete table inet homelab_egress
 expect pass "공개 22(끈 뒤)" pod tcp 203.0.113.10 22
+expect pass "LAN -> 노드 kube API(끈 뒤)" world tcp "$NODE_IP" 6443
 
 [ "$FAILS" -eq 0 ] || { echo "netns: ${FAILS}개 실패" >&2; exit 1; }
 echo "netns 통과"
