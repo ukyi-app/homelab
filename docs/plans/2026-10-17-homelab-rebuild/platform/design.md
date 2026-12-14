@@ -769,7 +769,7 @@ homelab/                          (목표 예시)
 | Traefik | 공개 HTTP 라우팅만, Service는 ClusterIP | 미검증(E4) | chart semver | -5 | `kubectl -n traefik get deploy` Ready, 시험 Ingress 응답 |
 | cloudflared | 원격 관리 터널 커넥터 | 2026.10.1(2026.8.0·8.1은 쓰지 말라는 경고)[S133] | 이미지 태그 + digest | -5 | 커넥터 `/ready` 200, `curl -sI https://<시험 host>.ukyi.app` |
 | Tailscale operator | 내부 UI Ingress(`*.ts.net`) | chart 1.106.5[S114][S116] | chart semver | -5 | operator Ready, Ingress `status.loadBalancer.ingress[0].hostname`이 `*.ts.net` |
-| AdGuard Home | LAN `:53` | v0.107.79[S152] | 이미지 digest | -5 | `dig @192.168.117.15 example.com +short` 응답 |
+| AdGuard Home | LAN `:53` | v1.0.2[S152] | 이미지 digest | -5 | `dig @192.168.117.15 example.com +short` 응답 |
 | 관측 | VictoriaMetrics single, vmalert, Alertmanager, Grafana, VictoriaLogs single, vector, node-exporter, kube-state-metrics | Alertmanager 0.34.1[S164], 나머지 미검증(E4) | chart semver | -4 | C.3.7 |
 | CNPG 클러스터 `pg` + ObjectStore + ScheduledBackup | 공유 클러스터 | PostgreSQL 18.7, 이미지 `18.7-standard-trixie`(T11). 1.30.1 기본은 `-system-` 변형(standard + barman-cloud 바이너리, in-tree `barmanObjectStore`용)이다. postgres-containers README가 system을 deprecated로 두고 in-tree Barman Cloud 지원이 빠질 때(1.31.0 예정) 없앤다고 적어 plugin과 함께 쓰는 standard로 한다[S36] | 이미지 태그 + digest | -3 | `kubectl -n database get cluster pg`가 "Cluster in healthy state", 첫 백업 `completed` |
 | 격리 작업 공간 + egress 프록시 | C.8 | 프록시 이미지 미검증(E4) | 이미지 digest | -2 | C.8 준비 확인 |

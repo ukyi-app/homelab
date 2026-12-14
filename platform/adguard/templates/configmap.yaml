@@ -41,11 +41,13 @@ data:
       enabled: true
       file_enabled: true
       interval: 7d
-      # 메모리 버퍼가 이만큼 차야 파일에 쓴다(주기 flush 없음, v0.107.79 internal/querylog/qlog.go).
+      # 메모리 버퍼가 이만큼 차야 파일에 쓴다(주기 flush 없음, v1.0.2 internal/querylog/qlog.go).
       # 파일은 tailnet 이탈 감시(querylog-reader)의 입력이라 작게 둬 감지 지연을 줄인다.
       # 이 값만은 시드가 라이브 설정에도 강제한다(deployment.yaml init). 적용은 다음 AdGuard 재시작 때다.
       size_memory: 100
     statistics:
       enabled: true
       interval: 1d
+    # 1.0.x는 시작할 때 이 번호를 35로 올려 PVC 설정에 쓰고, 0.107.x는 35를 보면 시작하지 않는다.
+    # 이미지를 0.107.x로 되돌릴 때는 PVC 설정의 schema_version도 34로 내린다. 시드는 34로 둬 빈 PVC에서는 두 판 모두 뜬다.
     schema_version: 34
