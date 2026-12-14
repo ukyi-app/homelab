@@ -15,8 +15,8 @@ spec:
   # postgres-containers README가 system을 deprecated로 두고 in-tree Barman Cloud 지원이 빠질 때(CNPG 1.31.0 예정) 없앤다고 적었다.
   # 복원·덤프 Job도 이 이미지를 쓴다(major가 같아야 한다, 설계 B.8 E6). 올릴 때 함께 옮긴다. 데이터 차트의 pg-acl hook도
   # 같은 이미지다(platform/charts/app-data/templates/postgres.yaml, 차트 버전을 올려야 한다).
-  # renovate: image=ghcr.io/cloudnative-pg/postgresql:18.6-standard-trixie
-  imageName: ghcr.io/cloudnative-pg/postgresql:18.6-standard-trixie@sha256:d72ace96f5803b12c341bb5dac48532e8c1f92f69e8a717a59d779bfc038dea9
+  # renovate: image=ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:1c9eaa2c2ac01df8deb789cd992f50d5814fa5b47e97e9ee83849638bd62c93f
   # 파라미터는 노드 RAM(64GB)이 아니라 이 파드의 memory limit 기준이다. 노드 기준이면 shared_buffers가 limit을 넘어 OOM이다.
   # limit 1Gi, PGDATA 49MB 구성의 값에서 앱 여러 개가 함께 쓰는 만큼 두 배로 잡는다.
   resources:
