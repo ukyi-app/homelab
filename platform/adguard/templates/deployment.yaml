@@ -86,8 +86,8 @@ spec:
               memory: 128Mi
       containers:
         - name: adguard
-          # v0.107.79, Docker Hub 멀티 아키텍처 index.
-          image: adguard/adguardhome:v0.107.79@sha256:aba9e3bf0613be3ba3755e1fc311b126e2c24bec25e18b6483894a88283074f0
+          # v1.0.2, Docker Hub 멀티 아키텍처 index.
+          image: adguard/adguardhome:v1.0.2@sha256:bf07bd1fcdc47c4b5878897442d77ff8ed103de9cbe65c6b1d868829bf86d152
           ports:
             - name: dns-tcp
               containerPort: 53
