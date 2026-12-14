@@ -179,7 +179,7 @@ spec:
   securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: RuntimeDefault } }
   containers:
     - name: probe
-      image: docker.io/nicolaka/netshoot:v0.16@sha256:b09d9b21381f47a79b3cbcb30da25266dc17186ea00ae65e99fdc51396f48e70
+      image: docker.io/nicolaka/netshoot:v0.17@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a
       securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
       command: [sh, -c]
       # 셋 다 되어야 Succeeded: 클러스터 DNS로 공개 이름(IPv4 답), 그 이름의 443, 공개 주소의 443
@@ -314,7 +314,7 @@ spec:
   securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: RuntimeDefault } }
   containers:
     - name: probe
-      image: docker.io/nicolaka/netshoot:v0.16@sha256:b09d9b21381f47a79b3cbcb30da25266dc17186ea00ae65e99fdc51396f48e70
+      image: docker.io/nicolaka/netshoot:v0.17@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a
       securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
       command: [sh, -c]
       args:

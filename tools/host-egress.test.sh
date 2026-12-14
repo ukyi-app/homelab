@@ -12,7 +12,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # 클러스터가 쓰는 시험 이미지와 같다(platform/sandbox). nft·socat·iproute2·nsenter가 들어 있다.
-IMAGE="docker.io/nicolaka/netshoot:v0.16@sha256:b09d9b21381f47a79b3cbcb30da25266dc17186ea00ae65e99fdc51396f48e70"
+IMAGE="docker.io/nicolaka/netshoot:v0.17@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a"
 FAILS=0
 CASES=0
 pass() { CASES=$((CASES + 1)); printf 'ok   %s\n' "$*"; }

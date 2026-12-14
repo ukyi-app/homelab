@@ -563,7 +563,7 @@ const SANDBOX_FIREWALL_CAPS = new Set(["NET_ADMIN"]);
 const SANDBOX_GROUPS = new Set([`system:serviceaccounts:${SANDBOX_NS}`, "system:serviceaccounts", "system:authenticated"]);
 // platform/sandbox/templates/_helpers.tpl의 sandbox.egressFirewall. 규칙을 바꾸면 같은 PR에서 이 고정본도 바꾼다.
 const SANDBOX_FIREWALL_COMMAND = ["/bin/sh", "-euc"];
-const SANDBOX_FIREWALL_IMAGE = "docker.io/nicolaka/netshoot:v0.16@sha256:b09d9b21381f47a79b3cbcb30da25266dc17186ea00ae65e99fdc51396f48e70";
+const SANDBOX_FIREWALL_IMAGE = "docker.io/nicolaka/netshoot:v0.17@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a";
 // iptables 잠금 파일(/run/xtables.lock) 자리. 이름은 emptyDir 볼륨이어야 한다.
 const SANDBOX_FIREWALL_MOUNT = { name: "firewall-run", mountPath: "/run" };
 const SANDBOX_FIREWALL_SCRIPT = [
