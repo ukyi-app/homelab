@@ -153,7 +153,7 @@ check_storageclass() {
   fi
 }
 
-# 파드 egress 규칙(install.sh --egress). 유닛·파일만으로는 부족하다. 유닛은 oneshot이라 누가 표를 지우거나
+# 노드 nft 규칙(install.sh --egress: 파드 egress와 LAN 입력). 유닛·파일만으로는 부족하다. 유닛은 oneshot이라 누가 표를 지우거나
 # flush ruleset(distro nftables.service 재시작 등)해도 active로 남고, 파일만 바꾸고 reload를 빠뜨려도 파일은
 # Git과 같다. 그래서 커널 표를 읽어 렌더 해시, 표가 켜져 있는지(flags), 모든 규칙이 렌더와 같은지 본다
 # (lib.sh egress_kernel_problems).

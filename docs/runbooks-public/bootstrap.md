@@ -200,9 +200,11 @@ sudo install -m 0600 -o root -g root /var/lib/homelab/backup/k3s-config.<시각>
 
 그다음 운영자 기기 kubeconfig의 `server`를 `https://<새 MagicDNS 이름>:6443`으로 바꾼다. `--k3s`를 다시 돌리기 전에 급히 붙어야 하면 같은 cluster 항목에 `tls-server-name: <NODE_NAME>`(인증서에 있는 이름, prod는 `nuc-15-pro`)을 더하면 통과한다(2026-10-26 호스트에서 tailnet 주소로 `/readyz` 확인). SAN을 맞춘 뒤에는 지운다(둬도 동작한다).
 
-### 1.1 파드 egress 규칙(노드 nftables)
+### 1.1 노드 nftables(파드 egress, LAN 입력)
 
-새 파드는 시작 직후 약 1초 동안 NetworkPolicy가 붙기 전이라 egress가 모두 열린다(설계 B.8 E5). `--egress`는 그 틈을 노드에서 막는다. 파드 대역(`POD_CIDR`)에서 출발한 패킷 가운데 노드 밖으로 나가는 것(forward)과 노드 자신으로 들어오는 것(input)을 보고, 아래 허용이 아니면 버린다. 노드 자신으로 가는 길은 NetworkPolicy가 늘 막지 못하던 길이라(설계 B.8 E4) 1초 공백과 상관없이 여기서만 막힌다. 노드가 시작한 연결과 관리자의 LAN·tailnet SSH는 출발이 파드 대역이 아니라 건드리지 않는다. 규칙 원본은 `host/egress/egress.nft`, 값은 `host/clusters/<이름>.env`(`NODE_IP`, `POD_CIDR`, `SERVICE_CIDR`)와 `host/versions.env`(`NODE_UPSTREAM_DNS`)다.
+새 파드는 시작 직후 약 1초 동안 NetworkPolicy가 붙기 전이라 egress가 모두 열린다(설계 B.8 E5). `--egress`는 그 틈을 노드에서 막는다. 파드 대역(`POD_CIDR`)에서 출발한 패킷 가운데 노드 밖으로 나가는 것(forward)과 노드 자신으로 들어오는 것(input)을 보고, 아래 허용이 아니면 버린다. 노드 자신으로 가는 길은 NetworkPolicy가 늘 막지 못하던 길이라(설계 B.8 E4) 1초 공백과 상관없이 여기서만 막힌다. 노드가 시작한 연결과 관리자의 tailnet SSH는 출발이 파드 대역이 아니라 건드리지 않는다. 규칙 원본은 `host/egress/egress.nft`, 값은 `host/clusters/<이름>.env`(`NODE_IP`, `NODE_IFACE`, `LAN_OPEN_TCP`, `POD_CIDR`, `SERVICE_CIDR`)와 `host/versions.env`(`NODE_UPSTREAM_DNS`)다.
+
+같은 표가 LAN 입력도 거른다(`lan_to_node`). LAN 인터페이스(`NODE_IFACE`)로 들어와 노드 자신에게 가는 새 연결은 아래 "LAN → 노드 자신" 허용만 받고 나머지는 버린다. 같은 LAN의 기기가 kube API 6443, kubelet 10250, 인증 없는 flannel VXLAN 8472/udp에 닿지 않게 하려는 것이다(관리자 지시 2026-12-14). IPv4·IPv6 모두에 걸리고, tailscale0·cni0·VM 브리지 같은 다른 인터페이스는 보지 않는다. AdGuard `:53`(svclb hostPort)과 NodePort는 PREROUTING에서 파드로 DNAT되어 forward로 가므로 LAN에서 그대로 열려 있다.
 
 | 허용(순서대로) | 쓰는 곳 |
 |---|---|
@@ -214,8 +216,14 @@ sudo install -m 0600 -o root -g root /var/lib/homelab/backup/k3s-config.<시각>
 | **파드 → 노드 자신(input)** | |
 | 노드가 시작한 연결의 응답(`ct established,related`) | kubelet probe, apiserver → webhook, port-forward |
 | `NODE_IP` TCP 6443·10250 | kube API(`kubernetes` Service가 노드 IP:6443으로 DNAT), vmsingle의 kubelet 수집 |
+| **LAN → 노드 자신(input, `NODE_IFACE`)** | |
+| 노드가 시작한 연결의 응답(`ct established,related`) | apt, 이미지 pull, NTP, Tailscale 제어 |
+| ICMP·ICMPv6 | ping, IPv6 이웃 탐색·RA(막으면 LAN IPv6 주소가 끊긴다) |
+| UDP 68·546 | DHCP 응답(브로드캐스트나 새 주소로 와서 established로 잡히지 않음) |
+| UDP 41641 | Tailscale direct(막아도 DERP로 붙지만 같은 LAN 기기와도 중계를 거친다) |
+| `LAN_OPEN_TCP` TCP(prod `22`, vm `22 6443`) | prod: tailnet이 끊겼을 때 LAN SSH 복구 길. vm: 호스트가 libvirt NAT 너머에서 쓰는 SSH·kubectl |
 
-그 밖은 모두 버린다: tailnet `100.64.0.0/10`, LAN 사설 대역, link-local, 공개 대역의 443·7844 밖 포트, 노드 자신의 나머지 포트(sshd 22 등. 노드 LAN 주소, cni0 게이트웨이, 노드 tailnet 주소 모두). Tailscale direct(UDP 41641)·STUN(3478)도 열지 않아 Tailscale 프록시는 DERP 443으로만 붙는다. hostPort(svclb-adguard `:53`)는 PREROUTING에서 파드로 DNAT되어 forward로 가므로 따로 열지 않았다. 2026-10-26 운영 조사: hostNetwork 파드 0, hostPort는 svclb-adguard 하나, node-exporter는 파드 IP로 수집, 파드가 쓰는 노드 IP 목적지는 `kubernetes` Endpoint 6443과 kubelet 10250뿐이다.
+그 밖은 모두 버린다: tailnet `100.64.0.0/10`, LAN 사설 대역, link-local, 공개 대역의 443·7844 밖 포트, 노드 자신의 나머지 포트(sshd 22 등. 노드 LAN 주소, cni0 게이트웨이, 노드 tailnet 주소 모두). Tailscale direct(UDP 41641)·STUN(3478)도 열지 않아 Tailscale 프록시는 DERP 443으로만 붙는다. hostPort(svclb-adguard `:53`)는 PREROUTING에서 파드로 DNAT되어 forward로 가므로 따로 열지 않았다. 2026-10-26 운영 조사: hostNetwork 파드 0, hostPort는 svclb-adguard 하나, node-exporter는 파드 IP로 수집, 파드가 쓰는 노드 IP 목적지는 `kubernetes` Endpoint 6443과 kubelet 10250뿐이다. LAN 입력에서는 mDNS·SSDP 같은 방송·멀티캐스트를 로그 없이 버리고(로그 상한을 채워 진짜 차단이 묻히지 않게), 나머지 차단은 `homelab-egress lan drop:`으로 남긴다. 2026-12-14 운영 조사: SSH 로그인은 모두 tailnet 주소에서 왔고(LAN 주소 0), LAN에서 노드로 맺힌 연결은 없었다.
 
 **이미 도는 클러스터에 켜기.** k3s를 다시 시작하지 않는다. 0.0의 main 확인 블록을 먼저 돌린다.
 
@@ -268,6 +276,7 @@ EOF
 | Alertmanager → Telegram(443) | 휴대폰 | `EgressCheck` 2분 안 수신 |
 | tailnet UI(DERP) | 운영자 기기에서 `grafana` tailnet 주소 열기, `tailscale ping grafana` | 열림, `via DERP(...)`(direct가 아니어도 정상) |
 | 막힌 연결 | `journalctl -k -g homelab-egress --since '-15min'` | 위 경로의 목적지가 없다. 있으면 그 목적지·포트를 보고 판단한다 |
+| LAN 입력 | 같은 LAN의 다른 기기에서 `nc -zw3 <NODE_IP> 22`, `nc -zw3 <NODE_IP> 6443`, `dig +short @<NODE_IP> github.com` | 22 열림, 6443 막힘(시간 초과), DNS 답이 온다 |
 | 커널 규칙 | `sudo -v && host/verify.sh --cluster <이름>`, `sudo nft list table inet homelab_egress` | verify 종료 코드 0, 허용 줄의 카운터가 오른다(`pod_egress`의 6443·10250 줄은 0이 정상) |
 
 **시작 즉시 연결하는 시험 파드.** NetworkPolicy가 없는 임시 ns에서 파드가 뜨자마자 연결한다. 그 ns에는 정책이 없으므로 결과는 노드 규칙만의 효과이고, 1초 공백 동안의 상태와 같다. 막혔다고 나온 대상이 원래 닫힌 포트라서가 아님을 보이려고, 같은 대상에 노드에서 먼저 연결해 본다(대조).

@@ -5,7 +5,7 @@
 #   sudo host/install.sh --cluster <이름> --host-config
 #   sudo host/install.sh --cluster <이름> --egress
 #   sudo host/install.sh --cluster <이름> --k3s
-#   sudo host/install.sh --cluster <이름> --egress-off   (되돌리기: 파드 egress 규칙을 끄고 지운다)
+#   sudo host/install.sh --cluster <이름> --egress-off   (되돌리기: 파드 egress·LAN 입력 규칙을 끄고 지운다)
 #   sudo host/install.sh --cluster <이름> --bulk-ssd     (삭제 원장 SSD 마운트와 원장 첫 초기화. 값이 빈 클러스터는 건너뜀)
 #   sudo host/install.sh --cluster <이름> --front-raw    (현관 원문 주 폴더·사본 폴더와 표식 첫 초기화. --bulk-ssd 뒤. 값이 빈 클러스터는 건너뜀)
 #   sudo host/install.sh --cluster <이름> --sandbox-profiles   (봇 작업 레인 worker와 node-exporter의 Localhost 프로필, containerd 기본 프로필의 덮개)
@@ -296,7 +296,7 @@ egress_on() {
   printf '%s\n' "$rules" >"$TMPD/egress.nft"
   # -c는 같은 트랜잭션을 커널에 검사만 시킨다. 문법·커널 지원이 틀리면 아무것도 바꾸기 전에 멈춘다.
   nft -c -f "$TMPD/egress.nft" || die "nft -c가 렌더한 규칙을 거부했다. 아무것도 바꾸지 않았다"
-  echo "    렌더한 값: node ${NODE_IP}, pod ${POD_CIDR}, service ${SERVICE_CIDR}, dns ${NODE_UPSTREAM_DNS}"
+  echo "    렌더한 값: node ${NODE_IP}, pod ${POD_CIDR}, service ${SERVICE_CIDR}, dns ${NODE_UPSTREAM_DNS}, LAN ${NODE_IFACE} tcp ${LAN_OPEN_TCP}"
 
   log "[1/3] 규칙·유닛 파일 쓰기"
   install -d -m 0755 -o root -g root "$(dirname "$EGRESS_RULES")"
@@ -324,7 +324,7 @@ egress_on() {
     || die "커널의 table inet ${EGRESS_TABLE}가 렌더와 다르다. 끄기: sudo host/install.sh --cluster ${CLUSTER} --egress-off"$'\n'"${problems}"
   nft list table inet "$EGRESS_TABLE"
 
-  log "파드 egress 규칙 적용 완료"
+  log "노드 nft 규칙(파드 egress, LAN 입력) 적용 완료"
   echo "    막힌 연결: journalctl -k -g homelab-egress (분당 10건까지 기록)"
   echo "    되돌리기: sudo host/install.sh --cluster ${CLUSTER} --egress-off"
   echo "    다음: k3s가 없으면 --k3s, 이미 돌면 host/verify.sh --cluster ${CLUSTER} (sudo 없이)"
@@ -354,8 +354,9 @@ egress_off() {
   if nft list table inet "$EGRESS_TABLE" >/dev/null 2>&1; then
     die "table inet ${EGRESS_TABLE}가 아직 있다"
   fi
-  log "파드 egress 규칙을 껐다"
+  log "노드 nft 규칙(파드 egress, LAN 입력)을 껐다"
   echo "    지금은 NetworkPolicy만 남았다. 새 파드는 시작 직후 약 1초 동안 egress가 열린다(설계 B.8 E5)."
+  echo "    LAN의 기기가 노드의 모든 포트(kube API 6443, kubelet 10250 등)에 다시 닿는다."
   echo "    host/verify.sh는 egress 항목에서 실패한다. 다시 켜기: sudo host/install.sh --cluster ${CLUSTER} --egress"
 }
 
