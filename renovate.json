@@ -144,7 +144,7 @@
       "enabled": false
     },
     {
-      "description": "Terraform 실행 파일(.tool-versions)과 각 root의 required_version(= 고정)을 한 PR로 옮긴다. 하나만 바뀌면 init이 실패한다.",
+      "description": "Terraform 실행 파일(.tool-versions)과 각 root의 required_version(정확한 버전. 연산자 없이 적으면 = 와 같다)을 한 PR로 옮긴다. 하나만 바뀌면 init이 실패한다.",
       "matchDepNames": ["terraform", "hashicorp/terraform"],
       "groupName": "terraform"
     },

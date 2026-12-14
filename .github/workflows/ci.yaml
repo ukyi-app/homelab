@@ -70,7 +70,7 @@ jobs:
           BUN_SHA256: "94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb" # 1.4.5 linux-x64
           HELM_SHA256: "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656" # 4.3.3 linux-amd64
           KUBECONFORM_SHA256: "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883" # 0.8.0 linux-amd64
-          TERRAFORM_SHA256: "e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b" # 1.17.2 linux_amd64
+          TERRAFORM_SHA256: "c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510" # 1.17.3 linux_amd64
           ALERTMANAGER_SHA256: "6c7752a903c40c8a749e0b29df9240437e4fbb8228068d0af8807377db32addd" # 0.35.0 linux-amd64
           VMUTILS_SHA256: "d71f7f00e07782531000620ec6c2a9d7ec83324f364dd1f36095ab378b5fb43b" # 1.156.0 linux-amd64(enterprise 아님)
         run: |
