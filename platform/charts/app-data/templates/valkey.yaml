@@ -56,8 +56,8 @@ spec:
         key: {{ $name }}/valkey/PASSWORD
 {{- end }}
 ---
-# 복원 모드(설계 C.5.6 3단계). appendonly yes인 채 AOF를 지우고 dump.rdb만 두면 Valkey 9.1.2는 RDB를 읽지 않고
-# 빈 데이터로 시작해 빈 AOF를 새로 만든다(U18 로컬 실측). 그래서 RDB를 읽을 때만 appendonly no로 띄운다.
+# 복원 모드(설계 C.5.6 3단계). appendonly yes인 채 AOF를 지우고 dump.rdb만 두면 Valkey 9.2.2는 RDB를 읽지 않고
+# 빈 데이터로 시작해 빈 AOF를 새로 만든다(U18 로컬 실측, 9.2.2 재실측 2026-12-14). 그래서 RDB를 읽을 때만 appendonly no로 띄운다.
 # 이 ConfigMap이 바뀌어도 파드는 다시 뜨지 않는다. 복원 모드는 running: false → true로 새 파드가 뜰 때 함께 켠다.
 apiVersion: v1
 kind: ConfigMap

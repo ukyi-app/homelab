@@ -3,7 +3,7 @@
 //
 // 순서(restore.md 1절): (0 수동 백업) → 1 서버 내림 PR → 2 복원 Job(RDB를 dump.rdb로, appendonlydir 지움) →
 // 3 복원 모드로 올림 PR(appendonly no로 RDB를 읽는다) → 4 CONFIG SET appendonly yes → 5 복원 모드 끄기 PR, rollout restart → 6 정리.
-// 함정: appendonly yes인 채 appendonlydir만 지우면 Valkey 9.1.2는 RDB를 읽지 않고 빈 데이터로 뜬다(U18). 그래서 복원 모드가 있다.
+// 함정: appendonly yes인 채 appendonlydir만 지우면 Valkey 9.2.2는 RDB를 읽지 않고 빈 데이터로 뜬다(U18). 그래서 복원 모드가 있다.
 // 멈춘 단계에서 다시 시작하려고 실행 기록을 앱 ns의 ConfigMap restore-vk에 둔다(restore.md의 $W를 클러스터에).
 // 복원 Job 이름은 실행과 무관하게 restore-vk 하나라 API 서버의 이름 유일성이 같은 PVC의 두 번째 쓰기를 막는다(restore.md 1절 2).
 // 끝나도 기록은 남기고(재실행이 모두 same) --finish가 지운다.

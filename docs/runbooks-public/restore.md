@@ -73,7 +73,7 @@ vk() {  # 사용: vk DBSIZE / vk INFO persistence
 
 대상은 `data/<앱>/values.yaml`에 `valkey.persistent: true`인 앱이다. 백업은 매일 03:30 KST에 CronJob `<앱>-valkey-backup`이 R2 `valkey/<앱>/dump-<UTC 시각>.rdb`로 올리고 14일 뒤 R2 lifecycle이 지운다.
 
-**왜 복원 모드가 필요한가:** `appendonly yes`인 채 시작하면 AOF가 RDB보다 이긴다. AOF 디렉터리를 지우고 `dump.rdb`만 두어도 Valkey 9.1.2는 RDB를 읽지 않고 빈 데이터로 시작해 빈 AOF를 새로 만든다(U18 로컬 실측, 2026-10-23). 그래서 RDB는 `appendonly no`(복원 모드)로 읽고, 읽은 뒤 실행 중에 AOF를 켠다.
+**왜 복원 모드가 필요한가:** `appendonly yes`인 채 시작하면 AOF가 RDB보다 이긴다. AOF 디렉터리를 지우고 `dump.rdb`만 두어도 Valkey 9.2.2는 RDB를 읽지 않고 빈 데이터로 시작해 빈 AOF를 새로 만든다(U18 로컬 실측 2026-10-23, 9.2.2 재실측 2026-12-14). 그래서 RDB는 `appendonly no`(복원 모드)로 읽고, 읽은 뒤 실행 중에 AOF를 켠다.
 
 **데이터 확인은 키 수 고정 비교가 아니라 검증 키로 한다.** 복원 뒤에도 TTL 만료와 앱의 정상 쓰기로 키 수는 바뀐다. 그리고 앱은 복원 중에도 돌아(1단계) 키를 새로 쓰므로, 키 수가 0이 아니라는 것만으로는 복원한 데이터가 남았는지 알 수 없다(재시작 때 다 사라져도 앱이 키 하나를 쓰면 0이 아니다). 그래서 3단계가 RDB를 읽은 직후 이 실행의 검증 키 `homelab:restore:<실행 id>`(값 `1`, 비밀 아님, 만료 없음)를 직접 쓴다. 4·5단계는 그 키가 있어야 통과한다. 재시작 뒤 없으면 빈 데이터나 옛 AOF로 뜬 것이다. 6단계에서 지운다. 키 이름은 앱의 키 공간에 잠깐 보인다. 키가 0개가 아닌지와, 운영자가 아는 만료 없는 앱 표식 키(`MARK`, 모르면 비워 둔다)가 있는지도 함께 본다. 복원 직후 키 수(`$W/vk-dbsize`)는 참고로만 보여 준다.
 
@@ -107,7 +107,7 @@ vkapp() { local n m k=0; n=$(vk DBSIZE) || return 1
 # CONFIG GET appendonly의 값(둘째 줄).
 vkaof() { local a; a=$(vk CONFIG GET appendonly) || return 1; printf '%s\n' "$a" | tr -d '\r' | sed -n 2p; }
 # AOF가 지금 데이터로 다 쓰였는지(INFO persistence 넷 다). 함정: RDB 저장(BGSAVE, 기본 save 지점) 중에 AOF를 켜면
-# Valkey 9.1.2는 첫 AOF 생성을 예약만 해 aof_enabled:1·aof_rewrite_in_progress:0·status ok인 채 aof_rewrite_scheduled:1이다
+# Valkey 9.2.2는 첫 AOF 생성을 예약만 해 aof_enabled:1·aof_rewrite_in_progress:0·status ok인 채 aof_rewrite_scheduled:1이다
 # (로컬 실측, 저장이 끝나야 rewrite가 시작된다). 이때 재시작하면 AOF가 없거나 옛 것이라 데이터가 비거나 옛 상태로 돌아간다.
 # INFO 줄 끝에는 CR이 있다.
 aofok() { printf '%s\n' "$1" | tr -d '\r' | awk -F: '{ v[$1] = $2 } END { exit !(v["aof_enabled"] == "1" &&

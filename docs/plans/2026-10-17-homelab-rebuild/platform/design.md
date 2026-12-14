@@ -777,7 +777,7 @@ homelab/                          (목표 예시)
 | 짧은 주소 리다이렉터 `go` | C.3.5(nginx-unprivileged, operator LoadBalancer Service HTTP 80, ns `go` restricted). D-30 | nginx 1.30.6(2026-10-21 stable) | 이미지 digest | 1(맨 뒤. 실패해도 다른 구성 요소를 막지 않는다) | C.3.5 준비 확인 |
 | 봇 자리 Application `bot-slot` | C.8(봇 ns의 NetworkPolicy·읽기 전용 SA, sandbox 작업자 ingress 허용. E4b~E8은 시험 ns) | 해당 없음 | Git(작은 Helm 차트 `platform/bot-slot`) | 1(맨 뒤, retry 무제한·`refresh: true`) | C.8 준비 확인 |
 | 공유 차트 `app`, `app-data` | 앱·데이터 렌더 | `app-chart-v1.0.0`, `data-chart-v1.0.0`(시작값) | git 태그 | 앱마다 | C.4.5 |
-| Valkey | 공식 차트(데이터 차트의 subchart) | chart 0.12.1(appVersion 9.1.3, 이미지는 9.1.2 고정)[S43]. 최신 1.x(2026-12-14 기준 1.1.1)는 values 형식이 바뀌어(`dataStorage`→`persistence`, `valkeyConfig`→`extraConfig`) 두 공유 차트를 따로 옮겨야 해서 0.x 마지막 판에 둔다 | 벤더한 tgz + Chart.yaml sha256 주석(`tools/ci/data.ts`가 대조) | 앱마다 | C.5.6 |
+| Valkey | 공식 차트(데이터 차트의 subchart) | chart 0.12.1(appVersion 9.1.3, 이미지는 9.2.2 고정)[S43]. 최신 1.x(2026-12-14 기준 1.1.1)는 values 형식이 바뀌어(`dataStorage`→`persistence`, `valkeyConfig`→`extraConfig`) 두 공유 차트를 따로 옮겨야 해서 0.x 마지막 판에 둔다 | 벤더한 tgz + Chart.yaml sha256 주석(`tools/ci/data.ts`가 대조) | 앱마다 | C.5.6 |
 
 순서 근거: 시크릿이 필요한 모든 구성 요소보다 ESO와 ClusterSecretStore가 먼저다. Barman plugin은 cert-manager 뒤다. 앱과 데이터는 맨 뒤다. 각 wave는 root Application이 자식 Application의 Healthy를 기다리도록 health 사용자 정의를 켠다(C.3.3). 봇 자리(1)는 봇 ns를 만드는 앱 Application(ApplicationSet `apps`, 0)보다 뒤다. 봇 자리는 대상 ns를 만들지 않으므로, 빈 클러스터에서 봇 ns가 아직 없으면 sync가 실패한 채 무제한 retry(`refresh: true`라 재시도마다 최신 revision)로 기다린다. 이보다 뒤 wave는 없고, root의 sync는 마지막 wave의 일반 리소스를 적용하면 그 health를 기다리지 않고 끝난다[S183]. 그래서 이 기다림은 교착이 아니고 다른 Application으로 번지지 않는다(C.8 봇 자리 Application).
 
@@ -1559,7 +1559,7 @@ spec:
 
 #### C.5.6 Valkey (D-06)
 
-공식 차트 `valkey` 0.12.1(appVersion 9.1.3, 이미지는 U18 실측 판 9.1.2로 고정)을 subchart로 쓴다[S43]. 앱 차트(1.1.0)는 `cacheServer`, 데이터 차트(1.0.0)는 `valkeyServer`라는 이름으로 넣고, CI·Argo CD가 외부 저장소를 받지 않게 tgz를 커밋한다(공식 index digest와 sha256을 Chart.yaml 주석에 적고 `tools/ci/data.ts`가 대조, T11). valkey-operator는 스스로 "not ready for production use"라고 밝히고[S44], Bitnami 무료 카탈로그는 2025-08-28 뒤 사실상 멈췄다[S45]. 단일 인스턴스로 시작하고 Sentinel·Cluster는 두지 않는다.
+공식 차트 `valkey` 0.12.1(appVersion 9.1.3, 이미지는 U18을 다시 잰 판 9.2.2로 고정, 2026-12-14)을 subchart로 쓴다[S43]. 9.2.x가 쓴 AOF base·`dump.rdb`는 RDB 형식 81이라 9.1.x가 읽지 못한다(로컬 실측 2026-12-14). 영속 Valkey의 이미지를 낮은 판으로 되돌릴 때는 PVC를 그대로 쓰지 못하고 R2 백업(`valkey-cli --rdb`가 받은 REDIS0011, 두 판 모두 읽음)으로 복원한다. 앱 차트(1.1.0)는 `cacheServer`, 데이터 차트(1.0.0)는 `valkeyServer`라는 이름으로 넣고, CI·Argo CD가 외부 저장소를 받지 않게 tgz를 커밋한다(공식 index digest와 sha256을 Chart.yaml 주석에 적고 `tools/ci/data.ts`가 대조, T11). valkey-operator는 스스로 "not ready for production use"라고 밝히고[S44], Bitnami 무료 카탈로그는 2025-08-28 뒤 사실상 멈췄다[S45]. 단일 인스턴스로 시작하고 Sentinel·Cluster는 두지 않는다.
 
 | 항목 | 캐시 (기본) | 영속 (작업 큐 등) |
 |---|---|---|
@@ -1580,8 +1580,8 @@ spec:
 
 1. PR로 `data/<app>/values.yaml`에 `valkey.running: false`(서버 Deployment를 내리고 PVC는 남기고 백업 CronJob은 suspend). Helm condition은 부정을 못 해 `suspend: true` 대신 이 이름이다. selfHeal 때문에 `kubectl scale`은 되돌려진다(B.8 E2).
 2. 복원 Job이 PVC를 마운트해 R2의 RDB를 `dump.rdb`로 두고 `appendonlydir`을 비운다(AOF가 켜져 있으면 시작 때 AOF가 우선한다[S41]). 이 Job은 Git에 두지 않고 CLI(또는 `restore.md`를 따르는 사람)가 `kubectl`로 만드는 일회성 객체이고, 끝나면 지우고 0개를 확인한다(C.5.7의 "복원 리소스는 GitOps 밖이다"). 같은 PVC에는 한 번에 파드 하나만 쓴다(`ReadWriteOnce`는 같은 노드의 여러 파드를 막지 않는다). 그래서 Job 이름은 실행 id와 무관하게 앱마다 `restore-vk` 하나이고(API 서버의 이름 유일성이 잠금), 만들기 직전에 그 PVC를 마운트하는 끝나지 않은 파드·Job이 있으면 멈춘다(T11 #872 뒤 후속).
-3. PR로 `running: true`와 `restoreMode: true`(`appendonly no`)를 함께 넣어 새 파드가 RDB를 읽게 하고 키 수를 확인한 뒤, 이 실행의 검증 키 `homelab:restore:<실행 id>`(값 `1`, 만료 없음)를 쓴다. 앱이 복원 중에도 키를 써서 키 수만으로는 복원한 데이터가 남았는지 알 수 없기 때문이다. 4·5단계는 이 키가 있어야 통과하고, 정리 때 지운다. AOF를 켠 채 `appendonlydir`만 지우면 Valkey 9.1.2는 RDB를 읽지 않고 빈 데이터로 시작해 빈 AOF를 만든다(U18 실측). 그래서 이 단계가 필요하다.
-4. `CONFIG SET appendonly yes`로 AOF를 다시 만들고 `INFO persistence`에서 rewrite 완료를 확인한다. 완료는 `aof_enabled:1`·`aof_rewrite_in_progress:0`·**`aof_rewrite_scheduled:0`**·`aof_last_bgrewrite_status:ok`가 함께일 때다(`CONFIG SET` 직후 서버는 rewrite를 시작하거나 예약하므로 넷이면 그 rewrite가 끝났다. `aof_rewrites` 같은 횟수는 서버가 다시 뜨면 0이라 보지 않는다). RDB 저장 중에 켜면 Valkey 9.1.2는 첫 AOF 생성을 예약만 해 앞의 셋이 맞는데 `scheduled:1`이고, 이때 다시 띄우면 데이터가 비거나 옛 상태로 돌아간다(로컬 실측 2026-10-26).
+3. PR로 `running: true`와 `restoreMode: true`(`appendonly no`)를 함께 넣어 새 파드가 RDB를 읽게 하고 키 수를 확인한 뒤, 이 실행의 검증 키 `homelab:restore:<실행 id>`(값 `1`, 만료 없음)를 쓴다. 앱이 복원 중에도 키를 써서 키 수만으로는 복원한 데이터가 남았는지 알 수 없기 때문이다. 4·5단계는 이 키가 있어야 통과하고, 정리 때 지운다. AOF를 켠 채 `appendonlydir`만 지우면 Valkey 9.2.2는 RDB를 읽지 않고 빈 데이터로 시작해 빈 AOF를 만든다(U18 실측, 9.2.2 재실측 2026-12-14). 그래서 이 단계가 필요하다.
+4. `CONFIG SET appendonly yes`로 AOF를 다시 만들고 `INFO persistence`에서 rewrite 완료를 확인한다. 완료는 `aof_enabled:1`·`aof_rewrite_in_progress:0`·**`aof_rewrite_scheduled:0`**·`aof_last_bgrewrite_status:ok`가 함께일 때다(`CONFIG SET` 직후 서버는 rewrite를 시작하거나 예약하므로 넷이면 그 rewrite가 끝났다. `aof_rewrites` 같은 횟수는 서버가 다시 뜨면 0이라 보지 않는다). RDB 저장 중에 켜면 Valkey 9.2.2는 첫 AOF 생성을 예약만 해 앞의 셋이 맞는데 `scheduled:1`이고, 이때 다시 띄우면 데이터가 비거나 옛 상태로 돌아간다(로컬 실측 2026-10-26, 9.2.2 재실측 2026-12-14).
 5. PR로 `running`·`restoreMode` 줄을 지운다. ConfigMap만 바뀌므로 `kubectl rollout restart`로 서버를 다시 띄워 AOF에서 다시 읽히는지 본다. PR을 기다리는 동안 서버가 다시 떴을 수 있어(복원 모드면 `appendonly no`로 돌아간다), 다시 띄우기 직전에 `appendonly`·AOF 상태를 다시 보고 다르면 4단계부터 한다. 데이터 확인은 고정 키 수 비교가 아니라 검증 키가 있고 키가 0개가 아닌지다(TTL 만료·앱 쓰기 허용). 재시작 뒤 검증 키가 없으면 앱이 새로 쓴 키가 있어도 멈춘다(빈 데이터·옛 AOF 의심). 운영자가 아는 만료 없는 앱 표식 키가 있으면 그것도 본다(선택). 파드를 직접 지우지 않는다. `Recreate`의 "옛 파드가 끝난 뒤 새 파드" 보장은 Deployment 업데이트에만 있고, 파드를 지우면 ReplicaSet이 옛 파드가 끝나기 전에 새 파드를 만든다(로컬 kind 1.37 실측 약 14초 겹침, T11).
 
 #### C.5.7 공유 PostgreSQL에서 특정 앱만 복원 (시나리오 10)
