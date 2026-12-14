@@ -20,7 +20,7 @@ const UPSTREAM_ARGOCD_WORKLOADS: Record<string, { init: string[]; containers: st
   "StatefulSet/argocd-application-controller": { init: [], containers: ["argocd-application-controller"] },
 };
 const UPSTREAM_ARGOCD_IMAGES = new Set([
-  "quay.io/argoproj/argocd:v3.6.1",
+  "quay.io/argoproj/argocd:v3.6.6",
   "ghcr.io/dexidp/dex:v2.46.0",
   "public.ecr.aws/docker/library/redis:8.10.1-alpine",
 ]);
@@ -83,7 +83,7 @@ function coversReader(s: any): boolean {
   return false;
 }
 
-// 목록 문서의 items를 펼친다. Argo CD v3.6.1(reposerver/repository/repository.go GenerateManifests)은 apimachinery
+// 목록 문서의 items를 펼친다. Argo CD v3.6.6(reposerver/repository/repository.go GenerateManifests)은 apimachinery
 // Unstructured.IsList로 목록을 고른다. kind와 상관없이 최상위 items가 배열이면 목록이다(v1 List, JobList 등 <종류>List 모두).
 // kind만 보면 JobList 안의 Job이 검사에서 빠진다. 항목은 목록과 같은 Application에서 렌더됐으므로 부모의 유효 ns(destination)를 물려받는다.
 // Argo CD처럼 한 겹만 편다. 타입을 생략한 자식과 목록 안의 목록은 render.ts listShapeErrors가 렌더·호스트 입력에서 거절한다.
@@ -232,7 +232,7 @@ function walkGenerators(gens: any[] | undefined, where: string, out: Violation[]
   }
 }
 
-// spec.sourceHydrator가 있으면 Argo CD v3.6.1 GetSource·GetSources가 source·sources 대신 syncSource를 돌려준다(types.go).
+// spec.sourceHydrator가 있으면 Argo CD v3.6.6 GetSource·GetSources가 source·sources 대신 syncSource를 돌려준다(types.go).
 // effectiveSources는 그 필드를 보지 않으므로 렌더와 위 revision 검사를 비켜 간다. 쓰지 않는 기능이라 두지 않는다.
 const HYDRATOR_MESSAGE = "spec.sourceHydrator를 두지 않는다(있으면 Argo CD가 source·sources 대신 syncSource로 동기화해 ci 렌더와 revision 검사를 비켜 간다)";
 
@@ -763,7 +763,7 @@ export function checkBotSlotLastWave(docs: Doc[]): Violation[] {
 }
 
 // ApplicationSet apps·data가 만드는 Application 이름(<앱>, <앱>-data)은 root가 렌더한 Application이나 서로와 겹치지 않는다.
-// ApplicationSet은 ownerReference 없는 같은 이름 Application을 덮어쓰고 자기를 controller로 단다(argo-cd v3.6.1
+// ApplicationSet은 ownerReference 없는 같은 이름 Application을 덮어쓰고 자기를 controller로 단다(argo-cd v3.6.6
 // applicationset_controller.go의 CreateOrUpdate → SetControllerReference). 그 앱 디렉터리를 지우면 덮인 Application도 지운다.
 // 생성 이름은 render.ts가 앱·데이터 렌더에 붙인 출처(app:<앱>[클러스터], data:<앱>[클러스터])에서 읽는다.
 export function checkAppNames(docs: Doc[]): Violation[] {

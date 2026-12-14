@@ -207,7 +207,7 @@ export function fillEmpty(layers: unknown[], base: Record<string, unknown> | und
   return out;
 }
 
-// 값 파일 하나를 Helm 4.3.1과 같이 읽는다: 문서를 차례로 읽어 뒤 문서가 앞 문서를 깊게 덮는다(pkg/chart/v2/loader/load.go
+// 값 파일 하나를 Helm 4.3.3과 같이 읽는다: 문서를 차례로 읽어 뒤 문서가 앞 문서를 깊게 덮는다(pkg/chart/v2/loader/load.go
 // LoadValues·MergeMaps, pkg/cli/values/options.go). 한 번에 파싱하면 여러 문서가 배열로 와 fillEmpty가 안의 정상 값을 보지 못하고
 // 시험값으로 덮는다.
 export function loadValues(text: string): Record<string, unknown> {
@@ -413,7 +413,7 @@ function clusterBuckets(clusterFiles: string[]): [string, string | undefined][] 
 }
 
 // 목록 문서(items가 배열인 것: v1 List와 *List) 안의 Application·ApplicationSet. Argo CD는 목록을 펴서 항목마다 적용하지만
-// (v3.6.1 reposerver/repository/repository.go) renderAll은 최상위 문서에서만 자식 Application을 찾아 렌더한다. 펴서 따라가면
+// (v3.6.6 reposerver/repository/repository.go) renderAll은 최상위 문서에서만 자식 Application을 찾아 렌더한다. 펴서 따라가면
 // 같은 렌더를 두 길로 재현해야 하므로, 목록 안에 두는 것을 실패로 둔다. 지금 저장소에는 없다.
 export function listedArgoApps(obj: any): string[] {
   if (!obj || typeof obj !== "object" || !Array.isArray(obj.items)) return [];
@@ -424,7 +424,7 @@ export function listedArgoApps(obj: any): string[] {
 }
 
 // 목록 문서(최상위 items가 배열)는 자식이 apiVersion·kind를 다 적은 한 겹만 받는다. 그 밖의 모양은 도구마다 다르게 편다.
-// 고정한 k3s(호스트 매니페스트)는 타입을 생략한 자식에 목록 kind에서 복원한 타입을 채워 적용하고, Argo CD v3.6.1은 한 겹만 펴서
+// 고정한 k3s(호스트 매니페스트)는 타입을 생략한 자식에 목록 kind에서 복원한 타입을 채워 적용하고, Argo CD v3.6.6은 한 겹만 펴서
 // 안쪽 목록을 객체 하나로 다루며, kubeconform은 직계 항목만 본다. 검사(policy.ts expand)가 그 전개를 흉내 내면 한 도구와 어긋날 때마다
 // 리소스가 검사에서 빠지거나 배포되지 않는 손자를 배포된 것으로 센다. 그래서 검사가 정확히 다루는 모양 밖은 거절한다. 지금 저장소에는 없다.
 export function listShapeErrors(obj: any): string[] {
