@@ -80,6 +80,8 @@ spec:
 # PUBLIC CONNECT를 막는다(사용자 결정). PostgreSQL은 새 DB에 PUBLIC CONNECT를 기본으로 줘 공유 Cluster의
 # 다른 앱 역할도 이 DB에 접속한다(테이블 권한은 없다). CNPG 1.30.1 Database에는 DB 권한 필드가 없다(allowConnections는
 # 모두를 막는다). 그래서 DB owner인 앱 역할 자격으로 REVOKE하는 hook을 둔다. 슈퍼유저 자격은 쓰지 않는다.
+# CNPG 1.31.0부터 operator가 Database로 새로 만드는 DB에서는 PUBLIC CONNECT를 스스로 회수하지만 이미 있는 DB는 바꾸지
+# 않고, 아래 복원 절차는 DB를 GitOps 밖에서 다시 만든다. 그래서 hook을 그대로 둔다(설계 C.5.3).
 # Sync hook이라 sync마다 다시 돈다(멱등). 이미 있는 DB는 chartVersion을 올린 sync에서 막힌다.
 # Database(wave 2) 바로 뒤 wave 3, 영속 Valkey(PVC·서버, wave 4) 앞이다. PostSync는 모든 Sync 리소스가 Healthy여야
 # 돌아, 새 앱의 Valkey PVC가 Pending이면 새 DB가 PUBLIC CONNECT를 가진 채 남는다. wave 2 이상 3 미만에
@@ -88,8 +90,8 @@ spec:
 # (ExternalSecret·Service·ConfigMap·NetworkPolicy는 wave 0, 백업 CronJob은 wave 1)는 이미 적용됐을 수 있다.
 # 함정: GitOps 밖에서 DB를 다시 만들면(restore.md 2절 4-3, homelab db restore) 기본 ACL로 돌아가는데 이 hook은 sync 때만
 # 돈다. 그래서 그 절차가 같은 REVOKE·GRANT를 한다. 바꿀 때 셋을 함께 바꾼다(cli/src/core/pgrestore.ts).
-# cnpg_metrics_exporter는 CNPG 1.30의 지표 수집 역할이다. target_databases '*'(기본 쿼리 pg_extensions)는 CONNECT 없는
-# DB를 오류 없이 건너뛰어, 주지 않으면 그 DB 지표가 조용히 빠진다(1.30.1 metrics/collector.go).
+# cnpg_metrics_exporter는 CNPG 1.30·1.31의 지표 수집 역할이다. target_databases '*'(기본 쿼리 pg_extensions)는 CONNECT 없는
+# DB를 오류 없이 건너뛰어, 주지 않으면 그 DB 지표가 조용히 빠진다(1.30.1·1.31.0 metrics/collector.go).
 apiVersion: batch/v1
 kind: Job
 metadata:
