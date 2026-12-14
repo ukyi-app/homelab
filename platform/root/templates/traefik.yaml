@@ -16,19 +16,23 @@ metadata:
 spec:
   project: platform
   source:
-    # 차트 42.0.0(Traefik v3.7.14). 42의 깨지는 변경(Kubernetes 1.30 이상,
-    # Traefik Hub Secret 권한, 투명성 로그)은 이 구성에 해당하지 않는다.
+    # 차트 43.3.0, 이미지 Traefik v3.8.2. 42·43의 깨지는 변경(Kubernetes 1.30 이상, Traefik Hub Secret 권한,
+    # 투명성 로그, Proxy v3.7.0 이상, Gateway API CRD v1.7.0 선행)은 Gateway·Hub·CRD를 끈 이 구성에 해당하지 않는다.
+    # 함정: 이미지 판은 차트의 지원 상한(Chart.yaml traefik.io/proxy-max-version) 안에 둔다. image.digest만 주면
+    # 차트는 판을 appVersion으로 보고 라벨 app.kubernetes.io/version과 Gateway·Hub의 판 분기를 정한다.
+    # 이미지만 올리고 차트를 두면 그 둘이 실제 판과 어긋난다.
     repoURL: https://traefik.github.io/charts
     chart: traefik
-    targetRevision: 42.0.0
+    targetRevision: 43.3.0
     helm:
       # Traefik CRD(IngressRoute 등)는 쓰지 않으므로 설치하지 않는다. 아래 kubernetesCRD provider도 끈다.
       skipCrds: true
       valuesObject:
         image:
-          # Docker Hub 멀티 아키텍처 index digest. 태그는 아래 renovate 줄이 기준이다. 차트는 tag와 digest를 함께 렌더한다.
-          # renovate: image=docker.io/library/traefik:v3.7.14
-          digest: sha256:575fa15b135078fe5e50aa847987d96dbddd7b093c172429618404df73f3fa7c
+          # Docker Hub 멀티 아키텍처 index digest. 태그는 아래 renovate 줄이 기준이다. 차트는 digest가 있으면 tag를 버리고
+          # docker.io/traefik@sha256:… 로만 렌더한다.
+          # renovate: image=docker.io/library/traefik:v3.8.2
+          digest: sha256:2726607832a1f9475c4b011547ccc27bba3d29bca70841696e46fd3f3cdaf267
         deployment:
           replicas: 1
         # 차트 42는 Service 종류를 service.spec.type에서 읽는다. service.type은 무시되고 기본값 LoadBalancer가 되어
@@ -57,10 +61,11 @@ spec:
             enabled: false
           kubernetesIngress:
             # class 없는 Ingress도 provider가 잡는다(Traefik은 설정 class와 Ingress class가 둘 다 비면 같다고 본다,
-            # v3.7.14 ingress/kubernetes.go). 공개 경로에 올라타지 않게 traefik class만 보게 한다.
+            # v3.8.2 ingress/kubernetes.go shouldProcessIngress). 공개 경로에 올라타지 않게 traefik class만 보게 한다.
             ingressClass: traefik
             # Argo CD는 status.loadBalancer.ingress가 빈 Ingress를 Progressing으로 본다. publishedService는 ClusterIP
-            # Service에서 externalIPs만 복사해 비어 있다(v3.7.14 소스). cloudflared가 실제로 붙는 주소를 적는다.
+            # Service에서 externalIPs를, 없으면 ClusterIP를 적는다(v3.8.2 ingress/kubernetes.go updateIngressStatus).
+            # 그 주소 대신 cloudflared가 실제로 붙는 이름(infra/cloudflare/main.tf의 service)을 적는다.
             publishedService:
               enabled: false
             ingressEndpoint:
