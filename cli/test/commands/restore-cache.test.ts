@@ -11,7 +11,7 @@ const notFound = { code: 1, stderr: 'Error from server (NotFound): x "y" not fou
 const contents = (path: string, ref = "main") => `repos/ukyi-app/homelab/contents/${path}?ref=${ref}`;
 const fileResp = (text: string) => ({ type: "file", encoding: "base64", content: Buffer.from(text).toString("base64") });
 const dataText = "chartVersion: 1.0.1\nvalkey: { persistent: true }\n";
-const cronjob = { spec: { suspend: false, jobTemplate: { spec: { template: { spec: { containers: [{ name: "upload", image: "docker.io/rclone/rclone:1.75.2@sha256:2687085f718d3c628f7fdfb77c52a1d344332aed543110bb88088f2c70d43eb5", env: [{ name: "BUCKET", value: "homelab-backups" }] }] } } } } } };
+const cronjob = { spec: { suspend: false, jobTemplate: { spec: { template: { spec: { containers: [{ name: "upload", image: "docker.io/rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134", env: [{ name: "BUCKET", value: "homelab-backups" }] }] } } } } } };
 
 function planRules(): Rule[] {
   return [

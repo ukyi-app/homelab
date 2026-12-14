@@ -63,7 +63,7 @@ unset enc pw
 exec sleep 7000
 `;
 
-const RCLONE_IMAGE = "docker.io/rclone/rclone:1.75.2@sha256:2687085f718d3c628f7fdfb77c52a1d344332aed543110bb88088f2c70d43eb5";
+const RCLONE_IMAGE = "docker.io/rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134";
 
 // pg_restore를 파이프 소비자로 쓸 때의 고정 셸. --list나 ACL만 고른 -L은 데이터 본문을 다 읽지 않고 끝나 생산자가 SIGPIPE(141)로
 // 죽는다(실측: 22MB 덤프, PostgreSQL 18.6). 끝난 뒤 남은 stdin을 읽어 버리고 pg_restore의 종료 코드를 그대로 낸다.
