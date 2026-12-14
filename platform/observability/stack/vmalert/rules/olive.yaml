@@ -3,7 +3,7 @@
 # status.hard를 읽으므로 quota 컨트롤러가 반영한 뒤에 보인다. 세 경보의 자물쇠 조건은 같아야 한다(tools/ci/alerting.ts가 본다).
 # 소유 라벨은 kube_resourcequota_labels가 그 값 없이 나온 경우만 "다르다"로 친다. 지표가 아예 없을 때까지 다르다고 치면 정지 중인 감독에 꺼짐 경보가 운다.
 # 켜 둠 = 네임스페이스 annotation homelab.ukyi.app/olive-started="true"가 있고 자물쇠가 없다. homelab olive start가 남긴다.
-# 함정: kube-state-metrics v2.20.0의 ResourceQuota 지표에는 scope와 삭제 시각이 없다. 범위가 붙은 quota와 삭제 중인 자물쇠도 객체가 사라질 때까지 정지로 보인다.
+# 함정: kube-state-metrics v2.21.0의 ResourceQuota 지표에는 scope와 삭제 시각이 없다. 범위가 붙은 quota와 삭제 중인 자물쇠도 객체가 사라질 때까지 정지로 보인다.
 # 그 둘의 구별은 homelab olive stop status가 한다.
 #
 # olive_self 라벨은 이 파일의 경보만 단다. alertmanager.yml이 이 라벨로 Telegram으로만 보낸다(봇 receiver로 가지 않는다).
