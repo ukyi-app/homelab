@@ -282,7 +282,7 @@ describe("kubectl 읽기 확장", () => {
 });
 
 describe("kubectl 쓰기 확장", () => {
-  test("ESO 버전 계산은 ESO v2.13.0과 같다(시험 벡터: ObjectHash, Go map 꼴)", () => {
+  test("ESO 버전 계산은 ESO v2.15.0과 같다(시험 벡터: ObjectHash, Go map 꼴)", () => {
     const sha3 = (t: string) => new Bun.CryptoHasher("sha3-224").update(t).digest("hex");
     // runtime/esutils/utils_test.go TestObjectHash의 값
     expect(sha3("<nil>")).toBe("c461202a18e99215f121936fb2452e03843828e448a00a53f285a6fc");

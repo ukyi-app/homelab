@@ -75,7 +75,7 @@ data:
 ---
 {{- if .Values.externalSecrets.enabled }}
 # R2 백업 자격(설계 C.3.8). 앱 ns는 플랫폼 store를 못 써서 앱 store에서 절대 경로로 읽는다(ESO는 /로 시작하는 키에
-# secretsPath를 붙이지 않는다, v2.13.0 providers/v1/infisical/client.go). 이 경로는 tools/ci/data.ts가
+# secretsPath를 붙이지 않는다, v2.15.0 providers/v1/infisical/client.go). 이 경로는 tools/ci/data.ts가
 # 데이터 차트와 platform/cnpg에서만 허용한다. 남는 위험: 이 ns가 버킷 전체를 읽고 쓸 수 있다(F D-06).
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret

@@ -104,7 +104,7 @@ data:
   # - Ready=False인데 지금 spec으로 동기화한 이력이 있다: Healthy(메시지에 실패 표시)
   # - Ready=False이고 그 이력이 없다(새 키를 더한 spec 변경이 실패): Degraded
   # 이력 판정: ESO는 동기화에 성공할 때만 status.syncedResourceVersion을 "<generation>-<라벨·주석 해시>"로 쓴다
-  # (v2.13.0 pkg/controllers/util/util.go GetResourceVersion). 앞부분이 metadata.generation과 같으면 이력이 있다.
+  # (v2.15.0 pkg/controllers/util/util.go GetResourceVersion). 앞부분이 metadata.generation과 같으면 이력이 있다.
   # 양쪽을 tonumber로 맞춘다. Argo CD는 json.Number를 Lua 문자열로 넘기고, Lua의 ==는 숫자와 문자열을 같게 보지 않는다.
   # string.match 결과는 지역 변수에 먼저 받는다. gopher-lua에서 못 찾으면 값을 하나도 돌려주지 않아,
   # tonumber(string.match(...))로 바로 넘기면 스크립트가 에러로 끝난다(gopher-lua v1.1.2로 시험).

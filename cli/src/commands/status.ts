@@ -38,10 +38,11 @@ const wait = (app: string) => `잠시 뒤 다시: homelab status ${app}`;
 // "잠시 뒤 다시"가 먼저 나온다(시나리오 6 빠진 키, 시나리오 7 client secret 폐기로 Store 준비 실패). run이 이것을 첫 문제보다 먼저 안내한다.
 type Cause = { message: string; next: string };
 
-// InvalidProviderConfig는 인증 실패의 증거가 아니다. ESO v2.13.0은 provider client를 만들지 못하면 원인과 상관없이
-// (자격 Secret·CA 읽기, Infisical 접속, 로그인 거부) 이 이유와 메시지 "unable to create client"를 남기고, 실제 오류는
-// Warning 이벤트에만 쓴다(pkg/controllers/secretstore/common.go validateStore). client secret 폐기 때 이 이유였던 것은
-// 실측일 뿐이라, 다음 행동은 이벤트로 원인을 가르는 것부터다. 폴더가 없을 때(bootstrap.md 2.2) 같은
+// InvalidProviderConfig는 인증 실패의 증거가 아니다. ESO v2.15.0은 provider client를 만들지 못하면 원인과 상관없이
+// (자격 Secret·CA 읽기, Infisical 접속, 로그인 거부) 이 이유와 메시지 "unable to create client"를 남긴다. Warning 이벤트도
+// 같은 고정 문구라(provider 오류에 비밀이 실릴 수 있어 ESO가 가린다) 실제 오류는 컨트롤러 로그의 "unable to validate store"
+// 줄 error에만 있다(pkg/controllers/secretstore/common.go reconcile·validateStore). client secret 폐기 때 이 이유였던 것은
+// 실측일 뿐이라, 다음 행동은 로그로 원인을 가르는 것부터다. 폴더가 없을 때(bootstrap.md 2.2) 같은
 // 다른 이유는 이유 이름만 보인다.
 function storeProblem(name: string, store: any): { detail: string; next: string } | null {
   if (store && ready(store)) return null;
@@ -50,7 +51,7 @@ function storeProblem(name: string, store: any): { detail: string; next: string 
   if (reason === "InvalidProviderConfig") {
     return {
       detail: `Infisical Store 준비 실패: ClusterSecretStore ${name} Ready=False ${reason}${cond?.message ? `: ${short(cond.message, 80)}` : ""}`,
-      next: `kubectl describe clustersecretstore ${name}의 Events로 원인을 가른다. 인증 거부면 docs/runbooks-public/rotate.md 1절, 접속 오류(DNS·TLS·시간 초과)면 호스트에서 Infisical로 가는 네트워크, 자격 Secret을 못 읽으면 docs/runbooks-public/bootstrap.md 2.2`,
+      next: `kubectl -n external-secrets logs deploy/external-secrets --since=1h | grep ${name}의 "unable to validate store" 줄 error로 원인을 가른다. 인증 거부면 docs/runbooks-public/rotate.md 1절, 접속 오류(DNS·TLS·시간 초과)면 호스트에서 Infisical로 가는 네트워크, 자격 Secret을 못 읽으면 docs/runbooks-public/bootstrap.md 2.2`,
     };
   }
   return { detail: `ClusterSecretStore ${name} ${reason ? `Ready=False ${reason}` : "없음"}`, next: `kubectl get clustersecretstore ${name} -o yaml로 원인을 본다(Infisical 폴더·부트스트랩 Secret: docs/runbooks-public/bootstrap.md 2.2)` };
