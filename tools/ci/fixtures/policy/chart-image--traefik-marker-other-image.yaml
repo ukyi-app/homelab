@@ -1,0 +1,24 @@
+# check: chart-image
+# expect: fail
+# rule: chart-image
+# match: digest 바로 위에 Renovate 표시 줄(# renovate: image=docker.io/library/traefik:<태그>)이 없거나
+# 표시 줄의 이미지 이름이 docker.io/library/traefik이 아니다. renovate.json의 traefik 묶음(matchDepNames)에 안 걸려 차트와 따로 올라간다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: traefik
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://traefik.github.io/charts
+    chart: traefik
+    targetRevision: 43.3.0
+    helm:
+      valuesObject:
+        image:
+          # renovate: image=docker.io/traefik:v3.8.2
+          digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: traefik

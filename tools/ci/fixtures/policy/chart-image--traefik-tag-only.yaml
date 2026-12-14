@@ -1,0 +1,23 @@
+# check: chart-image
+# expect: fail
+# rule: chart-image
+# match: 이미지 digest가 sha256:<64 hex>가 아니다: undefined
+# digest 없이 tag만 준 경우. 이미지가 digest로 고정되지 않는다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: traefik
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://traefik.github.io/charts
+    chart: traefik
+    targetRevision: 43.3.0
+    helm:
+      valuesObject:
+        image:
+          tag: v3.8.2
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: traefik

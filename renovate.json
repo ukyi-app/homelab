@@ -113,7 +113,7 @@
       "groupName": "cert-manager-approver-policy"
     },
     {
-      "description": "차트와 그 이미지를 한 PR로(위 cert-manager와 같은 이유).",
+      "description": "차트와 그 이미지를 한 PR로(위 cert-manager와 같은 이유). 이미지 태그(# renovate: 표시 줄)가 차트 appVersion과 같은지는 ci chart-image가 본다(tools/ci/policy.ts CHART_IMAGES). 차트 major는 이 묶음에서 빠져(separateMajorMinor 기본값 true) 이미지만 차트 지원 상한을 넘어 올라간 PR이 열릴 수 있고, 그 PR은 chart-image에서 실패한다.",
       "matchDepNames": ["traefik", "docker.io/library/traefik"],
       "groupName": "traefik"
     },

@@ -1,0 +1,24 @@
+# check: chart-image
+# expect: fail
+# rule: chart-image
+# match: 이미지 태그가 v3.8.2(차트 43.3.0의 이미지)가 아니다: v3.8.3
+# Traefik 패치가 차트보다 먼저 나와 이미지만 올린 경우. 차트의 proxy-max-version(v3.8.2)을 넘는다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: traefik
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://traefik.github.io/charts
+    chart: traefik
+    targetRevision: 43.3.0
+    helm:
+      valuesObject:
+        image:
+          # renovate: image=docker.io/library/traefik:v3.8.3
+          digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: traefik

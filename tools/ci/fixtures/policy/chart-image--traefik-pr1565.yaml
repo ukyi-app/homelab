@@ -1,0 +1,25 @@
+# check: chart-image
+# expect: fail
+# rule: chart-image
+# match: 차트 42.4.3의 이미지 판을 모른다
+# Renovate #1565: 차트 42.4.3(appVersion·proxy-max-version v3.7.20)에 이미지 v3.8.2.
+# 표(CHART_IMAGES)에 없는 차트 버전이라 이미지 태그가 무엇이든 표를 고치기 전에는 통과하지 않는다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: traefik
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://traefik.github.io/charts
+    chart: traefik
+    targetRevision: 42.4.3
+    helm:
+      valuesObject:
+        image:
+          # renovate: image=docker.io/library/traefik:v3.8.2
+          digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: traefik
