@@ -522,7 +522,7 @@ export function valkeyWorld(app: string, kind: "cache" | "persistent"): World {
   if (kind === "persistent") {
     w.put("cronjob", ns, `${app}-valkey-backup`, {
       metadata: { name: `${app}-valkey-backup` },
-      spec: { suspend: false, jobTemplate: { spec: { template: { spec: { containers: [{ name: "snapshot", env: [] }, { name: "upload", image: "docker.io/rclone/rclone:1.75.2@sha256:2687085f718d3c628f7fdfb77c52a1d344332aed543110bb88088f2c70d43eb5", env: [{ name: "BUCKET", value: "homelab-backups" }] }] } } } } },
+      spec: { suspend: false, jobTemplate: { spec: { template: { spec: { containers: [{ name: "snapshot", env: [] }, { name: "upload", image: "docker.io/rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134", env: [{ name: "BUCKET", value: "homelab-backups" }] }] } } } } },
       status: { lastSuccessfulTime: "2026-10-25T18:30:00Z" },
     });
     w.put("pvc", ns, "valkey-data", { metadata: { name: "valkey-data" }, spec: { volumeName: "pvc-1234" } });
