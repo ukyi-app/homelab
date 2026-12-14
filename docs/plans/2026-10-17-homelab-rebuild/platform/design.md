@@ -2443,7 +2443,7 @@ Free 안에서 키 전달과 identity 배분:
 - **결정:** 호스팅형 Renovate App을 homelab과 앱 저장소에 저장소별로 설치한다. 자동 병합은 모두 끈다(옛 `renovate.json:129-132`의 인프라 자동 병합 금지 유지). Renovate PR은 자동 병합 조건 밖이라 사람이 병합하고, 봇 V1 기능 7의 리뷰 대상이 된다. ESO는 2~3주마다 minor가 나오므로 주 1회 묶음으로 받는다.
 - **이유:** C.4.4의 "앱 이미지 외 모든 버전의 단일 갱신 주체".
 - **spec 대비:** 제안(추천은 "설계 결과를 따른다").
-- **미검증:** 호스팅형 Renovate App의 현재 이용 조건(E5에서 확인). **2026-10-21 결과: 통과(조건부, 부록 1 U20).** Community Cloud는 무료이고 저장소 수 제한이 없다. 제한은 org당 동시 job 1개와 4시간 주기다[S231][S234]. 쓰기 권한의 위험은 B.8 E5의 Renovate 행 장치로 막는다[S232]. 무료 조건이 바뀌면[S233] 부록 1 "틀리면" 열대로 self-hosted Renovate를 homelab과 분리한 별도 저장소 Actions로 옮긴다. 설정은 저장소 루트 `renovate.json`(자동 병합 끔, 월요일 0~6시 Asia/Seoul)이고, 설치는 그 PR 병합 뒤 사람이 homelab·`homelab-app-template`·`homelab-probe`에 한다(`files`는 T22 재연결 때). **첫 실행(2026-10-21 20:57 KST 첫 job):** Dependency Dashboard가 세 저장소에 열렸고 homelab 대시보드에 설정 경고·오류가 없다. 월요일 일정 대기 9건, `apps/*/image.yaml`과 자기 저장소 `repoURL`은 잡히지 않았다(T10 확인한 항목).
+- **미검증:** 호스팅형 Renovate App의 현재 이용 조건(E5에서 확인). **2026-10-21 결과: 통과(조건부, 부록 1 U20).** Community Cloud는 무료이고 저장소 수 제한이 없다. 제한은 org당 동시 job 1개와 4시간 주기다[S231][S234]. 쓰기 권한의 위험은 B.8 E5의 Renovate 행 장치로 막는다[S232]. 무료 조건이 바뀌면[S233] 부록 1 "틀리면" 열대로 self-hosted Renovate를 homelab과 분리한 별도 저장소 Actions로 옮긴다. 설정은 저장소 루트 `renovate.json`(자동 병합 끔, 일정은 그 파일의 `schedule`과 `packageRules`가 기준)이고, 설치는 그 PR 병합 뒤 사람이 homelab·`homelab-app-template`·`homelab-probe`에 한다(`files`는 T22 재연결 때). **첫 실행(2026-10-21 20:57 KST 첫 job):** Dependency Dashboard가 세 저장소에 열렸고 homelab 대시보드에 설정 경고·오류가 없다. 월요일 일정 대기 9건, `apps/*/image.yaml`과 자기 저장소 `repoURL`은 잡히지 않았다(T10 확인한 항목).
 
 ### D-20 시크릿 새로 발급·옛 값 미사용
 
