@@ -289,7 +289,7 @@ groups:
 
   # 현관 원문 봇 밖 정리 작업(platform/bot-slot/templates/front-raw-purge.yaml). values-<클러스터>.yaml frontRaw.purgeImage가 있는 클러스터에만
   # CronJob이 있고(지금 시험 클러스터만), 없는 클러스터(운영)에는 아래 시계열이 없어 조용하다. 그래서 absent()를 쓰지 않는다.
-  # 지표는 kube-state-metrics v2.20.0의 CronJob·Job 지표다(상류 docs/metrics/workload/cronjob-metrics.md·job-metrics.md, 수집이 honor_labels라
+  # 지표는 kube-state-metrics v2.21.0의 CronJob·Job 지표다(상류 docs/metrics/workload/cronjob-metrics.md·job-metrics.md, 수집이 honor_labels라
   # namespace는 대상 객체의 값). Job 지표의 이름·라벨은 운영 수집에서도 같다. CronJob 지표는 운영에 CronJob이 없어 문서로만 맞췄다.
   # 정리 작업의 성공(종료 0)에는 건너뜀도 든다. 떠 있는 봇이 두 폴더 잠금을 쥐면 아무것도 열지 않고 끝나며, 그때는 봇이 자기 주기로 정리한다.
   # 그래서 이 그룹은 봇이 보관소를 열지 않는 동안의 정리를 본다. 봇이 쥔 채 정리하지 못하는 경우는 이 그룹으로 보이지 않는다.

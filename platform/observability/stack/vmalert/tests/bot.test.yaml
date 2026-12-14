@@ -1035,7 +1035,7 @@ tests:
         alertname: HomelabBotModelPausedRateLimit
         exp_alerts: []
 
-  # 원문 정리 작업(rules/bot.yaml front-raw 그룹). 라벨은 kube-state-metrics(honor_labels)가 내는 모양이다(v2.20.0 문서의 이름·라벨).
+  # 원문 정리 작업(rules/bot.yaml front-raw 그룹). 라벨은 kube-state-metrics(honor_labels)가 내는 모양이다(v2.21.0 문서의 이름·라벨).
   # 그 CronJob이 없는 클러스터(운영)에는 이 시계열이 없다.
   - name: HomelabBotFrontRawPurgeStale은 마지막 성공이 3시간을 넘으면 발화한다
     interval: 10m

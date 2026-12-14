@@ -576,7 +576,7 @@ EOF
 ```
 
   4. **두 파드 사이 폴더 잠금 실측**(실제 현관을 켠 뒤). 봇 파드가 원문 볼륨을 붙이고 Ready가 된 뒤 2분 넘게 기다려(봇 접수대가 보관소를 연다) 2단계를 다시 돌린다. 기대는 `"outcome":"skipped"`, `"reason":"in_use"`다. 봇 파드와 정리 파드는 마운트 네임스페이스가 달라도 같은 노드·같은 디렉터리라 flock이 서로를 막아야 한다. 여기서 `completed`가 나오면 잠금이 파드 사이에 통하지 않는 것이다. 바로 `purgeImage`를 비운다(두 프로세스가 같은 폴더를 함께 열면 보관소가 하한과 쓰는 중인 임시 파일을 지켜 주지 못한다).
-  5. **지표 이름 실측.** 경보 식의 kube-state-metrics CronJob 지표는 운영에 CronJob이 없어 상류 문서(v2.20.0)로만 맞췄다. 호스트에서 `kubectl -n observability port-forward svc/vmsingle 8428:8428`을 띄운 채 `curl -fsS 'http://127.0.0.1:8428/api/v1/query' --data-urlencode 'query=kube_cronjob_status_last_successful_time{cronjob="front-raw-purge"}'`와 `query=kube_job_owner{owner_name="front-raw-purge"}`가 `namespace`·`cronjob`(Job은 `job_name`·`owner_kind`) 라벨로 나오는지 본다. 없으면 두 경보가 조용하다.
+  5. **지표 이름 실측.** 경보 식의 kube-state-metrics CronJob 지표는 운영에 CronJob이 없어 상류 문서(v2.21.0)로만 맞췄다. 호스트에서 `kubectl -n observability port-forward svc/vmsingle 8428:8428`을 띄운 채 `curl -fsS 'http://127.0.0.1:8428/api/v1/query' --data-urlencode 'query=kube_cronjob_status_last_successful_time{cronjob="front-raw-purge"}'`와 `query=kube_job_owner{owner_name="front-raw-purge"}`가 `namespace`·`cronjob`(Job은 `job_name`·`owner_kind`) 라벨로 나오는지 본다. 없으면 두 경보가 조용하다.
   6. **되돌릴 때 순서.** 봇을 두 폴더 잠금 이전 digest로 되돌릴 때는 `purgeImage` 줄을 먼저 비우는 PR을 내고, CronJob이 prune된 것(`kubectl -n app-homelab-bot get cronjob front-raw-purge`가 NotFound)을 본 뒤 봇을 되돌린다. 정리 작업만 끌 때도 같은 줄을 비운다. PV·PVC·원문은 남는다(`Prune=false,Delete=false`).
 
 ## 6. 지우기 (호스트, sudo)

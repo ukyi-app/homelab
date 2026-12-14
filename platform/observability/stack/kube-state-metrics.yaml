@@ -61,8 +61,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: kube-state-metrics
-          # v2.20.0, registry.k8s.io 멀티 아키텍처 index.
-          image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.20.0@sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
+          # v2.21.0, registry.k8s.io 멀티 아키텍처 index.
+          image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0@sha256:f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
           # 위 ClusterRole과 같은 목록이다. 하나를 더하면 둘 다 고친다(권한이 없으면 그 자원 지표가 조용히 빈다).
           args:
             - --port=8080
@@ -89,7 +89,7 @@ spec:
             limits:
               memory: 80Mi
           # /healthz는 프로세스만 보고 API 접근·informer 동기화가 실패해도 200이다. 그러면 지표가 비어도 up=1이라
-          # TargetDown·TargetMissing이 침묵한다. v2.20.0 공식 예시(examples/standard)대로 telemetry 포트의 /readyz.
+          # TargetDown·TargetMissing이 침묵한다. v2.21.0 공식 예시(examples/standard)대로 telemetry 포트의 /readyz.
           readinessProbe:
             httpGet:
               path: /readyz
