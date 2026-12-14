@@ -23,7 +23,10 @@ valkeyServer:
   image:
     registry: docker.io
     repository: valkey/valkey
-    tag: "9.1.2@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd"
+    # 함정: 9.2.x가 쓴 AOF base·dump.rdb는 RDB 형식 81(VALKEY081)이라 9.1.x가 읽지 못하고 뜨지 않는다(2026-12-14 실측).
+    # 이미지를 낮은 판으로 되돌리면 PVC를 그대로 못 쓰고 R2 백업으로 복원한다. 백업(valkey-cli --rdb)은 REDIS0011이라
+    # 두 판 모두 읽는다.
+    tag: "9.2.2@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91"
   serviceAccount:
     create: false
     automount: false
@@ -40,7 +43,7 @@ valkeyServer:
   initResources:
     requests: { cpu: 10m, memory: 16Mi }
     limits: { memory: 16Mi }
-  # 기본 probe는 인증 없는 valkey-cli ping이다. NOAUTH 응답도 exit 0이라 프로세스가 답하는지만 본다(9.1.2 실측).
+  # 기본 probe는 인증 없는 valkey-cli ping이다. NOAUTH 응답도 exit 0이라 프로세스가 답하는지만 본다(9.2.2 실측).
   readinessProbe:
     enabled: true
   dataStorage:
