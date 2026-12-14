@@ -1884,7 +1884,7 @@ EOF
 
 2026-10-29(그때는 `edge-probe`가 있어 ExternalSecret·Application이 하나씩 더 많다): Store 3개 Ready, ExternalSecret 11개 `SecretSynced`, 넘겨받기 10/10, 파드 재시작 0·새로 생기거나 사라진 파드 0(그때 블록은 UID를 남기지 않아 같은 이름으로 다시 만들어진 StatefulSet 파드는 보지 못했다. 지금 블록은 UID로 본다), Application 19개 Synced/Healthy, 스위치 값 줄 빈 출력, force-sync 11:34:21Z → `refreshTime` 11:34:21Z.
 
-근거(ESO v2.13.0 소스, `externalsecret_controller.go`): 소유자 없는 기존 Secret에 `reconcile.external-secrets.io/managed=true` 라벨을 PATCH로 붙이고 다시 돌아와(318~331행), Owner 정책이면 `SetControllerReference`로 ES를 controller 소유자로 넣고(836~838행) data를 ES 키로 통째로 바꿔 쓴다(템플릿 파일 77행. Merge는 두 키만 덮는다). 막히는 경우는 셋이다: 다른 컨트롤러가 이미 controller 소유자, 다른 ExternalSecret이 소유자, `immutable: true`. 손 Secret은 셋 다 아니게 만든다.
+근거(ESO v2.15.0 소스, `externalsecret_controller.go`. 2026-10-29 시험 때의 v2.13.0과 같은 코드다): 소유자 없는 기존 Secret에 `reconcile.external-secrets.io/managed=true` 라벨을 PATCH로 붙이고 다시 돌아와(322~335행), Owner 정책이면 `SetControllerReference`로 ES를 controller 소유자로 넣고(840~842행) data를 ES 키로 통째로 바꿔 쓴다(템플릿 파일 78행. Merge는 두 키만 덮는다). 막히는 경우는 셋이다: 다른 컨트롤러가 이미 controller 소유자, 다른 ExternalSecret이 소유자, `immutable: true`. 손 Secret은 셋 다 아니게 만든다.
 
 **7) 대안(2026-10-29에는 쓰지 않았다).** 설계 부록 1 U40 행의 대안 둘, (가) 넘겨받지 않으면 그 손 Secret을 지운다, (나) root가 진행하지 않으면 필요한 Application만 손으로 sync한다를 관측에 따라 고른다.
 

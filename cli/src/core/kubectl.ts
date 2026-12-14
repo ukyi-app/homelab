@@ -81,7 +81,7 @@ export function referencedSecrets(template: any): string[] {
   return [...names].sort();
 }
 
-// ESO가 동기화 때 status.syncedResourceVersion에 쓰는 값(v2.13.0 ctrlutil.GetResourceVersion):
+// ESO가 동기화 때 status.syncedResourceVersion에 쓰는 값(v2.15.0 ctrlutil.GetResourceVersion):
 // "<generation>-" + sha3-224(fmt.Sprintf("%+v", struct{annotations, labels})). Go는 map을 키 순서로 map[k:v k:v]로 찍는다.
 // ESO 시험 벡터로 꼴을 맞췄다(adapters-t12.test.ts).
 export function goStringMap(m: Record<string, string> | undefined | null): string {

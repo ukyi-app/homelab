@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { type Doc, type Violation, ROOT, gitFiles } from "./lib";
 
 // 앱 store(infisical-apps)는 Free 플랜에 경로 RBAC가 없어 절대 키(/로 시작)로 프로젝트의 어느 경로든 읽는다
-// (ESO v2.13.0 getSecretAddress는 /로 시작하는 키에 secretsPath를 붙이지 않는다). 그래서 절대 키는 R2 백업 자격
+// (ESO v2.15.0 getSecretAddress는 /로 시작하는 키에 secretsPath를 붙이지 않는다). 그래서 절대 키는 R2 백업 자격
 // 하나만, 그것을 받아야 하는 렌더(데이터 차트의 영속 Valkey, platform/cnpg의 database ns)에서만 허용한다(설계 C.3.8, C.6.3).
 const APPS_STORE = "infisical-apps";
 const ABSOLUTE_ALLOWED_PREFIX = "/platform/backup/";
@@ -13,7 +13,7 @@ const ABSOLUTE_ALLOWED_PREFIX = "/platform/backup/";
 // root가 렌더한 platform/cnpg 아래 source(<Application>[클러스터]:platform/cnpg...), 그 차트의 시험 values(chart:cnpg/...).
 const ABSOLUTE_ALLOWED_ORIGINS = [/^data:/, /^chart:charts\/app-data\//, /:platform\/cnpg(\/|$)/, /^chart:cnpg(\/|$)/];
 
-// 키를 ESO v2.13.0 infisical provider와 Infisical이 읽는 대로 본다.
+// 키를 ESO v2.15.0 infisical provider와 Infisical이 읽는 대로 본다.
 // - 항목의 sourceRef.storeRef가 있으면 최상위 secretStoreRef 대신 그 store를 쓴다(client_manager.go).
 // - remoteRef.key·extract.key: /로 시작하면 store 폴더를 무시한 절대 경로, 아니면 store 폴더 아래 상대 경로다(getSecretAddress).
 // - find.path: ESO가 그대로 넘기고 Infisical이 앞에 /를 붙여 읽는다(platform → /platform). 그래서 늘 절대 경로다.
