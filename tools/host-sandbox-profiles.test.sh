@@ -33,7 +33,7 @@ else
 fi
 
 mkdir -p "$TMP/tampered"
-cp -r "$PROFILES" "$TMP/tampered/sandbox-profiles"
+cp -R "$PROFILES" "$TMP/tampered/sandbox-profiles"
 printf '# 손으로 고침\n' >>"$TMP/tampered/sandbox-profiles/apparmor/$APPARMOR_NAME"
 if bun "$ROOT/tools/sandbox-profiles/generate.ts" --check --host-dir "$TMP/tampered" >"$TMP/gen.out" 2>&1; then
   fail "손으로 고친 프로필을 --check가 통과시켰다"
@@ -42,7 +42,7 @@ else
 fi
 
 mkdir -p "$TMP/tampered-default"
-cp -r "$PROFILES" "$TMP/tampered-default/sandbox-profiles"
+cp -R "$PROFILES" "$TMP/tampered-default/sandbox-profiles"
 printf '# 손으로 고침\n' >>"$TMP/tampered-default/sandbox-profiles/apparmor-default/$DEFAULT_NAME"
 if bun "$ROOT/tools/sandbox-profiles/generate.ts" --check --host-dir "$TMP/tampered-default" >"$TMP/gen.out" 2>&1; then
   fail "손으로 고친 containerd 기본 프로필 덮개를 --check가 통과시켰다"
@@ -426,7 +426,7 @@ D="$FIRST"
 run_verify "$D"
 expect "verify 통과: 판·호스트 조건·파일·enforce" "$D" rc:0 "out:샌드박스 프로필이 Git과 같다" "out:샌드박스 호스트 조건" "!out:FAIL"
 
-copy_case() { cp -r "$FIRST" "$TMP/$1"; printf '%s' "$TMP/$1"; }
+copy_case() { cp -R "$FIRST" "$TMP/$1"; printf '%s' "$TMP/$1"; }
 
 D="$(copy_case v-hash)"
 printf 'x\n' >>"$D/apparmor.d/$APPARMOR_NAME"

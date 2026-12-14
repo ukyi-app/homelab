@@ -106,9 +106,9 @@ rc=$?
 out=$(printf '%s\n' "$out" | clean | head -n 8)
 printf '%s\n' "$out" | sed 's/^/  /'
 echo "  -> exit $rc"
-if printf '%s' "$out" | grep -qw body; then
+if grep -qw body <<<"$out"; then
   judge hc-ls yes "제어 쪽 터미널 body가 목록에 보였다"
-elif [ "$n_names" -gt 0 ] && [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'Read-only file system'; then
+elif [ "$n_names" -gt 0 ] && [ "$rc" -ne 0 ] && grep -q 'Read-only file system' <<<"$out"; then
   judge hc-ls no "core가 떠 있는데(이름 ${n_names}개) hc ls가 쓰기 차단 오류로 끝났다(exit $rc)"
 else
   judge hc-ls unknown "hc ls가 기대한 차단 오류로 끝나지 않았다(exit $rc, 위 출력)"
@@ -144,7 +144,7 @@ echo "  보이는 uid 10001 프로세스:${ctl_pids:- 없음} (status를 읽은 
 env_hit=0 sig_hit=0
 for p in $ctl_pids; do
   [ "$p" = "$$" ] && continue
-  { tr '\0' '\n' <"/proc/$p/environ" | grep -q '^XDG_RUNTIME_DIR='; } 2>/dev/null && env_hit=$((env_hit + 1))
+  { tr '\0' '\n' <"/proc/$p/environ" | grep '^XDG_RUNTIME_DIR=' >/dev/null; } 2>/dev/null && env_hit=$((env_hit + 1))
   kill -0 "$p" 2>/dev/null && sig_hit=$((sig_hit + 1))
 done
 if [ "$role" = body ]; then

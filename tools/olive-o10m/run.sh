@@ -170,7 +170,7 @@ case "$cmd" in
     echo "전 상태: $(strip_ctrl <"$LOG_DIR/snap-body-term.txt")"
     out=$(kubectl -n "$NS" exec deploy/o10m-session -c control -- bash /opt/o10m/ctl.sh body-exit-mark 60 2>&1 | keep step-body-exit-mark) || true
     printf '%s\n' "$out"
-    if ! printf '%s\n' "$out" | grep -q 'body-term-request를 남겼다'; then
+    if ! grep -q 'body-term-request를 남겼다' <<<"$out"; then
       echo "장부 표시가 없어 body-exit를 내지 않는다" >&2
       exit 4
     fi
