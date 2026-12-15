@@ -490,6 +490,11 @@ const steps: Step[] = [
     run: () => tool("olive-o10m-selftest", ["python3", "-I", "-B", "tools/olive-o10m/selftest.py"]),
   },
   {
+    name: "olive-d50 selftest",
+    // 재시작 순서 점검 도구(tools/olive-d50/restart-watch.py)의 자체 시험. 가짜 cgroup·/proc 나무와 가짜 시계로 돈다.
+    run: () => tool("olive-d50-selftest", ["python3", "-I", "-B", "tools/olive-d50/selftest.py"]),
+  },
+  {
     name: "workflows",
     run: () => {
       const files = gitFiles(".github/workflows/*.yaml", ".github/workflows/*.yml").map((path) => ({ path, text: readText(path) }));
