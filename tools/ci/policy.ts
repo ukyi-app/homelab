@@ -244,6 +244,21 @@ const CHART_IMAGES: Record<string, ChartImage> = {
     tag: (rev) => new Map([["43.3.0", "v3.8.2"]]).get(rev),
     marked: [{ image: "docker.io/library/traefik", path: ["image", "digest"] }],
   },
+  // jetstack 차트는 버전과 appVersion이 같다(charts.jetstack.io index, v1.21.3·v0.29.0). 컨트롤러·acmesolver·webhook·cainjector는
+  // 따로 받지만 한 판으로 나온다. 차트만 올리면 새 CRD 위에서 옛 컨트롤러가 돈다.
+  "https://charts.jetstack.io cert-manager": {
+    tag: (rev) => rev,
+    marked: [
+      { image: "quay.io/jetstack/cert-manager-controller", path: ["image", "digest"] },
+      { image: "quay.io/jetstack/cert-manager-acmesolver", path: ["acmesolver", "image", "digest"] },
+      { image: "quay.io/jetstack/cert-manager-webhook", path: ["webhook", "image", "digest"] },
+      { image: "quay.io/jetstack/cert-manager-cainjector", path: ["cainjector", "image", "digest"] },
+    ],
+  },
+  "https://charts.jetstack.io cert-manager-approver-policy": {
+    tag: (rev) => rev,
+    marked: [{ image: "quay.io/jetstack/cert-manager-approver-policy", path: ["image", "digest"] }],
+  },
 };
 
 // Renovate 표시 줄에서 읽은 이미지 하나(renovate.json customManagers의 정규식 이름 그룹).

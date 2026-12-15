@@ -37,7 +37,8 @@ spec:
           - "issuers.cert-manager.io/*"
         {{- end }}
         # 이미지는 멀티 아키텍처 index digest로 고정한다(2026-10-20 확인). 태그는 각 "# renovate:" 줄이 기준이다.
-        # 차트는 tag와 digest를 함께 렌더하고 pull은 digest로만 한다. "# renovate:" 줄은 Renovate가 태그·digest를 갱신하는 표지다.
+        # digest를 주면 차트는 이미지를 <저장소>@<digest>로만 렌더한다(태그 없음). "# renovate:" 줄은 Renovate가 태그·digest를 갱신하는 표지이고,
+        # CI(tools/ci/policy.ts CHART_IMAGES)가 그 태그를 차트 판과 대조한다.
         image:
           # renovate: image=quay.io/jetstack/cert-manager-controller:v1.21.3
           digest: sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc
