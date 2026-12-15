@@ -82,6 +82,12 @@ case $1 in
     ;;
   secrets)
     [[ $2 == get ]] || exit 2
+    # 세션이 없을 때(STUB_NO_SESSION) CLI는 infisical login을 띄워 호스팅 선택을 stdout에 내고 stdin을 읽는다.
+    if [[ -n ${STUB_NO_SESSION:-} ]]; then
+      echo '? Select your hosting option:'
+      read -r _ || { echo 'Failed to automatically trigger login flow. Please run [infisical login] manually to login.' >&2; exit 1; }
+      exit 1
+    fi
     # 키가 없을 때(STUB_NO_AWS) CLI가 내는 모양은 확인하지 못했다. 빈 출력과 "*not found*"를 둘 다 본다.
     if [[ -n ${STUB_NO_AWS:-} ]]; then printf '%s\n' "${STUB_MISSING:-}"; exit 0; fi
     case $3 in
@@ -162,11 +168,12 @@ expect() {
     printf 'STUB_LOG=%q\nSTUB_PLAN_EXIT=0\nSTUB_PLAN_JSON=%q\n' "$t/log" "$t/p-none"
     printf 'STUB_EXPECT_TOKEN=ghp_stub\n'
     for e in "${envs[@]}"; do
-      [[ $e == STUB_PLAN_* || $e == STUB_INJECT=* || $e == STUB_NO_AWS=* || $e == STUB_MISSING=* ]] && printf '%s=%q\n' "${e%%=*}" "${e#*=}"
+      [[ $e == STUB_PLAN_* || $e == STUB_INJECT=* || $e == STUB_NO_AWS=* || $e == STUB_MISSING=* || $e == STUB_NO_SESSION=* ]] && printf '%s=%q\n' "${e%%=*}" "${e#*=}"
       [[ $e == STUB_TOKEN=* ]] && printf 'STUB_EXPECT_TOKEN=%q\n' "${e#*=}"
     done
   } >"$t/stub.env"
-  out=$(cd "$t/work" && env -i PATH="$t/bin:$PATH" HOME="$t/home" STUB_LOG="$t/log" \
+  # 기다림에 걸린 시험이 ci를 붙잡지 않게 시간 상한을 둔다(넘으면 exit 124로 실패).
+  out=$(cd "$t/work" && timeout 60 env -i PATH="$t/bin:$PATH" HOME="$t/home" STUB_LOG="$t/log" \
     STUB_TOKEN=ghp_stub STUB_HEADERS="$t/h-ok" STUB_ADMIN=true STUB_PLAN_EXIT=0 STUB_PLAN_JSON="$t/p-none" \
     HOMELAB_ADMIN_PROJECT_ID=stub R2_ENDPOINT=https://abc123.r2.cloudflarestorage.com \
     GITHUB_APP_ID=1 GITHUB_APP_INSTALLATION_ID=2 GITHUB_APP_PEM_FILE=/dev/null TF_CLI_ARGS=-var=x TF_CLI_ARGS_plan=-target=x \
@@ -214,6 +221,12 @@ expect "호출 셸의 제어 변수·함수가 terraform 환경에 없음" 0 'BA
 expect "/terraform/state에 R2 키가 없으면(빈 출력) 멈춤, 호출 셸 키로 진행하지 않음" nonzero STUB_NO_AWS=1 AWS_ACCESS_KEY_ID=ambient AWS_SECRET_ACCESS_KEY=ambient -- verify
 expect "/terraform/state에 R2 키가 없으면(*not found*) 멈춤" nonzero STUB_NO_AWS=1 'STUB_MISSING=*not found*' -- verify
 expect "호출 셸에 AWS 키가 있어도 Infisical 값을 씀" 0 AWS_ACCESS_KEY_ID=ambient AWS_SECRET_ACCESS_KEY=ambient -- verify
+# 사람이 띄운 래퍼의 stdin은 닫히지 않는 터미널이다. 쓰는 쪽을 열어 둔 FIFO로 흉내 내, 로그인 화면을 기다리지 않는지 본다.
+mkfifo "$t/tty"
+exec 3<>"$t/tty"
+expect "Infisical 세션이 없으면 기다리지 않고 멈춤" 1 STUB_NO_SESSION=1 -- verify <&3
+exec 3>&-
+expect_said "세션 없음 거부 문구" "Infisical에서 AWS_ACCESS_KEY_ID를 읽지 못했다"
 expect "delete plan은 --allow-destroy 없이 멈춤" nonzero STUB_PLAN_EXIT=2 STUB_PLAN_JSON="$t/p-delete" -- plan
 expect "delete plan은 --allow-destroy로 통과" 2 STUB_PLAN_EXIT=2 STUB_PLAN_JSON="$t/p-delete" -- plan --allow-destroy
 
