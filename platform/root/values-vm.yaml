@@ -57,7 +57,7 @@ cluster:
     nodeName: vm-node
     primaryPath: /var/lib/homelab-bot/front-raw
     copyPath: /mnt/bulk/homelab-bot/front-raw-copy
-    purgeImage: ghcr.io/ukyi-app/homelab-bot@sha256:53fa523396008850729a9e2dbab9cab232bf673e092b51021364507ef36c4a99
+    purgeImage: ghcr.io/ukyi-app/homelab-bot@sha256:37602de643f2ee4533c64e84763ebf3210ac1fa56e18f9af39c9eb543856ab96
 
   # 봇 작업 레인 볼륨의 노드(values-prod.yaml 주석). 원장과 달리 VM에도 둔다. task.enabled는 운영과 VM이 함께 쓴다.
   taskStateVolume:
