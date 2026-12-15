@@ -51,11 +51,18 @@ spec:
             type: ClusterIP
         ports:
           # TLS는 Cloudflare 가장자리에서 끝난다. 터널 안쪽은 평문 HTTP 하나다.
+          # 그래서 기동 때 나오는 양자 내성 키 교환 경고(TLS options "default", servers transport "default@internal")는
+          # 쓰이지 않는 기본값에 대한 것이다. TLS를 받는 엔트리포인트나 HTTPS로 보내는 백엔드를 더하면 그때
+          # minVersion·curvePreferences를 정한다.
           # 라우터가 기본으로 web에만 붙게 한다. 차트의 websecure 엔트리포인트를 없애려면 값에 null을 넣어야 하는데,
           # Application valuesObject의 null은 root sync에서 지워져(merge patch의 null은 키 삭제) selfHeal이 계속 다시 넣는다.
           # 그래서 websecure는 Service에 내지 않고 라우터도 붙지 않게만 둔다.
           web:
             asDefault: true
+            # 경로의 인코딩 문자(%2F·%5C·%00 등)를 받아들인다는 경고도 기동 때 나온다(v3.6.7부터 기본 허용). 그대로 둔다.
+            # 이 Traefik은 host로만 고르고(앱 차트 Ingress는 path / Prefix, CRD 미들웨어 없음) 경로로 막는 곳은
+            # Cloudflare WAF의 정확 일치(infra/cloudflare/main.tf)뿐이라, 경로 해석이 갈려도 막힘을 넘지 못한다.
+            # 경로로 접근을 가르는 라우터나 미들웨어를 더하면 http.encodedCharacters의 allow 값을 false로 바꾼다.
             # cloudflared가 Cloudflare에서 받은 X-Forwarded-Proto·For를 넘긴다. 신뢰하지 않으면 Traefik이 지워
             # 앱이 HTTPS 요청을 HTTP로 보고 리다이렉트를 반복하거나 방문자 주소가 cloudflared 하나로 합쳐진다.
             # 파드 대역 전체를 믿는 대신 아래 extraObjects의 NetworkPolicy가 8000으로 들어오는 출처를 cloudflared로 묶는다.
