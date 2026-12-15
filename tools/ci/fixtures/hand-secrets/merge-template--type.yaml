@@ -1,0 +1,19 @@
+# 음성: Merge 대상(이미 있는 Secret)의 type을 바꾸는 손 절차는 없다.
+docs:
+  - apiVersion: external-secrets.io/v1
+    kind: ClusterSecretStore
+    metadata: { name: infisical-platform }
+    spec: { provider: { infisical: { secretsScope: { secretsPath: /platform } } } }
+  - apiVersion: external-secrets.io/v1
+    kind: ClusterSecretStore
+    metadata: { name: infisical-apps }
+    spec: { provider: { infisical: { secretsScope: { secretsPath: /apps } } } }
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata: { name: argocd-owner, namespace: argocd }
+    spec:
+      secretStoreRef: { kind: ClusterSecretStore, name: infisical-platform }
+      target: { name: argocd-secret, creationPolicy: Merge, template: { engineVersion: v2, mergePolicy: Merge, type: kubernetes.io/basic-auth } }
+      data:
+        - { secretKey: accounts.owner.password, remoteRef: { key: argocd/OWNER_HASH } }
+expect: { rule: merge-template, where: argocd/argocd-owner, match: "Merge 대상의" }

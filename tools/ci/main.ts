@@ -11,6 +11,7 @@ import { checkAlerting } from "./alerting";
 import { checkAttestationArgs } from "./attestation-args";
 import { CLAIM_RULES, checkCommentClaims, scanned } from "./comment-claims";
 import { checkPgAclOrder, checkSecretPaths, checkValkeyWiring, checkVendoredCharts } from "./data";
+import { checkHandSecrets } from "./hand-secrets";
 import { IMAGE_COPY_RULES, checkImageCopies, repoImageCopyFiles } from "./image-copies";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
 import { checkOliveFixtures, checkOliveIsolation, checkOliveTargets, oliveInput } from "./olive";
@@ -617,6 +618,12 @@ const steps: Step[] = [
     // 복구 스위치 cluster.restore.externalSecrets(설계 C.6.4). 끄면 Store·ExternalSecret 0개, 켬과의 차이는 시크릿뿐,
     // 스위치가 없으면 렌더가 그대로인지(tools/ci/switch.ts). 위 단계의 렌더 캐시를 함께 쓴다.
     run: checkExternalSecretsSwitch,
+  },
+  {
+    name: "hand secrets",
+    // 복구 스위치를 끌 때 손으로 만드는 Secret의 지도(restore.md 3.1, tools/ci/hand-secrets.ts). 클러스터마다 지도를 만들 수
+    // 있는지, 끌 때 빠지는 것과 같은지, fixture의 조립 결과가 기대와 같은지. 위 단계의 렌더 캐시를 함께 쓴다.
+    run: checkHandSecrets,
   },
   {
     name: "vendored charts",

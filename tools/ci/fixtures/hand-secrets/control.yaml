@@ -1,0 +1,114 @@
+# 대조군. 공유 차트·플랫폼 차트가 쓰는 꼴 다섯(키 그대로 Owner, Merge, URL 조합 Replace, type·라벨 있는 Replace,
+# sandbox canary)을 렌더 모양 그대로 두고, 가짜 내보내기로 조립한 결과를 글자로 적는다. 값은 모두 시험용 가짜 문자열이다.
+# 비밀번호 "fx pw+b/~é"는 urlquery 경계(공백, +, /, ~, 비ASCII)를 함께 본다. 기대값은 Go text/template의
+# {{ .password | urlquery | replace "+" "%20" }}가 내는 바이트다(공백 %20, + %2B, / %2F, ~ 그대로, é %C3%A9).
+docs:
+  - apiVersion: external-secrets.io/v1
+    kind: ClusterSecretStore
+    metadata: { name: infisical-platform }
+    spec: { provider: { infisical: { secretsScope: { secretsPath: /platform } } } }
+  - apiVersion: external-secrets.io/v1
+    kind: ClusterSecretStore
+    metadata: { name: infisical-apps }
+    spec: { provider: { infisical: { secretsScope: { secretsPath: /apps } } } }
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata: { name: plain, namespace: obs }
+    spec:
+      secretStoreRef: { kind: ClusterSecretStore, name: infisical-platform }
+      target: { name: plain, creationPolicy: Owner, deletionPolicy: Retain, template: { engineVersion: v2, mergePolicy: Merge } }
+      data:
+        - { secretKey: user, remoteRef: { key: obs/USER } }
+        - { secretKey: token, remoteRef: { key: /shared/TOKEN } }
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata: { name: argocd-owner, namespace: argocd }
+    spec:
+      secretStoreRef: { kind: ClusterSecretStore, name: infisical-platform }
+      target: { name: argocd-secret, creationPolicy: Merge, template: { engineVersion: v2, mergePolicy: Merge } }
+      data:
+        - { secretKey: accounts.owner.password, remoteRef: { key: argocd/OWNER_HASH } }
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata: { name: fx-db, namespace: app-fx }
+    spec:
+      secretStoreRef: { kind: ClusterSecretStore, name: infisical-apps }
+      target:
+        name: fx-db
+        creationPolicy: Owner
+        deletionPolicy: Retain
+        template:
+          engineVersion: v2
+          mergePolicy: Replace
+          data:
+            DATABASE_URL: 'postgresql://fx:{{ .password | urlquery | replace "+" "%20" }}@pg-rw.database.svc:5432/fx?sslmode=require'
+      data:
+        - { secretKey: password, remoteRef: { key: fx/postgres/PASSWORD } }
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata: { name: pg-role-fx, namespace: database }
+    spec:
+      secretStoreRef: { kind: ClusterSecretStore, name: infisical-apps }
+      target:
+        name: pg-role-fx
+        creationPolicy: Owner
+        deletionPolicy: Retain
+        template:
+          engineVersion: v2
+          type: kubernetes.io/basic-auth
+          metadata: { labels: { cnpg.io/reload: "true" } }
+          mergePolicy: Replace
+          data:
+            username: fx
+            password: "{{ .password }}"
+      data:
+        - { secretKey: password, remoteRef: { key: fx/postgres/PASSWORD } }
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata: { name: worker-credential, namespace: sandbox }
+    spec:
+      secretStoreRef: { kind: ClusterSecretStore, name: infisical-platform }
+      target: { name: worker-credential, template: { engineVersion: v2, mergePolicy: Merge } }
+      data:
+        - { secretKey: CLAUDE_CODE_OAUTH_TOKEN, remoteRef: { key: /apps/fx/worker/TOKEN } }
+        - { secretKey: CLAUDE_AUTH_METHOD, remoteRef: { key: /apps/fx/worker/METHOD } }
+export:
+  project: fx-project
+  env: fx-env
+  secrets:
+    /platform/obs/USER: fx-user
+    /shared/TOKEN: fx-token
+    /platform/argocd/OWNER_HASH: fx-hash
+    /apps/fx/postgres/PASSWORD: "fx pw+b/~é"
+    /apps/fx/worker/TOKEN: fx-worker-token
+    /apps/fx/worker/METHOD: subscription
+canary: u40-canary-not-a-real-token
+expect:
+  secrets:
+    apiVersion: v1
+    kind: List
+    items:
+      - apiVersion: v1
+        kind: Secret
+        metadata: { name: fx-db, namespace: app-fx }
+        type: Opaque
+        stringData: { DATABASE_URL: "postgresql://fx:fx%20pw%2Bb%2F~%C3%A9@pg-rw.database.svc:5432/fx?sslmode=require" }
+      - apiVersion: v1
+        kind: Secret
+        metadata: { name: argocd-secret, namespace: argocd }
+        stringData: { accounts.owner.password: fx-hash }
+      - apiVersion: v1
+        kind: Secret
+        metadata: { name: pg-role-fx, namespace: database, labels: { cnpg.io/reload: "true" } }
+        type: kubernetes.io/basic-auth
+        stringData: { username: fx, password: "fx pw+b/~é" }
+      - apiVersion: v1
+        kind: Secret
+        metadata: { name: plain, namespace: obs }
+        type: Opaque
+        stringData: { user: fx-user, token: fx-token }
+      - apiVersion: v1
+        kind: Secret
+        metadata: { name: worker-credential, namespace: sandbox }
+        type: Opaque
+        stringData: { CLAUDE_CODE_OAUTH_TOKEN: u40-canary-not-a-real-token, CLAUDE_AUTH_METHOD: subscription }
