@@ -17,6 +17,7 @@ spec:
       helm:
         valuesObject:
           image:
+            # renovate: image=ghcr.io/cloudnative-pg/plugin-barman-cloud
             tag: v0.16.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
           sidecarImage:
             tag: v0.15.1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

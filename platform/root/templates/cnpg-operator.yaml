@@ -27,8 +27,9 @@ spec:
             # ghcr.io 멀티 아키텍처 index digest. 차트가 repository:tag로 이어 붙여 tag에 digest를 함께 둔다.
             # 이 값이 차트 appVersion을 덮어쓰므로 차트를 올릴 때 그 appVersion과 같은 판으로 함께 옮긴다.
             # 어긋나면 CRD·RBAC는 새 판, operator는 옛 판인 지원 밖 조합이 된다. ci chart-image가 대조한다(tools/ci/policy.ts).
-            # 아래 renovate 표지는 tag: 줄 앞이라 renovate.json의 표지 식(digest: 줄)에 걸리지 않는다. 차트만 올리는 PR은 ci에서 실패한다.
-            # renovate: image=ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0
+            # 아래 renovate 줄은 이미지 이름만 적고 태그·digest는 바로 다음 줄에서 읽는 Renovate 표지다(renovate.json 플랫폼 이미지 매니저).
+            # 이 표지와 다음 줄 사이에 줄을 넣으면 Renovate가 이 이미지를 놓친다. ci chart-image가 표지가 없으면 실패한다.
+            # renovate: image=ghcr.io/cloudnative-pg/cloudnative-pg
             tag: 1.31.0@sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e
           resources:
             requests:
@@ -44,14 +45,14 @@ spec:
       helm:
         valuesObject:
           image:
-            # renovate: image=ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0
+            # renovate: image=ghcr.io/cloudnative-pg/plugin-barman-cloud
             tag: v0.16.0@sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882
           # 인스턴스 파드에 주입되는 sidecar. 차트는 이 값을 ConfigMap 문자열(SIDECAR_IMAGE)로만 넘겨
           # 이미지 스캐너가 보지 못한다. 그래서 여기서 digest로 고정한다.
           # 이 값이 바뀌면 CNPG operator가 인스턴스 파드의 spec 차이(init container 이미지)로 보고 pg 파드를 다시 만든다.
           # Cluster pg는 인스턴스가 하나라 그동안 DB가 끊긴다(CNPG 1.31.0 checkPodSpecIsOutdated).
           sidecarImage:
-            # renovate: image=ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0
+            # renovate: image=ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar
             tag: v0.16.0@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
           # 차트 기본값은 resources {}다. 이 컨트롤러는 백업을 직접 나르지 않는다(sidecar 몫, platform/cnpg/cluster).
           resources:

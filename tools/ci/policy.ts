@@ -195,13 +195,17 @@ function checkRevision(where: string, src: any, out: Violation[]): void {
 }
 
 // 외부 차트의 이미지 판을 차트 버전과 대조하는 표. 외부 차트는 렌더하지 않아(위 checkRevision 주석) L27 digest 검사가 이 이미지에
-// 닿지 않는다. Renovate(argocd 매니저)는 targetRevision만 올리므로, 이미지가 옛 버전에 남으면 새 차트의 CRD를 옛 컨트롤러가 다룬다.
+// 닿지 않는다. Renovate는 차트(argocd 매니저, targetRevision)와 이미지(Renovate 표시 줄, regex 매니저)를 따로 찾는다.
+// renovate.json의 groupName이 둘을 한 PR로 묶지만, 한쪽만 먼저 나오면 짝이 깨진 PR이 열리고 이미지가 옛 판에 남으면
+// 새 차트의 CRD를 옛 컨트롤러가 다룬다.
 // digest가 그 태그의 것인지는 외부 레지스트리 조회라 보지 않는다.
 // tag가 undefined를 돌려주면 그 차트 버전의 이미지 판을 모른다는 뜻이고, 그것도 위반이다.
 type ChartImage = {
   tag: (rev: string) => string | undefined;
-  // digest 칸이 없는 차트: values의 tag에 "<태그>@sha256:<digest>"로 고정한다.
-  paths?: string[][];
+  // digest 칸이 없는 차트: values의 tag에 "<태그>@sha256:<digest>"로 고정한다. 그 값 바로 위에 Renovate 표시 줄
+  // (# renovate: image=<image>, 태그 없음)이 있어야 Renovate가 이미지를 올린다. 렌더된 값에는 주석이 없어 표시 줄은
+  // imageMarkers가 파일에서 읽고, 같은 이미지·태그·digest의 표시 줄이 없으면 위반이다.
+  paths?: { image: string; path: string[] }[];
   // values에는 digest만 있고 태그는 바로 위 Renovate 표시 줄(# renovate: image=<image>:<태그>)에만 있는 칸.
   // 표시 줄은 renovate.json의 매니저 규칙 그대로 읽는다(imageMarkers). 줄이 없거나 깨지면 태그를 모르므로 위반이다.
   marked?: { image: string; path: string[] }[];
@@ -211,19 +215,26 @@ const CHART_IMAGES: Record<string, ChartImage> = {
   // ESO 차트는 appVersion이 v + 차트 버전이고, 컨트롤러·webhook·cert-controller가 같은 이미지다(platform/root/templates/external-secrets.yaml).
   "https://charts.external-secrets.io external-secrets": {
     tag: (rev) => `v${rev}`,
-    paths: [["image", "tag"], ["webhook", "image", "tag"], ["certController", "image", "tag"]],
+    paths: [
+      { image: "ghcr.io/external-secrets/external-secrets", path: ["image", "tag"] },
+      { image: "ghcr.io/external-secrets/external-secrets", path: ["webhook", "image", "tag"] },
+      { image: "ghcr.io/external-secrets/external-secrets", path: ["certController", "image", "tag"] },
+    ],
   },
   // CNPG 차트는 버전과 appVersion이 따로 간다. 그래서 https://cloudnative-pg.io/charts/index.yaml 의 appVersion을 표로 옮긴다.
   // 표에 없는 차트 버전은 위반이라, 차트만 올린 PR은 이 표와 이미지 tag를 함께 고치기 전에는 ci를 통과하지 않는다.
   "https://cloudnative-pg.io/charts cloudnative-pg": {
     tag: (rev) => new Map([["0.30.0", "1.31.0"]]).get(rev),
-    paths: [["image", "tag"]],
+    paths: [{ image: "ghcr.io/cloudnative-pg/cloudnative-pg", path: ["image", "tag"] }],
   },
   // sidecar(인스턴스 파드에 주입)도 plugin과 같은 판이어야 한다. 업스트림 문서는 판이 다른 sidecar를 운영에 권하지 않는다
   // (plugin-barman-cloud v0.16.0 web/docs/images.md).
   "https://cloudnative-pg.io/charts plugin-barman-cloud": {
     tag: (rev) => new Map([["0.9.0", "v0.16.0"]]).get(rev),
-    paths: [["image", "tag"], ["sidecarImage", "tag"]],
+    paths: [
+      { image: "ghcr.io/cloudnative-pg/plugin-barman-cloud", path: ["image", "tag"] },
+      { image: "ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar", path: ["sidecarImage", "tag"] },
+    ],
   },
   // 표는 https://traefik.github.io/charts/index.yaml 의 appVersion이다. 범위(proxy-min-version~proxy-max-version)가 아니라
   // 정확히 같아야 한다: image.tag 없이 digest만 주면 차트는 Proxy 판을 appVersion으로 보고(_helpers.tpl traefik.proxyVersion)
@@ -301,10 +312,17 @@ export function checkChartImages(docs: Doc[], markers: () => ImageMarker[] = rep
         continue;
       }
       const values = s.helm?.valuesObject;
-      for (const p of rule.paths ?? []) {
-        const got = p.reduce((o: any, k) => o?.[k], values);
-        const m = typeof got === "string" ? got.match(/^(.+)@sha256:[0-9a-f]{64}$/) : null;
-        if (m?.[1] !== want) out.push({ rule: "chart-image", where: `${id(d)} ${s.chart} ${p.join(".")}`, message: `이미지 태그가 ${want}@sha256:<64 hex>(차트 ${s.targetRevision}의 이미지)가 아니다: ${got}` });
+      for (const { image, path } of rule.paths ?? []) {
+        const where = `${id(d)} ${s.chart} ${path.join(".")}`;
+        const got = path.reduce((o: any, k) => o?.[k], values);
+        const m = typeof got === "string" ? got.match(/^(.+)@(sha256:[0-9a-f]{64})$/) : null;
+        if (m?.[1] !== want) {
+          out.push({ rule: "chart-image", where, message: `이미지 태그가 ${want}@sha256:<64 hex>(차트 ${s.targetRevision}의 이미지)가 아니다: ${got}` });
+          continue;
+        }
+        // 판이 맞아도 표시 줄이 없거나 깨지면 Renovate가 이 이미지를 찾지 못해 다음 차트 PR에서 이미지만 옛 판에 남는다.
+        if (!markers().some((x) => x.depName === image && x.currentValue === want && x.currentDigest === m[2]))
+          out.push({ rule: "chart-image", where, message: `값 바로 위에 Renovate 표시 줄(# renovate: image=${image})이 없거나 renovate.json 규칙과 맞지 않아 Renovate가 이 이미지를 올리지 못한다` });
       }
       for (const { image, path } of rule.marked ?? []) {
         const where = `${id(d)} ${s.chart} ${path.join(".")}`;
