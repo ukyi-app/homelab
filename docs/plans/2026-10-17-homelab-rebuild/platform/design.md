@@ -1046,7 +1046,7 @@ receivers:
 | 대상 | 방식 | 위치 | 일정 | 보존 | 복원 |
 |---|---|---|---|---|---|
 | PostgreSQL(공유 클러스터) | Barman Cloud Plugin: base backup + WAL 연속 아카이브[S33][S35]. in-tree `barmanObjectStore`는 1.32.0에서 제거되므로(1.31이 마지막 minor) 처음부터 plugin[S36] | R2 버킷 `homelab-backups`의 `pg/` prefix, serverName `pg-<YYYYMMDD>`(클러스터 세대). 둘 다 클러스터별 values의 값이고 VM은 전용 버킷·serverName(E8) | 매일 03:00 KST(ScheduledBackup은 UTC라 `0 0 18 * * *`) | 14일(ObjectStore `retentionPolicy`) | C.5.7. 복원은 항상 새 클러스터로 한다[S32] |
-| 영속 Valkey | `valkey-cli --rdb`로 받아 업로드하고 되읽어 sha256 대조(옛 방식과 공식 문서가 맞음. `--rdb`가 서버에 RDB를 새로 만들게 해 따로 `BGSAVE`하지 않는다)[S41][S42] | 같은 버킷 `valkey/<app>/` | 매일 03:30 KST(CronJob `timeZone: Asia/Seoul`로 노드 TZ에 기대지 않는다) | 14일(R2 lifecycle, prefix `valkey/` 명시) | C.5.6 |
+| 영속 Valkey | 백업 Job 안에 잠깐 띄운 복제본이 전체 동기화로 받은 RDB를 업로드하고 되읽어 sha256 대조(서버가 동기화용 RDB를 새로 만들어 보내 따로 `BGSAVE`하지 않는다[S41][S42]. `valkey-cli --rdb`를 쓰지 않는 이유는 C.5.6 백업 행) | 같은 버킷 `valkey/<app>/` | 매일 03:30 KST(CronJob `timeZone: Asia/Seoul`로 노드 TZ에 기대지 않는다) | 14일(R2 lifecycle, prefix `valkey/` 명시) | C.5.6 |
 | AdGuard | 없음(Git 시드가 원본) | 해당 없음 | 해당 없음 | 해당 없음 | 재배포 |
 | Infisical 값 | 분기마다 `prod` 환경 암호화 내보내기를 복구 자산으로(Free에 PITR·버전 이력 없음[S01][S03]) | 저장소 밖 두 곳 | 분기 1회(사람) | 최근 2부 | C.6.4 |
 
@@ -1559,7 +1559,7 @@ spec:
 
 #### C.5.6 Valkey (D-06)
 
-공식 차트 `valkey` 0.12.1(appVersion 9.1.3, 이미지는 U18을 다시 잰 판 9.2.2로 고정, 2026-12-14)을 subchart로 쓴다[S43]. 9.2.x가 쓴 AOF base·`dump.rdb`는 RDB 형식 81이라 9.1.x가 읽지 못한다(로컬 실측 2026-12-14). 영속 Valkey의 이미지를 낮은 판으로 되돌릴 때는 PVC를 그대로 쓰지 못하고 R2 백업(`valkey-cli --rdb`가 받은 REDIS0011, 두 판 모두 읽음)으로 복원한다. 앱 차트(1.1.0)는 `cacheServer`, 데이터 차트(1.0.0)는 `valkeyServer`라는 이름으로 넣고, CI·Argo CD가 외부 저장소를 받지 않게 tgz를 커밋한다(공식 index digest와 sha256을 Chart.yaml 주석에 적고 `tools/ci/data.ts`가 대조, T11). valkey-operator는 스스로 "not ready for production use"라고 밝히고[S44], Bitnami 무료 카탈로그는 2025-08-28 뒤 사실상 멈췄다[S45]. 단일 인스턴스로 시작하고 Sentinel·Cluster는 두지 않는다.
+공식 차트 `valkey` 0.12.1(appVersion 9.1.3, 이미지는 U18을 다시 잰 판 9.2.2로 고정, 2026-12-14)을 subchart로 쓴다[S43]. 9.2.x가 쓴 AOF base·`dump.rdb`는 RDB 형식 81이라 9.1.x가 읽지 못한다(로컬 실측 2026-12-14). 영속 Valkey의 이미지를 낮은 판으로 되돌리면 PVC를 그대로 쓰지 못하고, R2 백업도 서버와 같은 형식(아래 백업 행)이라 낮은 판이 읽지 못한다. 그래서 영속 Valkey는 낮은 판으로 되돌리는 길이 없다(2026-12-15). 앱 차트(1.1.0)는 `cacheServer`, 데이터 차트(1.0.0)는 `valkeyServer`라는 이름으로 넣고, CI·Argo CD가 외부 저장소를 받지 않게 tgz를 커밋한다(공식 index digest와 sha256을 Chart.yaml 주석에 적고 `tools/ci/data.ts`가 대조, T11). valkey-operator는 스스로 "not ready for production use"라고 밝히고[S44], Bitnami 무료 카탈로그는 2025-08-28 뒤 사실상 멈췄다[S45]. 단일 인스턴스로 시작하고 Sentinel·Cluster는 두지 않는다.
 
 | 항목 | 캐시 (기본) | 영속 (작업 큐 등) |
 |---|---|---|
@@ -1570,7 +1570,7 @@ spec:
 | 배포 전략 | `Recreate` | `Recreate`(RWO PVC를 두 파드가 함께 잡는 RollingUpdate 교착 회피) |
 | 인증 | `auth.enabled: true`, `default` 사용자 비밀번호는 ESO Secret. 차트는 인증을 켜면 `default` 사용자를 반드시 정의해야 한다[S43] | 같음 |
 | 접근 | 앱 차트 NetworkPolicy(같은 ns만) | 데이터 차트의 Valkey 정책(같은 ns → 6379, egress 없음)과 백업 Job 정책(Valkey 6379, DNS, 인터넷 443). 앱을 지워 앱 차트 정책이 사라져도 남는다 |
-| 백업 | 없음 | CronJob `<app>-valkey-backup` 하루 1회 `valkey-cli --rdb` → rclone으로 R2 `valkey/<app>/dump-<UTC 시각>.rdb`, 되읽어 sha256 대조, 14일(lifecycle). 자격은 argv가 아니라 `REDISCLI_AUTH` env. R2 자격은 앱 store에서 절대 키 `/platform/backup/*`(U06, T11) |
+| 백업 | 없음 | CronJob `<app>-valkey-backup` 하루 1회. Job 안에 잠깐 띄운 복제본(`valkey-server`, TCP는 닫고 유닉스 소켓만)이 서버와 전체 동기화해 받은 RDB(서버와 같은 형식, 9.2.x는 `VALKEY081`) → rclone으로 R2 `valkey/<app>/dump-<UTC 시각>.rdb`, 되읽어 sha256 대조, 14일(lifecycle). `valkey-cli --rdb`는 쓰지 않는다: REPLCONF version을 보내지 않아 서버가 RDB 11로 보내는데(valkey 9.2.2 `src/replication.c` `replicaRdbVersion`), RDB 11은 hash 필드 TTL(`HEXPIRE`)을 담지 못해 그런 키가 하나라도 있으면 전송이 끊긴다(`src/rdb.c` `rdbGetObjectType`, 9.1.2·9.2.2 로컬 실측 2026-12-14·15). 복제본은 데이터를 메모리에 다 읽으므로 snapshot 컨테이너 한도는 서버와 같은 256Mi. 자격은 argv가 아니라 `REDISCLI_AUTH` env(복제본에는 stdin으로). R2 자격은 앱 store에서 절대 키 `/platform/backup/*`(U06, T11) |
 | 유실 허용 | 전부(재생성) | 프로세스·노드 재시작 약 1초(AOF everysec[S41]), 디스크 유실 최대 24시간(하루 1회 RDB) |
 | 앱 삭제 시 | 함께 삭제 | 보존(C.5.5) |
 

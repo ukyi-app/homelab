@@ -36,7 +36,7 @@ const recordName = (app: string) => `data-purge-${app}` as const;
 const hasTrue = (o: any, type: string) => (o?.status?.conditions ?? []).some((c: any) => c?.type === type && c?.status === "True");
 
 // 그 앱의 백업 CronJob이 만든(정기·수동 모두 ownerReferences가 CronJob) 성공한 Job 중 가장 늦게 시작한 것의 시작 시각.
-// 완료 시각(lastSuccessfulTime)이 아니라 시작 시각을 본다. 스냅샷(initContainer의 valkey-cli --rdb)은 Job 시작 뒤, 업로드 전에
+// 완료 시각(lastSuccessfulTime)이 아니라 시작 시각을 본다. 스냅샷(initContainer snapshot)은 Job 시작 뒤, 업로드 전에
 // 찍히므로 완료가 기준보다 늦어도 스냅샷은 기준 전일 수 있다. 시작이 기준 뒤면 스냅샷도 기준 뒤다.
 function lastBackupStart(ctx: ReadCtx, ns: string, cronjob: string): string | null {
   let best: string | null = null;
