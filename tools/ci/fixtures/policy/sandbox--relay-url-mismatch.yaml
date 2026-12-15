@@ -1,0 +1,70 @@
+# check: sandbox
+# expect: fail
+# rule: sandbox
+# match: MODEL_RELAY_URL http://10.43.0.30:8083가 이 레인 중계 Service 주소 http://10.43.0.29:8083와 다르다
+# 대화 작업자가 다른 레인 중계 주소를 쓰면 init 규칙과 어긋나 모델 요청이 막히거나 다른 레인 자격으로 간다.
+apiVersion: v1
+kind: Service
+metadata: {name: egress-proxy, namespace: egress}
+spec:
+  clusterIP: 10.43.0.28
+  ports: [{name: proxy, port: 3128}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: worker, namespace: sandbox}
+spec:
+  selector: {matchLabels: {app: worker}}
+  template:
+    metadata: {labels: {app: worker}}
+    spec:
+      automountServiceAccountToken: false
+      volumes: [{name: firewall-run, emptyDir: {}}]
+      initContainers:
+        - name: egress-firewall
+          image: docker.io/nicolaka/netshoot:v0.17@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a
+          command: ["/bin/sh", "-euc"]
+          args:
+            - |
+              for t in iptables ip6tables; do
+                "$t" -P OUTPUT DROP
+                "$t" -F OUTPUT
+                "$t" -A OUTPUT -o lo -j ACCEPT
+                "$t" -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+              done
+              iptables -A OUTPUT -d "$PROXY_IP/32" -p tcp --dport "$PROXY_PORT" -m conntrack --ctstate NEW -j ACCEPT
+              iptables -A OUTPUT -d "$MODEL_RELAY_IP/32" -p tcp --dport "$MODEL_RELAY_PORT" -m conntrack --ctstate NEW -j ACCEPT
+              # 주석 줄은 비교하지 않는다.
+              iptables -A OUTPUT -j REJECT
+              ip6tables -A OUTPUT -j REJECT
+              iptables -S OUTPUT
+              ip6tables -S OUTPUT
+          volumeMounts: [{name: firewall-run, mountPath: /run}]
+          env: [{name: PROXY_IP, value: "10.43.0.28"}, {name: PROXY_PORT, value: "3128"}, {name: MODEL_RELAY_IP, value: "10.43.0.29"}, {name: MODEL_RELAY_PORT, value: "8083"}]
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL], add: [NET_ADMIN]}}
+      containers:
+        - name: worker
+          image: x
+          env: [{name: HTTPS_PROXY, value: "http://10.43.0.28:3128"}, {name: NO_PROXY, value: "127.0.0.1,localhost,10.43.0.29"}, {name: WORKER_EXECUTOR, value: claude}, {name: MODEL_RELAY_URL, value: "http://10.43.0.30:8083"}]
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: model-relay-chat, namespace: sandbox}
+spec:
+  clusterIP: 10.43.0.29
+  ports: [{name: http, port: 8083}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: model-relay-chat, namespace: sandbox}
+spec:
+  selector: {matchLabels: {app: model-relay-chat}}
+  template:
+    metadata: {labels: {app: model-relay-chat}}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: relay
+          image: x
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}

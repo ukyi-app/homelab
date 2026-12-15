@@ -23,7 +23,26 @@ proxy:
     # 게시할 수 있다. PyPI 게시는 upload.pypi.org라 열리지 않는다.
     - pypi.org
     - files.pythonhosted.org
-    # 모델 API·구독 인증 호스트는 여기 두지 않는다. 프로필과 함께 바뀌므로 worker.profile.egressHosts에 둔다.
+    # 모델 API 호스트(api.anthropic.com)는 여기에도 worker.profile.egressHosts에도 두지 않는다. Claude 모델 호출은 아래 modelRelay를
+  # 거친다(values.schema.json이 막고, ci 단계 model relay가 렌더한 허용 이름을 다시 본다). 구독 인증 호스트도 두지 않는다.
+
+# 모델 API 중계(올리브 O27, 설계 C.8 "남는 위험(쓰기 유출)"). 레인마다 Deployment·Service 하나(templates/model-relay.yaml).
+# 작업자는 프록시 대신 그 레인 중계로 모델을 부르고, 중계가 받은 자격 헤더를 버리고 그 레인 자격을 넣어 api.anthropic.com에 직접 보낸다.
+# 레인 모델 자격(토큰·API 키)은 중계 Secret에만 있고 작업자 Secret에는 방식 표시만 남는다. Claude 프로필(worker.profile.methods)일 때만 낸다.
+# 이미지는 그 레인 작업자 이미지(worker.image, task.image)를 그대로 쓴다. 중계 진입점은 봇 이미지 안에 있어 작업자와 같은 판이 돈다.
+# 함정: 중계 진입점(dist/src/model-relay-main.js)이 없는 봇 이미지면 중계 파드가 CrashLoop → sandbox Degraded → root가 wave -2에서 멈춘다.
+# 중계는 작업자 replicas와 상관없이 늘 하나다. 작업 레인을 켜는 쪽(올리브 CLI)은 작업자 replicas만 바꾸므로 중계가 먼저 떠 있어야 한다.
+# 작업자가 없을 때는 받을 연결이 없다(templates/model-relay.yaml의 NetworkPolicy가 그 레인 작업자 라벨만 받는다).
+modelRelay:
+  # 봇 중계 진입점이 듣는 포트(봇 코드 고정). values.schema.json이 글자를 고정한다.
+  port: 8083
+  # 작업자는 DNS가 없어 고정 ClusterIP로 찾는다. proxy.clusterIP와 같은 정적 구간이고 서로·프록시와 겹치면 Service 생성이 실패한다.
+  # values.schema.json이 두 값을 글자로 고정하고 proxy.clusterIP가 이 둘을 쓰지 못하게 한다. 바꾸면 작업자 init 규칙·MODEL_RELAY_URL·
+  # NO_PROXY가 함께 바뀌고, clusterIP는 바꿀 수 없는 필드라 Service를 지우고 다시 만들어야 한다(templates/proxy-service.yaml과 같다).
+  chat:
+    clusterIP: 10.43.0.29
+  task:
+    clusterIP: 10.43.0.30
 
 # 작업자(templates/worker-deployment.yaml). 봇 이미지 하나를 게시 서버와 함께 쓰고 command만 작업자 진입점으로 바꾼다(T16b D2).
 worker:
@@ -93,14 +112,16 @@ worker:
     executor: claude
     # WORKER_MODEL. Claude는 전체 모델 ID만 받는다(별칭 opus, [1m]은 작업자가 거부). 실행마다 CLI가 알린 모델과 대조한다.
     model: claude-opus-5-5
-    # Infisical 키 이름 = Secret 키 = 작업자가 읽는 파일 이름(WORKER_CREDENTIAL_KEY). 프로필을 고르는 키이고 구독 장기 토큰 자리다.
+    # Infisical 키 이름 = Secret 키 = 자격 파일 이름(WORKER_CREDENTIAL_KEY). 프로필을 고르는 키이고 구독 장기 토큰 자리다.
+    # Claude 프로필에서 이 파일은 레인 모델 중계 Secret에만 있고(작업자 Secret은 methods.marker 하나), Codex 프로필은 작업자가 읽는다.
     credentialKey: CLAUDE_CODE_OAUTH_TOKEN
     # 실행마다 인증 방식을 고르는 두 파일(Infisical 키 = Secret 키 = 파일 이름, credentialKey와 같은 디렉터리). 작업자가 읽는 이름은
     # 봇 프로필 표(PROFILES의 methods: METHOD_FILE·API_KEY_FILE)에 고정돼 env로 넘기지 않는다. 그래서 values.schema.json이 글자를
     # 고정한다. Codex 프로필에는 없다(null).
-    #   marker: 방식 표시. subscription이면 credentialKey, api면 apiKey만 실행 env에 넣는다. 파일이 없으면 구독으로 본다.
+    #   marker: 방식 표시. subscription이면 credentialKey, api면 apiKey를 중계가 업스트림 헤더에 넣고, 작업자는 그 방식의 env 이름에
+    #           가짜 값을 넣는다. 작업자·중계 Secret이 같은 원격 키를 따로 받으므로 동기화 사이에 갈리면 중계가 거절한다. 파일이 없으면 구독.
     #   apiKey: Claude Console API 키 자리. 안 쓰면 unset(구독 토큰 자리도 API 방식이면 unset).
-    # 이 두 키와 task.remoteApiKey가 Infisical /apps/homelab-bot/worker에 먼저 있어야 한다. 하나라도 없으면 두 ExternalSecret이
+    # 이 두 키와 task.remoteApiKey가 Infisical /apps/homelab-bot/worker에 먼저 있어야 한다. 하나라도 없으면 중계·작업자 ExternalSecret이
     # Degraded라 root가 wave -2에서 멈춘다. 운영은 homelab bot account add <이름>(구독, 레인마다 setup-token)과
     # homelab bot account use <이름> --apply가 방식 표시 subscription과 두 API 키 자리 unset을 쓴다(rotate.md 3e).
     # homelab secret set은 이 폴더(/apps/<앱> 아래 하위 폴더)와 16자 미만 값(subscription·unset)을 받지 않아 쓸 수 없다.
@@ -108,15 +129,13 @@ worker:
     methods:
       marker: CLAUDE_AUTH_METHOD
       apiKey: ANTHROPIC_API_KEY
-    # 이 실행기가 프록시로 나가는 이름(proxy.allowedDomains에 더해진다). OAuth 교환·갱신 후보(platform.claude.com·claude.ai)는
-    # 열지 않는다. S12 첫 대화(실행 3회)에서 작업자는 api.anthropic.com에만 나갔고 프록시 거부는 0건이었다.
-    # API 크레딧 방식도 모델 요청은 api.anthropic.com이다(Claude Code 네트워크 문서: claude.ai·platform.claude.com은 구독 로그인·OAuth,
-    # Datadog 호스트는 작업자가 끄는 원격 측정). API 방식의 실제 프록시 로그는 아직 보지 않았다(S5).
-    # 나중에 거부 로그가 필요를 보이면 그 근거와 함께 더한다.
-    # 남는 위험: 모델 API는 받기와 쓰기가 같은 다중 테넌트 호스트다. 프록시는 이름만 봐서 작업자 안 프로세스가 자기 API 키로
-    # 자격·작업 내용을 내보낼 수 있다(설계 C.8 "남는 위험(쓰기 유출)"). 모델 호출을 고정 자격 중계로 보내는 일은 올리브 O27이다.
-    egressHosts:
-      - api.anthropic.com
+    # 이 실행기가 프록시로 나가는 이름(proxy.allowedDomains에 더해진다). Claude 프로필은 비어 있다: 모델 요청은 modelRelay로 가고
+    # (작업자 env MODEL_RELAY_URL), api.anthropic.com은 values.schema.json이 막는다. 프록시에 그 이름이 있으면 작업자 안 프로세스가
+    # 자기 API 키로 같은 호스트의 저장형 API에 자격·작업 내용을 쓸 수 있어서다(설계 C.8 "남는 위험(쓰기 유출)", 올리브 O27).
+    # OAuth 교환·갱신 후보(platform.claude.com·claude.ai)도 열지 않는다. 작업자는 고정 env(봇 src/executor-claude.ts)로 비필수
+    # 호출을 끄므로 기준 URL 밖으로 나가는 모델 호출이 없다. 그 env가 빠지면 그런 호출은 프록시 403으로 실패한다(새지 않는다).
+    # Codex 프로필은 중계가 없어 그 실행기의 이름을 여기 둔다.
+    egressHosts: []
 
 # 작업 레인 작업자(templates/task-worker-*.yaml, 설계 C.8 "작업자 파드 둘"). prod와 vm이 이 값 하나를 함께 쓴다.
 # 클러스터마다 전제가 둘이다. 하나라도 빠지면 그 클러스터의 root가 sandbox wave(-2)에서 멈춘다(새 노드·새 VM도 같다):

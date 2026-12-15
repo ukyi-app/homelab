@@ -1,0 +1,10 @@
+# expect: fail
+# input: values
+# rule: model-relay-host
+# match: worker.profile.egressHosts에 모델 호스트(api.anthropic.com)
+# 프로필 egress 이름에 모델 호스트를 다시 넣는 values.
+proxy:
+  allowedDomains: [codeload.github.com, pypi.org]
+worker:
+  profile:
+    egressHosts: [api.anthropic.com]
