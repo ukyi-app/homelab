@@ -10,8 +10,8 @@
 //    (tools/ci/appset-patch.ts). 위 1.~3.의 등록 앱·데이터 렌더는 render.ts의 재현이라 그 단계를 대신 보지 못한다.
 // 등록 앱·데이터가 스위치를 모르는 옛 차트(render.ts ES_SWITCH_SINCE)면 가상 끔 렌더에서는 정보 줄만 낸다. 기존 앱은 옛 태그에
 // 머물 수 있다(설계 C.4.5). 값 파일에서 스위치를 실제로 끈 클러스터는 기본 렌더(render 단계)와 여기서 함께 실패한다.
-// 끌 때 빠지는 것(Store와 ExternalSecret 대상 Secret)을 출력한다. 손으로 만들 Secret은 이 중 Store를 뺀 것이다
-// (prod 값에서 등록 앱 0개일 때 14개 중 11개. 등록 앱의 Secret은 더해진다. restore.md 3.1).
+// 끌 때 빠지는 것(Store와 ExternalSecret 대상 Secret)을 출력한다. 손으로 만들 Secret은 이 중 Store를 뺀 것이고
+// (restore.md 3.1), 그 지도는 tools/ci/hand-secrets.ts가 만든다. 둘이 같은지는 ci 단계 hand secrets가 본다.
 import { checkAppsetPatches } from "./appset-patch";
 import { checkSecretPaths } from "./data";
 import { type Doc, type Violation, gitFiles, readText } from "./lib";
@@ -32,6 +32,15 @@ function group(origin: string): { key: string; app?: string; cluster?: string } 
   if (m) return { key: `${m[1]}[${m[2]}]`, app: m[1], cluster: m[2] };
   const c = /^(?:app|data):[^[]+\[([a-z0-9-]+)\]$/.exec(origin);
   return { key: origin, cluster: c?.[1] };
+}
+
+// 한 클러스터에서 끌 때 빠지는 것(Store와 ExternalSecret 대상 Secret, 정렬). 손 Secret 지도(tools/ci/hand-secrets.ts)가
+// Store를 뺀 이 목록과 같은지 ci 단계 hand secrets가 대조한다.
+export function offTargets(docs: Doc[], cluster: string): string[] {
+  return docs
+    .filter((d) => isSecret(d) && group(d.origin).cluster === cluster)
+    .map((d) => (d.obj.kind === "ClusterSecretStore" ? `Store ${d.obj.metadata?.name}` : `${d.obj.metadata?.namespace ?? d.ns}/${d.obj.spec?.target?.name ?? d.obj.metadata?.name}`))
+    .sort();
 }
 
 function docKey(d: Doc): string {
@@ -186,10 +195,10 @@ export function checkExternalSecretsSwitch(): Violation[] {
   // 끌 때 빠지는 것(클러스터별, root 아래와 등록 앱·데이터). 손 Secret과 같지 않다(파일 머리 주석). 옛 차트 앱은 끄기 전에
   // 올려야 해 빼고 위 정보 줄로 낸다.
   for (const c of clusters) {
-    const targets = on.docs
-      .filter((d) => isSecret(d) && group(d.origin).cluster === c && !unsupported.has(d.origin.replace(/\[[a-z0-9-]+\]$/, "")))
-      .map((d) => (d.obj.kind === "ClusterSecretStore" ? `Store ${d.obj.metadata?.name}` : `${d.obj.metadata?.namespace ?? d.ns}/${d.obj.spec?.target?.name ?? d.obj.metadata?.name}`))
-      .sort();
+    const targets = offTargets(
+      on.docs.filter((d) => !unsupported.has(d.origin.replace(/\[[a-z0-9-]+\]$/, ""))),
+      c,
+    );
     console.log(`끌 때 빠지는 것[${c}] ${targets.length}개: ${targets.join(", ")}`);
   }
   return out;

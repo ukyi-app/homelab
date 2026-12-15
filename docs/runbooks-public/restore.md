@@ -1553,11 +1553,19 @@ VM 시험(시나리오 13, 설계 E8 VM 격리)도 같은 순서다. 다른 점�
 
 **함정: 살아 있는 클러스터에서 끄지 않는다.** Store와 `argocd-owner`는 추적 없이 남는다. 설계한 쓰임은 빈 클러스터 복구다. 시험을 다시 할 때도 살아 있는 VM 클러스터에 끄는 PR을 다시 넣지 않고 VM을 새로 만든다.
 
-**손으로 만들 것은 11개다.** `bun run ci --only external`이 출력하는 "끌 때 빠지는 것" 줄은 앱 0개일 때 14개(Store 3 + ExternalSecret 대상 11)다. 봇 등록(#995) 뒤로는 앱 몫 3개(`app-homelab-bot/homelab-bot-app`·`homelab-bot-db`, `database/pg-role-homelab-bot`)가 더해져 17개이고, 이 셋은 아래 "한계"대로 이 절이 아직 다루지 못한다. Store 셋은 Secret이 아니라 만들 것이 없다. 남는 11개는 Owner 10개와, 새 Secret이 아니라 Argo CD 설치가 만든 `argocd/argocd-secret`에 owner 자격 두 키를 합치는 Merge 1개다. 키는 22개로, 플랫폼 ExternalSecret 키 수와 같다(등록 앱 키는 따로다). 모든 ExternalSecret의 `target.template`은 `engineVersion: v2`, `mergePolicy: Merge`뿐이라(ES 라벨·Argo CD 추적 주석이 Secret에 복사되지 않게 하는 용도, 설계 B.8 E3), 손 Secret을 키 그대로, type Opaque, 라벨·주석·`ownerReferences`·`immutable` 없이 만들면 ESO 결과와 같다.
+**손으로 만들 것은 지도가 정한다.** 손 Secret은 복구 스위치를 켠 Git 렌더에서 그 클러스터의 ExternalSecret 대상 Secret 전부다. 플랫폼 몫, 등록 앱의 앱 차트 몫(`<앱>-app`·`<앱>-db`·`<앱>-valkey-url`·`<앱>-valkey-auth`), 데이터 차트 몫(`database/pg-role-<앱>`, 영속 Valkey면 `<앱>-valkey-auth`·`<앱>-valkey-backup-r2`)이 함께 들어간다. 목록·개수는 손으로 적지 않고 1)의 지도 블록(`tools/ci/hand-secrets.ts map`)이 낸다. ci 단계 `hand secrets`가 클러스터마다 그 지도가 만들어지는지, 지도 대상이 `external secrets switch`의 "끌 때 빠지는 것"에서 Store를 뺀 목록과 같은지 PR마다 본다. 그래서 앱을 등록하거나 차트를 바꾼 PR은 이 절을 고치지 않아도 지도가 따라가고, 손으로 재현할 수 없는 모양을 들이면 그 PR의 ci가 실패한다.
 
-**작업 레인이 켜져 있다.** 이 절의 숫자는 `platform/sandbox/values.yaml`의 `task.enabled: true` 기준이다. 지도의 sandbox 항목은 `sandbox/worker-credential-claude-subscription`과 `sandbox/worker-task-credential-claude-subscription` 둘이고, 항목마다 키가 셋이다: 구독 토큰 `CLAUDE_CODE_OAUTH_TOKEN`, API 키 `ANTHROPIC_API_KEY`, 방식 표시 `CLAUDE_AUTH_METHOD`(`platform/sandbox/values.yaml`의 `worker.profile.methods`). 작업 레인 항목은 앞의 둘을 `/apps/homelab-bot/worker/CLAUDE_CODE_OAUTH_TOKEN_TASK`·`ANTHROPIC_API_KEY_TASK`에서 읽고, 방식 표시는 두 항목이 같은 `/apps/homelab-bot/worker/CLAUDE_AUTH_METHOD`를 읽는다. 그래서 손 Secret 11개(Owner 10개 + Merge 1개), 키 22개, 내보내기 경로 21개다. canary는 sandbox 항목 전부에 들어가므로 VM 시험의 "ESO가 바꾼 항목"도 둘이다. 끄는 PR과 인증 방식 키를 빼는 PR은 이 절의 개수, 1)·4)·6) 블록의 개수, canary 검사를 같은 PR에서 되돌린다. PVC `worker-task-state`는 백업하지 않는다. 디스크를 잃으면 진행 중 작업의 세션이 없으므로 봇이 명시 실패로 두고 사람이 retry한다. 새 노드에서는 root apply 전에 `sudo host/install.sh --cluster <이름> --task-state-volume`으로 빈 볼륨을 만든다(bootstrap.md 1절). 이미지가 남은 노드에서는 다시 포맷하지 않고 그대로 쓴다. UUID 기록(`/var/lib/taskstate/volume.uuid`)만 잃었으면 설치기가 멈춘다. 그 이미지를 버릴지 사람이 정한다.
+- 대부분은 Owner이고, Merge는 Argo CD 설치가 만든 `argocd/argocd-secret`에 owner 자격 두 키를 합치는 하나다(4) 블록이 이것만 받는다).
+- 플랫폼 몫과 앱 차트의 `<앱>-app`·`<앱>-valkey-auth`는 `target.template`이 `engineVersion: v2`, `mergePolicy: Merge`뿐이다(ES 라벨·Argo CD 추적 주석이 Secret에 복사되지 않게 하는 용도, 설계 B.8 E3). 손 Secret을 Infisical 키 그대로, type Opaque, 라벨·주석·`ownerReferences`·`immutable` 없이 만들면 ESO 결과와 같다.
+- **template에 `data`가 있는 셋은 ESO가 값을 조합한다.** `mergePolicy: Replace`라 Secret에는 template 키만 남는다(ESO v2.15.0 `externalsecret_controller_template.go` 76~79·96~100행). 지도가 template을 조각(글자, Infisical 경로, 인코딩)으로 옮기고 4)가 같은 바이트로 잇는다.
+  - `<앱>-db`: 키 `DATABASE_URL` 하나, `postgresql://<앱>:<비밀번호>@pg-rw.database.svc:5432/<앱>?sslmode=require`. 비밀번호는 Go 템플릿의 `urlquery | replace "+" "%20"`과 같게 바이트마다 영숫자·`-_.~` 밖을 `%XX`로 바꾼다(공백은 `%20`, `+`는 `%2B`). 원천 `platform/charts/app/templates/externalsecret.yaml` 53~63행.
+  - `<앱>-valkey-url`: 키 `VALKEY_URL` 하나, `redis://default:<같은 인코딩>@<앱>-valkey:6379/0`. 같은 파일 84~92행.
+  - `database/pg-role-<앱>`: type `kubernetes.io/basic-auth`, 라벨 `cnpg.io/reload: "true"`, 키 `username`(앱 이름 글자)·`password`(그대로). 원천 `platform/charts/app-data/templates/postgres.yaml` 23~34행. **type은 바꿀 수 없는 필드다.** Opaque로 만들면 ESO가 넘겨받을 때 type을 바꾸려다 갱신이 거절된다(ESO 같은 파일 91~94행). 지도가 type을 정하니 4) 블록 밖에서 손으로 만들지 않는다.
+- 렌더는 앱마다 `chartVersion`의 태그 차트로 한다(`tools/ci/render.ts`). 위 행 번호는 지금 main의 차트다.
 
-**한계: 앱 0개에서만 실행했다.** 공유 차트·ApplicationSet 생성 Application 경로는 라이브로 보지 않았다(ci가 templatePatch를 sprig v3.3.0으로 실행해 끄면 ExternalSecret이 0개인지만 본다). 등록 앱이 생기면 그 앱의 Secret도 손으로 만들어야 한다. 그런데 앱 차트의 `<앱>-db`·`<앱>-valkey-url`과 데이터 차트의 `pg-role-<앱>`은 template에 `data`·`type`·`metadata`가 있어 1)의 지도가 "손으로 같은 결과를 만들 수 없는 모양"에서 멈추고, 개수 검사(11개)도 멈춘다. 그때는 이 절을 앱 경로까지 넓힌 뒤 쓴다.
+**작업 레인이 켜져 있다.** 이 절의 숫자는 `platform/sandbox/values.yaml`의 `task.enabled: true` 기준이다. 지도의 sandbox 항목은 `sandbox/worker-credential-claude-subscription`과 `sandbox/worker-task-credential-claude-subscription` 둘이고, 항목마다 키가 셋이다: 구독 토큰 `CLAUDE_CODE_OAUTH_TOKEN`, API 키 `ANTHROPIC_API_KEY`, 방식 표시 `CLAUDE_AUTH_METHOD`(`platform/sandbox/values.yaml`의 `worker.profile.methods`). 작업 레인 항목은 앞의 둘을 `/apps/homelab-bot/worker/CLAUDE_CODE_OAUTH_TOKEN_TASK`·`ANTHROPIC_API_KEY_TASK`에서 읽고, 방식 표시는 두 항목이 같은 `/apps/homelab-bot/worker/CLAUDE_AUTH_METHOD`를 읽는다. 두 항목이 같은 방식 표시 경로를 읽어 내보내기 경로 수는 Secret 키 수보다 하나 적다. canary는 sandbox 항목 전부에 들어가므로 VM 시험의 "ESO가 바꾼 항목"도 둘이다. 작업 레인을 끄는 PR과 인증 방식 키를 빼는 PR은 4) 블록의 canary 검사(sandbox 항목 둘, 항목마다 키 셋)를 같은 PR에서 고친다. 개수는 지도에서 나오므로 고칠 것이 없다. PVC `worker-task-state`는 백업하지 않는다. 디스크를 잃으면 진행 중 작업의 세션이 없으므로 봇이 명시 실패로 두고 사람이 retry한다. 새 노드에서는 root apply 전에 `sudo host/install.sh --cluster <이름> --task-state-volume`으로 빈 볼륨을 만든다(bootstrap.md 1절). 이미지가 남은 노드에서는 다시 포맷하지 않고 그대로 쓴다. UUID 기록(`/var/lib/taskstate/volume.uuid`)만 잃었으면 설치기가 멈춘다. 그 이미지를 버릴지 사람이 정한다.
+
+**한계: 라이브 실행은 앱 0개 때뿐이다.** 2026-10-29 VM 시험은 등록 앱이 없을 때였다. 앱 경로(앱·데이터 차트 몫, template 조합, 앱 ns 미리 만들기)는 로컬 렌더·fixture·Go 템플릿 대조로만 봤고 VM에서 손 Secret을 만들어 넘겨받기까지 재지 않았다 [미확인]. 공유 차트·ApplicationSet 생성 Application 경로도 라이브로 보지 않았다(ci가 templatePatch를 sprig v3.3.0으로 실행해 끄면 ExternalSecret이 0개인지만 본다). 지도가 다루는 template은 공유 차트가 쓰는 두 꼴(`{{ .<키> }}`, `{{ .<키> | urlquery | replace "+" "%20" }}`)뿐이고, 그 밖의 모양(dataFrom, templateFrom, 다른 템플릿 함수, immutable, remoteRef의 key 밖 필드)은 지도와 ci가 멈춘다. 그런 차트를 들이려면 `tools/ci/hand-secrets.ts`에 ESO 동작을 더하고 fixture를 함께 둔다.
 
 **블록 공통.**
 
@@ -1566,9 +1574,9 @@ VM 시험(시나리오 13, 설계 E8 VM 격리)도 같은 순서다. 다른 점�
 - `CLUSTER`는 `prod`(실제 복구) 또는 `vm`(VM 시험)이다. 클러스터에 쓰는 블록은 이 값으로 kubeconfig(`~/.kube/homelab.yaml` 또는 `~/.kube/homelab-vm.yaml`, bootstrap.md 1절)를 고정하고 `host/verify.sh --cluster "$CLUSTER" --identity`로 대상을 본다. **2026-10-29에 실행한 것은 `vm` 경로다.** `prod` 경로는 같은 블록의 값만 바꾼 것이고 실행하지 않았다. 살아 있는 운영에서 잘못 돌리면 손 Secret 블록은 Owner 대상이 이미 있어 쓰기 전에 멈춘다.
 - 값은 파이프 안에만 있다. 평문 파일·명령행 인자·화면 출력이 없다. jq·kubectl 오류 문구는 값 조각을 담을 수 있어 버리고 종료 코드로만 멈춘다. 디버깅하려고 이 리다이렉트를 빼지 않는다. 필요하면 키 이름만 내는 jq로 따로 본다.
 
-**0) 복구 PR(끔).** 3절 1단계의 복구 PR에 `cluster.restore.externalSecrets: false`를 함께 넣는다. ci `external secrets switch`가 "참고: <클러스터>는 값 파일에서 복구 스위치가 꺼져 있다"와 templatePatch 실행 줄(끔 건수 포함)을 낸다. 로컬 렌더 기준 끈 VM의 자식 Application은 16개다(켠 렌더 17개에서 `external-secrets-stores`가 빠짐). VM 시험: #988(`values-vm.yaml` 한 파일. serverName `pg-vm-20261029`, `recoverySource`, `externalSecrets: false`).
+**0) 복구 PR(끔).** 3절 1단계의 복구 PR에 `cluster.restore.externalSecrets: false`를 함께 넣는다. ci `external secrets switch`가 "참고: <클러스터>는 값 파일에서 복구 스위치가 꺼져 있다"와 templatePatch 실행 줄(끔 건수 포함)을 낸다. 끄면 root의 자식 Application에서 `external-secrets-stores` 하나가 빠진다. 2026-12-15 로컬 렌더(`a994fec`) 기준 끈 root 자식은 `prod` 16개, `vm` 18개(올리브·`cert-manager-approver-policy`가 더 있다)이고, 여기에 ApplicationSet이 등록 앱마다 Application `<앱>`·`<앱>-data` 둘을 더 만든다(ns는 `app-<앱>`, 지금 `homelab-bot` 하나). 2026-10-29 VM 시험 때 끈 root 자식은 16개였다. VM 시험: #988(`values-vm.yaml` 한 파일. serverName `pg-vm-20261029`, `recoverySource`, `externalSecrets: false`).
 
-**1) 손 Secret 지도.** 대상 ns/이름, ExternalSecret 이름, creationPolicy, 키 → Infisical 경로를 Git 렌더에서 모은다. 값은 없다. 실제 재해에는 운영 클러스터가 없으므로 Git에서 만든다. 복구 스위치를 켠 렌더(`rootOverlay`)를 쓰므로 복구 PR이 스위치를 꺼 둔 뒤에도 같은 결과다.
+**1) 손 Secret 지도.** 대상 ns/이름, ExternalSecret 이름, creationPolicy, Owner의 type·라벨·주석, Secret 키 → 값 조각(글자, Infisical 경로와 인코딩)을 Git 렌더에서 모은다. 값은 없다. 실제 재해에는 운영 클러스터가 없으므로 Git에서 만든다. 복구 스위치를 켠 렌더(`rootOverlay`)를 쓰므로 복구 PR이 스위치를 꺼 둔 뒤에도 같은 결과다. 만드는 코드는 `tools/ci/hand-secrets.ts` 하나이고 ci 단계 `hand secrets`가 같은 코드를 돌린다. 렌더가 공유 차트 태그를 받으므로 몇 분 걸린다.
 
 ```bash
 CLUSTER=vm bash -euo pipefail <<'EOF'
@@ -1581,37 +1589,16 @@ mkdir -p -m 0700 "$U40_DIR"
 map="$U40_DIR/map.json"
 [ ! -e "$map" ] || { echo "지도가 이미 있다. 다시 만들지는 사람이 정한다"; exit 1; }
 trap 'rm -f "$map.part"' EXIT
-CLUSTER="$CLUSTER" bun -e "$(cat <<'TS'
-import { renderAll } from "./tools/ci/render.ts";
-const cluster = process.env.CLUSTER;
-const r = renderAll({ rootOverlay: { cluster: { restore: { externalSecrets: true } } } });
-if (r.violations.length) throw new Error(`렌더 위반 ${r.violations.length}개`);
-const docs = r.docs.filter((d) => d.origin.includes(`[${cluster}]`));
-const path = new Map(docs.filter((d) => d.obj.kind === "ClusterSecretStore")
-  .map((d) => [d.obj.metadata.name, d.obj.spec.provider.infisical.secretsScope.secretsPath]));
-const out = [];
-for (const d of docs.filter((d) => d.obj.kind === "ExternalSecret")) {
-  const s = d.obj.spec, ns = d.obj.metadata.namespace ?? d.ns, target = s.target?.name ?? d.obj.metadata.name;
-  if (ns === "app-edge-probe") continue; // 끌 때 edge-probe Application째 빠진다. 쓰는 쪽도 없다
-  const t = s.target?.template;
-  if (s.secretStoreRef?.kind !== "ClusterSecretStore" || s.dataFrom?.length || t?.data || t?.templateFrom?.length || t?.metadata || t?.type)
-    throw new Error(`손으로 같은 결과를 만들 수 없는 모양: ${ns}/${d.obj.metadata.name}`);
-  const base = path.get(s.secretStoreRef.name);
-  if (base === undefined) throw new Error(`store 경로 모름: ${s.secretStoreRef.name}`);
-  out.push({ ns, target, es: d.obj.metadata.name, creationPolicy: s.target?.creationPolicy ?? "Owner",
-    keys: s.data.map((x) => ({ secretKey: x.secretKey, path: x.remoteRef.key.startsWith("/") ? x.remoteRef.key : `${base}/${x.remoteRef.key}` })) });
-}
-out.sort((a, b) => `${a.ns}/${a.target}`.localeCompare(`${b.ns}/${b.target}`));
-if (out.length !== 11) throw new Error(`손 Secret ${out.length}개(앱 0개일 때 11개. 등록 앱이 생겼으면 restore.md 3.1을 고친다)`);
-console.log(JSON.stringify(out, null, 2));
-TS
-)" >"$map.part"
+bun tools/ci/hand-secrets.ts map "$CLUSTER" >"$map.part"
 mv "$map.part" "$map"; trap - EXIT
-echo "지도: 손 Secret $(jq length "$map")개, 키 $(jq '[.[].keys[]] | length' "$map")개"
+echo "지도: 손 Secret $(jq length "$map")개(Merge $(jq '[.[] | select(.creationPolicy == "Merge")] | length' "$map")), 키 $(jq '[.[].data | keys[]] | length' "$map")개, 내보내기 경로 $(jq '[.[].data[][] | .path // empty] | unique | length' "$map")개"
+jq -r '.[] | "  \(.ns)/\(.target) \(.creationPolicy)\(if .type then " " + .type else "" end): \(.data | keys | join(", "))"' "$map"
 EOF
 ```
 
-출력은 "지도: 손 Secret 11개, 키 22개"다. 2026-10-29 시험은 같은 스크립트를 저장소 밖에 두고 돌렸고(이 블록은 경로와 `CLUSTER`만 바꿨다), 운영 클러스터의 ExternalSecret(읽기만)에서 같은 모양을 만들어 정렬·대조해 같았다. 2026-10-30 이 블록의 `vm`·`prod` 로컬 렌더 결과도 그때 지도와 같았다. 둘 다 작업 레인 항목이 없던 때라 10개, 키 17개였다. 작업 레인 항목이 생긴 뒤 인증 방식 키가 더해지기 전에는 11개, 키 18개였다.
+출력 첫 줄은 "지도: 손 Secret N개(Merge 1), 키 K개, 내보내기 경로 P개"이고, 그 뒤에 대상마다 한 줄(ns/이름, 정책·type, Secret 키)이다. 숫자는 그때의 렌더가 정한다. 2026-12-15 로컬 렌더(main `a994fec`, 클러스터 접속 없음): `prod` 14개(Owner 13, Merge 1), 키 35개, 내보내기 경로 32개. `vm` 19개, 키 40개, 경로 37개(`prod`에 VM에서 켠 올리브 몫 `olive-control`·`olive-diagnosis`·`olive-reader` 다섯이 더해진다). 둘 다 앱 몫 셋 `app-homelab-bot/homelab-bot-app`(Opaque, 키 10)·`app-homelab-bot/homelab-bot-db`(Opaque, `DATABASE_URL`)·`database/pg-role-homelab-bot`(`kubernetes.io/basic-auth`, 라벨 `cnpg.io/reload`, `username`·`password`)을 담는다. 경로가 키보다 적은 것은 sandbox 두 항목의 방식 표시, `<앱>-db`와 `pg-role-<앱>`의 비밀번호가 같은 경로를 읽고 `username`은 글자라서다.
+
+옛 기록: 2026-10-29 시험은 그때의 인라인 스크립트(앱 0개, template 없는 모양만 받음)를 저장소 밖에 두고 돌렸고, 운영 클러스터의 ExternalSecret(읽기만)에서 같은 모양을 만들어 정렬·대조해 같았다. 2026-10-30 `vm`·`prod` 로컬 렌더 결과도 그때 지도와 같았다. 둘 다 작업 레인 항목이 없던 때라 10개, 키 17개였다.
 
 **2) 암호화 내보내기.** 장애 전에 있어야 한다(복구 자산 "Infisical 암호화 내보내기", [recovery-assets.md](recovery-assets.md)). 형식은 `{project, env, at, secrets: {"<Infisical 경로>": "<값>"}}` JSON을 age 암호문구로 암호화한 파일 하나다. 아래 블록이 지도의 키만 담아 `$U40_DIR/<프로젝트>-export.age`로 만든다. 4)의 손 Secret 블록은 지도의 경로만 읽으므로 같은 형식에 키가 더 있는 내보내기도 그대로 쓴다. 실제 장애에서는 복구 자산의 최신 사본을 `$U40_DIR/homelab-export.age`로 둔다.
 
@@ -1640,7 +1627,7 @@ if [ -d ~/.infisical/secrets-backup ]; then chmod 0700 ~/.infisical/secrets-back
 mkdir -p ~/.infisical/secrets-backup && chmod 0500 ~/.infisical/secrets-backup
 if touch ~/.infisical/secrets-backup/.probe 2>/dev/null; then rm -f ~/.infisical/secrets-backup/.probe; echo "백업 폴더가 쓰기 가능하다"; exit 1; fi
 trap 'rm -f "$out.part"' EXIT
-want="$(jq -r '[.[].keys[].path] | unique[]' "$map")"          # 경로(키 이름)만
+want="$(jq -r '[.[].data[][] | .path // empty] | unique[]' "$map")"   # 경로(키 이름)만. 글자 조각은 내보내지 않는다
 while IFS= read -r dir; do
   infisical secrets --path "$dir" --env "$env" --projectId "$pid" --silent -o json \
       --include-imports=false --expand=false --secret-overriding=false </dev/null 2>/dev/null \
@@ -1659,16 +1646,16 @@ echo "내보내기 만듦: 키 $(wc -l <<<"$want")개(이름만 대조)"
 EOF
 ```
 
-출력은 "내보내기 만듦: 키 21개(이름만 대조)"다. 지도의 서로 다른 경로 수라, 플랫폼 ExternalSecret 키 22개에서 sandbox 두 항목이 함께 읽는 방식 표시 하나를 뺀 수다. 2026-10-29 시험 때는 작업 레인 키가 없어 내보내기가 17개였고, 운영 키는 그때 있던 edge-probe `GITHUB_WEBHOOK_SECRET`까지 18개였다. 멈춤: "missing"(지도 경로가 Infisical에 없음), 백업 파일 생김, 키 이름 불일치. 출력은 개수뿐이다.
+출력은 "내보내기 만듦: 키 P개(이름만 대조)"다. P는 1) 출력의 내보내기 경로 수(지도의 서로 다른 Infisical 경로 수)다. 2026-10-29 시험 때는 작업 레인 키가 없어 내보내기가 17개였고, 운영 키는 그때 있던 edge-probe `GITHUB_WEBHOOK_SECRET`까지 18개였다. 멈춤: "missing"(지도 경로가 Infisical에 없음), 백업 파일 생김, 키 이름 불일치. 출력은 개수뿐이다.
 
 **3) Argo CD와 ESO 부트스트랩 Secret.** 3절 3단계 순서(host → k3s → Argo CD → ESO 부트스트랩 Secret)대로 하고 root apply 앞에서 멈춘다. 장애 중이라 Store는 아직 없지만 부트스트랩 Secret은 켜는 PR 때 필요하니 지금 넣는다(값은 복구 자산에서 오고 Infisical이 없어도 된다).
 
 - VM 시험: 3절 3단계의 복구 원본 자격(`r2-source-readonly`)과 쓰기 거부 시험도 root apply 전이다. 2026-10-29 순서는 Argo CD → ESO 부트스트랩 Secret → 복구 원본 자격 → 쓰기 거부 → 4) 손 Secret → 손 Secret 점검 → root apply였다.
 - VM 시험: ESO 부트스트랩 Secret을 넣기 전에 호스트에서 그 자격으로 로그인해 볼 수 있다(bootstrap.md 2.2 vm 2단계의 선택 단계). 막는 것은 VM 클러스터 DNS뿐이라 호스트에서는 Infisical에 닿는다.
 
-**4) 손 Secret(root apply 전).** `argocd-secret`이 있어야 두 키를 합칠 수 있어 Argo CD 설치 뒤, 첫 소비자보다 먼저 있어야 해서 root apply 전이다. 대상 ns는 이 블록이 먼저 만든다. root의 namespaces(wave -9)가 나중에 PSA 라벨을 붙여 넘겨받는다(3절 3단계의 `database`와 같은 방식). root apply 뒤에 넣으면 첫 소비자(wave -5: cloudflared·tailscale·adguard)가 `CreateContainerConfigError`·볼륨 대기에 들고, Deployment는 `progressDeadlineSeconds`(이 저장소는 모두 기본 600초) 뒤 Degraded가 된다. 그때 root가 sync를 실패로 끝내고 재시도하는지는 확인하지 않았다. 먼저 넣으면 이 경합이 없다.
+**4) 손 Secret(root apply 전).** `argocd-secret`이 있어야 두 키를 합칠 수 있어 Argo CD 설치 뒤, 첫 소비자보다 먼저 있어야 해서 root apply 전이다. 대상 ns는 이 블록이 먼저 만든다. 플랫폼 ns는 root의 namespaces(wave -9)가 나중에 PSA 라벨을 붙여 넘겨받는다(3절 3단계의 `database`와 같은 방식). 앱 ns(`app-<앱>`)는 ApplicationSet apps가 `CreateNamespace`와 `managedNamespaceMetadata`로 만드는 ns인데, Argo CD는 `managedNamespaceMetadata`가 있으면 이미 있는 ns에도 그 라벨·주석을 server-side apply로 넣는다(v3.6.6 `controller/sync_namespace.go` 21~35행. 라이브로는 보지 않았다 [미확인]). 5)에서 앱 ns의 PSA 라벨 셋(`pod-security.kubernetes.io/enforce·audit·warn=restricted`)을 확인한다. root apply 뒤에 넣으면 첫 소비자(wave -5: cloudflared·tailscale·adguard)가 `CreateContainerConfigError`·볼륨 대기에 들고, Deployment는 `progressDeadlineSeconds`(이 저장소는 모두 기본 600초) 뒤 Degraded가 된다. 그때 root가 sync를 실패로 끝내고 재시도하는지는 확인하지 않았다. 먼저 넣으면 이 경합이 없다.
 
-- VM 시험: **canary.** sandbox 작업자 자격 Secret 둘(지도에서 ns `sandbox` 항목, 지금 `worker-credential-claude-subscription`과 `worker-task-credential-claude-subscription`)의 `CLAUDE_CODE_OAUTH_TOKEN` 값만 비밀이 아닌 고정 문자열 `u40-canary-not-a-real-token`으로 바꿔 넣는다(`vm`에서만). 켠 뒤 그 해시가 내보내기 값으로 바뀌면 ESO가 data를 실제로 썼다는 직접 증거다. 나머지 9개는 값이 같아 ESO가 아무것도 쓰지 않아도 해시가 같다.
+- VM 시험: **canary.** sandbox 작업자 자격 Secret 둘(지도에서 ns `sandbox` 항목, 지금 `worker-credential-claude-subscription`과 `worker-task-credential-claude-subscription`)의 `CLAUDE_CODE_OAUTH_TOKEN` 값만 비밀이 아닌 고정 문자열 `u40-canary-not-a-real-token`으로 바꿔 넣는다(`vm`에서만). 켠 뒤 그 해시가 내보내기 값으로 바뀌면 ESO가 data를 실제로 썼다는 직접 증거다. 나머지는 값이 같아 ESO가 아무것도 쓰지 않아도 해시가 같다.
   - **canary는 작업자가 받는 토큰 모양이어야 한다.** 앞뒤 공백을 뺀 인쇄 가능한 ASCII 한 줄, 공백 없이 16~8192자다. 모양이 틀리면 VM 작업자가 `credential_invalid`로 종료 1 → CrashLoop → Degraded가 되어 root가 wave -2에서 멈추고 5)가 실패한다.
   - 키를 더하지 않고 있는 키의 값만 바꾼다. 스냅숏 해시는 지도 키만 보지만 `keys=map`은 Secret의 키 집합 전체를 본다. 여분 키가 있으면 `hand`·`before`가 `keys!=map`이고, 넘겨받을 때 ESO가 여분 키를 지우는지는 라이브로 보지 않았다 [미확인](6)의 소스 근거는 data를 통째로 바꿔 쓴다고 읽는다). 블록은 지도의 sandbox 항목이 둘이 아니거나 항목마다 키가 `ANTHROPIC_API_KEY`·`CLAUDE_AUTH_METHOD`·`CLAUDE_CODE_OAUTH_TOKEN` 셋이 아니면 쓰기 전에 멈춘다. canary는 구독 토큰 자리에만 넣는다. VM의 방식 표시는 `subscription`이라(bootstrap.md 2.2 vm 1단계) 작업자가 실제로 읽는 자격이 canary다. 실행기 프로필이나 인증 방식 키를 바꾸면 canary 값과 이 검사도 그 자격의 모양·키로 함께 바꾼다.
   - 켠 뒤 ESO가 값을 내보내기 값으로 바꾸면 작업자는 파드 재시작 없이 다음 실행부터 새 값을 읽는다(실행마다 파일을 다시 읽는다). 6)의 "재시작 수 바뀐 것 0" 판정과 맞는다.
@@ -1685,9 +1672,8 @@ host/verify.sh --cluster "$CLUSTER" --identity   # 다른 클러스터에서 돌
 map="$U40_DIR/map.json"; exp="$U40_DIR/$project-export.age"
 # canary는 작업자가 받는 토큰 모양(인쇄 가능한 ASCII 한 줄, 공백 없이 16자 이상)이어야 한다. 틀리면 VM 작업자가 credential_invalid로 멈춘다
 if [ "$CLUSTER" = vm ]; then canary=u40-canary-not-a-real-token; else canary=; fi
-[ "$(jq length "$map")" -eq 11 ] || { echo "지도가 11개가 아니다"; exit 1; }
 # canary는 sandbox 항목(작업자 자격 Secret 둘)의 있는 키 값만 바꾼다. 키를 더하면 스냅숏이 keys!=map이 된다
-[ -z "$canary" ] || [ "$(jq -c '[.[] | select(.ns == "sandbox") | [.keys[].secretKey] | sort]' "$map")" = '[["ANTHROPIC_API_KEY","CLAUDE_AUTH_METHOD","CLAUDE_CODE_OAUTH_TOKEN"],["ANTHROPIC_API_KEY","CLAUDE_AUTH_METHOD","CLAUDE_CODE_OAUTH_TOKEN"]]' ] \
+[ -z "$canary" ] || [ "$(jq -c '[.[] | select(.ns == "sandbox") | .data | keys]' "$map")" = '[["ANTHROPIC_API_KEY","CLAUDE_AUTH_METHOD","CLAUDE_CODE_OAUTH_TOKEN"],["ANTHROPIC_API_KEY","CLAUDE_AUTH_METHOD","CLAUDE_CODE_OAUTH_TOKEN"]]' ] \
   || { echo "지도의 sandbox 항목이 인증 방식 키 셋(ANTHROPIC_API_KEY·CLAUDE_AUTH_METHOD·CLAUDE_CODE_OAUTH_TOKEN)씩 둘이 아니다(canary 자리, 프로필·키가 바뀌었으면 canary도 바꾼다)"; exit 1; }
 [ "$(jq -c '[.[] | select(.creationPolicy == "Merge") | .ns + "/" + .target]' "$map")" = '["argocd/argocd-secret"]' ] \
   || { echo "Merge 대상이 argocd/argocd-secret 하나가 아니다"; exit 1; }
@@ -1699,26 +1685,19 @@ kubectl -n argocd get secret argocd-secret -o name >/dev/null
 for ns in $(jq -r '[.[].ns] | unique[]' "$map"); do
   kubectl create namespace "$ns" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 done
-# 복호화(암호문구는 터미널) → jq가 지도대로 Secret 목록 → kubectl stdin. 값은 파이프 안에만 있다.
-# 내보내기의 project·env가 이 클러스터 것이 아니면 jq가 멈춘다(운영 내보내기를 VM에 넣지 않는다, 설계 B.8 E1).
-# jq·kubectl 오류 문구는 값 조각을 담을 수 있어 버리고 종료 코드로만 멈춘다. --server-side라 last-applied 주석에 값이 복사되지 않는다
+# 복호화(암호문구는 터미널) → 조립(tools/ci/hand-secrets.ts secrets)이 지도대로 Secret 목록 → kubectl stdin. 값은 파이프 안에만 있다.
+# 조립은 내보내기의 project·env가 이 클러스터 것이 아니면 멈춘다(운영 내보내기를 VM에 넣지 않는다, 설계 B.8 E1).
+# 조립의 오류 문구는 경로·이름만 담아 남긴다(missing: <경로>, wrong export). kubectl 오류 문구는 값 조각을 담을 수 있어 버린다.
+# --server-side라 last-applied 주석에 값이 복사되지 않는다
 age -d "$exp" \
-  | jq -c --slurpfile m "$map" --arg project "$project" --arg env "$env" --arg canary "$canary" '
-      if .project != $project or .env != $env then error("wrong export") else . end
-      | .secrets as $s
-      | {apiVersion: "v1", kind: "List", items: [$m[0][] | . as $e
-          | {apiVersion: "v1", kind: "Secret", metadata: {name: $e.target, namespace: $e.ns},
-             stringData: ([$e.keys[] | {key: .secretKey, value: ($s[.path] // error("missing"))}] | from_entries)}
-            + (if $e.creationPolicy == "Owner" then {type: "Opaque"} else {} end)
-          | if $canary != "" and $e.ns == "sandbox"
-            then .stringData.CLAUDE_CODE_OAUTH_TOKEN = $canary else . end]}' 2>/dev/null \
+  | bun tools/ci/hand-secrets.ts secrets "$map" "$project" "$env" ${canary:+"$canary"} \
   | kubectl apply --server-side --field-manager=u40-hand -f - 2>/dev/null \
-  || { echo "손 Secret 만들기 실패(오류 문구는 값을 담을 수 있어 버렸다)" >&2; exit 1; }
-echo "손 Secret: Owner 10개 만듦${canary:+(sandbox 작업자 자격 둘은 canary)}, argocd-secret에 두 키 합침"
+  || { echo "손 Secret 만들기 실패(위에 조립 단계의 이유가 없으면 kubectl 쪽이다. 그 문구는 값을 담을 수 있어 버렸다)" >&2; exit 1; }
+echo "손 Secret: Owner $(jq '[.[] | select(.creationPolicy == "Owner")] | length' "$map")개 만듦${canary:+(sandbox 작업자 자격 둘은 canary)}, argocd-secret에 두 키 합침"
 EOF
 ```
 
-- 출력은 `secret/<이름> serverside-applied` 줄과 개수뿐이다.
+- 출력은 `secret/<이름> serverside-applied` 줄과 개수뿐이다. 조립이 멈추면 그 이유 한 줄(경로·이름만)이 더 나온다.
 - 실패해 다시 돌릴 때는 만들어진 Owner Secret을 지우고 돌린다(블록 머리의 "이미 있다" 검사가 막는다). `argocd-secret`은 지우지 않는다(Argo CD 서버 키가 들어 있다).
 - **ESO가 넘겨받은 뒤에는 이 블록을 다시 돌리지 않는다.** 손 field manager `u40-hand`의 줄이 managedFields에 남아, ESO가 바꾼 필드에서 SSA 충돌이 난다.
 
@@ -1732,7 +1711,7 @@ export KUBECONFIG=~/.kube/$ctx.yaml
 host/verify.sh --cluster "$CLUSTER" --identity
 : "${U40_DIR:?U40_DIR가 비었다(저장소 밖 0700 폴더)}"
 map="$U40_DIR/map.json"; out="$U40_DIR/snap-$PHASE.tsv"; : >"$out"
-jq -c '.[] | {ns, target, es, keys: ([.keys[].secretKey] | sort)}' "$map" | while IFS= read -r e; do
+jq -c '.[] | {ns, target, es, keys: (.data | keys)}' "$map" | while IFS= read -r e; do
   ns=$(jq -r .ns <<<"$e"); name=$(jq -r .target <<<"$e"); keys=$(jq -c .keys <<<"$e")
   h=$(kubectl -n "$ns" get secret "$name" -o json \
       | jq -cS --argjson k "$keys" '(.data // {}) | with_entries(select(.key | IN($k[])))' | sha256sum | cut -c1-12)
@@ -1747,7 +1726,7 @@ cat "$out"   # UID·해시는 실행 기록에만 둔다
 EOF
 ```
 
-`hand` 통과: 11줄 모두 소유자 `none`, 라벨·주석 `-`·`-`, Owner 10개 `keys=map`. `argocd-secret`은 서버 키가 더 있어 `keys!=map`이 정상이다. 그다음 root를 apply한다(bootstrap.md 2.3, vm은 2.2 vm 4단계). 셸의 자격 변수는 `unset`한다.
+`hand` 통과: 지도 항목 수만큼의 줄이 모두 소유자 `none`, 라벨·주석 `-`·`-`, Owner 전부 `keys=map`. `argocd-secret`은 서버 키가 더 있어 `keys!=map`이 정상이다. 그다음 root를 apply한다(bootstrap.md 2.3, vm은 2.2 vm 4단계). 셸의 자격 변수는 `unset`한다.
 
 **5) 끈 상태 확인(root가 손 Secret만으로 끝까지 가는지).** 읽기만 한다.
 
@@ -1769,11 +1748,16 @@ kubectl -n argocd get applications -o json | jq -r '.items[] | .metadata.name as
   | select(length > 0) | "\($n) \(join(","))"'
 echo "--- ApplicationSet templatePatch에 주입 줄이 있는지"
 kubectl -n argocd get applicationsets apps data -o json | jq -r '.items[] | "\(.metadata.name) \(.spec.templatePatch // "" | test("externalSecrets"))"'
+echo "--- 앱 ns의 라벨(4)이 먼저 만든 ns에도 managedNamespaceMetadata가 들어갔는지)"
+# 라벨 선택자로 고르지 않는다. kind 라벨도 managedNamespaceMetadata가 넣어, 들어가지 않았으면 그 ns가 목록에서 빠진다
+kubectl get ns -L homelab.ukyi.app/kind,pod-security.kubernetes.io/enforce,pod-security.kubernetes.io/audit,pod-security.kubernetes.io/warn \
+  | awk 'NR == 1 || $1 ~ /^app-/'
 EOF
 ```
 
-- 통과(VM 시험, 앱 0개): Store·ExternalSecret 빈 출력, root `Succeeded`·`Synced`·`Healthy`(retryCount 빈 값), Application 17개(root + 16) 모두 `Synced Healthy`, `external-secrets-stores` 없음(2026-10-29에는 그때 있던 `edge-probe`도 없음), `false`인 Application 9개(adguard, appset-apps, appset-data, cloudflared, cnpg-cluster, go, observability, sandbox, tailscale), templatePatch 둘 다 `true`. 10분 넘게 지나 다시 봐도 같고 `.status.history` 길이가 늘지 않는다(플립플롭 없음). 2026-10-29: root apply 10:38:50Z, root operation 10:38:54Z~10:41:38Z, 10:43:00Z에 17개 모두 Synced/Healthy, 33분 뒤 다시 봐도 같음, 손 sync 0회.
+- 통과(VM 시험, 앱 0개): Store·ExternalSecret 빈 출력, root `Succeeded`·`Synced`·`Healthy`(retryCount 빈 값), Application 17개(root + 16) 모두 `Synced Healthy`, `external-secrets-stores` 없음(2026-10-29에는 그때 있던 `edge-probe`도 없음), `false`인 Application 9개(adguard, appset-apps, appset-data, cloudflared, cnpg-cluster, go, observability, sandbox, tailscale), templatePatch 둘 다 `true`. 10분 넘게 지나 다시 봐도 같고 `.status.history` 길이가 늘지 않는다(플립플롭 없음). 2026-10-29: root apply 10:38:50Z, root operation 10:38:54Z~10:41:38Z, 10:43:00Z에 17개 모두 Synced/Healthy, 33분 뒤 다시 봐도 같음, 손 sync 0회. 위 숫자는 그때 기준이다. 2026-12-15 렌더로 같은 판정을 하면 `vm`은 root + 자식 18 + 앱 Application 2 = 21개, `false`인 Application은 위 아홉에 `olive`를 더한 10개다(`prod`는 root + 16 + 2 = 19개, `false` 9개).
 - 손 Secret이 실제로 쓰이는지는 쓰는 쪽으로 본다: cloudflared `/ready` 200과 HA 연결, tailscale operator Ready와 내부 Ingress hostname(이름은 출력하지 않고 수만 센다), adguard·grafana·go·sandbox 파드 Ready, Cluster `pg` healthy와 새 serverName 첫 Backup `completed`(3절 4단계, `r2-backup`을 쓴다).
+- 등록 앱이 있으면: 앱 ns(`app-<앱>`)의 kind가 `app`이고 PSA 셋이 모두 `restricted`이며(위 마지막 출력. 빈 칸이면 라벨 없이 뜬 것이라 멈추고 원인을 본다), Application `<앱>`·`<앱>-data`(ns `app-<앱>`)가 `Synced Healthy`, 데이터 차트의 `pg-acl-<앱>` hook(`pg-role-<앱>` 비밀번호로 접속)과 앱의 migration hook·파드(`<앱>-db`의 `DATABASE_URL`로 접속)가 성공한다. 셋 중 하나가 인증 실패면 손 Secret의 조합(type·URL 인코딩)부터 본다. 값은 출력하지 않는다.
 - 실패하면 7)의 표에서 관측을 찾는다.
 - VM 시험: 끈 상태 관찰 끝(켜는 PR 전)에 확인 파드 `MODE=blocked`로 차단이 유지됐는지 보고, ESO 파드가 클러스터 DNS를 쓰는지 본다: `kubectl -n external-secrets get deploy -o jsonpath='{range .items[*]}{.metadata.name} {.spec.template.spec.dnsPolicy} {.spec.template.spec.hostNetwork}{"\n"}{end}'`가 모두 `ClusterFirst`이고 hostNetwork가 빈 값. 차단이 새고 있었으면 결과가 무효다.
 
@@ -1783,17 +1767,18 @@ EOF
 
    ```bash
    CLUSTER=vm bash -euo pipefail <<'EOF'
-   case "$CLUSTER" in prod) ctx=homelab; project=homelab ;; vm) ctx=homelab-vm; project=homelab-dev ;; *) echo "CLUSTER는 prod 또는 vm"; exit 1 ;; esac
+   case "$CLUSTER" in prod) ctx=homelab; project=homelab; env=prod ;; vm) ctx=homelab-vm; project=homelab-dev; env=dev ;; *) echo "CLUSTER는 prod 또는 vm"; exit 1 ;; esac
    export KUBECONFIG=~/.kube/$ctx.yaml
    host/verify.sh --cluster "$CLUSTER" --identity
    : "${U40_DIR:?U40_DIR가 비었다(저장소 밖 0700 폴더)}"
    umask 077
    D=$U40_DIR; map="$D/map.json"; exp="$D/$project-export.age"
    test -s "$D/snap-before.tsv" || { echo "먼저 스냅숏 PHASE=before"; exit 1; }
-   age -d "$exp" | jq -r --slurpfile m "$map" '.secrets as $s | $m[0][] | . as $e
-     | "\($e.ns)/\($e.target)\t" + ([$e.keys[] | {key: .secretKey, value: ($s[.path] | @base64)}] | sort_by(.key) | from_entries | tojson)' 2>/dev/null \
+   # 기대값은 4)와 같은 조립(canary 없이)으로 만든다. 템플릿이 조합한 키(DATABASE_URL 등)도 ESO가 쓸 바이트 그대로다
+   age -d "$exp" | bun tools/ci/hand-secrets.ts secrets "$map" "$project" "$env" \
+     | jq -r '.items[] | "\(.metadata.namespace)/\(.metadata.name)\t" + (.stringData | to_entries | map(.value |= @base64) | sort_by(.key) | from_entries | tojson)' 2>/dev/null \
      | while IFS=$'\t' read -r id json; do printf '%s\t%s\n' "$id" "$(printf '%s\n' "$json" | sha256sum | cut -c1-12)"; done >"$D/expected.tsv"
-   [ "$(wc -l <"$D/expected.tsv")" -eq 11 ] || { echo "기대 해시가 11줄이 아니다"; exit 1; }
+   [ "$(wc -l <"$D/expected.tsv")" -eq "$(jq length "$map")" ] || { echo "기대 해시 줄 수가 지도 항목 수와 다르다"; exit 1; }
    # 쓰는 파드(손 Secret이 있는 ns 전체)의 이름·UID·재시작 합계. UID가 있어야 같은 이름으로 다시 만들어진
    # StatefulSet 파드(pg-1, vmsingle-0 등)를 잡는다. 새 파드는 restartCount가 0부터라 재시작 수로는 안 보인다
    kubectl get pods -A -o json | jq -r --argjson ns "$(jq -c '[.[].ns] | unique' "$map")" \
@@ -1809,7 +1794,7 @@ EOF
 2. VM 시험: 켜는 PR 전에 Infisical 차단을 푼다(아래 "VM 시험: Infisical 차단"의 해제 → 확인 파드 `MODE=open`). 열림이 확인되지 않으면 켜는 PR을 열지 않는다.
 3. 켜는 PR: 값 파일에서 `externalSecrets: false` 한 줄만 지운다(diff 한 줄). 손 Secret은 지우지 않는다. VM 시험: #989.
 4. Store: 동기화 뒤 `kubectl get clustersecretstore`가 셋 다 READY True. Store Ready는 Universal Auth 로그인과 폴더 목록 읽기가 성공해야 나오므로 Infisical에 다시 닿는다는 최종 증거다. False면 Infisical 폴더·부트스트랩 Secret(VM은 차단 해제)을 본다. 넘겨받기 실패가 아니다.
-5. 스냅숏 `PHASE=after`를 돌린 뒤 아래 판정 블록을 돌린다. 마지막 줄이 "넘겨받기 11/11 통과, 실패 0"이고 파드가 다시 만들어진 것(같은 이름, UID 바뀜) 0, 재시작 수가 바뀐 것 0, 사라진 것 0이면 넘겨받은 것이다. 블록은 둘 중 하나라도 어긋나거나 파드 목록을 읽지 못하면 0이 아닌 코드로 끝난다.
+5. 스냅숏 `PHASE=after`를 돌린 뒤 아래 판정 블록을 돌린다. 마지막 줄이 "넘겨받기 N/N 통과, 실패 0"(N은 지도 항목 수)이고 파드가 다시 만들어진 것(같은 이름, UID 바뀜) 0, 재시작 수가 바뀐 것 0, 사라진 것 0이면 넘겨받은 것이다. 블록은 둘 중 하나라도 어긋나거나 파드 목록을 읽지 못하면 0이 아닌 코드로 끝난다.
 
    ```bash
    CLUSTER=vm bash -uo pipefail <<'EOF'
@@ -1862,15 +1847,16 @@ EOF
    gone=$(LC_ALL=C comm -23 <(cut -f1 "$D/restarts-before.tsv") <(cut -f1 "$D/restarts-after.tsv") | wc -l)
    new=$(LC_ALL=C comm -13 <(cut -f1 "$D/restarts-before.tsv") <(cut -f1 "$D/restarts-after.tsv") | tr '\n' ' ')
    echo "파드: 다시 만들어진 것(같은 이름, UID 바뀜) $repl, 재시작 수 바뀐 것 $chg, 사라진 것 $gone, 새로 생긴 것: ${new:-없음}"
-   echo "넘겨받기 ${pass}/11 통과, 실패 $fail"
+   n=$(jq length "$D/map.json")
+   echo "넘겨받기 ${pass}/${n} 통과, 실패 $fail"
    # Secret 판정과 파드 영향이 둘 다 통과해야 0으로 끝난다
-   [ "$pass" -eq 11 ] && [ "$fail" -eq 0 ] && [ "$repl" -eq 0 ] && [ "$chg" -eq 0 ] && [ "$gone" -eq 0 ]
+   [ "$pass" -eq "$n" ] && [ "$fail" -eq 0 ] && [ "$repl" -eq 0 ] && [ "$chg" -eq 0 ] && [ "$gone" -eq 0 ]
    EOF
    ```
 
    판정이 보는 것:
 
-   | 항목 | Owner 10개 | `argocd-secret`(Merge) |
+   | 항목 | Owner 전부 | `argocd-secret`(Merge) |
    |---|---|---|
    | UID | before = after(다시 만들지 않음) | 같음 |
    | 소유자 | none → `ExternalSecret/<지도의 es>`, `created-by` 라벨 | none 그대로 |
@@ -1879,7 +1865,7 @@ EOF
    | 해시 | after = 기대(VM canary는 before ≠ 기대 → after = 기대, 나머지는 before = after) | before = after = 기대 |
    | ES | `Ready=True`, reason `SecretSynced` | 같음 |
 
-6. 전체: 5)의 확인 블록을 다시 돌린다. Application이 켠 렌더 수(VM 시험 앱 0개: 18개 = root + 17)로 모두 `Synced Healthy`, 스위치 값 줄이 빈 출력이다.
+6. 전체: 5)의 확인 블록을 다시 돌린다. Application이 켠 렌더 수(VM 시험 앱 0개: 18개 = root + 17. 2026-12-15 렌더로는 `vm` 22개 = root + 19 + 앱 2)로 모두 `Synced Healthy`, 스위치 값 줄이 빈 출력이다.
 7. 지금도 동기화하는지: [rotate.md](rotate.md) 1절 4단계처럼 `argocd-owner`에 `force-sync` 주석을 달고 `refreshTime`이 그 뒤인지 본다.
 
 2026-10-29(그때는 `edge-probe`가 있어 ExternalSecret·Application이 하나씩 더 많다): Store 3개 Ready, ExternalSecret 11개 `SecretSynced`, 넘겨받기 10/10, 파드 재시작 0·새로 생기거나 사라진 파드 0(그때 블록은 UID를 남기지 않아 같은 이름으로 다시 만들어진 StatefulSet 파드는 보지 못했다. 지금 블록은 UID로 본다), Application 19개 Synced/Healthy, 스위치 값 줄 빈 출력, force-sync 11:34:21Z → `refreshTime` 11:34:21Z.

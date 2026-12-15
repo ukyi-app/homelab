@@ -1,0 +1,19 @@
+# 음성: 렌더에 없는 store를 쓰면 경로를 정할 수 없다.
+docs:
+  - apiVersion: external-secrets.io/v1
+    kind: ClusterSecretStore
+    metadata: { name: infisical-platform }
+    spec: { provider: { infisical: { secretsScope: { secretsPath: /platform } } } }
+  - apiVersion: external-secrets.io/v1
+    kind: ClusterSecretStore
+    metadata: { name: infisical-apps }
+    spec: { provider: { infisical: { secretsScope: { secretsPath: /apps } } } }
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata: { name: fx-app, namespace: app-fx }
+    spec:
+      secretStoreRef: { kind: ClusterSecretStore, name: infisical-missing }
+      target: { name: fx-app, template: { engineVersion: v2, mergePolicy: Merge } }
+      data:
+        - { secretKey: password, remoteRef: { key: fx/postgres/PASSWORD } }
+expect: { rule: store, where: app-fx/fx-app, match: "store 경로 모름" }
