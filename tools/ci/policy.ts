@@ -1,7 +1,7 @@
 // 렌더 결과 정책 검사(설계 C.4.6 "렌더 결과 정책"). 입력은 render.ts의 Doc 목록이고, 위반 목록을 돌려준다.
 // 규칙마다 "대상 0건이면 실패"는 main.ts가 아니라 여기서 센다(L40). 앱이 없는 저장소처럼 대상이 0일 수 있는 규칙은
 // 세지 않는다.
-import { type Doc, type Violation, effectiveSources, gitFiles, podObjectRefs, readText, sameRepo } from "./lib";
+import { type Doc, type Violation, MODEL_RELAY_LANES, effectiveSources, gitFiles, modelRelayOf, modelRelayWorkerLane, podObjectRefs, readText, sameRepo } from "./lib";
 
 // 렌더에 나오는 상류 매니페스트의 예외. Argo CD는 공식 install.yaml을 그대로 쓴다(설계 C.3.3).
 // 이미지는 URL의 버전 태그로 고정되고(digest 아님), 자원 상한이 없고, 빈 Secret 둘을 낸다. 값은 저장소에 없다.
@@ -527,6 +527,12 @@ export function checkIngress(docs: Doc[]): Violation[] {
 // 작업자가 쓰는 주소가 달라 모든 외부 연결이 끊기거나, 다른 주소를 허용하게 된다. Service가 없으면 비교할 기준이 없어 실패로 본다.
 // sandbox 구성 요소를 끄면 대상이 0이라 세지 않는다.
 //
+// 레인 모델 중계(올리브 O27, lib.ts MODEL_RELAY_LANES). 중계 Deployment는 DNS·인터넷 443으로 직접 나가 방화벽 init과 HTTPS_PROXY가 없다.
+// 그 둘만 빼고 나머지(SA 토큰, capability, hostPath 등)는 같다. 빼 주는 대신 command·env는 model-relay.ts 규칙 3이 고정본과 맞춘다.
+// 작업자 쪽: 방화벽의 중계 줄(MODEL_RELAY_IP·MODEL_RELAY_PORT), 본 컨테이너의 MODEL_RELAY_URL, NO_PROXY의 중계 IP가 같은 렌더 맥락의
+// 그 레인 중계 Service와 같아야 한다. 하나만 있거나 주소가 갈리면 모델 요청이 막히거나 다른 레인 중계(다른 레인 자격)로 간다.
+// Claude 작업자(WORKER_EXECUTOR claude)는 중계가 꼭 있다. 없으면 모델 호스트를 프록시에 다시 여는 쪽으로 고치기 쉽다(model-relay.ts 규칙 1이 막는다).
+//
 // 작업 레인 보안 조합(봇 DECISIONS "(2) 파드 실측 결과와 대가 수용"). hostUsers: false·procMount: Unmasked·Localhost 프로필은
 // bwrap을 돌리려고 연 권한이고 전용 프로필은 containerd 기본의 복사본이다. worker-task의 worker 컨테이너 밖으로 번지면 그 파드의
 // seccomp·AppArmor 경계가 조용히 넓어진다. 그래서 모든 ns의 워크로드를 본다. 켠 렌더는 platform/sandbox/ci/task-enabled.yaml이다.
@@ -718,6 +724,12 @@ const SANDBOX_FIREWALL_SCRIPT = [
   "iptables -S OUTPUT",
   "ip6tables -S OUTPUT",
 ];
+// 레인 중계 줄. 방화벽 env에 MODEL_RELAY_IP가 있을 때만 프록시 줄 바로 뒤에 온다.
+const SANDBOX_FIREWALL_RELAY_LINE = 'iptables -A OUTPUT -d "$MODEL_RELAY_IP/32" -p tcp --dport "$MODEL_RELAY_PORT" -m conntrack --ctstate NEW -j ACCEPT';
+const firewallScript = (relay: boolean): string[] => {
+  const at = SANDBOX_FIREWALL_SCRIPT.findIndex((l) => l.includes("$PROXY_IP"));
+  return relay ? [...SANDBOX_FIREWALL_SCRIPT.slice(0, at + 1), SANDBOX_FIREWALL_RELAY_LINE, ...SANDBOX_FIREWALL_SCRIPT.slice(at + 1)] : SANDBOX_FIREWALL_SCRIPT;
+};
 const scriptLines = (args: unknown): string[] =>
   (Array.isArray(args) ? args : [])
     .join("\n")
@@ -735,6 +747,15 @@ export function checkSandbox(docs: Doc[]): Violation[] {
     const port = (d.obj.spec?.ports ?? [])[0]?.port;
     // 고정 IPv4 clusterIP·숫자 포트여야 init 규칙에 쓸 수 있다(None·빈 값이면 Service가 없는 것과 같다).
     if (typeof ip === "string" && /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && Number.isInteger(port)) proxies.set(context(d.origin), { ip, port, url: `http://${ip}:${port}` });
+  }
+  // 맥락·레인 → 레인 중계 Service 주소.
+  const relays = new Map<string, { ip: string; port: number; url: string }>();
+  for (const d of docs) {
+    const lane = MODEL_RELAY_LANES.find((l) => l.name === d.obj.metadata?.name);
+    if (!lane || d.obj.kind !== "Service" || nsOf(d) !== SANDBOX_NS) continue;
+    const ip = d.obj.spec?.clusterIP;
+    const port = (d.obj.spec?.ports ?? [])[0]?.port;
+    if (typeof ip === "string" && /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && Number.isInteger(port)) relays.set(`${context(d.origin)} ${lane.lane}`, { ip, port, url: `http://${ip}:${port}` });
   }
   out.push(...checkSandboxLaneSplit(docs, nsOf));
   let taskSeen = false;
@@ -772,11 +793,16 @@ export function checkSandbox(docs: Doc[]): Violation[] {
       if ((v?.projected?.sources ?? []).some((s: any) => s?.serviceAccountToken)) out.push({ rule: "sandbox", where, message: `projected 볼륨 ${v.name}에 serviceAccountToken을 넣지 않는다` });
     }
     const inits: any[] = spec.initContainers ?? [];
-    if (inits[0]?.name !== SANDBOX_FIREWALL || inits.filter((c) => c?.name === SANDBOX_FIREWALL).length !== 1) {
+    const isRelay = modelRelayOf(d) !== undefined;
+    if (!isRelay && (inits[0]?.name !== SANDBOX_FIREWALL || inits.filter((c) => c?.name === SANDBOX_FIREWALL).length !== 1)) {
       out.push({ rule: "sandbox", where, message: `첫 init 컨테이너가 ${SANDBOX_FIREWALL} 하나여야 한다(출력 차단 규칙)` });
     }
     const proxy = proxies.get(context(d.origin));
-    if (!proxy) out.push({ rule: "sandbox", where, message: "같은 렌더 맥락에 egress/egress-proxy Service(IPv4 clusterIP·포트)가 없다" });
+    if (!proxy && !isRelay) out.push({ rule: "sandbox", where, message: "같은 렌더 맥락에 egress/egress-proxy Service(IPv4 clusterIP·포트)가 없다" });
+    const workerLane = modelRelayWorkerLane(d);
+    const relay = workerLane ? relays.get(`${context(d.origin)} ${workerLane.lane}`) : undefined;
+    const envValue = (c: any, name: string) => (c?.env ?? []).find((e: any) => e?.name === name)?.value;
+    const firewallRelayIP = envValue(inits.find((c) => c?.name === SANDBOX_FIREWALL), "MODEL_RELAY_IP");
     const check = (c: any, init: boolean) => {
       const cw = `${where} container ${c.name}`;
       const sc = c.securityContext ?? {};
@@ -794,12 +820,13 @@ export function checkSandbox(docs: Doc[]): Violation[] {
       if (init && c.name === SANDBOX_FIREWALL) {
         const same = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((x, i) => x === b[i]);
         const args = Array.isArray(c.args) && c.args.length === 1 && typeof c.args[0] === "string" ? c.args : null;
-        if (!same(Array.isArray(c.command) ? c.command : [], SANDBOX_FIREWALL_COMMAND) || !args || !same(scriptLines(args), SANDBOX_FIREWALL_SCRIPT)) {
+        const withRelay = envNames.includes("MODEL_RELAY_IP");
+        if (!same(Array.isArray(c.command) ? c.command : [], SANDBOX_FIREWALL_COMMAND) || !args || !same(scriptLines(args), firewallScript(withRelay))) {
           out.push({ rule: "sandbox", where: cw, message: "방화벽 명령·규칙이 고정본(tools/ci/policy.ts SANDBOX_FIREWALL_SCRIPT)과 다르다" });
         }
         const mounts: any[] = c.volumeMounts ?? [];
         const vol = (spec.volumes ?? []).find((v: any) => v?.name === SANDBOX_FIREWALL_MOUNT.name);
-        const envOk = c.envFrom === undefined && [...envNames].sort().join(",") === "PROXY_IP,PROXY_PORT";
+        const envOk = c.envFrom === undefined && [...envNames].sort().join(",") === (withRelay ? "MODEL_RELAY_IP,MODEL_RELAY_PORT,PROXY_IP,PROXY_PORT" : "PROXY_IP,PROXY_PORT");
         const mountOk =
           mounts.length === 1 &&
           Object.keys(mounts[0] ?? {}).sort().join(",") === "mountPath,name" &&
@@ -812,10 +839,23 @@ export function checkSandbox(docs: Doc[]): Violation[] {
         if (proxy && (envOf("PROXY_IP") !== proxy.ip || envOf("PROXY_PORT") !== String(proxy.port))) {
           out.push({ rule: "sandbox", where: cw, message: `PROXY_IP·PROXY_PORT ${envOf("PROXY_IP")}:${envOf("PROXY_PORT")}가 egress-proxy Service ${proxy.ip}:${proxy.port}와 다르다` });
         }
+        if (withRelay && (!relay || envOf("MODEL_RELAY_IP") !== relay.ip || envOf("MODEL_RELAY_PORT") !== String(relay.port))) {
+          out.push({ rule: "sandbox", where: cw, message: `MODEL_RELAY_IP·MODEL_RELAY_PORT ${envOf("MODEL_RELAY_IP")}:${envOf("MODEL_RELAY_PORT")}가 이 레인 중계 Service ${relay ? `${relay.ip}:${relay.port}` : "(없음)"}와 다르다` });
+        }
       }
-      if (init || !proxy) return;
-      const env = envOf("HTTPS_PROXY");
-      if (env !== proxy.url) out.push({ rule: "sandbox", where: cw, message: `HTTPS_PROXY ${env}가 egress-proxy Service 주소 ${proxy.url}와 다르다` });
+      if (init || isRelay) return;
+      if (proxy) {
+        const env = envOf("HTTPS_PROXY");
+        if (env !== proxy.url) out.push({ rule: "sandbox", where: cw, message: `HTTPS_PROXY ${env}가 egress-proxy Service 주소 ${proxy.url}와 다르다` });
+      }
+      const url = envOf("MODEL_RELAY_URL");
+      if (envOf("WORKER_EXECUTOR") === "claude" && url === undefined) out.push({ rule: "sandbox", where: cw, message: "Claude 작업자(WORKER_EXECUTOR claude)에 MODEL_RELAY_URL이 없다(모델 호출은 레인 중계로만 간다)" });
+      if ((url === undefined) !== (firewallRelayIP === undefined)) out.push({ rule: "sandbox", where: cw, message: "MODEL_RELAY_URL과 방화벽 중계 줄(MODEL_RELAY_IP)은 함께 있어야 한다" });
+      if (url !== undefined) {
+        if (!relay || url !== relay.url) out.push({ rule: "sandbox", where: cw, message: `MODEL_RELAY_URL ${url}가 이 레인 중계 Service 주소 ${relay?.url ?? "(없음)"}와 다르다` });
+        const noProxy = `127.0.0.1,localhost,${relay?.ip ?? ""}`;
+        if (relay && envOf("NO_PROXY") !== noProxy) out.push({ rule: "sandbox", where: cw, message: `NO_PROXY ${envOf("NO_PROXY")}가 ${noProxy}가 아니다(중계 요청이 프록시로 간다)` });
+      }
     };
     for (const c of inits) check(c, true);
     for (const c of spec.containers ?? []) check(c, false);

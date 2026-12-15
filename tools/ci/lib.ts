@@ -127,6 +127,26 @@ export function errorLine(message: string): void {
   console.log(inActions ? `::error::${message.replaceAll("\n", "%0A")}` : `ERROR ${message}`);
 }
 
+// 레인 모델 중계(platform/sandbox templates/model-relay.yaml, 올리브 O27). policy.ts checkSandbox(방화벽 예외, 작업자 MODEL_RELAY_URL 대조)와
+// model-relay.ts(자격 분리, 고정본)가 이 목록 하나를 읽는다. 차트의 이름과 갈리면 중계가 방화벽 검사에 걸리고 작업자 대조가 Service를 찾지 못한다.
+export const MODEL_RELAY_NS = "sandbox";
+export const MODEL_RELAY_LANES = [
+  { lane: "chat", name: "model-relay-chat", secret: "model-relay-chat-credential", worker: "worker" },
+  { lane: "task", name: "model-relay-task", secret: "model-relay-task-credential", worker: "worker-task" },
+] as const;
+export type ModelRelayLane = (typeof MODEL_RELAY_LANES)[number];
+const nsOfDoc = (d: Doc) => d.obj.metadata?.namespace ?? d.ns;
+// 이 문서가 레인 중계 Deployment면 그 레인. 이름과 ns로만 가른다. 같은 이름의 다른 워크로드는 model-relay.ts 고정본 대조에 걸린다.
+export function modelRelayOf(d: Doc): ModelRelayLane | undefined {
+  if (d.obj.kind !== "Deployment" || nsOfDoc(d) !== MODEL_RELAY_NS) return undefined;
+  return MODEL_RELAY_LANES.find((l) => l.name === d.obj.metadata?.name);
+}
+// 이 문서가 레인 작업자 Deployment면 그 레인.
+export function modelRelayWorkerLane(d: Doc): ModelRelayLane | undefined {
+  if (d.obj.kind !== "Deployment" || nsOfDoc(d) !== MODEL_RELAY_NS) return undefined;
+  return MODEL_RELAY_LANES.find((l) => l.worker === d.obj.metadata?.name);
+}
+
 export type PodRef = { kind: "ConfigMap" | "Secret"; name: string };
 
 // 파드 스펙이 이름으로 가리키는 ConfigMap·Secret. 컨테이너 세 종류의 envFrom·env valueFrom과 볼륨·projected를 모두 본다.
