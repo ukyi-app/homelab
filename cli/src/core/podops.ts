@@ -276,16 +276,18 @@ function accountParts(doc: any): Pick<BotAdminReport, "accounts" | "paused" | "s
   return out;
 }
 
-// 작업자 자격 파일(rotate.md 3e 4단계). ns·Deployment·컨테이너·경로는 sandbox 차트의 고정 값이다.
+// 레인 모델 자격 파일(rotate.md 3e 4단계). 자격은 레인 모델 중계 파드에만 있다(platform/sandbox templates/model-relay.yaml).
+// ns·Deployment·컨테이너·경로는 sandbox 차트의 고정 값이다. 중계는 작업자 replicas와 상관없이 늘 하나라 exec 대상이 있다.
 const WORKER_NS = "sandbox";
-const WORKER_DEPLOY: Record<WorkerLane, string> = { chat: "worker", task: "worker-task" };
-const WORKER_DIR = "/run/worker-credential";
+const WORKER_DEPLOY: Record<WorkerLane, string> = { chat: "model-relay-chat", task: "model-relay-task" };
+const WORKER_CONTAINER = "relay";
+const WORKER_DIR = "/run/model-relay-credential";
 const workerPath = (file: string) => `${WORKER_DIR}/${file}`;
 const MARKER_PATH = workerPath(BOT_METHOD_KEY);
 const HASH12 = /^[0-9a-f]{12}$/;
 // 그 방식의 자격 파일과 방식 표시 파일을 함께 본다. 방식 표시 파일이 없으면 sha256sum이 그 줄만 빼고 1로 끝난다(아래에서 줄로 읽는다).
 export const workerHashArgv = (lane: WorkerLane, method: BotMethod) =>
-  ["kubectl", "-n", WORKER_NS, "exec", `deploy/${WORKER_DEPLOY[lane]}`, "-c", "worker", REQUEST_TIMEOUT, "--", "sha256sum", workerPath(BOT_WORKER_FILE[method]), MARKER_PATH];
+  ["kubectl", "-n", WORKER_NS, "exec", `deploy/${WORKER_DEPLOY[lane]}`, "-c", WORKER_CONTAINER, REQUEST_TIMEOUT, "--", "sha256sum", workerPath(BOT_WORKER_FILE[method]), MARKER_PATH];
 // sha256sum 출력에서 경로별 앞 12자.
 function sums(stdout: string): Map<string, string> {
   const out = new Map<string, string>();
@@ -369,7 +371,7 @@ export function botWrite(exec: Exec, k8s: KubeRead, pollMs = 2_000): BotWrite {
       for (;;) {
         for (const lane of lanes) {
           if (seen[lane]) continue;
-          // 실패(파드 교체 중, worker-task의 exec가 정리 sweep에 죽음)는 기다림의 일부다. 다음 바퀴에 다시 본다.
+          // 실패(파드 교체 중)는 기다림의 일부다. 다음 바퀴에 다시 본다.
           // 종료 코드는 보지 않는다. 방식 표시 파일이 없으면(sandbox 배포 전 Secret) sha256sum이 1로 끝나도 자격 줄은 있다.
           const r = exec(workerHashArgv(lane, method), { timeoutMs: 30_000 });
           if (r.errKind || r.code === null) continue;

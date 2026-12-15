@@ -1563,7 +1563,7 @@ VM 시험(시나리오 13, 설계 E8 VM 격리)도 같은 순서다. 다른 점�
   - `database/pg-role-<앱>`: type `kubernetes.io/basic-auth`, 라벨 `cnpg.io/reload: "true"`, 키 `username`(앱 이름 글자)·`password`(그대로). 원천 `platform/charts/app-data/templates/postgres.yaml` 23~34행. **type은 바꿀 수 없는 필드다.** Opaque로 만들면 ESO가 넘겨받을 때 type을 바꾸려다 갱신이 거절된다(ESO 같은 파일 91~94행). 지도가 type을 정하니 4) 블록 밖에서 손으로 만들지 않는다.
 - 렌더는 앱마다 `chartVersion`의 태그 차트로 한다(`tools/ci/render.ts`). 위 행 번호는 지금 main의 차트다.
 
-**작업 레인이 켜져 있다.** 이 절의 숫자는 `platform/sandbox/values.yaml`의 `task.enabled: true` 기준이다. 지도의 sandbox 항목은 `sandbox/worker-credential-claude-subscription`과 `sandbox/worker-task-credential-claude-subscription` 둘이고, 항목마다 키가 셋이다: 구독 토큰 `CLAUDE_CODE_OAUTH_TOKEN`, API 키 `ANTHROPIC_API_KEY`, 방식 표시 `CLAUDE_AUTH_METHOD`(`platform/sandbox/values.yaml`의 `worker.profile.methods`). 작업 레인 항목은 앞의 둘을 `/apps/homelab-bot/worker/CLAUDE_CODE_OAUTH_TOKEN_TASK`·`ANTHROPIC_API_KEY_TASK`에서 읽고, 방식 표시는 두 항목이 같은 `/apps/homelab-bot/worker/CLAUDE_AUTH_METHOD`를 읽는다. 두 항목이 같은 방식 표시 경로를 읽어 내보내기 경로 수는 Secret 키 수보다 하나 적다. canary는 sandbox 항목 전부에 들어가므로 VM 시험의 "ESO가 바꾼 항목"도 둘이다. 작업 레인을 끄는 PR과 인증 방식 키를 빼는 PR은 4) 블록의 canary 검사(sandbox 항목 둘, 항목마다 키 셋)를 같은 PR에서 고친다. 개수는 지도에서 나오므로 고칠 것이 없다. PVC `worker-task-state`는 백업하지 않는다. 디스크를 잃으면 진행 중 작업의 세션이 없으므로 봇이 명시 실패로 두고 사람이 retry한다. 새 노드에서는 root apply 전에 `sudo host/install.sh --cluster <이름> --task-state-volume`으로 빈 볼륨을 만든다(bootstrap.md 1절). 이미지가 남은 노드에서는 다시 포맷하지 않고 그대로 쓴다. UUID 기록(`/var/lib/taskstate/volume.uuid`)만 잃었으면 설치기가 멈춘다. 그 이미지를 버릴지 사람이 정한다.
+**작업 레인이 켜져 있다.** 이 절의 숫자는 `platform/sandbox/values.yaml`의 `task.enabled: true` 기준이다. 지도의 sandbox 항목은 넷이다. 레인 모델 중계 자격 `sandbox/model-relay-chat-credential`·`sandbox/model-relay-task-credential`은 항목마다 키가 셋이다: 구독 토큰 `CLAUDE_CODE_OAUTH_TOKEN`, API 키 `ANTHROPIC_API_KEY`, 방식 표시 `CLAUDE_AUTH_METHOD`(`platform/sandbox/values.yaml`의 `worker.profile.methods`). 작업자 Secret `sandbox/worker-credential-claude-subscription`·`sandbox/worker-task-credential-claude-subscription`은 방식 표시 하나다(올리브 O27: 레인 자격은 중계에만 있다). 작업 레인 중계 항목은 토큰·API 키를 `/apps/homelab-bot/worker/CLAUDE_CODE_OAUTH_TOKEN_TASK`·`ANTHROPIC_API_KEY_TASK`에서 읽고, 방식 표시는 네 항목이 같은 `/apps/homelab-bot/worker/CLAUDE_AUTH_METHOD`를 읽는다. 그래서 sandbox의 Secret 키 8개가 내보내기 경로 5개를 읽는다. Infisical 경로는 중계가 생기기 전과 같아, 그 전에 뜬 내보내기도 4)에 쓸 수 있다. canary는 토큰 키가 있는 중계 항목 둘에만 들어가므로 VM 시험의 "ESO가 바꾼 항목"도 둘이다. 작업 레인을 끄는 PR과 인증 방식 키를 빼는 PR은 4) 블록의 canary 검사(sandbox 항목의 키 집합)를 같은 PR에서 고친다. 개수는 지도에서 나오므로 고칠 것이 없다. PVC `worker-task-state`는 백업하지 않는다. 디스크를 잃으면 진행 중 작업의 세션이 없으므로 봇이 명시 실패로 두고 사람이 retry한다. 새 노드에서는 root apply 전에 `sudo host/install.sh --cluster <이름> --task-state-volume`으로 빈 볼륨을 만든다(bootstrap.md 1절). 이미지가 남은 노드에서는 다시 포맷하지 않고 그대로 쓴다. UUID 기록(`/var/lib/taskstate/volume.uuid`)만 잃었으면 설치기가 멈춘다. 그 이미지를 버릴지 사람이 정한다.
 
 **한계: 라이브 실행은 앱 0개 때뿐이다.** 2026-10-29 VM 시험은 등록 앱이 없을 때였다. 앱 경로(앱·데이터 차트 몫, template 조합, 앱 ns 미리 만들기)는 로컬 렌더·fixture·Go 템플릿 대조로만 봤고 VM에서 손 Secret을 만들어 넘겨받기까지 재지 않았다 [미확인]. 공유 차트·ApplicationSet 생성 Application 경로도 라이브로 보지 않았다(ci가 templatePatch를 sprig v3.3.0으로 실행해 끄면 ExternalSecret이 0개인지만 본다). 지도가 다루는 template은 공유 차트가 쓰는 두 꼴(`{{ .<키> }}`, `{{ .<키> | urlquery | replace "+" "%20" }}`)뿐이고, 그 밖의 모양(dataFrom, templateFrom, 다른 템플릿 함수, immutable, remoteRef의 key 밖 필드)은 지도와 ci가 멈춘다. 그런 차트를 들이려면 `tools/ci/hand-secrets.ts`에 ESO 동작을 더하고 fixture를 함께 둔다.
 
@@ -1596,7 +1596,7 @@ jq -r '.[] | "  \(.ns)/\(.target) \(.creationPolicy)\(if .type then " " + .type 
 EOF
 ```
 
-출력 첫 줄은 "지도: 손 Secret N개(Merge 1), 키 K개, 내보내기 경로 P개"이고, 그 뒤에 대상마다 한 줄(ns/이름, 정책·type, Secret 키)이다. 숫자는 그때의 렌더가 정한다. 2026-12-15 로컬 렌더(main `a994fec`, 클러스터 접속 없음): `prod` 14개(Owner 13, Merge 1), 키 35개, 내보내기 경로 32개. `vm` 19개, 키 40개, 경로 37개(`prod`에 VM에서 켠 올리브 몫 `olive-control`·`olive-diagnosis`·`olive-reader` 다섯이 더해진다). 둘 다 앱 몫 셋 `app-homelab-bot/homelab-bot-app`(Opaque, 키 10)·`app-homelab-bot/homelab-bot-db`(Opaque, `DATABASE_URL`)·`database/pg-role-homelab-bot`(`kubernetes.io/basic-auth`, 라벨 `cnpg.io/reload`, `username`·`password`)을 담는다. 경로가 키보다 적은 것은 sandbox 두 항목의 방식 표시, `<앱>-db`와 `pg-role-<앱>`의 비밀번호가 같은 경로를 읽고 `username`은 글자라서다.
+출력 첫 줄은 "지도: 손 Secret N개(Merge 1), 키 K개, 내보내기 경로 P개"이고, 그 뒤에 대상마다 한 줄(ns/이름, 정책·type, Secret 키)이다. 숫자는 그때의 렌더가 정한다. 2026-12-16 로컬 렌더(올리브 O27 모델 중계 변경, 클러스터 접속 없음): `prod` 16개(Owner 15, Merge 1), 키 37개, 내보내기 경로 32개. `vm` 21개, 키 42개, 경로 37개(`prod`에 VM에서 켠 올리브 몫 `olive-control`·`olive-diagnosis`·`olive-reader` 다섯이 더해진다). 둘 다 앱 몫 셋 `app-homelab-bot/homelab-bot-app`(Opaque, 키 10)·`app-homelab-bot/homelab-bot-db`(Opaque, `DATABASE_URL`)·`database/pg-role-homelab-bot`(`kubernetes.io/basic-auth`, 라벨 `cnpg.io/reload`, `username`·`password`)을 담는다. 경로가 키보다 적은 것은 sandbox 네 항목의 방식 표시, `<앱>-db`와 `pg-role-<앱>`의 비밀번호가 같은 경로를 읽고 `username`은 글자라서다.
 
 옛 기록: 2026-10-29 시험은 그때의 인라인 스크립트(앱 0개, template 없는 모양만 받음)를 저장소 밖에 두고 돌렸고, 운영 클러스터의 ExternalSecret(읽기만)에서 같은 모양을 만들어 정렬·대조해 같았다. 2026-10-30 `vm`·`prod` 로컬 렌더 결과도 그때 지도와 같았다. 둘 다 작업 레인 항목이 없던 때라 10개, 키 17개였다.
 
@@ -1655,11 +1655,11 @@ EOF
 
 **4) 손 Secret(root apply 전).** `argocd-secret`이 있어야 두 키를 합칠 수 있어 Argo CD 설치 뒤, 첫 소비자보다 먼저 있어야 해서 root apply 전이다. 대상 ns는 이 블록이 먼저 만든다. 플랫폼 ns는 root의 namespaces(wave -9)가 나중에 PSA 라벨을 붙여 넘겨받는다(3절 3단계의 `database`와 같은 방식). 앱 ns(`app-<앱>`)는 ApplicationSet apps가 `CreateNamespace`와 `managedNamespaceMetadata`로 만드는 ns인데, Argo CD는 `managedNamespaceMetadata`가 있으면 이미 있는 ns에도 그 라벨·주석을 server-side apply로 넣는다(v3.6.6 `controller/sync_namespace.go` 21~35행. 라이브로는 보지 않았다 [미확인]). 5)에서 앱 ns의 PSA 라벨 셋(`pod-security.kubernetes.io/enforce·audit·warn=restricted`)을 확인한다. root apply 뒤에 넣으면 첫 소비자(wave -5: cloudflared·tailscale·adguard)가 `CreateContainerConfigError`·볼륨 대기에 들고, Deployment는 `progressDeadlineSeconds`(이 저장소는 모두 기본 600초) 뒤 Degraded가 된다. 그때 root가 sync를 실패로 끝내고 재시도하는지는 확인하지 않았다. 먼저 넣으면 이 경합이 없다.
 
-- VM 시험: **canary.** sandbox 작업자 자격 Secret 둘(지도에서 ns `sandbox` 항목, 지금 `worker-credential-claude-subscription`과 `worker-task-credential-claude-subscription`)의 `CLAUDE_CODE_OAUTH_TOKEN` 값만 비밀이 아닌 고정 문자열 `u40-canary-not-a-real-token`으로 바꿔 넣는다(`vm`에서만). 켠 뒤 그 해시가 내보내기 값으로 바뀌면 ESO가 data를 실제로 썼다는 직접 증거다. 나머지는 값이 같아 ESO가 아무것도 쓰지 않아도 해시가 같다.
-  - **canary는 작업자가 받는 토큰 모양이어야 한다.** 앞뒤 공백을 뺀 인쇄 가능한 ASCII 한 줄, 공백 없이 16~8192자다. 모양이 틀리면 VM 작업자가 `credential_invalid`로 종료 1 → CrashLoop → Degraded가 되어 root가 wave -2에서 멈추고 5)가 실패한다.
-  - 키를 더하지 않고 있는 키의 값만 바꾼다. 스냅숏 해시는 지도 키만 보지만 `keys=map`은 Secret의 키 집합 전체를 본다. 여분 키가 있으면 `hand`·`before`가 `keys!=map`이고, 넘겨받을 때 ESO가 여분 키를 지우는지는 라이브로 보지 않았다 [미확인](6)의 소스 근거는 data를 통째로 바꿔 쓴다고 읽는다). 블록은 지도의 sandbox 항목이 둘이 아니거나 항목마다 키가 `ANTHROPIC_API_KEY`·`CLAUDE_AUTH_METHOD`·`CLAUDE_CODE_OAUTH_TOKEN` 셋이 아니면 쓰기 전에 멈춘다. canary는 구독 토큰 자리에만 넣는다. VM의 방식 표시는 `subscription`이라(bootstrap.md 2.2 vm 1단계) 작업자가 실제로 읽는 자격이 canary다. 실행기 프로필이나 인증 방식 키를 바꾸면 canary 값과 이 검사도 그 자격의 모양·키로 함께 바꾼다.
+- VM 시험: **canary.** sandbox 모델 중계 자격 Secret 둘(지도에서 ns `sandbox`이고 `CLAUDE_CODE_OAUTH_TOKEN`을 든 항목, 지금 `model-relay-chat-credential`과 `model-relay-task-credential`)의 `CLAUDE_CODE_OAUTH_TOKEN` 값만 비밀이 아닌 고정 문자열 `u40-canary-not-a-real-token`으로 바꿔 넣는다(`vm`에서만). 켠 뒤 그 해시가 내보내기 값으로 바뀌면 ESO가 data를 실제로 썼다는 직접 증거다. 나머지는 값이 같아 ESO가 아무것도 쓰지 않아도 해시가 같다.
+  - **canary는 중계가 받는 토큰 모양이어야 한다.** 앞뒤 공백을 뺀 인쇄 가능한 ASCII 한 줄, 공백 없이 16~8192자다(작업자가 받던 모양과 같은 봇 규칙). 모양이 틀리면 VM 중계가 `/healthz`에서 Ready가 되지 못해 sandbox가 Degraded가 되고 root가 wave -2에서 멈추며 5)가 실패한다.
+  - 키를 더하지 않고 있는 키의 값만 바꾼다. 스냅숏 해시는 지도 키만 보지만 `keys=map`은 Secret의 키 집합 전체를 본다. 여분 키가 있으면 `hand`·`before`가 `keys!=map`이고, 넘겨받을 때 ESO가 여분 키를 지우는지는 라이브로 보지 않았다 [미확인](6)의 소스 근거는 data를 통째로 바꿔 쓴다고 읽는다). 블록은 지도의 sandbox 항목 키 집합이 중계 둘(`ANTHROPIC_API_KEY`·`CLAUDE_AUTH_METHOD`·`CLAUDE_CODE_OAUTH_TOKEN`)과 작업자 둘(`CLAUDE_AUTH_METHOD`)이 아니면 쓰기 전에 멈춘다. canary는 구독 토큰 자리에만 넣는다. VM의 방식 표시는 `subscription`이라(bootstrap.md 2.2 vm 1단계) 중계가 실제로 읽는 자격이 canary다. 실행기 프로필이나 인증 방식 키를 바꾸면 canary 값과 이 검사도 그 자격의 모양·키로 함께 바꾼다.
   - 켠 뒤 ESO가 값을 내보내기 값으로 바꾸면 작업자는 파드 재시작 없이 다음 실행부터 새 값을 읽는다(실행마다 파일을 다시 읽는다). 6)의 "재시작 수 바뀐 것 0" 판정과 맞는다.
-- **방식 표시.** 손 Secret에는 내보내기의 `CLAUDE_AUTH_METHOD` 값이 그대로 들어가고 작업자는 그 방식으로 돈다(실행마다 표시가 고른 자격 하나만 실행 env에 넣는다, 봇 `src/credentials.ts` `MethodEnvCredential`). `subscription`이면 구독 토큰, `api`면 API 키 자리가 실제 값이어야 하고, 고른 쪽이 `unset`이면 작업자가 기동하지 못해 5)에서 sandbox가 Degraded다. 내보내기에 방식 표시가 없으면(인증 방식 키 전 내보내기) 이 블록이 `missing`으로 멈춘다. 작업자만 보면 표시 파일이 없을 때 구독으로 돌지만, 그렇게 만든 손 Secret은 키 집합이 지도와 달라 스냅숏이 `keys!=map`이고 넘겨받기를 판정하지 못한다. 지도를 고쳐 돌리지 않고 새 내보내기를 쓴다.
+- **방식 표시.** 손 Secret 넷에는 내보내기의 `CLAUDE_AUTH_METHOD` 값이 그대로 들어가고 중계는 그 방식의 자격 하나만 업스트림에 넣는다. `subscription`이면 구독 토큰, `api`면 API 키 자리가 실제 값이어야 하고, 고른 쪽이 `unset`이면 중계가 Ready가 되지 못해 5)에서 sandbox가 Degraded다. 내보내기에 방식 표시가 없으면(인증 방식 키 전 내보내기) 이 블록이 `missing`으로 멈춘다. 작업자만 보면 표시 파일이 없을 때 구독으로 돌지만, 그렇게 만든 손 Secret은 키 집합이 지도와 달라 스냅숏이 `keys!=map`이고 넘겨받기를 판정하지 못한다. 지도를 고쳐 돌리지 않고 새 내보내기를 쓴다.
 - 실제 복구(`prod`): sandbox 파드는 내보내기의 자격 모양만 보고 Ready가 된다(모델 호출 없음). 방식 표시가 `api`면 API 키로 돌아 아래 토큰 만료와 상관없고, 키를 철회했으면 첫 실행이 인증 멈춤, 크레딧이 없으면 결제 멈춤이다(owner가 Console에서 풀거나 `homelab bot account use`로 바꾼다). 아래는 `subscription`일 때다. 장기 토큰이라 Codex 시드처럼 갱신으로 낡지는 않지만, 내보내기 뒤 철회·재발급했거나 만료(발급 뒤 1년)됐으면 첫 대화가 `auth_expired`다. 그때는 새 토큰을 발급해 Infisical에 넣고, 장애가 끝나 ESO가 넘겨받으면 반영된다. 이 경우 6) 판정에서 이 항목은 `hash!=expected`로 나온다(내보내기와 Infisical 값이 달라서다. 넘겨받기 실패가 아니다).
 - VM 시험: Alertmanager 수신자 Secret 둘(`alertmanager-healthchecks`, `alertmanager-telegram`)은 optional 볼륨이고 Alertmanager가 보낼 때 파일을 읽어, 값이 틀려도 파드는 뜨고 그 전송만 실패한다. **알림 판정을 안 하면 `homelab-dev`의 그 키에 가짜 값(`.invalid` 주소 등)을 넣는 것으로 충분하다**(2026-10-29 시험은 시험 체크·봇을 만들지 않았다).
 
@@ -1670,11 +1670,11 @@ export KUBECONFIG=~/.kube/$ctx.yaml
 host/verify.sh --cluster "$CLUSTER" --identity   # 다른 클러스터에서 돌면 그 클러스터의 Secret을 덮는다. 이 줄을 빼지 않는다
 : "${U40_DIR:?U40_DIR가 비었다(저장소 밖 0700 폴더)}"
 map="$U40_DIR/map.json"; exp="$U40_DIR/$project-export.age"
-# canary는 작업자가 받는 토큰 모양(인쇄 가능한 ASCII 한 줄, 공백 없이 16자 이상)이어야 한다. 틀리면 VM 작업자가 credential_invalid로 멈춘다
+# canary는 중계가 받는 토큰 모양(인쇄 가능한 ASCII 한 줄, 공백 없이 16자 이상)이어야 한다. 틀리면 VM 중계가 Ready가 되지 못한다
 if [ "$CLUSTER" = vm ]; then canary=u40-canary-not-a-real-token; else canary=; fi
-# canary는 sandbox 항목(작업자 자격 Secret 둘)의 있는 키 값만 바꾼다. 키를 더하면 스냅숏이 keys!=map이 된다
-[ -z "$canary" ] || [ "$(jq -c '[.[] | select(.ns == "sandbox") | .data | keys]' "$map")" = '[["ANTHROPIC_API_KEY","CLAUDE_AUTH_METHOD","CLAUDE_CODE_OAUTH_TOKEN"],["ANTHROPIC_API_KEY","CLAUDE_AUTH_METHOD","CLAUDE_CODE_OAUTH_TOKEN"]]' ] \
-  || { echo "지도의 sandbox 항목이 인증 방식 키 셋(ANTHROPIC_API_KEY·CLAUDE_AUTH_METHOD·CLAUDE_CODE_OAUTH_TOKEN)씩 둘이 아니다(canary 자리, 프로필·키가 바뀌었으면 canary도 바꾼다)"; exit 1; }
+# canary는 sandbox 항목 중 토큰 키가 있는 것(중계 자격 Secret 둘)의 있는 키 값만 바꾼다. 키를 더하면 스냅숏이 keys!=map이 된다
+[ -z "$canary" ] || [ "$(jq -c '[.[] | select(.ns == "sandbox") | .data | keys] | sort' "$map")" = '[["ANTHROPIC_API_KEY","CLAUDE_AUTH_METHOD","CLAUDE_CODE_OAUTH_TOKEN"],["ANTHROPIC_API_KEY","CLAUDE_AUTH_METHOD","CLAUDE_CODE_OAUTH_TOKEN"],["CLAUDE_AUTH_METHOD"],["CLAUDE_AUTH_METHOD"]]' ] \
+  || { echo "지도의 sandbox 항목이 중계 둘(ANTHROPIC_API_KEY·CLAUDE_AUTH_METHOD·CLAUDE_CODE_OAUTH_TOKEN)과 작업자 둘(CLAUDE_AUTH_METHOD)이 아니다(canary 자리, 프로필·키가 바뀌었으면 canary도 바꾼다)"; exit 1; }
 [ "$(jq -c '[.[] | select(.creationPolicy == "Merge") | .ns + "/" + .target]' "$map")" = '["argocd/argocd-secret"]' ] \
   || { echo "Merge 대상이 argocd/argocd-secret 하나가 아니다"; exit 1; }
 # Owner 대상이 이미 있으면 멈춘다. 다시 돌릴 때 ESO가 넘겨받은 Secret을 덮지 않게
@@ -1693,7 +1693,7 @@ age -d "$exp" \
   | bun tools/ci/hand-secrets.ts secrets "$map" "$project" "$env" ${canary:+"$canary"} \
   | kubectl apply --server-side --field-manager=u40-hand -f - 2>/dev/null \
   || { echo "손 Secret 만들기 실패(위에 조립 단계의 이유가 없으면 kubectl 쪽이다. 그 문구는 값을 담을 수 있어 버렸다)" >&2; exit 1; }
-echo "손 Secret: Owner $(jq '[.[] | select(.creationPolicy == "Owner")] | length' "$map")개 만듦${canary:+(sandbox 작업자 자격 둘은 canary)}, argocd-secret에 두 키 합침"
+echo "손 Secret: Owner $(jq '[.[] | select(.creationPolicy == "Owner")] | length' "$map")개 만듦${canary:+(sandbox 중계 자격 둘은 canary)}, argocd-secret에 두 키 합침"
 EOF
 ```
 
@@ -1763,7 +1763,7 @@ EOF
 
 **6) 장애가 끝나면 켜는 PR, 넘겨받기 확인.**
 
-1. 스냅숏 `PHASE=before`를 돌리고, 아래 블록으로 내보내기의 기대 해시와 쓰는 파드의 재시작 수를 남긴다(암호문구 한 번). 기대 해시는 스냅숏과 같은 꼴(키 정렬, 값 base64, `jq -c` 한 줄 + 개행)로 계산하고, 값은 셸 변수와 파이프에만 있다. 통과: before와 대조해 다른 것 없음(VM 시험은 canary인 sandbox 작업자 자격 Secret 둘만 다름). 다른 것이 있으면 내보내기와 손 Secret이 다른 것이니 켜기 전에 원인을 본다. 2026-10-29(작업 레인 항목 전): 10개 중 canary 하나만 다름, 손 Secret ns 파드 27개 재시작 합 0.
+1. 스냅숏 `PHASE=before`를 돌리고, 아래 블록으로 내보내기의 기대 해시와 쓰는 파드의 재시작 수를 남긴다(암호문구 한 번). 기대 해시는 스냅숏과 같은 꼴(키 정렬, 값 base64, `jq -c` 한 줄 + 개행)로 계산하고, 값은 셸 변수와 파이프에만 있다. 통과: before와 대조해 다른 것 없음(VM 시험은 canary인 sandbox 중계 자격 Secret 둘만 다름). 다른 것이 있으면 내보내기와 손 Secret이 다른 것이니 켜기 전에 원인을 본다. 2026-10-29(작업 레인 항목 전): 10개 중 canary 하나만 다름, 손 Secret ns 파드 27개 재시작 합 0.
 
    ```bash
    CLUSTER=vm bash -euo pipefail <<'EOF'
@@ -1785,7 +1785,7 @@ EOF
      '.items[] | select(.metadata.namespace | IN($ns[])) | "\(.metadata.namespace)/\(.metadata.name)\t\(.metadata.uid)\t\([.status.containerStatuses[]?.restartCount] | add // 0)"' \
      | LC_ALL=C sort >"$D/restarts-before.tsv"
    echo "파드 기록: $(wc -l <"$D/restarts-before.tsv")개, 재시작 합 $(awk -F'\t' '{s+=$3} END{print s+0}' "$D/restarts-before.tsv")"
-   # before 해시와 기대 해시 대조. VM 시험은 canary(sandbox ns의 작업자 자격 Secret 둘)만 달라야 한다
+   # before 해시와 기대 해시 대조. VM 시험은 canary(sandbox ns의 중계 자격 Secret 둘)만 달라야 한다
    join -t $'\t' <(cut -f1,3 "$D/snap-before.tsv" | LC_ALL=C sort) <(LC_ALL=C sort "$D/expected.tsv") \
      | awk -F'\t' '{ s = ($2 == $3) ? "같음" : "다름"; print $1, s; if ($2 != $3) d = d " " $1; n++ } END { print "대조 " n "개, 다름:" (d ? d : " 없음") }'
    EOF
@@ -1812,6 +1812,7 @@ EOF
      ns=${id%/*}; name=${id#*/}
      es=$(jq -r --arg ns "$ns" --arg n "$name" '.[] | select(.ns == $ns and .target == $n) | .es' "$D/map.json")
      pol=$(jq -r --arg ns "$ns" --arg n "$name" '.[] | select(.ns == $ns and .target == $n) | .creationPolicy' "$D/map.json")
+     can=$(jq -r --arg ns "$ns" --arg n "$name" '.[] | select(.ns == $ns and .target == $n) | .data | has("CLAUDE_CODE_OAUTH_TOKEN")' "$D/map.json")
      IFS=$'\t' read -r _ buid bh _ _ _ _ < <(grep -P "^\Q$id\E\t" "$D/snap-before.tsv")
      exp=$(awk -F'\t' -v k="$id" '$1 == k {print $2}' "$D/expected.tsv")
      st=$(kubectl -n "$ns" get externalsecret "$es" -o json 2>/dev/null | jq -r '[.status.conditions[]? | select(.type == "Ready") | "\(.status)/\(.reason)"] | first // "none"')
@@ -1823,8 +1824,8 @@ EOF
      if [ "$pol" = Owner ]; then
        [ "$own" = "ExternalSecret/$es" ] || why="$why owner=$own"
        [ "$keys" = keys=map ] || why="$why $keys"
-       # canary는 VM 시험에만 있다. 켜기 전 해시가 내보내기 값과 달라야 ESO가 data를 쓴 증거가 된다
-       if [ "$CLUSTER" = vm ] && [ "$ns" = sandbox ]; then [ "$bh" != "$exp" ] || why="$why canary-before-same"
+       # canary는 VM 시험의 sandbox 토큰 항목(중계 자격)에만 있다. 켜기 전 해시가 내보내기 값과 달라야 ESO가 data를 쓴 증거가 된다
+       if [ "$CLUSTER" = vm ] && [ "$ns" = sandbox ] && [ "$can" = true ]; then [ "$bh" != "$exp" ] || why="$why canary-before-same"
        else [ "$bh" = "$h" ] || why="$why before!=after"; fi
      else
        [ "$own" = none ] || why="$why owner=$own"
