@@ -51,9 +51,12 @@ spec:
             type: ClusterIP
         ports:
           # TLS는 Cloudflare 가장자리에서 끝난다. 터널 안쪽은 평문 HTTP 하나다.
-          # 기동 때 양자 내성 키 교환 경고가 둘 나온다. TLS options "default"는 TLS를 받는 엔트리포인트가 있어야 쓰이고
-          # (아래 websecure는 내지 않는다), servers transport "default@internal"은 HTTPS로 보내는 백엔드가 있어야 쓰인다.
-          # 그런 엔트리포인트나 백엔드를 더할 때 minVersion·curvePreferences를 정한다.
+          # 양자 내성 키 교환 경고(TLS options "default", servers transport "default@internal")는 쓰이는지와 상관없이
+          # 기본값에도 나오고, TLS options 쪽은 동적 설정이 바뀔 때마다 다시 나온다(v3.8.2 pkg/tls/tlsmanager.go
+          # UpdateConfigs). 엔트리포인트를 줄여도 사라지지 않고, 없애려면 TLS 1.3과 PQ 곡선만 허용해 PQ를 못 하는 상대를 거절해야 한다.
+          # "default"는 아래 websecure(파드 8443, TLS)에 붙지만 Service에 내지 않고 파드에서 오는 8443은 아래 NetworkPolicy가 막는다.
+          # "default@internal"은 HTTPS로 보내는 백엔드(Service 포트 443 또는 이름이 https로 시작, v3.8.2
+          # ingress/kubernetes.go getProtocol)가 있어야 쓰인다. 그런 엔트리포인트나 백엔드를 열 때 minVersion·curvePreferences를 정한다.
           # 라우터가 기본으로 web에만 붙게 한다. 차트의 websecure 엔트리포인트를 없애려면 값에 null을 넣어야 하는데,
           # Application valuesObject의 null은 root sync에서 지워져(merge patch의 null은 키 삭제) selfHeal이 계속 다시 넣는다.
           # 그래서 websecure는 Service에 내지 않고 라우터도 붙지 않게만 둔다.
