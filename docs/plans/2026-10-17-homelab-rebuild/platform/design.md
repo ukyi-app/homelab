@@ -759,7 +759,7 @@ homelab/                          (목표 예시)
 | 구성 요소 | 선택 | 버전 | 고정 방식 | 순서 | 준비 확인 |
 |---|---|---|---|---|---|
 | OS | Ubuntu 26.04.1 LTS 유지(D-12) | 26.04.1(실측) | 해당 없음 | E2 시작 | `lsb_release -d` |
-| k3s | 단일 서버, 내장 Traefik·metrics-server 끔. servicelb·local-path·CoreDNS·flannel·kube-router netpol은 유지 | v1.36.7+k3s1(stable)[S50][S56] | `host/versions.env`의 `INSTALL_K3S_VERSION` + `host/k3s-config.yaml` | E2 호스트 | `kubectl get node -o wide` Ready, `k3s --version` |
+| k3s | 단일 서버, 내장 Traefik·metrics-server·Gateway API CRD 끔. servicelb·local-path·CoreDNS·flannel·kube-router netpol은 유지 | v1.37.3+k3s1(stable)[S50][S56] | `host/versions.env`의 `INSTALL_K3S_VERSION` + `host/k3s-config.yaml` | E2 호스트 | `kubectl get node -o wide` Ready, `k3s --version` |
 | Argo CD | 공식 install.yaml을 Kustomize base로, 자기 관리 | v3.5.5(3.5는 Kubernetes 1.33~1.36 시험)[S60][S61] | Kustomize 원격 base URL의 태그 | wave -10 | `kubectl -n argocd get deploy,sts` 전부 Ready, root Application Synced·Healthy |
 | 플랫폼 ns | ns·PSA 라벨 선언 | 해당 없음 | Git | -9 | `kubectl get ns -L pod-security.kubernetes.io/enforce` |
 | External Secrets Operator | Infisical provider, Universal Auth | v2.15.0, chart 2.15.0(지원 표의 Kubernetes 1.37)[S20][S24] | Application의 chart semver | -8 operator, -7 ClusterSecretStore | `kubectl get clustersecretstore` 모두 `Ready=True`(E3 뒤 `infisical-platform`·`infisical-apps` 둘, E4b 뒤 `infisical-sandbox` 포함 셋) |

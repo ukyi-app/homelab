@@ -20,6 +20,7 @@ tls-san:
 disable:
   - traefik                      # Argo CD가 관리하는 Traefik을 따로 둔다
   - metrics-server               # Grafana가 대신한다(kubectl top 없음)
+  - gateway-api-crd              # k3s 1.37부터 따로 까는 Gateway API CRD. Traefik 값은 그 CRD가 없다는 전제다. 1.36은 모르는 이름을 그냥 넘긴다
 secrets-encryption: true
 write-kubeconfig-mode: "0600"    # kubeconfig에는 cluster-admin 자격이 있다
 kubelet-arg:
