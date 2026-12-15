@@ -1,0 +1,24 @@
+# check: chart-image
+# expect: fail
+# rule: chart-image
+# match: 이미지 태그가 v0.30.0(차트 v0.30.0의 이미지)가 아니다: v0.29.0
+# 승인 규칙 플러그인 차트만 올린 꼴.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cert-manager-approver-policy
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://charts.jetstack.io
+    chart: cert-manager-approver-policy
+    targetRevision: v0.30.0
+    helm:
+      valuesObject:
+        image:
+          # renovate: image=quay.io/jetstack/cert-manager-approver-policy:v0.29.0
+          digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cert-manager
