@@ -17,9 +17,11 @@ spec:
     helm:
       valuesObject:
         image:
+          # renovate: image=ghcr.io/external-secrets/external-secrets
           tag: v2.13.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         webhook:
           image:
+            # renovate: image=ghcr.io/external-secrets/external-secrets
             tag: v2.13.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         certController:
           resources:

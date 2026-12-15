@@ -1,0 +1,28 @@
+# check: chart-image
+# expect: fail
+# rule: chart-image
+# match: (# renovate: image=ghcr.io/cloudnative-pg/plugin-barman-cloud
+# 표시 줄에 태그까지 적은 꼴(image=<이름>:<태그>) 바로 아래 tag: 줄. digest: 줄을 기대하는 식에도, 태그 없는 표시 줄 식에도
+# 걸리지 않아 Renovate가 이미지를 찾지 못한다(Renovate #1547에서 차트만 오른 까닭).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cnpg-operator
+  namespace: argocd
+spec:
+  project: platform
+  sources:
+    - repoURL: https://cloudnative-pg.io/charts
+      chart: plugin-barman-cloud
+      targetRevision: 0.9.0
+      helm:
+        valuesObject:
+          image:
+            # renovate: image=ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0
+            tag: v0.16.0@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+          sidecarImage:
+            # renovate: image=ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0
+            tag: v0.16.0@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cnpg-system

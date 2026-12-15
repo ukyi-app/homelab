@@ -1,0 +1,33 @@
+# check: chart-image
+# expect: pass
+# 대조군: CNPG 차트 0.30.0(operator 1.31.0)과 plugin 차트 0.9.0(plugin·sidecar v0.16.0). 각 값 바로 위에 태그 없는 표시 줄이 있다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cnpg-operator
+  namespace: argocd
+spec:
+  project: platform
+  sources:
+    - repoURL: https://cloudnative-pg.io/charts
+      chart: cloudnative-pg
+      targetRevision: 0.30.0
+      helm:
+        valuesObject:
+          image:
+            # renovate: image=ghcr.io/cloudnative-pg/cloudnative-pg
+            tag: 1.31.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    - repoURL: https://cloudnative-pg.io/charts
+      chart: plugin-barman-cloud
+      targetRevision: 0.9.0
+      helm:
+        valuesObject:
+          image:
+            # renovate: image=ghcr.io/cloudnative-pg/plugin-barman-cloud
+            tag: v0.16.0@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+          sidecarImage:
+            # renovate: image=ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar
+            tag: v0.16.0@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cnpg-system
