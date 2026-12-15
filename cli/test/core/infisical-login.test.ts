@@ -165,6 +165,14 @@ describe("Infisical 세션 없음: 로그인 화면을 띄우는 호출을 하�
     expect(calls().calls.map((c) => c.argv[1])).toEqual(["profile", "secrets"]);
   });
 
+  test("조직 이름에 BMP 밖 문자(이모지)가 있어도 SESSION 칸을 읽는다(tabwriter는 코드 포인트 수로 정렬한다)", () => {
+    const header = "CURRENT  NAME                   EMAIL                  ORGANIZATION  SESSION  DOMAIN                  DIRECTORY SCOPES\n";
+    const row = "*        dummy@example.invalid  dummy@example.invalid  Home 🏠        active   http://127.0.0.1:19446  -\n";
+    const { ctx, calls } = testCtx("plan", [rule(SESSION_ARGV, { stdout: header + row }), infisicalList("/apps/memo", { API_TOKEN: FAKE_SECRETS[0] })]);
+    expect(ctx.infisical.listKeys("/apps/memo")).toEqual(["API_TOKEN"]);
+    expect(calls().calls.map((c) => c.argv[1])).toEqual(["profile", "secrets"]);
+  });
+
   test("profile list를 읽지 못하면 로그인 안내가 아니라 일반 오류다(없음과 읽지 못함을 섞지 않는다)", () => {
     for (const resp of [{ code: 1, stderr: "Unable to read the Infisical config file\n" }, { stdout: "NAME SESSION\n* x active\n" }]) {
       const { ctx, calls } = testCtx("plan", [rule(SESSION_ARGV, resp), rule(["infisical", "secrets", REST], LOGIN_SCREEN)]);

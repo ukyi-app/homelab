@@ -54,7 +54,9 @@ export function sessionOf(r: ExecResult): Session {
   const current = lines.filter((l) => l.startsWith("*"));
   if (current.length === 0) return "inactive";
   if (current.length > 1) throw new Error("Infisical 로그인 확인: 지금 프로필이 둘 이상이다");
-  const state = current[0].slice(col + 2).split(" ")[0];
+  // tabwriter는 칸 너비를 코드 포인트 수로 센다. JS 문자열 색인은 UTF-16 단위라 BMP 밖 문자(이모지 등)가 앞 칸에 있으면
+  // 어긋나므로 줄을 코드 포인트 배열로 바꿔 자른다(머리 줄은 ASCII라 indexOf 값이 그대로 코드 포인트 위치다).
+  const state = Array.from(current[0]).slice(col + 2).join("").split(" ")[0];
   if (state === "active") return "active";
   if (state === "expired" || state === "none") return "inactive";
   throw new Error("Infisical 로그인 확인: SESSION 칸을 읽지 못했다");
