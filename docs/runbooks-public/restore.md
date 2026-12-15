@@ -1574,7 +1574,7 @@ VM 시험(시나리오 13, 설계 E8 VM 격리)도 같은 순서다. 다른 점�
 - `CLUSTER`는 `prod`(실제 복구) 또는 `vm`(VM 시험)이다. 클러스터에 쓰는 블록은 이 값으로 kubeconfig(`~/.kube/homelab.yaml` 또는 `~/.kube/homelab-vm.yaml`, bootstrap.md 1절)를 고정하고 `host/verify.sh --cluster "$CLUSTER" --identity`로 대상을 본다. **2026-10-29에 실행한 것은 `vm` 경로다.** `prod` 경로는 같은 블록의 값만 바꾼 것이고 실행하지 않았다. 살아 있는 운영에서 잘못 돌리면 손 Secret 블록은 Owner 대상이 이미 있어 쓰기 전에 멈춘다.
 - 값은 파이프 안에만 있다. 평문 파일·명령행 인자·화면 출력이 없다. jq·kubectl 오류 문구는 값 조각을 담을 수 있어 버리고 종료 코드로만 멈춘다. 디버깅하려고 이 리다이렉트를 빼지 않는다. 필요하면 키 이름만 내는 jq로 따로 본다.
 
-**0) 복구 PR(끔).** 3절 1단계의 복구 PR에 `cluster.restore.externalSecrets: false`를 함께 넣는다. ci `external secrets switch`가 "참고: <클러스터>는 값 파일에서 복구 스위치가 꺼져 있다"와 templatePatch 실행 줄(끔 건수 포함)을 낸다. 끄면 root의 자식 Application에서 `external-secrets-stores` 하나가 빠진다. 2026-12-15 로컬 렌더(`a994fec`) 기준 끈 root 자식은 `prod` 16개, `vm` 18개(올리브·`cert-manager-approver-policy`가 더 있다)이고, 여기에 ApplicationSet이 등록 앱마다 `app-<앱>`·`<앱>-data` 둘을 더 만든다(지금 `homelab-bot` 하나). 2026-10-29 VM 시험 때 끈 root 자식은 16개였다. VM 시험: #988(`values-vm.yaml` 한 파일. serverName `pg-vm-20261029`, `recoverySource`, `externalSecrets: false`).
+**0) 복구 PR(끔).** 3절 1단계의 복구 PR에 `cluster.restore.externalSecrets: false`를 함께 넣는다. ci `external secrets switch`가 "참고: <클러스터>는 값 파일에서 복구 스위치가 꺼져 있다"와 templatePatch 실행 줄(끔 건수 포함)을 낸다. 끄면 root의 자식 Application에서 `external-secrets-stores` 하나가 빠진다. 2026-12-15 로컬 렌더(`a994fec`) 기준 끈 root 자식은 `prod` 16개, `vm` 18개(올리브·`cert-manager-approver-policy`가 더 있다)이고, 여기에 ApplicationSet이 등록 앱마다 Application `<앱>`·`<앱>-data` 둘을 더 만든다(ns는 `app-<앱>`, 지금 `homelab-bot` 하나). 2026-10-29 VM 시험 때 끈 root 자식은 16개였다. VM 시험: #988(`values-vm.yaml` 한 파일. serverName `pg-vm-20261029`, `recoverySource`, `externalSecrets: false`).
 
 **1) 손 Secret 지도.** 대상 ns/이름, ExternalSecret 이름, creationPolicy, Owner의 type·라벨·주석, Secret 키 → 값 조각(글자, Infisical 경로와 인코딩)을 Git 렌더에서 모은다. 값은 없다. 실제 재해에는 운영 클러스터가 없으므로 Git에서 만든다. 복구 스위치를 켠 렌더(`rootOverlay`)를 쓰므로 복구 PR이 스위치를 꺼 둔 뒤에도 같은 결과다. 만드는 코드는 `tools/ci/hand-secrets.ts` 하나이고 ci 단계 `hand secrets`가 같은 코드를 돌린다. 렌더가 공유 차트 태그를 받으므로 몇 분 걸린다.
 
@@ -1748,13 +1748,16 @@ kubectl -n argocd get applications -o json | jq -r '.items[] | .metadata.name as
   | select(length > 0) | "\($n) \(join(","))"'
 echo "--- ApplicationSet templatePatch에 주입 줄이 있는지"
 kubectl -n argocd get applicationsets apps data -o json | jq -r '.items[] | "\(.metadata.name) \(.spec.templatePatch // "" | test("externalSecrets"))"'
-echo "--- 앱 ns의 PSA 라벨(4)이 먼저 만든 ns에도 managedNamespaceMetadata가 들어갔는지)"
-kubectl get ns -l homelab.ukyi.app/kind=app -L pod-security.kubernetes.io/enforce,pod-security.kubernetes.io/audit,pod-security.kubernetes.io/warn
+echo "--- 앱 ns의 라벨(4)이 먼저 만든 ns에도 managedNamespaceMetadata가 들어갔는지)"
+# 라벨 선택자로 고르지 않는다. kind 라벨도 managedNamespaceMetadata가 넣어, 들어가지 않았으면 그 ns가 목록에서 빠진다
+kubectl get ns -L homelab.ukyi.app/kind,pod-security.kubernetes.io/enforce,pod-security.kubernetes.io/audit,pod-security.kubernetes.io/warn \
+  | awk 'NR == 1 || $1 ~ /^app-/'
 EOF
 ```
 
-- 통과(VM 시험, 앱 0개): Store·ExternalSecret 빈 출력, root `Succeeded`·`Synced`·`Healthy`(retryCount 빈 값), Application 17개(root + 16) 모두 `Synced Healthy`, `external-secrets-stores` 없음(2026-10-29에는 그때 있던 `edge-probe`도 없음), `false`인 Application 9개(adguard, appset-apps, appset-data, cloudflared, cnpg-cluster, go, observability, sandbox, tailscale), templatePatch 둘 다 `true`. 10분 넘게 지나 다시 봐도 같고 `.status.history` 길이가 늘지 않는다(플립플롭 없음). 2026-10-29: root apply 10:38:50Z, root operation 10:38:54Z~10:41:38Z, 10:43:00Z에 17개 모두 Synced/Healthy, 33분 뒤 다시 봐도 같음, 손 sync 0회. 위 숫자는 그때 기준이다. 2026-12-15 렌더로 같은 판정을 하면 `vm`은 root + 자식 18 + 앱 Application 2 = 21개, `false`인 Application은 위 아홉에 `olive`를 더한 10개다(`prod`는 root + 16 + 2 = 19개, `false` 9개).- 손 Secret이 실제로 쓰이는지는 쓰는 쪽으로 본다: cloudflared `/ready` 200과 HA 연결, tailscale operator Ready와 내부 Ingress hostname(이름은 출력하지 않고 수만 센다), adguard·grafana·go·sandbox 파드 Ready, Cluster `pg` healthy와 새 serverName 첫 Backup `completed`(3절 4단계, `r2-backup`을 쓴다).
-- 등록 앱이 있으면: 앱 ns가 셋 다 `restricted`이고(위 마지막 출력. 빈 칸이면 PSA 없이 뜬 것이라 멈추고 원인을 본다), Application `app-<앱>`·`<앱>-data`가 `Synced Healthy`, 데이터 차트의 `pg-acl-<앱>` hook(`pg-role-<앱>` 비밀번호로 접속)과 앱의 migration hook·파드(`<앱>-db`의 `DATABASE_URL`로 접속)가 성공한다. 셋 중 하나가 인증 실패면 손 Secret의 조합(type·URL 인코딩)부터 본다. 값은 출력하지 않는다.
+- 통과(VM 시험, 앱 0개): Store·ExternalSecret 빈 출력, root `Succeeded`·`Synced`·`Healthy`(retryCount 빈 값), Application 17개(root + 16) 모두 `Synced Healthy`, `external-secrets-stores` 없음(2026-10-29에는 그때 있던 `edge-probe`도 없음), `false`인 Application 9개(adguard, appset-apps, appset-data, cloudflared, cnpg-cluster, go, observability, sandbox, tailscale), templatePatch 둘 다 `true`. 10분 넘게 지나 다시 봐도 같고 `.status.history` 길이가 늘지 않는다(플립플롭 없음). 2026-10-29: root apply 10:38:50Z, root operation 10:38:54Z~10:41:38Z, 10:43:00Z에 17개 모두 Synced/Healthy, 33분 뒤 다시 봐도 같음, 손 sync 0회. 위 숫자는 그때 기준이다. 2026-12-15 렌더로 같은 판정을 하면 `vm`은 root + 자식 18 + 앱 Application 2 = 21개, `false`인 Application은 위 아홉에 `olive`를 더한 10개다(`prod`는 root + 16 + 2 = 19개, `false` 9개).
+- 손 Secret이 실제로 쓰이는지는 쓰는 쪽으로 본다: cloudflared `/ready` 200과 HA 연결, tailscale operator Ready와 내부 Ingress hostname(이름은 출력하지 않고 수만 센다), adguard·grafana·go·sandbox 파드 Ready, Cluster `pg` healthy와 새 serverName 첫 Backup `completed`(3절 4단계, `r2-backup`을 쓴다).
+- 등록 앱이 있으면: 앱 ns(`app-<앱>`)의 kind가 `app`이고 PSA 셋이 모두 `restricted`이며(위 마지막 출력. 빈 칸이면 라벨 없이 뜬 것이라 멈추고 원인을 본다), Application `<앱>`·`<앱>-data`(ns `app-<앱>`)가 `Synced Healthy`, 데이터 차트의 `pg-acl-<앱>` hook(`pg-role-<앱>` 비밀번호로 접속)과 앱의 migration hook·파드(`<앱>-db`의 `DATABASE_URL`로 접속)가 성공한다. 셋 중 하나가 인증 실패면 손 Secret의 조합(type·URL 인코딩)부터 본다. 값은 출력하지 않는다.
 - 실패하면 7)의 표에서 관측을 찾는다.
 - VM 시험: 끈 상태 관찰 끝(켜는 PR 전)에 확인 파드 `MODE=blocked`로 차단이 유지됐는지 보고, ESO 파드가 클러스터 DNS를 쓰는지 본다: `kubectl -n external-secrets get deploy -o jsonpath='{range .items[*]}{.metadata.name} {.spec.template.spec.dnsPolicy} {.spec.template.spec.hostNetwork}{"\n"}{end}'`가 모두 `ClusterFirst`이고 hostNetwork가 빈 값. 차단이 새고 있었으면 결과가 무효다.
 
