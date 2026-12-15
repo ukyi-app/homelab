@@ -20,7 +20,6 @@ describe("출력 비우기", () => {
       rule(["curl", "--version"], { stdout: "curl 8.18.0\n" }),
       rule(["jq", "--version"], { stdout: "jq-1.8.1\n" }),
       rule(["gh", "auth", "status", "--active", "--hostname", "github.com"], {}),
-      rule(["infisical", "user", "get", "token", "--silent"], { stdout: "Token: x\n" }),
       rule(["kubectl", "config", "current-context"], { stdout: "homelab\n" }),
     ]);
     // Bun.spawn의 pipe는 부모가 곧바로 다 읽어 가서 잘림이 드러나지 않는다. 그래서 OS 파이프 뒤에 1초 늦게 읽는 소비자를 둔다.

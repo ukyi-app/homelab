@@ -24,6 +24,8 @@ const READS: string[][] = [
   ["infisical", "secrets", "--path", "/apps/x", "--env", "prod", "-o", "json"],
   ["infisical", "secrets", "get", "KEY", "--path", "/apps/x"],
   ["infisical", "user", "get", "token", "--silent"],
+  // 세션 확인(core infisical.ts sessionOf). 로그인을 띄우지 않고 로컬 프로필의 세션 상태만 낸다.
+  ["infisical", "profile", "list"],
   ["infisical", "--version"],
   ["curl", "-q", "-s", "-o", "/dev/null", "-w", "%{http_code}", "https://ghcr.io/token?scope=repository:ukyi-app/x:pull"],
   ["curl", "-q", "-sSfL", "-X", "GET", "-m", "20", "-H", "Accept: application/json", "https://x"],

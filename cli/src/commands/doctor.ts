@@ -61,7 +61,7 @@ export default defineCommand({
           const s = c.tools.infisicalLogin();
           if (s === "missing") return bad("missing", "infisical 없음", "mise install");
           // 저장소 밖에서는 mise가 infisical 버전을 못 골라 로그인돼 있어도 실패로 보일 수 있다(운영 실측).
-          return s === "ok" ? same("로그인 프로필 있음") : bad("missing", "로그인 안 됨", "infisical login(저장소 밖에서 실행했다면 저장소 안에서 다시 확인한다)");
+          return s === "ok" ? same("로그인됨(세션 유효)") : bad("missing", "로그인 안 됨(세션 없음 또는 만료)", "infisical login(저장소 밖에서 실행했다면 저장소 안에서 다시 확인한다)");
         },
       },
       {

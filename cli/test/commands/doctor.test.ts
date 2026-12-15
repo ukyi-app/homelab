@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { expectPlanReadOnly, rule, runCli, type Rule } from "../harness";
+import { expectPlanReadOnly, infisicalSession, rule, runCli, type Rule } from "../harness";
 import { expectedTools } from "../../src/core/version";
 
 const want = expectedTools();
@@ -14,8 +14,7 @@ function healthy(): Rule[] {
     rule(["curl", "--version"], { stdout: "curl 8.18.0 (x86_64-pc-linux-gnu)\n" }),
     rule(["jq", "--version"], { stdout: "jq-1.8.1\n" }),
     rule(["gh", "auth", "status", "--active", "--hostname", "github.com"], { stdout: "github.com\n  ✓ Logged in\n" }),
-    // 토큰이 출력에 새지 않는지 보려고 가짜 시크릿을 토큰 자리에 둔다.
-    rule(["infisical", "user", "get", "token", "--silent"], { stdout: "Token: fakevalue-aaaa-bbbb-cccc\n" }),
+    infisicalSession("active"),
     rule(["kubectl", "config", "current-context"], { stdout: "homelab\n" }),
   ];
 }
@@ -73,6 +72,15 @@ describe("doctor", () => {
     expect(r.json.notes.join(" ")).toContain("PATH에서 먼저 잡히는 homelab");
     const none = await runCli(["doctor", "--json"], healthy());
     expect(none.json.notes.join(" ")).not.toContain("PATH에서 먼저 잡히는 homelab");
+  });
+
+  test("Infisical 세션이 만료면 로그인 안 됨으로 알리고, 로그인을 띄우는 호출(user get token 등)은 하지 않는다", async () => {
+    const r = await runCli(["doctor", "--json"], [infisicalSession("expired"), ...healthy()]);
+    expect(r.code).toBe(1);
+    expectPlanReadOnly(r);
+    const step = r.json.steps.find((s: { id: string }) => s.id === "infisical-login");
+    expect([step.state, step.detail]).toEqual(["missing", "로그인 안 됨(세션 없음 또는 만료)"]);
+    expect(r.calls.filter((c) => c.argv[0] === "infisical").map((c) => c.argv.join(" "))).toEqual(["infisical --version", "infisical profile list"]);
   });
 
   test("--apply는 읽기 명령에 사용법 오류(64)", async () => {
