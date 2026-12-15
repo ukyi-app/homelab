@@ -175,7 +175,9 @@ no_backup() {
 # 빈 값, 여러 줄, 공백, "*not found*"를 모두 거부한다.
 r2_secret() {
   local v
-  v=$(infisical secrets get "$1" --plain --silent --log-level=error --projectId="$HOMELAB_ADMIN_PROJECT_ID" --env=prod --path=/terraform/state) ||
+  # stdin을 막는다. 세션이 없으면 CLI가 infisical login을 띄우는데(0.45.21 packages/util/auth.go EstablishUserLoginSession)
+  # 그 화면이 $( )에 묻혀 보이지 않은 채 입력을 기다린다. 막으면 로그인 안내를 stderr에 내고 바로 실패한다.
+  v=$(infisical secrets get "$1" --plain --silent --log-level=error --projectId="$HOMELAB_ADMIN_PROJECT_ID" --env=prod --path=/terraform/state </dev/null) ||
     { no_backup; die "Infisical에서 $1를 읽지 못했다"; }
   no_backup
   [[ -n $v && $v != *[[:space:]]* && $v != '*not found*' ]] || die "/terraform/state에 $1가 없거나 값 모양이 아니다"

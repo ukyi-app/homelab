@@ -17,6 +17,10 @@ GitHub 보호 설정 root `infra/github`는 이 문서의 `tf` 함수가 아니�
 그 파일의 암호 문구는 `~/.infisical/infisical-config.json`에 함께 있어 디스크에서는 평문과 다를 바 없다(2026-10-20 호스트에서 확인).
 그래서 이 런북의 Terraform 작업이 끝나면 같은 날 `infisical reset`으로 로그인·보관소·설정을 지우고, 다음 작업 때 다시 로그인한다.
 OS 키링이 있는 운영자 기기에서 실행하면 이 문제가 없다.
+
+**세션 없이 실행하면:** 로그인 세션이 없거나 만료됐으면 `infisical run`과 `infisical secrets get`이 스스로 `infisical login`을 띄운다(CLI 0.45.21 `packages/util/auth.go` `EstablishUserLoginSession`).
+그 화면은 표준 출력으로 나와, 출력을 파일이나 변수로 받는 실행에서는 아무것도 보이지 않은 채 입력을 기다린다.
+그래서 `infisical login`을 먼저 하고, 2절의 자격 확인을 출력을 돌리지 않고 돌린 뒤 시작한다.
 Provider는 Cloudflare 5.30.0, Tailscale 0.30.0과 root별 `.terraform.lock.hcl`로 고정한다.
 2026-12-14 확인한 최신 안정판이다:
 [Cloudflare 릴리스](https://github.com/cloudflare/terraform-provider-cloudflare/releases/tag/v5.30.0),
@@ -80,17 +84,24 @@ read -r -p 'homelab-admin project ID: ' HOMELAB_ADMIN_PROJECT_ID
 read -r -p 'R2 S3 API endpoint (https://...r2.cloudflarestorage.com): ' R2_ENDPOINT
 
 tf() {
-  local root="$1" provider_path
+  local root="$1" provider_path rc rc_file
   shift
   case "$root" in
     cloudflare) provider_path=/terraform/cloudflare ;;
     tailscale|tailscale-dns) provider_path=/terraform/tailscale ;;
     *) printf '%s\n' '지원하지 않는 root' >&2; return 1 ;;
   esac
+  # infisical run은 명령이 0이 아닌 코드로 끝나면 그 코드를 버리고 1로 끝난다(CLI 0.45.21 packages/cmd/run.go).
+  # 그러면 plan -detailed-exitcode의 2(변경 있음)가 1(오류)과 같아지므로 terraform의 코드를 파일로 받아 돌려준다.
+  # bash가 아니라 sh로 감싼다. 비대화형 bash는 주입된 환경의 BASH_ENV 파일을 먼저 실행한다.
+  rc_file=$(mktemp) || return 1
   infisical run --silent --log-level=error --projectId="$HOMELAB_ADMIN_PROJECT_ID" --env=prod --path=/terraform/state -- \
     infisical run --silent --log-level=error --projectId="$HOMELAB_ADMIN_PROJECT_ID" --env=prod --path="$provider_path" -- \
-    terraform -chdir="infra/$root" "$@"
-  local rc=$?
+    sh -c 'terraform "$@"; echo "$?" > "$0"' "$rc_file" -chdir="infra/$root" "$@"
+  rc=$?
+  # 파일이 비었으면 terraform까지 가지 못했다(로그인·조회 실패). 그때는 infisical의 코드를 쓴다.
+  [ ! -s "$rc_file" ] || rc=$(cat "$rc_file")
+  rm -f "$rc_file"
   # 매 실행 뒤 백업 파일이 0개인지 본다. 생겼으면 지우고 실패로 끝낸다.
   if [ "$(backup_files)" -ne 0 ]; then
     find ~/.infisical/secrets-backup -type f -delete 2>/dev/null
