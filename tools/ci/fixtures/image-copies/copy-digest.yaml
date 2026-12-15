@@ -1,0 +1,11 @@
+# expect: fail
+# rule: image-copy
+# match: 가 원천 platform/charts/app-data/templates/valkey.yaml의 docker.io/rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134와 다르다
+# 사본 하나(CLI 복원 도우미 상수)의 digest만 다르다. Renovate가 원천만 올린 뒤의 모양이다.
+files:
+  platform/charts/app-data/templates/valkey.yaml: |
+    containers:
+      - name: upload
+        image: docker.io/rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
+  cli/src/core/pgrestore.ts: |
+    const RCLONE_IMAGE = "docker.io/rclone/rclone:1.76.1@sha256:0000000000000000000000000000000000000000000000000000000000000001";

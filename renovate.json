@@ -52,6 +52,13 @@
       "datasourceTemplate": "docker"
     },
     {
+      "description": "rclone 이미지의 원천은 데이터 차트(platform/charts/app-data/templates/valkey.yaml, 위 플랫폼 이미지 매니저)다. 형식이 달라 원천에서 읽어 오지 못하는 사본(CLI 복원 도우미 상수, CLI 시험 입력, restore.md의 Job)을 이 매니저가 찾고, 아래 groupName rclone 규칙이 원천과 한 PR로 묶는다. 사본이 원천과 같은 값인지와 이 매니저가 사본을 모두 찾는지는 ci image copies가 본다(tools/ci/image-copies.ts).",
+      "customType": "regex",
+      "managerFilePatterns": ["/^(cli|docs)/.+\\.(ts|md)$/"],
+      "matchStrings": ["(?<depName>docker\\.io/rclone/rclone):(?<currentValue>[A-Za-z0-9][A-Za-z0-9._-]*)@(?<currentDigest>sha256:[0-9a-f]{64})"],
+      "datasourceTemplate": "docker"
+    },
+    {
       "description": "asdf 매니저가 모르는 .tool-versions 도구를 GitHub 릴리스로 찾는다.",
       "customType": "regex",
       "managerFilePatterns": ["/^\\.tool-versions$/"],
@@ -138,6 +145,11 @@
       "prPriority": 10,
       "prConcurrentLimit": 0,
       "prHourlyLimit": 0
+    },
+    {
+      "description": "rclone 원천(데이터 차트)과 사본(CLI·런북·시험)을 한 PR로 올린다. 한쪽만 오르면 ci image copies가 실패한다(tools/ci/image-copies.ts).",
+      "matchDepNames": ["docker.io/rclone/rclone"],
+      "groupName": "rclone"
     },
     {
       "description": "nginx는 짝수 minor가 stable, 홀수 minor가 mainline이다. go는 stable을 쓴다(platform/go/templates/deployment.yaml).",

@@ -283,18 +283,24 @@ export function imageMarkers(file: string, text: string, managers: DockerManager
   return out;
 }
 
-// 저장소에서 Renovate가 읽는 파일(managerFilePatterns, ignorePaths 뺌)의 표시 줄 전부.
+// Renovate가 저장소 경로 하나에서 읽는 표시 줄. covers는 그 경로를 읽는 docker 매니저가 있는지(managerFilePatterns, ignorePaths 뺌),
+// markers는 그 매니저들로만 찾은 표시 줄이다. 경로는 파일 위치가 아니라 Renovate가 볼 경로라 fixture가 가짜 경로를 넘길 수 있다.
 // ignorePaths는 Renovate filterIgnoredFiles(부분 문자열 포함 또는 minimatch dot:true)를 Bun.Glob으로 흉내 낸다.
-let repoMarkers: ImageMarker[] | undefined;
-function repoImageMarkers(): ImageMarker[] {
-  if (repoMarkers) return repoMarkers;
+export type RenovateDocker = { covers: (path: string) => boolean; markers: (path: string, text: string) => ImageMarker[] };
+export function renovateDocker(): RenovateDocker {
   const managers = dockerManagers();
   const ignore: string[] = JSON.parse(readText("renovate.json")).ignorePaths ?? [];
   const ignored = (f: string) => ignore.some((p) => f.includes(p) || new Bun.Glob(p).match(f));
-  repoMarkers = [];
-  for (const mgr of managers)
-    for (const f of gitFiles().filter((f) => mgr.files.some((re) => re.test(f)) && !ignored(f)))
-      repoMarkers.push(...imageMarkers(f, readText(f), [mgr]));
+  const reading = (f: string) => (ignored(f) ? [] : managers.filter((m) => m.files.some((re) => re.test(f))));
+  return { covers: (f) => reading(f).length > 0, markers: (f, text) => imageMarkers(f, text, reading(f)) };
+}
+
+// 저장소에서 Renovate가 읽는 파일의 표시 줄 전부.
+let repoMarkers: ImageMarker[] | undefined;
+function repoImageMarkers(): ImageMarker[] {
+  if (repoMarkers) return repoMarkers;
+  const r = renovateDocker();
+  repoMarkers = gitFiles().filter(r.covers).flatMap((f) => r.markers(f, readText(f)));
   return repoMarkers;
 }
 

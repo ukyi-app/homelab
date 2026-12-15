@@ -1,0 +1,11 @@
+# expect: fail
+# rule: image-copy-renovate
+# match: 참조 1곳 중 Renovate가 찾는 곳은 0곳이다
+# 값은 원천과 같지만 Renovate 매니저가 읽지 않는 경로(tools/)에 있다. 다음 Renovate PR에서 이 사본만 옛 판에 남는다.
+files:
+  platform/charts/app-data/templates/valkey.yaml: |
+    containers:
+      - name: upload
+        image: docker.io/rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
+  tools/restore-helper.sh: |
+    image=docker.io/rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
