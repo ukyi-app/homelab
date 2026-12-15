@@ -5,7 +5,7 @@ import type { WriteCtx } from "../../src/core/command";
 import { LOGIN_NEXT, argvFor } from "../../src/core/infisical";
 import { CliError } from "../../src/core/result";
 import { Secret } from "../../src/core/secret";
-import { FAKE_PROJECT, FAKE_SECRETS, applyWith, expectNoSecrets, infisicalList, infisicalSet, kubectlRule, rule, runCli, testCtx, type Resp } from "../harness";
+import { FAKE_PROJECT, FAKE_SECRETS, REST, applyWith, expectNoSecrets, infisicalList, infisicalSession, infisicalSet, kubectlRule, rule, runCli, testCtx, type Resp } from "../harness";
 import { folders, homelab } from "../fixtures/app-add-world/world";
 
 // 0.45.21 바이너리의 문구(infisical.ts 주석). 원문이 새면 잡히도록 가짜 시크릿을 함께 싣는다.
@@ -97,6 +97,81 @@ describe("Infisical 로그인 만료 분류(T12-05 F9)", () => {
         expect(r.stdout + r.stderr).toContain(`다음: ${LOGIN_NEXT}`);
         expect(r.stdout + r.stderr).not.toContain("session has expired");
       }
+    }
+  });
+});
+
+// 세션이 없거나 만료된 Infisical CLI 0.45.21은 데이터 호출에서 스스로 로그인 화면을 띄우고 입력을 기다린다(infisical.ts sessionOf 주석).
+// 가짜는 그 모양을 따른다: stdin을 다 읽고(로그인 화면이 키 입력을 읽는 자리) 화면 글을 낸 뒤 시간 제한(3초)보다 오래 잔다.
+const LOGIN_SCREEN: Resp = { stdout: "? Select your hosting option: \n", sleepMs: 10_000 };
+const STOPPED = "Infisical 로그인이 없거나 만료됐다(로그인 화면을 띄우지 않고 멈췄다)";
+const SESSION_ARGV = ["infisical", "profile", "list"];
+const loginScreen = (state: "expired" | "none" | "absent") => [infisicalSession(state), rule(["infisical", "secrets", REST], LOGIN_SCREEN)];
+// 로그인 화면 시나리오는 고치기 전 코드에서 시간 제한(3초)까지 기다린 뒤 실패한다. bun 기본 제한(5초)보다 넉넉히 둔다.
+const SLOW = 30_000;
+
+describe("Infisical 세션 없음: 로그인 화면을 띄우는 호출을 하지 않는다", () => {
+  test(
+    "읽기(목록·폴더 목록): 세션 확인만 하고 CliError + infisical login",
+    () => {
+      for (const state of ["expired", "none", "absent"] as const) {
+        for (const read of [(c: ReturnType<typeof testCtx>["ctx"]) => c.infisical.listKeys("/apps/memo"), (c: ReturnType<typeof testCtx>["ctx"]) => c.infisical.folderExists("/apps/memo")]) {
+          const { ctx, calls } = testCtx("plan", loginScreen(state));
+          const e = caught(() => read(ctx));
+          expect([state, e instanceof CliError, (e as CliError).next, e.message]).toEqual([state, true, LOGIN_NEXT, STOPPED]);
+          expect(calls().calls.map((c) => c.argv)).toEqual([SESSION_ARGV]);
+        }
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "쓰기: 값을 Infisical CLI의 stdin으로 넘기지 않고 멈춘다(폴더 만들기·삭제도 같다)",
+    async () => {
+      const writes: [string, (w: WriteCtx) => unknown][] = [
+        ["쓰기", (w) => w.infisical.setValue("/apps/memo", "API_TOKEN", new Secret(FAKE_SECRETS[1]))],
+        ["폴더 만들기", (w) => w.infisical.createFolder("/apps/memo")],
+        ["삭제", (w) => w.infisical.removeKey("/apps/memo", "API_TOKEN")],
+      ];
+      for (const [what, fn] of writes) {
+        const { ctx, calls } = testCtx("apply", loginScreen("expired"));
+        const err = await applyWith(ctx, fn).then(
+          () => null,
+          (x: Error) => x,
+        );
+        expect([what, err instanceof CliError, (err as CliError).next, err!.message]).toEqual([what, true, LOGIN_NEXT, STOPPED]);
+        expect(calls().calls.map((c) => [c.argv, c.stdinLength])).toEqual([[SESSION_ARGV, 0]]);
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "명령 끝까지: secret set --apply가 값을 넘기지 않고 infisical login을 안내한다",
+    async () => {
+      const r = await runCli(["secret", "set", "memo", "API_TOKEN", "--apply", "--json"], [...homelab({ "apps/memo/values.yaml": null }), ...loginScreen("expired")], { stdin: `${FAKE_SECRETS[1]}\n` });
+      expect(r.code).toBe(1);
+      expect(r.json.error.next).toBe(LOGIN_NEXT);
+      expect(r.calls.filter((c) => c.argv[0] === "infisical").map((c) => [c.argv, c.stdinLength])).toEqual([[SESSION_ARGV, 0]]);
+      expectNoSecrets(r);
+    },
+    SLOW,
+  );
+
+  test("세션이 active면 데이터 호출로 넘어간다(확인이 정상 경로를 막지 않는다)", () => {
+    const { ctx, calls } = testCtx("plan", [infisicalSession("active"), infisicalList("/apps/memo", { API_TOKEN: FAKE_SECRETS[0] })]);
+    expect(ctx.infisical.listKeys("/apps/memo")).toEqual(["API_TOKEN"]);
+    expect(calls().calls.map((c) => c.argv[1])).toEqual(["profile", "secrets"]);
+  });
+
+  test("profile list를 읽지 못하면 로그인 안내가 아니라 일반 오류다(없음과 읽지 못함을 섞지 않는다)", () => {
+    for (const resp of [{ code: 1, stderr: "Unable to read the Infisical config file\n" }, { stdout: "NAME SESSION\n* x active\n" }]) {
+      const { ctx, calls } = testCtx("plan", [rule(SESSION_ARGV, resp), rule(["infisical", "secrets", REST], LOGIN_SCREEN)]);
+      const e = caught(() => ctx.infisical.listKeys("/apps/memo"));
+      expect(e).not.toBeInstanceOf(CliError);
+      expect(e.message.startsWith("Infisical 로그인 확인: ")).toBe(true);
+      expect(calls().calls.map((c) => c.argv)).toEqual([SESSION_ARGV]);
     }
   });
 });

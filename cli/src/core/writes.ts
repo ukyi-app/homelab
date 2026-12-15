@@ -115,6 +115,7 @@ function infisical(args: string[]): Verdict {
   if (a === "secrets" && (b === undefined || b === "get")) return read(`infisical secrets ${b ?? "(목록)"}`, true);
   if (a === "secrets" && b === "folders" && c === "get") return read("infisical secrets folders get");
   if (a === "user" && b === "get" && c === "token") return read("infisical user get token", true);
+  if (a === "profile" && b === "list" && c === undefined) return read("infisical profile list");
   // run은 자식 명령을 모른다. export는 값을 낸다.
   return write(`infisical ${[a, b, c].filter(Boolean).join(" ")}`, a === "export" || a === "run");
 }

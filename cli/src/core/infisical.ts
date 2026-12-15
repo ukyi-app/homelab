@@ -31,6 +31,45 @@ function loginExpired(r: ExecResult, what: string): void {
   if (r.code !== 0 && r.signals?.includes("login")) throw new CliError(`${what}: Infisical 로그인이 만료됐거나 거부됐다`, LOGIN_NEXT);
 }
 
+// 세션 확인. 함정(0.45.21 실측, 가짜 HOME + 로컬 수신기): 세션이 없거나 만료면 secrets 목록·set·delete·folders와
+// user get token이 스스로 `infisical login`을 띄우고 부모 stdio를 넘긴다(packages/util/auth.go EstablishUserLoginSession).
+// stdin이 터미널이 아니면 로그인은 브라우저 콜백을 최대 10분 기다린다(packages/cmd/login.go browserCliLogin). 그래서 이 CLI는
+// 시간 제한(읽기 30초·쓰기 120초)까지 멈춘 뒤 "시간 초과"를 내고, 죽인 자식이 띄운 login은 로컬 포트를 연 채 남는다.
+// `profile list`는 로그인을 띄우지 않고 같은 판정(IsJWTExpired, 30초 여유)을 SESSION 칸에 낸다. 그래서 Infisical을
+// 부르기 직전마다 이 칸을 보고, active가 아니면 부르지 않는다.
+export type Session = "active" | "inactive" | "missing";
+
+// 0.45.21 출력 모양: 머리 줄 "CURRENT  NAME  EMAIL  ORGANIZATION  SESSION  DOMAIN  DIRECTORY SCOPES"(tabwriter 정렬),
+// 지금 프로필 줄은 "*"로 시작하고 SESSION 칸은 active·active (+N org)·expired·none이다. 프로필이 없으면 stdout이 비고
+// exit 0이다(안내는 stderr). 표가 있어도 * 줄이 없으면 고른 프로필이 없어 데이터 호출이 로그인을 띄운다.
+// 그 밖의 모양이나 실패는 "읽지 못함"으로 던진다(세션 없음으로 바꿔 읽지 않는다).
+export function sessionOf(r: ExecResult): Session {
+  if (r.errKind === "not-found") return "missing";
+  if (r.errKind === "timeout") throw new ExecTimeout("Infisical 로그인 확인: 시간 초과");
+  if (r.code !== 0) throw new Error(`Infisical 로그인 확인: ${why(r)}`);
+  if (r.stdout.trim() === "") return "inactive";
+  const lines = r.stdout.split("\n");
+  const col = lines[0].startsWith("CURRENT") ? lines[0].indexOf("  SESSION  ") : -1;
+  if (col < 0) throw new Error("Infisical 로그인 확인: profile list 모양이 다르다");
+  const current = lines.filter((l) => l.startsWith("*"));
+  if (current.length === 0) return "inactive";
+  if (current.length > 1) throw new Error("Infisical 로그인 확인: 지금 프로필이 둘 이상이다");
+  const state = current[0].slice(col + 2).split(" ")[0];
+  if (state === "active") return "active";
+  if (state === "expired" || state === "none") return "inactive";
+  throw new Error("Infisical 로그인 확인: SESSION 칸을 읽지 못했다");
+}
+
+// 어댑터의 모든 Infisical 호출이 이 exec를 거친다. 확인과 호출 사이 틈은 IsJWTExpired의 30초 여유보다 짧다.
+function sessionChecked(exec: Exec): Exec {
+  return (argv, opts) => {
+    const s = sessionOf(exec(argvFor.session()));
+    if (s === "missing") throw new Error("Infisical 로그인 확인: 명령이 없다");
+    if (s === "inactive") throw new CliError("Infisical 로그인이 없거나 만료됐다(로그인 화면을 띄우지 않고 멈췄다)", LOGIN_NEXT);
+    return exec(argv, opts);
+  };
+}
+
 // 프로젝트 ID 정하기. lead 결정: 환경변수, 없고 tty면 한 번 묻기, 아니면 실패 + 다음 행동. 값은 저장소에 두지 않는다.
 export type ProjectSource = { env: Record<string, string | undefined>; isTTY: boolean; ask: (q: string) => string | null };
 
@@ -78,6 +117,7 @@ function base(project: string, path: string): string[] {
 
 // argv 꼴. 시험 장치(cli/test/harness.ts)도 이 함수로 스텁 규칙을 만들어 어댑터와 어긋나지 않게 한다.
 export const argvFor = {
+  session: () => ["infisical", "profile", "list"],
   list: (project: string, path: string) => ["infisical", "secrets", ...base(project, path), "-o", "json", "--include-imports=false", "--expand=false", "--secret-overriding=false"],
   set: (project: string, path: string) => ["infisical", "secrets", "set", "--file", "/dev/stdin", ...base(project, path), "--type", "shared"],
   remove: (project: string, path: string, key: string) => ["infisical", "secrets", "delete", key, ...base(project, path), "--type", "shared"],
@@ -124,7 +164,8 @@ export function valueProblem(value: Secret): string | null {
   return null;
 }
 
-export function infisicalRead(exec: Exec, project: ReturnType<typeof projectResolver>): InfisicalRead {
+export function infisicalRead(raw: Exec, project: ReturnType<typeof projectResolver>): InfisicalRead {
+  const exec = sessionChecked(raw);
   // 폴더 목록을 읽어 키 이름과, 원하면 키 하나의 값을 낸다. 가져온(import) 키와 개인 덮어쓰기는 빼고 이 폴더의 shared 키만 본다.
   // 다른 키의 값은 Secret으로도 남기지 않고 버린다(필요 없는 값을 들고 다니지 않는다).
   const readFolder = (path: string, want?: string): { keys: string[]; value: Secret | null } => {
@@ -178,7 +219,8 @@ export function infisicalRead(exec: Exec, project: ReturnType<typeof projectReso
 
 const MARKERS: readonly BotMarker[] = ["subscription", "api", "unset"];
 
-export function infisicalWrite(exec: Exec, project: ReturnType<typeof projectResolver>): InfisicalWrite {
+export function infisicalWrite(raw: Exec, project: ReturnType<typeof projectResolver>): InfisicalWrite {
+  const exec = sessionChecked(raw);
   return {
     setValue(path, key, value) {
       checkFolder(path);

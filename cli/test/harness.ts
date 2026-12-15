@@ -69,6 +69,19 @@ export function infisicalList(path: string, entries: Record<string, string> | Re
 export function infisicalSet(path: string, resp: Resp | Resp[] = {}): Rule {
   return rule(infisicalArgv.set(FAKE_PROJECT, path), resp);
 }
+// `infisical profile list` 응답(0.45.21을 가짜 HOME·로컬 가짜 서버로 돌려 받은 출력 그대로). core/infisical.ts sessionOf가 읽는다.
+// absent는 프로필이 하나도 없을 때(stdout 빈 채 exit 0).
+const PROFILE_HEADER = "CURRENT  NAME                   EMAIL                  ORGANIZATION  SESSION  DOMAIN                  DIRECTORY SCOPES\n";
+export const INFISICAL_SESSION: Record<"active" | "expired" | "none" | "absent", Resp> = {
+  active: { stdout: `${PROFILE_HEADER}*        dummy@example.invalid  dummy@example.invalid  -             active   http://127.0.0.1:19446  -\n` },
+  expired: { stdout: `${PROFILE_HEADER}*        dummy@example.invalid  dummy@example.invalid  -             expired  http://127.0.0.1:19446  -\n` },
+  none: { stdout: `${PROFILE_HEADER}*        dummy@example.invalid  dummy@example.invalid  -             none     http://127.0.0.1:19446  -\n` },
+  absent: { stderr: "No login profiles found. Run [infisical login] to create one.\n" },
+};
+export function infisicalSession(state: keyof typeof INFISICAL_SESSION): Rule {
+  return rule(infisicalArgv.session(), INFISICAL_SESSION[state]);
+}
+
 export function kubectlRule(args: Matcher[], resp: Resp | Resp[] = {}): Rule {
   return rule(kubectlArgv(args as string[]) as Matcher[], resp);
 }
@@ -97,12 +110,16 @@ export function removeTestRoot(): void {
 }
 
 
-function stubDir(rules: Rule[], tools?: string[]): { dir: string; bin: string; home: string } {
+function stubDir(rules: Rule[], tools?: string[]): { dir: string; bin: string; home: string; auto: number } {
   const dir = mkdtempSync(join(testRoot(), "s-"));
   const bin = join(dir, "bin");
   const home = join(dir, "home");
   mkdirSync(bin);
   mkdirSync(home);
+  // Infisical 어댑터는 호출마다 세션부터 본다. 기본은 로그인된 상태이고 규칙 끝에 붙어 시험의 규칙이 앞선다.
+  // 이 기본 규칙에 맞은 호출은 원장 요약에서 뺀다(summarize). 세션 확인을 보는 시험은 infisicalSession 규칙을 직접 둔다.
+  const auto = rules.length;
+  rules = [...rules, infisicalSession("active")];
   const names = new Set(tools ?? [...DEFAULT_TOOLS, ...rules.map((r) => String(r.argv[0]))]);
   for (const name of names) {
     const p = join(bin, name);
@@ -117,7 +134,7 @@ function stubDir(rules: Rule[], tools?: string[]): { dir: string; bin: string; h
     return { argv, rest, responses: r.responses, captureStdin: r.captureStdin, noStdin: r.noStdin };
   });
   writeFileSync(join(dir, "rules.json"), JSON.stringify(serial));
-  return { dir, bin, home };
+  return { dir, bin, home, auto };
 }
 
 function readLedger(dir: string): Call[] {
@@ -154,7 +171,8 @@ function baseEnv(s: { dir: string; bin: string; home: string }, opts: RunOpts): 
 const OWNED_CLONE = /\/homelab-cli-[a-z0-9]+-[^/]+\/tree$/;
 const tempClone = (c: Call) => c.argv[0] === "git" && c.argv.includes("clone") && OWNED_CLONE.test(c.argv.at(-1) ?? "");
 
-function summarize(calls: Call[]) {
+function summarize(all: Call[], auto: number) {
+  const calls = all.filter((c) => c.rule !== auto);
   return { calls, writes: calls.filter((c) => classify(c.argv).write && !tempClone(c)), unmatched: calls.filter((c) => c.rule === null) };
 }
 
@@ -179,7 +197,7 @@ export async function runCli(args: string[], rules: Rule[], opts: RunOpts = {}):
   }
   const calls = readLedger(s.dir);
   removeTree(s.dir);
-  return { code, stdout, stderr, json, ...summarize(calls) };
+  return { code, stdout, stderr, json, ...summarize(calls, s.auto) };
 }
 
 // 터미널 판(tty 유무 두 판 중 tty): CLI를 가짜 터미널(PTY)에서 돌린다. stdin·stdout·stderr가 모두 터미널이라 사람이 보는 화면
@@ -219,13 +237,13 @@ export async function runCliTty(args: string[], rules: Rule[], opts: RunOpts & {
   p.terminal?.close();
   const calls = readLedger(s.dir);
   removeTree(s.dir);
-  return { code, screen, pending: steps, ...summarize(calls) };
+  return { code, screen, pending: steps, ...summarize(calls, s.auto) };
 }
 
 // 스텁 폴더와 그 환경만. 하위 프로세스를 직접 띄우는 시험(예: stdin 전달)에 쓴다.
 export function stubSandbox(rules: Rule[], opts: RunOpts = {}): { env: Record<string, string>; bin: string; calls: () => ReturnType<typeof summarize> } {
   const s = stubDir(rules, opts.tools);
-  return { env: baseEnv(s, opts), bin: s.bin, calls: () => summarize(readLedger(s.dir)) };
+  return { env: baseEnv(s, opts), bin: s.bin, calls: () => summarize(readLedger(s.dir), s.auto) };
 }
 
 // 같은 프로세스에서 단계·어댑터를 시험할 문맥. makeRuntime으로 실제와 같은 ReadCtx를 만든다(PATH는 스텁 폴더 하나).

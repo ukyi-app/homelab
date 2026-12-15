@@ -2,6 +2,7 @@
 import { realpathSync } from "node:fs";
 import type { ToolName, ToolsRead } from "./command";
 import type { Exec } from "./exec";
+import { argvFor as infisicalArgv, sessionOf } from "./infisical";
 
 const VERSION_ARGS: Record<ToolName, string[]> = {
   kubectl: ["version", "--client", "-o", "json"],
@@ -39,10 +40,9 @@ export function toolsRead(exec: Exec, env: Record<string, string | undefined> = 
       return exec(["gh", "auth", "status", "--active", "--hostname", "github.com"]).code === 0;
     },
     infisicalLogin() {
-      // 토큰은 Secret으로 받아 버린다. 로컬 프로필만 보므로 만료 여부는 실제 조회 때 드러난다.
-      const r = exec(["infisical", "user", "get", "token", "--silent"], { secretStdout: true });
-      if (r.errKind === "not-found") return "missing";
-      return r.code === 0 ? "ok" : "no";
+      // 어댑터와 같은 확인(infisical.ts sessionOf). user get token은 세션이 없으면 로그인을 띄워 시간 제한까지 멈춘다.
+      const s = sessionOf(exec(infisicalArgv.session()));
+      return s === "active" ? "ok" : s === "missing" ? "missing" : "no";
     },
     selfOnPath() {
       // 함정: 옛 bun link(~/.bun/bin/homelab)가 PATH 앞에 남아 있으면 새 CLI를 가린다(운영 실측).
