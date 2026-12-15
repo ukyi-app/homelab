@@ -71,7 +71,7 @@ vk() {  # 사용: vk DBSIZE / vk INFO persistence
 
 ## 1. 영속 Valkey 복원 (설계 C.5.6, 시나리오 4)
 
-대상은 `data/<앱>/values.yaml`에 `valkey.persistent: true`인 앱이다. 백업은 매일 03:30 KST에 CronJob `<앱>-valkey-backup`이 R2 `valkey/<앱>/dump-<UTC 시각>.rdb`로 올리고 14일 뒤 R2 lifecycle이 지운다.
+대상은 `data/<앱>/values.yaml`에 `valkey.persistent: true`인 앱이다. 백업은 매일 03:30 KST에 CronJob `<앱>-valkey-backup`이 R2 `valkey/<앱>/dump-<UTC 시각>.rdb`로 올리고 14일 뒤 R2 lifecycle이 지운다. 백업은 서버와 같은 RDB 형식이다(9.2.x면 머리가 `VALKEY081`). 그래서 백업을 찍은 서버보다 낮은 판의 Valkey로는 복원하지 못한다(설계 C.5.6).
 
 **왜 복원 모드가 필요한가:** `appendonly yes`인 채 시작하면 AOF가 RDB보다 이긴다. AOF 디렉터리를 지우고 `dump.rdb`만 두어도 Valkey 9.2.2는 RDB를 읽지 않고 빈 데이터로 시작해 빈 AOF를 새로 만든다(U18 로컬 실측 2026-10-23, 9.2.2 재실측 2026-12-14). 그래서 RDB는 `appendonly no`(복원 모드)로 읽고, 읽은 뒤 실행 중에 AOF를 켠다.
 
@@ -326,7 +326,7 @@ vkdata() { local n v m=-; n=$(vk DBSIZE) || return 1; v=$(vk EXISTS "$VKEY") || 
    [ -f "$W/ok-vk-clean" ] && echo "정리 끝: 이 실행의 Job 0개, 검증 키 0개" || echo "멈춤: 위 이유를 본다. 서버가 떠 있지 않아 검증 키를 못 지웠으면 뜬 뒤 다시 돌린다"
    ```
 
-백업 Job의 ACL은 `default` 사용자(`~* &* +@all`)다. 사용자를 나누면 `--rdb`에는 `sync`·`replconf`가 필요하다(U18 실측: 없으면 `NOPERM ... 'sync'`).
+백업 Job의 ACL은 `default` 사용자(`~* &* +@all`)다. 사용자를 나누면 백업 Job의 복제본에는 `psync`·`replconf`를 준다(9.2.2 로컬 실측 2026-12-15: `sync`만 주면 동기화 뒤 연결이 유지되지 않아 Job이 10분 뒤 실패하고, `replconf`가 없으면 복제본이 판을 알리지 못한다).
 
 ### 1.1 CLI `cache restore`가 복원 표식 키를 잃고 멈췄을 때
 

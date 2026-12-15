@@ -138,25 +138,49 @@ spec:
           securityContext:
             {{- include "data.podSecurity" . | nindent 12 }}
           initContainers:
-            # 스냅샷. --rdb는 서버에 복제용 RDB를 새로 만들게 해 받는다. 그래서 따로 BGSAVE하지 않는다.
-            # 필요한 ACL은 sync·replconf다(U18 로컬 실측). 비밀번호는 argv가 아니라 REDISCLI_AUTH env로.
+            # 스냅샷. 이 컨테이너 안에 잠깐 복제본(valkey-server)을 띄워 서버와 전체 동기화하고, 받은 RDB를 그대로 올린다.
+            # 서버가 동기화용 RDB를 새로 만들어 보내므로 따로 BGSAVE하지 않는다.
+            # 함정: valkey-cli --rdb는 쓰지 않는다. valkey-cli는 REPLCONF version을 보내지 않아 서버가 RDB 11로 보내는데
+            # (valkey 9.2.2 src/replication.c replicaRdbVersion), RDB 11은 hash 필드 TTL(HEXPIRE)을 담지 못해 그런 키가
+            # 하나라도 있으면 전송이 끊긴다(src/rdb.c rdbGetObjectType, "Can't store key ... in RDB version 11"). 복제본은
+            # 자기 판을 알려 서버 판의 RDB(9.2.x는 VALKEY081)를 받는다. 그래서 백업은 서버보다 낮은 판이 읽지 못한다.
+            # 사용자를 나누면 psync·replconf가 필요하다(restore.md 1절 끝). 비밀번호는 argv가 아니라 REDISCLI_AUTH env로.
+            # 서버는 복제본이 붙으면 repl backlog(기본 10mb)를 만들어 마지막 복제본이 끊긴 뒤 repl-backlog-ttl(기본 3600초) 동안
+            # 둔다(9.2.2 로컬 실측 repl_backlog_active:1). 그동안 서버 메모리가 그만큼 더 든다.
             - name: snapshot
               image: {{ printf "%s/%s:%s" .Values.valkeyServer.image.registry .Values.valkeyServer.image.repository .Values.valkeyServer.image.tag }}
               command: ["/bin/sh", "-c"]
               args:
                 - |
                   set -eu
-                  # 새 파드는 시작 직후 잠깐(실측 0.25초 안) 상대 NetworkPolicy의 허용 집합에 없어 첫 접속이 거부된다
-                  # (k3s kube-router, T11 시나리오 4). Job 재시도는 새 파드라 같은 창에 다시 걸리므로 여기서 다시 시도한다.
-                  # valkey-cli는 출력 파일을 O_TRUNC 없이 연다. 앞 시도가 남긴 바이트가 섞이지 않게 시도마다 지운다.
+                  # 받은 RDB를 /work/dump.rdb로 옮긴 뒤 읽는다(repl-diskless-load disabled). 읽은 뒤 지우지 않게
+                  # rdb-del-sync-files no, 그 뒤 쓰기로 덮어쓰지 않게 save "". TCP는 열지 않고 소켓으로만 묻는다.
+                  valkey-server --port 0 --unixsocket /work/replica.sock --unixsocketperm 700 --dir /work \
+                    --dbfilename dump.rdb --save "" --appendonly no --repl-diskless-load disabled --rdb-del-sync-files no &
+                  pid=$!
+                  # 복제본은 비밀번호가 없다. REDISCLI_AUTH를 그대로 두면 valkey-cli가 AUTH를 보내 거절된다.
+                  vk() { env -u REDISCLI_AUTH valkey-cli -s /work/replica.sock "$@"; }
                   n=0
-                  while :; do
-                    rm -f /work/dump.rdb
-                    valkey-cli -h {{ $name }}-valkey -p 6379 --rdb /work/dump.rdb && break
+                  until [ "$(vk PING 2>/dev/null)" = PONG ]; do
                     n=$((n + 1))
-                    [ "$n" -lt 10 ] || exit 1
+                    [ "$n" -lt 50 ] || { echo "복제본이 뜨지 않았다" >&2; exit 1; }
+                    sleep 0.2
+                  done
+                  # 비밀번호는 stdin으로(-x). argv에 두면 ps로 보인다.
+                  [ "$(printf '%s' "$REDISCLI_AUTH" | vk -x CONFIG SET primaryauth)" = OK ] || { echo "primaryauth 설정 실패" >&2; exit 1; }
+                  [ "$(vk REPLICAOF {{ $name }}-valkey 6379)" = OK ] || { echo "REPLICAOF 실패" >&2; exit 1; }
+                  # 연결이 up이면 RDB를 다 받아 읽은 뒤다. 새 파드는 시작 직후 잠깐(실측 0.25초 안) 상대 NetworkPolicy의
+                  # 허용 집합에 없어 첫 접속이 거부되는데(k3s kube-router, T11 시나리오 4), 복제본이 1초마다 다시 접속한다.
+                  # 인증 실패 같은 오류도 다시 접속하며 반복하므로 10분에 끊는다. 원인은 위 복제본 로그에 있다.
+                  n=0
+                  until vk INFO replication | grep -q '^master_link_status:up'; do
+                    kill -0 "$pid" 2>/dev/null || { echo "복제본이 끝났다" >&2; exit 1; }
+                    n=$((n + 1))
+                    [ "$n" -lt 300 ] || { echo "10분 안에 동기화하지 못했다" >&2; exit 1; }
                     sleep 2
                   done
+                  vk SHUTDOWN NOSAVE > /dev/null 2>&1 || true
+                  wait "$pid" || true
                   test -s /work/dump.rdb
                   sha256sum /work/dump.rdb | cut -d' ' -f1 > /work/dump.sha256
               env:
@@ -165,9 +189,10 @@ spec:
                     secretKeyRef:
                       name: {{ $name }}-valkey-auth
                       key: password
+              # 복제본이 데이터를 모두 메모리에 읽는다. 서버 한도와 같은 계산(maxmemory 128mb × 1.5 + 64).
               resources:
-                requests: { cpu: 10m, memory: 32Mi }
-                limits: { memory: 32Mi }
+                requests: { cpu: 10m, memory: 256Mi }
+                limits: { memory: 256Mi }
               securityContext:
                 {{- include "data.containerSecurity" . | nindent 16 }}
               volumeMounts:
