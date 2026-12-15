@@ -35,6 +35,15 @@ spec:
           digest: sha256:2726607832a1f9475c4b011547ccc27bba3d29bca70841696e46fd3f3cdaf267
         deployment:
           replicas: 1
+        # 이름에 영문·숫자·하이픈 밖의 글자가 든 요청 헤더(X_Auth_User, X.Auth.User 같은 별칭)를 라우팅 전에 지운다.
+        # Go는 이를 X-Auth-User와 다른 헤더로 보지만 CGI·WSGI·PHP·NGINX 계열 백엔드는 같은 HTTP_X_AUTH_USER로 읽어,
+        # 클라이언트가 Traefik이 다루는 헤더(X-Forwarded-* 등)를 별칭으로 위조할 수 있다. reject는 그런 요청을 400으로
+        # 끊으므로 정상 요청을 살리는 delete를 쓴다. 밑줄 이름의 정상 헤더도 함께 사라진다.
+        # 함정: 값은 엔트리포인트마다 따로다. global은 자기 값이 없는 엔트리포인트(내부 traefik·metrics 포함)의 기본값일 뿐이고,
+        # ports.<이름>.http.aliasHeadersStrategy나 낡은 underscoreHeadersStrategy를 둔 엔트리포인트는 global을 따르지 않는다
+        # (v3.8.2 pkg/config/static/static_config.go). 엔트리포인트를 더할 때 그 둘을 넣지 않는다.
+        global:
+          aliasHeadersStrategy: delete
         # 차트 42는 Service 종류를 service.spec.type에서 읽는다. service.type은 무시되고 기본값 LoadBalancer가 되어
         # k3s servicelb가 노드 LAN 주소 :80에 Traefik을 연다(실측). LAN에서 WAF를 거치지 않는 길을 막는다.
         service:
