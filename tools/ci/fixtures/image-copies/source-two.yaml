@@ -1,0 +1,13 @@
+# expect: fail
+# rule: image-copy-source
+# match: docker.io/rclone/rclone 값이 2개다
+# 원천에 서로 다른 값이 둘이면 사본을 어느 쪽과 대조할지 모른다.
+files:
+  platform/charts/app-data/templates/valkey.yaml: |
+    containers:
+      - name: upload
+        image: docker.io/rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
+      - name: verify
+        image: docker.io/rclone/rclone:1.76.0@sha256:0000000000000000000000000000000000000000000000000000000000000002
+  cli/src/core/pgrestore.ts: |
+    const RCLONE_IMAGE = "docker.io/rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134";

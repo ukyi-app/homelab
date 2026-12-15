@@ -11,9 +11,10 @@ import { checkAlerting } from "./alerting";
 import { checkAttestationArgs } from "./attestation-args";
 import { CLAIM_RULES, checkCommentClaims, scanned } from "./comment-claims";
 import { checkPgAclOrder, checkSecretPaths, checkValkeyWiring, checkVendoredCharts } from "./data";
+import { IMAGE_COPY_RULES, checkImageCopies, repoImageCopyFiles } from "./image-copies";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
 import { checkOliveFixtures, checkOliveIsolation, checkOliveTargets, oliveInput } from "./olive";
-import { checkAll, checkAppNames, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, imageMarkers, readTailnetPolicy } from "./policy";
+import { checkAll, checkAppNames, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, imageMarkers, readTailnetPolicy, renovateDocker } from "./policy";
 import { appKeysError, helmTemplate, kubeconform, parseRendered, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
 import { FRONT_RAW, FRONT_RAW_ENV_CM, FRONT_RAW_SC, checkVolumes, claimMountErrors } from "./volume";
@@ -626,6 +627,50 @@ const steps: Step[] = [
     name: "valkey wiring",
     // 앱마다 캐시와 영속 Valkey 중 하나만, uses.valkey면 그중 하나가 있어야 한다(tools/ci/data.ts).
     run: checkValkeyWiring,
+  },
+  {
+    name: "image copies",
+    // 형식이 달라 원천에서 읽지 못하는 이미지 사본(rclone: CLI 상수·런북·시험)이 원천(데이터 차트)과 같은 값인지,
+    // renovate.json 매니저가 사본을 모두 찾아 원천과 같은 PR에서 올리는지(tools/ci/image-copies.ts).
+    run: () => checkImageCopies(repoImageCopyFiles(), renovateDocker()),
+  },
+  {
+    name: "image copies fixtures",
+    // tools/ci/fixtures/image-copies/*.yaml의 files는 경로별 내용으로 만든 가짜 저장소이고, Renovate 규칙은 진짜 renovate.json이다.
+    // 대조군은 아무것도 걸리지 않고, 음성 사례는 기대한 규칙·메시지만 걸려야 한다. 규칙마다 음성 사례가 하나 이상 있어야 한다.
+    run: () => {
+      const out: Violation[] = [];
+      const renovate = renovateDocker();
+      const covered = new Set<string>();
+      let controls = 0;
+      const files = gitFiles("tools/ci/fixtures/image-copies/*.yaml");
+      for (const f of files) {
+        const text = readText(f);
+        const expect = header(text, "expect");
+        const rule = header(text, "rule");
+        const match = header(text, "match");
+        const repo = parseAll(text)[0]?.files;
+        const bad = !repo || typeof repo !== "object" || Object.values(repo).some((t) => typeof t !== "string");
+        if (bad || (expect !== "pass" && expect !== "fail") || (expect === "fail" && (!rule || !match))) {
+          out.push({ rule: "fixture", where: f, message: "files(경로: 내용)와 머리 주석 # expect:(pass|fail), 음성이면 # rule:과 # match:(메시지 일부)가 필요하다" });
+          continue;
+        }
+        const got = checkImageCopies(Object.entries(repo as Record<string, string>).map(([file, t]) => ({ file, text: t })), renovate);
+        if (expect === "pass") {
+          controls++;
+          if (got.length > 0) out.push({ rule: "fixture", where: f, message: `대조군이 걸렸다: ${got.map(fmt).join("; ")}` });
+          continue;
+        }
+        covered.add(rule!);
+        if (!got.some((v) => v.rule === rule && v.message.includes(match!))) out.push({ rule: "fixture", where: f, message: `${rule}(${match})가 걸리지 않았다(걸린 것: ${got.map(fmt).join("; ") || "없음"})` });
+        const other = got.filter((v) => v.rule !== rule || !v.message.includes(match!));
+        if (other.length > 0) out.push({ rule: "fixture", where: f, message: `기대하지 않은 위반: ${other.map(fmt).join("; ")}` });
+      }
+      for (const r of IMAGE_COPY_RULES) if (!covered.has(r)) out.push({ rule: "fixture", where: "tools/ci/fixtures/image-copies", message: `규칙 ${r}의 음성 fixture가 없다` });
+      if (controls === 0) out.push({ rule: "fixture", where: "tools/ci/fixtures/image-copies", message: "대조군(# expect: pass)이 없다" });
+      console.log(`image copies fixture ${files.length}개`);
+      return out;
+    },
   },
   {
     name: "alerting",
