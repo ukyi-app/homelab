@@ -4,7 +4,8 @@
   restart-watch.py watch <재시작 전 파드.json> <기록.json> [최대 초]
       전체 재시작(RestartAllContainers)을 부르기 "전에" 띄운다. 파드 json(kubectl get pod <이름> -o json)의 컨테이너 ID로
       노드의 컨테이너 cgroup을 찾아 그 안의 프로세스를 (pid, 시작 tick)으로 고정하고 "armed"를 찍는다. 그 뒤 5ms 간격으로
-      옛 프로세스가 모두 사라질 때까지 보고, 사라진 뒤 20초 더 새로 생기는 컨테이너 cgroup을 적는다.
+      고정한 프로세스와 옛 컨테이너 cgroup에 남은 프로세스(armed 뒤 생긴 자식 포함)가 모두 사라질 때까지 보고,
+      사라진 뒤 20초 더 새로 생기는 컨테이너 cgroup을 적는다.
   restart-watch.py judge <기록.json> <재시작 뒤 파드.json>
       기록과 재시작 뒤 파드 json을 견줘 "결과" 줄을 낸다. 종료 코드: 0 모두 됨, 1 안 됨이 있음, 3 판단 필요가 있음(안 됨은 없음).
 
@@ -108,6 +109,7 @@ class Watcher:
         self.cg_root, self.proc_root = cg_root, proc_root
         self.pod_dir = None
         self.old = {}
+        self.old_dirs = {}
         self.pre = set()
         self.new = {}
         self.last_alive = None
@@ -124,13 +126,18 @@ class Watcher:
             ps = procs(self.proc_root, path)
             if cid in self.ids and ps:
                 self.old[cid] = {"name": self.ids[cid][1], "init": self.ids[cid][0], "procs": sorted(ps)}
+                self.old_dirs[cid] = path
         return None if self.old else "고정할 옛 컨테이너 프로세스가 없다(파드 json이 지금 파드의 것인지 본다)"
 
     def alive(self):
-        for c in self.old.values():
+        for cid, c in self.old.items():
             for pid, tick in c["procs"]:
                 if start_tick(self.proc_root, pid) == tick:
                     return True
+            # 고정한 프로세스가 끝나도 armed 뒤 낳은 자식이 옛 cgroup에 남아 있을 수 있다. 검사마다 cgroup을 다시 읽는다.
+            # 컨테이너가 끝나면 cgroup 폴더가 지워져 빈 집합이 된다.
+            if procs(self.proc_root, self.old_dirs[cid]):
+                return True
         return False
 
     def poll(self, t_lo, t_hi_fn):
