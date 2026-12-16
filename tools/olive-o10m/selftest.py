@@ -408,9 +408,13 @@ class Tools(unittest.TestCase):
             text = f.read()
         block = text[text.index("netwatch:"):text.index("# 컨테이너 상한")]
         names = re.findall(r"^    - (\S+)$", block, re.M)
-        self.assertLessEqual(len(names), 16)
+        with open(os.path.join(CHART, "values.schema.json"), encoding="utf-8") as f:
+            cap = json.load(f)["properties"]["netwatch"]["properties"]["names"]["maxItems"]
+        self.assertLessEqual(len(names), cap)
+        self.assertEqual(len(names), len(set(names)))
         for n in ("api.anthropic.com", "claude.ai", "platform.claude.com", "mcp-proxy.anthropic.com",
-                  "http-intake.logs.us5.datadoghq.com", "browser-intake-us5-datadoghq.com", "raw.githubusercontent.com"):
+                  "http-intake.logs.us5.datadoghq.com", "browser-intake-us5-datadoghq.com", "raw.githubusercontent.com",
+                  "hcaptcha.com", "challenges.cloudflare.com", "api.github.com"):
             self.assertIn(n, names)
 
 
