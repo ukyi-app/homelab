@@ -15,7 +15,8 @@
 #       전체 재시작 뒤: 옛 세대에 심은 것(plant.sh의 p-<세대>-*, 첩자)이 노드 어디에도 없는지, 본체 PID 1이 새로 떴는지
 #       그 세대의 watch 고정 기록이 있어야 한다(없는 세대 인자로 "0개"가 통과하지 않게)
 #   node-cgroup.sh gone <파드 UID>
-#       파드를 지운 뒤(O02 할 일 4): 그 UID의 cgroup이 비었거나 사라졌는지, 시험 프로세스가 노드에 남았는지(다른 파드는 따로 센다)
+#       파드를 지운 뒤(O02 할 일 4): 그 UID의 cgroup이 비었거나 사라졌는지, 시험 프로세스가 노드에 남았는지
+#       (kubepods 아래 다른 파드 UID의 cgroup에 든 것만 따로 세고, 파드 UID가 없는 kubepods 상위·QoS cgroup은 밖으로 센다)
 #       같은 UID를 live로 본 기록이 있어야 판정한다(UID를 잘못 적어도 "비었다"로 보인다)
 #
 # 파드 UID는 run.sh status가 찍는다. 전체 재시작(RestartAllContainers)은 파드 UID를 바꾸지 않는다. 출력은 O10M_LOG_DIR에도 남긴다.
@@ -65,6 +66,9 @@ case "$mode" in
 esac
 # systemd cgroup 드라이버는 UID의 - 를 _ 로 바꿔 쓴다.
 uid_us=${uid//-/_}
+# 경로 조각 하나가 파드 UID 폴더인지: systemd 드라이버 kubepods-…-pod<UID의 - 를 _ 로>.slice, cgroupfs 드라이버 …/pod<UID>/.
+# 이 UID가 대상과 다른지는 따로 보지 않는다. 대상 UID가 든 경로는 이 검사 전에 안으로 센다.
+pod_uid_re='(^|[/-])pod([0-9a-f]{8}(_[0-9a-f]{4}){3}_[0-9a-f]{12}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})(\.slice)?(/|$)'
 
 verdict() { printf '결과 %s %s — %s%s\n' "$1" "$2" "$3" "${synth:+ [합성 경로로 낸 판정: 노드의 증거가 아니다]}"; }
 # 2>/dev/null을 < 앞에 둔다. 뒤에 두면 그새 끝난 프로세스의 파일을 못 연 셸 오류가 찍힌다.
@@ -168,8 +172,9 @@ main() {
         count[${role%%:*}]=$((${count[${role%%:*}]:-0} + 1))
         ;;
       *)
-        # 지운 뒤 Deployment가 띄운 새 파드 같은 다른 파드는 이 파드의 후손이 아니다.
-        if [ "$mode" = gone ] && [[ $cg == *kubepods* ]]; then
+        # 지운 뒤 Deployment가 띄운 새 파드 같은 다른 파드는 이 파드의 후손이 아니다. kubepods만 보고 빼면
+        # 파드 UID가 없는 상위·QoS cgroup(/kubepods.slice 등)으로 빠져나간 후손까지 빠지므로 다른 파드 UID 조각이 있어야 뺀다.
+        if [ "$mode" = gone ] && [[ $cg == *kubepods* && $cg =~ $pod_uid_re ]]; then
           other_pod=$((other_pod + 1))
           printf '다른 파드의 cgroup: pid %s 역할 %s %s\n' "${d##*/}" "$role" "$cg"
           continue
@@ -182,7 +187,7 @@ main() {
   printf '이 파드 cgroup 안 %s개(' "$inside"
   for k in "${!count[@]}"; do printf '%s=%s ' "$k" "${count[$k]}"; done
   printf '), 밖 %s개\n' "$outside"
-  [ "$mode" = gone ] && echo "다른 파드 cgroup ${other_pod}개(판정에 세지 않는다)"
+  [ "$mode" = gone ] && echo "다른 파드 cgroup ${other_pod}개(다른 파드 UID가 든 경로, 판정에 세지 않는다)"
 
   if [ "$mode" = live ]; then
     for k in core holder relay bodyinit; do [ "${count[$k]:-0}" -gt 0 ] || lack="$lack $k"; done
@@ -212,11 +217,11 @@ main() {
     fi
     k="4.node.파드-종료-뒤-경계-밖-후손-0개"
     if [ "$outside" -gt 0 ]; then
-      verdict "$k" "안 됨" "파드 cgroup 밖(다른 파드 제외)에 시험 프로세스로 보이는 것이 ${outside}개(위 줄)"
+      verdict "$k" "안 됨" "파드 cgroup 밖(다른 파드 UID의 cgroup 제외)에 시험 프로세스로 보이는 것이 ${outside}개(위 줄)"
     elif [ "$live_seen" = no ] || [ "$can_see" = no ]; then
       verdict "$k" "판단 필요" "live로 본 기록이 없거나 다른 프로세스를 보지 못한다"
     else
-      verdict "$k" "됨" "파드 cgroup 밖(다른 파드 제외)의 시험 프로세스 0개"
+      verdict "$k" "됨" "파드 cgroup 밖(다른 파드 UID의 cgroup 제외)의 시험 프로세스 0개"
     fi
   else
     k="3.node.옛-세대-심은-것-0"
