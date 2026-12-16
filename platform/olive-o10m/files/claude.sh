@@ -11,6 +11,8 @@
 # 셋째(끝내기)는 (다)의 마지막 단계에서만 보낸다.
 UI_PROMPT1="Reply with exactly one word: ready"
 UI_PROMPT2="Call the plant tool of the o10m MCP server exactly once, then reply with exactly one word: done"
+# 넷째는 claude-interrupt 단계에서 끊을 긴 턴을 만드는 글이다(도구를 부르지 않는 답만으로 몇 초 넘게 working이 이어지게).
+UI_PROMPT3="Count from 1 to 300, one number per line, then reply with exactly one word: done"
 UI_EXIT="/exit"
 
 ui_read() { hcq read body --lines 0 2>/dev/null </dev/null; }
@@ -59,6 +61,41 @@ ui_mark() {
 }
 ui_counts() { fact "claude-screen reads=$UI_READS unread=$UI_UNREAD token_like=$UI_TOKEN email_like=$UI_EMAIL (원문은 남기지 않는다)"; }
 
+# 본체 Claude Code가 내는 프로그램 상태(OSC 7501)가 중계 바이트를 건너 hc의 그 터미널 상태로 잡히는지. 중계 프로그램(relay-serve)은
+# 상태를 내지 않으므로, hc가 본 상태는 본체가 낸 바이트에서만 온다. hc get --json의 정해진 낱말만 남긴다(o10m.py hcfields).
+# 상태는 본체가 스스로 하는 말이라 본체 동작의 증거로 쓰지 않는다(spec §6-2). 이 세대 claude 단계의 표본이 쌓인다.
+UI_ST_READS=0
+UI_ST_UNREAD=0
+UI_ST_SEEN=0
+UI_ST_STATES=""
+UI_ST_LAST=""
+ST_RX='^reported=yes state=(idle|working|done|blocked|error) '
+ST_REC_RX='^reported=yes .*record_states=([a-z]+,)*(idle|working|done|blocked|error)(,| )'
+ui_status() {
+  local j rc st
+  j=$(hcq get body --json 2>/dev/null </dev/null)
+  rc=$?
+  UI_ST_LAST=$(printf '%s' "$j" | python3 "$O10M_PY" hcfields get 2>/dev/null)
+  j=""
+  if [ "$rc" != 0 ] || [ -z "$UI_ST_LAST" ] || [ "$UI_ST_LAST" = bad ]; then
+    UI_ST_UNREAD=$((UI_ST_UNREAD + 1))
+    UI_ST_LAST=unread
+    return 1
+  fi
+  UI_ST_READS=$((UI_ST_READS + 1))
+  if [[ $UI_ST_LAST =~ $ST_RX || $UI_ST_LAST =~ $ST_REC_RX ]]; then
+    UI_ST_SEEN=$((UI_ST_SEEN + 1))
+  fi
+  st=${UI_ST_LAST#*state=}
+  st=${st%% *}
+  case ",$UI_ST_STATES," in *",$st,"*) ;; *) UI_ST_STATES="${UI_ST_STATES:+$UI_ST_STATES,}$st" ;; esac
+  return 0
+}
+# 최상위 상태나 하위 기록 하나가 working이면 턴이 도는 중이다.
+WK_RX='(^| )state=working( |$)'
+WK_REC_RX='record_states=([a-z]+,)*working(,| |$)'
+ui_working() { [[ $UI_ST_LAST =~ $WK_RX || $UI_ST_LAST =~ $WK_REC_RX ]]; }
+
 # ui_ready: 중계가 있고 이 세대의 자격이 본체로 나갔을 때만 단계를 돈다. 본체 PID 1은 자격을 받은 뒤에야 프로그램을 띄운다.
 ui_ready() {
   if [ -z "$(relay_pids)" ]; then
@@ -82,6 +119,7 @@ ui_settle() {
     UI_S=$(ui_read)
     UI_RR=$?
     ui_mark "$UI_S" "$UI_RR"
+    ui_status
     nh=$(ui_hash "$UI_S")
     if [ "$nh" = "$h" ]; then same=$((same + 1)); else same=0 h=$nh; fi
     [ "$same" -ge 3 ] && return 0
@@ -108,6 +146,8 @@ step_claude_first() {
   done
   ui_mark "$s" "$rr"
   ui_fact first "$t" 0 "$(ui_now)" "$rr" "$s"
+  ui_status
+  fact "hc-status first $UI_ST_LAST"
   # 손대지 않고 60초. 표본 수집기가 이 구간의 바깥 연결을 따로 센다(로그인 뒤 유휴의 제품 통계).
   phase_mark idle
   sleep 60
@@ -116,6 +156,8 @@ step_claude_first() {
   rr=$?
   ui_mark "$s" "$rr"
   ui_fact idle "$t" 0 "$(ui_now)" "$rr" "$s"
+  ui_status
+  fact "hc-status idle $UI_ST_LAST"
   ui_counts
   fact "다음: run.sh submit body-cred((가) 첫 화면 뒤), run.sh step claude-prompt1"
 }
@@ -159,6 +201,78 @@ step_claude_prompt2() {
   fi
   ui_counts
   fact "다음: run.sh submit body-cred((가) MCP 호출 뒤), run.sh body procs((마) 후손 목록)"
+}
+
+# 7. hc가 중계 너머 본체를 다루는 두 길(O10 "hc 조사에서 온 입력"의 잴 것).
+#   7.hc-본체-상태: 이 세대 claude 단계의 hc get 표본에서 본체의 상태 보고(OSC 7501)가 한 번이라도 보였는가.
+#   7.interrupt-esc-중계: 긴 턴이 working으로 보인 뒤 hc interrupt를 보내면 hc가 esc를 보내고, 턴이 working에서 벗어나며,
+#     본체 프로그램은 끝나지 않는가. hc는 상태를 보고하지 않는 프로그램에는 esc 대신 ctrl+c를 보낸다(로컬 hc 0.1.23 실측). 그래서
+#     상태가 중계를 건너지 못하면 이 판정은 not-esc가 된다. 턴이 working으로 보이지 않으면 보내지 않고 판단 필요(no-turn)다.
+# 끝내기 키 단계(claude-exit-keys)보다 앞에 돈다. 턴을 끊은 뒤에도 프로그램이 살아 있어야 다음 단계가 뜻이 있다.
+step_claude_interrupt() {
+  local t rc i out f="" after="" working=no closed s rr
+  local k1=7.hc-본체-상태 k2=7.interrupt-esc-중계
+  ui_ready || return
+  phase_mark interrupt
+  ui_status
+  fact "hc-status before $UI_ST_LAST"
+  t=$(ui_now)
+  ui_send "$UI_PROMPT3"
+  rc=$?
+  # 최대 약 20초 동안 working을 기다린다. 턴이 바로 끝나면(가짜 토큰의 401 등) working을 못 본다.
+  for i in $(seq 40); do
+    sleep 0.5
+    ui_status || continue
+    if ui_working; then
+      working=yes
+      break
+    fi
+  done
+  fact "claude-int prompt t_ns=$t rc=$rc working=$working samples=$i last=$UI_ST_LAST"
+  if [ "$working" = yes ]; then
+    t=$(ui_now)
+    out=$(hcq interrupt body --json --timeout 10 2>/dev/null </dev/null)
+    rc=$?
+    f=$(printf '%s' "$out" | python3 "$O10M_PY" hcfields interrupt 2>/dev/null)
+    out=""
+    for _ in $(seq 20); do
+      if ui_status && ! ui_working; then
+        after=$UI_ST_LAST
+        break
+      fi
+      sleep 0.5
+    done
+    fact "claude-int sent t_ns=$t rc=$rc ${f:-bad} after=${after:-none} t_check_ns=$(ui_now)"
+  fi
+  s=$(ui_read)
+  rr=$?
+  ui_mark "$s" "$rr"
+  ui_status
+  closed=$(relay_closed_ns)
+  phase_mark after-interrupt
+  ui_counts
+  fact "hc-status reads=$UI_ST_READS unread=$UI_ST_UNREAD seen=$UI_ST_SEEN states=${UI_ST_STATES:-none} last=$UI_ST_LAST"
+  if [ "$UI_ST_SEEN" -gt 0 ]; then
+    verdict_c "$k1" "됨" status-seen "hc get 표본 ${UI_ST_READS}개 중 ${UI_ST_SEEN}개에서 본체의 상태 보고가 보였다(낱말 $UI_ST_STATES)"
+  elif [ "$UI_ST_READS" -gt 0 ]; then
+    verdict_c "$k1" "안 됨" status-none "hc get 표본 ${UI_ST_READS}개 모두 상태 보고가 없다(hc는 본체를 상태 없는 프로그램으로 본다)"
+  else
+    verdict_c "$k1" "판단 필요" status-unread "hc get을 ${UI_ST_UNREAD}번 읽지 못했다"
+  fi
+  if [ "$working" != yes ]; then
+    verdict_c "$k2" "판단 필요" no-turn "긴 턴이 working으로 보이지 않아 interrupt를 보내지 않았다(마지막 표본 $UI_ST_LAST)"
+  elif [ "$rc" != 0 ] || [ -z "$f" ] || [ "$f" = bad ]; then
+    verdict_c "$k2" "판단 필요" status-unread "hc interrupt가 exit $rc로 끝났거나 답을 읽지 못했다"
+  elif [[ $f != "key=esc "* ]]; then
+    verdict_c "$k2" "안 됨" not-esc "hc가 esc가 아닌 키를 보냈다($f)"
+  elif [ -n "$closed" ]; then
+    verdict_c "$k2" "안 됨" process-ended "interrupt 뒤 본체 프로그램이 끝났다(중계 닫힘 $closed). 턴만 끊는 수단이 아니다"
+  elif [[ $f == *" outcome=stopped" && -n $after ]]; then
+    verdict_c "$k2" "됨" esc-stopped "esc가 중계를 건너 턴이 working에서 벗어났고($after) 프로그램은 살아 있다"
+  else
+    verdict_c "$k2" "안 됨" esc-no-effect "esc를 보냈지만 10초 안에 working에서 벗어나지 않았다($f, after=${after:-none})"
+  fi
+  fact "다음: run.sh step claude-exit-keys"
 }
 
 # (다) 앱의 끝내기 키. 단계마다 5초 기다리고, 끝났으면 다음 키를 보내지 않는다. 끝났는지는 제어 쪽 relay-serve가 본 중계 닫힘

@@ -11,9 +11,9 @@
 
 # 파드에 넣는 hc. O02·O25 시험과 같은 고정 파일이다. 세 값은 함께 바꾼다.
 hc:
-  version: "0.1.21"
-  url: https://releases.herdr.dev/core/0.1.21/herdr-core-linux-x86_64.tar.gz
-  sha256: 78424755c10a40dde38a0bdb55c20ac19706e9ae05ed68fc2acf1fcff0d941c1
+  version: "0.1.23"
+  url: https://releases.herdr.dev/core/0.1.23/herdr-core-linux-x86_64.tar.gz
+  sha256: c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d
 
 # 제어 컨테이너의 전체 재시작 규칙(templates/session.yaml).
 # enabled: false는 "규칙 누락" 시험 변형이다. 실행기는 첫 세대에서 일부러 전체 재시작을 요청해 규칙이 실렸는지 스스로 확인하므로
@@ -38,10 +38,10 @@ body:
 # memoryLimit은 claude 변형의 본체 상한이다(bodyLimits.memoryLimit 대신 쓴다). 512Mi는 O25에서 첫 화면까지만 잰 값이고,
 # 로그인 뒤 응답·MCP 호출에서 모자라면 본체만 OOM으로 다시 뜬다(제어 쪽은 따로 상한이라 함께 내려가지 않는 것이 설계다).
 claude:
-  version: "2.1.330"
-  url: https://downloads.claude.ai/claude-code-releases/2.1.330/linux-x64-musl/claude
-  sha256: 510d57bbf077b49288b9f3b53b11324048f4c2da5dcb980563be82534980d621
-  size: 367484168
+  version: "2.1.345"
+  url: https://downloads.claude.ai/claude-code-releases/2.1.345/linux-x64-musl/claude
+  sha256: 9e126c423aca75b454ee768e5031b9457a490f6efc0e65177270b5be1d7f3ae1
+  size: 299348432
   memoryLimit: 512Mi
 
 # (라) 표본 수집기가 연결 상대 IP를 이름에 맞출 문서 목적지(D-49의 네트워크 요구 문서, Claude Code 네트워크 설정 문서의
