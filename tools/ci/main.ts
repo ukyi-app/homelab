@@ -13,6 +13,7 @@ import { CLAIM_RULES, checkCommentClaims, scanned } from "./comment-claims";
 import { checkPgAclOrder, checkSecretPaths, checkValkeyWiring, checkVendoredCharts } from "./data";
 import { checkHandSecrets } from "./hand-secrets";
 import { IMAGE_COPY_RULES, checkImageCopies, repoImageCopyFiles } from "./image-copies";
+import { checkModelHostValues, checkModelRelay, checkModelRelayFixtures } from "./model-relay";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
 import { checkOliveFixtures, checkOliveIsolation, checkOliveTargets, oliveInput } from "./olive";
 import { checkAll, checkAppNames, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, imageMarkers, readTailnetPolicy, renovateDocker } from "./policy";
@@ -603,6 +604,15 @@ const steps: Step[] = [
       for (const s of r.skipped) console.log(`외부 차트(렌더하지 않음): ${s}`);
       // checkOliveIsolation은 전체 렌더에서 본다. 다른 차트가 올리브 ns에 워크로드를 두거나 올리브 SA를 묶어도 걸린다.
       return [...r.violations, ...checkAll(r.docs), ...checkOliveIsolation(r.docs), ...checkSecretPaths(r.docs), ...checkPgAclOrder(r.docs), ...checkVolumes(r.docs), ...kubeconform(r.targets)];
+    },
+  },
+  {
+    name: "model relay",
+    // 모델 API 중계(올리브 O27, tools/ci/model-relay.ts): 프록시 허용 이름에 모델 호스트 없음, 레인 모델 자격은 그 레인 중계에만,
+    // 중계 고정본. 저장소 sandbox values(기본과 ci/*.yaml), 위 단계의 렌더 캐시, fixture(tools/ci/fixtures/model-relay/)를 본다.
+    run: () => {
+      const values = gitFiles("platform/sandbox/values.yaml", "platform/sandbox/ci/*.yaml").flatMap((f) => checkModelHostValues(Bun.YAML.parse(readText(f)), f));
+      return [...values, ...checkModelRelay(renderAll().docs), ...checkModelRelayFixtures()];
     },
   },
   {

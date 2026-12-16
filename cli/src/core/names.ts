@@ -67,13 +67,15 @@ export const BOT_ACCOUNT_NAME = /[a-z]([a-z0-9-]{0,30}[a-z0-9])?/;
 export const botAccountFolder = (name: string) => `/bot-accounts/${name}`;
 // 작업자가 읽는 폴더와 레인별 키(rotate.md 3e 표). 계정 폴더도 같은 키 이름을 쓴다. 방식마다 키가 다르다
 // (key: 구독 장기 토큰, apiKey: API 크레딧 방식의 Console API 키. 봇 DECISIONS "C23 API 크레딧 방식" 표).
+// secret: 레인 모델 자격(토큰·API 키·방식 표시)을 든 그 레인 모델 중계의 Secret(platform/sandbox templates/model-relay.yaml).
+// markerSecret: 그 레인 작업자 Secret. 방식 표시 하나만 든다(작업자는 표시로 자격 env 이름만 고른다). 이름은 sandbox 차트의 고정 값이다.
 export const BOT_WORKER_FOLDER = "/apps/homelab-bot/worker";
 export const BOT_LANES = [
-  { lane: "chat", label: "대화용", key: "CLAUDE_CODE_OAUTH_TOKEN", apiKey: "ANTHROPIC_API_KEY", secret: "worker-credential-claude-subscription" },
-  { lane: "task", label: "작업용", key: "CLAUDE_CODE_OAUTH_TOKEN_TASK", apiKey: "ANTHROPIC_API_KEY_TASK", secret: "worker-task-credential-claude-subscription" },
+  { lane: "chat", label: "대화용", key: "CLAUDE_CODE_OAUTH_TOKEN", apiKey: "ANTHROPIC_API_KEY", secret: "model-relay-chat-credential", markerSecret: "worker-credential-claude-subscription" },
+  { lane: "task", label: "작업용", key: "CLAUDE_CODE_OAUTH_TOKEN_TASK", apiKey: "ANTHROPIC_API_KEY_TASK", secret: "model-relay-task-credential", markerSecret: "worker-task-credential-claude-subscription" },
 ] as const;
 export const botLaneKey = (lane: (typeof BOT_LANES)[number], method: BotMethod) => (method === "api" ? lane.apiKey : lane.key);
-// 작업자 Secret의 ns. Secret 키 = 작업자 볼륨 파일 이름은 두 레인이 같다(작업 레인은 _TASK 원격 키를 이 이름으로 옮긴다).
+// 중계·작업자 Secret의 ns. Secret 키 = 중계 볼륨 파일 이름은 두 레인이 같다(작업 레인은 _TASK 원격 키를 이 이름으로 옮긴다).
 export const BOT_WORKER_NS = "sandbox";
 export const BOT_WORKER_FILE: Record<BotMethod, string> = { subscription: "CLAUDE_CODE_OAUTH_TOKEN", api: "ANTHROPIC_API_KEY" };
 // 방식 표시 키(Infisical 키 = Secret 키 = 파일 이름, 두 레인이 같은 원격 키 하나를 읽는다)와 값. 값이 없으면 작업자는 구독으로 본다.

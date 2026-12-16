@@ -72,6 +72,15 @@ docs:
       data:
         - { secretKey: CLAUDE_CODE_OAUTH_TOKEN, remoteRef: { key: /apps/fx/worker/TOKEN } }
         - { secretKey: CLAUDE_AUTH_METHOD, remoteRef: { key: /apps/fx/worker/METHOD } }
+  # 방식 표시만 든 sandbox 항목(작업자 Secret). canary를 넣지 않는다.
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata: { name: worker-marker, namespace: sandbox }
+    spec:
+      secretStoreRef: { kind: ClusterSecretStore, name: infisical-platform }
+      target: { name: worker-marker, template: { engineVersion: v2, mergePolicy: Merge } }
+      data:
+        - { secretKey: CLAUDE_AUTH_METHOD, remoteRef: { key: /apps/fx/worker/METHOD } }
 export:
   project: fx-project
   env: fx-env
@@ -112,3 +121,8 @@ expect:
         metadata: { name: worker-credential, namespace: sandbox }
         type: Opaque
         stringData: { CLAUDE_CODE_OAUTH_TOKEN: u40-canary-not-a-real-token, CLAUDE_AUTH_METHOD: subscription }
+      - apiVersion: v1
+        kind: Secret
+        metadata: { name: worker-marker, namespace: sandbox }
+        type: Opaque
+        stringData: { CLAUDE_AUTH_METHOD: subscription }

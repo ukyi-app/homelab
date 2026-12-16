@@ -1,6 +1,7 @@
 # check: sandbox
 # expect: pass
-# NET_ADMIN은 init에만, 작업자 HTTPS_PROXY는 egress-proxy Service 주소(설계 C.8).
+# NET_ADMIN은 init에만, 작업자 HTTPS_PROXY는 egress-proxy Service 주소(설계 C.8). Claude 작업자는 레인 중계 Service 주소를
+# 방화벽 중계 줄·MODEL_RELAY_URL·NO_PROXY에 같게 쓴다. 중계 Deployment는 방화벽 init·HTTPS_PROXY 없이 통과한다(올리브 O27).
 apiVersion: v1
 kind: Service
 metadata: {name: egress-proxy, namespace: egress}
@@ -31,16 +32,38 @@ spec:
                 "$t" -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
               done
               iptables -A OUTPUT -d "$PROXY_IP/32" -p tcp --dport "$PROXY_PORT" -m conntrack --ctstate NEW -j ACCEPT
+              iptables -A OUTPUT -d "$MODEL_RELAY_IP/32" -p tcp --dport "$MODEL_RELAY_PORT" -m conntrack --ctstate NEW -j ACCEPT
               # 주석 줄은 비교하지 않는다.
               iptables -A OUTPUT -j REJECT
               ip6tables -A OUTPUT -j REJECT
               iptables -S OUTPUT
               ip6tables -S OUTPUT
           volumeMounts: [{name: firewall-run, mountPath: /run}]
-          env: [{name: PROXY_IP, value: "10.43.0.28"}, {name: PROXY_PORT, value: "3128"}]
+          env: [{name: PROXY_IP, value: "10.43.0.28"}, {name: PROXY_PORT, value: "3128"}, {name: MODEL_RELAY_IP, value: "10.43.0.29"}, {name: MODEL_RELAY_PORT, value: "8083"}]
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL], add: [NET_ADMIN]}}
       containers:
         - name: worker
           image: x
-          env: [{name: HTTPS_PROXY, value: "http://10.43.0.28:3128"}]
+          env: [{name: HTTPS_PROXY, value: "http://10.43.0.28:3128"}, {name: NO_PROXY, value: "127.0.0.1,localhost,10.43.0.29"}, {name: WORKER_EXECUTOR, value: claude}, {name: MODEL_RELAY_URL, value: "http://10.43.0.29:8083"}]
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: model-relay-chat, namespace: sandbox}
+spec:
+  clusterIP: 10.43.0.29
+  ports: [{name: http, port: 8083}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: model-relay-chat, namespace: sandbox}
+spec:
+  selector: {matchLabels: {app: model-relay-chat}}
+  template:
+    metadata: {labels: {app: model-relay-chat}}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: relay
+          image: x
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}

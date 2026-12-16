@@ -19,18 +19,22 @@ import list from "../../src/commands/bot-account-list";
 // 키 이름과 방식 표시 값은 봇 DECISIONS "C23 API 크레딧 방식" 표 그대로다.
 
 const OLD = { chat: "fakevalue-old-chat-aaaaaaaa", task: "fakevalue-old-task-aaaaaaaa" };
-const SUB_SECRET = "worker-credential-claude-subscription";
-const TASK_SECRET = "worker-task-credential-claude-subscription";
-// 작업자 ExternalSecret(platform/sandbox 템플릿 꼴). data는 [Secret 키, Infisical 키]. sandbox PR(C23 할 일 6) 전에는 구독 토큰 하나뿐이다.
+// 레인 모델 중계 Secret(자격)과 작업자 Secret(방식 표시만). 이름은 platform/sandbox 차트 그대로다.
+const SUB_SECRET = "model-relay-chat-credential";
+const TASK_SECRET = "model-relay-task-credential";
+const SUB_MARKER_SECRET = "worker-credential-claude-subscription";
+const TASK_MARKER_SECRET = "worker-task-credential-claude-subscription";
+// ExternalSecret(platform/sandbox 템플릿 꼴). data는 [Secret 키, Infisical 키]. BEFORE는 중계가 구독 토큰 하나만 옮기는 배포다.
 const esJson = (data: [string, string][], extra: object = {}): Resp => ({ stdout: JSON.stringify({ apiVersion: "external-secrets.io/v1", kind: "ExternalSecret",
   spec: { secretStoreRef: { kind: "ClusterSecretStore", name: "infisical-sandbox" }, target: { template: { engineVersion: "v2", mergePolicy: "Merge" } },
     data: data.map(([secretKey, key]) => ({ secretKey, remoteRef: { key } })), ...extra } }) });
 const ES_BEFORE: Record<string, [string, string][]> = { [SUB_SECRET]: [["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]],
-  [TASK_SECRET]: [["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_TASK"]] };
+  [TASK_SECRET]: [["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_TASK"]], [SUB_MARKER_SECRET]: [], [TASK_MARKER_SECRET]: [] };
 const ES_AFTER: Record<string, [string, string][]> = {
   [SUB_SECRET]: [...ES_BEFORE[SUB_SECRET]!, ["ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"], ["CLAUDE_AUTH_METHOD", "CLAUDE_AUTH_METHOD"]],
-  [TASK_SECRET]: [...ES_BEFORE[TASK_SECRET]!, ["ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY_TASK"], ["CLAUDE_AUTH_METHOD", "CLAUDE_AUTH_METHOD"]] };
-const esRules = (es: Record<string, [string, string][]>) => [SUB_SECRET, TASK_SECRET].map((n) =>
+  [TASK_SECRET]: [...ES_BEFORE[TASK_SECRET]!, ["ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY_TASK"], ["CLAUDE_AUTH_METHOD", "CLAUDE_AUTH_METHOD"]],
+  [SUB_MARKER_SECRET]: [["CLAUDE_AUTH_METHOD", "CLAUDE_AUTH_METHOD"]], [TASK_MARKER_SECRET]: [["CLAUDE_AUTH_METHOD", "CLAUDE_AUTH_METHOD"]] };
+const esRules = (es: Record<string, [string, string][]>) => [SUB_SECRET, TASK_SECRET, SUB_MARKER_SECRET, TASK_MARKER_SECRET].map((n) =>
   kubectlRule(["-n", "sandbox", "get", "externalsecrets.external-secrets.io", n, "-o", "json"], esJson(es[n]!)));
 const planWorld = (account: Record<string, string>, es: Record<string, [string, string][]>) => {
   const secret = (v: string): Resp => ({ stdout: JSON.stringify({ data: { CLAUDE_CODE_OAUTH_TOKEN: Buffer.from(v).toString("base64") } }) });
@@ -40,6 +44,8 @@ const planWorld = (account: Record<string, string>, es: Record<string, [string, 
     infisicalList(WORKER, { CLAUDE_CODE_OAUTH_TOKEN: OLD.chat, CLAUDE_CODE_OAUTH_TOKEN_TASK: OLD.task }),
     kubectlRule(["-n", "sandbox", "get", "secret", SUB_SECRET, "-o", "json"], secret(OLD.chat)),
     kubectlRule(["-n", "sandbox", "get", "secret", TASK_SECRET, "-o", "json"], secret(OLD.task)),
+    kubectlRule(["-n", "sandbox", "get", "secret", SUB_MARKER_SECRET, "-o", "json"], { stdout: JSON.stringify({ data: {} }) }),
+    kubectlRule(["-n", "sandbox", "get", "secret", TASK_MARKER_SECRET, "-o", "json"], { stdout: JSON.stringify({ data: {} }) }),
     ...esRules(es),
     pods(pod()),
   ];
@@ -67,7 +73,7 @@ describe("bot account use", () => {
     expectPlanReadOnly(r, { secrets: [API_CHAT, API_TASK, OLD.chat, OLD.task] });
     expect(r.json.status).toBe("failed");
     expect(r.json.error.message).toContain("ANTHROPIC_API_KEY_TASK→ANTHROPIC_API_KEY·CLAUDE_AUTH_METHOD→CLAUDE_AUTH_METHOD를 옮기지 않는다");
-    expect(r.json.error.next).toContain("sandbox PR");
+    expect(r.json.error.next).toContain("모델 중계·작업자 ExternalSecret");
     expect(r.json.steps.find((s: any) => s.id === "worker-mapping").state).toBe("differs");
   });
 
@@ -75,14 +81,14 @@ describe("bot account use", () => {
     const r = await runCliTty(["bot", "account", "use", "main", "--by", "api"], planWorld({ ANTHROPIC_API_KEY: API_CHAT, ANTHROPIC_API_KEY_TASK: API_TASK }, ES_BEFORE));
     expect(r.code).toBe(1);
     expect(r.screen).toContain("■  실패: 작업자 설정(ExternalSecret) 확인");
-    expect(r.screen).toContain("sandbox PR(C23)");
+    expect(r.screen).toContain("모델 중계·작업자 ExternalSecret");
     for (const noise of ["admin-main.js", "fakevalue", "레인"]) expect([noise, r.screen.includes(noise)]).toEqual([noise, false]);
   }, 30_000);
 
   test("터미널 요약(plan): 할 일을 쉬운 말로 잇고 실행 줄을 보인다", async () => {
     const r = await runCliTty(["bot", "account", "use", "main"], planWorld({ CLAUDE_CODE_OAUTH_TOKEN: CHAT, CLAUDE_CODE_OAUTH_TOKEN_TASK: TASK }, ES_BEFORE));
     expect(r.code).toBe(0);
-    expect(r.screen).toContain("할 일: 봇 DB의 계정 기록 확인 → 작업자 자격 바꾸기 → 작업자 Secret 동기화 → 작업자 두 파드 반영 확인 → API 크레딧 자격 비우기 → 봇의 지금 계정 바꾸기와 멈춘 일 해제");
+    expect(r.screen).toContain("할 일: 봇 DB의 계정 기록 확인 → 작업자 자격 바꾸기 → 작업자 Secret 동기화 → 모델 중계 두 파드 반영 확인 → API 크레딧 자격 비우기 → 봇의 지금 계정 바꾸기와 멈춘 일 해제");
     expect(r.screen).toContain("다음: homelab bot account use main --apply");
     expect(r.screen).not.toContain("admin-main.js");
   }, 30_000);
@@ -91,10 +97,10 @@ describe("bot account use", () => {
 // ---- 상태가 있는 가짜 세계: Infisical·작업자 Secret(ESO)·작업자 볼륨(kubelet)·봇 DB ----
 const MARKER = "CLAUDE_AUTH_METHOD";
 // 레인마다 ExternalSecret이 옮기는 키(Secret 키 ← Infisical 키). sandbox 배포(할 일 6) 전에는 구독 토큰 하나뿐이다.
-const LANES: { lane: WorkerLane; secret: string; before: Record<string, string>; after: Record<string, string> }[] = [
-  { lane: "chat", secret: "worker-credential-claude-subscription", before: { CLAUDE_CODE_OAUTH_TOKEN: "CLAUDE_CODE_OAUTH_TOKEN" },
+const LANES: { lane: WorkerLane; secret: string; markerSecret: string; before: Record<string, string>; after: Record<string, string> }[] = [
+  { lane: "chat", secret: SUB_SECRET, markerSecret: SUB_MARKER_SECRET, before: { CLAUDE_CODE_OAUTH_TOKEN: "CLAUDE_CODE_OAUTH_TOKEN" },
     after: { CLAUDE_CODE_OAUTH_TOKEN: "CLAUDE_CODE_OAUTH_TOKEN", ANTHROPIC_API_KEY: "ANTHROPIC_API_KEY", [MARKER]: MARKER } },
-  { lane: "task", secret: "worker-task-credential-claude-subscription", before: { CLAUDE_CODE_OAUTH_TOKEN: "CLAUDE_CODE_OAUTH_TOKEN_TASK" },
+  { lane: "task", secret: TASK_SECRET, markerSecret: TASK_MARKER_SECRET, before: { CLAUDE_CODE_OAUTH_TOKEN: "CLAUDE_CODE_OAUTH_TOKEN_TASK" },
     after: { CLAUDE_CODE_OAUTH_TOKEN: "CLAUDE_CODE_OAUTH_TOKEN_TASK", ANTHROPIC_API_KEY: "ANTHROPIC_API_KEY_TASK", [MARKER]: MARKER } },
 ];
 const FILE: Record<BotMethod, string> = { subscription: "CLAUDE_CODE_OAUTH_TOKEN", api: "ANTHROPIC_API_KEY" };
@@ -126,7 +132,7 @@ class AccountWorld {
     this.set(FOLDER, "ANTHROPIC_API_KEY_TASK", API_TASK);
     this.set(WORKER, "CLAUDE_CODE_OAUTH_TOKEN", OLD.chat);
     this.set(WORKER, "CLAUDE_CODE_OAUTH_TOKEN_TASK", OLD.task);
-    for (const l of LANES) this.sync(l.secret);
+    for (const l of LANES) { this.sync(l.secret); this.sync(l.markerSecret); }
     for (const l of LANES) this.volumes.set(l.lane, new Map(this.secrets.get(l.secret)));
   }
   set(path: string, key: string, value: string) {
@@ -135,21 +141,26 @@ class AccountWorld {
   }
   worker(key: string) { return this.infisical.get(WORKER)!.get(key); }
   // ExternalSecret 동기화. 옮길 원격 키가 하나라도 없으면 Degraded라 Secret을 바꾸지 않는다.
+  // 작업자 Secret은 방식 표시 하나만 옮긴다(배포 전 꼴이면 아무것도 옮기지 않는다). 자격이 없어 틈 검사에서 뺀다.
+  mapOf(es: string): Record<string, string> {
+    const lane = LANES.find((l) => l.secret === es || l.markerSecret === es)!;
+    if (es === lane.markerSecret) return this.sandboxApi ? { [MARKER]: MARKER } : {};
+    return this.sandboxApi ? lane.after : lane.before;
+  }
   sync(es: string) {
-    const lane = LANES.find((l) => l.secret === es)!;
-    const map = this.sandboxApi ? lane.after : lane.before;
+    const map = this.mapOf(es);
     const values = Object.entries(map).map(([k, remote]) => [k, this.worker(remote)] as const);
     if (values.some(([, v]) => v === undefined)) return;
     const files = new Map(values as [string, string][]);
     this.secrets.set(es, files);
+    if (LANES.some((l) => l.markerSecret === es)) return;
     const method = (files.get(MARKER) ?? "subscription") as BotMethod;
     const cred = files.get(FILE[method]);
     if (cred === undefined || cred === "unset") this.gaps.push(`${es}: ${method} 자격 없음`);
   }
   externalSecret(name: string) {
     if (this.esOverride.has(name)) return this.esOverride.get(name);
-    const lane = LANES.find((l) => l.secret === name)!;
-    const map = this.sandboxApi ? lane.after : lane.before;
+    const map = this.mapOf(name);
     return { spec: { data: Object.entries(map).map(([secretKey, key]) => ({ secretKey, remoteRef: { key } })) } };
   }
   admin(cmd: BotAdminCommand): BotAdminReport {
@@ -232,7 +243,9 @@ const SUB_NEW = [`set ${WORKER}/CLAUDE_CODE_OAUTH_TOKEN`, `set ${WORKER}/CLAUDE_
 const SUB_CLEAR = [`mark ${WORKER}/ANTHROPIC_API_KEY=unset`, `mark ${WORKER}/ANTHROPIC_API_KEY_TASK=unset`];
 const API_NEW = [`set ${WORKER}/ANTHROPIC_API_KEY`, `set ${WORKER}/ANTHROPIC_API_KEY_TASK`, `mark ${WORKER}/${MARKER}=api`];
 const API_CLEAR = [`mark ${WORKER}/CLAUDE_CODE_OAUTH_TOKEN=unset`, `mark ${WORKER}/CLAUDE_CODE_OAUTH_TOKEN_TASK=unset`];
-const SYNCS = ["forceSync sandbox/worker-credential-claude-subscription", "forceSync sandbox/worker-task-credential-claude-subscription"];
+// 옛 자격 비움 뒤에는 자격을 옮기는 중계 Secret만, 새 자격 동기화 때는 방식 표시를 든 작업자 Secret도 함께 동기화한다.
+const SYNCS = [`forceSync sandbox/${SUB_SECRET}`, `forceSync sandbox/${TASK_SECRET}`];
+const ALL_SYNCS = [`forceSync sandbox/${SUB_SECRET}`, `forceSync sandbox/${SUB_MARKER_SECRET}`, `forceSync sandbox/${TASK_SECRET}`, `forceSync sandbox/${TASK_MARKER_SECRET}`];
 
 describe("bot account use 흐름(가짜 세계)", () => {
   const subHashes = (w: AccountWorld) => LANES.map((l) => w.secrets.get(l.secret)!.get(FILE.subscription));
@@ -242,7 +255,7 @@ describe("bot account use 흐름(가짜 세계)", () => {
     w.set(FOLDER, "CLAUDE_CODE_OAUTH_TOKEN_TASK", CHAT);
     const r = await runUse(w);
     expect(r.status).toBe("done");
-    expect(w.log).toEqual(["admin account list", ...SUB_NEW, ...SYNCS, "waitWorkerCredentials subscription", ...SUB_CLEAR, "admin account use subscription"]);
+    expect(w.log).toEqual(["admin account list", ...SUB_NEW, ...ALL_SYNCS, "waitWorkerCredentials subscription", ...SUB_CLEAR, "admin account use subscription"]);
     expect([w.volumes.get("chat")!.get(FILE.subscription), w.volumes.get("task")!.get(FILE.subscription)]).toEqual([CHAT, CHAT]);
     expect(w.gaps).toEqual([]);
   });
@@ -251,12 +264,12 @@ describe("bot account use 흐름(가짜 세계)", () => {
     const w = new AccountWorld();
     const r = await use.run(w.ctx("apply", true), input({ name: "main" }));
     expect(r.status).toBe("done");
-    expect(r.summary).toEqual({ head: "지금 계정: main(구독)", lines: ["작업자 두 파드에 새 자격 반영을 확인했다", "멈춘 일 2건 해제 · 아직 대기 0건"], next: null });
+    expect(r.summary).toEqual({ head: "지금 계정: main(구독)", lines: ["모델 중계 두 파드에 새 자격 반영을 확인했다", "멈춘 일 2건 해제 · 아직 대기 0건"], next: null });
     expect(w.progress).toEqual(["봇 DB의 계정 기록 확인", "작업자 자격 바꾸기", "작업자 Secret 동기화를 기다린다(최대 2분 30초)",
-      "작업자 두 파드에 새 자격이 반영되길 기다린다(보통 1분 안팎, 최대 3분)", "API 크레딧 자격을 비우고 동기화를 기다린다(최대 2분 30초)", "봇의 지금 계정 바꾸기와 멈춘 일 해제"]);
+      "모델 중계 두 파드에 새 자격이 반영되길 기다린다(보통 1분 안팎, 최대 3분)", "API 크레딧 자격을 비우고 동기화를 기다린다(최대 2분 30초)", "봇의 지금 계정 바꾸기와 멈춘 일 해제"]);
     const text = renderSummary(r);
     for (const noise of ["kubectl", "admin-main.js", "worker-keys", "레인", "fakevalue"]) expect([noise, text.includes(noise)]).toEqual([noise, false]);
-    expect(text).toContain("◆  지금 계정: main(구독)\n│  작업자 두 파드에 새 자격 반영을 확인했다\n│  멈춘 일 2건 해제 · 아직 대기 0건\n");
+    expect(text).toContain("◆  지금 계정: main(구독)\n│  모델 중계 두 파드에 새 자격 반영을 확인했다\n│  멈춘 일 2건 해제 · 아직 대기 0건\n");
   });
 
   test("터미널 요약(전환 실패): 실패한 단계의 쉬운 이름·원인·다음 행동이 보이고 해제는 하지 않았다", async () => {
@@ -264,9 +277,9 @@ describe("bot account use 흐름(가짜 세계)", () => {
     w.volumeLag.task = 99;
     const r = await use.run(w.ctx("apply", true), input({ name: "main" }));
     expect(r.status).toBe("failed");
-    expect(r.summary).toEqual({ head: "실패: 작업자 두 파드 반영 확인", lines: ["작업용 작업자에 180초 안에 반영되지 않았다. 멈춘 일은 해제하지 않았다"],
-      next: "kubectl -n sandbox get pods로 작업자 파드를 보고 같은 명령을 다시 실행한다(된 단계는 건너뛴다)" });
-    expect(renderSummary(r)).toContain("■  실패: 작업자 두 파드 반영 확인\n");
+    expect(r.summary).toEqual({ head: "실패: 모델 중계 두 파드 반영 확인", lines: ["작업용 모델 중계에 180초 안에 반영되지 않았다. 멈춘 일은 해제하지 않았다"],
+      next: "kubectl -n sandbox get pods로 모델 중계 파드(model-relay-chat·model-relay-task)를 보고 같은 명령을 다시 실행한다(된 단계는 건너뛴다)" });
+    expect(renderSummary(r)).toContain("■  실패: 모델 중계 두 파드 반영 확인\n");
   });
 
   test("요약 모드가 아니면(--json·--verbose·파이프) 결과에 summary가 없고 진행 줄은 지금 꼴(번호 id: 설명)이다", async () => {
@@ -281,7 +294,7 @@ describe("bot account use 흐름(가짜 세계)", () => {
     const r = await runUse(w);
     expect(r.status).toBe("done");
     // API 키를 옮기지 않는 Secret이라 비움 뒤 동기화할 것이 없다.
-    expect(w.log).toEqual(["admin account list", ...SUB_NEW, ...SYNCS, "waitWorkerCredentials subscription", ...SUB_CLEAR, "admin account use subscription"]);
+    expect(w.log).toEqual(["admin account list", ...SUB_NEW, ...ALL_SYNCS, "waitWorkerCredentials subscription", ...SUB_CLEAR, "admin account use subscription"]);
     expect([w.volumes.get("chat")!.get(FILE.subscription), w.volumes.get("task")!.get(FILE.subscription)]).toEqual([CHAT, TASK]);
     expect(w.volumes.get("chat")!.has(MARKER)).toBe(false);
     expect(w.gaps).toEqual([]);
@@ -295,7 +308,7 @@ describe("bot account use 흐름(가짜 세계)", () => {
     w.sandboxApi = true;
     const r = await runUse(w, "api");
     expect(r.status).toBe("done");
-    expect(w.log).toEqual(["admin account list", ...API_NEW, ...SYNCS, "waitWorkerCredentials api", ...API_CLEAR, ...SYNCS, "admin account use api"]);
+    expect(w.log).toEqual(["admin account list", ...API_NEW, ...ALL_SYNCS, "waitWorkerCredentials api", ...API_CLEAR, ...SYNCS, "admin account use api"]);
     expect(["ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY_TASK", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_TASK", MARKER].map((k) => w.worker(k)))
       .toEqual([API_CHAT, API_TASK, "unset", "unset", "api"]);
     for (const l of LANES) expect(Object.fromEntries(w.secrets.get(l.secret)!)).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: "unset",
@@ -307,7 +320,7 @@ describe("bot account use 흐름(가짜 세계)", () => {
     w.log = [];
     const back = await runUse(w);
     expect(back.status).toBe("done");
-    expect(w.log).toEqual(["admin account list", ...SUB_NEW, ...SYNCS, "waitWorkerCredentials subscription", ...SUB_CLEAR, ...SYNCS, "admin account use subscription"]);
+    expect(w.log).toEqual(["admin account list", ...SUB_NEW, ...ALL_SYNCS, "waitWorkerCredentials subscription", ...SUB_CLEAR, ...SYNCS, "admin account use subscription"]);
     for (const l of LANES) expect(Object.fromEntries(w.secrets.get(l.secret)!)).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: l.lane === "chat" ? CHAT : TASK,
       ANTHROPIC_API_KEY: "unset", [MARKER]: "subscription" });
     expect(w.gaps).toEqual([]);
@@ -319,7 +332,7 @@ describe("bot account use 흐름(가짜 세계)", () => {
     const r = await runUse(w, "api");
     expect(r.status).toBe("failed");
     expect(r.error?.message).toContain("CLAUDE_AUTH_METHOD→CLAUDE_AUTH_METHOD");
-    expect(r.error?.next).toContain("sandbox PR");
+    expect(r.error?.next).toContain("모델 중계·작업자 ExternalSecret");
     expect(w.log).toEqual([]);
     expect([w.worker("CLAUDE_CODE_OAUTH_TOKEN"), w.worker("CLAUDE_CODE_OAUTH_TOKEN_TASK"), w.worker(MARKER)]).toEqual([OLD.chat, OLD.task, undefined]);
     // ESO가 주기 동기화해도 Secret은 그대로다(쓴 것이 없다).
@@ -334,7 +347,7 @@ describe("bot account use 흐름(가짜 세계)", () => {
     partial.esOverride.set(LANES[1]!.secret, { spec: { data: Object.entries(LANES[1]!.after).filter(([k]) => k !== MARKER).map(([secretKey, key]) => ({ secretKey, remoteRef: { key } })) } });
     const a = await runUse(partial, "api");
     expect(a.status).toBe("failed");
-    expect(a.error?.message).toContain("작업용 worker-task-credential-claude-subscription");
+    expect(a.error?.message).toContain("작업용 model-relay-task-credential");
     expect(partial.log).toEqual([]);
     const shaped = new AccountWorld();
     shaped.sandboxApi = true;
@@ -349,6 +362,28 @@ describe("bot account use 흐름(가짜 세계)", () => {
     expect(c.status).toBe("failed");
     expect(c.error?.message).toContain("ExternalSecret이 없다");
     expect(gone.log).toEqual([]);
+  });
+
+  test("--by api인데 작업자 ExternalSecret이 방식 표시를 옮기지 않으면 쓰지 않고 실패한다(작업자가 구독 자리 이름을 넣어 중계가 거절한다)", async () => {
+    const w = new AccountWorld();
+    w.sandboxApi = true;
+    w.esOverride.set(TASK_MARKER_SECRET, { spec: { data: [] } });
+    const r = await runUse(w, "api");
+    expect(r.status).toBe("failed");
+    expect(r.error?.message).toContain(`작업용 ${TASK_MARKER_SECRET}이 CLAUDE_AUTH_METHOD→CLAUDE_AUTH_METHOD를 옮기지 않는다`);
+    expect(w.log).toEqual([]);
+  });
+
+  test("작업자 Secret의 방식 표시가 바뀌지 않으면(ESO 실패) 중계 반영 확인·자격 비움·해제로 넘어가지 않는다", async () => {
+    const w = new AccountWorld();
+    w.sandboxApi = true;
+    for (const l of LANES) w.sync(l.markerSecret);
+    w.esoBroken.add(SUB_MARKER_SECRET);
+    const r = await runUse(w, "api");
+    expect(r.status).toBe("failed");
+    expect(r.steps.find((s) => s.id === "worker-secrets")?.result).not.toBe("applied");
+    expect(w.log).not.toContain("waitWorkerCredentials api");
+    expect(w.log.some((l) => API_CLEAR.includes(l) || l.startsWith("admin account use"))).toBe(false);
   });
 
   test("방식 표시 쓰기가 실패하면 동기화·해제로 넘어가지 않고 구독 토큰도 비우지 않으며, 다시 실행하면 이어 쓴다", async () => {
@@ -389,7 +424,7 @@ describe("bot account use 흐름(가짜 세계)", () => {
     w.volumeLag.task = 1;
     const first = await runUse(w);
     expect(first.status).toBe("failed");
-    expect(first.error?.message).toContain("작업용 작업자에");
+    expect(first.error?.message).toContain("작업용 모델 중계에");
     expect(w.log).not.toContain("admin account use subscription");
     expect(w.log.some((l) => SUB_CLEAR.includes(l))).toBe(false);
     expect(w.accounts.find((a) => a.current)?.name).toBe("old");
@@ -405,7 +440,7 @@ describe("bot account use 흐름(가짜 세계)", () => {
     const first = await runUse(w);
     expect(first.status).toBe("failed");
     expect(w.log).toEqual(["admin account list", `set ${WORKER}/CLAUDE_CODE_OAUTH_TOKEN`]);
-    expect(w.secrets.get("worker-credential-claude-subscription")!.get("CLAUDE_CODE_OAUTH_TOKEN")).toBe(OLD.chat);
+    expect(w.secrets.get(SUB_SECRET)!.get("CLAUDE_CODE_OAUTH_TOKEN")).toBe(OLD.chat);
     w.failSet.clear();
     w.log = [];
     const again = await runUse(w);
@@ -417,13 +452,13 @@ describe("bot account use 흐름(가짜 세계)", () => {
   test("ESO가 Secret을 바꾸지 못하면 볼륨 확인·자격 비움·해제로 넘어가지 않는다", async () => {
     const w = new AccountWorld();
     w.sandboxApi = true;
-    w.esoBroken.add("worker-task-credential-claude-subscription");
+    w.esoBroken.add(TASK_SECRET);
     const r = await runUse(w, "api");
     expect(r.status).toBe("failed");
     expect(w.log).not.toContain("waitWorkerCredentials api");
     expect(w.log.some((l) => API_CLEAR.includes(l))).toBe(false);
     expect(w.log.some((l) => l.startsWith("admin account use"))).toBe(false);
-    expect(w.secrets.get("worker-task-credential-claude-subscription")!.get(FILE.subscription)).toBe(OLD.task);
+    expect(w.secrets.get(TASK_SECRET)!.get(FILE.subscription)).toBe(OLD.task);
   });
 
   test("계정 폴더에 그 방식의 레인 값이 하나라도 없거나 봇 DB에 그 방식의 기록이 없으면 작업자 키를 바꾸지 않는다", async () => {
@@ -460,9 +495,9 @@ describe("bot account use 흐름(가짜 세계)", () => {
 });
 
 describe("작업자 자격 지문 대기(core botWrite.waitWorkerCredentials)", () => {
-  const line = (v: string, file: string) => `${new Bun.CryptoHasher("sha256").update(v).digest("hex")}  /run/worker-credential/${file}\n`;
+  const line = (v: string, file: string) => `${new Bun.CryptoHasher("sha256").update(v).digest("hex")}  /run/model-relay-credential/${file}\n`;
   const sum = (v: string, marker?: string) => ({ stdout: line(v, "CLAUDE_CODE_OAUTH_TOKEN") + (marker === undefined ? "" : line(marker, "CLAUDE_AUTH_METHOD")),
-    ...(marker === undefined ? { code: 1, stderr: "sha256sum: /run/worker-credential/CLAUDE_AUTH_METHOD: No such file or directory" } : {}) });
+    ...(marker === undefined ? { code: 1, stderr: "sha256sum: /run/model-relay-credential/CLAUDE_AUTH_METHOD: No such file or directory" } : {}) });
   const apiSum = (v: string, marker?: string) => ({ stdout: line(v, "ANTHROPIC_API_KEY") + (marker === undefined ? "" : line(marker, "CLAUDE_AUTH_METHOD")) });
   const want = { chat: hash12(CHAT), task: hash12(TASK) };
   test("exec가 죽거나(정리 sweep) 옛 값이면 다시 보고, 두 레인이 맞으면 끝난다. 방식 표시 파일이 없는 구독(sandbox 배포 전)도 맞다", async () => {
@@ -472,7 +507,7 @@ describe("작업자 자격 지문 대기(core botWrite.waitWorkerCredentials)", 
     ], { env: { HOMELAB_TEST_POLL_MS: "10" } });
     const { value } = await applyWith(ctx, (w) => w.bot.waitWorkerCredentials(want, 5, "subscription"));
     expect(value).toEqual({ chat: true, task: true });
-    expect(calls().calls.map((c) => c.argv[4])).toEqual(["deploy/worker", "deploy/worker-task", "deploy/worker-task", "deploy/worker-task"]);
+    expect(calls().calls.map((c) => c.argv[4])).toEqual(["deploy/model-relay-chat", "deploy/model-relay-task", "deploy/model-relay-task", "deploy/model-relay-task"]);
   });
   test("기한 안에 맞지 않은 레인은 false다. 구독인데 방식 표시가 api인 레인도 false다", async () => {
     const { ctx } = testCtx("apply", [rule(workerHashArgv("chat", "subscription"), sum(CHAT)), rule(workerHashArgv("task", "subscription"), sum(TASK, "api"))], { env: { HOMELAB_TEST_POLL_MS: "200" } });
@@ -492,10 +527,10 @@ describe("bot account add·list 문맥", () => {
   test("add·list 명령은 등록 표의 경로와 같다", () => {
     expect([add.path, use.path, list.path]).toEqual([["bot", "account", "add"], ["bot", "account", "use"], ["bot", "account", "list"]]);
   });
-  test("작업자 지문 확인 argv는 sandbox ns의 두 Deployment, 컨테이너 worker, 고정 파일(방식의 자격·방식 표시)만 본다", () => {
-    expect(workerHashArgv("chat", "subscription")).toEqual(["kubectl", "-n", "sandbox", "exec", "deploy/worker", "-c", "worker", "--request-timeout=20s", "--", "sha256sum",
-      "/run/worker-credential/CLAUDE_CODE_OAUTH_TOKEN", "/run/worker-credential/CLAUDE_AUTH_METHOD"]);
-    expect(workerHashArgv("task", "api").slice(4)).toEqual(["deploy/worker-task", "-c", "worker", "--request-timeout=20s", "--", "sha256sum",
-      "/run/worker-credential/ANTHROPIC_API_KEY", "/run/worker-credential/CLAUDE_AUTH_METHOD"]);
+  test("자격 지문 확인 argv는 sandbox ns의 모델 중계 두 Deployment, 컨테이너 relay, 고정 파일(방식의 자격·방식 표시)만 본다", () => {
+    expect(workerHashArgv("chat", "subscription")).toEqual(["kubectl", "-n", "sandbox", "exec", "deploy/model-relay-chat", "-c", "relay", "--request-timeout=20s", "--", "sha256sum",
+      "/run/model-relay-credential/CLAUDE_CODE_OAUTH_TOKEN", "/run/model-relay-credential/CLAUDE_AUTH_METHOD"]);
+    expect(workerHashArgv("task", "api").slice(4)).toEqual(["deploy/model-relay-task", "-c", "relay", "--request-timeout=20s", "--", "sha256sum",
+      "/run/model-relay-credential/ANTHROPIC_API_KEY", "/run/model-relay-credential/CLAUDE_AUTH_METHOD"]);
   });
 });

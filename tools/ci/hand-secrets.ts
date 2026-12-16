@@ -214,8 +214,9 @@ export function urlqueryPct20(s: string): string {
 
 export type ExportFile = { project: string; env: string; secrets: Record<string, string> };
 
-// 지도와 내보내기로 kubectl apply에 넣을 Secret List를 만든다. canary가 있으면 ns sandbox 항목의
-// CLAUDE_CODE_OAUTH_TOKEN만 그 값으로 바꾼다(VM 시험, restore.md 3.1 4)).
+// 지도와 내보내기로 kubectl apply에 넣을 Secret List를 만든다. canary가 있으면 ns sandbox 항목 중 CLAUDE_CODE_OAUTH_TOKEN을
+// 든 것(레인 모델 중계 자격)의 그 키만 그 값으로 바꾼다(VM 시험, restore.md 3.1 4)). 방식 표시만 든 작업자 항목은 그대로 둔다.
+// 키를 더하지 않는다(스냅숏이 keys!=map이 된다). 바꿀 항목이 하나도 없으면 canary를 넣을 자리가 없어 멈춘다.
 export function buildHandSecrets(map: HandEntry[], exp: ExportFile, want: { project: string; env: string; canary?: string }): object {
   if (exp?.project !== want.project || exp?.env !== want.env) throw new HandError("wrong export: 내보내기의 project·env가 이 클러스터 것이 아니다");
   if (!isObj(exp.secrets)) throw new HandError("내보내기에 secrets가 없다");
@@ -224,20 +225,22 @@ export function buildHandSecrets(map: HandEntry[], exp: ExportFile, want: { proj
     if (typeof v !== "string") throw new HandError(`missing: ${path}`);
     return v;
   };
+  let canaries = 0;
   const items = map.map((e) => {
     const stringData: Record<string, string> = {};
     for (const [k, parts] of Object.entries(e.data)) {
       stringData[k] = parts.map((p) => ("text" in p ? p.text : p.encode === "urlquery" ? urlqueryPct20(value(p.path)) : value(p.path))).join("");
     }
-    if (want.canary && e.ns === "sandbox") {
-      if (!("CLAUDE_CODE_OAUTH_TOKEN" in stringData)) throw new HandError(`canary 자리 없음: ${e.ns}/${e.target}`);
+    if (want.canary && e.ns === "sandbox" && "CLAUDE_CODE_OAUTH_TOKEN" in stringData) {
       stringData.CLAUDE_CODE_OAUTH_TOKEN = want.canary;
+      canaries++;
     }
     const metadata: Record<string, unknown> = { name: e.target, namespace: e.ns };
     if (e.labels) metadata.labels = e.labels;
     if (e.annotations) metadata.annotations = e.annotations;
     return { apiVersion: "v1", kind: "Secret", metadata, ...(e.type ? { type: e.type } : {}), stringData };
   });
+  if (want.canary && canaries === 0) throw new HandError("canary 자리 없음: sandbox에 CLAUDE_CODE_OAUTH_TOKEN을 든 항목이 없다");
   return { apiVersion: "v1", kind: "List", items };
 }
 

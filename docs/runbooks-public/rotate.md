@@ -211,13 +211,13 @@ h database pg-role-$APP password; h app-$APP $APP-db DATABASE_URL               
 
 | 자리 | 방식 | 계정 폴더 `/bot-accounts/<이름>` | 작업자 키 `/apps/homelab-bot/worker` | Secret 키(파일 이름) | Secret · 파드 |
 |---|---|---|---|---|---|
-| 대화용 | 구독 | `CLAUDE_CODE_OAUTH_TOKEN` | `CLAUDE_CODE_OAUTH_TOKEN` | `CLAUDE_CODE_OAUTH_TOKEN` | `sandbox/worker-credential-claude-subscription` · `worker` |
+| 대화용 | 구독 | `CLAUDE_CODE_OAUTH_TOKEN` | `CLAUDE_CODE_OAUTH_TOKEN` | `CLAUDE_CODE_OAUTH_TOKEN` | `sandbox/model-relay-chat-credential` · `model-relay-chat` |
 | 대화용 | API 크레딧 | `ANTHROPIC_API_KEY` | `ANTHROPIC_API_KEY` | `ANTHROPIC_API_KEY` | 같음 |
-| 작업용 | 구독 | `CLAUDE_CODE_OAUTH_TOKEN_TASK` | `CLAUDE_CODE_OAUTH_TOKEN_TASK` | `CLAUDE_CODE_OAUTH_TOKEN` | `sandbox/worker-task-credential-claude-subscription` · `worker-task` |
+| 작업용 | 구독 | `CLAUDE_CODE_OAUTH_TOKEN_TASK` | `CLAUDE_CODE_OAUTH_TOKEN_TASK` | `CLAUDE_CODE_OAUTH_TOKEN` | `sandbox/model-relay-task-credential` · `model-relay-task` |
 | 작업용 | API 크레딧 | `ANTHROPIC_API_KEY_TASK` | `ANTHROPIC_API_KEY_TASK` | `ANTHROPIC_API_KEY` | 같음 |
-| 둘 다 | 방식 표시 | 없음 | `CLAUDE_AUTH_METHOD`(`subscription` 또는 `api`) | `CLAUDE_AUTH_METHOD` | 두 Secret 모두 |
+| 둘 다 | 방식 표시 | 없음 | `CLAUDE_AUTH_METHOD`(`subscription` 또는 `api`) | `CLAUDE_AUTH_METHOD` | 위 두 중계 Secret과 작업자 Secret 둘(`sandbox/worker-credential-claude-subscription` · `worker`, `sandbox/worker-task-credential-claude-subscription` · `worker-task`) |
 
-작업자는 실행마다 방식 표시와 그 방식의 자격 파일을 함께 읽고 그 자격 하나만 실행 env에 넣는다. 표시가 없으면 구독이다. 표시와 자격이 맞지 않으면(예: 표시는 `api`인데 API 키 자리가 비었다) 실행하지 않는다. 안 쓰는 방식의 작업자 키는 지우지 않고 값 `unset`으로 둔다. ExternalSecret은 키가 Infisical에 있어야 Ready라서다. `homelab bot account use`가 이 값을 쓴다. 손으로 고치지 않는다.
+**자격은 레인 모델 중계에만 있다(올리브 O27).** 작업자는 모델을 그 레인 중계(`model-relay-chat`·`model-relay-task`)로 부르고, 중계가 받은 자격 헤더를 버리고 그 레인 자격을 넣어 `api.anthropic.com`에 보낸다. 작업자 Secret에는 방식 표시 하나만 있다. 작업자는 표시로 자격 env 이름(구독 `CLAUDE_CODE_OAUTH_TOKEN`, API `ANTHROPIC_API_KEY`)만 고르고 비밀 아닌 고정 값을 넣는다. 중계는 요청마다 방식 표시와 그 방식의 자격 파일을 다시 읽고, 받은 자격 헤더의 종류가 방식과 다르면 거절한다. 그래서 작업자 Secret과 중계 Secret의 표시가 갈리는 동안(따로 동기화된다) 실행이 거절된다. `homelab bot account use`가 네 Secret을 함께 동기화한다. 표시가 없으면 구독이다. 안 쓰는 방식의 작업자 키는 지우지 않고 값 `unset`으로 둔다. ExternalSecret은 키가 Infisical에 있어야 Ready라서다. `homelab bot account use`가 이 값을 쓴다. 손으로 고치지 않는다.
 
 VM `homelab-dev`에는 실제 토큰을 넣지 않는다([bootstrap.md](bootstrap.md) 2.2 vm 1단계). 셋 다 `--apply` 없이 먼저 돌려 계획을 본다.
 
@@ -238,7 +238,7 @@ VM `homelab-dev`에는 실제 토큰을 넣지 않는다([bootstrap.md](bootstra
    homelab bot account list --apply                  # 지금 계정, 토큰 만료일, 멈춘 작업 수
    ```
 
-   CLI가 먼저 두 작업자 ExternalSecret이 구독 토큰을 옮기는지 보고(아니면 아무것도 쓰지 않는다) → 두 값을 작업자 키로 옮기고(둘 다 쓴 뒤에만 다음) → 방식 표시를 `subscription`으로 쓰고 → 두 ExternalSecret을 즉시 동기화하고 → Secret 해시가 계정 값과 같아지는지 보고 → 작업자 두 파드의 자격 파일 지문(`sha256sum` 앞 12자)이 같아질 때까지 기다린 뒤(kubelet 볼륨 갱신, 보통 1분 안팎) → API 키 두 자리를 `unset`으로 쓰고(그 키를 옮기는 Secret이면 다시 동기화해 비워졌는지 본다) → 봇의 지금 계정을 바꾸고 모델 멈춤 작업(결제 멈춤 포함)을 해제한다. 앞 단계가 실패하면 해제하지 않는다. 같은 명령을 다시 치면 된 단계는 건너뛰고 이어 간다. `worker-task`의 `kubectl exec`는 정리 sweep에 죽을 수 있어 CLI가 기한 안에서 다시 본다. 대화용·작업용이 같은 토큰이어도 확인은 같다. 터미널에서는 기다리는 동안 무엇을 기다리는지 한 줄씩 보이고, 끝나면 지금 계정·반영 확인·해제 건수 몇 줄이 보인다(전체 단계 표는 `--verbose`). 그다음 승인된 최소 호출 하나로 새 토큰을 확인한다. 파드 Ready는 토큰 모양만 보므로 Ready만으로는 새 토큰이 유효한지 모른다.
+   CLI가 먼저 두 중계 ExternalSecret이 구독 토큰을 옮기는지 보고(아니면 아무것도 쓰지 않는다) → 두 값을 작업자 키로 옮기고(둘 다 쓴 뒤에만 다음) → 방식 표시를 `subscription`으로 쓰고 → 중계·작업자 ExternalSecret 넷을 즉시 동기화하고 → 중계 Secret 해시가 계정 값과 같고 네 Secret의 방식 표시가 맞는지 보고 → 중계 두 파드의 자격 파일 지문(`sha256sum` 앞 12자)이 같아질 때까지 기다린 뒤(kubelet 볼륨 갱신, 보통 1분 안팎) → API 키 두 자리를 `unset`으로 쓰고(그 키를 옮기는 Secret이면 다시 동기화해 비워졌는지 본다) → 봇의 지금 계정을 바꾸고 모델 멈춤 작업(결제 멈춤 포함)을 해제한다. 앞 단계가 실패하면 해제하지 않는다. 같은 명령을 다시 치면 된 단계는 건너뛰고 이어 간다. 중계는 작업자 replicas와 상관없이 늘 떠 있어 꺼진 작업자를 기다리지 않는다. 켜진 작업자 파드의 방식 표시 볼륨은 Secret 뒤 같은 주기로 따라오고, 그동안 그 레인 실행은 중계가 방식 불일치로 거절한다. 대화용·작업용이 같은 토큰이어도 확인은 같다. 터미널에서는 기다리는 동안 무엇을 기다리는지 한 줄씩 보이고, 끝나면 지금 계정·반영 확인·해제 건수 몇 줄이 보인다(전체 단계 표는 `--verbose`). 그다음 승인된 최소 호출 하나로 새 토큰을 확인한다. 파드 Ready는 토큰 모양만 보므로 Ready만으로는 새 토큰이 유효한지 모른다.
 4. 1단계에서 drain했으면 푼다: `homelab bot resume emergency-stop --apply` 뒤 `homelab bot account use <이름> --apply`를 한 번 더 친다. 비상 정지 중에는 3단계가 지금 계정만 바꾸고 멈춘 일 해제를 미뤘기 때문이다(결과의 `비상 정지 중이라 … 해제하지 않았다`).
 5. 옛 토큰을 철회한다(Claude Settings → Claude Code의 토큰 삭제). 토큰 하나만 철회할 수 있는지는 [미확인]이다. 사람이 확인해 이 줄을 고친다. 기본(토큰 하나를 함께 씀)이면 철회 한 번이 대화용·작업용을 함께 끊는다. `--replace`가 계정 폴더의 옛 값을 덮었으므로 `_PREVIOUS` 키는 두지 않는다. 샌 것이 의심되면 2단계 전에 철회부터 한다.
 6. 복구 자산의 내보내기를 새로 뜬다([recovery-assets.md](recovery-assets.md)). 옛 내보내기는 철회된 토큰을 담는다. 계정 폴더 `/bot-accounts`는 손 Secret 지도에 없다. 재해 복구 뒤 다른 계정으로 바꾸려면 그 계정을 2단계부터 다시 등록한다.
@@ -246,20 +246,23 @@ VM `homelab-dev`에는 실제 토큰을 넣지 않는다([bootstrap.md](bootstra
 새 토큰이 틀리면 작업은 `auth_expired` 대기로 남는다. 맞는 값으로 2단계부터 다시 하면 3단계의 해제가 이어 준다. CLI 없이 손으로 할 때의 확인 명령(해시만 본다):
 
 ```bash
-SECRET=worker-task-credential-claude-subscription   # 대화+리뷰면 worker-credential-claude-subscription
-DEPLOY=worker-task                                  # 대화+리뷰면 worker
+SECRET=model-relay-task-credential   # 대화+리뷰면 model-relay-chat-credential
+DEPLOY=model-relay-task              # 대화+리뷰면 model-relay-chat
+MARKER_SECRET=worker-task-credential-claude-subscription   # 대화+리뷰면 worker-credential-claude-subscription
 kubectl -n sandbox annotate externalsecret "$SECRET" force-sync="$(date +%s)" --overwrite
+kubectl -n sandbox annotate externalsecret "$MARKER_SECRET" force-sync="$(date +%s)" --overwrite
 kubectl -n sandbox get secret "$SECRET" -o jsonpath='{.data.CLAUDE_CODE_OAUTH_TOKEN}' | base64 -d | sha256sum | cut -c1-12
-kubectl -n sandbox exec "deploy/$DEPLOY" -c worker -- sha256sum /run/worker-credential/CLAUDE_CODE_OAUTH_TOKEN | cut -c1-12
-# 방식 표시는 비밀이 아니다. 파일이 없으면(sandbox가 아직 옮기지 않음) 구독이다.
-kubectl -n sandbox exec "deploy/$DEPLOY" -c worker -- cat /run/worker-credential/CLAUDE_AUTH_METHOD
+kubectl -n sandbox exec "deploy/$DEPLOY" -c relay -- sha256sum /run/model-relay-credential/CLAUDE_CODE_OAUTH_TOKEN | cut -c1-12
+# 방식 표시는 비밀이 아니다. 중계와 작업자 Secret이 같아야 한다. 파일·키가 없으면 구독이다.
+kubectl -n sandbox exec "deploy/$DEPLOY" -c relay -- cat /run/model-relay-credential/CLAUDE_AUTH_METHOD
+kubectl -n sandbox get secret "$MARKER_SECRET" -o jsonpath='{.data.CLAUDE_AUTH_METHOD}' | base64 -d; echo
 ```
 
 ### API 크레딧 방식 (C23)
 
 구독 한도에 걸렸을 때 같은 모델(Opus 5.5)을 Claude Console의 API 크레딧으로 이어 쓰는 방식이다. 봇 DECISIONS "동료 봇 전환" 8과 "C23 API 크레딧 방식"이 근거다. 크레딧 잔액은 봇·CLI가 보이지 않는다(Console에서 본다).
 
-**전제(한 번).** 작업자 Secret이 API 키와 방식 표시를 옮겨야 한다(sandbox ExternalSecret에 키 이름을 더하는 배포 PR, C23 할 일 6). 그 PR을 병합하기 전에 Infisical `/apps/homelab-bot/worker`에 `CLAUDE_AUTH_METHOD`·`ANTHROPIC_API_KEY`·`ANTHROPIC_API_KEY_TASK` 키가 있어야 한다. 없으면 ExternalSecret이 Degraded라 root가 sandbox wave에서 멈춘다. 지금 계정으로 `homelab bot account use <지금 계정> --apply`를 한 번 치면 세 키가 생긴다(방식 표시 `subscription`, API 키 두 자리 `unset`). 배포 PR 전에는 `use --by api`가 plan에서부터 "ExternalSecret이 API 키·방식 표시를 옮기지 않는다"로 실패하고 아무것도 쓰지 않는다(쓰면 다음 동기화가 구독 토큰 자리의 `unset`만 Secret에 들여 지금 작업자의 인증이 깨진다).
+**전제(한 번).** 중계 Secret이 API 키와 방식 표시를, 작업자 Secret이 방식 표시를 옮겨야 한다(sandbox ExternalSecret에 키 이름을 더한 배포 PR, C23 할 일 6, 올리브 O27). 그 PR을 병합하기 전에 Infisical `/apps/homelab-bot/worker`에 `CLAUDE_AUTH_METHOD`·`ANTHROPIC_API_KEY`·`ANTHROPIC_API_KEY_TASK` 키가 있어야 한다. 없으면 ExternalSecret이 Degraded라 root가 sandbox wave에서 멈춘다. 지금 계정으로 `homelab bot account use <지금 계정> --apply`를 한 번 치면 세 키가 생긴다(방식 표시 `subscription`, API 키 두 자리 `unset`). 배포 PR 전에는 `use --by api`가 plan에서부터 "ExternalSecret이 API 키·방식 표시를 옮기지 않는다"로 실패하고 아무것도 쓰지 않는다(쓰면 다음 동기화가 구독 토큰 자리의 `unset`만 Secret에 들여 지금 작업자의 인증이 깨진다).
 
 **권장 Console 설정(사람).** 봇 전용 workspace를 만들고 그 안에서만 키를 만든다. 자동 충전(auto-reload)은 끈다. 그러면 키가 새도 피해가 그 workspace에 남은 그달 크레딧까지다. 기본은 키 하나를 대화용·작업용에 함께 쓴다. 작업 파드에서 샌 키로 대화용까지 잃지 않게 하려면 키를 자리마다 따로 만들고 `--separate-tokens`로 등록한다. 따로 만들면 키 이름에 자리(대화용·작업용)를 적어 철회할 때 고르기 쉽게 한다. workspace·키 이름은 저장소에 적지 않는다(D-23).
 
