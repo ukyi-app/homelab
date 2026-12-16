@@ -46,6 +46,7 @@ PID·시작 시각·해시·요청 식별자만 싣는다(원시 환경·argv·�
 """
 import errno
 import hashlib
+import json
 import os
 import pty
 import re
@@ -90,6 +91,7 @@ CODES = frozenset((
     "submitter-unseen", "submitter-alive", "submitter-unread", "job-failed",
     "program-unknown", "env-open-failed", "absent", "sha-mismatch", "present", "program-changed", "not-checked",
     "home-hit", "home-clean", "listed", "no-positive",
+    "status-seen", "status-none", "status-unread", "esc-stopped", "esc-no-effect", "not-esc", "no-turn", "process-ended",
 ))
 REQ_MAX = 200
 REQ_RE = re.compile(r"req1 ([a-z-]{1,16}) ([0-9a-f]{12}) ([0-9a-f]{12}) ([0-9]{1,10}) ([0-9]{1,20})")
@@ -2088,6 +2090,53 @@ def cmd_sha(_args):
     print(sha16(sys.stdin.buffer.read()))
 
 
+# hc의 프로그램 상태(OSC 7501) 낱말과 interrupt 답의 낱말(hc 0.1.23 실측·스킬 문서). 이 밖의 값은 other로 센다.
+HC_STATES = ("idle", "working", "done", "blocked", "error")
+HC_KINDS = ("permission", "question", "auth")
+HC_INT_KEYS = ("esc", "ctrl+c")
+HC_INT_OUTCOMES = ("stopped", "unknown")
+
+
+def hc_word(v, allowed):
+    if v is None:
+        return "none"
+    return v if isinstance(v, str) and v in allowed else "other"
+
+
+def hc_fields(kind, raw):
+    """`hc get --json`(kind get)이나 `hc interrupt --json`(kind interrupt) 출력에서 정해진 낱말만 뽑아 한 줄로 낸다.
+
+    상태의 msg·제목·argv는 앱이나 본체가 정하는 글이라 옮기지 않는다. 하위 기록(records)은 id를 버리고 상태·막힘 종류만 센다.
+    본체는 같은 바이트로 거짓 상태를 낼 수 있어, 이 줄은 "hc가 본체의 상태 보고를 받았다"의 증거일 뿐 본체 동작의 증거가 아니다.
+    """
+    try:
+        o = json.loads(raw)
+    except ValueError:
+        return "bad"
+    if not isinstance(o, dict):
+        return "bad"
+    if kind == "interrupt":
+        return f"key={hc_word(o.get('key'), HC_INT_KEYS)} outcome={hc_word(o.get('outcome'), HC_INT_OUTCOMES)}"
+    st = o.get("status")
+    state = hc_word(st.get("state") if isinstance(st, dict) else None, HC_STATES)
+    recs = o.get("records")
+    recs = list(recs.values()) if isinstance(recs, dict) else recs if isinstance(recs, list) else []
+    rstates = sorted({hc_word(r.get("state"), HC_STATES) for r in recs if isinstance(r, dict)})
+    kinds = sorted({hc_word(x.get("kind"), HC_KINDS) for x in [st] + recs if isinstance(x, dict) and "kind" in x})
+    rep = o.get("reported")
+    rep = "yes" if rep is True else "no" if rep is False else "other"
+    return (f"reported={rep} state={state} records={len(recs)} record_states={','.join(rstates) or '-'} "
+            f"kinds={','.join(kinds) or '-'}")
+
+
+def cmd_hcfields(args):
+    if len(args) != 1 or args[0] not in ("get", "interrupt"):
+        print("o10m.py hcfields get|interrupt (표준 입력: hc의 --json 출력)", file=sys.stderr)
+        return 2
+    print(hc_fields(args[0], sys.stdin.buffer.read().decode("utf-8", errors="replace")))
+    return 0
+
+
 COMMANDS = {
     "relay-serve": cmd_relay_serve,
     "cred-serve": cmd_cred_serve,
@@ -2107,6 +2156,7 @@ COMMANDS = {
     "scan": cmd_scan,
     "sanitize": cmd_sanitize,
     "sha": cmd_sha,
+    "hcfields": cmd_hcfields,
     "submit": cmd_submit,
     "accept": cmd_accept,
     "gate": cmd_gate,

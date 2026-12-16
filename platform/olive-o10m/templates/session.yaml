@@ -86,7 +86,7 @@ spec:
               {{- if eq .Values.body.variant "claude" }}
               # claude 변형: 같은 init이 Claude Code 고정 파일도 받는다(첫 init의 이름·argv 끝말을 노드 관측기가 쓴다).
               # 검증한 파일만 /cl/claude 이름을 갖는다. 받는 중인 파일은 claude.part이고, 크기·sha256이 맞아야 이름을 바꾼다.
-              # 전체 재시작마다 남은 파일의 크기·sha256을 다시 대조한다(약 351MiB라 CPU 상한에서 수 초 걸린다). 다르면 지우고 다시 받는다.
+              # 전체 재시작마다 남은 파일의 크기·sha256을 다시 대조한다(약 286MiB라 CPU 상한에서 수 초 걸린다). 다르면 지우고 다시 받는다.
               # 이 init은 이 파일을 실행하지 않는다. --version 기록과 실행 파일 대조는 본체 PID 1이 자격 전에 한다(files/o10m.py).
               if [ -f /cl/claude ] && [ "$(stat -c %s /cl/claude)" = "$CLAUDE_SIZE" ] && echo "$CLAUDE_SHA256  /cl/claude" | sha256sum -c - >/dev/null 2>&1; then
                 echo "claude: reuse verified file"
@@ -303,7 +303,7 @@ spec:
           emptyDir:
             sizeLimit: 128Mi
         {{- if eq .Values.body.variant "claude" }}
-        # Claude Code 고정 파일 하나(367,484,168바이트 = 약 351MiB)만 둔다. 다시 받을 때는 옛 파일과 받다 만 파일을 먼저 지운다.
+        # Claude Code 고정 파일 하나(299,348,432바이트 = 약 286MiB)만 둔다. 다시 받을 때는 옛 파일과 받다 만 파일을 먼저 지운다.
         # 디스크 매체다. Memory 매체면 파드 메모리 상한을 먹는다.
         - name: claude-bin
           emptyDir:

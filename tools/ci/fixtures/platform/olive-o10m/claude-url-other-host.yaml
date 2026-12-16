@@ -5,8 +5,8 @@ body:
   variant: claude
   command: ["/bin/bash", "-i"]
 claude:
-  version: "2.1.330"
-  url: https://example.com/claude-code-releases/2.1.330/linux-x64-musl/claude
-  sha256: 510d57bbf077b49288b9f3b53b11324048f4c2da5dcb980563be82534980d621
-  size: 367484168
+  version: "2.1.345"
+  url: https://example.com/claude-code-releases/2.1.345/linux-x64-musl/claude
+  sha256: 9e126c423aca75b454ee768e5031b9457a490f6efc0e65177270b5be1d7f3ae1
+  size: 299348432
   memoryLimit: 512Mi
