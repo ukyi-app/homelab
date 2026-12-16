@@ -114,7 +114,7 @@ spec:
               value: /run/olive/registry/registry.json
             # 등록표 문서의 environment와 글자 그대로 같아야 한다. 다르면 등록표 전체가 거절돼 기동이 93으로 끝난다.
             - name: OLIVE_ENVIRONMENT
-              value: {{ required "supervisor.registry.environment is required (cluster name the registry document's environment must equal; keep components.olive off until then)" .Values.supervisor.registry.environment | quote }}
+              value: {{ required "supervisor.registry.environment is required (cluster name the registry document's environment must equal; keep cluster.olive.enabled off for that cluster until then)" .Values.supervisor.registry.environment | quote }}
             # 등록표와 배정이 함께 쓰는 대상 표. targets.yaml의 kind executor 줄에서만 만든다(olive.supervisorTargetsJson).
             - name: OLIVE_TARGETS
               value: {{ include "olive.supervisorTargetsJson" . | quote }}
@@ -216,7 +216,7 @@ spec:
             defaultMode: 288
             # quote: TRUE·NULL 같은 키 이름이 YAML 불리언·null로 읽히지 않게 한다.
             items:
-              - key: {{ required "supervisor.registry.key is required (Infisical key name of the executor registry under /olive/supervisor, D-63; keep components.olive off until then)" .Values.supervisor.registry.key | quote }}
+              - key: {{ required "supervisor.registry.key is required (Infisical key name of the executor registry under /olive/supervisor, D-63; keep cluster.olive.enabled off for that cluster until then)" .Values.supervisor.registry.key | quote }}
                 path: registry.json
         - name: account
           secret:

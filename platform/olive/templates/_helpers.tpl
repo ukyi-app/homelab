@@ -92,7 +92,7 @@ toJson은 키를 정렬한다(namespace, roles, target). CI가 같은 차례의 
 ImagePullBackOff로 Degraded가 되므로 렌더에서 막는다(모양은 values.schema.json이 본다).
 */}}
 {{- define "olive.image" -}}
-{{- $digest := required "image.digest is required (sha256:<64 hex> from the ukyi-app/olive main build; keep components.olive off until then)" .Values.image.digest -}}
+{{- $digest := required "image.digest is required (sha256:<64 hex> from the ukyi-app/olive main build; keep cluster.olive.enabled off for that cluster until then)" .Values.image.digest -}}
 {{ .Values.image.repository }}@{{ $digest }}
 {{- end }}
 
@@ -102,8 +102,8 @@ ImagePullBackOff로 Degraded가 되므로 렌더에서 막는다(모양은 value
 */}}
 {{- define "olive.roleImage" -}}
 {{- $img := index .root.Values.roleImages .role | default dict -}}
-{{- $repo := required (printf "roleImages.%s.repository is required (role image for role %s; keep components.olive off until then)" .role .role) $img.repository -}}
-{{- $digest := required (printf "roleImages.%s.digest is required (sha256:<64 hex> of the role image for role %s; keep components.olive off until then)" .role .role) $img.digest -}}
+{{- $repo := required (printf "roleImages.%s.repository is required (role image for role %s; keep cluster.olive.enabled off for that cluster until then)" .role .role) $img.repository -}}
+{{- $digest := required (printf "roleImages.%s.digest is required (sha256:<64 hex> of the role image for role %s; keep cluster.olive.enabled off for that cluster until then)" .role .role) $img.digest -}}
 {{ $repo }}@{{ $digest }}
 {{- end }}
 
@@ -116,7 +116,7 @@ ImagePullBackOff로 Degraded가 되므로 렌더에서 막는다(모양은 value
 {{- $p := index .root.Values.roleProfiles .role | default dict -}}
 {{- $out := dict "role" .role "argv" ($p.argv | default list) "env" ($p.env | default dict) -}}
 {{- range $k := list "revision" "program" "cwd" "credentialEnv" -}}
-{{- $_ := set $out $k (required (printf "roleProfiles.%s.%s is required (role profile for role %s; keep components.olive off until then)" $.role $k $.role) (get $p $k)) -}}
+{{- $_ := set $out $k (required (printf "roleProfiles.%s.%s is required (role profile for role %s; keep cluster.olive.enabled off for that cluster until then)" $.role $k $.role) (get $p $k)) -}}
 {{- end -}}
 {{- toJson $out -}}
 {{- end }}
@@ -152,7 +152,7 @@ values.schema.json이 실행기 limits를 이 꼴(CPU 정수 또는 m, 메모리
 값의 뜻을 보지 않고 글자 그대로 같은지만 보며, 어긋나면 새 일과 풀기가 막힌다(닫히는 쪽). 비면 렌더를 멈춘다(꼴은 values.schema.json).
 */}}
 {{- define "olive.policyRevision" -}}
-{{- required "policy.revision is required (the policy revision every olive process compares, D-108; keep components.olive off until then)" .Values.policy.revision -}}
+{{- required "policy.revision is required (the policy revision every olive process compares, D-108; keep cluster.olive.enabled off for that cluster until then)" .Values.policy.revision -}}
 {{- end }}
 
 {{/*
