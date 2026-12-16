@@ -152,6 +152,30 @@ class Order(unittest.TestCase):
         finally:
             t.close()
 
+    def test_init_started_while_child_spawned_after_arm_alive(self):
+        # 고정한 pid 10은 2.01초 전에 끝났지만 armed 뒤 낳은 자식 pid 12가 2.20초 검사까지 옛 cgroup에 남는다.
+        # 그 사이 2.10초에 시작한 init은 옛 것이 살아 있을 때 시작한 것이다.
+        t = Tree()
+        try:
+            t.add(OLD, [(10, 100)])
+            w = rw.Watcher(pod("e" * 64, OLD), cg_root=t.cg, proc_root=t.proc)
+            self.assertIsNone(w.arm())
+            t.remove(OLD, [(10, 100)])
+            t.add(OLD, [(12, 150)])
+            w.poll(201 * T, lambda: 202 * T)
+            self.assertIsNone(w.gone)
+            t.add(INIT, [(20, 210)])
+            w.poll(220 * T, lambda: 220 * T + 10**5)
+            t.remove(OLD, [(12, 150)])
+            w.poll(225 * T, lambda: 226 * T)
+            self.assertEqual(w.gone, 226 * T)
+            t.add(NEW, [(21, 240)])
+            w.poll(260 * T, lambda: 260 * T + 10**5)
+            res = rw.judge(w.record(T), pod(INIT, NEW))
+            self.assertEqual(verdicts(res)["order.new-after-old-gone"], "안 됨")
+        finally:
+            t.close()
+
     def test_arm_without_old_processes(self):
         t = Tree()
         try:
