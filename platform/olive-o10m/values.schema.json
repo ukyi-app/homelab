@@ -68,7 +68,7 @@
       "properties": {
         "names": {
           "type": "array",
-          "maxItems": 16,
+          "maxItems": 24,
           "items": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$" }
         }
       }
