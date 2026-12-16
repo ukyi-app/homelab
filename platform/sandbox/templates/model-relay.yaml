@@ -64,7 +64,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "2"
 spec:
-  # 작업자 replicas와 상관없이 하나다(values.yaml modelRelay). 상태가 없어 교체 중 둘이 겹쳐도 된다.
+  # 작업자 replicas와 상관없이 하나다(올리브 D-241, values.yaml modelRelay). 상태가 없어 교체 중 둘이 겹쳐도 된다.
   replicas: 1
   selector:
     matchLabels:
