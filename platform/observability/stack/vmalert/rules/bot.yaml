@@ -366,8 +366,10 @@ groups:
           runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/vm.md
 
       # 봇이 연 보관소의 마지막 완료 정리가 3시간보다 오래됐다(1시간 박자를 두 번 넘게 놓침). 값은 완료한 정리의 하한 시각(초)이고,
-      # 0은 이 프로세스가 아직 한 번도 완료하지 못한 것이다. 0이면 시각으로 셀 수 없어, 3시간 전에도 시계열이 있었고 그 뒤 3시간 동안
-      # 0이 아닌 값이 한 번도 없을 때 운다(재기동을 되풀이하며 한 번도 완료하지 못한 경우 포함, 처음 나타난 시계열은 3시간 동안 조용하다).
+      # 0은 이 프로세스가 아직 한 번도 완료하지 못한 것이다. 0이면 시각으로 셀 수 없어, 지금 값이 0이고 3시간 전에도 시계열이 있었고
+      # 그 뒤 3시간 동안 0이 아닌 값이 한 번도 없을 때 운다(재기동을 되풀이하며 한 번도 완료하지 못한 경우 포함, 처음 나타난 시계열은
+      # 3시간 동안 조용하다). 지금 값 조건이 없으면 링크나 보관소를 꺼 시계열이 사라진 뒤에도 [3h] 창과 offset 3h에 남은 과거 0만으로
+      # 사라진 뒤 최대 1시간까지 운다.
       # 정리가 멈춰 끝나지 않으면(I/O에서 멈춤) 다른 정리 지표는 바뀌지 않아 이 경보만 운다. for 없음: 값이 시간에 따라 늘기만 한다.
       - alert: HomelabBotFrontRawPurgeLagging
         expr: |
@@ -376,7 +378,8 @@ groups:
             and homelab_bot_front_raw_purge_last_success_seconds > 0
           )
           or (
-            max_over_time(homelab_bot_front_raw_purge_last_success_seconds[3h]) == 0
+            homelab_bot_front_raw_purge_last_success_seconds == 0
+            and max_over_time(homelab_bot_front_raw_purge_last_success_seconds[3h]) == 0
             and homelab_bot_front_raw_purge_last_success_seconds offset 3h
           )
         labels:
