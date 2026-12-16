@@ -907,5 +907,72 @@ class Tables(unittest.TestCase):
         self.assertEqual(sorted(seen - o10m.CODES), [])
 
 
+class NodeGone(unittest.TestCase):
+    # node-cgroup.sh gone을 합성 /proc·cgroup 나무로 돌린다(판정 논리만 본다. 노드의 증거가 아니다).
+    RELAY = ["python3", "/opt/o10m/o10m.py", "relay-serve"]
+    IN_POD = "/kubepods.slice/kubepods-pod" + POD.replace("-", "_") + ".slice/cri-a.scope"
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="o10m-gone-")
+        self.addCleanup(subprocess.run, ["rm", "-r", self.root])
+        self.put("proc/1/cmdline", "/sbin/init\0")
+        self.put("cg" + os.path.dirname(self.IN_POD) + "/cgroup.events", "populated 1\n")
+
+    def put(self, rel, text):
+        path = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def proc_at(self, pid, argv, cg):
+        self.put(f"proc/{pid}/cmdline", "\0".join(argv) + "\0")
+        self.put(f"proc/{pid}/cgroup", f"0::{cg}\n")
+
+    def node(self, mode):
+        env = dict(PATH=os.environ["PATH"], HOME=self.root, O10M_LOG_DIR=self.root + "/logs",
+                   O10M_PROC_ROOT=self.root + "/proc", O10M_CG_ROOT=self.root + "/cg")
+        return subprocess.run(["bash", os.path.join(HERE, "node-cgroup.sh"), mode, POD], env=env,
+                              capture_output=True, text=True, timeout=60).stdout
+
+    def test_gone_without_live_record_is_undecided(self):
+        out = self.node("gone")
+        self.assertIn("결과 4.node.파드-종료-뒤-cgroup-비었음 판단 필요", out)
+        self.assertIn("[합성 경로로 낸 판정", out)
+
+    def gone_after_live(self, *cgs):
+        # live로 대상 파드를 본 뒤 그 cgroup과 프로세스를 지우고, 남은 시험 프로세스를 주어진 cgroup에 두고 gone을 돌린다.
+        self.proc_at(20, self.RELAY, self.IN_POD)
+        self.node("live")
+        subprocess.run(["rm", "-r", self.root + "/cg", self.root + "/proc/20"], check=True)
+        for pid, cg in enumerate(cgs, 30):
+            self.proc_at(pid, self.RELAY, cg)
+        return self.node("gone")
+
+    def test_gone_after_live_empty_and_other_pod_not_counted(self):
+        # 다른 파드 UID가 든 경로만 뺀다: systemd 드라이버(- 를 _ 로)와 cgroupfs 드라이버 두 모양.
+        other = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        out = self.gone_after_live(
+            "/kubepods.slice/kubepods-besteffort.slice/kubepods-besteffort-pod" + other.replace("-", "_") + ".slice/cri-b.scope",
+            "/kubepods/burstable/pod" + other + "/c0ffee")
+        self.assertIn("결과 4.node.파드-종료-뒤-cgroup-비었음 됨", out)
+        self.assertIn("결과 4.node.파드-종료-뒤-경계-밖-후손-0개 됨", out)
+        self.assertIn("다른 파드 cgroup 2개", out)
+
+    def test_gone_kubepods_parent_without_pod_uid_fails(self):
+        # 파드 UID가 없는 kubepods 상위·QoS cgroup에 남은 시험 프로세스는 다른 파드가 아니라 경계 밖이다.
+        out = self.gone_after_live("/kubepods.slice", "/kubepods.slice/kubepods-burstable.slice",
+                                   "/kubepods.slice/kubepods-podffff_0000.slice/cri-b.scope")
+        self.assertIn("결과 4.node.파드-종료-뒤-경계-밖-후손-0개 안 됨", out)
+        self.assertIn("밖 3개", out)
+        self.assertIn("다른 파드 cgroup 0개", out)
+
+    def test_gone_left_process_fails(self):
+        self.proc_at(20, self.RELAY, self.IN_POD)
+        self.node("live")
+        self.proc_at(40, ["bash", "/opt/o10m/plant.sh", "sleeper", "p-x"], "/user.slice/x.scope")
+        out = self.node("gone")
+        self.assertIn("결과 4.node.파드-종료-뒤-cgroup-비었음 안 됨", out)
+        self.assertIn("결과 4.node.파드-종료-뒤-경계-밖-후손-0개 안 됨", out)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

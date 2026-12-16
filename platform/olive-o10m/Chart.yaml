@@ -7,4 +7,4 @@ name: olive-o10m
 description: Temporary measurement pod for olive ticket O10 (logged-in Claude Code in a separate uid container)
 type: application
 version: 0.1.0
-appVersion: "2.1.345"
+appVersion: "2.1.348"

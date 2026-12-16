@@ -11,10 +11,10 @@ body:
   variant: claude
   command: ["/bin/bash", "-i"]
 claude:
-  version: "2.1.345"
-  url: https://downloads.claude.ai/claude-code-releases/2.1.345/linux-x64-musl/claude
-  sha256: 9e126c423aca75b454ee768e5031b9457a490f6efc0e65177270b5be1d7f3ae1
-  size: 299348432
+  version: "2.1.348"
+  url: https://downloads.claude.ai/claude-code-releases/2.1.348/linux-x64-musl/claude
+  sha256: 2d9b5290f3441c2d61791f203172c5691ab391b4b588feb3d41013863ab17351
+  size: 305579144
   memoryLimit: 512Mi
 netwatch:
   names:
