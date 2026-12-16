@@ -2137,7 +2137,8 @@ function checkRoleProfile(targets: Target[], charts: Record<string, Doc[]>, depl
 //      감독 env가 그 렌더의 값과 맞아야 한다(켬이면 "on" 하나, 끔이면 없음). 대역은 OLIVE_TEST_JOBS가 "on"일 때만이다(아니면 91).
 //   4. 대역 이름(D-125): 감독은 OLIVE_ENVIRONMENT가 시험 클러스터 이름(OLIVE_TEST_FRONTDOOR_ENVIRONMENT)과 글자까지 같을 때만 대역을 받는다.
 //      checkTestEnv도 대역을 켠 렌더(값 supervisor.test.frontDoor나 env OLIVE_TEST_FRONTDOOR가 꺼짐이 아님)에서 감독 env OLIVE_ENVIRONMENT가
-//      정확히 그 이름 하나가 아니면 거절한다(감독·차트 CI 이중). 운영 렌더는 3이 시험 env부터 거절한다.
+//      정확히 그 이름 하나가 아니면 거절한다(감독·차트 CI 이중). 운영 렌더는 3이 시험 env부터 거절한다. 시험 클러스터 밖의 배포 렌더(지금 root와
+//      켠 root)에서는 감독 env OLIVE_ENVIRONMENT가 그 이름과 글자까지 같으면 대역을 켜지 않았어도 거절한다(값 cluster.olive.registryEnvironment).
 // 이 목록을 바꾸는 PR은 cluster-check.yaml의 "vm"도 함께 고친다.
 export const OLIVE_TEST_CLUSTERS = ["vm"];
 // ukyi-app/olive src/supervisor/frontdoor/test-double.ts TEST_FRONT_DOOR_ENVIRONMENT와 같아야 한다. 바꾸는 PR은 두 저장소와
@@ -2212,10 +2213,21 @@ function checkTestEnv(targets: Target[], charts: Record<string, Doc[]>, deployed
   const push = (where: string, message: string) => out.push({ rule: OLIVE_TEST_RULE, where, message });
   const isTest = (c: string | undefined) => c !== undefined && testClusters.includes(c);
   const seen = new Set<string>();
+  const supTarget = targets.find((t) => t.kind === "supervisor" && t.declaredBy === OLIVE_CHART);
   for (const [render, docs] of Object.entries(deployed)) {
     for (const d of expand(docs).filter(deployedDoc)) {
       const c = sourceOf(d.origin).cluster;
       if (isTest(c)) continue;
+      // 대역 이름(D-125)을 시험 클러스터 밖 감독이 가지면 그 감독은 시험 현관 대역을 받을 수 있는 이름으로 뜬다. 값 파일 주석만으로는 막지 못한다.
+      if (supTarget && d.obj.kind === "Deployment" && nsOf(d) === supTarget.namespace && d.obj.metadata?.name === supTarget.deployment) {
+        const ctr = (podSpec(d.obj)?.containers ?? []).find((x: any) => x?.name === SUPERVISOR_CONTAINER);
+        const list = ctr ? envOf(ctr, "OLIVE_ENVIRONMENT") : [];
+        const key = `${c}|${id(d)}|OLIVE_ENVIRONMENT`;
+        if (list.some((e: any) => e?.value === OLIVE_TEST_FRONTDOOR_ENVIRONMENT) && !seen.has(key)) {
+          seen.add(key);
+          push(`${render} ${id(d)} container ${SUPERVISOR_CONTAINER}`, `${c} 감독의 env OLIVE_ENVIRONMENT가 시험 클러스터 이름 ${JSON.stringify(OLIVE_TEST_FRONTDOOR_ENVIRONMENT)}다. 감독은 이 이름이면 시험 현관 대역을 받을 수 있다(D-125). 시험 클러스터(${testClusters.join("·")}) 밖에서는 이 이름을 쓰지 않는다. 값은 platform/root/values-${c}.yaml cluster.olive.registryEnvironment다`);
+        }
+      }
       const spec = podSpec(d.obj);
       for (const ctr of spec ? [...(spec.containers ?? []), ...(spec.initContainers ?? []), ...(spec.ephemeralContainers ?? [])] : []) {
         const hits = (ctr?.env ?? []).filter((e: any) => TEST_ENV_LIKE.test(String(e?.name ?? "")));
@@ -3864,13 +3876,16 @@ function testValueTests(base: OliveInput): string[] {
     c.env = (c.env ?? []).filter((e: any) => !names.includes(e?.name));
   };
   // 값(olive Application의 supervisor.registry.environment)과 env를 함께 바꾼다. 감독 표(olive-supervisor-env)는 맞고 대역 이름만 다르다.
-  const setEnvironment = (i: OliveInput, value: string) => {
-    const a = appOf(i, "vm");
+  const setEnvironment = (i: OliveInput, value: string, cluster = "vm") => {
+    const a = appOf(i, cluster);
     const s = a ? effectiveSources(a.obj.spec).find((x: any) => sameRepo(x?.repoURL) && x?.path === OLIVE_CHART) : undefined;
-    if (!s?.helm?.valuesObject?.supervisor) throw new Error("vm olive Application의 supervisor 값을 찾지 못했다");
-    const sup = s.helm.valuesObject.supervisor;
+    if (!s) throw new Error(`${cluster} olive Application을 찾지 못했다`);
+    // 운영 root는 registryEnvironment가 비면 supervisor 값을 넘기지 않는다(platform/root/templates/olive.yaml). 그 자리를 만들어 값과 env를 함께 맞춘다.
+    s.helm ??= {};
+    s.helm.valuesObject ??= {};
+    const sup = (s.helm.valuesObject.supervisor ??= {});
     sup.registry = { ...(sup.registry ?? {}), environment: value };
-    setEnv(supOf(i, "vm"), "OLIVE_ENVIRONMENT", value);
+    setEnv(supOf(i, cluster), "OLIVE_ENVIRONMENT", value);
   };
   const D = "시험 현관 대역을 켠 렌더의 env OLIVE_ENVIRONMENT";
   const otherProdWorkload = (i: OliveInput) => (i.deployed[REAL] ?? []).find((d) => d.obj.kind === "Deployment" && sourceOf(d.origin).cluster === "prod" && sourceOf(d.origin).path !== OLIVE_CHART && (podSpec(d.obj)?.containers ?? []).length > 0);
@@ -3910,6 +3925,11 @@ function testValueTests(base: OliveInput): string[] {
       setEnvironment(i, "prod");
     }, []],
     // 차트 ci 렌더(이름 ci)에서 대역 env를 켜면 값과 다르다는 것과 함께 이름도 걸린다.
+    // 운영 감독의 이름이 대역 이름(vm)이면 대역을 켜지 않았어도 거절한다. 글자까지 같은 이름만 대역을 받으므로 다른 이름은 이 규칙이 보지 않는다.
+    ["운영 감독 이름 vm", (i) => setEnvironment(i, "vm", "prod"), [[T, 'prod 감독의 env OLIVE_ENVIRONMENT가 시험 클러스터 이름 "vm"다']]],
+    ...["prod", "prod-vm", "VM"].map(
+      (name): [string, (i: OliveInput) => void, [string, string][]] => [`운영 감독 이름 ${JSON.stringify(name)}는 지나감`, (i) => setEnvironment(i, name, "prod"), []],
+    ),
     ["차트 ci 렌더 감독에 대역 env 둘(이름 ci)", (i) => {
       addEnv(supOf(i, undefined), { name: "OLIVE_TEST_JOBS", value: "on" });
       addEnv(supOf(i, undefined), { name: "OLIVE_TEST_FRONTDOOR", value: "on" });
@@ -3982,6 +4002,17 @@ function testValueTests(base: OliveInput): string[] {
   if (env.length > 0) bad.push(`vm 시험 값을 끈 렌더: 감독에 시험 env가 남았다: ${show(env)}`);
   const hits = [...checkTestEnv(targets, {}, { [FORCED]: r.docs }, renderedKeySwitch(r.docs)), ...checkSupervisorEnv(targets, {}, { [FORCED]: r.docs }, renderedKeySwitch(r.docs))];
   if (hits.length > 0) bad.push(`vm 시험 값을 끈 렌더가 검사에 걸렸다: ${hits.map(fmt).join("; ")}`);
+
+  // 운영 값 파일의 registryEnvironment가 vm이면 켠 root의 운영 감독 env까지 닿아 실제 검사가 거절한다(값 파일 → root → 차트 렌더의 길).
+  const vmName = renderAll({ ...opts, clusterOverlay: { prod: { cluster: { olive: { registryEnvironment: OLIVE_TEST_FRONTDOOR_ENVIRONMENT } } } } });
+  if (vmName.violations.length > 0) {
+    bad.push(`운영 registryEnvironment를 vm으로 둔 렌더가 실패했다: ${vmName.violations.map(fmt).join("; ")}`);
+    return bad;
+  }
+  const nameHits = checkTestEnv(targets, {}, { [FORCED]: vmName.docs }, renderedKeySwitch(vmName.docs));
+  if (nameHits.length !== 1 || !nameHits[0].message.includes(`prod 감독의 env OLIVE_ENVIRONMENT가 시험 클러스터 이름 "${OLIVE_TEST_FRONTDOOR_ENVIRONMENT}"다`)) {
+    bad.push(`운영 registryEnvironment를 vm으로 둔 렌더: 기대 위반 하나(운영 감독 이름), 실제 ${JSON.stringify(nameHits.map(fmt))}`);
+  }
   return bad;
 }
 
