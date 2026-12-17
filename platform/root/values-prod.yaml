@@ -118,8 +118,8 @@ cluster:
   #   session·sessionEgress·sessionBody가 모두 true일 때만 켠다. 차례와 렌더 멈춤은 templates/cluster-check.yaml이 본다.
   # ledgerCopy: 감독 장부의 R2 사본 정기 작업(platform/olive/values.yaml ledgerCopy, D-204·D-266~D-269). true면 올리브 차트가 ns olive-ledger-copy에
   #   매일 03:30(Asia/Seoul) CronJob과 그 인증서·자격·정책을 낸다. enabled·pki.enabled가 true일 때만 켠다(templates/cluster-check.yaml). 따옴표 없는 true·false만 받는다.
-  #   켜기 전 조건: 작업 진입점이 든 olive 이미지 digest(D-266의 olive PR 둘), 버킷과 그 버킷 하나에만 Object Read & Write인 R2 토큰, 그 클러스터 Infisical의
-  #   /olive/ledger-copy 키 셋(R2_ACCESS_KEY_ID·R2_SECRET_ACCESS_KEY·R2_ENDPOINT). 그 전에는 false다.
+  #   켜기 전 조건: 버킷과 그 버킷 하나에만 Object Read & Write인 R2 토큰, 그 클러스터 Infisical의 /olive/ledger-copy 키 셋(R2_ACCESS_KEY_ID·
+  #   R2_SECRET_ACCESS_KEY·R2_ENDPOINT). 그 전에는 false다. 이미지 조건은 platform/olive/values.yaml ledgerCopy의 함정.
   # ledgerCopyBucket: 사본 전용 버킷 이름(D-267: DB 백업 버킷과 나눈다). ledgerCopy가 false면 넘기지 않는다. 이름은 조사가 제안한 값이고 R2 계정에서
   #   비어 있는지는 확인하지 않았다. 켜는 PR이 버킷을 만든 뒤 확인한다.
   olive:

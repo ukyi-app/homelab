@@ -91,9 +91,10 @@ cluster:
   #   시험 현관 대역(test.frontDoor)은 실제 현관과 함께 켤 수 없어 끈다. 대역을 쓴 장부는 실제 현관과 쓰지 않는다(VM을 다시 만들 때 새 장부로 시작한다).
   #   함정: 켜도 VM 봇은 원장 디스크(위 deletionLedger 주석, vm.md 2절)가 VM 안에 마운트돼 있지 않으면 뜨지 않는다.
   # sessionEgress(values-prod.yaml 주석): 세션 파드가 꺼져 있는 동안에는 받을 연결이 없어 false다. 켜는 PR은 세션 파드 시험(D-251 확인)과 함께 낸다.
-  # session(values-prod.yaml 주석): 본체 이미지가 아직 레지스트리에 없어 false다. 켜는 PR이 sessionEgress와 함께 켠다.
+  # session(values-prod.yaml 주석): 켜기 전 관리자 손(세션 실행기 효과 서명 키 Infisical(dev) /olive/executors/session/EFFECT_SIGNING_KEY)이 남아
+  #   false다. 켜는 PR이 sessionEgress와 함께 켠다.
   # sessionBody·sessionTarget(values-prod.yaml 주석): session이 꺼져 있어 false다. 켜는 차례는 sessionEgress → session → sessionBody → sessionTarget이다.
-  # ledgerCopy·ledgerCopyBucket(values-prod.yaml 주석): 켜기 전 조건(작업 진입점이 든 olive 이미지, VM 버킷·토큰, Infisical(dev) 키 셋)을 채우는 PR이 켠다.
+  # ledgerCopy·ledgerCopyBucket(values-prod.yaml 주석): 켜기 전 조건(VM 버킷·토큰, Infisical(dev) 키 셋)을 채우는 PR이 켠다.
   #   운영 버킷과 나눈다(시험 장부 사본이 운영 사본 목록에 섞이지 않게, DB 백업의 homelab-backups-vm과 같은 이유).
   olive:
     enabled: true
