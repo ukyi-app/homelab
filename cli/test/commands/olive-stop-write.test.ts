@@ -12,6 +12,7 @@ import { DECLARED_APP, stopOffAction, stopOnAction } from "../../src/commands/ol
 
 const ROOT = join(import.meta.dir, "../../..");
 const SPACES = [...new Set(oliveTargets().filter((t) => t.stop).map((t) => t.namespace))];
+const STOP_DEPS = oliveTargets().filter((t) => t.stop).map((t) => `${t.namespace}/${t.deployment}`);
 
 type Space = { exists: boolean; lock: StopLockState; replicas: Record<string, number | null>; pods: number };
 type FrontAnswer = BotFrontStopSet | ((action: "on" | "off") => BotFrontStopSet);
@@ -20,7 +21,12 @@ type World = {
   front: FrontAnswer;
   lockSetFails?: string[];
   lockClearFails?: string[];
+  // 삭제는 됐는데 응답을 받지 못한 곳(삭제 응답 시간 초과, 삭제 뒤 재조회 실패). stopLockClear가 던진다.
+  lockClearAfterDelete?: string[];
   holdResult?: HoldZero["result"];
+  // Deployment 조회만 실패하는 장애: 읽기는 던지고, holdZero는 읽은 값이 없어 0을 쓰지 않은 채 unconfirmed다.
+  deployUnread?: boolean;
+  replicasFails?: string[];
   log: string[];
 };
 
@@ -68,6 +74,7 @@ function ctx(w: World): WriteCtx {
       get(kind: string, ns: string | null, name: string) {
         if (kind === "namespace") return w.spaces[name]?.exists ? { kind: "Namespace", metadata: { name } } : null;
         const s = space(ns!);
+        if (w.deployUnread) throw new Error("deployments: connection refused");
         const r = s.replicas[name];
         if (!s.exists || r === undefined || r === null) return null;
         return { kind: "Deployment", metadata: { name, namespace: ns }, spec: { replicas: r, selector: { matchLabels: { app: name } } } };
@@ -82,6 +89,7 @@ function ctx(w: World): WriteCtx {
     olive: {
       setReplicas(ns: string, dep: string, n: 0 | 1) {
         w.log.push(`replicas ${ns}/${dep} ${n}`);
+        if (w.replicasFails?.includes(`${ns}/${dep}`)) throw new Error("x");
         space(ns).replicas[dep] = n;
       },
       stopLockSet(ns: string) {
@@ -96,6 +104,10 @@ function ctx(w: World): WriteCtx {
         w.log.push(`unlock ${ns}`);
         if (w.lockClearFails?.includes(ns)) throw new Error("x");
         const before = space(ns).lock;
+        if (w.lockClearAfterDelete?.includes(ns)) {
+          space(ns).lock = "absent";
+          throw new Error("x");
+        }
         if (before === "absent") return "absent";
         if (before !== "same") return before;
         space(ns).lock = "absent";
@@ -103,6 +115,7 @@ function ctx(w: World): WriteCtx {
       },
       holdZero(o: { targets: { ns: string; deployment: string }[]; apps: string[]; timeoutSec: number }): HoldZero {
         w.log.push(`hold ${o.apps.join(",")}`);
+        if (w.deployUnread) return { result: "unconfirmed", targets: o.targets.map((t) => ({ ...t, last: "unread", rezeroed: 0, writeFailed: 0 })), syncing: [], unreadApps: [], missingApps: [] };
         for (const t of o.targets) space(t.ns).replicas[t.deployment] = 0;
         return { result: w.holdResult ?? "zero", targets: o.targets.map((t) => ({ ...t, last: 0, rezeroed: 1, writeFailed: 0 })), syncing: [], unreadApps: [], missingApps: [] };
       },
@@ -174,6 +187,26 @@ describe("stop on", () => {
     const p: World = { spaces: freshSpaces({ pods: 1 }), front: ledgerFront(), log: [] };
     const o = on(p);
     expect([o.status, EXIT[o.status]]).toEqual(["waiting", 3]);
+  });
+
+  test("Deployment를 읽지 못해 지켜보기가 0을 쓰지 않아도 대상마다 0 쓰기를 지켜보기보다 먼저 한 번 시도한다", () => {
+    const w: World = { spaces: freshSpaces(), front: ledgerFront(), deployUnread: true, log: [] };
+    const o = on(w);
+    const hold = w.log.findIndex((l) => l.startsWith("hold "));
+    for (const id of STOP_DEPS) {
+      const at = w.log.indexOf(`replicas ${id} 0`);
+      expect([id, at >= 0 && at < hold]).toEqual([id, true]);
+    }
+    expect(anyUp(w)).toBe(false);
+    expect([o.status, o.label]).toEqual(["failed", "replicas 미확정"]);
+  });
+
+  test("0 쓰기도 실패하면 실패한 대상을 이름으로 보이고 1이다", () => {
+    const w: World = { spaces: freshSpaces(), front: ledgerFront(), deployUnread: true, replicasFails: STOP_DEPS, log: [] };
+    const o = on(w);
+    expect([o.status, EXIT[o.status]]).toEqual(["failed", 1]);
+    const line = o.lines.find((l) => l.startsWith("replicas 0 쓰기 실패")) ?? "";
+    for (const id of STOP_DEPS) expect([id, line.includes(id)]).toEqual([id, true]);
   });
 
   test("파드를 식별할 수 없는 대상(Deployment 없는 작성 대상)이 있으면 기다려도 풀리지 않아 대기가 아니라 1이다", () => {
@@ -279,6 +312,51 @@ describe("stop off", () => {
     expect(w.log.filter((l) => l.startsWith("front "))).toEqual(["front off", "front on"]);
     expect(allHeld(w)).toBe(true);
     expect(o.lines.join("\n")).toContain("세대 2 stopped");
+  });
+
+  test("삭제는 됐는데 응답을 받지 못한 네임스페이스(던진 곳)도 되돌릴 때 다시 잠근다", () => {
+    const w = stoppedWorld(ledgerFront(), { lockClearAfterDelete: [SPACES[0]!] });
+    const o = off(w);
+    expect([o.status, o.label]).toEqual(["failed", "풀기 실패, 정지로 되돌림"]);
+    expect(w.log).toContain(`lock ${SPACES[0]}`);
+    expect(allHeld(w)).toBe(true);
+  });
+
+  test("다시 잠그지 못한 네임스페이스는 이름으로 보이고 1이다", () => {
+    const w = stoppedWorld(ledgerFront(), { lockClearAfterDelete: [SPACES[0]!] });
+    w.lockSetFails = [SPACES[0]!];
+    const o = off(w);
+    expect([o.status, EXIT[o.status], o.label]).toEqual(["failed", 1, "풀기 실패, 되돌리기 미완"]);
+    expect(o.lines.find((l) => l.startsWith("차단:"))).toContain(`다시 걸지 못함: ${SPACES[0]}`);
+  });
+
+  test("풀기를 원장에 적었는지 모르면(시간 초과·kubectl 실패) 원장을 다시 정지로 적고 자물쇠는 그대로 둔다", () => {
+    for (const why of ["timeout", "failed"] as const) {
+      const ledger = ledgerFront();
+      const w = stoppedWorld(ledger);
+      // 원장에는 풀기가 적혔고 답만 받지 못했다.
+      w.front = (a) => {
+        const r = ledger(a);
+        return a === "off" ? { state: "unreached", why, pod: "app-homelab-bot/p" } : r;
+      };
+      const o = off(w);
+      expect([why, o.status, o.label]).toEqual([why, "failed", "현관 기록 실패"]);
+      expect([why, w.log.filter((l) => l.startsWith("front "))]).toEqual([why, ["front off", "front on"]]);
+      expect([why, w.log.filter((l) => l.startsWith("unlock "))]).toEqual([why, []]);
+      expect([why, allHeld(w)]).toEqual([why, true]);
+      expect(o.lines.join("\n")).toContain("세대 2 stopped");
+    }
+    // 봇이 답했지만 원장이 정지가 아니라고 하면(꼴이 어긋난 답) 다시 정지로 적는다.
+    const odd = stoppedWorld(ledgerFront());
+    odd.front = (a) => (a === "off" ? answered(1, "failed", released(1)) : answered(0, "stopped", stopped(2)));
+    expect(off(odd).lines.join("\n")).toContain("되돌리기 접수(현관): 정지 원장에 적음(결과 stopped, 세대 2 stopped)");
+    // 닿지 못한 것이 확실하면(봇 파드 없음·옛 이미지) 다시 적지 않는다.
+    for (const why of ["no-pod", "old-image"] as const) {
+      const w = stoppedWorld(ledgerFront());
+      w.front = { state: "unreached", why, pod: null };
+      off(w);
+      expect([why, w.log.filter((l) => l.startsWith("front "))]).toEqual([why, ["front off"]]);
+    }
   });
 
   test("plan은 아무것도 쓰거나 현관에 exec하지 않고, 풀 수 없으면 plan도 1이다", () => {

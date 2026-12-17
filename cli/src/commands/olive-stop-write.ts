@@ -2,7 +2,7 @@
 // 현관(봇) 정지 원장이 정지의 유일한 권위이고, 이 명령은 봇 관리 진입점의 olive-stop on|off로 원장에 적는다.
 // 걸기는 실패에 닫힌다: 원장에 적지 못해도 자물쇠(파드 0개 quota)와 replicas 0은 그대로 건다. 접수·차단·소멸을 따로 보고한다.
 // 풀기는 원장에 풀기를 적은 뒤에만 자물쇠를 지운다. 적지 못하면 아무것도 풀지 않는다. replicas는 올리지 않는다(켜기는 start).
-// 자물쇠를 지우다 실패하면 원장과 자물쇠를 다시 정지로 되돌린다(D-76 "실패한 풀기는 정지로 되돌린다").
+// 자물쇠를 지우다 실패하거나 풀기가 적혔는지 모르면 다시 정지로 되돌린다(D-76 "실패한 풀기는 정지로 되돌린다").
 import type { BotFrontStopSet, HoldZero, ReadCtx, StopTarget, WriteCtx } from "../core/command";
 import { contextTarget } from "../core/names";
 import { countPods, forcedPods, lockSummary, podWords, readAll, readFailed, replicasWords, stopTargets, targetLine, uniqueNamespaces, type Action, type Outcome, type TargetView } from "./olive-state";
@@ -59,7 +59,7 @@ function blockedAll(after: TargetView[]): boolean {
 
 function holdWords(h: HoldZero | "none" | "threw"): string {
   if (h === "none") return "replicas: 지켜볼 Deployment 없음";
-  if (h === "threw") return "replicas: 0으로 내리지 못함(지켜보기 실패)";
+  if (h === "threw") return "replicas: 미확정(지켜보기 실패)";
   const re = h.targets.filter((t) => t.rezeroed > 0).map((t) => `${t.ns}/${t.deployment} ${t.rezeroed}번`);
   const wf = h.targets.filter((t) => t.writeFailed > 0).map((t) => `${t.ns}/${t.deployment}`);
   const why = [...(h.syncing.length ? [`동기화 중 ${names(h.syncing)}`] : []), ...(h.unreadApps.length ? [`Application 읽지 못함 ${names(h.unreadApps)}`] : []), ...(h.missingApps.length ? [`Application 없음 ${names(h.missingApps)}`] : []), ...(wf.length ? [`0 쓰기 실패 ${names(wf)}`] : [])];
@@ -85,24 +85,27 @@ function onApplied(w: WriteCtx, verbose: boolean): Outcome {
     }
     if (r !== "created" && r !== "same") lockFails.push(`${v.target.namespace} ${r === "threw" ? "실패 또는 시간 초과" : r === "different" ? "다른 모양의 quota가 자리에 있음" : "지우는 중인 quota가 있음"}`);
   }
-  // 5·6. replicas 0과 지켜보기: Deployment가 있거나 읽지 못한 대상. 강제 삭제는 쓰지 않는다.
+  // 5·6의 대상: Deployment가 있거나 읽지 못한 대상. 강제 삭제는 쓰지 않는다.
   const watched = before.filter((v) => v.namespace !== "absent" && v.deployment.state !== "absent").map((v) => v.target);
   const targets: StopTarget[] = watched.map((t) => ({ ns: t.namespace, deployment: t.deployment }));
   const apps = [...new Set(watched.map((t) => DECLARED_APP[t.declaredBy] ?? `?${t.declaredBy}`))];
+  // 5. 지켜보기와 따로 대상마다 0을 먼저 한 번 쓴다. holdZero는 읽은 값이 0이 아닐 때만 쓰므로
+  // Deployment 조회만 실패하는 장애에서는 한 번도 쓰지 않는다. 0 쓰기는 몇 번 해도 같다.
+  const zeroFails: string[] = [];
+  for (const t of targets) {
+    try {
+      pin.write.olive.setReplicas(t.ns, t.deployment, 0);
+    } catch {
+      zeroFails.push(`${t.ns}/${t.deployment}`);
+    }
+  }
   let hold: HoldZero | "none" | "threw" = "none";
   if (targets.length > 0) {
     try {
-      // 모르는 declaredBy는 "?"가 붙어 holdZero의 이름 검사에서 던진다(지켜볼 Application을 모르면 0을 확정하지 않는다). 그때도 0은 아래에서 쓴다.
+      // 모르는 declaredBy는 "?"가 붙어 holdZero의 이름 검사에서 던진다(지켜볼 Application을 모르면 0을 확정하지 않는다).
       hold = pin.write.olive.holdZero({ targets, apps, timeoutSec: HOLD_ZERO_SEC });
     } catch {
       hold = "threw";
-      for (const t of targets) {
-        try {
-          pin.write.olive.setReplicas(t.ns, t.deployment, 0);
-        } catch {
-          // 아래 다시 읽기의 replicas가 판정한다.
-        }
-      }
     }
   }
   // 7. 소멸: 다시 읽은 값으로 판정한다.
@@ -115,6 +118,7 @@ function onApplied(w: WriteCtx, verbose: boolean): Outcome {
     front.line,
     `차단: ${locks.words}${lockFails.length ? `. 걸지 못함: ${names(lockFails)}` : ""}`,
     holdWords(hold),
+    ...(zeroFails.length ? [`replicas 0 쓰기 실패: ${names(zeroFails)}`] : []),
     replicasWords(after),
     `소멸: ${podWords(pods)}${forced.length ? `. 강제 삭제 중: ${names(forced)}` : ""}`,
     "확인 범위: Kubernetes에서 본 자물쇠·replicas·파드까지다. 노드에서의 확인은 이 CLI에 아직 없다",
@@ -168,6 +172,13 @@ function frontOff(f: BotFrontStopSet): { ok: "released" | "pending" | null; line
   return { ok: null, line: `접수(현관): 풀기를 적지 못함(${stopWords(f)}, 봇 종료 코드 ${f.exit})`, stopPending: f.result === "stop_pending" };
 }
 
+// 풀기를 원장에 적었을 수 있는 답. 결과 미상(시간 초과, 진입점에 닿은 뒤일 수 있는 kubectl 실패·꼴이 다른 응답)이거나
+// 봇이 원장이 정지가 아니라고 답한 것이다. 봇 파드 없음·옛 이미지는 진입점에 닿지 않아 적혔을 리 없다.
+function offMayHaveWritten(f: BotFrontStopSet): boolean {
+  if (f.state === "unreached") return f.why === "timeout" || f.why === "failed";
+  return !(f.stop?.state === "recorded" && f.stop.stopped);
+}
+
 function offApplied(w: WriteCtx, verbose: boolean): Outcome {
   const pin = pinned(w);
   if ("status" in pin) return pin;
@@ -176,10 +187,15 @@ function offApplied(w: WriteCtx, verbose: boolean): Outcome {
   const detail = (views: TargetView[]) => (verbose ? views.map(targetLine) : []);
   const stop = offRefused(before);
   if (stop) return { status: "failed", label: "풀지 않음", headline: `풀지 않음: ${stop.why}. 아무것도 쓰지 않았다`, lines: [where, lockSummary(before).words, replicasWords(before), ...detail(before)], next: stop.next };
-  const front = frontOff(pin.bot.frontStopSet("off"));
+  const offAnswer = pin.bot.frontStopSet("off");
+  const front = frontOff(offAnswer);
   if (front.ok === null) {
-    const next = front.stopPending ? "현관 원장에 정지 준비가 남았다. homelab olive stop on --apply로 정지를 확정한 뒤 다시" : `현관(봇) 상태를 확인한 뒤 다시: ${OFF_AGAIN}`;
-    return { status: "failed", label: "현관 기록 실패", headline: "풀지 않음: 현관 정지 원장에 풀기를 적지 못했다. 자물쇠는 그대로다", lines: [where, front.line, lockSummary(before).words, ...detail(before)], next };
+    // 자물쇠는 그대로이므로 원장만 풀린 채 두지 않는다. 적히지 않았으면 다시 걸기는 already_stopped로 끝난다.
+    const back = offMayHaveWritten(offAnswer) ? frontOn(pin.bot.frontStopSet("on")) : null;
+    const lost = back !== null && !back.ok;
+    const next = lost ? "homelab olive status --apply로 접수(현관) 줄을 본다. 정지가 아니면 homelab olive stop on --apply로 원장을 다시 정지로 적는다" : front.stopPending ? "현관 원장에 정지 준비가 남았다. homelab olive stop on --apply로 정지를 확정한 뒤 다시" : `현관(봇) 상태를 확인한 뒤 다시: ${OFF_AGAIN}`;
+    const headline = lost ? "풀지 않음: 현관 정지 원장에 풀기가 적혔는지 모르고 정지로 다시 적지도 못했다. 자물쇠는 그대로다" : "풀지 않음: 현관 정지 원장에 풀기를 적지 못했다. 자물쇠는 그대로다";
+    return { status: "failed", label: "현관 기록 실패", headline, lines: [where, front.line, ...(back ? [`되돌리기 ${back.line}`] : []), lockSummary(before).words, ...detail(before)], next };
   }
   const held = uniqueNamespaces(before).filter((v) => v.namespace !== "absent" && v.lock === "same").map((v) => v.target.namespace);
   const cleared: string[] = [];
@@ -195,10 +211,11 @@ function offApplied(w: WriteCtx, verbose: boolean): Outcome {
     else clearFails.push(`${ns} ${r === "threw" ? "실패 또는 시간 초과" : r === "deleting" ? "삭제가 끝나지 않음" : "다른 모양으로 바뀜"}`);
   }
   if (clearFails.length > 0) {
-    // 일부만 풀린 채 두지 않는다. 원장을 다시 정지로 적고(새 세대) 지운 자물쇠를 다시 건다.
+    // 일부만 풀린 채 두지 않는다. 원장을 다시 정지로 적고(새 세대) 지우기를 시도한 모든 곳에 자물쇠를 다시 건다.
+    // 던진 곳도 넣는다: 삭제 응답 시간 초과나 삭제 뒤 재조회 실패로 던졌으면 이미 지워졌을 수 있다. 남아 있으면 same으로 끝난다.
     const back = frontOn(pin.bot.frontStopSet("on"));
     const relock: string[] = [];
-    for (const ns of cleared) {
+    for (const ns of held) {
       try {
         const r = pin.write.olive.stopLockSet(ns);
         if (r !== "created" && r !== "same") relock.push(ns);
