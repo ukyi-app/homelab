@@ -8,7 +8,8 @@ kubelet 프로브는 노드에서 오므로 이 정책에 막히지 않는다(�
 {{- $t := include "olive.supervisorTarget" . | fromYaml }}
 {{- $clients := list }}
 {{- range (include "olive.targets" . | fromYaml).items }}
-{{- if eq .kind "executor" }}{{ $clients = append $clients .namespace }}{{ end }}
+{{- /* 세션 줄은 session.enabled일 때만 olive.targets에 있다. */}}
+{{- if or (eq .kind "executor") (eq .kind "session") }}{{ $clients = append $clients .namespace }}{{ end }}
 {{- end }}
 {{- /* 실제 현관(frontDoor.live)의 봇 ns. 연결은 봇이 열고 감독의 조회와 답은 그 연결 위로 가서 감독 egress는 열지 않는다. */}}
 {{- if include "olive.frontDoor.enabled" . }}

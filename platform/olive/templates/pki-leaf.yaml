@@ -1,5 +1,5 @@
 {{- /*
-이 차트가 선언한 파드의 인증서(targets.yaml에서 declaredBy가 platform/olive인 줄마다 하나). 세션·작성의 인증서는 그 티켓이 자기 대상을 선언할 때 더한다.
+이 차트가 선언한 파드의 인증서(targets.yaml에서 declaredBy가 platform/olive인 줄마다 하나). 세션은 session.enabled일 때만 줄이 있다. 작성의 인증서는 그 티켓이 자기 대상을 선언할 때 더한다.
 현관 인증서(olive-front-door)는 frontDoor.live일 때만 봇 ns에 하나 낸다(아래, 실행 대상이 아니라 targets.yaml에 없다).
 감독은 서버 용도만, 실행기·현관은 클라이언트 용도만 받는다(D-55: 실행기·현관이 감독에 먼저 붙는다). 그 인증서로 감독 행세를 하지 못하게 한다.
 dnsNames는 실행기의 OLIVE_SUPERVISOR_SERVER_NAME과 같아야 한다(templates/executor-deployments.yaml).
@@ -11,7 +11,9 @@ wave 1: 발급 기관과 승인 규칙(wave 0) 뒤, Deployment(wave 2) 앞. 발�
 {{- if .Values.pki.enabled }}
 {{- $leaf := .Values.pki.leaf }}
 {{- range (include "olive.targets" . | fromYaml).items }}
-{{- $tls := ternary $.Values.supervisor.tls (index $.Values.executors .id).tls (eq .kind "supervisor") }}
+{{- /* 세션은 tls 값이 없다. pki.enabled면 olive.tlsSecretName이 값과 상관없이 olive-tls를 낸다(세션은 pki 없이 켜지지 않는다, olive.session.validate). */}}
+{{- $tls := dict }}
+{{- if eq .kind "supervisor" }}{{ $tls = $.Values.supervisor.tls }}{{ else if eq .kind "executor" }}{{ $tls = (index $.Values.executors .id).tls }}{{ end }}
 {{- $s := include "olive.pki.leaf" (dict "root" $ "target" .) | fromYaml }}
 ---
 apiVersion: cert-manager.io/v1

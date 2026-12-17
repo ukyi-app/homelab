@@ -44,10 +44,24 @@ env OLIVE_ROLE과 역할 이미지가 이 값을 쓴다. 실행기는 대상 id�
 {{- if not (and (kindIs "string" $t.role) $t.role (has $t.role $t.roles)) -}}
 {{- fail (printf "targets.yaml: executor %s needs role, one v1 role name from its roles (the role assigned to this executor, D-64)" $t.id) -}}
 {{- end -}}
-{{- else -}}
-{{- fail (printf "targets.yaml: platform/olive declares only supervisor and executor, not %s (%s)" $t.kind $t.id) -}}
+{{- else if eq $t.kind "session" -}}
+{{- /*
+세션 줄은 session.enabled일 때만 낸다. 꺼져 있으면 이 줄을 받는 템플릿(ns·SA·인증서·한도·PVC·ExternalSecret·Deployment·NetworkPolicy)이
+아무것도 내지 않는다. 켜져 있을 때의 전제는 olive.session.validate가 본다.
+*/ -}}
+{{- if or (hasKey $t "roles") (hasKey $t "role") -}}
+{{- fail (printf "targets.yaml: only executor targets take roles and role, not %s" $t.id) -}}
 {{- end -}}
+{{- if $.Values.session.enabled -}}
+{{- include "olive.session.validate" $ -}}
 {{- $items = append $items $t -}}
+{{- end -}}
+{{- else -}}
+{{- fail (printf "targets.yaml: platform/olive declares only supervisor, executor and session, not %s (%s)" $t.kind $t.id) -}}
+{{- end -}}
+{{- if ne $t.kind "session" -}}
+{{- $items = append $items $t -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if ne $supervisors 1 -}}
@@ -58,6 +72,7 @@ env OLIVE_ROLE과 역할 이미지가 이 값을 쓴다. 실행기는 대상 id�
 
 {{/*
 감독 env OLIVE_TARGETS(등록표·배정의 대상 표). 받는 값: root. targets.yaml의 kind executor 줄마다 {target, namespace, roles}이고
+세션 줄은 session.enabled여도 넣지 않는다. 감독은 세션 자리가 이 표에 들어오는 순간 세션 박자를 돌리므로 그 문은 따로 연다(CI olive-session-pod).
 target은 대상 id다(인스턴스 이름과 같은 값, olive.instance). 같은 파일에서 만들어 실행기 Deployment와 따로 적은 목록이 없다.
 toJson은 키를 정렬한다(namespace, roles, target). CI가 같은 차례의 문자열과 그대로 견준다.
 */}}
@@ -78,10 +93,12 @@ toJson은 키를 정렬한다(namespace, roles, target). CI가 같은 차례의 
 {{- end -}}
 {{- end }}
 
-{{/* 대상의 resources(감독은 supervisor, 실행기는 executors.<id>). 받는 값: root, target. 파드와 ResourceQuota가 같은 값을 쓴다. */}}
+{{/* 대상의 resources(감독은 supervisor, 세션은 session의 제어 몫, 실행기는 executors.<id>). 받는 값: root, target. 파드와 ResourceQuota가 같은 값을 쓴다. */}}
 {{- define "olive.resources" -}}
 {{- if eq .target.kind "supervisor" -}}
 {{ toYaml .root.Values.supervisor.resources }}
+{{- else if eq .target.kind "session" -}}
+{{ toYaml .root.Values.session.resources }}
 {{- else -}}
 {{ toYaml (index .root.Values.executors .target.id).resources }}
 {{- end -}}
@@ -538,6 +555,32 @@ Service 주소가 아니라 ns·파드 라벨로 고른다. 프록시가 꺼져 
 {{- fail "olive.sessionEgress.proxyURL needs sessionEgress.enabled (the session egress proxy is not rendered)" -}}
 {{- end -}}
 http://{{ .Values.sessionEgress.clusterIP }}:{{ .Values.sessionEgress.port }}
+{{- end }}
+
+{{/*
+세션 파드를 켤 때의 전제(values.yaml session). 받는 값: root. 하나라도 빠지면 렌더를 멈춘다. 파드가 뜬 뒤 81·ImagePullBackOff로 알게 되는 것보다 앞에서 막는다.
+  - pki.enabled와 신뢰 묶음: 세션 실행기는 OLIVE_TLS_DIR·OLIVE_TRUST_DIR가 없으면 81로 끝난다(작업자 실행기와 달리 둘 다 필수).
+  - sessionEgress.enabled: 세션 ns의 바깥 길은 그 프록시 하나다(olive.sessionEgress.egressRule도 꺼져 있으면 멈춘다).
+  - profileRevision, 본체 이미지 repository·digest, 본체 init 경로: 기본값이 비어 있다.
+*/}}
+{{- define "olive.session.validate" -}}
+{{- if not (and .Values.pki.enabled .Values.pki.trustBundlePem) -}}
+{{- fail "session.enabled needs pki.enabled and pki.trustBundlePem (the session executor exits 81 without OLIVE_TLS_DIR and OLIVE_TRUST_DIR)" -}}
+{{- end -}}
+{{- if not .Values.sessionEgress.enabled -}}
+{{- fail "session.enabled needs sessionEgress.enabled (the egress proxy is the only way out of the session namespace)" -}}
+{{- end -}}
+{{- $_ := required "session.profileRevision is required when session.enabled is true (hello profile_revision of the session executor)" .Values.session.profileRevision -}}
+{{- $_ = include "olive.session.bodyImage" . -}}
+{{- $_ = required "session.body.initPath is required when session.enabled is true (absolute path of the body init in the body image)" .Values.session.body.initPath -}}
+{{- end }}
+
+{{/* 본체 이미지 참조(D-256). olive.image와 같은 이유로 비면 렌더를 멈춘다. */}}
+{{- define "olive.session.bodyImage" -}}
+{{- $img := .Values.session.body.image -}}
+{{- $repo := required "session.body.image.repository is required when session.enabled is true (body image built from ukyi-app/olive images/body/Containerfile)" $img.repository -}}
+{{- $digest := required "session.body.image.digest is required when session.enabled is true (sha256:<64 hex> of the body image; keep cluster.olive.session off until it is published)" $img.digest -}}
+{{ $repo }}@{{ $digest }}
 {{- end }}
 
 {{/*

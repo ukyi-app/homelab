@@ -87,7 +87,7 @@
   },
   "type": "object",
   "additionalProperties": false,
-  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "executors", "frontDoor", "sessionEgress", "externalSecrets"],
+  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "executors", "frontDoor", "sessionEgress", "session", "externalSecrets"],
   "if": {
     "required": ["pki"],
     "properties": { "pki": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } }
@@ -309,6 +309,50 @@
         "live": { "type": "boolean" },
         "namespace": { "type": "string", "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?$" },
         "signingPublicKeyPem": { "$ref": "#/definitions/publicKeyPem" }
+      }
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "profileRevision", "resources", "init", "body", "store"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "profileRevision": { "type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9._-]{0,63})?$" },
+        "resources": { "$ref": "#/definitions/summedResources" },
+        "init": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["resources"],
+          "properties": { "resources": { "$ref": "#/definitions/resources" } }
+        },
+        "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["image", "initPath", "resources"],
+          "properties": {
+            "image": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["repository", "digest"],
+              "properties": {
+                "repository": { "type": "string", "pattern": "^([a-z0-9][a-z0-9._/-]*)?$" },
+                "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" }
+              }
+            },
+            "initPath": { "type": "string", "pattern": "^(/[A-Za-z0-9._/-]+)?$" },
+            "resources": { "$ref": "#/definitions/summedResources" }
+          }
+        },
+        "store": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["storageClassName", "size", "mountPath"],
+          "properties": {
+            "storageClassName": { "const": "local-retain" },
+            "size": { "type": "string", "pattern": "^[1-9][0-9]*(Mi|Gi)$" },
+            "mountPath": { "type": "string", "pattern": "^/var/lib/[a-z0-9][-a-z0-9]*$" }
+          }
+        }
       }
     },
     "sessionEgress": {
