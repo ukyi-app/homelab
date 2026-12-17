@@ -185,7 +185,7 @@ kubectl -n olive-session get deploy,pods
 
 성공 모양과 되돌림은 2.2와 같다.
 
-**새 저장소 ID와 등록표 세션 줄:** 세션 파드를 감독보다 먼저 띄우는 CLI 길이 없어([olive-session.md](olive-session.md) 3절) 3절 2번의 차례로는 세션 실행기의 새 저장소 ID를 얻지 못한다. 그래서 세션 저장소를 옮겼고 등록표에 활성 세션 줄이 있으면, 3절 3번에서 그 줄을 `"active": false`로 바꾼다(`storage`는 그대로). 활성으로 두면 그 실행기는 감독의 필수 실행기인데(D-197) 옛 저장소 ID로는 아무도 붙지 못해 감독이 접수를 닫은 채 돈다. 새 저장소 ID를 얻은 뒤 같은 줄을 고쳐 되살리는 것은 [olive-session.md](olive-session.md) 4절 3번이다.
+**새 저장소 ID와 등록표 세션 줄:** 세션 저장소를 옮겼고 Deployment `session`이 있으면, 3절 2번에서 세션 파드도 감독 없이 띄워(`homelab olive start --only session --apply`) 새 저장소 ID를 읽고 3절 3번에서 등록표 세션 줄의 `storage`를 그 ID로 바꾼다. 세션 파드를 이번에 띄우지 않으면 3절 3번에서 활성 세션 줄을 `"active": false`로 바꾼다(`storage`는 그대로). 활성으로 두면 그 실행기는 감독의 필수 실행기인데(D-197) 옛 저장소 ID로는 아무도 붙지 못해 감독이 접수를 닫은 채 돈다. 새 저장소 ID를 얻은 뒤 같은 줄을 고쳐 되살리는 것은 [olive-session.md](olive-session.md) 4절 3번이다.
 
 ## 3. 새 장부와 새 저장소 ID [쓰기]
 
@@ -193,16 +193,24 @@ kubectl -n olive-session get deploy,pods
    - `장부 초기화: 장부를 만들었다`: 2번으로 간다.
    - `장부 초기화: 장부가 이미 있다(바꾸지 않았다)`: 2.1에서 장부 파일이 남은 것이다. 멈추고 2.1의 `after` 줄을 다시 본다. 실행기를 띄우거나 등록표를 바꾸지 않는다. 예외는 하나다: 바로 앞의 `--apply`가 `장부 초기화: 결과 모름. …`이나 `장부는 만들었고 닫기가 실패했다`로 끝나 다시 부른 것이고 2.1의 `after` 줄에 장부 파일이 없었으면, 그 실행이 만든 장부라 2번으로 간다.
    - 0이 아니면(1 실패·결과 모름, 3 대기): 출력의 다음 할 일을 따른다. `장부 열기가 실패했다`나 `종료 94로 끝났다`였으면 남은 장부를 2.1처럼 다른 보관 폴더로 옮긴 뒤 다시 부른다. 첫 줄이 위의 두 경우가 될 때까지 2번으로 넘어가지 않는다.
-2. **새 저장소 ID:** 비운 실행기를 감독 없이 하나씩 1로 띄우면 새 저장소 ID를 만든다(D-165). 실행기는 저장소 ID를 로그에 찍지 않아 파일을 한 줄 읽는다.
+2. **새 저장소 ID:** 비운 실행기를 감독 없이 하나씩 1로 띄우면 새 저장소 ID를 만든다(D-165). 실행기는 저장소를 연 직후, 감독에 붙기 전에 기동 기록에 저장소 ID를 한 줄 남긴다(올리브 README "저장소 ID 기록 줄", 올리브 #170 뒤의 이미지).
 
    ```bash
-   ns=olive-diagnosis   # 비운 실행기마다
+   ns=olive-diagnosis   # 비운 작업자 실행기마다
    kubectl -n "$ns" scale deploy/executor --replicas=1
    kubectl -n "$ns" rollout status deploy/executor --timeout=180s
-   kubectl -n "$ns" exec deploy/executor -c executor -- bun -e 'console.log(require("node:fs").readFileSync("/var/lib/olive-executor/store/storage-id", "utf8").trim())'
+   kubectl -n "$ns" logs deploy/executor -c executor | grep -m1 'store_opened storage='
    ```
 
-   성공 모양: 옛 ID와 다른 UUID 한 줄.
+   성공 모양: `olive executor: store_opened storage=<UUID>` 한 줄이고 UUID가 옛 ID와 다르다.
+
+   - **작업자 실행기는 `homelab olive start`로 띄우지 않는다.** 대상 표에서 `start: false`라 `--only diagnosis`도 실행 전에 거절된다(64). 그래서 위의 `kubectl scale`이다.
+   - **세션 실행기 저장소를 비웠으면** 세션 파드는 `homelab olive start --only session --apply`로 띄우고 `kubectl -n olive-session logs deploy/session -c control | grep -m1 'store_opened storage='`로 읽는다([olive-session.md](olive-session.md) 4절 1~2번).
+   - **함정: 로그 회전.** 오래 돈 컨테이너는 kubelet의 로그 회전으로 이 줄이 밀려나 아무것도 나오지 않을 수 있다. 저장소를 열지 못했으면 줄 없이 83으로 끝난다. 열었는데 줄이 없으면 파일을 한 줄 읽는 `kubectl exec`(D-138, 시험 클러스터 한정 예외 D-117)로 읽는다. 성공 모양: UUID 한 줄.
+
+     ```bash
+     kubectl -n "$ns" exec deploy/executor -c executor -- bun -e 'console.log(require("node:fs").readFileSync("/var/lib/olive-executor/store/storage-id", "utf8").trim())'
+     ```
 3. **등록표 새 판:** 그 클러스터의 Infisical 환경 `/olive/supervisor/EXECUTOR_REGISTRY`(키 이름은 `platform/olive/values.yaml`의 `supervisor.registry.key`)에서 `revision`을 1 올리고, 비운 실행기 줄의 `storage`를 2번의 새 ID로 바꾼다. 다른 칸은 그대로 둔다. 그다음 한 시간을 기다리지 않게 동기화하고, **이번 변경이 Secret에 들어갔는지 확인한 뒤에만 4번으로 간다.** 감독은 등록표를 기동 때 한 번만 읽는다(`platform/olive/values.yaml`의 `supervisor.registry` 주석). 옛 판이 든 Secret으로 뜨면 나중에 Secret이 바뀌어도 새 저장소 ID의 실행기를 믿지 않아 접수가 닫힌 채 남는다.
 
    ```bash
@@ -213,7 +221,7 @@ kubectl -n olive-session get deploy,pods
    ```
 
    이미 Ready·`SecretSynced`인 상태에서 바꾸므로 상태만 보면 지난 동기화를 이번 것으로 오인한다([rotate.md](rotate.md) 1절 4번과 같은 함정). `refreshTime`이 바꾼 시각 뒤이고 사유가 `SecretSynced`일 때까지 마지막 줄을 다시 본다. `SecretSyncedError`면 Secret은 옛 판 그대로다. Infisical의 경로와 키 이름을 바로잡고 다시 동기화한다.
-4. **감독 켜기:** 3번의 동기화 확인이 끝난 뒤, 실행기를 띄운 채 `homelab olive start`로 계획을 보고 `homelab olive start --apply`로 켠다. 이 명령은 설치된 CLI에 든 `targets.yaml`의 `start: true` 대상을 모두 켠다. 계획에 `session`이 있으면 세션 파드도 함께 떠 새 저장소를 만들지만, 등록표의 세션 줄이 비활성이거나 없어 감독은 그 실행기를 받지 않고 접수도 그 때문에 닫히지 않는다([olive-session.md](olive-session.md) 3절 "함께 켜면"). 실행기의 재접속 간격은 최대 15초(D-197, 올리브 저장소 README "세션 실행기 진입점"의 다시 붙기 정책)라 감독의 첫 25초 기다림 안에 붙는다. 그 사이 감독이 접수를 닫았어도 빠졌던 실행기가 다시 붙으면 감독이 스스로 끝나 다시 뜬다(D-197, 종료 코드 99).
+4. **감독 켜기:** 3번의 동기화 확인이 끝난 뒤, 실행기를 띄운 채 `homelab olive start --only supervisor`로 계획을 보고 `homelab olive start --only supervisor --apply`로 감독만 켠다. 플래그 없는 `homelab olive start --apply`는 설치된 CLI에 든 `targets.yaml`의 `start: true` 대상을 모두 켠다: 2번에서 세션 파드를 이미 띄웠으면 그것은 쓰지 않고 감독만 쓰지만, 띄우지 않았으면 세션 파드도 함께 떠 새 저장소를 만든다. 그때 등록표의 세션 줄은 비활성이거나 없어 감독은 그 실행기를 받지 않고 접수도 그 때문에 닫히지 않는다([olive-session.md](olive-session.md) 3절 "함께 켜면"). 실행기의 재접속 간격은 최대 15초(D-197, 올리브 저장소 README "세션 실행기 진입점"의 다시 붙기 정책)라 감독의 첫 25초 기다림 안에 붙는다. 그 사이 감독이 접수를 닫았어도 빠졌던 실행기가 다시 붙으면 감독이 스스로 끝나 다시 뜬다(D-197, 종료 코드 99).
 5. **확인:** `homelab olive status --apply`에서 접수가 열리고 실행 0이다. 열리지 않으면 감독 기동 로그의 `restore_step`(`closedBecause`)을 본다. 등록표의 `storage`가 실행기와 다르면 그 실행기는 붙지 못한다.
 
 ## 4. R2 사본에서 되살리기 (아직 끝까지 할 수 없다)

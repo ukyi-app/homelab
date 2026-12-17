@@ -8,6 +8,8 @@ import { kubectlArgv } from "../../src/core/kubectl";
 import { STARTED_MARK, STARTED_MARK_VALUE } from "../../src/core/olive";
 import { EXIT } from "../../src/core/result";
 import { makeOlive } from "../../src/commands/olive";
+import { pickStart } from "../../src/commands/olive-start";
+import { oliveTargets } from "../../src/core/names";
 import { expectNoSecrets, expectPlanReadOnly, kubectlRule, rule, runCli, testCtx, type Call, type Resp, type Rule } from "../harness";
 
 const TARGETS = [
@@ -846,6 +848,96 @@ describe("start", () => {
       expect([name, r.json.error.message]).toEqual([name, "켤 수 없음: 네임스페이스나 Deployment가 없거나 지우는 중이다(session)"]);
     }
   }, 60_000);
+
+  // --only: start: true 대상 하나만 켠다. 세션 파드의 첫 기동은 감독이 0인 동안 세션 파드만 띄운다(docs/runbooks-public/olive-session.md 4절).
+  // 감독 쪽 읽기는 자물쇠 조회 말고 없어야 한다(자물쇠는 모든 정지 대상에서 본다).
+  const supReads = (r: { calls: Call[] }) => r.calls.filter((c) => (c.argv.includes(SUP.ns) || c.argv.includes(SUP.dep)) && !c.argv.includes("resourcequotas")).map(line);
+  const lockReadsOf = (r: { calls: Call[] }) => [...new Set(r.calls.filter((c) => c.argv.includes("resourcequotas") || c.argv.includes("resourcequota")).map((c) => c.argv.find((a) => NAMESPACES.includes(a))))].sort();
+
+  test("start --only session --apply: 세션의 표식·replicas만 쓰고 감독은 읽지도 쓰지도 않는다. 자물쇠는 모든 정지 대상에서 본다", async () => {
+    const r = await runCli(["olive", "start", "--only", "session", "--apply", "--json"], startWorld({ session: sessionOn() }));
+    expect(r.code).toBe(0);
+    expect(writes(r)).toEqual([SES_ANNOTATE, SES_SCALE]);
+    expect(supReads(r)).toEqual([]);
+    expect(lockReadsOf(r)).toEqual([...NAMESPACES].sort());
+    expect(r.json.body.split("\n").slice(0, 3)).toEqual(["켜짐: session 준비된 파드 있음", `대상: 문맥 ${CTX}, 켤 대상 olive-session/session(--only)`, "쓴 것: 표식 olive-session, replicas 0 → 1 session"]);
+    // 감독 없이 뜬 세션 파드가 아직 준비 전이면 3이고, 다시 부를 명령에 --only가 남는다.
+    const waiting = await runCli(["olive", "start", "--only", "session", "--apply", "--json"], startWorld({ session: sessionOn({ dep: [depOf(SES, 0), depOf(SES, 1, false)] }) }));
+    expect([waiting.code, waiting.json.body.split("\n")[0], waiting.json.next]).toEqual([3, "켜 둠(replicas 1, 표식 있음). 파드는 아직 준비 전이다(session)", "잠시 뒤 다시 확인: homelab olive start --only session --apply. 15분 넘게 준비되지 않으면 경보가 울린다"]);
+  }, 60_000);
+
+  test("start --only session plan: 고른 대상만 계획에 보이고 쓰지 않는다", async () => {
+    const r = await runCli(["olive", "start", "--only", "session", "--json"], startWorld({ session: sessionOn() }));
+    expect(r.code).toBe(0);
+    expectPlanReadOnly(r);
+    expect(supReads(r)).toEqual([]);
+    expect(r.json.body.split("\n").slice(0, 2)).toEqual(["켤 계획: 표식 쓰기 olive-session, replicas 0 → 1 session. 아직 쓰지 않았다", "고른 대상: session(--only). 다른 대상의 표식·replicas는 읽거나 쓰지 않는다(자물쇠는 모든 정지 대상에서 본다)"]);
+    expect(r.json.body).not.toContain("supervisor");
+    expect(r.json.next).toBe("homelab olive start --only session --apply");
+    const verbose = await runCli(["olive", "start", "--only", "session", "--verbose", "--json"], startWorld({ session: sessionOn() }));
+    expect(verbose.json.body).toContain("session olive-session/session: 표식 없음, replicas 0");
+    expect(verbose.json.body).not.toContain("supervisor olive-control/supervisor");
+  }, 30_000);
+
+  test("start --only supervisor --apply: 세션을 켠 클러스터에서도 감독만 켠다(세션이 먼저 떠 있으면 첫 기동의 마지막 차례)", async () => {
+    const r = await runCli(["olive", "start", "--only", "supervisor", "--apply", "--json"], startWorld({ session: sessionOn() }));
+    expect(r.code).toBe(0);
+    expect(writes(r)).toEqual([ANNOTATE, SCALE]);
+    expect(r.calls.filter((c) => c.argv.includes(SES.dep) || (c.argv.includes(SES.ns) && !c.argv.some((a) => a.startsWith("resourcequota")))).map(line)).toEqual([]);
+    // 플래그 없이 불러도 이미 켠 세션은 쓰지 않고 감독만 쓴다.
+    const plain = await runCli(["olive", "start", "--apply", "--json"], startWorld({ session: sessionOn({ ns: [nsDocOf(SES, "true")], dep: [depOf(SES, 1, true)] }) }));
+    expect([plain.code, writes(plain)]).toEqual([0, [ANNOTATE, SCALE]]);
+  }, 60_000);
+
+  test("start --only: 다른 대상의 네임스페이스에 정지 자물쇠가 있거나 읽지 못해도 아무것도 쓰지 않는다", async () => {
+    const rows: [string, Record<string, Resp[]>, string][] = [
+      ["감독 자물쇠", { "olive-control": [lockDoc("olive-control")] }, "켜지 않음: 정지 중이다(자물쇠 olive-control)"],
+      ["작성 작업자 자물쇠", { sandbox: [lockDoc("sandbox")] }, "켜지 않음: 정지 중이다(자물쇠 sandbox)"],
+      ["읽지 못함", { "olive-reader": [denied] }, "확인 실패: 자물쇠·표식·replicas 가운데 읽지 못한 것이 있어 켜지 않았다"],
+    ];
+    for (const [name, locks, message] of rows) {
+      for (const apply of [[], ["--apply"]]) {
+        const r = await runCli(["olive", "start", "--only", "session", ...apply, "--json"], startWorld({ locks, session: sessionOn() }));
+        expect([name, apply, r.code, writes(r), r.json.error?.message]).toEqual([name, apply, 1, [], message]);
+      }
+    }
+  }, 60_000);
+
+  test("start --only session: 세션 네임스페이스가 없는 클러스터면 건너뛰지 않고 1이며 아무것도 쓰지 않는다", async () => {
+    for (const apply of [[], ["--apply"]]) {
+      const r = await runCli(["olive", "start", "--only", "session", ...apply, "--json"], startWorld());
+      expect([apply, r.code, writes(r)]).toEqual([apply, 1, []]);
+      expect(r.json.error.message).toBe("켤 수 없음: session(네임스페이스 olive-session 없음). 이 클러스터는 그 대상을 켜지 않았다");
+      expect(r.json.body).not.toContain("건너뜀");
+      expect(r.json.body).toContain("session olive-session/session: 이 클러스터에 없음\n");
+    }
+  }, 30_000);
+
+  test("start --only: 받는 값은 대상 표의 start: true 줄이고 start: false 줄은 모두 거절한다", async () => {
+    const table = oliveTargets();
+    expect(table.filter((t) => t.start).map((t) => t.id)).toEqual(["supervisor", "session"]);
+    for (const t of table) {
+      if (t.start) expect([t.id, pickStart(t.id)]).toEqual([t.id, t.id]);
+      else expect(() => pickStart(t.id)).toThrow(`--only ${t.id}: 켤 수 있는 대상이 아니다`);
+    }
+    expect(pickStart(undefined)).toBe(null);
+  });
+
+  test("start --only: 대상 표에 없는 이름, start: false 대상, start 밖의 동작은 클러스터를 읽기 전에 서로 다른 사용법 오류다", async () => {
+    const STARTABLE = "켤 수 있는 대상: supervisor, session";
+    const rows: [string[], string][] = [
+      [["start", "--only", "no-such-target"], `--only: 대상 표에 없는 이름이다(${STARTABLE})`],
+      [["start", "--only", "diagnosis", "--apply"], `--only diagnosis: 켤 수 있는 대상이 아니다(대상 표에서 start: false). ${STARTABLE}`],
+      [["start", "--only", "writer"], `--only writer: 켤 수 있는 대상이 아니다(대상 표에서 start: false). ${STARTABLE}`],
+      [["status", "--only", "session"], "--only는 start에만 준다"],
+      [["stop", "on", "--only", "session", "--apply"], "--only는 start에만 준다"],
+      [["start", "--only", "session", "--only", "supervisor"], "--only를 두 번 줬다(중복 플래그는 받지 않는다)"],
+    ];
+    for (const [args, message] of rows) {
+      const r = await runCli(["olive", ...args, "--json"], []);
+      expect([args, r.code, r.calls, r.json.error.message]).toEqual([args, 64, [], message]);
+    }
+  });
 
   test("표식 이름·값이 꺼짐 경보의 식과 kube-state-metrics 허용 목록에 있는 것과 같다", () => {
     const root = join(import.meta.dir, "..", "..", "..", "platform", "observability", "stack");
