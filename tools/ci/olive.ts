@@ -2975,7 +2975,8 @@ function sessionEgressTests(base: OliveInput): string[] {
       pick(i, "NetworkPolicy", SESSION_EGRESS_NAME).obj.spec.egress[1].to[0].ipBlock.except.pop();
     }, "egress(DNS와 인터넷 443"],
     ["clusterIP를 감독 주소로", (i) => {
-      pick(i, "Service", SESSION_EGRESS_NAME).obj.spec.clusterIP = "10.43.0.29";
+      const sup = i.charts[OLIVE_CHART].find((d) => d.origin === CI_ENABLED && d.obj.kind === "Service" && nsOf(d) === "olive-control" && d.obj.metadata?.name === "supervisor")!;
+      pick(i, "Service", SESSION_EGRESS_NAME).obj.spec.clusterIP = sup.obj.spec.clusterIP;
     }, "clusterIP"],
     ["ns에 Secret 더함", (i) => {
       i.charts[OLIVE_CHART].push({ origin: CI_ENABLED, obj: { apiVersion: "v1", kind: "Secret", metadata: { name: "x", namespace: SESSION_EGRESS_NS } } });
@@ -3982,7 +3983,7 @@ const RENDER_FILL: Record<string, Record<string, string>> = {
     "roleProfiles.isolated_reader.credentialEnv": "CI_CREDENTIAL",
   },
 };
-function renderFill(): Record<string, Record<string, unknown>> {
+export function renderFill(): Record<string, Record<string, unknown>> {
   const out: Record<string, Record<string, unknown>> = {};
   for (const [chart, paths] of Object.entries(RENDER_FILL)) {
     for (const [p, v] of Object.entries(paths)) {

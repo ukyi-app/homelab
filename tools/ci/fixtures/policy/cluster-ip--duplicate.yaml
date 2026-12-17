@@ -1,0 +1,18 @@
+# check: cluster-ip
+# expect: fail
+# rule: cluster-ip
+# match: 함께 쓴다
+# 두 차트가 같은 고정 주소를 고르면 나중에 적용되는 Service가 만들어지지 않는다.
+apiVersion: v1
+kind: Service
+metadata: {name: model-relay-chat, namespace: sandbox}
+spec:
+  clusterIP: 10.43.0.40
+  ports: [{name: http, port: 8083}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: supervisor, namespace: olive-control}
+spec:
+  clusterIP: 10.43.0.40
+  ports: [{name: mtls, port: 8443}]
