@@ -8,7 +8,6 @@ import { kubectlArgv } from "../../src/core/kubectl";
 import { STARTED_MARK, STARTED_MARK_VALUE } from "../../src/core/olive";
 import { EXIT } from "../../src/core/result";
 import { makeOlive } from "../../src/commands/olive";
-import { REGISTRY } from "../../src/registry";
 import { expectNoSecrets, expectPlanReadOnly, kubectlRule, rule, runCli, testCtx, type Call, type Resp, type Rule } from "../harness";
 
 const TARGETS = [
@@ -128,12 +127,8 @@ const line = (c: Call) => c.argv.join(" ");
 // stop status·stop verify는 현관에 exec하지 않는다(--apply를 받지 않는 읽기 동작). 접수는 status --apply로 본다.
 const INTAKE_HINT = "접수(현관): 확인하지 못함. 정지 원장은 homelab olive status --apply로 본다";
 
-// 지원하지 않는 동작(stop on|off)은 고정 안내를 받는다. 모르는 플래그(--uids, --deep)는 공통 파서가 먼저 거절해 이 안내가 없다.
-// 어느 쪽이든 입력 값(UID)을 오류에 되찍지 않는다.
+// 모르는 플래그(--uids, --deep)와 틀린 조합은 공통 파서·run이 거절한다. 입력 값(UID)을 오류에 되찍지 않는다.
 function expectUnsupportedWords(args: string[], message: string) {
-  const flagged = args.some((a) => a === "--uids" || a === "--deep");
-  const action = args[0] === "stop" && (args[1] === "on" || args[1] === "off");
-  expect([args, message.includes("정지 걸기·풀기, 노드 확인, 런타임 대조는 아직 지원하지 않습니다")]).toEqual([args, action && !flagged]);
   expect([args, message.includes(UID_A)]).toEqual([args, false]);
 }
 
@@ -153,6 +148,8 @@ describe("plan", () => {
       [["stop", "verify"], { locks: heldLocks(), replicas: zeroed() }],
       [["start"], { replicas: zeroed() }],
       [["start", "--verbose"], { replicas: zeroed() }],
+      [["stop", "on"], {}],
+      [["stop", "off"], { locks: heldLocks(), replicas: zeroed() }],
     ];
     for (const [args, w] of cases) {
       const r = await runCli(["olive", ...args, "--json"], world(w));
@@ -171,8 +168,8 @@ describe("plan", () => {
     }
   });
 
-  test("정지 풀기, 노드 확인, 런타임 대조는 없는 동작·플래그라 사용법 오류이고 아무것도 읽지 않는다", async () => {
-    for (const args of [["stop", "off"], ["stop", "off", "--apply"], ["stop", "verify", "--deep"], ["stop", "verify", "--uids", UID_A]]) {
+  test("노드 확인, 런타임 대조는 없는 플래그라 사용법 오류이고 아무것도 읽지 않는다", async () => {
+    for (const args of [["stop", "off", "--deep"], ["stop", "verify", "--deep"], ["stop", "verify", "--uids", UID_A]]) {
       const r = await runCli(["olive", ...args, "--json"], []);
       expect([args, r.code]).toEqual([args, 64]);
       expect(r.calls).toEqual([]);
@@ -180,17 +177,8 @@ describe("plan", () => {
     }
   });
 
-  test("stop on의 안내는 olive 동작과 따로 등록된 olive 하위 명령을 모두 적는다(등록 표와 대조)", async () => {
-    const r = await runCli(["olive", "stop", "on", "--json"], []);
-    const olive = REGISTRY.find((c) => c.path.join(" ") === "olive")!;
-    const actions = (olive.help.actions ?? []).map((a) => [a.name, a.target].filter(Boolean).join(" "));
-    const commands = REGISTRY.filter((c) => c.path[0] === "olive" && c.path.length > 1).map((c) => c.path.slice(1).join(" "));
-    expect(actions.length * commands.length).toBeGreaterThan(0);
-    for (const word of [...actions, ...commands]) expect([word, r.json.error.message.includes(word)]).toEqual([word, true]);
-  });
-
-  test("정지 걸기(stop on)는 없는 동작이라 사용법 오류이고 아무것도 읽지 않는다. start에 뒤 인자를 줘도 사용법 오류다", async () => {
-    for (const args of [["start", "on"], ["start", "verify", "--apply"], ["stop", "on"], ["stop", "on", "--apply"], ["status", "--uids", UID_A], ["stop", "status", "--deep"]]) {
+  test("start에 뒤 인자를 주거나 모르는 플래그를 주면 사용법 오류이고 아무것도 읽지 않는다", async () => {
+    for (const args of [["start", "on"], ["start", "verify", "--apply"], ["stop", "on", "--uids", UID_A], ["status", "--uids", UID_A], ["stop", "status", "--deep"]]) {
       const r = await runCli(["olive", ...args, "--json"], []);
       expect([args, r.code]).toEqual([args, 64]);
       expect(r.calls).toEqual([]);
@@ -199,7 +187,7 @@ describe("plan", () => {
   });
 
   test("남은 동작의 출력·다음 행동과 도움말은 없는 명령·플래그를 안내하지 않는다", async () => {
-    const gone = /stop on|stop off|--uids|--deep/;
+    const gone = /--uids|--deep/;
     const runs = [
       await runCli(["olive", "status", "--json"], world()),
       await runCli(["olive", "status", "--apply", "--json"], world()),
@@ -215,7 +203,7 @@ describe("plan", () => {
     }
     const help = (await runCli(["olive", "-h"], [])).stdout.replace(/\s+/g, " ");
     expect(help.match(gone)).toBeNull();
-    expect(help).toContain("정지를 걸거나 푸는 명령은 이 CLI에 아직 없습니다");
+    expect(help).toContain("stop on·stop off로 정지를 걸고 풉니다");
     expect(help).toContain("stop verify는 밖에서 실제로 걸린 자물쇠만 판독합니다");
   }, 60_000);
 });

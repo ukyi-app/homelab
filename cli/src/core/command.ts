@@ -214,7 +214,7 @@ export type BotAdminCommand =
   | { name: "release"; job: string }
   | { name: "account"; action: "record" | "use"; account: string; method: BotMethod }
   | { name: "account"; action: "list" }
-  | { name: "olive-stop"; action: "status" };
+  | { name: "olive-stop"; action: "status" | "on" | "off" };
 // 봇 모델 계정의 인증 방식(구독 장기 토큰, API 크레딧). 봇 DB model_accounts.method와 같은 글자다.
 export type BotMethod = "subscription" | "api";
 // 작업자 키에 쓰는 비밀 아닌 고정 값: 방식 표시(subscription·api)와 안 쓰는 방식 자격의 자리 표시값(unset).
@@ -236,6 +236,10 @@ export type BotStopView = { state: "absent" } | { state: "recorded"; generation:
 // 봇이 원장을 읽지 못함, 시간 초과, 그 밖의 실패(kubectl 실패, 꼴이 다른 응답).
 // pod: exec한 봇 파드(네임스페이스/이름). 파드를 하나로 정하지 못해 exec하지 않았으면 null이다.
 export type BotFrontStop = ({ state: "read"; stop: BotStopView } | { state: "unreached"; why: "no-pod" | "old-image" | "unreadable" | "timeout" | "failed" }) & { pod: string | null };
+// 현관 정지 원장 걸기·풀기(olive-stop on|off) 한 번의 결과. answered는 봇이 정해진 꼴로 답한 것이고 result·exit는 봇의 값 그대로다
+// (봇 admin.ts runOliveStop·runLinkedOliveStop). stop은 봇이 원장 상태를 실었을 때만 있다(unreadable·failed에는 없다).
+// unreached의 why는 frontStop과 같고, timeout은 결과 미상이다(봇이 원장에 적었을 수 있다).
+export type BotFrontStopSet = ({ state: "answered"; exit: number; result: string; stop: BotStopView | null } | { state: "unreached"; why: "no-pod" | "old-image" | "timeout" | "failed" }) & { pod: string | null };
 // 작업자 두 레인. chat은 대화+리뷰(Deployment worker), task는 작업(Deployment worker-task)이다(rotate.md 3e 표).
 export type WorkerLane = "chat" | "task";
 
@@ -253,6 +257,8 @@ export type BotWrite = BotRead & {
   admin(cmd: BotAdminCommand): BotAdminReport;
   // 현관 정지 원장을 읽는다(olive-stop status 한 번). 던지지 않고 읽지 못한 이유를 돌려준다.
   frontStop(): BotFrontStop;
+  // 현관 정지 원장에 걸기(on)·풀기(off)를 한 번 낸다. 던지지 않는다. 다시 부르지 않는다(봇의 재실행 안전에 맡기고 호출자가 판정한다).
+  frontStopSet(action: "on" | "off"): BotFrontStopSet;
   // 작업자 두 파드에서 그 방식의 자격 파일 sha256 앞 12자가 want와 같고 방식 표시 파일이 그 방식일 때까지 기다린다
   // (rotate.md 3e 4단계의 지문 확인). 구독은 방식 표시 파일이 없어도 된다(작업자는 없으면 구독으로 본다, sandbox 배포 전 Secret).
   // 레인마다 맞았는지를 낸다. 시간 초과면 그때까지 맞지 않은 레인이 false다. timeoutSec ≤ 300.
@@ -414,7 +420,7 @@ export type OliveAdminWrite = Omit<OliveAdminRead, "pin"> & {
   // read: 같은 문맥을 붙인 클러스터 읽기(대상별 replicas·자물쇠·파드). 감독 호출과 대상별 읽기를 한 클러스터로 묶을 때 쓴다.
   // write.olive는 homelab olive start의 표식·replicas 쓰기가 같은 문맥으로 가는 길이다.
   // bot은 같은 문맥의 현관(봇) 원장 보기다(status --apply의 접수 줄).
-  pin(): { context: string; admin: OliveAdminWrite; read: { k8s: KubeRead; olive: OliveRead }; write: { olive: OliveWrite }; bot: Pick<BotWrite, "frontStop"> } | null;
+  pin(): { context: string; admin: OliveAdminWrite; read: { k8s: KubeRead; olive: OliveRead }; write: { olive: OliveWrite }; bot: Pick<BotWrite, "frontStop" | "frontStopSet"> } | null;
   // 파드를 다시 찾아 고정 argv를 한 번 실행한다. 재시도하지 않는다. exec 뒤의 실패(꼴이 다른 출력 포함)는 원문 없이 failed로 돌려준다.
   run(action: "status"): OliveAdminOutcome;
   // 시험 작업 한 줄을 넣는다. 같은 규칙으로 파드를 다시 찾아 한 번 실행하고 재시도하지 않는다.
