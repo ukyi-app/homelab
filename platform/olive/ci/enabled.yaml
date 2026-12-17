@@ -47,6 +47,9 @@ supervisor:
       -----BEGIN PUBLIC KEY-----
       ci-placeholder
       -----END PUBLIC KEY-----
+# 세션 출구 프록시를 켠 모양(templates/session-egress.yaml). 운영·VM 값은 꺼져 있어 이 렌더만 프록시 문서를 낸다(CI olive-session-egress).
+sessionEgress:
+  enabled: true
 pki:
   enabled: true
   # 모양만 맞춘 자리표시다. 실제 인증서가 아니다.

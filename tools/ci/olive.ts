@@ -945,7 +945,7 @@ function checkChartTargets(targets: Target[], charts: Record<string, Doc[]>, ren
       }
       if (chart !== OLIVE_CHART) continue;
       for (const d of deps) {
-        if (!mine.some((t) => t.namespace === nsOf(d) && t.deployment === d.obj.metadata?.name)) {
+        if (!mine.some((t) => t.namespace === nsOf(d) && t.deployment === d.obj.metadata?.name) && !nonTargetDeployment(d)) {
           out.push({ rule: "olive-chart-targets", where: id(d), message: `${OLIVE_TARGETS_FILE}에 없는 Deployment다. 비상 정지·소멸 확인이 이 파드를 덮지 못한다` });
         }
       }
@@ -992,7 +992,7 @@ function checkDeployed(targets: Target[], deployed: Record<string, Doc[]>): Viol
     for (const d of docs) {
       const s = sourceOf(d.origin);
       if (s.cluster === undefined || s.path !== OLIVE_CHART || d.obj.kind !== "Deployment") continue;
-      if (!targets.some((t) => t.declaredBy === OLIVE_CHART && t.namespace === nsOf(d) && t.deployment === d.obj.metadata?.name)) {
+      if (!targets.some((t) => t.declaredBy === OLIVE_CHART && t.namespace === nsOf(d) && t.deployment === d.obj.metadata?.name) && !nonTargetDeployment(d)) {
         out.push({ rule: "olive-chart-targets", where: id(d), message: `${OLIVE_TARGETS_FILE}에 없는 Deployment다. 비상 정지·소멸 확인이 이 파드를 덮지 못한다` });
       }
     }
@@ -2735,6 +2735,215 @@ function checkSupervisorAdmin(targets: Target[], charts: Record<string, Doc[]>, 
   return out;
 }
 
+// 세션 파드 전용 출구 프록시(D-251·D-263, platform/olive/templates/session-egress.yaml). 차트 ci 렌더와 실제 값 렌더(지금 root, 켠 root)마다
+// 프록시가 있는 렌더를 본다. 꺼진 렌더(sessionEgress.enabled false)에는 ns olive-egress의 문서가 하나도 없어야 한다.
+//   - 허용 이름: Envoy 설정의 CONNECT 허용 domains와 SNI server_names가 정확히 SESSION_EGRESS_HOSTS다(와일드카드·셋째 이름 없음).
+//   - sandbox와 같음: 허용 이름·포트를 뺀 Envoy 설정 전체, Envoy 이미지, 프록시 NetworkPolicy의 egress(DNS + 인터넷 443과 except)가
+//     같은 맥락의 platform/sandbox 렌더(egress/egress-proxy)와 같다. 두 차트가 helper를 함께 쓰지 못해 따로 적은 사본이라서다.
+//   - 들어오는 길: 세션 대상(targets.yaml kind session)의 ns와 그 olive.selectorLabels 파드에서 프록시 포트 하나뿐이다.
+//   - 자리: ns olive-egress에는 Namespace(PSA restricted)·ConfigMap·Deployment·Service·NetworkPolicy 둘(default-deny, egress-proxy)만 있다.
+//     Service의 clusterIP는 같은 맥락의 다른 Service 주소와 겹치지 않는다(겹치면 생성이 실패한다).
+//   - 차트 기본값 sessionEgress.enabled는 false다(root가 넘기지 않는 클러스터가 모두 켜지지 않게).
+const SESSION_EGRESS_RULE = "olive-session-egress";
+const SESSION_EGRESS_NS = "olive-egress";
+const SESSION_EGRESS_NAME = "egress-proxy";
+// D-251이 정한 허용 목적지 둘. 차트 값(sessionEgress.allowedDomains)과 따로 적는다: 값만 넓히는 PR이 여기서 걸려 관리자 결정을 거친다.
+const SESSION_EGRESS_HOSTS = ["api.anthropic.com", "http-intake.logs.us5.datadoghq.com"];
+const SESSION_EGRESS_KINDS = ["/Namespace", "/ConfigMap", "apps/Deployment", "/Service", "networking.k8s.io/NetworkPolicy"];
+const SANDBOX_CHART = "platform/sandbox";
+const SANDBOX_PROXY_NS = "egress";
+// 차트가 targets.yaml 대상 밖에 내는 Deployment(ns/이름). checkChartTargets·checkDeployed가 이 자리만 넘긴다.
+// 세션 출구 프록시: 자격·모델 프로세스가 없고 실행 ns 밖이라 비상 정지가 내릴 대상이 아니다(D-263, B-16).
+const OLIVE_NON_TARGET_DEPLOYMENTS = new Set([`${SESSION_EGRESS_NS}/${SESSION_EGRESS_NAME}`]);
+const nonTargetDeployment = (d: Doc) => OLIVE_NON_TARGET_DEPLOYMENTS.has(`${nsOf(d)}/${d.obj.metadata?.name}`);
+
+type EnvoyParts = { port: unknown; domains: unknown; serverNames: unknown[]; shape: unknown };
+// Envoy 설정에서 허용 이름·포트를 읽고, 그 칸을 자리표시로 바꾼 나머지(shape)를 낸다. 모양이 예상과 다르면 문자열(문제)을 낸다.
+function envoyParts(text: unknown): EnvoyParts | string {
+  if (typeof text !== "string") return "envoy.yaml이 없다";
+  let cfg: any;
+  try {
+    cfg = Bun.YAML.parse(text);
+  } catch (e) {
+    return `envoy.yaml을 읽지 못했다: ${(e as Error).message}`;
+  }
+  const listeners: any[] = cfg?.static_resources?.listeners ?? [];
+  const connect = listeners.filter((l) => l?.name === "connect");
+  const gate = listeners.filter((l) => l?.name === "sni_gate");
+  if (connect.length !== 1 || gate.length !== 1) return `리스너 connect·sni_gate가 하나씩이 아니다(${connect.length}, ${gate.length})`;
+  const vhosts: any[] = connect[0]?.filter_chains?.[0]?.filters?.[0]?.typed_config?.route_config?.virtual_hosts ?? [];
+  const allowed = vhosts.filter((v) => v?.name === "allowed");
+  if (allowed.length !== 1) return `허용 virtual host(allowed)가 하나가 아니다(${allowed.length})`;
+  const chains: any[] = gate[0]?.filter_chains ?? [];
+  const shape = structuredClone(cfg);
+  const sc = shape.static_resources.listeners.find((l: any) => l?.name === "connect");
+  const port = sc.address?.socket_address?.port_value;
+  if (sc.address?.socket_address) sc.address.socket_address.port_value = "<port>";
+  const sa = sc.filter_chains[0].filters[0].typed_config.route_config.virtual_hosts.find((v: any) => v?.name === "allowed");
+  const domains = sa.domains;
+  sa.domains = "<names>";
+  for (const ch of shape.static_resources.listeners.find((l: any) => l?.name === "sni_gate").filter_chains ?? []) if (ch?.filter_chain_match) ch.filter_chain_match.server_names = "<names>";
+  return { port, domains, serverNames: chains.map((c) => c?.filter_chain_match?.server_names), shape };
+}
+
+// 한 맥락(차트 ci 렌더 하나, 또는 실제 값 렌더의 클러스터 하나)의 올리브 문서와 같은 맥락의 sandbox 문서.
+type EgressUnit = { where: string; olive: Doc[]; sandbox: Doc[]; others: Doc[] };
+function sessionEgressUnits(charts: Record<string, Doc[]>, deployed: Record<string, Doc[]>): EgressUnit[] {
+  const units: EgressUnit[] = [];
+  const sandboxCi = expand(charts[SANDBOX_CHART] ?? []);
+  const firstSandbox = sandboxCi.filter((d) => d.origin === sandboxCi[0]?.origin);
+  const oliveCi = expand(charts[OLIVE_CHART] ?? []);
+  for (const origin of [...new Set(oliveCi.map((d) => d.origin))]) {
+    const olive = oliveCi.filter((d) => d.origin === origin);
+    units.push({ where: origin, olive, sandbox: firstSandbox, others: [...olive, ...firstSandbox] });
+  }
+  for (const [variant, raw] of Object.entries(deployed)) {
+    const docs = expand(raw);
+    for (const c of [...new Set(docs.map((d) => sourceOf(d.origin).cluster).filter(isString))]) {
+      const mine = docs.filter((d) => sourceOf(d.origin).cluster === c);
+      units.push({ where: `${variant}[${c}]`, olive: mine.filter((d) => sourceOf(d.origin).path === OLIVE_CHART), sandbox: mine.filter((d) => sourceOf(d.origin).path === SANDBOX_CHART), others: mine });
+    }
+  }
+  return units;
+}
+
+export function checkSessionEgress(targets: Target[], charts: Record<string, Doc[]>, deployed: Record<string, Doc[]>, chartValues: unknown = loadValues(readText(`${OLIVE_CHART}/values.yaml`))): Violation[] {
+  const out: Violation[] = [];
+  const push = (where: string, message: string) => out.push({ rule: SESSION_EGRESS_RULE, where, message });
+  const def = getPath(chartValues, "sessionEgress.enabled");
+  if (def !== false) push(`${OLIVE_CHART}/values.yaml`, `sessionEgress.enabled 기본값은 false다(지금 ${show(def)}). root가 넘기지 않는 클러스터가 모두 출구 프록시를 켠다`);
+  const sessions = targets.filter((t) => t.kind === "session");
+  const wantHosts = [...SESSION_EGRESS_HOSTS].sort();
+  let onInCi = 0;
+  for (const u of sessionEgressUnits(charts, deployed)) {
+    const mine = u.olive.filter((d) => nsOf(d) === SESSION_EGRESS_NS || (d.obj.kind === "Namespace" && d.obj.metadata?.name === SESSION_EGRESS_NS));
+    if (mine.length === 0) continue;
+    if (!deployedDoc(mine[0])) onInCi++;
+    const one = (gk: string, name: string) => {
+      const got = mine.filter((d) => groupKind(d) === gk && d.obj.metadata?.name === name);
+      if (got.length !== 1) push(u.where, `${SESSION_EGRESS_NS}의 ${gk} ${name}이 ${got.length}개다(하나여야 한다)`);
+      return got[0];
+    };
+    for (const d of mine) {
+      const gk = groupKind(d);
+      const known = SESSION_EGRESS_KINDS.includes(gk) && (d.obj.metadata?.name === SESSION_EGRESS_NAME || (gk === "/Namespace" && d.obj.metadata?.name === SESSION_EGRESS_NS) || (gk === "networking.k8s.io/NetworkPolicy" && d.obj.metadata?.name === "default-deny"));
+      if (!known) push(id(d), `${SESSION_EGRESS_NS}에는 프록시 문서만 둔다(${gk} ${d.obj.metadata?.name}는 밖이다)`);
+    }
+    const ns = one("/Namespace", SESSION_EGRESS_NS);
+    const cm = one("/ConfigMap", SESSION_EGRESS_NAME);
+    const dep = one("apps/Deployment", SESSION_EGRESS_NAME);
+    const svc = one("/Service", SESSION_EGRESS_NAME);
+    const np = one("networking.k8s.io/NetworkPolicy", SESSION_EGRESS_NAME);
+    const deny = one("networking.k8s.io/NetworkPolicy", "default-deny");
+    if (ns && ns.obj.metadata?.labels?.["pod-security.kubernetes.io/enforce"] !== "restricted") push(id(ns), "pod-security.kubernetes.io/enforce: restricted가 없다");
+    if (deny && !same(deny.obj.spec, { podSelector: {}, policyTypes: ["Ingress", "Egress"] })) push(id(deny), `default-deny가 ns 전체의 Ingress·Egress 거부가 아니다(${show(deny.obj.spec)})`);
+    const ref = (k: string) => u.sandbox.filter((d) => d.obj.kind === k && nsOf(d) === SANDBOX_PROXY_NS && d.obj.metadata?.name === SESSION_EGRESS_NAME);
+    const [refCm, refDep, refNp] = [ref("ConfigMap"), ref("Deployment"), ref("NetworkPolicy")];
+    if (refCm.length !== 1 || refDep.length !== 1 || refNp.length !== 1) {
+      push(u.where, `견줄 sandbox 프록시(egress/egress-proxy ConfigMap·Deployment·NetworkPolicy)가 같은 맥락에 하나씩 없다(${refCm.length}·${refDep.length}·${refNp.length})`);
+      continue;
+    }
+    const svcPort = svc?.obj.spec?.ports?.[0]?.port;
+    if (cm) {
+      const p = envoyParts(cm.obj.data?.["envoy.yaml"]);
+      const r = envoyParts(refCm[0].obj.data?.["envoy.yaml"]);
+      if (typeof p === "string") push(id(cm), p);
+      else if (typeof r === "string") push(id(refCm[0]), `sandbox 프록시 설정: ${r}`);
+      else {
+        const wantDomains = SESSION_EGRESS_HOSTS.map((h) => `${h}:443`).sort();
+        if (!Array.isArray(p.domains) || !same([...p.domains].sort(), wantDomains)) push(id(cm), `CONNECT 허용 이름이 ${show(wantDomains)}가 아니다(지금 ${show(p.domains)}). 허용 목적지는 D-251의 둘이고 더 여는 것은 관리자 결정이다`);
+        if (p.serverNames.length !== 1 || !Array.isArray(p.serverNames[0]) || !same([...(p.serverNames[0] as unknown[])].sort(), wantHosts)) push(id(cm), `SNI 허용 이름(sni_gate server_names)이 ${show(wantHosts)} 하나의 체인이 아니다(지금 ${show(p.serverNames)}). 체인이 더 있거나 이름이 없는 체인은 목록 밖 SNI를 받는다`);
+        if (p.port !== svcPort) push(id(cm), `Envoy 리스너 포트 ${show(p.port)}가 Service 포트 ${show(svcPort)}와 다르다`);
+        if (!same(p.shape, r.shape)) push(id(cm), "허용 이름·포트를 뺀 Envoy 설정이 sandbox 프록시(platform/sandbox/templates/proxy-configmap.yaml)와 다르다. 두 사본을 같은 PR에서 함께 바꾼다");
+      }
+    }
+    if (dep) {
+      const spec = podSpec(dep.obj) ?? {};
+      const img = (spec.containers ?? []).map((c: any) => c?.image);
+      const refImg = (podSpec(refDep[0].obj)?.containers ?? []).map((c: any) => c?.image);
+      if (!same(img, refImg)) push(id(dep), `Envoy 이미지 ${show(img)}가 sandbox 프록시 ${show(refImg)}와 다르다`);
+      if (spec.automountServiceAccountToken !== false) push(id(dep), "automountServiceAccountToken이 false가 아니다");
+      const vols = (spec.volumes ?? []).map((v: any) => Object.keys(v ?? {}).filter((k) => k !== "name"));
+      if (!same(vols, [["configMap"]]) || spec.volumes?.[0]?.configMap?.name !== SESSION_EGRESS_NAME) push(id(dep), `볼륨은 ConfigMap ${SESSION_EGRESS_NAME} 하나여야 한다(지금 ${show(spec.volumes)}). 프록시에는 자격을 붙이지 않는다`);
+      if (np && !same(np.obj.spec?.podSelector?.matchLabels, dep.obj.spec?.template?.metadata?.labels)) push(id(np), `podSelector ${show(np.obj.spec?.podSelector)}가 프록시 파드 라벨 ${show(dep.obj.spec?.template?.metadata?.labels)}와 다르다`);
+    }
+    if (svc) {
+      const ip = svc.obj.spec?.clusterIP;
+      const clash = u.others.filter((d) => d !== svc && d.obj.kind === "Service" && d.obj.spec?.clusterIP === ip);
+      if (clash.length > 0) push(id(svc), `clusterIP ${show(ip)}를 같은 맥락의 ${clash.map(id).join(", ")}도 쓴다(Service 생성이 실패한다)`);
+    }
+    if (np) {
+      if (sessions.length !== 1) push(u.where, `targets.yaml의 kind session 줄이 하나가 아니다(${sessions.length}). 프록시 ingress를 견줄 수 없다`);
+      else {
+        const s = sessions[0];
+        const want = [{ from: [{ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": s.namespace } }, podSelector: { matchLabels: { "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": s.kind } } }], ports: [{ protocol: "TCP", port: svcPort }] }];
+        if (!same(np.obj.spec?.ingress, want)) push(id(np), `ingress가 세션 대상(ns ${s.namespace}, component ${s.kind})의 프록시 포트 하나가 아니다(지금 ${show(np.obj.spec?.ingress)})`);
+      }
+      if (!same(np.obj.spec?.policyTypes, ["Ingress", "Egress"])) push(id(np), `policyTypes가 Ingress·Egress가 아니다(${show(np.obj.spec?.policyTypes)})`);
+      if (!same(np.obj.spec?.egress, refNp[0].obj.spec?.egress)) push(id(np), "egress(DNS와 인터넷 443, except)가 sandbox 프록시 정책과 다르다. 두 사본을 같은 PR에서 함께 바꾼다");
+    }
+  }
+  if (onInCi === 0) push(`${OLIVE_CHART}/ci`, "출구 프록시를 켠 차트 ci 렌더가 없다. 프록시 문서를 확인할 수 없다");
+  return out;
+}
+
+// checkSessionEgress가 계약을 깬 렌더를 거절하는지. 켠 ci 렌더(ci/enabled.yaml)의 문서를 하나씩 바꿔 본다.
+function sessionEgressTests(base: OliveInput): string[] {
+  const bad: string[] = [];
+  const targets = targetList(base.targets);
+  const run = (i: OliveInput, chartValues?: unknown) => checkSessionEgress(targets, i.charts, i.deployed, chartValues);
+  const clean = run(base);
+  if (clean.length > 0) bad.push(`대조 렌더가 걸렸다: ${clean.map(fmt).join("; ")}`);
+  const pick = (i: OliveInput, kind: string, name: string) => i.charts[OLIVE_CHART].find((d) => d.origin === CI_ENABLED && d.obj.kind === kind && nsOf(d) === SESSION_EGRESS_NS && d.obj.metadata?.name === name)!;
+  const cases: [string, (i: OliveInput) => void, string][] = [
+    ["CONNECT·SNI에 셋째 이름", (i) => {
+      const cm = pick(i, "ConfigMap", SESSION_EGRESS_NAME);
+      cm.obj.data["envoy.yaml"] = cm.obj.data["envoy.yaml"].replace('"http-intake.logs.us5.datadoghq.com:443"]', '"http-intake.logs.us5.datadoghq.com:443","raw.githubusercontent.com:443"]').replace('"http-intake.logs.us5.datadoghq.com"]', '"http-intake.logs.us5.datadoghq.com","raw.githubusercontent.com"]');
+    }, "CONNECT 허용 이름이"],
+    ["SNI 기본 체인 더함", (i) => {
+      const cm = pick(i, "ConfigMap", SESSION_EGRESS_NAME);
+      const cfg: any = Bun.YAML.parse(cm.obj.data["envoy.yaml"]);
+      const gate = cfg.static_resources.listeners.find((l: any) => l.name === "sni_gate");
+      gate.filter_chains.push({ filters: gate.filter_chains[0].filters });
+      cm.obj.data["envoy.yaml"] = JSON.stringify(cfg);
+    }, "SNI 허용 이름"],
+    ["평문 HTTP 거절 줄 뺌", (i) => {
+      const cm = pick(i, "ConfigMap", SESSION_EGRESS_NAME);
+      const cfg: any = Bun.YAML.parse(cm.obj.data["envoy.yaml"]);
+      const vh = cfg.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.route_config.virtual_hosts.find((v: any) => v.name === "allowed");
+      vh.routes = vh.routes.filter((r: any) => !r.direct_response);
+      cm.obj.data["envoy.yaml"] = JSON.stringify(cfg);
+    }, "Envoy 설정이 sandbox 프록시"],
+    ["이미지 다름", (i) => {
+      podSpec(pick(i, "Deployment", SESSION_EGRESS_NAME).obj).containers[0].image = "docker.io/envoyproxy/envoy:distroless-v1.39.0@sha256:" + "a".repeat(64);
+    }, "Envoy 이미지"],
+    ["ingress를 감독 ns에서", (i) => {
+      pick(i, "NetworkPolicy", SESSION_EGRESS_NAME).obj.spec.ingress[0].from[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"] = "olive-control";
+    }, "ingress가 세션 대상"],
+    ["egress except 하나 뺌", (i) => {
+      pick(i, "NetworkPolicy", SESSION_EGRESS_NAME).obj.spec.egress[1].to[0].ipBlock.except.pop();
+    }, "egress(DNS와 인터넷 443"],
+    ["clusterIP를 감독 주소로", (i) => {
+      pick(i, "Service", SESSION_EGRESS_NAME).obj.spec.clusterIP = "10.43.0.29";
+    }, "clusterIP"],
+    ["ns에 Secret 더함", (i) => {
+      i.charts[OLIVE_CHART].push({ origin: CI_ENABLED, obj: { apiVersion: "v1", kind: "Secret", metadata: { name: "x", namespace: SESSION_EGRESS_NS } } });
+    }, "프록시 문서만 둔다"],
+  ];
+  for (const [name, mutate, match] of cases) {
+    const i = structuredClone(base);
+    mutate(i);
+    const got = run(i);
+    if (!got.some((v) => v.message.includes(match))) bad.push(`${name}: "${match}" 위반이 없다(걸린 것: ${got.map(fmt).join("; ") || "없음"})`);
+  }
+  const defaultOn = run(base, { sessionEgress: { enabled: true } });
+  if (!defaultOn.some((v) => v.message.includes("sessionEgress.enabled 기본값은 false"))) bad.push("차트 기본값 true를 거절하지 않았다");
+  const off = structuredClone(base);
+  off.charts[OLIVE_CHART] = off.charts[OLIVE_CHART].filter((d) => !(nsOf(d) === SESSION_EGRESS_NS || d.obj.metadata?.name === SESSION_EGRESS_NS));
+  if (!run(off).some((v) => v.message.includes("켠 차트 ci 렌더가 없다"))) bad.push("프록시가 없는 ci 렌더를 빈 통과로 두었다");
+  return bad;
+}
+
 function oliveChecks(input: OliveInput): Violation[] {
   const targets = targetList(input.targets);
   // 실제 값으로 켠 렌더에도 격리 검사를 건다. render 단계는 지금 root(꺼진 구성 요소 없음)와 ci/*.yaml 렌더만 본다.
@@ -2750,6 +2959,7 @@ function oliveChecks(input: OliveInput): Violation[] {
     ...checkTestEnv(targets, input.charts, input.deployed, input.keySwitch),
     ...checkFrontDoor(targets, input.charts, input.deployed, input.keySwitch),
     ...checkSupervisorAdmin(targets, input.charts, input.deployed),
+    ...checkSessionEgress(targets, input.charts, input.deployed),
     ...checkDeployed(targets, input.deployed),
     ...checkIgnoreDifferences(targets, input.deployed),
     ...checkOliveIsolation(forcedApps, input.targets, input.host),
@@ -3514,7 +3724,8 @@ function multiDocValuesTest(): string[] {
   const roles = ["diagnosis", "isolated_reader"].map((r) => `  ${r}:\n    repository: example.invalid/olive-role-${r.replace("_", "-")}\n    digest: ${real}\n`).join("");
   writeFileSync(vf, `${readText(`${OLIVE_CHART}/ci/enabled.yaml`)}\n---\nimage:\n  digest: ${real}\nroleImages:\n${roles}`);
   const images = (r: { ok: boolean; out: string }) =>
-    r.ok ? parseAll(r.out).filter((d) => d?.kind === "Deployment").flatMap((d) => (podSpec(d)?.containers ?? []).map((c: any) => String(c.image))).sort() : [`렌더 실패: ${r.out.trim()}`];
+    // 출구 프록시(ns olive-egress)의 Envoy 이미지는 값이 아니라 템플릿에 고정이라 보충값과 상관없다. 그 이미지는 olive-session-egress가 본다.
+    r.ok ? parseAll(r.out).filter((d) => d?.kind === "Deployment" && d.metadata?.namespace !== SESSION_EGRESS_NS).flatMap((d) => (podSpec(d)?.containers ?? []).map((c: any) => String(c.image))).sort() : [`렌더 실패: ${r.out.trim()}`];
   const helmOnly = images(helmTemplate("olive", OLIVE_CHART, "app-olive", [vf]));
   const vo = filledValuesObject(OLIVE_CHART, [vf], undefined, renderFill()[OLIVE_CHART]);
   const files = [vf];
@@ -4418,6 +4629,7 @@ export function checkOliveFixtures(base: OliveInput): Violation[] {
   for (const m of supervisorAdminTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts supervisorAdminTests", message: m });
   for (const m of supervisorInitTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts supervisorInitTests", message: m });
   for (const m of roleProfileTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts roleProfileTests", message: m });
+  for (const m of sessionEgressTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts sessionEgressTests", message: m });
   const files = gitFiles(`${FIXTURE_DIR}/*.yaml`);
   const fixtures: Fixture[] = [];
   for (const f of files) {
