@@ -15,11 +15,20 @@ groups:
       # 준비된 복제본 > 0을 빼는 식이라 Deployment 시계열이 없어도 꺼짐으로 친다. Deployment를 지운 것도 "켜 뒀는데 꺼짐"이다.
       # 수집이 끊기면 표식 시계열도 함께 사라져 조용하다. 그 경우는 TargetDown·TargetMissing이 본다.
       # kube-state-metrics가 다시 뜨는 공백에는 식이 비어 for를 처음부터 센다. 늦게 울 뿐 거짓으로 울지 않는다.
+      # 세션 대상(olive-session)은 세션 값을 켠 클러스터에만 네임스페이스가 있다. 없는 클러스터에서는 표식 시계열이 없어 조용하다.
+      # and·unless가 or보다 먼저 묶이므로 대상별 괄호를 or로 이은 뒤 바깥 괄호에 자물쇠 조건을 건다.
       - alert: OliveDownWhileEnabled
         expr: |
           (
-            max by (namespace) (kube_namespace_annotations{namespace="olive-control", annotation_homelab_ukyi_app_olive_started="true"})
-            unless on (namespace) (max by (namespace) (kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}) > 0)
+            (
+              max by (namespace) (kube_namespace_annotations{namespace="olive-control", annotation_homelab_ukyi_app_olive_started="true"})
+              unless on (namespace) (max by (namespace) (kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}) > 0)
+            )
+            or
+            (
+              max by (namespace) (kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"})
+              unless on (namespace) (max by (namespace) (kube_deployment_status_replicas_ready{namespace="olive-session", deployment="session"}) > 0)
+            )
           )
           unless on (namespace) (
             kube_resourcequota{resourcequota="olive-stop", resource="pods", type="hard"} == 0

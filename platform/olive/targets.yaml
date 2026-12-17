@@ -53,13 +53,15 @@ targets:
   # 세션 파드(O10). 이 차트가 선언하지만 값 session.enabled(root의 cluster.olive.session)가 false인 클러스터에는 리소스가 하나도 없다
   # (templates/_helpers.tpl olive.targets). 감독 env OLIVE_TARGETS에는 켜도 들어가지 않는다(세션 박자를 여는 문은 따로다).
   # 정지는 리소스가 생기기 전부터 대상이다. 네임스페이스가 없으면 없음으로 보고한다. 세션 네임스페이스만 있고 Deployment가 없으면 파드를 식별할 수 없어 두 stop 조회는 1을 반환한다.
+  # 켜기도 세션 네임스페이스가 없는 클러스터(세션 값을 켜지 않음)에서는 이 줄을 건너뛰고 나머지만 켠다(cli/src/commands/olive-start.ts).
+  # homelab olive start는 이 파일 차례대로 쓰므로 세션 파드의 replicas는 감독 뒤에 올린다. 감독이 준비되기를 기다리지는 않는다.
   - id: session
     kind: session
     namespace: olive-session
     deployment: session
     declaredBy: platform/olive
     stop: true
-    start: false
+    start: true
   # 코드 작성 작업자(platform/sandbox의 작업 레인). 자물쇠는 sandbox 네임스페이스 전체라 대화·리뷰 작업자(worker)도 함께 막는다.
   # 켜기는 O13이 이미지·자격 전달·계약 전환을 마친 뒤다. 그 전에는 sandbox의 Argo CD 예외(ignoreDifferences)도 없다.
   - id: writer

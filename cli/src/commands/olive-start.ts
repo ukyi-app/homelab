@@ -4,6 +4,7 @@
 // 반대 순서는 replicas 1에 표식이 없는 상태를 남길 수 있고, 그 뒤 감독이 내려가도 경보가 울리지 않는다.
 // 판정은 쓰기 응답이 아니라 쓴 뒤 다시 읽은 값으로 한다. 응답만 시간 초과로 잃고 실제로는 반영된 쓰기가 있다.
 // 파드 준비는 한 번 읽어 보기만 하고 기다리지 않는다. 준비 전이면 3(대기)이고, 다시 부르면 이미 맞는 것은 쓰지 않고 다시 읽는다.
+// 대상 차례는 platform/olive/targets.yaml의 줄 차례다(대상마다 표식 → replicas). 앞 대상이 준비되기를 기다리지 않는다.
 import type { KubeRead, OliveRead, OliveWrite, ReadCtx, StartMark, StopLockState, WriteCtx } from "../core/command";
 import { contextTarget, oliveTargets, type OliveTarget } from "../core/names";
 import type { Action, Outcome } from "./olive-state";
@@ -14,6 +15,17 @@ type Spot = { target: OliveTarget; mark: StartMark | "unread"; dep: Dep };
 type Seen = { locks: { ns: string; state: StopLockState | "unread" }[]; spots: Spot[] };
 
 const AGAIN = "homelab olive start --apply";
+
+// 세션 대상은 세션 값을 켠 클러스터에만 네임스페이스가 있다(platform/olive/templates/_helpers.tpl olive.targets, CI tools/ci/olive.ts의
+// sessionOff가 렌더마다 대조한다). 그래서 세션 네임스페이스가 없으면 고장이 아니라 "이 클러스터에 없음"으로 보고 건너뛴다.
+// 다른 대상의 네임스페이스가 없는 것은 배포가 빠진 것이라 그대로 켜기를 막는다.
+// 함정: 세션을 켠 클러스터에서 Argo CD가 아직 네임스페이스를 만들지 못했어도 같은 모양이라 건너뛴다. 건너뜀은 출력의 한 줄로만 보인다.
+const absentHere = (s: Spot) => s.target.kind === "session" && s.mark === "no-namespace";
+const live = (seen: Seen) => seen.spots.filter((s) => !absentHere(s));
+const skipped = (seen: Seen): string[] => {
+  const off = seen.spots.filter(absentHere).map((s) => `${s.target.id}(네임스페이스 ${s.target.namespace} 없음)`);
+  return off.length > 0 ? [`건너뜀: ${names(off)}. 이 클러스터는 그 대상을 켜지 않았다`] : [];
+};
 
 function attempt<T>(read: () => T): T | "unread" {
   try {
@@ -67,7 +79,7 @@ function depWord(d: Dep): string {
   return `replicas ${d.replicas}${d.replicas === 1 ? (d.ready ? ", 준비된 파드 있음" : ", 준비된 파드 없음") : ""}`;
 }
 
-const spotLine = (s: Spot) => `${s.target.id} ${s.target.namespace}/${s.target.deployment}: 표식 ${MARK_WORD[s.mark]}, ${depWord(s.dep)}`;
+const spotLine = (s: Spot) => (absentHere(s) ? `${s.target.id} ${s.target.namespace}/${s.target.deployment}: 이 클러스터에 없음(건너뜀)` : `${s.target.id} ${s.target.namespace}/${s.target.deployment}: 표식 ${MARK_WORD[s.mark]}, ${depWord(s.dep)}`);
 const detail = (seen: Seen): string[] => [...seen.spots.map(spotLine), `자물쇠: ${seen.locks.map((l) => `${l.ns} ${LOCK_WORD[l.state]}`).join(", ")}`];
 const names = (xs: string[]) => xs.join(", ");
 
@@ -85,9 +97,9 @@ function refused(seen: Seen, head: string[]): Outcome | null {
     return failed("읽지 못함", "확인 실패: 자물쇠·표식·replicas 가운데 읽지 못한 것이 있어 켜지 않았다", seen, `kubectl 접속을 확인한 뒤 다시: homelab olive start`, head);
   }
   if (seen.spots.length === 0) return failed("대상 없음", "켤 대상이 없다(대상 목록에 start: true인 줄이 없다)", seen, "platform/olive/targets.yaml을 확인한다", head);
-  const gone = seen.spots.filter((s) => s.mark === "no-namespace" || s.mark === "terminating" || s.dep.state === "absent" || (s.dep.state === "present" && s.dep.deleting)).map((s) => s.target.id);
+  const gone = live(seen).filter((s) => s.mark === "no-namespace" || s.mark === "terminating" || s.dep.state === "absent" || (s.dep.state === "present" && s.dep.deleting)).map((s) => s.target.id);
   if (gone.length > 0) return failed("대상 없음", `켤 수 없음: 네임스페이스나 Deployment가 없거나 지우는 중이다(${names(gone)})`, seen, "올리브 배포(Argo CD Application olive)를 확인한다", head);
-  const odd2 = seen.spots.filter((s) => s.dep.state === "present" && s.dep.replicas > 1).map((s) => s.target.id);
+  const odd2 = live(seen).filter((s) => s.dep.state === "present" && s.dep.replicas > 1).map((s) => s.target.id);
   if (odd2.length > 0) return failed("replicas 다름", `켜지 않음: replicas가 0·1이 아니다(${names(odd2)}). 손대지 않았다`, seen, "homelab olive status --verbose로 대상별 상태를 본다", head);
   return null;
 }
@@ -110,8 +122,8 @@ function planned(c: ReadCtx, verbose: boolean): Outcome {
   const stop = refused(seen, []);
   if (stop) return stop;
   const t = todo(seen);
-  const lines = verbose ? detail(seen) : [];
-  if (t.mark.length === 0 && t.scale.length === 0) return { status: "same", label: "이미 켜 둠", headline: `이미 켜 둠: 쓸 것 없음. ${names(seen.spots.map((s) => `${s.target.id} ${depWord(s.dep)}`))}`, lines };
+  const lines = [...skipped(seen), ...(verbose ? detail(seen) : [])];
+  if (t.mark.length === 0 && t.scale.length === 0) return { status: "same", label: "이미 켜 둠", headline: `이미 켜 둠: 쓸 것 없음. ${names(live(seen).map((s) => `${s.target.id} ${depWord(s.dep)}`))}`, lines };
   return { status: "pending", label: "켤 계획", headline: `켤 계획: ${todoWords(t)}. 아직 쓰지 않았다`, lines };
 }
 
@@ -140,22 +152,22 @@ function writeAll(o: OliveWrite, seen: Seen): { done: string[]; unknown: string[
 }
 
 function verdict(after: Seen, head: string[], verbose: boolean): Outcome {
-  const lines = [...head, ...(verbose ? detail(after) : [])];
+  const lines = [...head, ...skipped(after), ...(verbose ? detail(after) : [])];
   const locked = after.locks.filter((l) => l.state !== "absent" && l.state !== "unread").map((l) => l.ns);
   if (locked.length > 0) return failed("정지 생김", `켜는 사이 자물쇠 자리에 quota가 생겼다(${names(locked)}). 쓴 것은 되돌리지 않았다`, after, "정지 상태 보기: homelab olive stop status", head);
   if (after.locks.some((l) => l.state === "unread")) return failed("끝 확인 실패", "확인 실패: 쓴 뒤 자물쇠를 다시 읽지 못했다", after, `kubectl 접속을 확인한 뒤 다시: ${AGAIN}`, head);
   // 다시 읽지 못한 대상은 켜졌을 수도 있어 "미완"이라고 단정하지 않는다.
   const unread = after.spots.filter((s) => s.mark === "unread" || s.dep.state === "unread").map((s) => s.target.id);
   if (unread.length > 0) return failed("끝 확인 실패", `확인 실패: 쓴 뒤 표식·replicas를 다시 읽지 못했다(${names(unread)})`, after, `kubectl 접속을 확인한 뒤 다시: ${AGAIN}`, head);
-  const short = after.spots.filter((s) => s.mark !== "set" || s.dep.state !== "present" || s.dep.replicas !== 1);
+  const short = live(after).filter((s) => s.mark !== "set" || s.dep.state !== "present" || s.dep.replicas !== 1);
   if (short.length > 0) {
     // 표식만 남고 replicas가 1이 아니면 15분 뒤 꺼짐 경보가 운다. 다시 실행하면 남은 쓰기만 한다.
     const alarm = short.some((s) => s.mark === "set") ? ["표식이 남아 있어 그대로 두면 15분 뒤 '켜 둔다고 했는데 꺼짐' 경보가 울린다"] : [];
     return failed("켜기 미완", `켜기 미완: ${names(short.map(spotLine))}`, after, `같은 명령을 다시 실행한다: ${AGAIN}`, [...head, ...alarm]);
   }
-  const waiting = after.spots.filter((s) => s.dep.state === "present" && !s.dep.ready).map((s) => s.target.id);
+  const waiting = live(after).filter((s) => s.dep.state === "present" && !s.dep.ready).map((s) => s.target.id);
   if (waiting.length > 0) return { status: "waiting", label: "준비 전", headline: `켜 둠(replicas 1, 표식 있음). 파드는 아직 준비 전이다(${names(waiting)})`, lines, next: `잠시 뒤 다시 확인: ${AGAIN}. 15분 넘게 준비되지 않으면 경보가 울린다` };
-  return { status: "done", label: "켜짐", headline: `켜짐: ${names(after.spots.map((s) => s.target.id))} 준비된 파드 있음`, lines, next: null };
+  return { status: "done", label: "켜짐", headline: `켜짐: ${names(live(after).map((s) => s.target.id))} 준비된 파드 있음`, lines, next: null };
 }
 
 // 문맥을 한 번 정해 읽기·쓰기·다시 읽기를 모두 그 문맥으로 한다. 정하지 못하면 아무것도 읽지 않는다.
