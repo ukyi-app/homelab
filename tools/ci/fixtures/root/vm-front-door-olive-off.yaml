@@ -5,6 +5,11 @@
 cluster:
   olive:
     enabled: false
+    # 세션 스위치는 올리브 켜짐을 요구해 frontDoor 검사보다 먼저 멈춘다. 끄고 frontDoor 검사만 남긴다.
+    sessionEgress: false
+    session: false
+    sessionBody: false
+    sessionTarget: false
     frontDoor: true
     frontDoorSigningPublicKeyPem: |
       -----BEGIN PUBLIC KEY-----

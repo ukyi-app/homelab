@@ -1,0 +1,36 @@
+# check: cluster-ip
+# expect: pass
+# 서로 다른 고정 주소, headless(None), API 서버가 고르는 주소(생략)는 겹치지 않는다.
+apiVersion: v1
+kind: Service
+metadata: {name: model-relay-chat, namespace: sandbox}
+spec:
+  clusterIP: 10.43.0.40
+  ports: [{name: http, port: 8083}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: supervisor, namespace: olive-control}
+spec:
+  clusterIP: 10.43.0.41
+  ports: [{name: mtls, port: 8443}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: headless-a, namespace: x}
+spec:
+  clusterIP: None
+  ports: [{name: http, port: 80}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: headless-b, namespace: x}
+spec:
+  clusterIP: None
+  ports: [{name: http, port: 80}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: dynamic, namespace: x}
+spec:
+  ports: [{name: http, port: 80}]

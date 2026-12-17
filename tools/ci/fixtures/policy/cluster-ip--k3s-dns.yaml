@@ -1,0 +1,11 @@
+# check: cluster-ip
+# expect: fail
+# rule: cluster-ip
+# match: k3s의 kube-system/kube-dns
+# kube-dns 주소는 렌더에 없지만 모든 클러스터에 이미 있다.
+apiVersion: v1
+kind: Service
+metadata: {name: supervisor, namespace: olive-control}
+spec:
+  clusterIP: 10.43.0.10
+  ports: [{name: mtls, port: 8443}]

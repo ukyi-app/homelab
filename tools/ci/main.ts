@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { checkAlerting } from "./alerting";
 import { checkAttestationArgs } from "./attestation-args";
+import { checkClusterIPRenders, checkClusterIPs } from "./cluster-ip";
 import { CLAIM_RULES, checkCommentClaims, scanned } from "./comment-claims";
 import { checkPgAclOrder, checkSecretPaths, checkValkeyWiring, checkVendoredCharts } from "./data";
 import { checkHandSecrets } from "./hand-secrets";
@@ -607,6 +608,11 @@ const steps: Step[] = [
     },
   },
   {
+    name: "cluster ip",
+    // 클러스터마다 고정 clusterIP가 겹치지 않는지(tools/ci/cluster-ip.ts). 지금 렌더와, root 구성 요소·올리브 스위치를 모두 켠 렌더를 본다.
+    run: () => checkClusterIPRenders(),
+  },
+  {
     name: "model relay",
     // 모델 API 중계(올리브 O27, tools/ci/model-relay.ts): 프록시 허용 이름에 모델 호스트 없음, 레인 모델 자격은 그 레인 중계에만,
     // 중계 고정본. 저장소 sandbox values(기본과 ci/*.yaml), 위 단계의 렌더 캐시, fixture(tools/ci/fixtures/model-relay/)를 본다.
@@ -971,6 +977,7 @@ const steps: Step[] = [
         "chart-image": (d, text, file) => checkChartImages(d, () => imageMarkers(file, text)),
         "pg-acl-order": checkPgAclOrder,
         volume: checkVolumes,
+        "cluster-ip": checkClusterIPs,
       };
       const out: Violation[] = [];
       const covered = new Set<string>();
