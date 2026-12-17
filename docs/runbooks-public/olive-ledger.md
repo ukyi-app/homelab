@@ -21,7 +21,7 @@ homelab olive stop status
 for ns in olive-control olive-diagnosis olive-reader olive-session; do kubectl -n "$ns" get deploy,pods,pvc; done
 ```
 
-감독(`olive-control/supervisor`), 실행기(`olive-diagnosis/executor`, `olive-reader/executor`), 세션 파드(`olive-session/session`)의 replicas가 모두 0이고 파드가 0개여야 한다. 하나라도 떠 있으면 멈춘다. 세션 파드를 켜지 않은 클러스터(`cluster.olive.session` false)에는 `olive-session` 네임스페이스가 없어 아무것도 나오지 않는다.
+감독(`olive-control/supervisor`), 실행기(`olive-diagnosis/executor`, `olive-reader/executor`), 세션 파드(`olive-session/session`)의 replicas가 모두 0이고 파드가 0개여야 한다. 하나라도 떠 있으면 멈춘다. 세션 파드를 한 번도 켠 적 없는 클러스터에는 `olive-session` 네임스페이스가 없어 아무것도 나오지 않는다. 켰다가 끈 클러스터(`cluster.olive.session` false)에는 네임스페이스와 PVC `executor-store`가 남고 Deployment는 없다(2.3). 그때 세션 쪽은 파드 0개만 본다. `homelab olive stop status`는 세션 Deployment를 찾지 못해 1로 끝나므로, 출력의 세션 줄이 그 까닭인지 보고 넘어간다(`platform/olive/targets.yaml` 세션 줄 주석).
 
 정지 자물쇠(ResourceQuota `olive-stop`)가 걸려 있으면 2절의 파드도 뜨지 못한다. 자물쇠는 정지 절차대로 풀고 온다. 이 절차가 풀거나 비켜 가지 않는다.
 
@@ -98,7 +98,7 @@ kubectl -n olive-control delete pod olive-ledger-move
 
 실행기마다 PVC `executor-store`의 `store` 폴더를 통째로 `<BACKUP>`로 옮긴다. `storage-id` 파일만 지우면 실행기가 "예전 장부가 남은 폴더"로 보고 접수를 열지 않는다. 폴더가 없으면 실행기가 새로 만들고 새 저장소 ID를 정한다.
 
-그 네임스페이스의 PVC가 `Pending`이면 그 실행기를 띄운 적이 없어 옮길 것이 없다. 그 실행기는 건너뛴다(파드를 띄우면 빈 볼륨이 묶이기만 한다).
+그 네임스페이스의 PVC가 없거나 `Pending`이면 그 실행기를 띄운 적이 없어 옮길 것이 없다. 그 실행기는 건너뛴다(파드를 띄우면 빈 볼륨이 묶이기만 한다).
 
 ```yaml
 apiVersion: v1
@@ -160,16 +160,32 @@ kubectl -n "$ns" delete pod olive-store-move
 
 세션 파드(O10)의 실행기 저장소도 2.2와 같은 까닭으로 옮긴다(D-197). 저장소는 작업자 실행기와 같은 꼴이다: 네임스페이스 `olive-session`의 PVC `executor-store`를 `/var/lib/olive-executor`에 붙이고 그 아래 `store` 폴더를 쓴다(`platform/olive/templates/session-deployment.yaml`, `platform/olive/values.yaml`의 `session.store`). 세션 쪽 기록(`session.json`)도 같은 `store` 폴더에 있어 함께 옮겨진다. 세션 폴더(hc 상태, 본체 폴더)는 emptyDir이라 파드가 0이 될 때 이미 사라졌다.
 
-2.2의 파드와 명령을 그대로 쓰고 네임스페이스와 Deployment만 바꾼다: 파일의 `metadata.namespace`를 `olive-session`으로 맞추고, 확인 두 줄은 아래처럼 본다. `cluster.olive.session`이 false인 클러스터에는 이 네임스페이스가 없어 건너뛴다.
+**옮길지는 세션 스위치가 아니라 PVC로 가른다.** 네임스페이스 `olive-session`과 PVC `executor-store`는 `Prune=false,Delete=false`라(`platform/olive/templates/namespaces.yaml`·`executor-pvc.yaml`) `cluster.olive.session`을 꺼도 남는다. 스위치가 false여도 전에 켠 적이 있으면 옛 저장소가 그대로 있다.
 
 ```bash
-ns=olive-session
-test "$(kubectl -n "$ns" get deploy session -o jsonpath='{.spec.replicas}')" = 0
-test -z "$(kubectl -n "$ns" get pods -o name)"
-# 나머지(apply, wait, logs, 종료 코드, delete)는 2.2와 같다
+kubectl -n olive-session get pvc executor-store -o jsonpath='{.status.phase}{"\n"}'
+kubectl -n olive-session get deploy,pods
 ```
 
-성공 모양과 되돌림은 2.2와 같다. 새 저장소 ID와 등록표 세션 줄은 [olive-session.md](olive-session.md) 4절이다: 세션 파드를 띄우는 CLI 길이 아직 없어 3절 2번의 차례로는 세션 실행기의 새 저장소 ID를 얻지 못한다.
+- **PVC가 없다**(`NotFound`, 네임스페이스가 없을 때도 같다): 옮길 것이 없다. 건너뛴다.
+- **`Pending`:** 세션 파드를 띄운 적이 없어 볼륨이 묶이지 않았다. 건너뛴다(2.2와 같다).
+- **`Bound`이고 Deployment `session`이 있다:** 2.2의 파드와 명령을 그대로 쓰고 네임스페이스와 Deployment만 바꾼다. 파일의 `metadata.namespace`를 `olive-session`으로 맞추고, 확인 두 줄은 아래처럼 본다.
+
+  ```bash
+  ns=olive-session
+  test "$(kubectl -n "$ns" get deploy session -o jsonpath='{.spec.replicas}')" = 0
+  test -z "$(kubectl -n "$ns" get pods -o name)"
+  # 나머지(apply, wait, logs, 종료 코드, delete)는 2.2와 같다
+  ```
+
+- **`Bound`이고 Deployment `session`이 없다**(세션 스위치를 끈 뒤): 같은 파드로 옮긴다. 확인은 파드 0개 한 줄뿐이다(`test -z "$(kubectl -n olive-session get pods -o name)"`). replicas 줄은 볼 Deployment가 없어 뺀다. 2.2와 다른 점:
+  - **한 번에 한 파드를 지키는 것이 이 확인 하나뿐이다.** Deployment와 ResourceQuota `olive-limits`가 함께 prune되어 Recreate·replicas·한도가 지키던 보증(`platform/olive/templates/executor-pvc.yaml` 머리 주석)이 없다. 옮기는 동안 세션을 다시 켜는 PR을 병합하지 않는다.
+  - **정지 자물쇠가 남아 있을 수 있다.** 정지 중에 스위치를 껐으면 ResourceQuota `olive-stop`이 이 네임스페이스에 남아 옮기기 파드도 뜨지 못한다. 1절처럼 정지 절차대로 풀고 온다. 이 상태에서는 `homelab olive stop status`가 세션 Deployment를 찾지 못해 1로 끝나므로(`platform/olive/targets.yaml` 세션 줄 주석) 자물쇠는 `kubectl -n olive-session get resourcequota`로 본다.
+  - **새 저장소 ID는 얻을 수 없고 필요도 없다.** 세션 파드가 없어 3절 2번을 할 수 없다. 이 클러스터는 대상 표에 세션 자리가 없으므로(차트는 세션 파드 없이 `sessionTarget`을 켜지 않는다, `platform/olive/templates/_helpers.tpl` `olive.session.switches`) 등록표에도 세션 줄이 없어야 한다. 비활성 줄도 `unknown_target`으로 거절되어 감독이 93으로 끝난다([olive-session.md](olive-session.md) 1.3).
+
+성공 모양과 되돌림은 2.2와 같다.
+
+**새 저장소 ID와 등록표 세션 줄:** 세션 파드를 감독보다 먼저 띄우는 CLI 길이 없어([olive-session.md](olive-session.md) 3절) 3절 2번의 차례로는 세션 실행기의 새 저장소 ID를 얻지 못한다. 그래서 세션 저장소를 옮겼고 등록표에 활성 세션 줄이 있으면, 3절 3번에서 그 줄을 `"active": false`로 바꾼다(`storage`는 그대로). 활성으로 두면 그 실행기는 감독의 필수 실행기인데(D-197) 옛 저장소 ID로는 아무도 붙지 못해 감독이 접수를 닫은 채 돈다. 새 저장소 ID를 얻은 뒤 같은 줄을 고쳐 되살리는 것은 [olive-session.md](olive-session.md) 4절 3번이다.
 
 ## 3. 새 장부와 새 저장소 ID [쓰기]
 
@@ -197,7 +213,7 @@ test -z "$(kubectl -n "$ns" get pods -o name)"
    ```
 
    이미 Ready·`SecretSynced`인 상태에서 바꾸므로 상태만 보면 지난 동기화를 이번 것으로 오인한다([rotate.md](rotate.md) 1절 4번과 같은 함정). `refreshTime`이 바꾼 시각 뒤이고 사유가 `SecretSynced`일 때까지 마지막 줄을 다시 본다. `SecretSyncedError`면 Secret은 옛 판 그대로다. Infisical의 경로와 키 이름을 바로잡고 다시 동기화한다.
-4. **감독 켜기:** 3번의 동기화 확인이 끝난 뒤, 실행기를 띄운 채 `homelab olive start`로 계획을 보고 `homelab olive start --apply`로 켠다. 실행기의 재접속 간격은 최대 15초(D-197, 올리브 저장소 README "세션 실행기 진입점"의 다시 붙기 정책)라 감독의 첫 25초 기다림 안에 붙는다. 그 사이 감독이 접수를 닫았어도 빠졌던 실행기가 다시 붙으면 감독이 스스로 끝나 다시 뜬다(D-197, 종료 코드 99).
+4. **감독 켜기:** 3번의 동기화 확인이 끝난 뒤, 실행기를 띄운 채 `homelab olive start`로 계획을 보고 `homelab olive start --apply`로 켠다. 이 명령은 설치된 CLI에 든 `targets.yaml`의 `start: true` 대상을 모두 켠다. 계획에 `session`이 있으면 세션 파드도 함께 떠 새 저장소를 만들지만, 등록표의 세션 줄이 비활성이거나 없어 감독은 그 실행기를 받지 않고 접수도 그 때문에 닫히지 않는다([olive-session.md](olive-session.md) 3절 "함께 켜면"). 실행기의 재접속 간격은 최대 15초(D-197, 올리브 저장소 README "세션 실행기 진입점"의 다시 붙기 정책)라 감독의 첫 25초 기다림 안에 붙는다. 그 사이 감독이 접수를 닫았어도 빠졌던 실행기가 다시 붙으면 감독이 스스로 끝나 다시 뜬다(D-197, 종료 코드 99).
 5. **확인:** `homelab olive status --apply`에서 접수가 열리고 실행 0이다. 열리지 않으면 감독 기동 로그의 `restore_step`(`closedBecause`)을 본다. 등록표의 `storage`가 실행기와 다르면 그 실행기는 붙지 못한다.
 
 ## 4. R2 사본에서 되살리기 (아직 끝까지 할 수 없다)
@@ -208,7 +224,7 @@ test -z "$(kubectl -n "$ns" get pods -o name)"
 2. 사본을 내려받고, 사본과 함께 보관한 `sha256`과 대조한다. 사본은 그 클러스터 전용 버킷(`platform/root/values-<클러스터>.yaml`의 `cluster.olive.ledgerCopyBucket`, DB 백업 버킷과 따로, D-267)에 있고, 정기 작업이 14일보다 오래된 사본을 지우되 가장 새 사본 하나는 남긴다(`platform/olive/values.yaml`의 `ledgerCopy`). 사본 하나는 객체 둘이다. `ledger/<UTC 시각>-<snapshotId>.db`는 SQLite 파일 그대로(암호화 없음, D-268)이고, 같은 이름의 짝 기록 `ledger/<UTC 시각>-<snapshotId>.json`은 한 줄 JSON(`protocol`·`snapshotId`·`ledgerId`·`takenAt`·`bytes`·`sha256`)이다. 시각은 감독이 사본을 뜬 때의 UTC `YYYYMMDDTHHMMSS.mmmZ`라 이름 순이 시각 순이다(올리브 저장소 `src/ledger-copy/objects.ts`). **짝 기록이 있는 사본만 온전한 사본이다.** 작업은 사본을 올려 되읽어 대조한 뒤에만 짝 기록을 올리므로, 짝 없는 `.db`는 끊긴 실행이 남긴 것이라 쓰지 않는다. 짝 기록이 있는 가장 새 사본을 골라, 내려받은 `.db`의 크기와 sha256이 짝 기록의 `bytes`·`sha256`과 같은지 본다(예: `sha256sum`과 `jq -r .sha256`).
 3. 지금 장부 자리의 본체와 `-wal`·`-shm`·`-journal`을 2.1처럼 함께 보관 폴더로 옮긴다. 본체 하나만 옮기지 않는다.
 4. 사본을 장부 이름(`supervisor.db`)의 정규 파일 하나로 놓는다. 링크나 이름이 둘인 파일은 받지 않는다. `homelab olive ledger-init`은 쓰지 않는다(새 장부를 만드는 명령이다).
-5. 2.2·2.3처럼 **모든 실행기 저장소와 세션 실행기 저장소를 비우고** 3절 2~3번으로 새 저장소 ID와 등록표 새 판을 넣는다(D-170·D-197). 사본 뒤에 시작한 실행은 사본에 없어서, 저장소를 남기면 실행기가 장부가 모르는 실행을 쥔 채 붙는다.
+5. 2.2·2.3처럼 **모든 실행기 저장소와 세션 실행기 저장소를 비우고** 3절 2~3번으로 새 저장소 ID와 등록표 새 판을 넣는다(D-170·D-197). 세션 실행기 줄은 2.3 끝처럼 비활성으로 둔다. 사본 뒤에 시작한 실행은 사본에 없어서, 저장소를 남기면 실행기가 장부가 모르는 실행을 쥔 채 붙는다.
 6. 감독을 켠다. 사본에서 뜬 장부는 보류라 새 일을 열지 않는다. 관리자가 계정 잠금, 영수증, 요청 예산의 예약을 대조한 뒤 보류를 푼다(명령은 위 머리의 관리 명령).
 7. 첫 열기가 `interrupted_install`로 닫히면 그 본체와 저널을 함께 보관 폴더로 옮겨 두고, 해시가 맞는 사본을 2번부터 다시 놓는다. 저널을 지우고 같은 본체를 다시 열지 않는다.
 
