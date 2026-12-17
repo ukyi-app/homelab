@@ -1,0 +1,10 @@
+# expect: fail
+# rule: olive-ignore-differences
+# match: 에 없는 리소스의 예외다(Deployment olive-control/other)
+# olive Application에 targets.yaml이 platform/olive로 선언하지 않은 Deployment의 replicas 예외를 더했다. 대상이 아닌 Deployment의 replicas를
+# Git이 되돌리지 않게 된다. 세션을 다른 차트가 선언했는데 olive Application에 세션 예외가 남은 경우도 같은 거절이다.
+patch:
+  - in: apps
+    select: {kind: Application, name: olive}
+    append:
+      spec.ignoreDifferences: {group: apps, kind: Deployment, namespace: olive-control, name: other, jsonPointers: [/spec/replicas]}
