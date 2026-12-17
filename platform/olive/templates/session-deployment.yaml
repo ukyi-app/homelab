@@ -6,10 +6,13 @@
 uid·gid 10002)는 그중 어느 것도 붙이지 않는다. 둘 사이의 길은 relay 폴더(제어 쓰기·본체 읽기 전용)의 경로 유닉스 소켓뿐이다(J7, D-259).
 읽기 전용 마운트에서도 유닉스 소켓 connect는 된다(O10 측정). 경계는 마운트와 PID 공간이다: shareProcessNamespace를 두지 않는다.
 hostUsers를 두지 않는다: 자격 소켓은 SO_PEERCRED의 상대 uid(10002)로 본체를 가리는데, 그 대조는 두 컨테이너가 같은 user namespace일 때만 성립한다.
-CI(tools/ci/olive.ts olive-session-pod)가 컨테이너 uid, 볼륨 권한, egress 줄, /etc/claude-code 마운트 없음, 감독 OLIVE_TARGETS에 세션 줄 없음을 본다.
+CI(tools/ci/olive.ts olive-session-pod)가 컨테이너 uid, 볼륨 권한, egress 줄, /etc/claude-code 마운트 없음, 감독 OLIVE_TARGETS에 세션 줄 없음, init fetch의 꼴과 받은 파일의 읽기 전용 마운트를 본다.
 
-본체 포트는 꺼 둔다(OLIVE_SESSION_BODY off). 켜면 제어가 hc core를 띄우는데 hc 실행 파일을 파드에 넣는 길(OLIVE_HC_BIN)이 아직 없다.
-꺼진 동안 제어는 session_start를 기록만 하고 자격 값은 받는 즉시 0으로 채워 버린다. 본체 init은 자격 소켓을 기다린다.
+실행 파일 둘은 이미지에 없다. init fetch가 세션 출구 프록시를 거쳐 고정 Claude Code와 hc를 받아 대조하고(values.yaml session.fetch),
+Claude는 본체에 /opt/claude/claude로, hc는 제어에 /opt/hc/hc(OLIVE_HC_BIN)로 읽기 전용으로 붙인다. hc core와 중계 프로그램은 제어 쪽에서만 돈다.
+본체 포트 스위치(OLIVE_SESSION_BODY)는 values.yaml session.bodyPort다(기본 "off"). 꺼진 동안 제어는 session_start를 기록만 하고 자격 값은
+받는 즉시 0으로 채워 버린다. 본체 init은 자격 소켓을 기다린다. 받기는 스위치와 상관없이 돈다(본체 command가 늘 /opt/claude/claude를 가리킨다).
+사이드카를 두지 않는다: 세션 실행기는 실행 중 파드 네트워크의 수신점을 보고 제어가 열지 않은 것을 깨짐으로 본다. 끝난 init은 상관없다.
 함정: Recreate·replicas 0·1·세대 표식 겹침의 조건은 작업자 실행기와 같다(templates/executor-deployments.yaml 머리 주석).
 */}}
 {{- $sup := include "olive.supervisorTarget" . | fromYaml }}
@@ -57,6 +60,92 @@ spec:
               mountPath: /opt/olive-agent
             - name: olive-generation
               mountPath: /opt/olive-generation
+        # 고정 hc·Claude Code를 받아 크기·sha256을 대조하고, 맞는 파일만 제 이름을 갖는다. 꼴은 platform/olive-o10m templates/session.yaml의
+        # fetch-hc와 같다. 파드 전체 재시작(94)에도 init부터 다시 돌지만 emptyDir은 남으므로, 그때는 남은 파일을 다시 대조만 하고 받지 않는다
+        # (재시작마다 배포처에 기대지 않게). 대조가 틀리면 지우고 다시 받는다.
+        # uid 10001: 제어(65532)도 본체(10002)도 아닌 uid가 파일을 소유하고, 두 컨테이너에는 읽기 전용으로만 붙는다.
+        # 리다이렉트를 따르지 않는다(-L 없음). 배포처가 다른 호스트로 넘기면 크기 대조에서 실패하고, 그 호스트는 프록시 허용 밖이다.
+        # 이 init은 Claude를 실행하지 않는다(약 291MiB, limits 128Mi). hc는 --version으로 판을 대조한다.
+        - name: fetch
+          image: {{ include "olive.session.fetchImage" $ }}
+          command: ["/bin/sh", "-euc"]
+          workingDir: /hc
+          args:
+            - |
+              umask 022
+              # get <경로> <url> <크기> <sha256> <받기 상한 초> <모드>. <경로>에는 크기·sha256이 맞은 파일만 남는다. 받는 중은 <경로>.part다.
+              get() {
+                if [ -f "$1" ] && [ "$(stat -c %s "$1")" = "$3" ] && echo "$4  $1" | sha256sum -c - >/dev/null 2>&1; then
+                  echo "$1: reuse verified file"
+                  return 0
+                fi
+                rm -f "$1" "$1.part"
+                curl -fsS --proto '=https' --tlsv1.2 --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 15 --max-time "$5" --max-filesize "$3" -o "$1.part" "$2"
+                if [ "$(stat -c %s "$1.part")" != "$3" ]; then
+                  echo "$1: size mismatch" >&2
+                  rm -f "$1.part"
+                  exit 1
+                fi
+                if ! echo "$4  $1.part" | sha256sum -c - >/dev/null; then
+                  echo "$1: sha256 mismatch" >&2
+                  rm -f "$1.part"
+                  exit 1
+                fi
+                chmod "$6" "$1.part"
+                mv "$1.part" "$1"
+                echo "$1: fetched"
+              }
+              get /hc/hc.tar.gz "$HC_URL" "$HC_SIZE" "$HC_SHA256" 180 0444
+              rm -f /hc/hc /hc/herdr-core
+              tar -xzf /hc/hc.tar.gz -C /hc herdr-core
+              chmod 0555 /hc/herdr-core
+              ln -s herdr-core /hc/hc
+              got=$(/hc/herdr-core --version)
+              if [ "$got" != "hc $HC_VERSION" ]; then
+                echo "hc version mismatch: want hc $HC_VERSION, got $got" >&2
+                exit 1
+              fi
+              get /cl/claude "$CLAUDE_URL" "$CLAUDE_SIZE" "$CLAUDE_SHA256" 600 0555
+              echo "ready: $got, claude $CLAUDE_VERSION"
+            # 셸의 $0(로그·ps에서 이 init을 알아보는 이름).
+            - olive-fetch
+          env:
+            # 세션 ns의 바깥 길은 출구 프록시 하나다. 이름 풀이도 프록시가 한다(세션 ns에는 DNS가 없다).
+            - name: HTTPS_PROXY
+              value: {{ include "olive.sessionEgress.proxyURL" $ | quote }}
+            - name: HOME
+              value: /hc
+            - name: HC_VERSION
+              value: {{ $s.fetch.hc.version | quote }}
+            - name: HC_URL
+              value: {{ $s.fetch.hc.url | quote }}
+            - name: HC_SHA256
+              value: {{ $s.fetch.hc.sha256 | quote }}
+            # 크기 둘은 int64로: 큰 정수가 지수 표기(3.05e+08)로 렌더되지 않게.
+            - name: HC_SIZE
+              value: {{ $s.fetch.hc.size | int64 | quote }}
+            - name: CLAUDE_VERSION
+              value: {{ $s.fetch.claude.version | quote }}
+            - name: CLAUDE_URL
+              value: {{ $s.fetch.claude.url | quote }}
+            - name: CLAUDE_SHA256
+              value: {{ $s.fetch.claude.sha256 | quote }}
+            - name: CLAUDE_SIZE
+              value: {{ $s.fetch.claude.size | int64 | quote }}
+          securityContext:
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml $s.fetch.resources | nindent 12 }}
+          volumeMounts:
+            - name: hc-bin
+              mountPath: /hc
+            - name: claude-bin
+              mountPath: /cl
       containers:
         - name: control
           image: {{ include "olive.image" $ }}
@@ -97,8 +186,10 @@ spec:
                 fieldRef:
                   fieldPath: metadata.uid
             - name: OLIVE_SESSION_BODY
-              value: "off"
-            # 본체 포트를 켰을 때만 읽는다. 아래 relay·sessions-ctl 마운트와 같은 경로다.
+              value: {{ $s.bodyPort | quote }}
+            # 아래 셋은 본체 포트를 켰을 때만 읽는다. 아래 hc-bin·relay·sessions-ctl 마운트와 같은 경로다.
+            - name: OLIVE_HC_BIN
+              value: /opt/hc/hc
             - name: OLIVE_RELAY_DIR
               value: /run/olive/relay
             - name: OLIVE_SESSION_DIR
@@ -130,6 +221,10 @@ spec:
             # core의 HOME·TMPDIR이 실행마다 생기는 제어 전용 폴더.
             - name: sessions-ctl
               mountPath: /s
+            # init fetch가 대조한 hc. 읽기 전용이라 제어도 바꾸지 못한다.
+            - name: hc-bin
+              mountPath: /opt/hc
+              readOnly: true
         # 본체. 프로브·lifecycle·ports를 두지 않는다(kubelet이 이 컨테이너 안에서 무엇도 실행하지 않게, D-74와 같은 이유).
         # 관리 설정은 이미지 안 /etc/claude-code다(D-256). 그 자리에 무엇도 붙이지 않는다.
         - name: body
@@ -168,6 +263,10 @@ spec:
             # 실행마다 home·work·tmp가 생기는 본체 폴더. 이미지의 /b 자리를 그대로 쓴다.
             - name: sessions-body
               mountPath: /b
+            # init fetch가 대조한 Claude Code(본체 이미지의 빈 /opt/claude 자리). 읽기 전용이라 본체는 이 파일을 바꾸거나 옆에 다른 파일을 두지 못한다.
+            - name: claude-bin
+              mountPath: /opt/claude
+              readOnly: true
       volumes:
         # 0444(십진 292)의 이유는 templates/executor-deployments.yaml과 같다(fsGroup 없음, 제어에만 붙음).
         - name: tls
@@ -216,5 +315,13 @@ spec:
         - name: sessions-body
           emptyDir:
             sizeLimit: 1Gi
+        # init fetch가 받은 hc 묶음과 푼 실행 파일. 쓰는 것은 그 init뿐이다.
+        - name: hc-bin
+          emptyDir:
+            sizeLimit: 128Mi
+        # Claude Code 고정 파일 하나(session.fetch.claude.size, 다시 받을 때는 옛 파일을 먼저 지운다). 디스크 매체다: Memory면 본체 메모리 상한을 먹는다.
+        - name: claude-bin
+          emptyDir:
+            sizeLimit: 384Mi
 {{- end }}
 {{- end }}

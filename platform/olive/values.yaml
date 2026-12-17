@@ -311,11 +311,14 @@ frontDoor:
 #   clusterIP: 서비스 대역의 정적 구간(앞 256개). 10.43.0.1(kubernetes)·10.43.0.10(kube-dns)·10.43.0.28~30(sandbox 프록시·모델 중계, 0.29는
 #     감독도 쓴다)과 겹치면 Service 생성이 실패한다. values.schema.json이 그 값들을, CI가 같은 렌더의 다른 Service 주소를 거부한다.
 #     clusterIP는 바꿀 수 없는 필드라 값을 바꾸면 Service를 지우고 다시 만들어야 한다(그동안 세션 파드의 바깥 연결이 끊긴다).
-#   allowedDomains: 정확한 이름만. 와일드카드와 앞 점(하위 도메인 전체)은 values.schema.json이 막는다. D-251이 정한 둘이고, CI가 정확히 이
-#     둘인지 본다. 셋째를 여는 것은 관리자 결정이다(D-251: 막은 채 안 되면 하나씩 열되 관리자에게 알리고 승인받는다).
+#   allowedDomains: 정확한 이름만. 와일드카드와 앞 점(하위 도메인 전체)은 values.schema.json이 막는다. D-251·D-270·D-271이 정한 넷이고, CI가 정확히 이
+#     넷인지 본다. 더 여는 것은 관리자 결정이다(D-251: 막은 채 안 되면 하나씩 열되 관리자에게 알리고 승인받는다).
 #     api.anthropic.com: 모델 호출. http-intake.logs.us5.datadoghq.com: 제품 통계·오류 보고(D-49).
-#     막는 것: raw.githubusercontent.com·downloads.claude.ai(O10 측정에서 열렸던 나머지 둘), 그 밖의 모든 이름, SNI 없는 연결, 평문 HTTP.
-# 함정: Claude가 제품 통계까지 모든 호출에 HTTPS_PROXY를 따르는지와, 둘을 막은 채 첫 화면·모델 호출이 되는지는 재지 않았다(D-251·D-263).
+#     downloads.claude.ai·releases.herdr.dev: 세션 파드의 fetch init이 고정 Claude Code·hc를 받는 곳(session.fetch, D-270·D-271). 두 주소 모두 리다이렉트 없이
+#     그 호스트가 바로 준다(fetch init의 curl은 리다이렉트를 따르지 않는다). 다른 호스트로 넘기면 받기가 실패할 뿐 새지 않는다.
+#     막는 것: raw.githubusercontent.com(O10 측정에서 열렸던 나머지 하나), 그 밖의 모든 이름, SNI 없는 연결, 평문 HTTP.
+# 받아들인 위험(D-270·D-271): 프록시는 컨테이너를 가리지 못해 본체도 배포처 두 이름에 닿는다. 그쪽에서 받을 수 있는 것은 공개 배포본뿐이다.
+# 함정: Claude가 제품 통계까지 모든 호출에 HTTPS_PROXY를 따르는지와, raw.githubusercontent.com을 막은 채 첫 화면·모델 호출이 되는지는 재지 않았다(D-251·D-263).
 #   따르지 않는 호출은 세션 ns NetworkPolicy가 막아 실패할 뿐 새지 않는다. 세션 파드 시험에서 이 프록시 로그(tls sni=…)로 확인한다.
 # 함정: NetworkPolicy는 노드 로컬 경로(노드 IP의 6443·10250·22)를 막지 못한다(templates/networkpolicy-executors.yaml 머리 주석).
 sessionEgress:
@@ -325,6 +328,8 @@ sessionEgress:
   allowedDomains:
     - api.anthropic.com
     - http-intake.logs.us5.datadoghq.com
+    - downloads.claude.ai
+    - releases.herdr.dev
 
 # 세션 파드(O10, D-254~D-269, templates/session-deployment.yaml). targets.yaml의 kind session 줄(ns olive-session, Deployment session)을
 # 이 차트가 선언하되, enabled가 false면 그 줄의 리소스(ns·SA·Deployment·PVC·인증서·ExternalSecret·한도·NetworkPolicy)를 하나도 내지 않는다
@@ -333,11 +338,24 @@ sessionEgress:
 #   enabled: 기본 false. root는 클러스터 값 cluster.olive.session이 true일 때만 true를 넘긴다(platform/root/templates/olive.yaml).
 #     여기를 true로 바꾸면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts olive-session-pod)가 기본값 false를 본다.
 #   켜면 렌더가 아래를 요구하고 없으면 멈춘다(templates/_helpers.tpl olive.session.validate): pki.enabled와 신뢰 묶음(세션 실행기는 TLS·신뢰
-#     경로가 없으면 81로 끝난다), sessionEgress.enabled(본체의 바깥 길이 그 프록시 하나다), profileRevision, body.image의 repository·digest, body.initPath.
+#     경로가 없으면 81로 끝난다), sessionEgress.enabled(본체의 바깥 길이 그 프록시 하나다), profileRevision, body.image의 repository·digest, body.initPath,
+#     fetch의 두 url 호스트가 sessionEgress.allowedDomains에 있음(없으면 받기가 프록시에서 거절된다).
 #   profileRevision: 세션 실행기 인사의 profile_revision(env OLIVE_PROFILE_REVISION, 계약 v1 revision 꼴).
 #   body.image: 본체 이미지(D-256, ukyi-app/olive images/body/Containerfile). 관리 설정은 그 이미지 안의 /etc/claude-code에 있다.
 #     함정: 그 자리에 ConfigMap 등을 붙이면 이미지의 관리 설정이 가려진다. CI가 /etc/claude-code 마운트를 거절한다.
 #   body.initPath: 본체 PID 1(본체 init 실행 파일)의 이미지 안 절대 경로. 인자 넷(중계 폴더, 본체 폴더, Claude 실행 파일, 제어 uid)은 차트가 붙인다.
+#     기본값은 ukyi-app/olive README "본체 init의 자리"의 경로다. 이미지의 계약이라 클러스터마다 다르지 않고, 짝인 body.image.digest가 비어 있는
+#     동안에는 렌더가 멈춘다. digest를 넣는 PR이 그 이미지의 README와 이 값을 대조한다. 비우면 켠 렌더가 멈춘다(olive.session.validate).
+#   bodyPort: 제어 env OLIVE_SESSION_BODY("on"·"off"만, 따옴표 필수: 따옴표 없는 off는 YAML에서 false가 되어 스키마가 거절한다).
+#     "on"이면 세션 실행기가 session_start에 hc core·중계·자격 넘기기를 돌린다. 기본 "off"는 session_start를 기록만 하고 자격 값을 버린다.
+#     여기를 "on"으로 바꾸면 세션을 켠 모든 클러스터가 켜지므로 CI(olive-session-pod)가 기본값 "off"를 본다.
+#   fetch: 파드가 뜰 때마다 도는 init(fetch)이 세션 출구 프록시를 거쳐 받는 고정 파일 둘과 그 init의 자원(templates/session-deployment.yaml).
+#     claude는 본체의 /opt/claude/claude(읽기 전용), hc는 제어의 /opt/hc/hc(읽기 전용, env OLIVE_HC_BIN)가 된다. 본체에는 hc를 붙이지 않는다:
+#     hc core와 중계 프로그램은 모두 제어 쪽에서 돈다(ukyi-app/olive src/session/body-port.ts).
+#     꼴은 platform/olive-o10m(O10 측정 차트)의 fetch-hc와 같다. 값 넷(version·url·sha256·size)은 함께 바꾼다. url의 호스트는 sessionEgress.allowedDomains에
+#     있어야 렌더된다. size는 크기 상한이자 대조값이다(curl --max-filesize, 받은 뒤 stat). O10 측정 결과는 지금 판에서 잰 것이라 판을 바꾸면 새 판을 보증하지 않는다.
+#     claude: 공식 배포처 manifest.json의 platforms.linux-x64-musl(D-48·D-257·D-270). 본체 이미지가 musl(Alpine)이라 glibc 배포본(linux-x64)은 돌지 않는다.
+#     hc: herdr-core 릴리스 묶음(D-271). 세션 실행기의 hc 사용(terminal.send 등)은 hc 0.1.23의 schema에 맞춰 쓰였다(olive src/session/body-port.ts).
 #   resources·init.resources·body.resources·store: 작업자 실행기(executors)와 같은 뜻이다. 제어와 본체 limits의 합이 olive-session의
 #     ResourceQuota가 된다. 본체 몫(1 CPU·1Gi)은 O10 측정(첫 화면까지 0.5 CPU·512Mi)보다 넉넉히 둔 [가정]이다(D-206, VM 시험에서 다시 잰다).
 # 세션 자리는 감독 env OLIVE_TARGETS에 넣지 않는다(templates/_helpers.tpl olive.supervisorTargetsJson). 감독은 그 줄이 들어오는 순간
@@ -345,6 +363,7 @@ sessionEgress:
 session:
   enabled: false
   profileRevision: ""
+  bodyPort: "off"
   resources:
     requests:
       cpu: 10m
@@ -360,11 +379,31 @@ session:
       limits:
         cpu: 500m
         memory: 256Mi
+  # 자원: O10 측정의 같은 init(fetch-hc)과 같은 값이다. Claude 파일(약 291MiB)의 sha256을 200m에서 다시 재는 데 수 초 걸린다.
+  # init limits가 제어·본체 limits 합보다 작아야 파드 실효 limits가 olive-limits와 같다(templates/resourcequota.yaml).
+  fetch:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+    claude:
+      version: "2.1.348"
+      url: https://downloads.claude.ai/claude-code-releases/2.1.348/linux-x64-musl/claude
+      sha256: 2d9b5290f3441c2d61791f203172c5691ab391b4b588feb3d41013863ab17351
+      size: 305579144
+    hc:
+      version: "0.1.23"
+      url: https://releases.herdr.dev/core/0.1.23/herdr-core-linux-x86_64.tar.gz
+      sha256: c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d
+      size: 3407044
   body:
     image:
       repository: ""
       digest: ""
-    initPath: ""
+    initPath: /opt/olive/olive-body-init
     resources:
       requests:
         cpu: 10m

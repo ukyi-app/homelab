@@ -1,7 +1,7 @@
 {{- /*
-세션 ns 기본 전부 거부 + 나가는 길 둘(D-251·D-263): 감독 포트(제어가 붙는다, D-55)와 세션 출구 프록시(본체의 모델 호출·통계).
+세션 ns 기본 전부 거부 + 나가는 길 둘(D-251·D-263): 감독 포트(제어가 붙는다, D-55)와 세션 출구 프록시(본체의 모델 호출·통계, init fetch의 받기).
 들어오는 것은 전부 닫는다. DNS는 열지 않는다(templates/networkpolicy-executors.yaml과 같은 이유). 프록시가 이름을 푼다.
-함정: NetworkPolicy는 파드 단위라 제어도 프록시에, 본체도 감독 포트에 닿는다. 프록시는 허용 2곳뿐이고 감독은 mTLS 키가 없는 연결을 받지 않는다.
+함정: NetworkPolicy는 파드 단위라 제어도 프록시에, 본체도 감독 포트에 닿는다. 프록시는 허용 목록(values.yaml sessionEgress.allowedDomains)뿐이고 감독은 mTLS 키가 없는 연결을 받지 않는다.
 노드 로컬 경로(노드 IP의 6443·10250·22)는 막지 못한다(networkpolicy-executors.yaml 머리 주석).
 */}}
 {{- $sup := include "olive.supervisorTarget" . | fromYaml }}
