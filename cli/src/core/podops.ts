@@ -165,7 +165,7 @@ const BOT_SNOWFLAKE = /^[1-9][0-9]{16,19}$/;
 const BOT_RESULTS = new Set([
   "stopped", "already_stopped", "released", "not_stopped", "running_jobs", "status", "unsupported", "usage", "failed",
   "blocked", "already_blocked", "resumed", "not_releasable", "not_waiting", "emergency_stopped", "queue_full",
-  "recorded", "accounts", "switched", "unknown_account", "stop_status", "stop_pending", "unreadable",
+  "recorded", "accounts", "switched", "unknown_account", "stop_status", "stop_pending", "unreadable", "release_pending",
 ]);
 // 봇 계정 이름(봇 src/model-accounts.ts ACCOUNT_NAME와 같다). Infisical 폴더 이름 조각이자 지표 라벨 값이 된다.
 const BOT_ACCOUNT = /^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/;
@@ -193,8 +193,7 @@ function botWords(cmd: BotAdminCommand): string[] {
       if ((cmd.action === "record" || cmd.action === "use") && (cmd.method === "subscription" || cmd.method === "api")) return ["account", cmd.action, id(BOT_ACCOUNT, cmd.account), cmd.method];
       break;
     case "olive-stop":
-      // 보기(status)만 부른다. 걸기·풀기(on·off)는 현관 관리 진입점에서 내고, CLI로 옮기는 일은 D-21(걸기·풀기는 CLI 전용)의 남은 몫이다.
-      if (cmd.action === "status") return ["olive-stop", "status"];
+      if (cmd.action === "status" || cmd.action === "on" || cmd.action === "off") return ["olive-stop", cmd.action];
       break;
   }
   throw new Error("봇 관리 명령이 아니다");
@@ -359,6 +358,24 @@ export function botWrite(exec: Exec, k8s: KubeRead, pollMs = 2_000): BotWrite {
       if (r.exit === 1 && r.result === "unreadable" && r.stop === undefined) return { state: "unreached", why: "unreadable", pod: at };
       if (r.exit === 0 && r.result === "stop_status" && r.stop !== undefined) return { state: "read", stop: r.stop, pod: at };
       return { state: "unreached", why: "failed", pod: at };
+    },
+    frontStopSet(action) {
+      if (action !== "on" && action !== "off") throw new Error("현관 정지 원장 쓰기는 on·off만");
+      let pod: string;
+      try {
+        pod = read.pod();
+      } catch {
+        return { state: "unreached", why: "no-pod", pod: null };
+      }
+      const at = `${BOT_NS}/${pod}`;
+      let r: BotAdminReport;
+      try {
+        r = run(pod, { name: "olive-stop", action });
+      } catch (e) {
+        return { state: "unreached", why: e instanceof ExecTimeout ? "timeout" : "failed", pod: at };
+      }
+      if (r.exit === 64) return { state: "unreached", why: "old-image", pod: at };
+      return { state: "answered", exit: r.exit, result: r.result, stop: r.stop ?? null, pod: at };
     },
     waitWorkerCredentials(want, timeoutSec, method) {
       if (!Number.isInteger(timeoutSec) || timeoutSec < 1 || timeoutSec > 300) throw new Error("기다림은 1~300초다");

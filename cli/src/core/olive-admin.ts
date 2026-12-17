@@ -643,7 +643,7 @@ export function oliveAdminWrite(exec: Exec, readExec: Exec, alive: () => void): 
       const readAt = pinned(readExec, context);
       const writeAt = pinned(exec, context);
       const read = { k8s: kubeRead(readAt), olive: oliveRead(readAt) };
-      return { context, admin: oliveAdminWrite(writeAt, readAt, alive), read, write: { olive: oliveWrite(writeAt, readAt) }, bot: { frontStop: () => (alive(), botWrite(writeAt, read.k8s).frontStop()) } };
+      return { context, admin: oliveAdminWrite(writeAt, readAt, alive), read, write: { olive: oliveWrite(writeAt, readAt) }, bot: { frontStop: () => (alive(), botWrite(writeAt, read.k8s).frontStop()), frontStopSet: (action) => (alive(), botWrite(writeAt, read.k8s).frontStopSet(action)) } };
     },
     target(action: OliveAdminAction, job?: OliveTestJob) {
       alive();

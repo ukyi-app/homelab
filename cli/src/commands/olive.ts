@@ -7,6 +7,7 @@ import { UsageError } from "../core/result";
 import { countPods, lockSummary, podWords, readAll, readFailed, replicasWords, runAction, targetLine, type Action, type Outcome, type TargetView } from "./olive-state";
 import { startAction } from "./olive-start";
 import { stopStatus, stopVerify } from "./olive-stop";
+import { stopOffAction, stopOnAction } from "./olive-stop-write";
 
 const MISSING_WORD: Record<OliveSupervisorMissing["state"], string> = {
   absent: "꺼져 있음(파드 없음)",
@@ -16,8 +17,6 @@ const MISSING_WORD: Record<OliveSupervisorMissing["state"], string> = {
   multiple: "파드가 여럿이라 고르지 않았다",
 };
 
-// 따로 등록된 olive 하위 명령(registry.ts)도 적는다. 시험(olive.test.ts)이 등록 표와 대조한다.
-const UNSUPPORTED = "이 CLI가 지원하는 olive 동작은 status, start, stop status, stop verify이고, 따로 된 명령으로 ledger-init, 시험 클러스터 전용 test-job, release가 있습니다. 정지 걸기·풀기, 노드 확인, 런타임 대조는 아직 지원하지 않습니다.";
 
 // next: 감독 줄이 정한 다음 행동. 없으면 상태마다의 기본이다. target: 감독에 exec한 결과의 대상 줄(exec하지 않았으면 없다).
 type Supervisor = { line: string; status: "ok" | "waiting" | "failed"; next?: string; target?: string };
@@ -145,36 +144,38 @@ function statusAction(verbose: boolean): Action {
 export function makeOlive() {
   return defineCommand({
     path: ["olive"],
-    summary: "올리브 상태와 정지 상태 보기, 켜기",
+    summary: "올리브 상태 보기, 켜기, 정지 걸기·풀기",
     help: {
       about:
-        "올리브의 상태와 비상 정지 상태를 읽어 보여 주고, start로 켭니다. 정지를 걸거나 푸는 명령은 이 CLI에 아직 없습니다. start는 대상 목록에서 start: true인 대상만 켜고, 쓰는 것은 그 네임스페이스의 '켠 적 있음' 표식과 replicas 0 → 1 둘뿐입니다(표식 먼저). 정지 자물쇠가 한 곳이라도 걸려 있거나 읽지 못하면 쓰지 않습니다. start --apply는 쓴 뒤 다시 읽어 판정하고 파드 준비를 기다리지 않습니다. stop verify는 밖에서 실제로 걸린 자물쇠만 판독합니다. 기본 status도 감독 파드 탐색 결과를 표시합니다. 준비된 파드에서는 예정 명령도 표시하며, 감독 프로세스의 상태 응답은 status --apply에서 조회합니다. status --apply는 시작에 kubectl 문맥을 한 번 읽어 대상별 읽기(replicas·자물쇠·파드)와 감독 호출을 모두 그 문맥으로 하고, 문맥을 정하지 못하면 아무것도 읽지 않습니다. 감독에 exec했으면 결과 둘째 줄에 그 문맥과 exec한 감독 파드를 보입니다. status --apply는 같은 문맥으로 현관(봇)의 정지 원장도 읽어 접수 줄로 보입니다. 현관을 읽지 못하면 접수를 확인하지 못함으로 적을 뿐 정지 판정과 종료 코드는 바꾸지 않습니다. 종료 코드는 1 실패·차단 미완·켜기 거절·켜기 미완, 3 대기(status --apply에서 감독이 복원 전이라 상태를 모를 때, start --apply에서 켜 뒀지만 파드가 아직 준비 전일 때), 64 사용법이고, 0의 뜻은 동작마다 다릅니다: status·stop status는 읽은 상태를 보고했다, stop verify는 Kubernetes에서 자물쇠와 파드 소멸까지 확인했다(정지됨, 노드 미확인), start --apply는 다시 읽어 표식·replicas 1·자물쇠 없음·준비된 파드를 확인했다(start 계획은 거절이 아니면 0).",
-      examples: ["homelab olive status", "homelab olive start", "homelab olive stop verify"],
+        "올리브의 상태와 비상 정지 상태를 읽어 보여 주고, start로 켜고, stop on·stop off로 정지를 걸고 풉니다. stop on --apply는 현관(봇) 정지 원장에 정지를 적고(olive-stop on), 적지 못해도 정지 대상 네임스페이스마다 자물쇠(파드 0개 quota)를 걸고 replicas를 0으로 내려 상한까지 지켜본 뒤 접수·차단·소멸을 따로 보고합니다. stop off --apply는 실행 파드 0개·replicas 0·자물쇠 모양을 확인한 뒤 현관 정지 원장에 풀기를 적고(olive-stop off), 적었을 때만 자물쇠를 지웁니다. 자물쇠를 다 지우지 못하면 원장과 자물쇠를 정지로 되돌립니다. stop off는 replicas를 올리지 않습니다(켜기는 start). start는 대상 목록에서 start: true인 대상만 켜고, 쓰는 것은 그 네임스페이스의 '켠 적 있음' 표식과 replicas 0 → 1 둘뿐입니다(표식 먼저). 정지 자물쇠가 한 곳이라도 걸려 있거나 읽지 못하면 쓰지 않습니다. start --apply는 쓴 뒤 다시 읽어 판정하고 파드 준비를 기다리지 않습니다. stop verify는 밖에서 실제로 걸린 자물쇠만 판독합니다. 기본 status도 감독 파드 탐색 결과를 표시합니다. 준비된 파드에서는 예정 명령도 표시하며, 감독 프로세스의 상태 응답은 status --apply에서 조회합니다. status --apply는 시작에 kubectl 문맥을 한 번 읽어 대상별 읽기(replicas·자물쇠·파드)와 감독 호출을 모두 그 문맥으로 하고, 문맥을 정하지 못하면 아무것도 읽지 않습니다. 감독에 exec했으면 결과 둘째 줄에 그 문맥과 exec한 감독 파드를 보입니다. status --apply는 같은 문맥으로 현관(봇)의 정지 원장도 읽어 접수 줄로 보입니다. 현관을 읽지 못하면 접수를 확인하지 못함으로 적을 뿐 정지 판정과 종료 코드는 바꾸지 않습니다. 종료 코드는 1 실패·차단 미완·현관 기록 실패·replicas 미확정·풀기 거절·켜기 거절·켜기 미완, 3 대기(status --apply에서 감독이 복원 전이라 상태를 모를 때, start --apply에서 켜 뒀지만 파드가 아직 준비 전일 때, stop on --apply에서 차단했지만 파드가 아직 남았을 때, stop off --apply에서 자물쇠를 지웠지만 현관 원장이 감독의 풀기 확인을 기다릴 때), 64 사용법이고, 0의 뜻은 동작마다 다릅니다: status·stop status는 읽은 상태를 보고했다, stop verify는 Kubernetes에서 자물쇠와 파드 소멸까지 확인했다(정지됨, 노드 미확인), stop on --apply는 현관 원장 정지와 자물쇠·replicas 0·파드 소멸까지 확인했다(노드 미확인), stop off --apply는 현관 원장 풀림과 자물쇠 없음을 확인했다, start --apply는 다시 읽어 표식·replicas 1·자물쇠 없음·준비된 파드를 확인했다(start·stop on·stop off 계획은 거절이 아니면 0).",
+      examples: ["homelab olive status", "homelab olive start", "homelab olive stop on --apply"],
       actions: [
         { name: "status", about: "정지 여부·replicas·자물쇠·실행 파드 보기" },
         { name: "start", about: "켜기(표식을 쓰고 replicas 0 → 1)" },
+        { name: "stop", target: "on", about: "정지 걸기(현관 원장, 자물쇠, replicas 0)" },
+        { name: "stop", target: "off", about: "정지 풀기(현관 원장에 적은 뒤 자물쇠 지우기, 켜지는 않음)" },
         { name: "stop", target: "status", about: "정지 상태 보기" },
         { name: "stop", target: "verify", about: "Kubernetes에서 실행 파드 소멸 확인(노드 확인 없음)" },
       ],
     },
-    // start --apply가 쓰고, status --apply가 감독 파드에 exec해서(쓰기로 판정) --apply를 받아야 한다.
+    // start·stop on·stop off --apply가 쓰고, status --apply가 감독 파드에 exec해서(쓰기로 판정) --apply를 받아야 한다.
     kind: "change",
     args: [
-      // on·off는 받기만 하고 run에서 고정 안내와 함께 64로 거절한다. 공통 파서의 "형식이 아니다"로는 지원하지 않는 동작인지 알 수 없다.
       { name: "action", required: true, help: "동작(아래 동작 목록)", pattern: /status|stop|start/ },
-      { name: "sub", required: false, help: "stop의 동작(status, verify)", pattern: /status|verify|on|off/ },
+      { name: "sub", required: false, help: "stop의 동작(on, off, status, verify)", pattern: /status|verify|on|off/ },
     ],
     flags: [{ name: "verbose", kind: "bool", help: "대상별 줄까지 보기" }],
     async run(ctx, input) {
       const action = input.args.action as string;
       const sub = input.args.sub;
       const verbose = input.flags.verbose === true;
-      if (action === "stop" && (sub === "on" || sub === "off")) throw new UsageError(UNSUPPORTED);
-      if (action === "stop" && sub === undefined) throw new UsageError("stop 뒤에 status, verify 중 하나를 준다");
+      if (action === "stop" && sub === undefined) throw new UsageError("stop 뒤에 on, off, status, verify 중 하나를 준다");
       if (action !== "stop" && sub !== undefined) throw new UsageError(`${action}에는 뒤 인자를 주지 않는다`);
-      if (action === "stop" && input.apply) throw new UsageError(`stop ${sub}는 읽기 동작이라 --apply를 받지 않는다`);
+      if (action === "stop" && (sub === "status" || sub === "verify") && input.apply) throw new UsageError(`stop ${sub}는 읽기 동작이라 --apply를 받지 않는다`);
       if (action === "status") return runAction(ctx, statusAction(verbose));
       if (action === "start") return runAction(ctx, startAction(verbose));
+      if (sub === "on") return runAction(ctx, stopOnAction(verbose));
+      if (sub === "off") return runAction(ctx, stopOffAction(verbose));
       if (sub === "status") return runAction(ctx, stopStatus(verbose));
       return runAction(ctx, stopVerify(verbose));
     },
