@@ -111,6 +111,8 @@ cluster:
   #   frontDoor가 false면 넘기지 않는다. 둘은 서로 다르고 지시 서명 키(supervisorSigningPublicKeyPem)와도 다른 새 키다(세 쌍 중 하나라도 같으면 차트가 멈춘다).
   # sessionEgress: 세션 파드 전용 출구 프록시(D-263, platform/olive/values.yaml sessionEgress). true면 올리브 차트가 ns olive-egress에 Envoy 하나를 띄운다.
   #   세션 파드가 없는 동안에는 받을 연결이 없으므로 false로 둔다. 따옴표 없는 true·false만 받는다(templates/cluster-check.yaml).
+  # session: 세션 파드(platform/olive/values.yaml session). true면 올리브 차트가 ns olive-session에 replicas 0의 세션 파드와 그 재료를 낸다.
+  #   켜려면 sessionEgress·pki도 켜져 있고 본체 이미지 digest 등이 차트 값에 있어야 한다(없으면 olive Application 렌더가 멈춘다). 따옴표 없는 true·false만 받는다.
   olive:
     enabled: false
     pki:
@@ -126,6 +128,7 @@ cluster:
     roleImages: {}
     roleProfiles: {}
     sessionEgress: false
+    session: false
     frontDoor: false
     frontDoorSigningPublicKeyPem: ""
     supervisorV2SigningPublicKeyPem: ""

@@ -1,0 +1,220 @@
+{{- /*
+세션 파드(O10, D-254~D-269). targets.yaml의 kind session 줄 하나이고 session.enabled가 false면 olive.targets가 그 줄을 빼서 아무것도 내지 않는다.
+작업자 실행기 파드(templates/executor-deployments.yaml)와 같은 꼴이다: replicas 0(D-38, 켜기는 CLI), Recreate, 세대 표식 init, 94에만 파드 전체 재시작.
+
+컨테이너 둘. 제어 control(olive 이미지의 세션 실행기, uid 65532)이 TLS·효과 서명 키·저장소 PVC·세대 표식을 쥐고, 본체 body(본체 이미지,
+uid·gid 10002)는 그중 어느 것도 붙이지 않는다. 둘 사이의 길은 relay 폴더(제어 쓰기·본체 읽기 전용)의 경로 유닉스 소켓뿐이다(J7, D-259).
+읽기 전용 마운트에서도 유닉스 소켓 connect는 된다(O10 측정). 경계는 마운트와 PID 공간이다: shareProcessNamespace를 두지 않는다.
+hostUsers를 두지 않는다: 자격 소켓은 SO_PEERCRED의 상대 uid(10002)로 본체를 가리는데, 그 대조는 두 컨테이너가 같은 user namespace일 때만 성립한다.
+CI(tools/ci/olive.ts olive-session-pod)가 컨테이너 uid, 볼륨 권한, egress 줄, /etc/claude-code 마운트 없음, 감독 OLIVE_TARGETS에 세션 줄 없음을 본다.
+
+본체 포트는 꺼 둔다(OLIVE_SESSION_BODY off). 켜면 제어가 hc core를 띄우는데 hc 실행 파일을 파드에 넣는 길(OLIVE_HC_BIN)이 아직 없다.
+꺼진 동안 제어는 session_start를 기록만 하고 자격 값은 받는 즉시 0으로 채워 버린다. 본체 init은 자격 소켓을 기다린다.
+함정: Recreate·replicas 0·1·세대 표식 겹침의 조건은 작업자 실행기와 같다(templates/executor-deployments.yaml 머리 주석).
+*/}}
+{{- $sup := include "olive.supervisorTarget" . | fromYaml }}
+{{- range (include "olive.targets" . | fromYaml).items }}
+{{- if eq .kind "session" }}
+{{- $s := $.Values.session }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .deployment }}
+  namespace: {{ .namespace }}
+  labels:
+    {{- include "olive.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  # Git 값은 늘 0이다(D-38). 켜는 것은 CLI이고 targets.yaml의 start가 true인 대상만 켠다.
+  replicas: 0
+  # 한 파드씩. 두 파드가 겹치면 olive-limits에 걸리고 세대 표식(D-50)과 저장소(RWO)가 겹친다.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "olive.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "olive.labels" . | nindent 8 }}
+    spec:
+      {{- include "olive.podSecurity" . | nindent 6 }}
+      # 본체 init은 SIGTERM 뒤 5초 안에 끝난다(J3). 제어도 core를 5초 유예로 끝낸다.
+      terminationGracePeriodSeconds: 10
+      # 세대 표식(D-50·D-51)을 파드가 (다시) 뜰 때마다 새로 쓴다. 작업자 실행기와 같은 진입점이다.
+      # 함정: 그 진입점은 표식보다 먼저 대리를 /opt/olive-agent에 놓고, 그 폴더가 없으면 91로 끝난다. 세션은 대리를 쓰지 않지만 agent-bin을 init에만 붙인다.
+      initContainers:
+        - name: olive-init
+          image: {{ include "olive.image" $ }}
+          command: ["bun", "src/main/agent-install.ts"]
+          {{- include "olive.containerSecurity" . | nindent 10 }}
+          resources:
+            {{- toYaml $s.init.resources | nindent 12 }}
+          volumeMounts:
+            - name: agent-bin
+              mountPath: /opt/olive-agent
+            - name: olive-generation
+              mountPath: /opt/olive-generation
+      containers:
+        - name: control
+          image: {{ include "olive.image" $ }}
+          command: ["bun", "src/main/session-executor.ts"]
+          # 94(session_stop을 적음, 규칙 확인)에만 파드 전체를 다시 띄워 init이 새 표식을 쓴다. 70·71 등은 제어만 다시 뜬다(kubelet 지연, D-258).
+          # 기능 게이트 함정은 templates/executor-deployments.yaml과 같다.
+          restartPolicy: Always
+          restartPolicyRules:
+            - action: RestartAllContainers
+              exitCodes:
+                operator: In
+                values: [94]
+          # 이름은 ukyi-app/olive README "세션 실행기 진입점"의 환경 표와 같다. 하나라도 빠지면 81이다.
+          env:
+            - name: OLIVE_INSTANCE
+              value: {{ include "olive.instance" . | quote }}
+            - name: OLIVE_POLICY_REVISION
+              value: {{ include "olive.policyRevision" $ | quote }}
+            - name: OLIVE_PROFILE_REVISION
+              value: {{ $s.profileRevision | quote }}
+            - name: OLIVE_SIGNING_KEY_FILE
+              value: {{ printf "%s/%s" (include "olive.effectKey.dir" .) (include "olive.effectKey.key" .) | quote }}
+            - name: OLIVE_SUPERVISOR_ADDR
+              value: {{ printf "%s:%d" $.Values.supervisor.clusterIP (int $.Values.supervisor.port) | quote }}
+            - name: OLIVE_SUPERVISOR_SERVER_NAME
+              value: {{ printf "supervisor.%s.svc" $sup.namespace | quote }}
+            - name: OLIVE_SUPERVISOR_URI
+              value: {{ include "olive.pki.uri" $sup | quote }}
+            # 볼륨 바로 아래가 아니라 그 아래 store다(executor-deployments.yaml과 같은 이유: local-path 폴더는 0777).
+            - name: OLIVE_STORE_DIR
+              value: {{ printf "%s/store" $s.store.mountPath | quote }}
+            - name: OLIVE_TLS_DIR
+              value: /run/olive/tls
+            - name: OLIVE_TRUST_DIR
+              value: /run/olive/trust
+            - name: OLIVE_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            - name: OLIVE_SESSION_BODY
+              value: "off"
+            # 본체 포트를 켰을 때만 읽는다. 아래 relay·sessions-ctl 마운트와 같은 경로다.
+            - name: OLIVE_RELAY_DIR
+              value: /run/olive/relay
+            - name: OLIVE_SESSION_DIR
+              value: /s
+          {{- include "olive.containerSecurity" . | nindent 10 }}
+          resources:
+            {{- include "olive.resources" (dict "root" $ "target" .) | nindent 12 }}
+          volumeMounts:
+            - name: tls
+              mountPath: /run/olive/tls
+              readOnly: true
+            - name: trust
+              mountPath: /run/olive/trust
+              readOnly: true
+            # 효과 서명 키·저장소·세대 표식은 제어에만 붙인다. 본체에서 도는 모델이 실행기 행세를 하거나 표식·영수증을 고치지 못하게.
+            - name: effect-signing
+              mountPath: {{ include "olive.effectKey.dir" . }}
+              readOnly: true
+            - name: store
+              mountPath: {{ $s.store.mountPath }}
+            - name: olive-generation
+              mountPath: /opt/olive-generation
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            # 제어가 소켓(자격·중계)을 만드는 자리라 쓰기다. 본체에는 읽기 전용으로 붙는다.
+            - name: relay
+              mountPath: /run/olive/relay
+            # core의 HOME·TMPDIR이 실행마다 생기는 제어 전용 폴더.
+            - name: sessions-ctl
+              mountPath: /s
+        # 본체. 프로브·lifecycle·ports를 두지 않는다(kubelet이 이 컨테이너 안에서 무엇도 실행하지 않게, D-74와 같은 이유).
+        # 관리 설정은 이미지 안 /etc/claude-code다(D-256). 그 자리에 무엇도 붙이지 않는다.
+        - name: body
+          image: {{ include "olive.session.bodyImage" $ }}
+          # 본체 init의 인자 넷: 중계 폴더, 본체 폴더, Claude 실행 파일, 소켓을 연 쪽이어야 하는 제어 uid(SO_PEERCRED).
+          command:
+            - {{ $s.body.initPath | quote }}
+            - /run/olive/relay
+            - /b
+            - /opt/claude/claude
+            - "65532"
+          env:
+            # 본체 쪽 바깥 길은 이 프록시 하나다(D-263). 세션 ns에는 DNS가 없어 Service 고정 주소로 준다.
+            - name: HTTPS_PROXY
+              value: {{ include "olive.sessionEgress.proxyURL" $ | quote }}
+            # 본체 init은 Bun을 컴파일한 파일이라 executor-deployments.yaml의 역할 컨테이너와 같은 이유로 빈 값으로 덮는다.
+            - name: BUN_OPTIONS
+              value: ""
+            - name: BUN_BE_BUN
+              value: ""
+            - name: LD_PRELOAD
+              value: ""
+          securityContext:
+            runAsUser: 10002
+            runAsGroup: 10002
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml $s.body.resources | nindent 12 }}
+          volumeMounts:
+            - name: relay
+              mountPath: /run/olive/relay
+              readOnly: true
+            # 실행마다 home·work·tmp가 생기는 본체 폴더. 이미지의 /b 자리를 그대로 쓴다.
+            - name: sessions-body
+              mountPath: /b
+      volumes:
+        # 0444(십진 292)의 이유는 templates/executor-deployments.yaml과 같다(fsGroup 없음, 제어에만 붙음).
+        - name: tls
+          secret:
+            secretName: olive-tls
+            defaultMode: 292
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+        - name: trust
+          configMap:
+            name: olive-trust
+            defaultMode: 292
+        - name: effect-signing
+          secret:
+            secretName: {{ include "olive.effectKey.secretName" . }}
+            defaultMode: 292
+            items:
+              - key: {{ include "olive.effectKey.key" . }}
+                path: {{ include "olive.effectKey.key" . }}
+        - name: store
+          persistentVolumeClaim:
+            claimName: executor-store
+        - name: olive-generation
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        # init의 대리 설치 자리(위 init 주석). 디스크 매체다: Memory면 약 104MiB가 메모리 상한에 든다.
+        - name: agent-bin
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        # 소켓 파일과 실행마다의 하위 폴더만 두는 자리.
+        - name: relay
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        # 세션 폴더(D-264: emptyDir, CronJob 없음). 정지(replicas 0)면 파드와 함께 사라진다. 넘으면 kubelet이 파드를 쫓아낸다 [가정].
+        - name: sessions-ctl
+          emptyDir:
+            sizeLimit: 512Mi
+        - name: sessions-body
+          emptyDir:
+            sizeLimit: 1Gi
+{{- end }}
+{{- end }}

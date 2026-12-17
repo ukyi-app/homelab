@@ -141,9 +141,9 @@ supervisor:
   registry:
     key: EXECUTOR_REGISTRY
     environment: ""
-  # 감독 포트로 들어올 수 있는 네임스페이스 가운데 이 차트가 만들지 않는 것(세션 olive-session, 작성 sandbox).
-  # 이 차트의 실행기 네임스페이스(targets.yaml의 kind executor)는 자동으로 들어가고, 현관 ns는 frontDoor.live일 때만 frontDoor.namespace에서 들어간다.
-  # 지금 비운 이유: 그쪽 클라이언트가 아직 없고, 열어 두면 붙을 코드가 생기기 전에 길부터 생긴다. 각 티켓(O10, O13)의 PR이 자기 이름을 더한다.
+  # 감독 포트로 들어올 수 있는 네임스페이스 가운데 이 차트가 만들지 않는 것(작성 sandbox).
+  # 이 차트의 실행기 네임스페이스(targets.yaml의 kind executor)는 자동으로 들어가고, 세션 ns는 session.enabled일 때만, 현관 ns는 frontDoor.live일 때만 들어간다.
+  # 지금 비운 이유: 그쪽 클라이언트가 아직 없고, 열어 두면 붙을 코드가 생기기 전에 길부터 생긴다. 작성 티켓(O13)의 PR이 자기 이름을 더한다.
   extraClientNamespaces: []
   # mTLS 인증서 Secret. pki.enabled면 이름은 olive-tls로 고정이고 여기는 비워 둔다(cert-manager가 쓰는 출력이라 다른 Secret을 덮지 못하게 한다).
   # pki를 끈 채 미리 만든 Secret을 읽을 때만 이름을 적는다. 둘 다 아니면 볼륨을 붙이지 않는다.
@@ -325,6 +325,57 @@ sessionEgress:
   allowedDomains:
     - api.anthropic.com
     - http-intake.logs.us5.datadoghq.com
+
+# 세션 파드(O10, D-254~D-269, templates/session-deployment.yaml). targets.yaml의 kind session 줄(ns olive-session, Deployment session)을
+# 이 차트가 선언하되, enabled가 false면 그 줄의 리소스(ns·SA·Deployment·PVC·인증서·ExternalSecret·한도·NetworkPolicy)를 하나도 내지 않는다
+# (templates/_helpers.tpl olive.targets가 그 줄을 뺀다). 파드는 컨테이너 둘이다: 제어(olive 이미지의 세션 실행기, uid 65532)와
+# 본체(본체 이미지, uid·gid 10002). 둘 사이의 길은 중계 폴더(relay, 제어 쓰기·본체 읽기 전용)의 경로 유닉스 소켓뿐이다.
+#   enabled: 기본 false. root는 클러스터 값 cluster.olive.session이 true일 때만 true를 넘긴다(platform/root/templates/olive.yaml).
+#     여기를 true로 바꾸면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts olive-session-pod)가 기본값 false를 본다.
+#   켜면 렌더가 아래를 요구하고 없으면 멈춘다(templates/_helpers.tpl olive.session.validate): pki.enabled와 신뢰 묶음(세션 실행기는 TLS·신뢰
+#     경로가 없으면 81로 끝난다), sessionEgress.enabled(본체의 바깥 길이 그 프록시 하나다), profileRevision, body.image의 repository·digest, body.initPath.
+#   profileRevision: 세션 실행기 인사의 profile_revision(env OLIVE_PROFILE_REVISION, 계약 v1 revision 꼴).
+#   body.image: 본체 이미지(D-256, ukyi-app/olive images/body/Containerfile). 관리 설정은 그 이미지 안의 /etc/claude-code에 있다.
+#     함정: 그 자리에 ConfigMap 등을 붙이면 이미지의 관리 설정이 가려진다. CI가 /etc/claude-code 마운트를 거절한다.
+#   body.initPath: 본체 PID 1(본체 init 실행 파일)의 이미지 안 절대 경로. 인자 넷(중계 폴더, 본체 폴더, Claude 실행 파일, 제어 uid)은 차트가 붙인다.
+#   resources·init.resources·body.resources·store: 작업자 실행기(executors)와 같은 뜻이다. 제어와 본체 limits의 합이 olive-session의
+#     ResourceQuota가 된다. 본체 몫(1 CPU·1Gi)은 O10 측정(첫 화면까지 0.5 CPU·512Mi)보다 넉넉히 둔 [가정]이다(D-206, VM 시험에서 다시 잰다).
+# 세션 자리는 감독 env OLIVE_TARGETS에 넣지 않는다(templates/_helpers.tpl olive.supervisorTargetsJson). 감독은 그 줄이 들어오는 순간
+# 세션 박자를 돌리므로 그 문은 켜는 PR이 따로 연다. CI(olive-session-pod)가 OLIVE_TARGETS에 세션 줄이 없음을 본다.
+session:
+  enabled: false
+  profileRevision: ""
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  init:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  body:
+    image:
+      repository: ""
+      digest: ""
+    initPath: ""
+    resources:
+      requests:
+        cpu: 10m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+  store:
+    storageClassName: local-retain
+    size: 256Mi
+    mountPath: /var/lib/olive-executor
 
 # 복구 스위치(설계 C.6.4 "클러스터 유실 + Infisical 장애"). root가 cluster.restore.externalSecrets: false일 때만 false로 넘긴다.
 # 끄면 이 차트의 ExternalSecret과 Store를 내지 않는다. 같은 이름의 Secret은 사람이 손으로 만든다(restore.md 3절 U40).

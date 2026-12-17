@@ -76,6 +76,11 @@
 {{- if not (kindIs "bool" $sessionEgress) }}
 {{- fail (printf "cluster.olive.sessionEgress는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $sessionEgress (kindOf $sessionEgress)) }}
 {{- end }}
+{{- /* templates/olive.yaml이 참·거짓으로만 읽어 문자열 "false"가 세션 파드를 켠다. 그래서 bool만 받는다. */}}
+{{- $session := dig "olive" "session" false $cluster }}
+{{- if not (kindIs "bool" $session) }}
+{{- fail (printf "cluster.olive.session은 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $session (kindOf $session)) }}
+{{- end }}
 {{- $frontDoor := dig "olive" "frontDoor" false $cluster }}
 {{- if not (kindIs "bool" $frontDoor) }}
 {{- fail (printf "cluster.olive.frontDoor는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $frontDoor (kindOf $frontDoor)) }}

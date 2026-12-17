@@ -5,7 +5,7 @@
 #
 # 칸:
 #   id: 대상의 이름. 차트 값(values.yaml executors.<id>)과 인증서 신원(URI SAN)이 이 값을 쓴다. 계약의 역할 이름이 아니다(role).
-#   kind: supervisor 또는 executor. 차트가 어느 모양(감독, 작업자 실행기)으로 만들지 고른다.
+#   kind: supervisor·executor·session·writer. platform/olive는 앞의 셋(감독, 작업자 실행기, 세션 파드)을 만든다.
 #   roles: kind executor인 줄에만 둔다. 그 대상이 맡을 수 있는 계약 v1 역할 이름의 목록(D-64 등록표). 길이를 막지 않는다.
 #   role: kind executor인 줄에만 둔다. 이 실행기(와 그 서명 키)에 배정한 역할 하나이고 roles 안의 값이다. 차트가 이 값을 실행기의
 #     역할 env(OLIVE_ROLE)로 넘기고 역할 이미지(values.yaml roleImages)를 고른다. 실행기는 대상 id를 역할로 옮기지 않는다.
@@ -50,13 +50,14 @@ targets:
     start: false
     roles: [isolated_reader]
     role: isolated_reader
-  # 세션 파드(O10). 네임스페이스는 supervisor.md §1.1의 초안이고 Deployment 이름은 O10이 정한다. 그 PR이 이 줄을 고친다.
+  # 세션 파드(O10). 이 차트가 선언하지만 값 session.enabled(root의 cluster.olive.session)가 false인 클러스터에는 리소스가 하나도 없다
+  # (templates/_helpers.tpl olive.targets). 감독 env OLIVE_TARGETS에는 켜도 들어가지 않는다(세션 박자를 여는 문은 따로다).
   # 정지는 리소스가 생기기 전부터 대상이다. 네임스페이스가 없으면 없음으로 보고한다. 세션 네임스페이스만 있고 Deployment가 없으면 파드를 식별할 수 없어 두 stop 조회는 1을 반환한다.
   - id: session
     kind: session
     namespace: olive-session
     deployment: session
-    declaredBy: ""
+    declaredBy: platform/olive
     stop: true
     start: false
   # 코드 작성 작업자(platform/sandbox의 작업 레인). 자물쇠는 sandbox 네임스페이스 전체라 대화·리뷰 작업자(worker)도 함께 막는다.
