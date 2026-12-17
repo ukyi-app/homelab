@@ -92,6 +92,7 @@ cluster:
   #   함정: 켜도 VM 봇은 원장 디스크(위 deletionLedger 주석, vm.md 2절)가 VM 안에 마운트돼 있지 않으면 뜨지 않는다.
   # sessionEgress(values-prod.yaml 주석): 세션 파드가 꺼져 있는 동안에는 받을 연결이 없어 false다. 켜는 PR은 세션 파드 시험(D-251 확인)과 함께 낸다.
   # session(values-prod.yaml 주석): 본체 이미지가 아직 레지스트리에 없어 false다. 켜는 PR이 sessionEgress와 함께 켠다.
+  # sessionBody·sessionTarget(values-prod.yaml 주석): session이 꺼져 있어 false다. 켜는 차례는 sessionEgress → session → sessionBody → sessionTarget이다.
   # ledgerCopy·ledgerCopyBucket(values-prod.yaml 주석): 켜기 전 조건(작업 진입점이 든 olive 이미지, VM 버킷·토큰, Infisical(dev) 키 셋)을 채우는 PR이 켠다.
   #   운영 버킷과 나눈다(시험 장부 사본이 운영 사본 목록에 섞이지 않게, DB 백업의 homelab-backups-vm과 같은 이유).
   olive:
@@ -146,6 +147,8 @@ cluster:
         credentialEnv: CLAUDE_CODE_OAUTH_TOKEN
     sessionEgress: false
     session: false
+    sessionBody: false
+    sessionTarget: false
     frontDoor: false
     frontDoorSigningPublicKeyPem: ""
     supervisorV2SigningPublicKeyPem: ""

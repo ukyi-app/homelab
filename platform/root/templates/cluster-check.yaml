@@ -81,6 +81,30 @@
 {{- if not (kindIs "bool" $session) }}
 {{- fail (printf "cluster.olive.session은 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $session (kindOf $session)) }}
 {{- end }}
+{{- /* 세션 스위치 넷의 차례(D-263·O26). templates/olive.yaml이 넷 모두 참·거짓으로만 읽어 문자열 "false"도 켬이 된다. 그래서 bool만 받는다.
+  - sessionEgress: 세션 파드의 바깥 길(출구 프록시). 혼자 켜도 된다.
+  - session: 세션 파드. 올리브·발급 기관(세션 실행기 leaf)과 출구 프록시가 켜져 있어야 한다. 차트의 required로 미루면 올리브만 실패한다.
+  - sessionBody: 본체 포트(session.bodyPort "on"). 세션 파드가 없으면 받을 곳이 없다.
+  - sessionTarget: 감독 OLIVE_TARGETS의 세션 줄. 넣는 순간 감독이 세션 박자를 돌려 세션 실행기에 시작을 보낸다. 본체 포트가 꺼진 실행기는
+    session_start를 기록만 하고 자격 값을 버려 세션이 서지 않으므로, 앞의 셋이 모두 켜진 뒤에만 켠다.
+  같은 차례를 차트(platform/olive/templates/_helpers.tpl olive.session.switches)가 값에서 다시 본다. */}}
+{{- $sessionBody := dig "olive" "sessionBody" false $cluster }}
+{{- if not (kindIs "bool" $sessionBody) }}
+{{- fail (printf "cluster.olive.sessionBody는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $sessionBody (kindOf $sessionBody)) }}
+{{- end }}
+{{- $sessionTarget := dig "olive" "sessionTarget" false $cluster }}
+{{- if not (kindIs "bool" $sessionTarget) }}
+{{- fail (printf "cluster.olive.sessionTarget는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $sessionTarget (kindOf $sessionTarget)) }}
+{{- end }}
+{{- if and $session (not (and $oliveOn $pkiOn $sessionEgress)) }}
+{{- fail (printf "cluster.olive.session은 cluster.olive.enabled·pki.enabled·sessionEgress가 모두 true일 때만 켠다(지금 %v, %v, %v). 세션 실행기 인증서는 올리브 발급 기관이 내고, 바깥 길은 출구 프록시 하나다" $oliveOn $pkiOn $sessionEgress) }}
+{{- end }}
+{{- if and $sessionBody (not $session) }}
+{{- fail "cluster.olive.sessionBody는 cluster.olive.session이 true일 때만 켠다. 본체 포트는 세션 파드의 제어 컨테이너 값이다" }}
+{{- end }}
+{{- if and $sessionTarget (not (and $session $sessionEgress $sessionBody)) }}
+{{- fail (printf "cluster.olive.sessionTarget는 cluster.olive.session·sessionEgress·sessionBody가 모두 true일 때만 켠다(지금 %v, %v, %v). 감독은 세션 줄이 들어오는 순간 세션 박자를 돌린다" $session $sessionEgress $sessionBody) }}
+{{- end }}
 {{- /* templates/olive.yaml이 참·거짓으로만 읽어 문자열 "false"가 장부 사본 작업을 켠다. 그래서 bool만 받는다.
 작업은 올리브 발급 기관의 leaf로 감독에 붙어(D-266) 올리브·발급 기관이 함께 켜진 클러스터에서만 켠다. 차트의 required로 미루면 올리브만 실패한다. */}}
 {{- $ledgerCopy := dig "olive" "ledgerCopy" false $cluster }}

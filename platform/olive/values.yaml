@@ -348,7 +348,13 @@ sessionEgress:
 #     동안에는 렌더가 멈춘다. digest를 넣는 PR이 그 이미지의 README와 이 값을 대조한다. 비우면 켠 렌더가 멈춘다(olive.session.validate).
 #   bodyPort: 제어 env OLIVE_SESSION_BODY("on"·"off"만, 따옴표 필수: 따옴표 없는 off는 YAML에서 false가 되어 스키마가 거절한다).
 #     "on"이면 세션 실행기가 session_start에 hc core·중계·자격 넘기기를 돌린다. 기본 "off"는 session_start를 기록만 하고 자격 값을 버린다.
-#     여기를 "on"으로 바꾸면 세션을 켠 모든 클러스터가 켜지므로 CI(olive-session-pod)가 기본값 "off"를 본다.
+#     여기를 "on"으로 바꾸면 세션을 켠 모든 클러스터가 켜지므로 CI(olive-session-pod)가 기본값 "off"를 본다. root는 클러스터 값
+#     cluster.olive.sessionBody가 true일 때만 "on"을 넘긴다. enabled가 false인데 "on"이면 렌더가 멈춘다(olive.session.switches).
+#   supervisorTarget: 감독 env OLIVE_TARGETS에 세션 줄({target, namespace, roles: [session]})을 넣는 문. 감독은 그 줄과 등록표의 활성 세션 실행기
+#     줄, 고정 계정 하나(supervisor.account)가 모두 있을 때 세션 박자를 돌려 세션 실행기에 session_start를 보낸다(ukyi-app/olive
+#     src/supervisor/dispatch/session-loop.md "켜지는 조건"). 기본 false. root는 클러스터 값 cluster.olive.sessionTarget이 true일 때만 넘긴다.
+#     enabled·sessionEgress.enabled가 true이고 bodyPort가 "on"일 때만 받고 아니면 렌더가 멈춘다(olive.session.switches): 본체 포트가 꺼진 실행기는
+#     시작을 받아도 세션을 세우지 않는다. 여기를 true로 바꾸면 세션을 켠 모든 클러스터가 켜지므로 CI(olive-session-pod)가 기본값 false를 본다.
 #   fetch: 파드가 뜰 때마다 도는 init(fetch)이 세션 출구 프록시를 거쳐 받는 고정 파일 둘과 그 init의 자원(templates/session-deployment.yaml).
 #     claude는 본체의 /opt/claude/claude(읽기 전용), hc는 제어의 /opt/hc/hc(읽기 전용, env OLIVE_HC_BIN)가 된다. 본체에는 hc를 붙이지 않는다:
 #     hc core와 중계 프로그램은 모두 제어 쪽에서 돈다(ukyi-app/olive src/session/body-port.ts).
@@ -358,12 +364,13 @@ sessionEgress:
 #     hc: herdr-core 릴리스 묶음(D-271). 세션 실행기의 hc 사용(terminal.send 등)은 hc 0.1.23의 schema에 맞춰 쓰였다(olive src/session/body-port.ts).
 #   resources·init.resources·body.resources·store: 작업자 실행기(executors)와 같은 뜻이다. 제어와 본체 limits의 합이 olive-session의
 #     ResourceQuota가 된다. 본체 몫(1 CPU·1Gi)은 O10 측정(첫 화면까지 0.5 CPU·512Mi)보다 넉넉히 둔 [가정]이다(D-206, VM 시험에서 다시 잰다).
-# 세션 자리는 감독 env OLIVE_TARGETS에 넣지 않는다(templates/_helpers.tpl olive.supervisorTargetsJson). 감독은 그 줄이 들어오는 순간
-# 세션 박자를 돌리므로 그 문은 켜는 PR이 따로 연다. CI(olive-session-pod)가 OLIVE_TARGETS에 세션 줄이 없음을 본다.
+# 세션 자리는 supervisorTarget이 true일 때만 감독 env OLIVE_TARGETS에 넣는다(templates/_helpers.tpl olive.supervisorTargetsJson).
+# CI(olive-session-pod)가 OLIVE_TARGETS의 세션 줄 수를 그 값과 대조한다(켬이면 정확히 하나, 끔이면 0).
 session:
   enabled: false
   profileRevision: ""
   bodyPort: "off"
+  supervisorTarget: false
   resources:
     requests:
       cpu: 10m
@@ -418,8 +425,9 @@ session:
 
 # 감독 장부의 R2 사본 정기 작업(D-204·D-266~D-269, templates/ledger-copy.yaml). ns olive-ledger-copy에 CronJob 하나와 그 인증서·자격·정책을 낸다.
 # 작업은 장부 볼륨을 붙이지 않는다. 감독 포트로 붙어 사본을 받는다: 장부(PVC ledger, RWO local)는 olive-control의 감독 파드만 붙이고, 장부 파일은
-# locking_mode=EXCLUSIVE라 다른 프로세스는 읽지도 못한다. 감독이 장부의 createSnapshot으로 뜬 사본을 연결로 흘리고, 작업이 R2에 올린 뒤 해시를
-# 대조해 확인을 보내면 감독이 로컬 사본을 지운다(D-266). 감독이 꺼져 있으면 작업은 돌지만 새 사본은 생기지 않는다.
+# locking_mode=EXCLUSIVE라 다른 프로세스는 읽지도 못한다. 감독이 메모리로 뜬 사본을 연결로 흘리고(감독 디스크에 사본 파일을 남기지 않는다),
+# 작업이 크기·sha256을 대조한 뒤 R2에 올려 되읽어 대조한다(D-266, ukyi-app/olive src/ledger-copy/). 감독이 꺼져 있으면 작업은 112로 끝나고
+# 새 사본은 생기지 않는다. 감독은 env OLIVE_LEDGER_COPY_NAMESPACE가 있을 때만 사본을 내주고, 이 차트는 enabled일 때만 그 env를 넣는다.
 # 왜 실행 ns 밖인가: 실행 ns에는 targets.yaml 대상 밖의 워크로드를 두지 않고(CI olive-isolation), 감독 limits와 같은 olive-control 쿼터를
 #   ledger-init의 상호 배제가 쓰며, 정지 자물쇠가 걸린 동안에도 사본은 떠야 한다. 감독 파드에 R2 자격·egress가 생기지 않는다(D-266).
 #   enabled: 기본 false. root는 클러스터 값 cluster.olive.ledgerCopy가 true일 때만 true와 bucket을 넘긴다(platform/root/templates/olive.yaml).

@@ -71,19 +71,40 @@ env OLIVE_ROLE과 역할 이미지가 이 값을 쓴다. 실행기는 대상 id�
 {{- end }}
 
 {{/*
-감독 env OLIVE_TARGETS(등록표·배정의 대상 표). 받는 값: root. targets.yaml의 kind executor 줄마다 {target, namespace, roles}이고
-세션 줄은 session.enabled여도 넣지 않는다. 감독은 세션 자리가 이 표에 들어오는 순간 세션 박자를 돌리므로 그 문은 따로 연다(CI olive-session-pod).
+감독 env OLIVE_TARGETS(등록표·배정의 대상 표). 받는 값: root. targets.yaml의 kind executor 줄마다 {target, namespace, roles}이고,
+session.supervisorTarget이 true일 때만 세션 줄 {target, namespace, roles: [session]}을 targets.yaml 차례대로 더한다. 감독은 세션 자리가 이 표에
+들어오는 순간 세션 박자를 돌리므로 그 문은 따로 연다(값 차례는 olive.session.switches, CI olive-session-pod).
 target은 대상 id다(인스턴스 이름과 같은 값, olive.instance). 같은 파일에서 만들어 실행기 Deployment와 따로 적은 목록이 없다.
 toJson은 키를 정렬한다(namespace, roles, target). CI가 같은 차례의 문자열과 그대로 견준다.
 */}}
 {{- define "olive.supervisorTargetsJson" -}}
+{{- include "olive.session.switches" . -}}
 {{- $rows := list -}}
 {{- range (include "olive.targets" . | fromYaml).items -}}
 {{- if eq .kind "executor" -}}
 {{- $rows = append $rows (dict "target" .id "namespace" .namespace "roles" .roles) -}}
+{{- else if and (eq .kind "session") $.Values.session.supervisorTarget -}}
+{{- $rows = append $rows (dict "target" .id "namespace" .namespace "roles" (list "session")) -}}
 {{- end -}}
 {{- end -}}
 {{- toJson $rows -}}
+{{- end }}
+
+{{/*
+세션 스위치의 차례(values.yaml session.bodyPort·supervisorTarget). 받는 값: root. 맞지 않으면 렌더를 멈추고 아무것도 내지 않는다.
+  - bodyPort "on": 세션 파드(session.enabled)의 제어 컨테이너 값이라 세션 파드가 없으면 받을 곳이 없다.
+  - supervisorTarget: 세션 파드와 출구 프록시가 있고 본체 포트가 "on"일 때만. 감독은 이 줄이 들어오면 세션 실행기에 session_start를 보내는데,
+    본체 포트가 꺼진 실행기는 그 시작을 기록만 하고 자격 값을 버린다.
+같은 차례를 root(platform/root/templates/cluster-check.yaml)가 클러스터 값에서 먼저 본다.
+*/}}
+{{- define "olive.session.switches" -}}
+{{- $s := .Values.session -}}
+{{- if and (eq (toString $s.bodyPort) "on") (not $s.enabled) -}}
+{{- fail "session.bodyPort \"on\" needs session.enabled (the body port is a setting of the session pod's control container)" -}}
+{{- end -}}
+{{- if and $s.supervisorTarget (not (and $s.enabled .Values.sessionEgress.enabled (eq (toString $s.bodyPort) "on"))) -}}
+{{- fail "session.supervisorTarget needs session.enabled, sessionEgress.enabled and session.bodyPort \"on\" (the supervisor starts sessions as soon as the session row is in OLIVE_TARGETS)" -}}
+{{- end -}}
 {{- end }}
 
 {{/* 감독 대상 한 줄. */}}

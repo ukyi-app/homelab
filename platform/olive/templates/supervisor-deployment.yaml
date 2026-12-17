@@ -6,7 +6,8 @@ env 이름·꼴·파일 이름은 ukyi-app/olive의 감독 진입점(src/main/su
 기대 프로필 revision과 실행기 역할 프로필의 대조는 olive-role-profile이 본다.
 시험 값 둘(OLIVE_TEST_JOBS·OLIVE_TEST_FRONTDOOR)은 켤 때만 렌더하고 olive-test-values가 본다. 관리 소켓의 조건은 olive-supervisor-admin이 본다.
 실제 현관 env 넷(OLIVE_LIVE_FRONTDOOR·OLIVE_FRONTDOOR_*·OLIVE_V2_SIGNING_KEY_FILE)과 v2 키 볼륨은 frontDoor.live일 때만 렌더한다(olive-supervisor-env의 표,
-시험 클러스터 밖 렌더의 거절은 olive-front-door).
+시험 클러스터 밖 렌더의 거절은 olive-front-door). 장부 사본 작업의 ns(OLIVE_LEDGER_COPY_NAMESPACE)는 ledgerCopy.enabled일 때만 렌더한다(이름은
+olive-supervisor-env의 표, 값은 olive-ledger-copy).
 */}}
 {{- $t := include "olive.supervisorTarget" . | fromYaml }}
 {{- $tls := .Values.supervisor.tls }}
@@ -115,7 +116,7 @@ spec:
             # 등록표 문서의 environment와 글자 그대로 같아야 한다. 다르면 등록표 전체가 거절돼 기동이 93으로 끝난다.
             - name: OLIVE_ENVIRONMENT
               value: {{ required "supervisor.registry.environment is required (cluster name the registry document's environment must equal; keep cluster.olive.enabled off for that cluster until then)" .Values.supervisor.registry.environment | quote }}
-            # 등록표와 배정이 함께 쓰는 대상 표. targets.yaml의 kind executor 줄에서만 만든다(olive.supervisorTargetsJson).
+            # 등록표와 배정이 함께 쓰는 대상 표. targets.yaml의 kind executor 줄과, session.supervisorTarget일 때만 세션 줄에서 만든다(olive.supervisorTargetsJson).
             - name: OLIVE_TARGETS
               value: {{ include "olive.supervisorTargetsJson" . | quote }}
             # 결과 보관 폴더. 진입점은 마지막 경로 요소만 lstat으로 보고 만들지 않는다. 그래서 장부 PVC의 하위 폴더를 subPath로
@@ -154,6 +155,12 @@ spec:
               value: {{ printf "/run/olive/trust/%s" (include "olive.frontDoor.supervisorKeyFile" .) | quote }}
             - name: OLIVE_V2_SIGNING_KEY_FILE
               value: {{ printf "%s/%s" (include "olive.v2Key.dir" .) (include "olive.v2Key.file" .) | quote }}
+            {{- end }}
+            {{- /* 장부 사본 작업(D-266). 감독은 이 값이 있을 때만 사본 작업 신원(URI의 ns가 이 값과 글자까지 같은 leaf)에게 사본을 내준다.
+            없으면 사본 작업 연결이 실행기 판정으로 가 닫혀(identity_mismatch, 작업 쪽 종료 코드 114) 작업이 매일 실패한다. 값은 사본 leaf(templates/pki-leaf.yaml)와 같은 helper다. */}}
+            {{- if include "olive.ledgerCopy.enabled" . }}
+            - name: OLIVE_LEDGER_COPY_NAMESPACE
+              value: {{ include "olive.ledgerCopy.namespace" . | quote }}
             {{- end }}
           # 프로브는 두지 않는다. 건강 확인 포트는 아직 정하지 않았다(spec.md §5.3 "같은 파드의 공유 통로"). 감독 코드가 생긴 뒤 더한다.
           # 관리 통로(homelab olive)는 이 컨테이너에 exec로 들어와 /tmp/olive-admin.sock(0600)에 붙는다. 그래서 command를 셸로 감싸지 않고
