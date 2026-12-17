@@ -626,39 +626,51 @@ describe("status", () => {
 
 describe("start", () => {
   const SUP = TARGETS[0];
+  const SES = TARGETS[3];
   const MARK_ARG = `${STARTED_MARK}=${STARTED_MARK_VALUE}`;
-  const annotateArgs = [PIN, "annotate", "namespaces", SUP.ns, MARK_ARG, "--overwrite"];
-  const scaleArgs = [PIN, "-n", SUP.ns, "scale", "deployments.apps", SUP.dep, "--replicas=1"];
-  const nsGet = ["get", "namespaces", SUP.ns, "-o", "json"];
-  const depGet = ["-n", SUP.ns, "get", "deployments.apps", SUP.dep, "-o", "json"];
+  const annotateArgsOf = (t: (typeof TARGETS)[number]) => [PIN, "annotate", "namespaces", t.ns, MARK_ARG, "--overwrite"];
+  const scaleArgsOf = (t: (typeof TARGETS)[number]) => [PIN, "-n", t.ns, "scale", "deployments.apps", t.dep, "--replicas=1"];
+  const nsGetOf = (t: (typeof TARGETS)[number]) => ["get", "namespaces", t.ns, "-o", "json"];
+  const depGetOf = (t: (typeof TARGETS)[number]) => ["-n", t.ns, "get", "deployments.apps", t.dep, "-o", "json"];
+  const annotateArgs = annotateArgsOf(SUP);
+  const scaleArgs = scaleArgsOf(SUP);
   // mark: 표식 값(없으면 annotation 없음). ready: 컨트롤러가 지금 세대를 봤고 준비된 파드가 1개다.
-  const nsDoc = (mark?: string) => json({ kind: "Namespace", metadata: { name: SUP.ns, ...(mark === undefined ? {} : { annotations: { [STARTED_MARK]: mark } }) } });
-  const dep = (replicas: number, ready = false, deleting = false) =>
+  const nsDocOf = (t: (typeof TARGETS)[number], mark?: string) => json({ kind: "Namespace", metadata: { name: t.ns, ...(mark === undefined ? {} : { annotations: { [STARTED_MARK]: mark } }) } });
+  const depOf = (t: (typeof TARGETS)[number], replicas: number, ready = false, deleting = false) =>
     json({
       apiVersion: "apps/v1",
       kind: "Deployment",
-      metadata: { name: SUP.dep, namespace: SUP.ns, uid: DEPLOY_UID, generation: 3, ...(deleting ? { deletionTimestamp: "2026-12-01T00:00:00Z" } : {}) },
-      spec: { replicas, selector: { matchLabels: podLabels(SUP) } },
+      metadata: { name: t.dep, namespace: t.ns, uid: DEPLOY_UID, generation: 3, ...(deleting ? { deletionTimestamp: "2026-12-01T00:00:00Z" } : {}) },
+      spec: { replicas, selector: { matchLabels: podLabels(t) } },
       status: { observedGeneration: 3, readyReplicas: ready ? 1 : 0 },
     });
+  const nsDoc = (mark?: string) => nsDocOf(SUP, mark);
+  const dep = (replicas: number, ready = false, deleting = false) => depOf(SUP, replicas, ready, deleting);
   // ns·dep는 --apply의 읽기 차례(쓰기 전, 쓴 뒤)이고 plan은 첫 응답을 쓴다.
-  type Start = { ns?: Resp[]; dep?: Resp[]; annotate?: Resp; scale?: Resp; locks?: Record<string, Resp[]>; extra?: Rule[] };
+  // session: 세션 대상의 ns·dep 응답. 없으면 세션 값을 켜지 않은 클러스터(세션 네임스페이스 없음)다.
+  type Side = { ns: Resp[]; dep?: Resp[]; annotate?: Resp; scale?: Resp };
+  type Start = { ns?: Resp[]; dep?: Resp[]; annotate?: Resp; scale?: Resp; locks?: Record<string, Resp[]>; extra?: Rule[]; session?: Side };
+  const sideRules = (t: (typeof TARGETS)[number], s: Side): Rule[] => [
+    kubectlRule(nsGetOf(t), s.ns[0]),
+    kubectlRule([PIN, ...nsGetOf(t)], s.ns),
+    kubectlRule(depGetOf(t), (s.dep ?? [notFound])[0]),
+    kubectlRule([PIN, ...depGetOf(t)], s.dep ?? [notFound]),
+    kubectlRule(annotateArgsOf(t), s.annotate ?? {}),
+    kubectlRule(scaleArgsOf(t), s.scale ?? {}),
+  ];
   const startWorld = (s: Start = {}) =>
     world({
       locks: s.locks,
       extra: [
         ...(s.extra ?? []),
-        kubectlRule(nsGet, s.ns ?? [nsDoc()]),
-        kubectlRule([PIN, ...nsGet], s.ns ?? [nsDoc(), nsDoc("true")]),
-        kubectlRule(depGet, s.dep ?? [dep(0)]),
-        kubectlRule([PIN, ...depGet], s.dep ?? [dep(0), dep(1, true)]),
-        kubectlRule(annotateArgs, s.annotate ?? {}),
-        kubectlRule(scaleArgs, s.scale ?? {}),
+        ...sideRules(SUP, { ns: s.ns ?? [nsDoc(), nsDoc("true")], dep: s.dep ?? [dep(0), dep(1, true)], annotate: s.annotate, scale: s.scale }),
+        ...sideRules(SES, s.session ?? { ns: [notFound] }),
       ],
     });
   const writes = (r: { writes: Call[] }) => r.writes.map((c) => c.argv);
   const ANNOTATE = kubectlArgv(annotateArgs);
   const SCALE = kubectlArgv(scaleArgs);
+  const SKIP_LINE = "건너뜀: session(네임스페이스 olive-session 없음). 이 클러스터는 그 대상을 켜지 않았다";
 
   test("start --apply: 쓰기는 표식과 replicas 1 두 건뿐이고 표식이 먼저다. 모든 kubectl 호출이 시작에 정한 문맥으로 간다", async () => {
     const r = await runCli(["olive", "start", "--apply", "--json"], startWorld());
@@ -668,7 +680,7 @@ describe("start", () => {
     for (const c of r.calls) expect([line(c), /--force|--grace-period|delete|\bcreate\b|--replicas=0/.test(line(c))]).toEqual([line(c), false]);
     const kubectl = r.calls.filter((c) => c.argv[0] === "kubectl" && line(c) !== CURRENT.join(" "));
     expect(kubectl.filter((c) => c.argv[1] !== PIN).map(line)).toEqual([]);
-    expect(r.json.body.split("\n").slice(0, 3)).toEqual(["켜짐: supervisor 준비된 파드 있음", `대상: 문맥 ${CTX}, 켤 대상 olive-control/supervisor`, "쓴 것: 표식 olive-control, replicas 0 → 1 supervisor"]);
+    expect(r.json.body.split("\n").slice(0, 4)).toEqual(["켜짐: supervisor 준비된 파드 있음", `대상: 문맥 ${CTX}, 켤 대상 olive-control/supervisor, olive-session/session`, "쓴 것: 표식 olive-control, replicas 0 → 1 supervisor", SKIP_LINE]);
     expectNoSecrets(r);
   }, 30_000);
 
@@ -780,8 +792,60 @@ describe("start", () => {
     expect(short.json.body).not.toContain("자물쇠: ");
     const long = await runCli(["olive", "start", "--apply", "--verbose", "--json"], startWorld());
     expect(long.json.body).toContain("supervisor olive-control/supervisor: 표식 있음, replicas 1, 준비된 파드 있음");
+    expect(long.json.body).toContain("session olive-session/session: 이 클러스터에 없음(건너뜀)");
     expect(long.json.body).toContain("자물쇠: olive-control 없음, olive-diagnosis 없음, olive-reader 없음, olive-session 없음, sandbox 없음");
   }, 30_000);
+
+  // 세션 값을 켠 클러스터: 세션 네임스페이스와 replicas 0의 Deployment가 있다.
+  const sessionOn = (o: Partial<Side> = {}): Side => ({ ns: [nsDocOf(SES), nsDocOf(SES, "true")], dep: [depOf(SES, 0), depOf(SES, 1, true)], ...o });
+  const SES_ANNOTATE = kubectlArgv(annotateArgsOf(SES));
+  const SES_SCALE = kubectlArgv(scaleArgsOf(SES));
+
+  test("start --apply: 세션을 켠 클러스터에서는 세션 파드도 켜고, 감독의 표식·replicas를 먼저 쓴다", async () => {
+    const r = await runCli(["olive", "start", "--apply", "--json"], startWorld({ session: sessionOn() }));
+    expect(r.code).toBe(0);
+    expect(writes(r)).toEqual([ANNOTATE, SCALE, SES_ANNOTATE, SES_SCALE]);
+    expect(r.unmatched).toEqual([]);
+    expect(r.json.body.split("\n").slice(0, 3)).toEqual(["켜짐: supervisor, session 준비된 파드 있음", `대상: 문맥 ${CTX}, 켤 대상 olive-control/supervisor, olive-session/session`, "쓴 것: 표식 olive-control, replicas 0 → 1 supervisor, 표식 olive-session, replicas 0 → 1 session"]);
+    expect(r.json.body).not.toContain("건너뜀");
+    // 세션 파드가 아직 준비 전이면 3이고 그 대상을 이름으로 말한다.
+    const waiting = await runCli(["olive", "start", "--apply", "--json"], startWorld({ session: sessionOn({ dep: [depOf(SES, 0), depOf(SES, 1, false)] }) }));
+    expect([waiting.code, waiting.json.body.split("\n")[0]]).toEqual([3, "켜 둠(replicas 1, 표식 있음). 파드는 아직 준비 전이다(session)"]);
+  }, 60_000);
+
+  test("start plan: 세션을 켠 클러스터의 계획에 세션 줄이 있고, 끈 클러스터의 계획은 건너뜀을 말한다", async () => {
+    const on = await runCli(["olive", "start", "--json"], startWorld({ session: sessionOn() }));
+    expect(on.code).toBe(0);
+    expectPlanReadOnly(on);
+    expect(on.json.body.split("\n")[0]).toBe("켤 계획: 표식 쓰기 olive-control, olive-session, replicas 0 → 1 supervisor, session. 아직 쓰지 않았다");
+    const off = await runCli(["olive", "start", "--json"], startWorld());
+    expect(off.code).toBe(0);
+    expectPlanReadOnly(off);
+    expect(off.json.body.split("\n").slice(0, 2)).toEqual(["켤 계획: 표식 쓰기 olive-control, replicas 0 → 1 supervisor. 아직 쓰지 않았다", SKIP_LINE]);
+  }, 30_000);
+
+  test("start --apply: 세션 네임스페이스가 없는 클러스터에서는 세션 쪽에 아무것도 쓰지 않고 감독만 켠다", async () => {
+    const r = await runCli(["olive", "start", "--apply", "--json"], startWorld());
+    expect(r.code).toBe(0);
+    expect(writes(r)).toEqual([ANNOTATE, SCALE]);
+    expect(r.calls.filter((c) => c.argv.includes(SES.ns) && c.argv.includes("get") === false).map(line)).toEqual([]);
+    expect(r.json.body).toContain(SKIP_LINE);
+    // 이미 켜 둔 감독만 있으면 쓸 것이 없다(세션 없음을 미완으로 보지 않는다).
+    const same = await runCli(["olive", "start", "--json"], startWorld({ ns: [nsDoc("true")], dep: [dep(1, true)] }));
+    expect([same.code, same.json.body.split("\n")[0]]).toEqual([0, "이미 켜 둠: 쓸 것 없음. supervisor replicas 1, 준비된 파드 있음"]);
+  }, 30_000);
+
+  test("start --apply: 세션 네임스페이스가 있는데 Deployment가 없거나 지우는 중이면 건너뛰지 않고 아무것도 쓰지 않는다", async () => {
+    const rows: [string, Side][] = [
+      ["Deployment 없음", { ns: [nsDocOf(SES)], dep: [notFound] }],
+      ["네임스페이스 지우는 중", { ns: [json({ kind: "Namespace", metadata: { name: SES.ns, deletionTimestamp: "2026-12-01T00:00:00Z" }, status: { phase: "Terminating" } })] }],
+    ];
+    for (const [name, session] of rows) {
+      const r = await runCli(["olive", "start", "--apply", "--json"], startWorld({ session }));
+      expect([name, r.code, writes(r)]).toEqual([name, 1, []]);
+      expect([name, r.json.error.message]).toEqual([name, "켤 수 없음: 네임스페이스나 Deployment가 없거나 지우는 중이다(session)"]);
+    }
+  }, 60_000);
 
   test("표식 이름·값이 꺼짐 경보의 식과 kube-state-metrics 허용 목록에 있는 것과 같다", () => {
     const root = join(import.meta.dir, "..", "..", "..", "platform", "observability", "stack");

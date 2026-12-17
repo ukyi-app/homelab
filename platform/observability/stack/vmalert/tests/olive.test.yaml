@@ -69,6 +69,49 @@ tests:
         alertname: OliveDownWhileEnabled
         exp_alerts: *down-control
 
+  - name: 세션 대상도 켜 둠이고 15분 꺼짐이면 그 네임스페이스로 울리고, 준비된 감독은 울리지 않는다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-control", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x40"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}'
+        values: "1x40"
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x40"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-session", deployment="session"}'
+        values: "0x40"
+    alert_rule_test:
+      - eval_time: 14m
+        groupname: olive
+        alertname: OliveDownWhileEnabled
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: olive
+        alertname: OliveDownWhileEnabled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              olive_self: "true"
+              namespace: olive-session
+            exp_annotations:
+              summary: 올리브 olive-session의 실행 파드가 켜 둔 상태인데 15분 넘게 준비되지 않았다
+              description: kubectl -n olive-session get deploy,pods로 상태를 보고 파드 로그를 확인한다. 일부러 멈추려면 homelab olive stop on을 쓴다.
+
+  - name: 세션 대상이 켜 둠이어도 정지 자물쇠가 걸려 있으면 울리지 않는다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x40"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-session", deployment="session"}'
+        values: "0x40"
+      - series: 'kube_resourcequota{namespace="olive-session", resourcequota="olive-stop", resource="pods", type="hard"}'
+        values: "0x40"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: olive
+        alertname: OliveDownWhileEnabled
+        exp_alerts: []
+
   - name: 수집이 끊기면 꺼짐이 울리지 않는다
     interval: 1m
     input_series:
