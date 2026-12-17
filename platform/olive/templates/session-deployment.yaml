@@ -44,7 +44,8 @@ spec:
         {{- include "olive.labels" . | nindent 8 }}
     spec:
       {{- include "olive.podSecurity" . | nindent 6 }}
-      # 본체 init은 SIGTERM 뒤 5초 안에 끝난다(J3). 제어도 core를 5초 유예로 끝낸다.
+      # 본체 init은 SIGTERM 뒤 5초 안에 끝난다(J3). 제어는 core를 hc server stop(1초 기다림) 뒤에도 남으면 SIGTERM, 5초 유예로 끝내 최악 약 6초다
+      # (ukyi-app/olive README "본체 포트(제어 쪽)" 7). 이 값을 그 합보다 줄이면 core·중계 터미널이 SIGKILL로 끊긴다.
       terminationGracePeriodSeconds: 10
       # 세대 표식(D-50·D-51)을 파드가 (다시) 뜰 때마다 새로 쓴다. 작업자 실행기와 같은 진입점이다.
       # 함정: 그 진입점은 표식보다 먼저 대리를 /opt/olive-agent에 놓고, 그 폴더가 없으면 91로 끝난다. 세션은 대리를 쓰지 않지만 agent-bin을 init에만 붙인다.
@@ -238,6 +239,8 @@ spec:
             - "65532"
           env:
             # 본체 쪽 바깥 길은 이 프록시 하나다(D-263). 세션 ns에는 DNS가 없어 Service 고정 주소로 준다.
+            # 본체 init이 이 값을 Claude 환경에 넘긴다. 함정: http://<호스트>:<포트> 꼴만 받고 자격·경로·질의가 들면 Claude를 띄우지 않고 81로 끝난다
+            # (ukyi-app/olive README "본체 init(본체 쪽)" 4).
             - name: HTTPS_PROXY
               value: {{ include "olive.sessionEgress.proxyURL" $ | quote }}
             # 본체 init은 Bun을 컴파일한 파일이라 executor-deployments.yaml의 역할 컨테이너와 같은 이유로 빈 값으로 덮는다.
