@@ -297,7 +297,7 @@ MCP 서버 이름은 `olive`다. 도구는 아래 열 개뿐이다. 입력·반�
 
 - 6단계에서 동기화가 끝나기만 기다리면 안 된다. 늦은 쓰기가 replicas를 1로 되살리면 자물쇠 때문에 파드가 없는 채 Deployment가 비정상으로 남고, 그 health를 기다리는 root 동기화는 CLI가 다시 0으로 내려야 끝난다 [추론]. 그래서 지켜보며 내리고, 기다림에는 상한을 둔다(값은 O09가 정한다).
 - 대상 자료는 `platform/olive/targets.yaml` 하나이고, 대상마다 정지·소멸 확인 대상인지(`stop`)와 지금 켤 수 있는지(`start`)를 따로 적는다. CI는 모든 대상에 `stop: true`를 요구한다.
-- [확인] 정지 대상과 Argo CD 예외 목록은 같은 집합이 아니다. 세션은 정지 대상이지만 아직 선언한 곳이 없다. 작성은 `platform/sandbox`가 선언하므로 예외가 올리브 Application이 아니라 sandbox Application에 들어가야 하고, 그 예외는 O13의 몫이다.
+- [확인] 정지 대상과 Argo CD 예외 목록은 같은 집합이 아니다. 세션은 정지 대상이고 `platform/olive`가 선언한다(클러스터 값 `cluster.olive.session`이 `false`인 클러스터에는 리소스가 없다). 작성은 `platform/sandbox`가 선언하므로 예외가 올리브 Application이 아니라 sandbox Application에 들어가야 하고, 그 예외는 O13의 몫이다.
 - [확인] CI(`tools/ci/olive.ts`의 `olive targets` 단계)는 선언한 곳이 `platform/olive`인 대상과 그 Application의 replicas 예외가 서로 빠짐없이 맞는지 본다. 다른 차트가 선언한 대상은 `start: true`일 때만 그 Application에 예외를 요구하고, `start: true`가 아닌데 예외가 있으면 거절한다.
 - CLI가 대상을 어떻게 읽을지는 CLI 명령 작업의 일이고 관리자가 따로 정하지 않았다. [확인] 병합된 읽기 전용 명령(homelab #1330)은 빌드할 때 이 파일을 실행 파일에 넣어 읽는다(`cli/src/core/olive-targets.ts`). 그래서 대상 목록을 바꾸면 CLI를 다시 설치해야 한다. CLI 대상을 보는 CI 검사는 아직 없다(§11).
 - 정지 전에 이미 나간 GitHub 요청은 뒤늦게 성공할 수 있다. 현관은 그 건을 조회만 한다.
