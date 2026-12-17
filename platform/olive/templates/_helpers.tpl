@@ -633,7 +633,7 @@ http://{{ .Values.sessionEgress.clusterIP }}:{{ .Values.sessionEgress.port }}
 세션 파드를 켤 때의 전제(values.yaml session). 받는 값: root. 하나라도 빠지면 렌더를 멈춘다. 파드가 뜬 뒤 81·ImagePullBackOff로 알게 되는 것보다 앞에서 막는다.
   - pki.enabled와 신뢰 묶음: 세션 실행기는 OLIVE_TLS_DIR·OLIVE_TRUST_DIR가 없으면 81로 끝난다(작업자 실행기와 달리 둘 다 필수).
   - sessionEgress.enabled: 세션 ns의 바깥 길은 그 프록시 하나다(olive.sessionEgress.egressRule도 꺼져 있으면 멈춘다).
-  - profileRevision, 본체 이미지 repository·digest: 기본값이 비어 있다. 본체 init 경로는 비우면 멈춘다.
+  - profileRevision, 본체 이미지 repository·digest, 본체 init 경로: 비우면 멈춘다.
   - fetch의 두 url 호스트가 sessionEgress.allowedDomains 안: fetch init은 그 프록시로만 받으므로 목록 밖이면 파드가 init에서 멈춘다.
     호스트 자체는 스키마가 공식 배포처 둘로 묶는다. 여기는 두 값이 함께 움직이는지만 본다.
 */}}

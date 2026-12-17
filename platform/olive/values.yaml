@@ -14,7 +14,7 @@ infisical:
 # 작업자 실행기의 init(olive-init)도 이 이미지다. 이 이미지에 든 대리(/opt/olive/olive-agent)를 역할 컨테이너에 놓는다(D-103).
 image:
   repository: ghcr.io/ukyi-app/olive
-  digest: sha256:e3f987f23f5d3de7b663a40718a043ebfb7febe5f378c71cb5fbe981da0f2f9b
+  digest: sha256:a23d444beb78da4d480b5b27d14afd9d5a6bd78777220e19dbec83b63ad2e5fc
 
 # 작업자 실행기 역할 컨테이너의 이미지(D-103 역할별 이미지). 키는 v1 역할 이름(targets.yaml role)이다. 대상 id가 아니다.
 # 출처(누가 빌드하고 서명을 어떻게 확인하는지)는 정하지 않았다. 빈 값이면 렌더가 실패한다(templates/_helpers.tpl olive.roleImage).
@@ -340,8 +340,14 @@ sessionEgress:
 #   켜면 렌더가 아래를 요구하고 없으면 멈춘다(templates/_helpers.tpl olive.session.validate): pki.enabled와 신뢰 묶음(세션 실행기는 TLS·신뢰
 #     경로가 없으면 81로 끝난다), sessionEgress.enabled(본체의 바깥 길이 그 프록시 하나다), profileRevision, body.image의 repository·digest, body.initPath,
 #     fetch의 두 url 호스트가 sessionEgress.allowedDomains에 있음(없으면 받기가 프록시에서 거절된다).
-#   profileRevision: 세션 실행기 인사의 profile_revision(env OLIVE_PROFILE_REVISION, 계약 v1 revision 꼴).
+#   profileRevision: 세션 실행기 인사의 profile_revision(env OLIVE_PROFILE_REVISION, 계약 v1 revision 꼴). 감독은 세션 실행기의 기대값을 두지 않고
+#     인사의 값을 세션 실행 줄에 적어 session_start로 되돌려 보내며(ukyi-app/olive src/supervisor/dispatch/session-loop.md), 실행기는 그 값이 자기 값과
+#     다르면 시작을 받지 않는다(src/session/start.ts). 그래서 값은 이 차트가 정하는 이름표다. 본체 이미지·fetch 판처럼 세션이 도는 모양을
+#     바꾸는 PR이 함께 올린다: 올리면 옛 모양으로 접수된 세션 시작의 재전송을 새 실행기가 받지 않는다.
 #   body.image: 본체 이미지(D-256, ukyi-app/olive images/body/Containerfile). 관리 설정은 그 이미지 안의 /etc/claude-code에 있다.
+#     ukyi-app/olive main 빌드의 body job이 GHCR ghcr.io/ukyi-app/olive-body에 올린 digest만 쓰고 사람 PR로만 바꾼다(image와 같은 이유).
+#     olive 이미지와 같은 olive 커밋의 빌드를 짝으로 둔다: 세션 실행기(제어)와 본체 init·MCP 연결기(본체)가 중계 폴더 경로·자격 소켓·도구 소켓의
+#     약속을 코드 상수로 나눠 가진다(ukyi-app/olive README "본체 이미지").
 #     함정: 그 자리에 ConfigMap 등을 붙이면 이미지의 관리 설정이 가려진다. CI가 /etc/claude-code 마운트를 거절한다.
 #   body.initPath: 본체 PID 1(본체 init 실행 파일)의 이미지 안 절대 경로. 인자 넷(중계 폴더, 본체 폴더, Claude 실행 파일, 제어 uid)은 차트가 붙인다.
 #     기본값은 ukyi-app/olive README "본체 init의 자리"의 경로다. 이미지의 계약이라 클러스터마다 다르지 않고, 짝인 body.image.digest가 비어 있는
@@ -368,7 +374,7 @@ sessionEgress:
 # CI(olive-session-pod)가 OLIVE_TARGETS의 세션 줄 수를 그 값과 대조한다(켬이면 정확히 하나, 끔이면 0).
 session:
   enabled: false
-  profileRevision: ""
+  profileRevision: session-1
   bodyPort: "off"
   supervisorTarget: false
   resources:
@@ -408,8 +414,8 @@ session:
       size: 3407044
   body:
     image:
-      repository: ""
-      digest: ""
+      repository: ghcr.io/ukyi-app/olive-body
+      digest: sha256:bd8ea1a0dc0ac1206757051591e89158df89e35eabd890d1a27d9530ffa24fc7
     initPath: /opt/olive/olive-body-init
     resources:
       requests:
