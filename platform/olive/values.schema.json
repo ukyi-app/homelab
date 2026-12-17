@@ -314,16 +314,47 @@
     "session": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "profileRevision", "resources", "init", "body", "store"],
+      "required": ["enabled", "profileRevision", "bodyPort", "resources", "init", "fetch", "body", "store"],
       "properties": {
         "enabled": { "type": "boolean" },
         "profileRevision": { "type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9._-]{0,63})?$" },
+        "bodyPort": { "type": "string", "enum": ["on", "off"] },
         "resources": { "$ref": "#/definitions/summedResources" },
         "init": {
           "type": "object",
           "additionalProperties": false,
           "required": ["resources"],
           "properties": { "resources": { "$ref": "#/definitions/resources" } }
+        },
+        "fetch": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["resources", "claude", "hc"],
+          "properties": {
+            "resources": { "$ref": "#/definitions/resources" },
+            "claude": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["version", "url", "sha256", "size"],
+              "properties": {
+                "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+                "url": { "type": "string", "pattern": "^https://downloads\\.claude\\.ai/claude-code-releases/[0-9]+\\.[0-9]+\\.[0-9]+/linux-x64-musl/claude$" },
+                "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                "size": { "type": "integer", "minimum": 1, "maximum": 400000000 }
+              }
+            },
+            "hc": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["version", "url", "sha256", "size"],
+              "properties": {
+                "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+                "url": { "type": "string", "pattern": "^https://releases\\.herdr\\.dev/core/[0-9]+\\.[0-9]+\\.[0-9]+/herdr-core-linux-x86_64\\.tar\\.gz$" },
+                "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                "size": { "type": "integer", "minimum": 1, "maximum": 100000000 }
+              }
+            }
+          }
         },
         "body": {
           "type": "object",

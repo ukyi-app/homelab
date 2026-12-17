@@ -561,7 +561,9 @@ http://{{ .Values.sessionEgress.clusterIP }}:{{ .Values.sessionEgress.port }}
 세션 파드를 켤 때의 전제(values.yaml session). 받는 값: root. 하나라도 빠지면 렌더를 멈춘다. 파드가 뜬 뒤 81·ImagePullBackOff로 알게 되는 것보다 앞에서 막는다.
   - pki.enabled와 신뢰 묶음: 세션 실행기는 OLIVE_TLS_DIR·OLIVE_TRUST_DIR가 없으면 81로 끝난다(작업자 실행기와 달리 둘 다 필수).
   - sessionEgress.enabled: 세션 ns의 바깥 길은 그 프록시 하나다(olive.sessionEgress.egressRule도 꺼져 있으면 멈춘다).
-  - profileRevision, 본체 이미지 repository·digest, 본체 init 경로: 기본값이 비어 있다.
+  - profileRevision, 본체 이미지 repository·digest: 기본값이 비어 있다. 본체 init 경로는 비우면 멈춘다.
+  - fetch의 두 url 호스트가 sessionEgress.allowedDomains 안: fetch init은 그 프록시로만 받으므로 목록 밖이면 파드가 init에서 멈춘다.
+    호스트 자체는 스키마가 공식 배포처 둘로 묶는다. 여기는 두 값이 함께 움직이는지만 본다.
 */}}
 {{- define "olive.session.validate" -}}
 {{- if not (and .Values.pki.enabled .Values.pki.trustBundlePem) -}}
@@ -573,6 +575,20 @@ http://{{ .Values.sessionEgress.clusterIP }}:{{ .Values.sessionEgress.port }}
 {{- $_ := required "session.profileRevision is required when session.enabled is true (hello profile_revision of the session executor)" .Values.session.profileRevision -}}
 {{- $_ = include "olive.session.bodyImage" . -}}
 {{- $_ = required "session.body.initPath is required when session.enabled is true (absolute path of the body init in the body image)" .Values.session.body.initPath -}}
+{{- range $name := list "claude" "hc" -}}
+{{- $host := (urlParse (index $.Values.session.fetch $name).url).host -}}
+{{- if not (has $host $.Values.sessionEgress.allowedDomains) -}}
+{{- fail (printf "session.fetch.%s.url host %s is not in sessionEgress.allowedDomains (the fetch init downloads only through the session egress proxy)" $name $host) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+세션 파드 fetch init의 이미지. platform/olive-o10m의 o10m.image와 같은 netshoot(Alpine, curl·sha256sum·tar·stat이 있다)이고 O10 측정에서 같은 받기를 돌렸다.
+fetch 스크립트(templates/session-deployment.yaml)가 이 도구들의 옵션(curl --max-filesize·--retry-all-errors, stat -c)에 기댄다. 바꾸면 그 옵션이 되는지 본다.
+*/}}
+{{- define "olive.session.fetchImage" -}}
+docker.io/nicolaka/netshoot:v0.17@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a
 {{- end }}
 
 {{/* 본체 이미지 참조(D-256). olive.image와 같은 이유로 비면 렌더를 멈춘다. */}}

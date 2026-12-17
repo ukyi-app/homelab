@@ -2772,8 +2772,9 @@ function checkSupervisorAdmin(targets: Target[], charts: Record<string, Doc[]>, 
 const SESSION_EGRESS_RULE = "olive-session-egress";
 const SESSION_EGRESS_NS = "olive-egress";
 const SESSION_EGRESS_NAME = "egress-proxy";
-// D-251이 정한 허용 목적지 둘. 차트 값(sessionEgress.allowedDomains)과 따로 적는다: 값만 넓히는 PR이 여기서 걸려 관리자 결정을 거친다.
-const SESSION_EGRESS_HOSTS = ["api.anthropic.com", "http-intake.logs.us5.datadoghq.com"];
+// D-251·D-270·D-271이 정한 허용 목적지 넷: 모델 호출·제품 통계 둘과, 세션 파드 fetch init이 고정 파일을 받는 배포처 둘.
+// 차트 값(sessionEgress.allowedDomains)과 따로 적는다: 값만 넓히는 PR이 여기서 걸려 관리자 결정을 거친다.
+const SESSION_EGRESS_HOSTS = ["api.anthropic.com", "http-intake.logs.us5.datadoghq.com", "downloads.claude.ai", "releases.herdr.dev"];
 const SESSION_EGRESS_KINDS = ["/Namespace", "/ConfigMap", "apps/Deployment", "/Service", "networking.k8s.io/NetworkPolicy"];
 const SANDBOX_CHART = "platform/sandbox";
 const SANDBOX_PROXY_NS = "egress";
@@ -2876,7 +2877,7 @@ export function checkSessionEgress(targets: Target[], charts: Record<string, Doc
       else if (typeof r === "string") push(id(refCm[0]), `sandbox 프록시 설정: ${r}`);
       else {
         const wantDomains = SESSION_EGRESS_HOSTS.map((h) => `${h}:443`).sort();
-        if (!Array.isArray(p.domains) || !same([...p.domains].sort(), wantDomains)) push(id(cm), `CONNECT 허용 이름이 ${show(wantDomains)}가 아니다(지금 ${show(p.domains)}). 허용 목적지는 D-251의 둘이고 더 여는 것은 관리자 결정이다`);
+        if (!Array.isArray(p.domains) || !same([...p.domains].sort(), wantDomains)) push(id(cm), `CONNECT 허용 이름이 ${show(wantDomains)}가 아니다(지금 ${show(p.domains)}). 허용 목적지는 D-251·D-270·D-271의 넷이고 더 여는 것은 관리자 결정이다`);
         if (p.serverNames.length !== 1 || !Array.isArray(p.serverNames[0]) || !same([...(p.serverNames[0] as unknown[])].sort(), wantHosts)) push(id(cm), `SNI 허용 이름(sni_gate server_names)이 ${show(wantHosts)} 하나의 체인이 아니다(지금 ${show(p.serverNames)}). 체인이 더 있거나 이름이 없는 체인은 목록 밖 SNI를 받는다`);
         if (p.port !== svcPort) push(id(cm), `Envoy 리스너 포트 ${show(p.port)}가 Service 포트 ${show(svcPort)}와 다르다`);
         if (!same(p.shape, r.shape)) push(id(cm), "허용 이름·포트를 뺀 Envoy 설정이 sandbox 프록시(platform/sandbox/templates/proxy-configmap.yaml)와 다르다. 두 사본을 같은 PR에서 함께 바꾼다");
@@ -2921,9 +2922,19 @@ function sessionEgressTests(base: OliveInput): string[] {
   if (clean.length > 0) bad.push(`대조 렌더가 걸렸다: ${clean.map(fmt).join("; ")}`);
   const pick = (i: OliveInput, kind: string, name: string) => i.charts[OLIVE_CHART].find((d) => d.origin === CI_ENABLED && d.obj.kind === kind && nsOf(d) === SESSION_EGRESS_NS && d.obj.metadata?.name === name)!;
   const cases: [string, (i: OliveInput) => void, string][] = [
-    ["CONNECT·SNI에 셋째 이름", (i) => {
+    ["CONNECT·SNI에 다섯째 이름", (i) => {
       const cm = pick(i, "ConfigMap", SESSION_EGRESS_NAME);
-      cm.obj.data["envoy.yaml"] = cm.obj.data["envoy.yaml"].replace('"http-intake.logs.us5.datadoghq.com:443"]', '"http-intake.logs.us5.datadoghq.com:443","raw.githubusercontent.com:443"]').replace('"http-intake.logs.us5.datadoghq.com"]', '"http-intake.logs.us5.datadoghq.com","raw.githubusercontent.com"]');
+      const cfg: any = Bun.YAML.parse(cm.obj.data["envoy.yaml"]);
+      cfg.static_resources.listeners.find((l: any) => l.name === "connect").filter_chains[0].filters[0].typed_config.route_config.virtual_hosts.find((v: any) => v.name === "allowed").domains.push("raw.githubusercontent.com:443");
+      cfg.static_resources.listeners.find((l: any) => l.name === "sni_gate").filter_chains[0].filter_chain_match.server_names.push("raw.githubusercontent.com");
+      cm.obj.data["envoy.yaml"] = JSON.stringify(cfg);
+    }, "CONNECT 허용 이름이"],
+    ["배포처 이름 하나 빠짐", (i) => {
+      const cm = pick(i, "ConfigMap", SESSION_EGRESS_NAME);
+      const cfg: any = Bun.YAML.parse(cm.obj.data["envoy.yaml"]);
+      const vh = cfg.static_resources.listeners.find((l: any) => l.name === "connect").filter_chains[0].filters[0].typed_config.route_config.virtual_hosts.find((v: any) => v.name === "allowed");
+      vh.domains = vh.domains.filter((d: string) => d !== "releases.herdr.dev:443");
+      cm.obj.data["envoy.yaml"] = JSON.stringify(cfg);
     }, "CONNECT 허용 이름이"],
     ["SNI 기본 체인 더함", (i) => {
       const cm = pick(i, "ConfigMap", SESSION_EGRESS_NAME);
@@ -2974,11 +2985,15 @@ function sessionEgressTests(base: OliveInput): string[] {
 //   - 문: 감독 env OLIVE_TARGETS에 세션 줄(대상 id나 ns가 세션)이 없다. 감독은 그 줄이 들어오는 순간 세션 박자를 돌리므로 세션을 켠 렌더에서도 없어야 한다.
 //   - 꺼짐: 값 session.enabled가 true가 아니면 세션 ns의 문서가 0개다. 차트 기본값도 false다(root는 클러스터 값이 true일 때만 넘긴다).
 //   - 켬: Deployment가 하나이고 Recreate, 파드는 SA 토큰 없음·PID 공간 나누지 않음·hostUsers 없음(자격 소켓의 SO_PEERCRED 대조는 두 컨테이너가 같은
-//     user namespace일 때만 성립한다)·uid 65532·fsGroup 없음·seccomp RuntimeDefault. 컨테이너는 init olive-init, 제어 control, 본체 body다.
-//     제어는 olive 이미지의 세션 실행기 진입점이고 uid를 바꾸지 않으며 본체 포트 스위치(OLIVE_SESSION_BODY)가 on이 아니다(hc를 넣는 길이 없다).
-//     본체는 본체 이미지, uid·gid 10002이고 env는 HTTPS_PROXY(세션 출구 프록시)와 빈 값 셋뿐이다(자격·olive 값을 받지 않는다).
-//     모든 컨테이너는 권한 상승 없음·읽기 전용 루트·capability 없음이다.
-//   - 볼륨 권한: 컨테이너마다 붙는 볼륨과 읽기 전용 여부가 SESSION_MOUNTS와 정확히 같다(비밀·저장소·세대 표식은 제어에만, relay는 제어 쓰기·본체 읽기).
+//     user namespace일 때만 성립한다)·uid 65532·fsGroup 없음·seccomp RuntimeDefault. 컨테이너는 init olive-init·fetch, 제어 control, 본체 body다.
+//     제어는 olive 이미지의 세션 실행기 진입점이고 uid를 바꾸지 않으며, 본체 포트 스위치(OLIVE_SESSION_BODY)는 on·off 하나이고 차트 기본값은 off다.
+//     hc는 OLIVE_HC_BIN = hc-bin 마운트 안의 고정 경로다. 본체는 본체 이미지, uid·gid 10002이고 env는 HTTPS_PROXY(세션 출구 프록시)와
+//     빈 값 셋뿐이다(자격·olive 값을 받지 않는다). 본체 command의 Claude 경로는 claude-bin 마운트 안의 고정 경로다.
+//     fetch init은 digest로 고정한 이미지, 제어·본체와 다른 uid 10001이고 env는 프록시·HOME과 고정 파일 둘의 판·주소·sha256·크기뿐이다.
+//     주소는 https이고 호스트가 SESSION_EGRESS_HOSTS와 값 sessionEgress.allowedDomains 둘 다에 있다(프록시 밖으로는 받지 못한다).
+//     모든 컨테이너는 권한 상승 없음·읽기 전용 루트·capability 없음이고, init의 limits는 olive-limits(제어+본체 합)를 넘지 않는다.
+//   - 볼륨 권한: 컨테이너마다 붙는 볼륨과 읽기 전용 여부가 SESSION_MOUNTS와 정확히 같다(비밀·저장소·세대 표식은 제어에만, relay는 제어 쓰기·본체 읽기,
+//     받은 실행 파일은 fetch만 쓰기이고 hc는 제어만, Claude는 본체만 읽기 전용으로 본다).
 //     어느 컨테이너도 /etc/claude-code(본체 이미지의 관리 설정 자리)나 그 위·아래에 붙이지 않는다.
 //   - egress: 세션 ns의 NetworkPolicy가 기본 거부와 egress 정책 하나이고, egress 항목이 감독 포트와 출구 프록시 포트 둘과 정확히 같다. ingress 항목은 없다.
 //   - 한도: olive-limits가 제어와 본체 limits의 합이다.
@@ -2989,12 +3004,46 @@ const SESSION_COMMAND = ["bun", "src/main/session-executor.ts"];
 const SESSION_BODY_UID = 10002;
 const SESSION_CONTROL_UID = 65532;
 const MANAGED_SETTINGS_DIR = "/etc/claude-code";
+const SESSION_FETCH = "fetch";
+const SESSION_FETCH_UID = 10001;
+// 받은 실행 파일이 붙는 자리. 본체 init의 셋째 인자(olive src/body/config.ts)와 세션 실행기의 OLIVE_HC_BIN(src/session/config.ts)이 이 경로다.
+const SESSION_CLAUDE_MOUNT = { volume: "claude-bin", dir: "/opt/claude", bin: "/opt/claude/claude" };
+const SESSION_HC_MOUNT = { volume: "hc-bin", dir: "/opt/hc", bin: "/opt/hc/hc" };
+const SESSION_BODY_SWITCH_VALUES = ["on", "off"];
+// fetch init의 고정 파일 둘. 접두사마다 _VERSION·_URL·_SHA256·_SIZE를 받는다.
+const SESSION_FETCH_FILES = ["HC", "CLAUDE"];
+const SESSION_FETCH_ENV = ["HOME", "HTTPS_PROXY", ...SESSION_FETCH_FILES.flatMap((p) => ["VERSION", "URL", "SHA256", "SIZE"].map((k) => `${p}_${k}`))].sort();
+const DIGEST_IMAGE = /@sha256:[0-9a-f]{64}$/;
 // 컨테이너 → 볼륨 이름 → 읽기 전용. 템플릿을 바꾸면 이 표도 함께 고친다.
 const SESSION_MOUNTS: Record<string, Record<string, boolean>> = {
   [INIT_CONTAINER]: { "agent-bin": false, "olive-generation": false },
-  [SESSION_CONTROL]: { tls: true, trust: true, "effect-signing": true, store: false, "olive-generation": true, tmp: false, relay: false, "sessions-ctl": false },
-  [SESSION_BODY]: { relay: true, "sessions-body": false },
+  [SESSION_FETCH]: { [SESSION_HC_MOUNT.volume]: false, [SESSION_CLAUDE_MOUNT.volume]: false },
+  [SESSION_CONTROL]: { tls: true, trust: true, "effect-signing": true, store: false, "olive-generation": true, tmp: false, relay: false, "sessions-ctl": false, [SESSION_HC_MOUNT.volume]: true },
+  [SESSION_BODY]: { relay: true, "sessions-body": false, [SESSION_CLAUDE_MOUNT.volume]: true },
 };
+// fetch init 한 줄의 꼴. 문제 문장 목록을 낸다(빈 목록이면 통과).
+function fetchEnvProblems(fetch: any, proxy: string, allowed: unknown): string[] {
+  const out: string[] = [];
+  const env: any[] = fetch?.env ?? [];
+  if (!same(env.map((e) => e?.name).sort(), SESSION_FETCH_ENV) || env.some((e) => e?.valueFrom !== undefined)) out.push(`env 이름(${show(env.map((e) => e?.name))})이 ${show(SESSION_FETCH_ENV)}의 평문 값이 아니다`);
+  if (plainOne(envOf(fetch, "HTTPS_PROXY")) !== proxy) out.push(`HTTPS_PROXY(${show(plainOne(envOf(fetch, "HTTPS_PROXY")))})가 세션 출구 프록시 ${proxy}가 아니다(세션 ns의 바깥 길은 그 프록시 하나다)`);
+  const allowedList = Array.isArray(allowed) ? allowed : [];
+  for (const p of SESSION_FETCH_FILES) {
+    const v = (k: string) => plainOne(envOf(fetch, `${p}_${k}`)) ?? "";
+    if (!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(v("VERSION"))) out.push(`${p}_VERSION(${show(v("VERSION"))})이 x.y.z가 아니다`);
+    if (!/^[0-9a-f]{64}$/.test(v("SHA256"))) out.push(`${p}_SHA256(${show(v("SHA256"))})이 64자 소문자 hex가 아니다`);
+    if (!/^[1-9][0-9]*$/.test(v("SIZE"))) out.push(`${p}_SIZE(${show(v("SIZE"))})가 양의 정수가 아니다(curl --max-filesize와 크기 대조에 쓴다)`);
+    let u: URL | undefined;
+    try {
+      u = new URL(v("URL"));
+    } catch {
+      u = undefined;
+    }
+    if (!u || u.protocol !== "https:" || u.port !== "" || u.username !== "" || u.password !== "") out.push(`${p}_URL(${show(v("URL"))})이 포트·사용자 정보 없는 https 주소가 아니다`);
+    else if (!SESSION_EGRESS_HOSTS.includes(u.hostname) || !allowedList.includes(u.hostname)) out.push(`${p}_URL의 호스트 ${u.hostname}이 출구 프록시 허용 목록(${show(SESSION_EGRESS_HOSTS)}, 값 ${show(allowed)}) 밖이다`);
+  }
+  return out;
+}
 const SESSION_BODY_ENV = ["BUN_BE_BUN", "BUN_OPTIONS", "HTTPS_PROXY", "LD_PRELOAD"];
 const overlapsPath = (a: string, b: string) => a === b || a.startsWith(b.endsWith("/") ? b : b + "/") || b.startsWith(a.endsWith("/") ? a : a + "/");
 
@@ -3003,6 +3052,8 @@ export function checkSessionPod(targets: Target[], charts: Record<string, Doc[]>
   const push = (where: string, message: string) => out.push({ rule: SESSION_RULE, where, message });
   const defaultOn = getPath(chartValues, "session.enabled");
   if (defaultOn !== false) push(`${OLIVE_CHART}/values.yaml`, `session.enabled 기본값은 false다(지금 ${show(defaultOn)}). root는 클러스터 값이 true일 때만 넘겨, 기본값이 true면 올리브를 켠 모든 클러스터에 세션 파드가 생긴다`);
+  const defaultPort = getPath(chartValues, "session.bodyPort");
+  if (defaultPort !== "off") push(`${OLIVE_CHART}/values.yaml`, `session.bodyPort 기본값은 "off"다(지금 ${show(defaultPort)}). 기본값을 켜면 세션을 켠 모든 클러스터에서 본체 포트가 열린다`);
   const t = targets.find((x) => x.kind === SESSION_KIND && x.declaredBy === OLIVE_CHART);
   const sup = targets.find((x) => x.kind === "supervisor" && x.declaredBy === OLIVE_CHART);
   if (!t || !sup) return out;
@@ -3047,8 +3098,8 @@ export function checkSessionPod(targets: Target[], charts: Record<string, Doc[]>
     const containers: any[] = spec.containers ?? [];
     const inits: any[] = spec.initContainers ?? [];
     const names = (l: any[]) => l.map((c) => String(c?.name)).sort();
-    if (!same(names(containers), [SESSION_BODY, SESSION_CONTROL]) || !same(names(inits), [INIT_CONTAINER]) || (spec.ephemeralContainers ?? []).length > 0) {
-      push(where, `파드 구성이 일반 컨테이너 ${SESSION_CONTROL}·${SESSION_BODY}, init ${INIT_CONTAINER} 하나가 아니다(일반 ${show(names(containers))}, init ${show(names(inits))})`);
+    if (!same(names(containers), [SESSION_BODY, SESSION_CONTROL]) || !same(names(inits), [SESSION_FETCH, INIT_CONTAINER].sort()) || (spec.ephemeralContainers ?? []).length > 0) {
+      push(where, `파드 구성이 일반 컨테이너 ${SESSION_CONTROL}·${SESSION_BODY}, init ${INIT_CONTAINER}·${SESSION_FETCH}가 아니다(일반 ${show(names(containers))}, init ${show(names(inits))})`);
       continue;
     }
     const control = containers.find((c) => c.name === SESSION_CONTROL);
@@ -3075,12 +3126,24 @@ export function checkSessionPod(targets: Target[], charts: Record<string, Doc[]>
     const controlUid = control.securityContext?.runAsUser ?? podSc.runAsUser;
     if (controlUid !== SESSION_CONTROL_UID || (control.securityContext?.runAsGroup !== undefined && control.securityContext.runAsGroup !== SESSION_CONTROL_UID)) push(cw(control), `제어의 uid(${show(controlUid)})가 ${SESSION_CONTROL_UID}가 아니다. 본체 init은 소켓을 연 쪽이 이 uid인지 본다`);
     const bodySwitch = plainOne(envOf(control, "OLIVE_SESSION_BODY"));
-    if (envOf(control, "OLIVE_SESSION_BODY").length > 0 && bodySwitch !== "off") push(cw(control), `OLIVE_SESSION_BODY(${show(bodySwitch)})가 off가 아니다. 본체 포트는 hc 실행 파일을 파드에 넣는 길이 생긴 뒤에 켠다`);
+    if (bodySwitch === undefined || !SESSION_BODY_SWITCH_VALUES.includes(bodySwitch)) push(cw(control), `OLIVE_SESSION_BODY(${show(envOf(control, "OLIVE_SESSION_BODY"))})가 on·off 평문 값 하나가 아니다. 다른 값이면 세션 실행기가 81로 끝난다`);
+    if (plainOne(envOf(control, "OLIVE_HC_BIN")) !== SESSION_HC_MOUNT.bin) push(cw(control), `OLIVE_HC_BIN(${show(envOf(control, "OLIVE_HC_BIN"))})이 fetch가 대조한 hc 자리 ${SESSION_HC_MOUNT.bin}가 아니다`);
+    const mountAt = (c: any, v: string) => (c?.volumeMounts ?? []).filter((m: any) => m?.name === v).map((m: any) => m?.mountPath);
+    if (!same(mountAt(control, SESSION_HC_MOUNT.volume), [SESSION_HC_MOUNT.dir])) push(cw(control), `${SESSION_HC_MOUNT.volume}이 ${SESSION_HC_MOUNT.dir}에 붙지 않았다(${show(mountAt(control, SESSION_HC_MOUNT.volume))})`);
+    if (!same(mountAt(body, SESSION_CLAUDE_MOUNT.volume), [SESSION_CLAUDE_MOUNT.dir])) push(cw(body), `${SESSION_CLAUDE_MOUNT.volume}이 ${SESSION_CLAUDE_MOUNT.dir}에 붙지 않았다(${show(mountAt(body, SESSION_CLAUDE_MOUNT.volume))})`);
+    if (!Array.isArray(body.command) || body.command.length !== 5 || body.command[3] !== SESSION_CLAUDE_MOUNT.bin) push(cw(body), `본체 command(${show(body.command)})의 Claude 실행 파일이 fetch가 대조한 ${SESSION_CLAUDE_MOUNT.bin}가 아니다(본체 init 인자 넷의 셋째)`);
+    if (body.args !== undefined) push(cw(body), `본체 args(${show(body.args)})를 두지 않는다. 본체 init의 인자는 command가 다 준다`);
+    const fetch = inits.find((c) => c.name === SESSION_FETCH);
+    const proxyUrl = `http://${get?.("sessionEgress.clusterIP")}:${get?.("sessionEgress.port")}`;
+    for (const m of fetchEnvProblems(fetch, proxyUrl, get?.("sessionEgress.allowedDomains"))) push(cw(fetch), `fetch: ${m}`);
+    if (!isString(fetch.image) || !DIGEST_IMAGE.test(fetch.image)) push(cw(fetch), `fetch: 이미지(${show(fetch.image)})가 digest로 고정되지 않았다`);
+    const fsc = fetch.securityContext ?? {};
+    if (fsc.runAsUser !== SESSION_FETCH_UID || fsc.runAsGroup !== SESSION_FETCH_UID) push(cw(fetch), `fetch: uid·gid(${show(fsc.runAsUser)}·${show(fsc.runAsGroup)})가 ${SESSION_FETCH_UID}가 아니다. 받은 파일은 제어(${SESSION_CONTROL_UID})도 본체(${SESSION_BODY_UID})도 아닌 uid가 소유한다`);
     if (body.image !== bodyImage || body.image === oliveImage) push(cw(body), `이미지(${body.image})가 본체 이미지 값(${bodyImage})이 아니다`);
     const bsc = body.securityContext ?? {};
     if (bsc.runAsUser !== SESSION_BODY_UID || bsc.runAsGroup !== SESSION_BODY_UID) push(cw(body), `본체의 uid·gid(${show(bsc.runAsUser)}·${show(bsc.runAsGroup)})가 ${SESSION_BODY_UID}가 아니다. 자격 소켓은 이 uid의 연결에만 값을 넘긴다`);
     const benv: any[] = body.env ?? [];
-    const proxy = `http://${get?.("sessionEgress.clusterIP")}:${get?.("sessionEgress.port")}`;
+    const proxy = proxyUrl;
     if (!same(benv.map((e) => e?.name).sort(), SESSION_BODY_ENV) || benv.some((e) => e?.valueFrom !== undefined) || plainOne(envOf(body, "HTTPS_PROXY")) !== proxy || ["BUN_BE_BUN", "BUN_OPTIONS", "LD_PRELOAD"].some((n) => plainOne(envOf(body, n)) !== "")) {
       push(cw(body), `본체 env(${show(benv)})가 HTTPS_PROXY(${proxy})와 빈 값 BUN_BE_BUN·BUN_OPTIONS·LD_PRELOAD뿐이 아니다(본체는 자격·olive 값을 env로 받지 않는다)`);
     }
@@ -3103,6 +3166,11 @@ export function checkSessionPod(targets: Target[], charts: Record<string, Doc[]>
     const sumMem = memBytes(control.resources?.limits?.memory) + memBytes(body.resources?.limits?.memory);
     if (!quota || cpuMilli(quota.obj.spec?.hard?.["limits.cpu"]) !== sumCpu || memBytes(quota.obj.spec?.hard?.["limits.memory"]) !== sumMem) {
       push(origin, `세션 ns의 olive-limits(${show(quota?.obj.spec?.hard)})가 제어와 본체 limits의 합(cpu ${sumCpu}m, 메모리 ${sumMem}바이트)이 아니다`);
+    }
+    // 파드 실효 limits는 max(일반 합, 가장 큰 init)이다. init이 합을 넘으면 실효 limits가 olive-limits를 넘어 파드가 생기지 않는다.
+    for (const c of inits) {
+      const lim = c.resources?.limits ?? {};
+      if (!(cpuMilli(lim.cpu) > 0 && cpuMilli(lim.cpu) <= sumCpu && memBytes(lim.memory) > 0 && memBytes(lim.memory) <= sumMem)) push(cw(c), `init limits(${show(lim)})가 없거나 제어와 본체 limits의 합(cpu ${sumCpu}m, 메모리 ${sumMem}바이트)을 넘는다`);
     }
   }
   if (onInCi === 0) push(`${OLIVE_CHART}/ci`, "세션 파드를 켠 차트 ci 렌더가 없다. 세션 파드 문서를 확인할 수 없다");
@@ -3138,7 +3206,25 @@ function sessionPodTests(base: OliveInput): string[] {
       pick(i, "NetworkPolicy", "olive-session", "session-egress")!.obj.spec.egress.push({ to: [{ ipBlock: { cidr: "0.0.0.0/0" } }], ports: [{ protocol: "TCP", port: 443 }] });
     }, "egress 항목"],
     ["ingress 허용", (i) => { pick(i, "NetworkPolicy", "olive-session", "session-egress")!.obj.spec.ingress = [{}]; }, "ingress 허용"],
-    ["본체 포트 on", (i) => { ctr(i, SESSION_CONTROL).env.find((e: any) => e.name === "OLIVE_SESSION_BODY").value = "on"; }, "OLIVE_SESSION_BODY"],
+    ["본체 포트 on·off 밖 값", (i) => { ctr(i, SESSION_CONTROL).env.find((e: any) => e.name === "OLIVE_SESSION_BODY").value = "true"; }, "OLIVE_SESSION_BODY"],
+    ["본체 포트 env 없음", (i) => { ctr(i, SESSION_CONTROL).env = ctr(i, SESSION_CONTROL).env.filter((e: any) => e.name !== "OLIVE_SESSION_BODY"); }, "OLIVE_SESSION_BODY"],
+    ["OLIVE_HC_BIN이 본체 폴더", (i) => { ctr(i, SESSION_CONTROL).env.find((e: any) => e.name === "OLIVE_HC_BIN").value = "/s/hc"; }, "OLIVE_HC_BIN"],
+    ["제어 hc-bin 쓰기", (i) => { delete ctr(i, SESSION_CONTROL).volumeMounts.find((m: any) => m.name === "hc-bin").readOnly; }, "볼륨과 읽기 전용 여부"],
+    ["본체 claude-bin 쓰기", (i) => { delete ctr(i, SESSION_BODY).volumeMounts.find((m: any) => m.name === "claude-bin").readOnly; }, "볼륨과 읽기 전용 여부"],
+    ["본체에 hc-bin", (i) => { ctr(i, SESSION_BODY).volumeMounts.push({ name: "hc-bin", mountPath: "/opt/hc", readOnly: true }); }, "볼륨과 읽기 전용 여부"],
+    ["제어에 claude-bin", (i) => { ctr(i, SESSION_CONTROL).volumeMounts.push({ name: "claude-bin", mountPath: "/opt/claude", readOnly: true }); }, "볼륨과 읽기 전용 여부"],
+    ["본체 claude-bin 자리 다름", (i) => { ctr(i, SESSION_BODY).volumeMounts.find((m: any) => m.name === "claude-bin").mountPath = "/opt/claude2"; }, "claude-bin이 /opt/claude"],
+    ["본체 Claude 경로가 쓰기 폴더", (i) => { ctr(i, SESSION_BODY).command[3] = "/b/claude"; }, "Claude 실행 파일"],
+    ["fetch 없음", (i) => { pod(i).initContainers = pod(i).initContainers.filter((c: any) => c.name !== "fetch"); }, "파드 구성"],
+    ["fetch 주소가 허용 밖 호스트", (i) => { pod(i).initContainers.find((c: any) => c.name === "fetch").env.find((e: any) => e.name === "CLAUDE_URL").value = "https://example.com/claude"; }, "fetch: CLAUDE_URL의 호스트"],
+    ["fetch 주소가 http", (i) => { pod(i).initContainers.find((c: any) => c.name === "fetch").env.find((e: any) => e.name === "HC_URL").value = "http://releases.herdr.dev/core/0.1.23/herdr-core-linux-x86_64.tar.gz"; }, "fetch: HC_URL"],
+    ["fetch sha256 짧음", (i) => { pod(i).initContainers.find((c: any) => c.name === "fetch").env.find((e: any) => e.name === "HC_SHA256").value = "abc"; }, "fetch: HC_SHA256"],
+    ["fetch 크기 지수 표기", (i) => { pod(i).initContainers.find((c: any) => c.name === "fetch").env.find((e: any) => e.name === "CLAUDE_SIZE").value = "3.05579144e+08"; }, "fetch: CLAUDE_SIZE"],
+    ["fetch 프록시 없음", (i) => { const f = pod(i).initContainers.find((c: any) => c.name === "fetch"); f.env = f.env.filter((e: any) => e.name !== "HTTPS_PROXY"); }, "fetch: HTTPS_PROXY"],
+    ["fetch 이미지 태그만", (i) => { pod(i).initContainers.find((c: any) => c.name === "fetch").image = "docker.io/nicolaka/netshoot:v0.17"; }, "fetch: 이미지"],
+    ["fetch uid가 본체", (i) => { pod(i).initContainers.find((c: any) => c.name === "fetch").securityContext.runAsUser = 10002; }, "fetch: uid"],
+    ["fetch 읽기 전용 루트 아님", (i) => { pod(i).initContainers.find((c: any) => c.name === "fetch").securityContext.readOnlyRootFilesystem = false; }, "권한 상승 없음"],
+    ["fetch limits가 한도 넘음", (i) => { pod(i).initContainers.find((c: any) => c.name === "fetch").resources.limits.memory = "4Gi"; }, "init limits"],
     ["본체 env에 자격", (i) => { ctr(i, SESSION_BODY).env.push({ name: "CLAUDE_CODE_OAUTH_TOKEN", valueFrom: { secretKeyRef: { name: "x", key: "y" } } }); }, "본체 env"],
     ["hostUsers false", (i) => { pod(i).hostUsers = false; }, "hostUsers"],
     ["shareProcessNamespace", (i) => { pod(i).shareProcessNamespace = true; }, "shareProcessNamespace"],
@@ -3158,6 +3244,12 @@ function sessionPodTests(base: OliveInput): string[] {
     if (!got.some((v) => v.message.includes(match))) bad.push(`${name}: "${match}" 위반이 없다(걸린 것: ${got.map(fmt).join("; ") || "없음"})`);
   }
   if (!run(base, { session: { enabled: true } }).some((v) => v.message.includes("session.enabled 기본값은 false"))) bad.push("차트 기본값 true를 거절하지 않았다");
+  if (!run(base, { session: { enabled: false, bodyPort: "on" } }).some((v) => v.message.includes("session.bodyPort 기본값"))) bad.push("차트 기본값 bodyPort \"on\"을 거절하지 않았다");
+  // 본체 포트 on은 허용 값이다(hc가 fetch로 들어온다). on이 거절되면 켜는 PR이 막힌다.
+  const portOn = structuredClone(base);
+  ctr(portOn, SESSION_CONTROL).env.find((e: any) => e.name === "OLIVE_SESSION_BODY").value = "on";
+  const onGot = run(portOn);
+  if (onGot.length > 0) bad.push(`본체 포트 on 렌더가 걸렸다: ${onGot.map(fmt).join("; ")}`);
   // 꺼진 렌더(ci/front-door.yaml)에 세션 문서가 끼면 거절한다.
   const leak = structuredClone(base);
   const dep = leak.charts[OLIVE_CHART].find((d) => d.origin === CI_SESSION && d.obj.kind === "Deployment" && nsOf(d) === "olive-session");
@@ -3692,7 +3784,35 @@ function renderSelfTests(base: OliveInput): string[] {
   for (const [name, layers, vo, want] of cases) if (digest(layers, vo) !== want) bad.push(`fillEmpty(${name}): ${JSON.stringify(digest(layers, vo))}, 기대 ${JSON.stringify(want)}`);
   const c = collectChartRenders("platform/x", ["platform/x/ci/a.yaml", "platform/x/ci/empty.yaml"], (f) => ({ ok: true, out: f.endsWith("a.yaml") ? "kind: ConfigMap\n" : "" }));
   if (JSON.stringify(c.origins) !== JSON.stringify(["chart:x/ci/a.yaml", "chart:x/ci/empty.yaml"]) || c.docs.length !== 1) bad.push(`collectChartRenders가 문서 0개인 렌더의 출처를 남기지 않았다: ${JSON.stringify(c.origins)}`);
-  bad.push(...listedAppTests(), ...multiDocValuesTest(), ...hostScopeTest(), ...executorTlsPathTest(), ...policyRevisionRenderTest(), ...registryRenderTest(), ...ledgerResultPathTest(base), ...roleProfileRenderTest());
+  bad.push(...listedAppTests(), ...multiDocValuesTest(), ...hostScopeTest(), ...executorTlsPathTest(), ...policyRevisionRenderTest(), ...registryRenderTest(), ...ledgerResultPathTest(base), ...roleProfileRenderTest(), ...sessionFetchRenderTest());
+  return bad;
+}
+
+// 세션 파드 값 → 렌더 실패(templates/_helpers.tpl olive.session.validate, values.schema.json session). fixture는 렌더가 끝난 문서를 고치므로 여기서 본다.
+// 켠 값 묶음(ci/session.yaml) 위에 한 칸씩 덮는다. 본체 포트 on은 렌더되고 제어 env가 그 값이어야 한다.
+function sessionFetchRenderTest(): string[] {
+  const dir = tempDir("olive-session-fetch");
+  const render = (name: string, text: string) => {
+    const f = join(dir, `${name}.yaml`);
+    writeFileSync(f, text);
+    return helmTemplate("olive", OLIVE_CHART, "app-olive", [`${OLIVE_CHART}/ci/session.yaml`, f]);
+  };
+  const bad: string[] = [];
+  const fails: [string, string, string][] = [
+    ["hc-host-not-allowed", "sessionEgress:\n  allowedDomains: [api.anthropic.com, http-intake.logs.us5.datadoghq.com, downloads.claude.ai]\n", "session.fetch.hc.url host releases.herdr.dev is not in sessionEgress.allowedDomains"],
+    ["claude-host-not-allowed", "sessionEgress:\n  allowedDomains: [api.anthropic.com, http-intake.logs.us5.datadoghq.com, releases.herdr.dev]\n", "session.fetch.claude.url host downloads.claude.ai is not in sessionEgress.allowedDomains"],
+    ["hc-sha-empty", "session:\n  fetch:\n    hc:\n      sha256: \"\"\n", "sha256"],
+    ["claude-url-other-host", "session:\n  fetch:\n    claude:\n      url: https://example.com/claude-code-releases/2.1.348/linux-x64-musl/claude\n", "url"],
+    ["port-bare-off", "session:\n  bodyPort: off\n", "bodyPort"],
+    ["init-path-empty", "session:\n  body:\n    initPath: \"\"\n", "session.body.initPath is required"],
+  ];
+  for (const [name, text, match] of fails) {
+    const r = render(name, text);
+    if (r.ok || !r.out.includes(match)) bad.push(`세션 값 ${name}: 렌더가 "${match}"로 멈추지 않았다: ${r.ok ? "렌더 성공" : r.out.trim()}`);
+  }
+  const on = render("port-on", "session:\n  bodyPort: \"on\"\n");
+  const control = on.ok ? podSpec(parseAll(on.out).find((o: any) => o?.kind === "Deployment" && o?.metadata?.namespace === "olive-session"))?.containers?.find((c: any) => c?.name === SESSION_CONTROL) : undefined;
+  if (!on.ok || plainOne(envOf(control, "OLIVE_SESSION_BODY")) !== "on") bad.push(`본체 포트 "on" 값이 제어 env로 렌더되지 않았다: ${on.ok ? show(envOf(control, "OLIVE_SESSION_BODY")) : on.out.trim()}`);
   return bad;
 }
 
