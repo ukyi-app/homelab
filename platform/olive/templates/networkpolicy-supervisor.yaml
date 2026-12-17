@@ -15,6 +15,10 @@ kubelet 프로브는 노드에서 오므로 이 정책에 막히지 않는다(�
 {{- if include "olive.frontDoor.enabled" . }}
 {{- $clients = append $clients .Values.frontDoor.namespace }}
 {{- end }}
+{{- /* 장부 사본 작업(ledgerCopy, D-266). 작업이 감독에 붙어 사본을 받는다. 감독 egress는 열지 않는다. */}}
+{{- if include "olive.ledgerCopy.enabled" . }}
+{{- $clients = append $clients (include "olive.ledgerCopy.namespace" .) }}
+{{- end }}
 {{- $clients = concat $clients .Values.supervisor.extraClientNamespaces | uniq }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

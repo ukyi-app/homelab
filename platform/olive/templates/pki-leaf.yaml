@@ -1,7 +1,8 @@
 {{- /*
 이 차트가 선언한 파드의 인증서(targets.yaml에서 declaredBy가 platform/olive인 줄마다 하나). 세션은 session.enabled일 때만 줄이 있다. 작성의 인증서는 그 티켓이 자기 대상을 선언할 때 더한다.
 현관 인증서(olive-front-door)는 frontDoor.live일 때만 봇 ns에 하나 낸다(아래, 실행 대상이 아니라 targets.yaml에 없다).
-감독은 서버 용도만, 실행기·현관은 클라이언트 용도만 받는다(D-55: 실행기·현관이 감독에 먼저 붙는다). 그 인증서로 감독 행세를 하지 못하게 한다.
+사본 작업 인증서(olive-ledger-copy)는 ledgerCopy.enabled일 때만 ns olive-ledger-copy에 하나 낸다(아래, 역시 실행 대상이 아니다).
+감독은 서버 용도만, 실행기·현관·사본 작업은 클라이언트 용도만 받는다(D-55: 실행기·현관이 감독에 먼저 붙는다). 그 인증서로 감독 행세를 하지 못하게 한다.
 dnsNames는 실행기의 OLIVE_SUPERVISOR_SERVER_NAME과 같아야 한다(templates/executor-deployments.yaml).
 rotationPolicy Always: 갱신마다 새 개인 키를 만든다. 발급 기관과 달리 leaf는 갱신해도 신뢰 기준이 바뀌지 않는다.
 issuerRef는 지금 서명하는 세대의 ClusterIssuer다. activeGeneration을 바꾸면 세 leaf가 새 세대로 다시 발급된다(templates/pki-ca.yaml).
@@ -61,6 +62,36 @@ metadata:
     argocd.argoproj.io/sync-wave: "1"
 spec:
   secretName: {{ include "olive.frontDoor.tlsSecret" . }}
+  duration: {{ $s.duration }}
+  renewBefore: {{ printf "%dh" (int $leaf.renewBeforeHours) }}
+  privateKey:
+    algorithm: {{ $s.privateKey.algorithm }}
+    size: {{ int $s.privateKey.size }}
+    encoding: PKCS8
+    rotationPolicy: Always
+  usages:
+    {{- toYaml $s.usages | nindent 4 }}
+  uris:
+    {{- toYaml $s.uris | nindent 4 }}
+  issuerRef:
+    {{- toYaml $s.issuerRef | nindent 4 }}
+{{- end }}
+{{- if include "olive.ledgerCopy.enabled" . }}
+{{- /* 사본 작업 leaf(D-266). 현관 leaf와 같은 모양이다(클라이언트 용도, URI SAN 하나, DNS SAN 없음). */}}
+{{- $lt := include "olive.ledgerCopy.target" . | fromYaml }}
+{{- $s := include "olive.pki.leaf" (dict "root" $ "target" $lt) | fromYaml }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "olive.ledgerCopy.certName" . }}
+  namespace: {{ $lt.namespace }}
+  labels:
+    {{- include "olive.ledgerCopy.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  secretName: {{ include "olive.ledgerCopy.tlsSecret" . }}
   duration: {{ $s.duration }}
   renewBefore: {{ printf "%dh" (int $leaf.renewBeforeHours) }}
   privateKey:

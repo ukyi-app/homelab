@@ -81,6 +81,15 @@
 {{- if not (kindIs "bool" $session) }}
 {{- fail (printf "cluster.olive.session은 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $session (kindOf $session)) }}
 {{- end }}
+{{- /* templates/olive.yaml이 참·거짓으로만 읽어 문자열 "false"가 장부 사본 작업을 켠다. 그래서 bool만 받는다.
+작업은 올리브 발급 기관의 leaf로 감독에 붙어(D-266) 올리브·발급 기관이 함께 켜진 클러스터에서만 켠다. 차트의 required로 미루면 올리브만 실패한다. */}}
+{{- $ledgerCopy := dig "olive" "ledgerCopy" false $cluster }}
+{{- if not (kindIs "bool" $ledgerCopy) }}
+{{- fail (printf "cluster.olive.ledgerCopy는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $ledgerCopy (kindOf $ledgerCopy)) }}
+{{- end }}
+{{- if and $ledgerCopy (not (and $oliveOn $pkiOn)) }}
+{{- fail (printf "cluster.olive.ledgerCopy는 cluster.olive.enabled·pki.enabled가 모두 true일 때만 켠다(지금 %v, %v). 작업 인증서는 올리브 발급 기관이 낸다" $oliveOn $pkiOn) }}
+{{- end }}
 {{- $frontDoor := dig "olive" "frontDoor" false $cluster }}
 {{- if not (kindIs "bool" $frontDoor) }}
 {{- fail (printf "cluster.olive.frontDoor는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $frontDoor (kindOf $frontDoor)) }}

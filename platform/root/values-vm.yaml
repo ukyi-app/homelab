@@ -92,6 +92,8 @@ cluster:
   #   함정: 켜도 VM 봇은 원장 디스크(위 deletionLedger 주석, vm.md 2절)가 VM 안에 마운트돼 있지 않으면 뜨지 않는다.
   # sessionEgress(values-prod.yaml 주석): 세션 파드가 꺼져 있는 동안에는 받을 연결이 없어 false다. 켜는 PR은 세션 파드 시험(D-251 확인)과 함께 낸다.
   # session(values-prod.yaml 주석): 본체 이미지가 아직 레지스트리에 없어 false다. 켜는 PR이 sessionEgress와 함께 켠다.
+  # ledgerCopy·ledgerCopyBucket(values-prod.yaml 주석): 켜기 전 조건(작업 진입점이 든 olive 이미지, VM 버킷·토큰, Infisical(dev) 키 셋)을 채우는 PR이 켠다.
+  #   운영 버킷과 나눈다(시험 장부 사본이 운영 사본 목록에 섞이지 않게, DB 백업의 homelab-backups-vm과 같은 이유).
   olive:
     enabled: true
     pki:
@@ -147,6 +149,8 @@ cluster:
     frontDoor: false
     frontDoorSigningPublicKeyPem: ""
     supervisorV2SigningPublicKeyPem: ""
+    ledgerCopy: false
+    ledgerCopyBucket: homelab-olive-ledger-vm
 
   # 복구 동안 이 클러스터에서만 앱과 영속 Valkey를 멈춘다(restore.md 3절, 설계 C.6.4). 평소에는 빈 값이다.
   # apps/·data/의 values는 운영과 VM이 함께 읽어, VM 복구 PR이 거기에 suspended·running을 적으면 운영 앱도 멈춘다.
