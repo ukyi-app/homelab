@@ -485,3 +485,176 @@ tls.mountPath는 /run/olive/tls만 받는다. 서명 키·계정·신뢰 볼륨�
 {{- fail "pki.ca.activeGeneration must be listed in pki.ca.generations" -}}
 {{- end -}}
 {{- end }}
+
+{{/*
+세션 출구 프록시(values.yaml sessionEgress, templates/session-egress.yaml). ns·이름·라벨은 값이 아니다. 프록시 쪽 리소스와 세션 ns의
+egress 줄(olive.sessionEgress.egressRule)이 이 helper 하나를 쓴다. 라벨의 component는 targets.yaml kind와 겹치지 않는 값이라
+실행 대상 라벨(olive.selectorLabels)로 고르는 정책에 섞이지 않는다.
+*/}}
+{{- define "olive.sessionEgress.namespace" -}}olive-egress{{- end }}
+{{- define "olive.sessionEgress.name" -}}egress-proxy{{- end }}
+{{- define "olive.sessionEgress.labels" -}}
+app.kubernetes.io/name: olive
+app.kubernetes.io/component: egress-proxy
+{{- end }}
+
+{{/*
+세션 대상 한 줄(targets.yaml kind session, declaredBy와 상관없이). 프록시 ingress가 이 줄의 ns와 olive.selectorLabels만 받는다.
+세션 파드 차트가 같은 helper로 파드 라벨을 달면 두 쪽이 따로 정해지지 않는다. 세션 줄이 하나가 아니면 렌더를 멈춘다.
+*/}}
+{{- define "olive.sessionTarget" -}}
+{{- $doc := .Files.Get "targets.yaml" | fromYaml -}}
+{{- $rows := list -}}
+{{- range $doc.targets }}{{ if eq (toString .kind) "session" }}{{ $rows = append $rows . }}{{ end }}{{ end -}}
+{{- if ne (len $rows) 1 -}}
+{{- fail (printf "targets.yaml: session egress needs exactly one target of kind session, got %d" (len $rows)) -}}
+{{- end -}}
+{{- toYaml (first $rows) -}}
+{{- end }}
+
+{{/*
+세션 ns NetworkPolicy의 egress 항목 하나(프록시 파드의 포트). 세션 파드 차트가 egress 목록에 넣는다. 목적지는 DNAT 뒤 주소(프록시 파드)라
+Service 주소가 아니라 ns·파드 라벨로 고른다. 프록시가 꺼져 있으면(sessionEgress.enabled false) 가리킬 파드가 없으므로 렌더를 멈춘다.
+*/}}
+{{- define "olive.sessionEgress.egressRule" -}}
+{{- if not .Values.sessionEgress.enabled -}}
+{{- fail "olive.sessionEgress.egressRule needs sessionEgress.enabled (the session egress proxy is not rendered)" -}}
+{{- end -}}
+- to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ include "olive.sessionEgress.namespace" . }}
+      podSelector:
+        matchLabels:
+          {{- include "olive.sessionEgress.labels" . | nindent 10 }}
+  ports:
+    - protocol: TCP
+      port: {{ .Values.sessionEgress.port }}
+{{- end }}
+
+{{/* 세션 파드의 HTTPS_PROXY 값. 세션 파드는 DNS가 없어 Service 고정 주소로 찾는다. egressRule과 같은 이유로 꺼져 있으면 렌더를 멈춘다. */}}
+{{- define "olive.sessionEgress.proxyURL" -}}
+{{- if not .Values.sessionEgress.enabled -}}
+{{- fail "olive.sessionEgress.proxyURL needs sessionEgress.enabled (the session egress proxy is not rendered)" -}}
+{{- end -}}
+http://{{ .Values.sessionEgress.clusterIP }}:{{ .Values.sessionEgress.port }}
+{{- end }}
+
+{{/*
+세션 출구 프록시의 Envoy 설정 전체(templates/session-egress.yaml의 ConfigMap과 파드 지문이 이 결과 하나를 쓴다).
+허용 이름·포트(sessionEgress)를 뺀 나머지는 platform/sandbox/templates/proxy-configmap.yaml과 같아야 한다(CI olive-session-egress).
+흐름과 각 줄의 이유는 그 파일 머리 주석이다. 허용 이름이 두 번 적히면 Envoy가 중복 domains로 설정을 거부해 uniq로 줄인다.
+*/}}
+{{- define "olive.sessionEgress.envoy" -}}
+{{- $names := .Values.sessionEgress.allowedDomains | uniq }}
+{{- $authorities := list }}
+{{- range $names }}{{ $authorities = append $authorities (printf "%s:443" .) }}{{ end -}}
+bootstrap_extensions:
+  - name: envoy.bootstrap.internal_listener
+    typed_config:
+      "@type": type.googleapis.com/envoy.extensions.bootstrap.internal_listener.v3.InternalListener
+# 연결 수 상한이 없으면 Envoy가 시작 때 경고하고, 세션 파드 하나가 파일 기술자를 다 쓸 수 있다.
+overload_manager:
+  resource_monitors:
+    - name: envoy.resource_monitors.global_downstream_max_connections
+      typed_config:
+        "@type": type.googleapis.com/envoy.extensions.resource_monitors.downstream_connections.v3.DownstreamConnectionsConfig
+        max_active_downstream_connections: 1000
+static_resources:
+  listeners:
+    - name: connect
+      address:
+        socket_address: {address: 0.0.0.0, port_value: {{ .Values.sessionEgress.port }}}
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: connect
+                # 표준 출력(VictoriaLogs가 모은다). CONNECT 줄에는 host:port만 남고 터널 안 경로·헤더는 없다.
+                access_log:
+                  - name: envoy.access_loggers.stdout
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+                upgrade_configs:
+                  - upgrade_type: CONNECT
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+                route_config:
+                  virtual_hosts:
+                    # domains는 포트까지 맞춘다. 443 밖(예: :22)과 IP 문자열은 아래 deny로 간다.
+                    - name: allowed
+                      domains: {{ toJson $authorities }}
+                      routes:
+                        - match: {connect_matcher: {}}
+                          route:
+                            cluster: sni_gate
+                            # 기본 route timeout 15s가 터널 전체에 걸리면 긴 내려받기·스트리밍 응답이 끊긴다.
+                            # 끊김은 HCM stream_idle_timeout(기본 5분)이 맡는다.
+                            timeout: 0s
+                            upgrade_configs:
+                              - upgrade_type: CONNECT
+                                connect_config: {}
+                        # 평문 HTTP는 허용 이름이어도 거부한다. 세션 파드에는 HTTPS_PROXY만 있다.
+                        - match: {prefix: "/"}
+                          direct_response: {status: 403}
+                    - name: deny
+                      domains: ["*"]
+                      routes:
+                        - match: {connect_matcher: {}}
+                          direct_response: {status: 403}
+                        - match: {prefix: "/"}
+                          direct_response: {status: 403}
+    - name: sni_gate
+      internal_listener: {}
+      listener_filters:
+        - name: envoy.filters.listener.tls_inspector
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
+      # 기본 체인을 두지 않는다. 두면 SNI 없음·목록 밖 SNI가 그리로 빠진다.
+      filter_chains:
+        - filter_chain_match:
+            server_names: {{ toJson $names }}
+          filters:
+            - name: envoy.filters.network.sni_dynamic_forward_proxy
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.sni_dynamic_forward_proxy.v3.FilterConfig
+                port_value: 443
+                # 아래 upstream 클러스터와 같은 이름·설정이어야 같은 DNS 캐시를 쓴다.
+                dns_cache_config:
+                  name: egress
+                  # 클러스터가 IPv4 단일 스택이다. IPv6 허용 줄은 NetworkPolicy에도 없다.
+                  dns_lookup_family: V4_ONLY
+            - name: envoy.filters.network.tcp_proxy
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+                stat_prefix: tls
+                cluster: upstream
+                access_log:
+                  - name: envoy.access_loggers.stdout
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+                      log_format:
+                        text_format_source:
+                          inline_string: "tls sni=%REQUESTED_SERVER_NAME% upstream=%UPSTREAM_HOST% flags=%RESPONSE_FLAGS% sent=%BYTES_SENT% received=%BYTES_RECEIVED%\n"
+  clusters:
+    - name: sni_gate
+      load_assignment:
+        cluster_name: sni_gate
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    envoy_internal_address: {server_listener_name: sni_gate}
+    - name: upstream
+      lb_policy: CLUSTER_PROVIDED
+      cluster_type:
+        name: envoy.clusters.dynamic_forward_proxy
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig
+          dns_cache_config:
+            name: egress
+            dns_lookup_family: V4_ONLY
+{{- end }}
