@@ -314,11 +314,12 @@
     "session": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "profileRevision", "bodyPort", "resources", "init", "fetch", "body", "store"],
+      "required": ["enabled", "profileRevision", "bodyPort", "supervisorTarget", "resources", "init", "fetch", "body", "store"],
       "properties": {
         "enabled": { "type": "boolean" },
         "profileRevision": { "type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9._-]{0,63})?$" },
         "bodyPort": { "type": "string", "enum": ["on", "off"] },
+        "supervisorTarget": { "type": "boolean" },
         "resources": { "$ref": "#/definitions/summedResources" },
         "init": {
           "type": "object",
