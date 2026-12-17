@@ -14,7 +14,7 @@ infisical:
 # 작업자 실행기의 init(olive-init)도 이 이미지다. 이 이미지에 든 대리(/opt/olive/olive-agent)를 역할 컨테이너에 놓는다(D-103).
 image:
   repository: ghcr.io/ukyi-app/olive
-  digest: sha256:88a8c60f7668532e63617be48b8151e6c6456c369f12dacea4cfcb1a5720516c
+  digest: sha256:19216437334816306ca6192d8a0156adfd10936351346b7d59dd6e7abe832a95
 
 # 작업자 실행기 역할 컨테이너의 이미지(D-103 역할별 이미지). 키는 v1 역할 이름(targets.yaml role)이다. 대상 id가 아니다.
 # 출처(누가 빌드하고 서명을 어떻게 확인하는지)는 정하지 않았다. 빈 값이면 렌더가 실패한다(templates/_helpers.tpl olive.roleImage).
@@ -416,7 +416,7 @@ session:
   body:
     image:
       repository: ghcr.io/ukyi-app/olive-body
-      digest: sha256:92009a3de3e6caf932f4f88fc15fecae2c5ce94d8b36a1a99580057fc3b72d26
+      digest: sha256:c7dfa5dcff539aa6eea46abeb72ac5f6fcf567240cc53b76881f30477e7f513c
     initPath: /opt/olive/olive-body-init
     resources:
       requests:
