@@ -2994,6 +2994,9 @@ function sessionEgressTests(base: OliveInput): string[] {
 //     컨테이너 하나(init 없음), 감독과 같은 olive 이미지, 사본 진입점 command, env 이름이 LEDGER_COPY_ENV와 정확히 같고 보관 일수는 14(D-204),
 //     권한 상승 없음·읽기 전용 루트·capability 없음.
 //   - 자격: ExternalSecret은 자기 store만, 상대 키 셋만 읽는다. store는 사본 ns 하나에만 열리고 폴더는 /olive/ledger-copy다.
+//     store·ExternalSecret이 하나씩 있어야 하는 것은 복구 스위치(externalSecrets.enabled)를 켠 렌더뿐이다. 끈 렌더에서는 차트가 둘 다 내지 않고
+//     (같은 이름 Secret은 사람이 만든다, restore.md 3절 U40) 남은 것은 olive-executor-key가 낸다. 스위치 값은 ci 렌더면 그 값 파일,
+//     클러스터 렌더면 렌더 때 읽은 keySwitch다(문서 개수로 정하면 store가 빠진 켠 렌더가 끈 렌더로 보인다).
 //   - 길: default-deny가 ns 전체를 막고, 작업 파드의 정책은 egress만이며 감독 포트·DNS·인터넷 443(sandbox 프록시와 같은 except) 셋과 정확히 같다.
 //     감독 NetworkPolicy supervisor-from-clients가 사본 ns를 받는다.
 // 인증서 leaf와 승인 규칙의 짝은 olive-pki-policy가 본다.
@@ -3023,30 +3026,38 @@ const LEDGER_COPY_DOCS: [string, string][] = [
 ];
 const CI_LEDGER_COPY = "chart:olive/ci/ledger-copy.yaml";
 
-// 한 맥락의 올리브 문서와 sandbox 문서(인터넷 443 블록을 견준다). cluster는 root 렌더일 때만 있다.
-type CopyUnit = { where: string; cluster?: string; olive: Doc[]; sandbox: Doc[] };
-function ledgerCopyUnits(charts: Record<string, Doc[]>, deployed: Record<string, Doc[]>): CopyUnit[] {
+// 한 맥락의 올리브 문서와 sandbox 문서(인터넷 443 블록을 견준다). cluster는 root 렌더일 때만 있다. secrets: 그 렌더의 복구 스위치 값.
+type CopyUnit = { where: string; cluster?: string; olive: Doc[]; sandbox: Doc[]; secrets: boolean };
+function ledgerCopyUnits(charts: Record<string, Doc[]>, deployed: Record<string, Doc[]>, keySwitch: Record<string, boolean>): CopyUnit[] {
   const units: CopyUnit[] = [];
+  const base = valueLayers(`${OLIVE_CHART}/values.yaml`);
   const sandboxCi = expand(charts[SANDBOX_CHART] ?? []);
   const firstSandbox = sandboxCi.filter((d) => d.origin === sandboxCi[0]?.origin);
   const oliveCi = expand(charts[OLIVE_CHART] ?? []);
-  for (const origin of [...new Set(oliveCi.map((d) => d.origin))]) units.push({ where: origin, olive: oliveCi.filter((d) => d.origin === origin), sandbox: firstSandbox });
+  for (const origin of [...new Set(oliveCi.map((d) => d.origin))]) {
+    const m = origin.match(/^chart:olive\/(ci\/.+)$/);
+    units.push({ where: origin, olive: oliveCi.filter((d) => d.origin === origin), sandbox: firstSandbox, secrets: switchOn([...base, ...(m ? valueLayers(`${OLIVE_CHART}/${m[1]}`) : [])]) });
+  }
   for (const [variant, raw] of Object.entries(deployed)) {
     const docs = expand(raw);
     for (const c of [...new Set(docs.map((d) => sourceOf(d.origin).cluster).filter(isString))]) {
       const mine = docs.filter((d) => sourceOf(d.origin).cluster === c);
-      units.push({ where: `${variant}[${c}]`, cluster: c, olive: mine.filter((d) => sourceOf(d.origin).path === OLIVE_CHART || nsOf(d) === LEDGER_COPY_NS), sandbox: mine.filter((d) => sourceOf(d.origin).path === SANDBOX_CHART) });
+      units.push({ where: `${variant}[${c}]`, cluster: c, olive: mine.filter((d) => sourceOf(d.origin).path === OLIVE_CHART || nsOf(d) === LEDGER_COPY_NS), sandbox: mine.filter((d) => sourceOf(d.origin).path === SANDBOX_CHART), secrets: keySwitch[c] ?? switchOn(base) });
     }
   }
   return units;
 }
 
+// 값 파일(platform/root/values-<클러스터>.yaml)의 사본 스위치. root는 이 값이 true일 때만 차트에 ledgerCopy.enabled를 넘긴다.
+const ledgerCopyClusterValue = (c: string) => getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.olive.ledgerCopy");
+
 export function checkLedgerCopy(
   targets: Target[],
   charts: Record<string, Doc[]>,
   deployed: Record<string, Doc[]>,
+  keySwitch: Record<string, boolean>,
   chartValues: unknown = loadValues(readText(`${OLIVE_CHART}/values.yaml`)),
-  clusterValue: (c: string) => unknown = (c) => getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.olive.ledgerCopy"),
+  clusterValue: (c: string) => unknown = ledgerCopyClusterValue,
 ): Violation[] {
   const out: Violation[] = [];
   const push = (where: string, message: string) => out.push({ rule: LEDGER_COPY_RULE, where, message });
@@ -3054,7 +3065,7 @@ export function checkLedgerCopy(
   if (def !== false) push(`${OLIVE_CHART}/values.yaml`, `ledgerCopy.enabled 기본값은 false다(지금 ${show(def)}). root가 넘기지 않는 클러스터가 모두 사본 작업을 켠다`);
   const sup = targets.find((t) => t.kind === "supervisor" && t.declaredBy === OLIVE_CHART);
   let onInCi = 0;
-  for (const u of ledgerCopyUnits(charts, deployed)) {
+  for (const u of ledgerCopyUnits(charts, deployed, keySwitch)) {
     const mine = u.olive.filter((d) => nsOf(d) === LEDGER_COPY_NS || (d.obj.kind === "Namespace" && d.obj.metadata?.name === LEDGER_COPY_NS));
     const on = mine.length > 0;
     const stores = u.olive.filter((d) => d.obj.kind === "ClusterSecretStore" && d.obj.metadata?.name === LEDGER_COPY_STORE);
@@ -3079,7 +3090,7 @@ export function checkLedgerCopy(
       if (got.length > 1 || (got.length === 0 && !optional)) push(u.where, `${LEDGER_COPY_NS}의 ${gk} ${name}이 ${got.length}개다(하나여야 한다)`);
       return got[0];
     };
-    const [ns, , , es, cj, deny, np] = LEDGER_COPY_DOCS.map(([k, n]) => one(k, n, k === "external-secrets.io/ExternalSecret"));
+    const [ns, , , es, cj, deny, np] = LEDGER_COPY_DOCS.map(([k, n]) => one(k, n, k === "external-secrets.io/ExternalSecret" && !u.secrets));
     if (ns && ns.obj.metadata?.labels?.["pod-security.kubernetes.io/enforce"] !== "restricted") push(id(ns), "pod-security.kubernetes.io/enforce: restricted가 없다");
     if (deny && !same(deny.obj.spec, { podSelector: {}, policyTypes: ["Ingress", "Egress"] })) push(id(deny), `default-deny가 ns 전체의 Ingress·Egress 거부가 아니다(${show(deny.obj.spec)})`);
     if (cj) {
@@ -3118,8 +3129,9 @@ export function checkLedgerCopy(
       const keys = (es.obj.spec?.data ?? []).map((x: any) => x?.remoteRef?.key);
       if (!same([...keys].sort(), LEDGER_COPY_R2_KEYS) || keys.some((k: unknown) => !isString(k) || k.startsWith("/")) || es.obj.spec?.dataFrom !== undefined) push(id(es), `읽는 키가 상대 키 ${show(LEDGER_COPY_R2_KEYS)}가 아니다(지금 ${show(keys)}, dataFrom ${show(es.obj.spec?.dataFrom)}). 절대 키는 store 폴더 밖까지 읽는다`);
     }
-    if (stores.length !== 1) push(u.where, `store ${LEDGER_COPY_STORE}가 ${stores.length}개다(하나여야 한다)`);
-    else {
+    // 복구 스위치를 끈 렌더에 남은 store·ExternalSecret은 olive-executor-key가 낸다(원인 하나에 위반 하나).
+    if (u.secrets && stores.length !== 1) push(u.where, `store ${LEDGER_COPY_STORE}가 ${stores.length}개다(하나여야 한다)`);
+    else if (u.secrets) {
       const s = stores[0].obj.spec ?? {};
       if (!same(s.conditions, [{ namespaces: [LEDGER_COPY_NS] }])) push(id(stores[0]), `store가 ${LEDGER_COPY_NS} 하나에만 열리지 않는다(지금 ${show(s.conditions)})`);
       if (s.provider?.infisical?.secretsScope?.secretsPath !== LEDGER_COPY_PATH) push(id(stores[0]), `store 폴더가 ${LEDGER_COPY_PATH}가 아니다(지금 ${show(s.provider?.infisical?.secretsScope?.secretsPath)})`);
@@ -3139,11 +3151,12 @@ export function checkLedgerCopy(
 }
 
 // checkLedgerCopy가 계약을 깬 렌더를 거절하는지. 켠 ci 렌더(ci/ledger-copy.yaml)의 문서를 하나씩 바꿔 본다.
+// 대조는 입력을 만든 값 파일의 클러스터 값과 렌더 때 읽은 복구 스위치로 한다. 운영·VM에서 사본이나 복구 스위치를 바꾼 PR에서도
+// 같은 결과여야 해서, 클러스터 값에 기대는 사례는 그 값을 뒤집거나 렌더를 새로 만들어 전제를 직접 세운다.
 function ledgerCopyTests(base: OliveInput): string[] {
   const bad: string[] = [];
   const targets = targetList(base.targets);
-  const offValue = () => false;
-  const run = (i: OliveInput, chartValues?: unknown, cv: (c: string) => unknown = offValue) => checkLedgerCopy(targets, i.charts, i.deployed, chartValues, cv);
+  const run = (i: OliveInput, chartValues?: unknown, cv?: (c: string) => unknown) => checkLedgerCopy(targets, i.charts, i.deployed, i.keySwitch, chartValues, cv);
   const clean = run(base);
   if (clean.length > 0) bad.push(`대조 렌더가 걸렸다: ${clean.map(fmt).join("; ")}`);
   const pick = (i: OliveInput, kind: string, ns: string | null, name: string) => {
@@ -3201,6 +3214,14 @@ function ledgerCopyTests(base: OliveInput): string[] {
     ["ns에 Secret 더함", (i) => {
       i.charts[OLIVE_CHART].push({ origin: CI_LEDGER_COPY, obj: { apiVersion: "v1", kind: "Secret", metadata: { name: "x", namespace: LEDGER_COPY_NS } } });
     }, "사본 작업 문서만 둔다"],
+    ["복구 스위치를 켠 렌더에서 ExternalSecret 뺌", (i) => {
+      const es = pick(i, "ExternalSecret", LEDGER_COPY_NS, LEDGER_COPY_ES);
+      i.charts[OLIVE_CHART] = i.charts[OLIVE_CHART].filter((d) => d !== es);
+    }, `ExternalSecret ${LEDGER_COPY_ES}이 0개다`],
+    ["복구 스위치를 켠 렌더에서 store 뺌", (i) => {
+      const s = pick(i, "ClusterSecretStore", null, LEDGER_COPY_STORE);
+      i.charts[OLIVE_CHART] = i.charts[OLIVE_CHART].filter((d) => d !== s);
+    }, `store ${LEDGER_COPY_STORE}가 0개다`],
   ];
   for (const [name, mutate, match] of cases) {
     const i = structuredClone(base);
@@ -3218,35 +3239,57 @@ function ledgerCopyTests(base: OliveInput): string[] {
   const off = structuredClone(base);
   off.charts[OLIVE_CHART] = off.charts[OLIVE_CHART].filter((d) => d.origin !== CI_LEDGER_COPY);
   if (!run(off).some((v) => v.message.includes("켠 차트 ci 렌더가 없다"))) bad.push("사본 작업을 켠 ci 렌더가 없는데 빈 통과로 두었다");
-  // 클러스터 값과의 짝: 올리브를 켠 root 렌더 클러스터 하나의 값을 true로 읽으면(문서는 꺼진 채) 걸려야 한다.
+  // 클러스터 값과의 짝: 올리브를 켠 root 렌더 클러스터 하나의 값만 뒤집어 읽으면(문서는 그대로) 걸려야 한다.
   const oliveCluster = [...new Set(expand(base.deployed[REAL] ?? []).filter((d) => deployedDoc(d) && sourceOf(d.origin).path === OLIVE_CHART).map((d) => sourceOf(d.origin).cluster))][0];
   if (oliveCluster === undefined) bad.push("올리브를 켠 root 렌더 클러스터가 없어 클러스터 값 짝을 시험하지 못했다");
-  else if (!run(base, undefined, (c) => c === oliveCluster).some((v) => v.message.includes("클러스터 값 cluster.olive.ledgerCopy"))) bad.push(`${oliveCluster} 값이 true인데 사본 문서가 없는 root 렌더를 거절하지 않았다`);
+  else {
+    const flipped = ledgerCopyClusterValue(oliveCluster) !== true;
+    if (!run(base, undefined, (c) => (c === oliveCluster ? flipped : ledgerCopyClusterValue(c))).some((v) => v.message.includes("클러스터 값 cluster.olive.ledgerCopy"))) {
+      bad.push(`${oliveCluster} 값을 ${flipped}로 읽었는데 사본 문서가 그 반대인 root 렌더를 거절하지 않았다`);
+    }
+  }
   // 사본 leaf와 승인 규칙의 짝(olive-pki-policy): 규칙을 빼면 그 대상이 고르는 규칙 0개로 걸린다.
   const noRule = structuredClone(base);
   noRule.charts[OLIVE_CHART] = noRule.charts[OLIVE_CHART].filter((d) => !(d.origin === CI_LEDGER_COPY && isCrp(d) && d.obj.metadata?.name === `olive-tls-${LEDGER_COPY_ID}`));
   const pki = checkPkiPolicy(targets, oliveChartGroups(noRule.charts, noRule.deployed), noRule.deployed);
   if (!pki.some((v) => v.message.includes(`대상 ${LEDGER_COPY_ID}(${LEDGER_COPY_NS})를 고르는 승인 규칙이 0개다`))) bad.push(`사본 leaf의 승인 규칙을 뺀 렌더를 olive-pki-policy가 거절하지 않았다(걸린 것: ${pki.map(fmt).join("; ") || "없음"})`);
   // root 배선: 올리브·발급 기관을 켠 클러스터에서 클러스터 값만 켜면 그 클러스터 버킷으로 사본 문서가 나오고 이 검사를 지난다.
+  // 같은 클러스터에서 복구 스위치(cluster.restore.externalSecrets)까지 끄면 사본 ns에 ExternalSecret이, 클러스터에 사본 store가 없고
+  // 그래도 이 검사를 지난다. 그 렌더를 스위치 켬으로 읽으면 store를 요구해야 한다(스위치 값이 store 요구를 가른다).
   // 올리브가 꺼진 클러스터에서 켜면 root 렌더(templates/cluster-check.yaml)가 멈춘다.
   for (const c of clusterNames()) {
     const cv = loadValues(readText(`platform/root/values-${c}.yaml`));
     const ready = getPath(cv, "cluster.olive.enabled") === true && getPath(cv, "cluster.olive.pki.enabled") === true;
-    const r = renderAll({ clusterOverlay: { [c]: { cluster: { olive: { ledgerCopy: true } } } }, fill: renderFill() });
-    if (!ready) {
-      if (!r.violations.some((v) => v.message.includes("cluster.olive.ledgerCopy는 cluster.olive.enabled·pki.enabled가 모두 true일 때만 켠다"))) bad.push(`${c}(올리브 또는 발급 기관 꺼짐)에서 사본 작업을 켠 root 렌더가 멈추지 않았다: ${r.violations.map(fmt).join("; ") || "통과"}`);
-      continue;
+    const valueOn = (x: string) => (x === c ? true : ledgerCopyClusterValue(x));
+    // 덧씌우지 않은 렌더의 복구 스위치는 값 파일의 것이다(복구 PR이면 이미 끔).
+    const fileOff = getPath(cv, "cluster.restore.externalSecrets") === false;
+    for (const forceOff of ready ? [false, true] : [false]) {
+      const restoreOff = forceOff || fileOff;
+      const label = `${c}에서 사본 작업을 켠${restoreOff ? "(복구 스위치 끔)" : ""} root 렌더`;
+      const r = renderAll({ clusterOverlay: { [c]: { cluster: { olive: { ledgerCopy: true }, ...(forceOff ? { restore: { externalSecrets: false } } : {}) } } }, fill: renderFill() });
+      if (!ready) {
+        if (!r.violations.some((v) => v.message.includes("cluster.olive.ledgerCopy는 cluster.olive.enabled·pki.enabled가 모두 true일 때만 켠다"))) bad.push(`${c}(올리브 또는 발급 기관 꺼짐)에서 사본 작업을 켠 root 렌더가 멈추지 않았다: ${r.violations.map(fmt).join("; ") || "통과"}`);
+        continue;
+      }
+      if (r.violations.length > 0) {
+        bad.push(`${label}가 실패했다: ${r.violations.map(fmt).join("; ")}`);
+        continue;
+      }
+      const mine = expand(r.docs).filter((d) => sourceOf(d.origin).cluster === c);
+      const jobs = mine.filter((d) => d.obj.kind === "CronJob" && nsOf(d) === LEDGER_COPY_NS);
+      const bucket = jobs[0]?.obj.spec?.jobTemplate?.spec?.template?.spec?.containers?.[0]?.env?.find((e: any) => e?.name === "OLIVE_LEDGER_COPY_BUCKET")?.value;
+      const want = getPath(cv, "cluster.olive.ledgerCopyBucket");
+      if (jobs.length !== 1 || bucket !== want) bad.push(`${label}의 사본 CronJob(${jobs.length}개)이 그 클러스터 버킷 ${show(want)}를 받지 않았다(지금 ${show(bucket)})`);
+      const ks = renderedKeySwitch(r.docs);
+      if (ks[c] !== !restoreOff) bad.push(`${label}에서 olive Application의 복구 스위치를 ${show(ks[c])}로 읽었다(기대 ${!restoreOff})`);
+      const secrets = mine.filter((d) => (d.obj.kind === "ExternalSecret" && nsOf(d) === LEDGER_COPY_NS) || (d.obj.kind === "ClusterSecretStore" && d.obj.metadata?.name === LEDGER_COPY_STORE));
+      if (secrets.length !== (restoreOff ? 0 : 2)) bad.push(`${label}의 사본 store·ExternalSecret이 ${secrets.length}개다(기대 ${restoreOff ? 0 : 2})`);
+      const got = checkLedgerCopy(targets, base.charts, { [REAL]: r.docs }, ks, undefined, valueOn);
+      if (got.length > 0) bad.push(`${label}가 olive-ledger-copy에 걸렸다: ${got.map(fmt).join("; ")}`);
+      if (restoreOff && !checkLedgerCopy(targets, base.charts, { [REAL]: r.docs }, { ...ks, [c]: true }, undefined, valueOn).some((v) => v.message.includes(`store ${LEDGER_COPY_STORE}가 0개다`))) {
+        bad.push(`${label}를 복구 스위치 켬으로 읽었는데 사본 store가 없는 것을 거절하지 않았다`);
+      }
     }
-    if (r.violations.length > 0) {
-      bad.push(`${c}에서 사본 작업을 켠 root 렌더가 실패했다: ${r.violations.map(fmt).join("; ")}`);
-      continue;
-    }
-    const jobs = expand(r.docs).filter((d) => sourceOf(d.origin).cluster === c && d.obj.kind === "CronJob" && nsOf(d) === LEDGER_COPY_NS);
-    const bucket = jobs[0]?.obj.spec?.jobTemplate?.spec?.template?.spec?.containers?.[0]?.env?.find((e: any) => e?.name === "OLIVE_LEDGER_COPY_BUCKET")?.value;
-    const want = getPath(cv, "cluster.olive.ledgerCopyBucket");
-    if (jobs.length !== 1 || bucket !== want) bad.push(`${c}에서 켠 root 렌더의 사본 CronJob(${jobs.length}개)이 그 클러스터 버킷 ${show(want)}를 받지 않았다(지금 ${show(bucket)})`);
-    const got = checkLedgerCopy(targets, base.charts, { [REAL]: r.docs }, undefined, (x) => x === c);
-    if (got.length > 0) bad.push(`${c}에서 켠 root 렌더가 olive-ledger-copy에 걸렸다: ${got.map(fmt).join("; ")}`);
   }
   return bad;
 }
@@ -3559,7 +3602,7 @@ function oliveChecks(input: OliveInput): Violation[] {
     ...checkSupervisorAdmin(targets, input.charts, input.deployed),
     ...checkSessionEgress(targets, input.charts, input.deployed),
     ...checkSessionPod(targets, input.charts, input.deployed),
-    ...checkLedgerCopy(targets, input.charts, input.deployed),
+    ...checkLedgerCopy(targets, input.charts, input.deployed, input.keySwitch),
     ...checkDeployed(targets, input.deployed),
     ...checkIgnoreDifferences(targets, input.deployed),
     ...checkOliveIsolation(forcedApps, input.targets, input.host),
