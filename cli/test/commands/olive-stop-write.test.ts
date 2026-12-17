@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { BotFrontStopSet, BotStopView, HoldZero, RunPod, StopLockState, WriteCtx } from "../../src/core/command";
+import type { BotFrontStop, BotFrontStopSet, BotStopView, HoldZero, RunPod, StopLockState, WriteCtx } from "../../src/core/command";
 import type { ExecResult } from "../../src/core/exec";
 import { oliveTargets } from "../../src/core/names";
 import { botWrite } from "../../src/core/podops";
@@ -13,6 +13,7 @@ import { DECLARED_APP, stopOffAction, stopOnAction } from "../../src/commands/ol
 const ROOT = join(import.meta.dir, "../../..");
 const SPACES = [...new Set(oliveTargets().filter((t) => t.stop).map((t) => t.namespace))];
 const STOP_DEPS = oliveTargets().filter((t) => t.stop).map((t) => `${t.namespace}/${t.deployment}`);
+const STOP_IDS = oliveTargets().filter((t) => t.stop).map((t) => ({ id: t.id, dep: `${t.namespace}/${t.deployment}` }));
 
 type Space = { exists: boolean; lock: StopLockState; replicas: Record<string, number | null>; pods: number };
 type FrontAnswer = BotFrontStopSet | ((action: "on" | "off") => BotFrontStopSet);
@@ -27,6 +28,11 @@ type World = {
   // Deployment 조회만 실패하는 장애: 읽기는 던지고, holdZero는 읽은 값이 없어 0을 쓰지 않은 채 unconfirmed다.
   deployUnread?: boolean;
   replicasFails?: string[];
+  // 지켜보기가 0을 확인한 뒤·자물쇠를 지운 뒤 다른 동기화가 replicas를 1로 올리는 대상(ns/Deployment).
+  raiseAfterHold?: string[];
+  raiseAfterUnlock?: string[];
+  // 끝에 다시 읽는 현관 원장. 없으면 ledgerFront의 지금 상태, 그것도 없으면 읽지 못함이다.
+  frontRead?: () => BotFrontStop;
   log: string[];
 };
 
@@ -39,7 +45,8 @@ const unreached: BotFrontStopSet = { state: "unreached", why: "failed", pod: nul
 function ledgerFront(linked = false) {
   let gen = 0;
   let phase: "stopped" | "released" | "release_prepared" | null = null;
-  return (action: "on" | "off"): BotFrontStopSet => {
+  const view = (): BotStopView => (phase === null ? { state: "absent" } : { state: "recorded", generation: gen, phase, stopped: phase !== "released" });
+  const set = (action: "on" | "off"): BotFrontStopSet => {
     if (action === "on") {
       if (phase === "stopped") return answered(0, "already_stopped", stopped(gen));
       gen += 1;
@@ -54,6 +61,7 @@ function ledgerFront(linked = false) {
     phase = "released";
     return answered(0, "released", released(gen));
   };
+  return Object.assign(set, { view });
 }
 
 function freshSpaces(o: { lock?: StopLockState; replicas?: number; pods?: number } = {}): Record<string, Space> {
@@ -69,6 +77,12 @@ const pod = (ns: string, i: number): RunPod => ({ name: `p${i}`, uid: `00000000-
 
 function ctx(w: World): WriteCtx {
   const space = (ns: string) => w.spaces[ns]!;
+  const raise = (ids: string[] | undefined) => {
+    for (const id of ids ?? []) {
+      const [ns, dep] = id.split("/") as [string, string];
+      space(ns).replicas[dep] = 1;
+    }
+  };
   const read = {
     k8s: {
       get(kind: string, ns: string | null, name: string) {
@@ -111,19 +125,24 @@ function ctx(w: World): WriteCtx {
         if (before === "absent") return "absent";
         if (before !== "same") return before;
         space(ns).lock = "absent";
+        raise(w.raiseAfterUnlock);
         return "deleted";
       },
       holdZero(o: { targets: { ns: string; deployment: string }[]; apps: string[]; timeoutSec: number }): HoldZero {
         w.log.push(`hold ${o.apps.join(",")}`);
         if (w.deployUnread) return { result: "unconfirmed", targets: o.targets.map((t) => ({ ...t, last: "unread", rezeroed: 0, writeFailed: 0 })), syncing: [], unreadApps: [], missingApps: [] };
         for (const t of o.targets) space(t.ns).replicas[t.deployment] = 0;
+        raise(w.raiseAfterHold);
         return { result: w.holdResult ?? "zero", targets: o.targets.map((t) => ({ ...t, last: 0, rezeroed: 1, writeFailed: 0 })), syncing: [], unreadApps: [], missingApps: [] };
       },
     },
   };
   const bot = {
-    frontStop: () => {
-      throw new Error("not used");
+    frontStop(): BotFrontStop {
+      w.log.push("front status");
+      if (w.frontRead) return w.frontRead();
+      const view = (w.front as { view?: () => BotStopView }).view;
+      return view ? { state: "read", stop: view(), pod: "app-homelab-bot/p" } : { state: "unreached", why: "failed", pod: "app-homelab-bot/p" };
     },
     frontStopSet(action: "on" | "off") {
       w.log.push(`front ${action}`);
@@ -199,6 +218,33 @@ describe("stop on", () => {
     }
     expect(anyUp(w)).toBe(false);
     expect([o.status, o.label]).toEqual(["failed", "replicas 미확정"]);
+  });
+
+  test("지켜보기가 0을 확인한 뒤 끝 조회 전에 replicas가 다시 오르면 정지됨이 아니라 replicas 미확정(1)이다", () => {
+    for (const { id, dep } of STOP_IDS) {
+      const w: World = { spaces: freshSpaces(), front: ledgerFront(), raiseAfterHold: [dep], log: [] };
+      const o = on(w);
+      expect([id, o.status, EXIT[o.status], o.label]).toEqual([id, "failed", 1, "replicas 미확정"]);
+      expect([id, o.headline]).toEqual([id, expect.stringContaining(id)]);
+    }
+  });
+
+  test("끝에 다시 읽은 현관 원장이 정지가 아니거나 읽지 못하면 정지됨이 아니라 1이다", () => {
+    const reads: BotFrontStop[] = [
+      { state: "read", stop: released(2), pod: "app-homelab-bot/p" },
+      { state: "read", stop: { state: "absent" }, pod: "app-homelab-bot/p" },
+      { state: "read", stop: { state: "recorded", generation: 1, phase: "release_prepared", stopped: true }, pod: "app-homelab-bot/p" },
+      { state: "unreached", why: "timeout", pod: "app-homelab-bot/p" },
+    ];
+    for (const r of reads) {
+      const w: World = { spaces: freshSpaces(), front: ledgerFront(), frontRead: () => r, log: [] };
+      const o = on(w);
+      expect([r, o.status, o.label]).toEqual([r, "failed", "현관 확인 실패"]);
+      expect([r, allHeld(w), anyUp(w)]).toEqual([r, true, false]);
+    }
+    const ok: World = { spaces: freshSpaces(), front: ledgerFront(), log: [] };
+    expect(on(ok).status).toBe("done");
+    expect(ok.log.at(-1)).toBe("front status");
   });
 
   test("0 쓰기도 실패하면 실패한 대상을 이름으로 보이고 1이다", () => {
@@ -301,7 +347,7 @@ describe("stop off", () => {
     w.log = [];
     const again = off(w);
     expect(again.status).toBe("done");
-    expect(w.log).toEqual(["front off"]);
+    expect(w.log).toEqual(["front off", "front status"]);
     expect(again.lines.join("\n")).toContain("결과 not_stopped");
   });
 
@@ -357,6 +403,34 @@ describe("stop off", () => {
       off(w);
       expect([why, w.log.filter((l) => l.startsWith("front "))]).toEqual([why, ["front off"]]);
     }
+  });
+
+  test("자물쇠를 지운 뒤 끝 조회에서 replicas가 0이 아니면 풀림이 아니라 1이다", () => {
+    for (const { id, dep } of STOP_IDS) {
+      const w = stoppedWorld(ledgerFront(), { raiseAfterUnlock: [dep] });
+      const o = off(w);
+      expect([id, o.status, EXIT[o.status], o.label]).toEqual([id, "failed", 1, "끝 확인 실패"]);
+      expect([id, o.headline]).toEqual([id, expect.stringContaining(id)]);
+    }
+  });
+
+  test("끝에 다시 읽은 현관 원장이 풀기 답과 다르거나 읽지 못하면 풀림이 아니라 1이다", () => {
+    const reads: BotFrontStop[] = [
+      { state: "read", stop: stopped(2), pod: "app-homelab-bot/p" },
+      { state: "read", stop: { state: "recorded", generation: 2, phase: "stop_prepared", stopped: true }, pod: "app-homelab-bot/p" },
+      { state: "unreached", why: "failed", pod: "app-homelab-bot/p" },
+    ];
+    for (const r of reads) {
+      const w = stoppedWorld(ledgerFront());
+      w.frontRead = () => r;
+      const o = off(w);
+      expect([r, o.status, o.label]).toEqual([r, "failed", "끝 확인 실패"]);
+      expect([r, o.next]).toEqual([r, expect.stringContaining("homelab olive stop on --apply")]);
+    }
+    // 링크가 켜진 현관에서 풀기 준비를 감독이 이미 풀림으로 넘겼어도 풀기 쪽이다.
+    const linked = stoppedWorld(ledgerFront(true));
+    linked.frontRead = () => ({ state: "read", stop: released(1), pod: "app-homelab-bot/p" });
+    expect(off(linked).status).toBe("waiting");
   });
 
   test("plan은 아무것도 쓰거나 현관에 exec하지 않고, 풀 수 없으면 plan도 1이다", () => {

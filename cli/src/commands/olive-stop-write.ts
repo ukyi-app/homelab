@@ -3,7 +3,9 @@
 // 걸기는 실패에 닫힌다: 원장에 적지 못해도 자물쇠(파드 0개 quota)와 replicas 0은 그대로 건다. 접수·차단·소멸을 따로 보고한다.
 // 풀기는 원장에 풀기를 적은 뒤에만 자물쇠를 지운다. 적지 못하면 아무것도 풀지 않는다. replicas는 올리지 않는다(켜기는 start).
 // 자물쇠를 지우다 실패하거나 풀기가 적혔는지 모르면 다시 정지로 되돌린다(D-76 "실패한 풀기는 정지로 되돌린다").
-import type { BotFrontStopSet, HoldZero, ReadCtx, StopTarget, WriteCtx } from "../core/command";
+// 끝 판정(자물쇠·replicas·파드·원장)은 앞 단계의 답이 아니라 모든 쓰기가 끝난 뒤 다시 읽은 값으로 한다. 그 사이에 다른 동기화나
+// 다른 걸기·풀기가 끼어들 수 있기 때문이다.
+import type { BotFrontStop, BotFrontStopSet, HoldZero, ReadCtx, StopTarget, WriteCtx } from "../core/command";
 import { contextTarget } from "../core/names";
 import { countPods, forcedPods, lockSummary, podWords, readAll, readFailed, replicasWords, stopTargets, targetLine, uniqueNamespaces, type Action, type Outcome, type TargetView } from "./olive-state";
 
@@ -36,6 +38,17 @@ const FRONT_UNREACHED: Record<Extract<BotFrontStopSet, { state: "unreached" }>["
   timeout: "시간 초과(결과 미상, 적혔을 수 있다)",
   failed: "kubectl 실패 또는 응답 꼴이 다르다",
 };
+
+const LEDGER_UNREAD: Record<Extract<BotFrontStop, { state: "unreached" }>["why"], string> = { ...FRONT_UNREACHED, timeout: "시간 초과", unreadable: "봇이 원장을 읽지 못함" };
+
+// 끝에 다시 읽은 현관 원장 줄.
+function ledgerLine(r: BotFrontStop): string {
+  if (r.state === "unreached") return `끝 확인(현관): 원장을 읽지 못함(${LEDGER_UNREAD[r.why]})`;
+  return `끝 확인(현관): ${r.stop.state === "absent" ? "원장 기록 없음" : `세대 ${r.stop.generation} ${r.stop.phase}`}`;
+}
+
+// 다시 읽은 replicas가 0이 아닌 대상. 읽지 못한 값(null·unread)은 readFailed가 따로 잡는다.
+const upReplicas = (views: TargetView[]): string[] => views.filter((v) => v.deployment.state === "present" && v.deployment.replicas !== null && v.deployment.replicas !== 0).map((v) => v.target.id);
 
 function stopWords(f: Extract<BotFrontStopSet, { state: "answered" }>): string {
   const s = f.stop;
@@ -113,9 +126,15 @@ function onApplied(w: WriteCtx, verbose: boolean): Outcome {
   const locks = lockSummary(after);
   const pods = countPods(after);
   const forced = forcedPods(after);
+  // 지켜보기가 0을 확인한 뒤에도 다른 동기화가 다시 올릴 수 있다. 끝 조회의 값을 함께 본다(지켜볼 대상이 없던 곳에 새로 생긴 Deployment도).
+  const up = upReplicas(after);
+  // 걸기 답 뒤에 다른 풀기가 원장을 풀었을 수 있다. 적지 못했으면 이미 실패라 다시 읽지 않는다.
+  const ledger = front.ok ? pin.bot.frontStop() : null;
+  const ledgerStopped = ledger?.state === "read" && ledger.stop.state === "recorded" && ledger.stop.phase === "stopped";
   const lines = [
     where,
     front.line,
+    ...(ledger ? [ledgerLine(ledger)] : []),
     `차단: ${locks.words}${lockFails.length ? `. 걸지 못함: ${names(lockFails)}` : ""}`,
     holdWords(hold),
     ...(zeroFails.length ? [`replicas 0 쓰기 실패: ${names(zeroFails)}`] : []),
@@ -127,7 +146,8 @@ function onApplied(w: WriteCtx, verbose: boolean): Outcome {
   const fail = (label: string, headline: string, next: string): Outcome => ({ status: "failed", label, headline, lines, next });
   if (!blockedAll(after)) return fail("차단 미완", `차단 미완: ${locks.words}. ${front.ok ? "현관 원장에는 적었다" : "현관 원장에도 적지 못했다"}`, `${ON_AGAIN}. 클러스터에 닿지 못하면 호스트에서 직접 건다`);
   if (!front.ok) return fail("현관 기록 실패", "차단됨, 현관 정지 원장에 적지 못함. 접수는 닫혔는지 모른다", `${ON_AGAIN}(걸린 것은 그대로 두고 원장만 다시 적는다). 상태: homelab olive status --apply`);
-  if (hold !== "none" && (hold === "threw" || hold.result !== "zero")) return fail("replicas 미확정", "차단됨, replicas 미확정. 자물쇠는 그대로 두었다", `${ON_AGAIN}. 동기화가 끝난 뒤 확인: homelab olive stop verify`);
+  if (!ledgerStopped) return fail("현관 확인 실패", `차단됨, 끝에 다시 읽은 현관 정지 원장이 정지가 아니다(${ledger ? ledgerLine(ledger).replace("끝 확인(현관): ", "") : "읽지 않음"}). 접수는 닫혔는지 모른다`, `${ON_AGAIN}(걸린 것은 그대로 두고 원장만 다시 적는다). 상태: homelab olive status --apply`);
+  if ((hold !== "none" && (hold === "threw" || hold.result !== "zero")) || up.length > 0) return fail("replicas 미확정", `차단됨, replicas 미확정${up.length ? `(끝 조회에서 0이 아님: ${names(up)})` : ""}. 자물쇠는 그대로 두었다`, `${ON_AGAIN}. 동기화가 끝난 뒤 확인: homelab olive stop verify`);
   // 파드를 식별할 수 없는 대상(blind)은 기다려도 풀리지 않아 대기가 아니라 확인 실패다(stop verify와 같다).
   if (readFailed(after) || pods.forced > 0 || pods.blind > 0) return fail("확인 실패", `차단됨, 소멸 확인 실패: ${podWords(pods)}`, forced.length ? "강제 삭제된 파드는 노드에서 직접 확인한다" : "homelab olive stop verify --verbose로 대상별 상태를 본다");
   if (pods.live > 0) return { status: "waiting", label: "종료 대기", headline: `차단됨, 종료 대기: ${podWords(pods)}`, lines, next: "잠시 뒤 확인: homelab olive stop verify" };
@@ -156,7 +176,7 @@ function offRefused(views: TargetView[]): { why: string; next: string } | null {
   const pods = countPods(views);
   if (pods.blind > 0) return { why: "파드를 식별할 수 없는 대상이 있다", next: "homelab olive stop verify --verbose로 대상을 확인한다" };
   if (pods.live > 0) return { why: `실행 파드가 남았다(${podWords(pods)})`, next: "homelab olive stop verify로 소멸을 확인한 뒤 다시" };
-  const up = views.filter((v) => v.deployment.state === "present" && v.deployment.replicas !== 0).map((v) => v.target.id);
+  const up = upReplicas(views);
   if (up.length > 0) return { why: `replicas가 0이 아닌 대상이 있다(${names(up)}). 자물쇠를 지우면 바로 뜬다`, next: "homelab olive stop on --apply로 replicas를 0으로 내린 뒤 다시" };
   const odd = uniqueNamespaces(views).filter((v) => v.lock === "different" || v.lock === "deleting").map((v) => v.target.namespace);
   if (odd.length > 0) return { why: `자물쇠 자리에 다른 모양이거나 지우는 중인 quota가 있다(${names(odd)})`, next: "homelab olive stop status --verbose로 대상별 상태를 본다" };
@@ -235,8 +255,17 @@ function offApplied(w: WriteCtx, verbose: boolean): Outcome {
   }
   const after = readAll(pin.read, stopTargets());
   const locks = lockSummary(after);
-  const lines = [where, front.line, `자물쇠: 지움 ${cleared.length ? names(cleared) : "없음(이미 없음)"}. 지금 ${locks.words}`, replicasWords(after), "replicas는 올리지 않았다", ...detail(after)];
-  if (readFailed(after) || locks.held > 0) return { status: "failed", label: "끝 확인 실패", headline: `확인 실패: 지운 뒤 ${locks.words}`, lines, next: `homelab olive stop status --verbose로 확인한 뒤 다시: ${OFF_AGAIN}` };
+  const odd = uniqueNamespaces(after).filter((v) => v.lock === "different" || v.lock === "deleting").map((v) => v.target.namespace);
+  // 자물쇠를 지운 뒤 replicas가 0이 아니면 파드가 뜬다. 이 명령은 올리지 않았으니 다른 곳이 올린 것이다.
+  const up = upReplicas(after);
+  // 풀기 답 뒤에 다른 걸기가 원장을 다시 정지로 적었을 수 있다. 링크가 켜진 현관의 풀기 준비는 감독이 그사이 풀림으로 넘겼을 수 있다.
+  const ledger = pin.bot.frontStop();
+  const ledgerReleased = ledger.state === "read" && (ledger.stop.state === "absent" || ledger.stop.phase === "released" || (front.ok === "pending" && ledger.stop.phase === "release_prepared"));
+  const lines = [where, front.line, ledgerLine(ledger), `자물쇠: 지움 ${cleared.length ? names(cleared) : "없음(이미 없음)"}. 지금 ${locks.words}`, replicasWords(after), "replicas는 올리지 않았다", ...detail(after)];
+  const unconfirmed = (headline: string, next: string): Outcome => ({ status: "failed", label: "끝 확인 실패", headline, lines, next });
+  if (readFailed(after) || locks.held > 0 || odd.length > 0) return unconfirmed(`확인 실패: 지운 뒤 ${locks.words}${odd.length ? `, 다른 모양이거나 지우는 중인 quota ${names(odd)}` : ""}`, `homelab olive stop status --verbose로 확인한 뒤 다시: ${OFF_AGAIN}`);
+  if (!ledgerReleased) return unconfirmed(`확인 실패: 자물쇠를 지웠지만 끝에 다시 읽은 현관 원장이 풀림이 아니다(${ledgerLine(ledger).replace("끝 확인(현관): ", "")})`, "원장이 정지면 자물쇠를 다시 건다: homelab olive stop on --apply. 원장 확인: homelab olive status --apply");
+  if (up.length > 0) return unconfirmed(`확인 실패: 자물쇠를 지운 뒤 replicas가 0이 아니다(${names(up)}). 이 명령은 올리지 않았다`, "켤 뜻이 아니었으면 바로 다시 건다: homelab olive stop on --apply");
   if (front.ok === "pending") return { status: "waiting", label: "현관 풀기 대기", headline: "자물쇠를 지웠다. 현관 원장은 풀기 준비이고 감독이 확인하면 풀림이 된다", lines, next: "켜기: homelab olive start --apply. 원장 확인: homelab olive status --apply" };
   return { status: "done", label: "풀림", headline: "풀림: 현관 원장 풀림, 자물쇠 없음. 켜지는 않았다", lines, next: "켜려면: homelab olive start --apply" };
 }
