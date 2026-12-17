@@ -9,10 +9,43 @@
 # - Dockerfile에 test 단계(target)가 있다. 앱 시험은 그 단계에서 돈다. 언어와 무관하게 하려는 것이다.
 # - 호출 job이 권한 상한을 준다: contents read, packages write, id-token write, attestations write.
 #   reusable 워크플로 권한은 caller를 넘을 수 없고, 넘기면 run 전체가 죽는다(설계 B.8 E5).
+#
+# 입력을 주지 않으면 위 계약 그대로다(앱 이미지 하나, 배포 PR까지). 같은 저장소의 둘째 이미지는 이 워크플로를
+# 다른 job에서 한 번 더 부르며 image-suffix·file·context·test-target을 주고 deploy-pr: false로 둔다.
+# 그 이미지는 ghcr.io/ukyi-app/<앱><접미사>로 올라가고 attestation까지 받지만 배포 PR은 없다.
+# - 접미사를 붙인 이름이 다른 앱 저장소 이름과 같으면 두 저장소가 같은 패키지에 쓴다. 그 이름의 저장소가 없는 접미사만 쓴다.
 name: app-build
 
 on:
   workflow_call:
+    inputs:
+      image-suffix:
+        description: 이미지 이름 접미사(ghcr.io/ukyi-app/<앱><접미사>). 비우면 앱 이미지다. 쓰면 deploy-pr은 false여야 한다
+        type: string
+        default: ""
+      file:
+        description: Dockerfile 경로(저장소 뿌리 기준). 비우면 Docker 기본값 <context>/Dockerfile
+        type: string
+        default: ""
+      context:
+        description: 빌드 문맥(저장소 뿌리 기준)
+        type: string
+        default: "."
+      test-target:
+        description: 시험으로 빌드할 단계(target). 비우면 시험 단계를 건너뛴다
+        type: string
+        default: test
+      deploy-pr:
+        description: homelab 배포 PR까지 갈지. false면 push와 attestation까지만 한다
+        type: boolean
+        default: true
+    outputs:
+      image:
+        description: 올린 이미지 이름(태그·digest 없이). 기본 브랜치 push 실행에서만 값이 있다
+        value: ${{ jobs.push.outputs.image }}
+      digest:
+        description: 올린 이미지의 digest. 기본 브랜치 push 실행에서만 값이 있다
+        value: ${{ jobs.push.outputs.digest }}
 
 # job마다 다시 좁힌다. 앱 코드(시험, 의존성, Dockerfile RUN)가 도는 job에는 id-token이 없어
 # OIDC 토큰을 만들 수 없다(설계 C.4.1, C.4.8).
@@ -32,6 +65,29 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: 빌드 입력 확인
+        # 앱 코드를 받기 전에 입력을 거른다. 값은 env로만 넘긴다(run에 표현식을 직접 넣으면 셸 코드가 된다).
+        # 접미사가 있으면 배포 PR을 막는다: 배포 PR과 deploy-merge 조건 5는 이미지를 ghcr.io/ukyi-app/<앱>으로 본다.
+        env:
+          IMAGE_SUFFIX: ${{ inputs.image-suffix }}
+          BUILD_FILE: ${{ inputs.file }}
+          BUILD_CONTEXT: ${{ inputs.context }}
+          TEST_TARGET: ${{ inputs.test-target }}
+          DEPLOY_PR: ${{ inputs.deploy-pr }}
+        run: |
+          set -euo pipefail
+          # 저장소 안 상대 경로만 받는다: 절대 경로, '-'로 시작(옵션으로 읽힘), '..' 조각, 허용 밖 글자를 거절한다.
+          repo_path() {
+            [[ $2 =~ ^[A-Za-z0-9._/-]+$ && $2 != /* && $2 != -* && /$2/ != */../* ]] ||
+              { echo "::error::$1 값은 저장소 안 상대 경로여야 한다: $2"; exit 1; }
+          }
+          [[ $IMAGE_SUFFIX =~ ^(-[a-z0-9]+)*$ ]] || { echo "::error::image-suffix는 비우거나 -소문자·숫자 조각이어야 한다: $IMAGE_SUFFIX"; exit 1; }
+          [[ $DEPLOY_PR == true || $DEPLOY_PR == false ]] || { echo "::error::deploy-pr이 true·false가 아니다: $DEPLOY_PR"; exit 1; }
+          [[ -z $IMAGE_SUFFIX || $DEPLOY_PR == false ]] || { echo "::error::image-suffix를 쓰면 deploy-pr: false여야 한다(배포 PR은 앱 이미지만)"; exit 1; }
+          [[ -z $BUILD_FILE ]] || repo_path file "$BUILD_FILE"
+          repo_path context "$BUILD_CONTEXT"
+          [[ $TEST_TARGET =~ ^([A-Za-z0-9][A-Za-z0-9_.-]*)?$ ]] || { echo "::error::test-target이 단계 이름이 아니다: $TEST_TARGET"; exit 1; }
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -48,14 +104,29 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: 시험(Dockerfile target test)
+      - name: 시험(Dockerfile target ${{ inputs.test-target }})
         # amd64 네이티브 단일 빌드. QEMU 다중 아키텍처는 release를 6시간 태울 수 있다(설계 B.8 E5).
-        run: docker buildx build --platform linux/amd64 --target test --progress plain .
+        # --file은 값이 있을 때만 넘긴다. 비우면 Docker 기본값(<context>/Dockerfile)이다.
+        if: inputs.test-target != ''
+        env:
+          BUILD_FILE: ${{ inputs.file }}
+          BUILD_CONTEXT: ${{ inputs.context }}
+          TEST_TARGET: ${{ inputs.test-target }}
+        run: |
+          file_args=()
+          [[ -z $BUILD_FILE ]] || file_args=(--file "$BUILD_FILE")
+          docker buildx build --platform linux/amd64 --target "$TEST_TARGET" --progress plain "${file_args[@]}" "$BUILD_CONTEXT"
 
       - name: 빌드 확인(push 없음)
         # 기본 브랜치 push는 push job이 캐시 없이 다시 빌드한다. 여기서는 PR·다른 브랜치의 빌드 실패만 본다.
         if: github.event_name != 'push' || github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
-        run: docker buildx build --platform linux/amd64 --progress plain .
+        env:
+          BUILD_FILE: ${{ inputs.file }}
+          BUILD_CONTEXT: ${{ inputs.context }}
+        run: |
+          file_args=()
+          [[ -z $BUILD_FILE ]] || file_args=(--file "$BUILD_FILE")
+          docker buildx build --platform linux/amd64 --progress plain "${file_args[@]}" "$BUILD_CONTEXT"
 
   push:
     needs: test
@@ -67,6 +138,8 @@ jobs:
       contents: read
       packages: write
     outputs:
+      # 이미지 이름은 여기 한 곳에서 만들고 push 태그·attestation·워크플로 출력이 이 값을 쓴다.
+      image: ghcr.io/${{ github.repository }}${{ inputs.image-suffix }}
       digest: ${{ steps.build.outputs.digest }}
     env:
       # build-push-action이 빌드 기록을 Actions 아티팩트로 올리지 않게 한다. 배포 이미지 경로에 부산물을 두지 않는다.
@@ -89,7 +162,9 @@ jobs:
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: .
+          context: ${{ inputs.context }}
+          # 빈 값이면 이 액션이 --file을 넘기지 않아 <context>/Dockerfile이 된다.
+          file: ${{ inputs.file }}
           platforms: linux/amd64
           push: true
           # 이미지 인덱스 안 provenance·SBOM을 끈다. 켜면 같은 소스도 digest가 매번 달라져 배포가 헛돈다.
@@ -98,7 +173,7 @@ jobs:
           sbom: false
           # 캐시는 같은 저장소의 다른 실행이 남긴 내용이라 배포 이미지의 입력에서 뺀다(D-29). 대가는 빌드 시간이다.
           no-cache: true
-          tags: ghcr.io/${{ github.repository }}:sha-${{ github.sha }}
+          tags: ghcr.io/${{ github.repository }}${{ inputs.image-suffix }}:sha-${{ github.sha }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
@@ -114,8 +189,9 @@ jobs:
       id-token: write
       attestations: write
     # 낭비를 줄이는 보조 장치일 뿐 순서를 보장하지 않는다. 순서는 아래 compare 규칙이 지킨다(설계 C.4.3).
+    # 배포 PR이 없는 호출(attestation만)은 실행마다 따로 묶는다. 취소되면 그 digest에 출처 증명이 남지 않는다.
     concurrency:
-      group: deploy-${{ github.repository }}
+      group: ${{ inputs.deploy-pr && format('deploy-{0}', github.repository) || format('attest-{0}{1}-{2}', github.repository, inputs.image-suffix, github.run_id) }}
       cancel-in-progress: true
     env:
       APP: ${{ github.event.repository.name }}
@@ -133,13 +209,15 @@ jobs:
         # (fail-safe, D-29). 가시성 분기를 두지 않는다. 미등록 앱도 만든다.
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/${{ github.repository }}
+          subject-name: ${{ needs.push.outputs.image }}
           subject-digest: ${{ needs.push.outputs.digest }}
           # GitHub API에만 저장한다. 레지스트리에 올리려면 이 job에 packages write가 필요하다.
           push-to-registry: false
           create-storage-record: false
 
+      # 여기부터는 배포 PR 단계다. deploy-pr: false인 호출은 attestation까지만 하고 배포 키를 받지 않는다.
       - name: 입력 확인
+        if: inputs.deploy-pr
         run: |
           [[ $GITHUB_REPOSITORY_OWNER == ukyi-app ]] || { echo "::error::ukyi-app 저장소만"; exit 1; }
           [[ $APP =~ ^[a-z0-9]([a-z0-9-]{0,51}[a-z0-9])?$ ]] || { echo "::error::앱 이름(저장소 이름)이 DNS 라벨 53자 이하가 아니다(Helm 릴리스 이름 상한): $APP"; exit 1; }
@@ -147,6 +225,7 @@ jobs:
           [[ $DEPLOY_APP_CLIENT_ID != REPLACE_* ]] || { echo "::error::app-build.yaml의 DEPLOY_APP_CLIENT_ID가 아직 비어 있다(App ukyi-deploy 생성 뒤 채운다)"; exit 1; }
 
       - name: 배포 App 키(Infisical OIDC)
+        if: inputs.deploy-pr
         uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
         with:
           method: oidc
@@ -163,6 +242,7 @@ jobs:
 
       - name: homelab 설치 토큰
         id: token
+        if: inputs.deploy-pr
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ env.DEPLOY_APP_CLIENT_ID }}
@@ -175,9 +255,11 @@ jobs:
 
       - name: 키 지우기
         # 설치 토큰을 받았으니 키는 더 쓰지 않는다. 뒤 단계 환경에서 뺀다.
+        if: inputs.deploy-pr
         run: echo "HOMELAB_DEPLOY_KEY=" >> "$GITHUB_ENV"
 
       - name: 배포 PR(deploy/<앱>)
+        if: inputs.deploy-pr
         env:
           HOMELAB_TOKEN: ${{ steps.token.outputs.token }}
           APP_REPO_TOKEN: ${{ github.token }}

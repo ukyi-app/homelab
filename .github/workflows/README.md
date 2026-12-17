@@ -7,7 +7,7 @@
 | 파일 | 트리거 | 하는 일 |
 |---|---|---|
 | `ci.yaml` | `pull_request`, main push | 필수 검사 `ci`. 로컬과 같은 `bun run ci`(검사 내용은 `tools/ci/`) |
-| `app-build.yaml` | `workflow_call`(앱 저장소가 태그 `app-build-vX.Y.Z`로 호출) | 앱 시험 → 기본 브랜치 push면 GHCR push → attestation → 배포 PR `deploy/<앱>` |
+| `app-build.yaml` | `workflow_call`(앱 저장소가 태그 `app-build-vX.Y.Z`로 호출) | 앱 시험 → 기본 브랜치 push면 GHCR push → attestation → 배포 PR `deploy/<앱>`. 입력 없이 부르면 앱 이미지 `ghcr.io/ukyi-app/<앱>` 하나다. 같은 저장소의 둘째 이미지는 다른 job에서 `image-suffix`·`file`·`context`·`test-target`과 `deploy-pr: false`로 한 번 더 부른다(`ghcr.io/ukyi-app/<앱><접미사>`, attestation까지, 배포 PR 없음) |
 | `deploy-merge.yaml` | `workflow_run`(ci 완료)만 | 아래 조건 9개를 main의 코드로 검사하고, 모두 참이면 `ukyi-merge` App이 squash 병합 |
 
 ## 사람 승인 없이 병합되는 PR의 조건
