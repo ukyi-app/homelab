@@ -303,7 +303,7 @@ pki를 끄고 Secret을 직접 줄 때 스키마는 /run/ 아래 아무 경로�
 {{- end }}
 
 {{/*
-인증서가 증명하는 신원(URI SAN 하나). 받는 값: 대상 한 줄(현관은 olive.frontDoor.target). 네임스페이스와 대상 id까지만 담는다.
+인증서가 증명하는 신원(URI SAN 하나). 받는 값: 대상 한 줄(현관은 olive.frontDoor.target, 사본 작업은 olive.ledgerCopy.target). 네임스페이스와 대상 id까지만 담는다.
 현관 URI의 꼴은 봇(현관)과 감독이 함께 대조하는 계약이다(ns가 다르면 양쪽이 연결을 거절한다).
 인스턴스·저장소 ID는 파드보다 오래 사는 인증서에 넣을 수 없어 서명 봉투가 증명한다.
 */}}
@@ -312,6 +312,8 @@ pki를 끄고 Secret을 직접 줄 때 스키마는 /run/ 아래 아무 경로�
 spiffe://olive.internal/ns/{{ .namespace }}/supervisor
 {{- else if eq .kind "front-door" -}}
 spiffe://olive.internal/ns/{{ .namespace }}/front-door
+{{- else if eq .kind "ledger-copy" -}}
+spiffe://olive.internal/ns/{{ .namespace }}/ledger-copy
 {{- else -}}
 spiffe://olive.internal/ns/{{ .namespace }}/executor/{{ .id }}
 {{- end -}}
@@ -402,6 +404,55 @@ app.kubernetes.io/part-of: olive
 {{- define "olive.v2Key.secretName" -}}olive-v2-signing-key{{- end }}
 {{- define "olive.v2Key.dir" -}}/run/olive/v2-signing{{- end }}
 {{- define "olive.v2Key.file" -}}supervisor-v2.key{{- end }}
+
+{{/*
+장부 R2 사본 정기 작업(ledgerCopy, D-266). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 사본 ns의 문서, 그 leaf·승인 규칙·store,
+감독 ingress의 사본 ns가 모두 이 결과 하나로 가른다. 켬인데 아래가 맞지 않으면 렌더를 멈춘다.
+  - pki.enabled와 신뢰 묶음: 작업은 올리브 발급 기관의 leaf로 감독에 붙고, Git의 신뢰 묶음으로만 감독을 확인한다.
+  - bucket: 사본 전용 버킷(D-267). 비면 작업이 갈 곳이 없다.
+*/}}
+{{- define "olive.ledgerCopy.enabled" -}}
+{{- if .Values.ledgerCopy.enabled -}}
+{{- if not .Values.pki.enabled -}}
+{{- fail "ledgerCopy.enabled needs pki.enabled (the ledger-copy leaf and its approval rule come from the olive CA)" -}}
+{{- end -}}
+{{- $_ := required "pki.trustBundlePem is required when ledgerCopy.enabled is true (the copy job checks the supervisor only against this bundle)" .Values.pki.trustBundlePem -}}
+{{- $_ := required "ledgerCopy.bucket is required when ledgerCopy.enabled is true (root passes cluster.olive.ledgerCopyBucket, D-267)" .Values.ledgerCopy.bucket -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+사본 작업을 PKI helper(olive.pki.leaf·olive.pki.policyName)에 넘길 때의 가짜 대상 한 줄. 실행 대상이 아니라 targets.yaml에 없다(비상 정지가 내리는
+파드가 아니다, D-266). id ledger-copy라 승인 규칙 이름은 olive-tls-ledger-copy, 인증서 URI는 spiffe://olive.internal/ns/olive-ledger-copy/ledger-copy다.
+*/}}
+{{- define "olive.ledgerCopy.target" -}}
+{{- toYaml (dict "kind" "ledger-copy" "id" "ledger-copy" "namespace" (include "olive.ledgerCopy.namespace" .)) -}}
+{{- end }}
+
+{{- define "olive.ledgerCopy.labels" -}}
+app.kubernetes.io/name: olive
+app.kubernetes.io/component: ledger-copy
+app.kubernetes.io/part-of: olive
+{{- end }}
+
+{{/*
+사본 작업 재료의 이름과 컨테이너 안 경로. 경로는 작업 진입점이 env로 받는다(templates/ledger-copy.yaml).
+  - tls: Secret olive-ledger-copy-tls(cert-manager 출력)의 tls.crt·tls.key. ca.crt는 쓰지 않는다(신뢰 기준은 Git 값, templates/pki-trust.yaml과 같은 이유).
+  - trust: ConfigMap olive-ledger-copy-trust의 ca-bundle.pem(pki.trustBundlePem).
+  - r2: Secret olive-ledger-copy-r2의 R2_ACCESS_KEY_ID·R2_SECRET_ACCESS_KEY·R2_ENDPOINT(키 이름 = Infisical 키 이름 = 파일 이름).
+*/}}
+{{- define "olive.ledgerCopy.namespace" -}}olive-ledger-copy{{- end }}
+{{- define "olive.ledgerCopy.name" -}}ledger-copy{{- end }}
+{{- define "olive.ledgerCopy.certName" -}}olive-ledger-copy{{- end }}
+{{- define "olive.ledgerCopy.tlsSecret" -}}olive-ledger-copy-tls{{- end }}
+{{- define "olive.ledgerCopy.trustConfigMap" -}}olive-ledger-copy-trust{{- end }}
+{{- define "olive.ledgerCopy.r2Secret" -}}olive-ledger-copy-r2{{- end }}
+{{- define "olive.ledgerCopy.store" -}}infisical-olive-ledger-copy{{- end }}
+{{- define "olive.ledgerCopy.path" -}}/olive/ledger-copy{{- end }}
+{{- define "olive.ledgerCopy.tlsDir" -}}/run/olive/tls{{- end }}
+{{- define "olive.ledgerCopy.trustDir" -}}/run/olive/trust{{- end }}
+{{- define "olive.ledgerCopy.r2Dir" -}}/run/olive/r2{{- end }}
 
 {{/* 감독 인증서의 DNS SAN. 받는 값: 대상 한 줄. */}}
 {{- define "olive.pki.dnsName" -}}

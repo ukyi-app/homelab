@@ -1274,7 +1274,8 @@ export function checkPkiPolicy(targets: Target[], groups: Map<string, Doc[]>, de
     const oliveTargets = targets.filter((t) => t.declaredBy === OLIVE_CHART && !sessionOff(t, get));
     const push = (what: string, message: string) => out.push({ rule: PKI_POLICY_RULE, where: origin + " " + what, message });
     const fronts = docs.filter((d) => d.obj.kind === "Certificate" && d.obj.metadata?.name === FRONT_DOOR_CERT);
-    const leaves = [...docs.filter((d) => d.obj.kind === "Certificate" && d.obj.metadata?.name === "olive-tls"), ...fronts];
+    const copies = docs.filter((d) => d.obj.kind === "Certificate" && d.obj.metadata?.name === LEDGER_COPY_CERT);
+    const leaves = [...docs.filter((d) => d.obj.kind === "Certificate" && d.obj.metadata?.name === "olive-tls"), ...fronts, ...copies];
     const policies = docs.filter(isCrp);
     const roles = docs.filter((d) => (d.obj.kind === "ClusterRole" || d.obj.kind === "Role") && d.obj.metadata?.name === POLICY_USE_ROLE);
     const bindings = docs.filter((d) => (d.obj.kind === "ClusterRoleBinding" || d.obj.kind === "RoleBinding") && d.obj.roleRef?.name === POLICY_USE_ROLE);
@@ -1288,6 +1289,8 @@ export function checkPkiPolicy(targets: Target[], groups: Map<string, Doc[]>, de
     const pairs = [
       ...oliveTargets.map((t) => ({ id: t.id, namespace: t.namespace, leafName: "olive-tls" })),
       ...[...new Set(fronts.map(nsOf))].map((ns) => ({ id: FRONT_DOOR_ID, namespace: String(ns), leafName: FRONT_DOOR_CERT })),
+      // 장부 사본 작업 leaf(ledgerCopy, D-266)도 실행 대상이 아니지만 같은 짝 규칙을 받는다.
+      ...[...new Set(copies.map(nsOf))].map((ns) => ({ id: LEDGER_COPY_ID, namespace: String(ns), leafName: LEDGER_COPY_CERT })),
     ];
     for (const t of pairs) {
       const mine = leaves.filter((d) => nsOf(d) === t.namespace && d.obj.metadata?.name === t.leafName);
@@ -1699,6 +1702,7 @@ function clusterWiringTests(base: OliveInput): string[] {
   for (const [path, overlay] of [
     ["enabled", { cluster: { olive: { enabled: "false" } } }],
     ["pki.enabled", { cluster: { olive: { pki: { enabled: "false" } } } }],
+    ["ledgerCopy", { cluster: { olive: { ledgerCopy: "false" } } }],
   ] as const) {
     const vfile = join(dir, `${path}.json`);
     writeFileSync(vfile, JSON.stringify(overlay));
@@ -2980,6 +2984,273 @@ function sessionEgressTests(base: OliveInput): string[] {
   return bad;
 }
 
+// 장부 R2 사본 정기 작업(platform/olive/templates/ledger-copy.yaml, D-204·D-266~D-269). 규칙 olive-ledger-copy.
+// platform/olive를 렌더한 곳(ci 렌더, 지금·켠 root 렌더의 클러스터)마다 본다. 사본 ns의 문서가 있으면 켠 렌더다.
+//   - 꺼짐: 차트 기본값 ledgerCopy.enabled가 false다. root 렌더에서는 그 클러스터 값 cluster.olive.ledgerCopy가 true일 때만 사본 문서가 있다.
+//     켜지 않은 렌더에는 사본 store도, 감독 ingress의 사본 ns도 없다.
+//   - 문서: 사본 ns에는 LEDGER_COPY_DOCS만 하나씩 둔다(ExternalSecret은 복구 스위치가 끄면 없다). ns는 PSA restricted다.
+//   - 일정: CronJob이 매일 03:30 Asia/Seoul(D-269)이고 동시 실행 금지다. 값은 차트 값이 아니라 결정이라 여기 따로 적는다.
+//   - 파드: 장부 볼륨을 붙이지 않는다(D-266: 볼륨은 Secret·ConfigMap·emptyDir만, hostPath·PVC 없음). SA 토큰·호스트 네임스페이스 없음,
+//     컨테이너 하나(init 없음), 감독과 같은 olive 이미지, 사본 진입점 command, env 이름이 LEDGER_COPY_ENV와 정확히 같고 보관 일수는 14(D-204),
+//     권한 상승 없음·읽기 전용 루트·capability 없음.
+//   - 자격: ExternalSecret은 자기 store만, 상대 키 셋만 읽는다. store는 사본 ns 하나에만 열리고 폴더는 /olive/ledger-copy다.
+//   - 길: default-deny가 ns 전체를 막고, 작업 파드의 정책은 egress만이며 감독 포트·DNS·인터넷 443(sandbox 프록시와 같은 except) 셋과 정확히 같다.
+//     감독 NetworkPolicy supervisor-from-clients가 사본 ns를 받는다.
+// 인증서 leaf와 승인 규칙의 짝은 olive-pki-policy가 본다.
+const LEDGER_COPY_RULE = "olive-ledger-copy";
+const LEDGER_COPY_NS = "olive-ledger-copy";
+const LEDGER_COPY_NAME = "ledger-copy";
+const LEDGER_COPY_ID = "ledger-copy";
+const LEDGER_COPY_CERT = "olive-ledger-copy";
+const LEDGER_COPY_STORE = "infisical-olive-ledger-copy";
+const LEDGER_COPY_PATH = "/olive/ledger-copy";
+const LEDGER_COPY_ES = "olive-ledger-copy-r2";
+const LEDGER_COPY_COMMAND = ["bun", "src/main/ledger-copy.ts"];
+const LEDGER_COPY_SCHEDULE = { schedule: "30 3 * * *", timeZone: "Asia/Seoul", concurrencyPolicy: "Forbid" };
+const LEDGER_COPY_RETENTION_DAYS = "14";
+const LEDGER_COPY_R2_KEYS = ["R2_ACCESS_KEY_ID", "R2_ENDPOINT", "R2_SECRET_ACCESS_KEY"];
+const LEDGER_COPY_ENV = ["OLIVE_LEDGER_COPY_BUCKET", "OLIVE_LEDGER_COPY_R2_DIR", "OLIVE_LEDGER_COPY_RETENTION_DAYS", "OLIVE_SUPERVISOR_ADDR", "OLIVE_SUPERVISOR_SERVER_NAME", "OLIVE_SUPERVISOR_URI", "OLIVE_TLS_DIR", "OLIVE_TRUST_DIR"];
+const LEDGER_COPY_VOLUME_TYPES = new Set(["secret", "configMap", "emptyDir"]);
+const LEDGER_COPY_DOCS: [string, string][] = [
+  ["/Namespace", LEDGER_COPY_NS],
+  ["/ServiceAccount", LEDGER_COPY_NAME],
+  ["/ConfigMap", "olive-ledger-copy-trust"],
+  ["external-secrets.io/ExternalSecret", LEDGER_COPY_ES],
+  ["batch/CronJob", LEDGER_COPY_NAME],
+  ["networking.k8s.io/NetworkPolicy", "default-deny"],
+  ["networking.k8s.io/NetworkPolicy", LEDGER_COPY_NAME],
+  ["cert-manager.io/Certificate", LEDGER_COPY_CERT],
+];
+const CI_LEDGER_COPY = "chart:olive/ci/ledger-copy.yaml";
+
+// 한 맥락의 올리브 문서와 sandbox 문서(인터넷 443 블록을 견준다). cluster는 root 렌더일 때만 있다.
+type CopyUnit = { where: string; cluster?: string; olive: Doc[]; sandbox: Doc[] };
+function ledgerCopyUnits(charts: Record<string, Doc[]>, deployed: Record<string, Doc[]>): CopyUnit[] {
+  const units: CopyUnit[] = [];
+  const sandboxCi = expand(charts[SANDBOX_CHART] ?? []);
+  const firstSandbox = sandboxCi.filter((d) => d.origin === sandboxCi[0]?.origin);
+  const oliveCi = expand(charts[OLIVE_CHART] ?? []);
+  for (const origin of [...new Set(oliveCi.map((d) => d.origin))]) units.push({ where: origin, olive: oliveCi.filter((d) => d.origin === origin), sandbox: firstSandbox });
+  for (const [variant, raw] of Object.entries(deployed)) {
+    const docs = expand(raw);
+    for (const c of [...new Set(docs.map((d) => sourceOf(d.origin).cluster).filter(isString))]) {
+      const mine = docs.filter((d) => sourceOf(d.origin).cluster === c);
+      units.push({ where: `${variant}[${c}]`, cluster: c, olive: mine.filter((d) => sourceOf(d.origin).path === OLIVE_CHART || nsOf(d) === LEDGER_COPY_NS), sandbox: mine.filter((d) => sourceOf(d.origin).path === SANDBOX_CHART) });
+    }
+  }
+  return units;
+}
+
+export function checkLedgerCopy(
+  targets: Target[],
+  charts: Record<string, Doc[]>,
+  deployed: Record<string, Doc[]>,
+  chartValues: unknown = loadValues(readText(`${OLIVE_CHART}/values.yaml`)),
+  clusterValue: (c: string) => unknown = (c) => getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.olive.ledgerCopy"),
+): Violation[] {
+  const out: Violation[] = [];
+  const push = (where: string, message: string) => out.push({ rule: LEDGER_COPY_RULE, where, message });
+  const def = getPath(chartValues, "ledgerCopy.enabled");
+  if (def !== false) push(`${OLIVE_CHART}/values.yaml`, `ledgerCopy.enabled 기본값은 false다(지금 ${show(def)}). root가 넘기지 않는 클러스터가 모두 사본 작업을 켠다`);
+  const sup = targets.find((t) => t.kind === "supervisor" && t.declaredBy === OLIVE_CHART);
+  let onInCi = 0;
+  for (const u of ledgerCopyUnits(charts, deployed)) {
+    const mine = u.olive.filter((d) => nsOf(d) === LEDGER_COPY_NS || (d.obj.kind === "Namespace" && d.obj.metadata?.name === LEDGER_COPY_NS));
+    const on = mine.length > 0;
+    const stores = u.olive.filter((d) => d.obj.kind === "ClusterSecretStore" && d.obj.metadata?.name === LEDGER_COPY_STORE);
+    const supNp = u.olive.filter((d) => d.obj.kind === "NetworkPolicy" && nsOf(d) === sup?.namespace && d.obj.metadata?.name === "supervisor-from-clients");
+    const admits = supNp.some((np) => (np.obj.spec?.ingress ?? []).some((r: any) => (r?.from ?? []).some((f: any) => (f?.namespaceSelector?.matchExpressions ?? []).some((e: any) => e?.operator === "In" && (e?.values ?? []).includes(LEDGER_COPY_NS)))));
+    if (u.cluster !== undefined && u.olive.some((d) => sourceOf(d.origin).path === OLIVE_CHART)) {
+      const want = clusterValue(u.cluster) === true;
+      if (want !== on) push(u.where, `사본 문서(${mine.length}개)가 클러스터 값 cluster.olive.ledgerCopy(${show(clusterValue(u.cluster))})와 맞지 않는다. root는 그 값이 true일 때만 켠다`);
+    }
+    if (!on) {
+      if (stores.length > 0) push(u.where, `사본 작업이 꺼진 렌더에 store ${LEDGER_COPY_STORE}가 있다`);
+      if (admits) push(u.where, `사본 작업이 꺼진 렌더에서 감독 NetworkPolicy supervisor-from-clients가 ${LEDGER_COPY_NS}를 받는다`);
+      continue;
+    }
+    if (!deployedDoc(mine[0])) onInCi++;
+    for (const d of mine) {
+      const gk = groupKind(d);
+      if (!LEDGER_COPY_DOCS.some(([k, n]) => k === gk && n === d.obj.metadata?.name)) push(id(d), `${LEDGER_COPY_NS}에는 사본 작업 문서만 둔다(${gk} ${d.obj.metadata?.name}는 밖이다)`);
+    }
+    const one = (gk: string, name: string, optional = false) => {
+      const got = mine.filter((d) => groupKind(d) === gk && d.obj.metadata?.name === name);
+      if (got.length > 1 || (got.length === 0 && !optional)) push(u.where, `${LEDGER_COPY_NS}의 ${gk} ${name}이 ${got.length}개다(하나여야 한다)`);
+      return got[0];
+    };
+    const [ns, , , es, cj, deny, np] = LEDGER_COPY_DOCS.map(([k, n]) => one(k, n, k === "external-secrets.io/ExternalSecret"));
+    if (ns && ns.obj.metadata?.labels?.["pod-security.kubernetes.io/enforce"] !== "restricted") push(id(ns), "pod-security.kubernetes.io/enforce: restricted가 없다");
+    if (deny && !same(deny.obj.spec, { podSelector: {}, policyTypes: ["Ingress", "Egress"] })) push(id(deny), `default-deny가 ns 전체의 Ingress·Egress 거부가 아니다(${show(deny.obj.spec)})`);
+    if (cj) {
+      const got = { schedule: cj.obj.spec?.schedule, timeZone: cj.obj.spec?.timeZone, concurrencyPolicy: cj.obj.spec?.concurrencyPolicy };
+      if (!same(got, LEDGER_COPY_SCHEDULE)) push(id(cj), `일정이 ${show(LEDGER_COPY_SCHEDULE)}가 아니다(지금 ${show(got)}). 시각은 D-269, 동시 실행 금지는 감독 쓰기가 막히는 시간이 겹치지 않게 하려는 것이다`);
+      const spec = cj.obj.spec?.jobTemplate?.spec?.template?.spec ?? {};
+      const cw = id(cj);
+      if (spec.automountServiceAccountToken !== false) push(cw, "파드의 automountServiceAccountToken이 false가 아니다");
+      if (spec.serviceAccountName !== LEDGER_COPY_NAME) push(cw, `serviceAccountName이 ${LEDGER_COPY_NAME}가 아니다(지금 ${show(spec.serviceAccountName)})`);
+      for (const f of ["hostNetwork", "hostPID", "hostIPC", "hostUsers"]) if (spec[f] !== undefined) push(cw, `${f}를 두지 않는다`);
+      for (const v of spec.volumes ?? []) {
+        const types = Object.keys(v ?? {}).filter((x) => x !== "name");
+        if (types.length !== 1 || !LEDGER_COPY_VOLUME_TYPES.has(types[0])) push(cw, `볼륨 ${v?.name}의 종류 ${types.join(",")}를 쓰지 않는다(${[...LEDGER_COPY_VOLUME_TYPES].join("·")}만). 작업은 장부 볼륨을 붙이지 않고 감독에게서 사본을 받는다(D-266)`);
+      }
+      const cs: any[] = spec.containers ?? [];
+      if (cs.length !== 1 || (spec.initContainers ?? []).length > 0 || (spec.ephemeralContainers ?? []).length > 0) push(cw, `컨테이너는 copy 하나다(init·임시 없음, 지금 ${show([...(spec.initContainers ?? []), ...cs].map((c: any) => c?.name))})`);
+      const c = cs[0] ?? {};
+      const supDep = u.olive.find((d) => d.obj.kind === "Deployment" && nsOf(d) === sup?.namespace && d.obj.metadata?.name === sup?.deployment);
+      const supImage = podSpec(supDep?.obj ?? {})?.containers?.find((x: any) => x?.name === SUPERVISOR_CONTAINER)?.image;
+      if (!OLIVE_IMAGE.test(String(c.image)) || (supImage !== undefined && c.image !== supImage)) push(cw, `이미지 ${show(c.image)}가 감독과 같은 olive digest 이미지가 아니다(감독 ${show(supImage)})`);
+      if (!same(c.command, LEDGER_COPY_COMMAND) || c.args !== undefined) push(cw, `command가 사본 진입점 ${show(LEDGER_COPY_COMMAND)} 하나가 아니다(지금 ${show(c.command)}, args ${show(c.args)})`);
+      if (c.envFrom !== undefined) push(cw, "envFrom을 두지 않는다(env는 표의 이름만)");
+      const env: any[] = c.env ?? [];
+      const names = env.map((e) => e?.name).sort();
+      if (!same(names, LEDGER_COPY_ENV)) push(cw, `env 이름이 ${show(LEDGER_COPY_ENV)}가 아니다(지금 ${show(names)})`);
+      const keep = env.find((e) => e?.name === "OLIVE_LEDGER_COPY_RETENTION_DAYS");
+      if (keep && keep.value !== LEDGER_COPY_RETENTION_DAYS) push(cw, `OLIVE_LEDGER_COPY_RETENTION_DAYS가 ${LEDGER_COPY_RETENTION_DAYS}가 아니다(지금 ${show(keep.value)}). 보관 14일은 D-204다`);
+      if (env.some((e) => e?.valueFrom !== undefined)) push(cw, "env에 valueFrom을 두지 않는다(자격은 파일로만 받는다)");
+      const sc = c.securityContext ?? {};
+      if (sc.allowPrivilegeEscalation !== false || sc.readOnlyRootFilesystem !== true || !(sc.capabilities?.drop ?? []).includes("ALL") || (sc.capabilities?.add ?? []).length > 0 || sc.privileged === true) push(cw, `컨테이너 securityContext가 권한 상승 없음·읽기 전용 루트·capability 없음이 아니다(${show(sc)})`);
+      if (spec.securityContext?.runAsNonRoot !== true) push(cw, "파드 runAsNonRoot가 true가 아니다");
+      if (np && !same(np.obj.spec?.podSelector?.matchLabels, cj.obj.spec?.jobTemplate?.spec?.template?.metadata?.labels)) push(id(np), `podSelector ${show(np.obj.spec?.podSelector)}가 작업 파드 라벨과 다르다`);
+    }
+    if (es) {
+      if (!same(es.obj.spec?.secretStoreRef, { kind: "ClusterSecretStore", name: LEDGER_COPY_STORE })) push(id(es), `store가 ${LEDGER_COPY_STORE}가 아니다(지금 ${show(es.obj.spec?.secretStoreRef)})`);
+      const keys = (es.obj.spec?.data ?? []).map((x: any) => x?.remoteRef?.key);
+      if (!same([...keys].sort(), LEDGER_COPY_R2_KEYS) || keys.some((k: unknown) => !isString(k) || k.startsWith("/")) || es.obj.spec?.dataFrom !== undefined) push(id(es), `읽는 키가 상대 키 ${show(LEDGER_COPY_R2_KEYS)}가 아니다(지금 ${show(keys)}, dataFrom ${show(es.obj.spec?.dataFrom)}). 절대 키는 store 폴더 밖까지 읽는다`);
+    }
+    if (stores.length !== 1) push(u.where, `store ${LEDGER_COPY_STORE}가 ${stores.length}개다(하나여야 한다)`);
+    else {
+      const s = stores[0].obj.spec ?? {};
+      if (!same(s.conditions, [{ namespaces: [LEDGER_COPY_NS] }])) push(id(stores[0]), `store가 ${LEDGER_COPY_NS} 하나에만 열리지 않는다(지금 ${show(s.conditions)})`);
+      if (s.provider?.infisical?.secretsScope?.secretsPath !== LEDGER_COPY_PATH) push(id(stores[0]), `store 폴더가 ${LEDGER_COPY_PATH}가 아니다(지금 ${show(s.provider?.infisical?.secretsScope?.secretsPath)})`);
+    }
+    if (np) {
+      if (!same(np.obj.spec?.policyTypes, ["Egress"]) || np.obj.spec?.ingress !== undefined) push(id(np), `작업 파드 정책은 egress만이다(지금 policyTypes ${show(np.obj.spec?.policyTypes)}, ingress ${show(np.obj.spec?.ingress)})`);
+      const refNp = u.sandbox.filter((d) => d.obj.kind === "NetworkPolicy" && nsOf(d) === SANDBOX_PROXY_NS && d.obj.metadata?.name === SESSION_EGRESS_NAME);
+      const port = supNp[0]?.obj.spec?.ingress?.[0]?.ports?.[0]?.port;
+      const toSup = { to: [{ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": sup?.namespace } }, podSelector: { matchLabels: { "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": "supervisor" } } }], ports: [{ protocol: "TCP", port }] };
+      if (refNp.length !== 1) push(u.where, `견줄 sandbox 프록시 정책(egress/egress-proxy)이 같은 맥락에 하나가 아니다(${refNp.length})`);
+      else if (!same(np.obj.spec?.egress, [toSup, ...(refNp[0].obj.spec?.egress ?? [])])) push(id(np), `egress가 감독 포트·DNS·인터넷 443(sandbox 프록시와 같은 except) 셋이 아니다(지금 ${show(np.obj.spec?.egress)})`);
+    }
+    if (!admits) push(supNp[0] ? id(supNp[0]) : u.where, `감독 NetworkPolicy supervisor-from-clients가 ${LEDGER_COPY_NS}를 받지 않는다. 작업이 감독 포트에 닿지 못한다`);
+  }
+  if (onInCi === 0) push(`${OLIVE_CHART}/ci`, "사본 작업을 켠 차트 ci 렌더가 없다. 사본 문서를 확인할 수 없다");
+  return out;
+}
+
+// checkLedgerCopy가 계약을 깬 렌더를 거절하는지. 켠 ci 렌더(ci/ledger-copy.yaml)의 문서를 하나씩 바꿔 본다.
+function ledgerCopyTests(base: OliveInput): string[] {
+  const bad: string[] = [];
+  const targets = targetList(base.targets);
+  const offValue = () => false;
+  const run = (i: OliveInput, chartValues?: unknown, cv: (c: string) => unknown = offValue) => checkLedgerCopy(targets, i.charts, i.deployed, chartValues, cv);
+  const clean = run(base);
+  if (clean.length > 0) bad.push(`대조 렌더가 걸렸다: ${clean.map(fmt).join("; ")}`);
+  const pick = (i: OliveInput, kind: string, ns: string | null, name: string) => {
+    const d = i.charts[OLIVE_CHART].find((x) => x.origin === CI_LEDGER_COPY && x.obj.kind === kind && (ns === null || nsOf(x) === ns) && x.obj.metadata?.name === name);
+    if (!d) throw new Error(`${CI_LEDGER_COPY}에 ${kind} ${name}이 없다`);
+    return d;
+  };
+  const pod = (i: OliveInput) => pick(i, "CronJob", LEDGER_COPY_NS, LEDGER_COPY_NAME).obj.spec.jobTemplate.spec.template.spec;
+  const cases: [string, (i: OliveInput) => void, string][] = [
+    ["장부 PVC를 붙임", (i) => {
+      pod(i).volumes.push({ name: "ledger", persistentVolumeClaim: { claimName: "ledger" } });
+    }, "장부 볼륨을 붙이지 않고"],
+    ["hostPath를 붙임", (i) => {
+      pod(i).volumes.push({ name: "host", hostPath: { path: "/var/lib/rancher" } });
+    }, "장부 볼륨을 붙이지 않고"],
+    ["시각을 04:00으로", (i) => {
+      pick(i, "CronJob", LEDGER_COPY_NS, LEDGER_COPY_NAME).obj.spec.schedule = "0 4 * * *";
+    }, "일정이"],
+    ["시간대 없음", (i) => {
+      delete pick(i, "CronJob", LEDGER_COPY_NS, LEDGER_COPY_NAME).obj.spec.timeZone;
+    }, "일정이"],
+    ["동시 실행 허용", (i) => {
+      pick(i, "CronJob", LEDGER_COPY_NS, LEDGER_COPY_NAME).obj.spec.concurrencyPolicy = "Allow";
+    }, "일정이"],
+    ["보관 30일", (i) => {
+      pod(i).containers[0].env.find((e: any) => e.name === "OLIVE_LEDGER_COPY_RETENTION_DAYS").value = "30";
+    }, "보관 14일은 D-204"],
+    ["env 하나 더함", (i) => {
+      pod(i).containers[0].env.push({ name: "OLIVE_LEDGER_DIR", value: "/var/lib/olive" });
+    }, "env 이름이"],
+    ["command 바꿈", (i) => {
+      pod(i).containers[0].command = ["bun", "src/main/supervisor.ts"];
+    }, "command가 사본 진입점"],
+    ["SA 토큰 붙임", (i) => {
+      pod(i).automountServiceAccountToken = true;
+    }, "automountServiceAccountToken"],
+    ["절대 키", (i) => {
+      pick(i, "ExternalSecret", LEDGER_COPY_NS, LEDGER_COPY_ES).obj.spec.data[0].remoteRef.key = "/olive/supervisor/INSTRUCTION_SIGNING_KEY";
+    }, "상대 키"],
+    ["store를 감독 ns에도", (i) => {
+      pick(i, "ClusterSecretStore", null, LEDGER_COPY_STORE).obj.spec.conditions[0].namespaces.push("olive-control");
+    }, "하나에만 열리지 않는다"],
+    ["egress except 하나 뺌", (i) => {
+      pick(i, "NetworkPolicy", LEDGER_COPY_NS, LEDGER_COPY_NAME).obj.spec.egress[2].to[0].ipBlock.except.pop();
+    }, "egress가 감독 포트"],
+    ["ingress 더함", (i) => {
+      const np = pick(i, "NetworkPolicy", LEDGER_COPY_NS, LEDGER_COPY_NAME).obj.spec;
+      np.policyTypes = ["Ingress", "Egress"];
+      np.ingress = [{}];
+    }, "egress만이다"],
+    ["감독 ingress에서 사본 ns 뺌", (i) => {
+      const e = pick(i, "NetworkPolicy", "olive-control", "supervisor-from-clients").obj.spec.ingress[0].from[0].namespaceSelector.matchExpressions[0];
+      e.values = e.values.filter((v: string) => v !== LEDGER_COPY_NS);
+    }, "받지 않는다"],
+    ["ns에 Secret 더함", (i) => {
+      i.charts[OLIVE_CHART].push({ origin: CI_LEDGER_COPY, obj: { apiVersion: "v1", kind: "Secret", metadata: { name: "x", namespace: LEDGER_COPY_NS } } });
+    }, "사본 작업 문서만 둔다"],
+  ];
+  for (const [name, mutate, match] of cases) {
+    const i = structuredClone(base);
+    try {
+      mutate(i);
+    } catch (e) {
+      bad.push(`${name}: ${(e as Error).message}`);
+      continue;
+    }
+    const got = run(i);
+    if (!got.some((v) => v.message.includes(match))) bad.push(`${name}: "${match}" 위반이 없다(걸린 것: ${got.map(fmt).join("; ") || "없음"})`);
+  }
+  const defaultOn = run(base, { ledgerCopy: { enabled: true } });
+  if (!defaultOn.some((v) => v.message.includes("ledgerCopy.enabled 기본값은 false"))) bad.push("차트 기본값 true를 거절하지 않았다");
+  const off = structuredClone(base);
+  off.charts[OLIVE_CHART] = off.charts[OLIVE_CHART].filter((d) => d.origin !== CI_LEDGER_COPY);
+  if (!run(off).some((v) => v.message.includes("켠 차트 ci 렌더가 없다"))) bad.push("사본 작업을 켠 ci 렌더가 없는데 빈 통과로 두었다");
+  // 클러스터 값과의 짝: 올리브를 켠 root 렌더 클러스터 하나의 값을 true로 읽으면(문서는 꺼진 채) 걸려야 한다.
+  const oliveCluster = [...new Set(expand(base.deployed[REAL] ?? []).filter((d) => deployedDoc(d) && sourceOf(d.origin).path === OLIVE_CHART).map((d) => sourceOf(d.origin).cluster))][0];
+  if (oliveCluster === undefined) bad.push("올리브를 켠 root 렌더 클러스터가 없어 클러스터 값 짝을 시험하지 못했다");
+  else if (!run(base, undefined, (c) => c === oliveCluster).some((v) => v.message.includes("클러스터 값 cluster.olive.ledgerCopy"))) bad.push(`${oliveCluster} 값이 true인데 사본 문서가 없는 root 렌더를 거절하지 않았다`);
+  // 사본 leaf와 승인 규칙의 짝(olive-pki-policy): 규칙을 빼면 그 대상이 고르는 규칙 0개로 걸린다.
+  const noRule = structuredClone(base);
+  noRule.charts[OLIVE_CHART] = noRule.charts[OLIVE_CHART].filter((d) => !(d.origin === CI_LEDGER_COPY && isCrp(d) && d.obj.metadata?.name === `olive-tls-${LEDGER_COPY_ID}`));
+  const pki = checkPkiPolicy(targets, oliveChartGroups(noRule.charts, noRule.deployed), noRule.deployed);
+  if (!pki.some((v) => v.message.includes(`대상 ${LEDGER_COPY_ID}(${LEDGER_COPY_NS})를 고르는 승인 규칙이 0개다`))) bad.push(`사본 leaf의 승인 규칙을 뺀 렌더를 olive-pki-policy가 거절하지 않았다(걸린 것: ${pki.map(fmt).join("; ") || "없음"})`);
+  // root 배선: 올리브·발급 기관을 켠 클러스터에서 클러스터 값만 켜면 그 클러스터 버킷으로 사본 문서가 나오고 이 검사를 지난다.
+  // 올리브가 꺼진 클러스터에서 켜면 root 렌더(templates/cluster-check.yaml)가 멈춘다.
+  for (const c of clusterNames()) {
+    const cv = loadValues(readText(`platform/root/values-${c}.yaml`));
+    const ready = getPath(cv, "cluster.olive.enabled") === true && getPath(cv, "cluster.olive.pki.enabled") === true;
+    const r = renderAll({ clusterOverlay: { [c]: { cluster: { olive: { ledgerCopy: true } } } }, fill: renderFill() });
+    if (!ready) {
+      if (!r.violations.some((v) => v.message.includes("cluster.olive.ledgerCopy는 cluster.olive.enabled·pki.enabled가 모두 true일 때만 켠다"))) bad.push(`${c}(올리브 또는 발급 기관 꺼짐)에서 사본 작업을 켠 root 렌더가 멈추지 않았다: ${r.violations.map(fmt).join("; ") || "통과"}`);
+      continue;
+    }
+    if (r.violations.length > 0) {
+      bad.push(`${c}에서 사본 작업을 켠 root 렌더가 실패했다: ${r.violations.map(fmt).join("; ")}`);
+      continue;
+    }
+    const jobs = expand(r.docs).filter((d) => sourceOf(d.origin).cluster === c && d.obj.kind === "CronJob" && nsOf(d) === LEDGER_COPY_NS);
+    const bucket = jobs[0]?.obj.spec?.jobTemplate?.spec?.template?.spec?.containers?.[0]?.env?.find((e: any) => e?.name === "OLIVE_LEDGER_COPY_BUCKET")?.value;
+    const want = getPath(cv, "cluster.olive.ledgerCopyBucket");
+    if (jobs.length !== 1 || bucket !== want) bad.push(`${c}에서 켠 root 렌더의 사본 CronJob(${jobs.length}개)이 그 클러스터 버킷 ${show(want)}를 받지 않았다(지금 ${show(bucket)})`);
+    const got = checkLedgerCopy(targets, base.charts, { [REAL]: r.docs }, undefined, (x) => x === c);
+    if (got.length > 0) bad.push(`${c}에서 켠 root 렌더가 olive-ledger-copy에 걸렸다: ${got.map(fmt).join("; ")}`);
+  }
+  return bad;
+}
+
 // 세션 파드(platform/olive/templates/session-deployment.yaml·networkpolicy-session.yaml, O10 D-254~D-269). 규칙 olive-session-pod.
 // platform/olive를 렌더한 곳(ci 렌더, 켠 root 렌더)마다 본다.
 //   - 문: 감독 env OLIVE_TARGETS에 세션 줄(대상 id나 ns가 세션)이 없다. 감독은 그 줄이 들어오는 순간 세션 박자를 돌리므로 세션을 켠 렌더에서도 없어야 한다.
@@ -3288,6 +3559,7 @@ function oliveChecks(input: OliveInput): Violation[] {
     ...checkSupervisorAdmin(targets, input.charts, input.deployed),
     ...checkSessionEgress(targets, input.charts, input.deployed),
     ...checkSessionPod(targets, input.charts, input.deployed),
+    ...checkLedgerCopy(targets, input.charts, input.deployed),
     ...checkDeployed(targets, input.deployed),
     ...checkIgnoreDifferences(targets, input.deployed),
     ...checkOliveIsolation(forcedApps, input.targets, input.host),
@@ -4179,7 +4451,7 @@ function executorKeyTests(base: OliveInput): string[] {
   const posixOpen = (ns: string) => `store ci-posix-class가 실행기 ns ${ns}에 열려 있다(namespaceRegexes "[[:lower:]]": 이 검사가 풀지 않는 정규식 문법이다`;
   const cases: [string, PatchOp[], ((i: OliveInput) => unknown) | undefined, string[]][] = [
     ["켠 값에서 ExternalSecret이 0개", dropEs, undefined, [...noEs, noSupEs]],
-    ["켠 값에서 ExternalSecret이 0개 + 실행기 ns에 열린 store", [...dropEs, { in: "chart", add: EXTRA_STORE }, { in: "chart", select: { name: "ci-extra", origin: CI_FRONT_DOOR }, drop: true }, { in: "chart", select: { name: "ci-extra", origin: CI_SESSION }, drop: true }], undefined, [...noEs, noSupEs, extraOpen]],
+    ["켠 값에서 ExternalSecret이 0개 + 실행기 ns에 열린 store", [...dropEs, { in: "chart", add: EXTRA_STORE }, { in: "chart", select: { name: "ci-extra", origin: CI_FRONT_DOOR }, drop: true }, { in: "chart", select: { name: "ci-extra", origin: CI_SESSION }, drop: true }, { in: "chart", select: { name: "ci-extra", origin: CI_LEDGER_COPY }, drop: true }], undefined, [...noEs, noSupEs, extraOpen]],
     [
       "켠 값에서 ExternalSecret이 0개 + 전용 store 폴더가 하위 폴더",
       [...dropEs, { in: "chart", select: { kind: "ClusterSecretStore", name: "infisical-olive-executor-reader", origin: CI_ENABLED }, set: { "spec.provider.infisical.secretsScope.secretsPath": "/olive/executors/reader/ci" } }],
@@ -4988,6 +5260,7 @@ export function checkOliveFixtures(base: OliveInput): Violation[] {
   for (const m of roleProfileTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts roleProfileTests", message: m });
   for (const m of sessionEgressTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts sessionEgressTests", message: m });
   for (const m of sessionPodTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts sessionPodTests", message: m });
+  for (const m of ledgerCopyTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts ledgerCopyTests", message: m });
   const files = gitFiles(`${FIXTURE_DIR}/*.yaml`);
   const fixtures: Fixture[] = [];
   for (const f of files) {

@@ -87,7 +87,7 @@
   },
   "type": "object",
   "additionalProperties": false,
-  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "executors", "frontDoor", "sessionEgress", "session", "externalSecrets"],
+  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "externalSecrets"],
   "if": {
     "required": ["pki"],
     "properties": { "pki": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } }
@@ -404,6 +404,16 @@
           "uniqueItems": true,
           "items": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$" }
         }
+      }
+    },
+    "ledgerCopy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "bucket", "resources"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "bucket": { "type": "string", "pattern": "^([a-z0-9][a-z0-9-]{1,61}[a-z0-9])?$" },
+        "resources": { "$ref": "#/definitions/resources" }
       }
     },
     "externalSecrets": {

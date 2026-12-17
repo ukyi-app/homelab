@@ -1,0 +1,60 @@
+# 장부 사본 작업(ledgerCopy, templates/ledger-copy.yaml)을 켠 모양의 렌더. 나머지 칸은 ci/enabled.yaml과 같다.
+# 따로 두는 이유: ci/enabled.yaml을 바꿔 렌더하는 자체 시험(pki 끔 등)과 섞이지 않게 한다. 운영·VM 값은 꺼져 있어 이 렌더만 사본 문서를 낸다
+# (CI olive-ledger-copy). 버킷 이름은 가짜다.
+infisical:
+  projectSlug: ci-project
+  environmentSlug: ci
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+# 역할 이미지도 가짜다(출처 미정). 역할마다 이름을 달리해 렌더에서 대상과 이미지의 대응이 보이게 한다.
+roleImages:
+  diagnosis:
+    repository: example.invalid/olive-role-diagnosis
+    digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  isolated_reader:
+    repository: example.invalid/olive-role-isolated-reader
+    digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+# 정책 판 번호도 가짜다(실제 값은 values.yaml policy.revision).
+policy:
+  revision: ci-policy
+# 역할 프로필도 가짜다(실제 값은 클러스터마다 root가 넘긴다). 진단 쪽에만 argv·env를 넣어 목록·맵이 JSON에 실리는 모양도 렌더에 보이게 한다.
+# 두 revision은 같아야 한다(감독은 기대 revision을 하나만 쓴다, tools/ci/olive.ts olive-role-profile).
+roleProfiles:
+  diagnosis:
+    revision: ci-profile
+    program: /ci/role-program
+    argv: ["--ci", "diagnosis"]
+    cwd: /tmp
+    env:
+      CI_ROLE: diagnosis
+    credentialEnv: CI_CREDENTIAL
+  isolated_reader:
+    revision: ci-profile
+    program: /ci/role-program
+    cwd: /tmp
+    credentialEnv: CI_CREDENTIAL
+supervisor:
+  account:
+    name: ci-account
+    # 계정 판(D-111)도 가짜다. 판이 빈 모양(env 없음)은 tools/ci/olive.ts roleProfileTests가 운영 olive Application의 판 값을 비워 본다.
+    revision: ci-account-rev
+  # 등록표 키 이름과 클러스터 이름도 가짜다.
+  registry:
+    key: CI_REGISTRY
+    environment: ci
+  # 모양만 맞춘 자리표시다. 실제 키가 아니다.
+  signingKey:
+    publicKeyPem: |
+      -----BEGIN PUBLIC KEY-----
+      ci-placeholder
+      -----END PUBLIC KEY-----
+ledgerCopy:
+  enabled: true
+  bucket: ci-olive-ledger
+pki:
+  enabled: true
+  # 모양만 맞춘 자리표시다. 실제 인증서가 아니다.
+  trustBundlePem: |
+    -----BEGIN CERTIFICATE-----
+    ci-placeholder
+    -----END CERTIFICATE-----
