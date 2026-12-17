@@ -1176,6 +1176,8 @@ jobs:
 
 attest 단계에는 가시성 조건이 없다. 앱 저장소는 public만 허용하므로(D-29) private 분기를 두지 않는다. 누가 앱 저장소를 private으로 바꾸면 Free에서는 attestation을 만들 수 없어[S174] 이 단계가 실패하고, job이 PR 생성 전에 끝나 그 앱의 배포가 멈춘다(fail-safe. 앱 저장소 Actions 요약과 `homelab status`의 빌드 실패로 보인다). 자동 병합 쪽은 C.4.7 조건 5·9가 따로 막는다.
 
+같은 저장소가 이미지를 하나 더 내야 하면(올리브 본체 이미지) 앱 저장소의 호출 워크플로가 다른 job에서 `app-build`를 한 번 더 부른다. 그 호출은 입력 `image-suffix`(이미지 `ghcr.io/ukyi-app/<app><접미사>`), `file`, `context`, `test-target`을 주고 `deploy-pr: false`로 둔다. 그 이미지도 같은 push job(캐시 없음, 라벨 둘)과 attestation을 받고, 배포 PR·배포 키 단계는 건너뛴다. 접미사가 있으면 배포 PR을 켤 수 없다: 배포 PR과 C.4.7 조건 5는 이미지를 `ghcr.io/ukyi-app/<app>`으로 본다. digest는 워크플로 출력 `image`·`digest`로 나오고, 그 이미지를 쓰는 차트 값은 사람 PR로 바꾼다. 입력을 주지 않은 호출은 앱 이미지 하나의 흐름 그대로다(`tools/app-build.test.sh`가 입력 기본값과 입력 확인을 시험한다).
+
 push job은 캐시(Actions 캐시, buildx 캐시)를 읽지도 쓰지도 않는다. 캐시는 같은 저장소의 다른 실행(시험 job, 다른 워크플로)이 남긴 내용이라 배포 이미지의 입력에서 뺀다(D-29). 대가는 빌드 시간이다.
 
 push job의 `packages: write`는 그 앱 저장소의 패키지 쓰기라 앱 코드에 열려 있다. 그 앱 저장소의 다른 워크플로 실행도 `packages: write`를 요청하면 같은 패키지에 쓸 수 있고, 이미지 라벨은 push한 쪽이 마음대로 붙인다. 그래서 자동 병합은 라벨이 아니라 deploy-pr job이 만든 attestation으로 출처를 본다(C.4.7 조건 5). 다른 저장소 쓰기 자격과 OIDC 토큰은 push job에 없다. attestation은 이미지 밖에 따로 저장되는 서명 문서라 이미지 digest를 바꾸지 않는다. 그래서 빌드의 `provenance: false`(C.4.3)와 함께 쓸 수 있다.

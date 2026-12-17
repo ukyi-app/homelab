@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# app-build.yaml deploy-pr의 "배포 PR(deploy/<앱>)" 블록 시험(bun run ci의 한 단계). 블록을 워크플로에서 그대로 꺼내
-# 가짜 gh·git으로 돌린다. 사본을 두지 않아 워크플로를 고치면 시험도 그 코드를 돈다.
+# app-build.yaml 시험(bun run ci의 한 단계). 사본을 두지 않고 단계를 워크플로에서 그대로 꺼내 돌려, 워크플로를 고치면 시험도 그 코드를 돈다.
+# - deploy-pr의 "배포 PR(deploy/<앱>)" 블록: 가짜 gh·git으로 돌린다.
+# - test의 "빌드 입력 확인" 블록: 입력마다 돌려 받을 값과 거절할 값을 본다. 입력 기본값도 본다.
 # 가짜 gh는 진짜 gh처럼 실패 때 응답 본문을 stdout에, "gh: ... (HTTP <코드>)"를 stderr에 내고 exit 1이다(gh 2.102.0 실측).
 # 실제 GitHub·토큰은 쓰지 않는다.
 set -euo pipefail
@@ -143,6 +144,57 @@ run_case "경합 뒤 브랜치가 더 새 revision → 멈춤" 404,200b reject "
 run_case "두 번 거부 → 경합 실패" 200,200 reject,reject "" 1 "$branch_sha,$branch_sha" none
 # 7. 재시도의 ref 조회가 404 아닌 실패면 두 번째 push 없이 멈춘다.
 run_case "경합 뒤 ref 조회 500 → 멈춤" 404,500 reject "" 1 "" none
+
+# 입력 기본값은 입력을 주지 않는 기존 앱 저장소의 계약이다: 이미지 ghcr.io/ukyi-app/<앱>, 저장소 뿌리의 Dockerfile,
+# test 단계 시험, 배포 PR까지. 기본값이 바뀌면 다음 태그에서 모든 앱의 빌드가 함께 바뀐다.
+bun -e 'const w = Bun.YAML.parse(await Bun.file(process.argv[1]).text());
+const i = w.on?.workflow_call?.inputs ?? {};
+const want = { "image-suffix": "", file: "", context: ".", "test-target": "test", "deploy-pr": true };
+const got = Object.fromEntries(Object.keys(want).map((k) => [k, i[k]?.default]));
+const extra = Object.keys(i).filter((k) => !(k in want) && i[k]?.required !== false && i[k]?.default === undefined);
+if (JSON.stringify(got) !== JSON.stringify(want) || extra.length > 0) {
+  console.log(JSON.stringify({ got, want, extraWithoutDefault: extra }));
+  process.exit(1);
+}' "$wf" >"$t/defaults.out" 2>&1 && rc=0 || rc=$?
+if [[ $rc == 0 ]]; then
+  pass=$((pass + 1)); echo "ok   입력 기본값 = 기존 호출자 계약"
+else
+  failn=$((failn + 1)); echo "FAIL 입력 기본값 = 기존 호출자 계약"; sed 's/^/     /' "$t/defaults.out"
+fi
+
+bun -e 'const w = Bun.YAML.parse(await Bun.file(process.argv[1]).text());
+const s = (w.jobs?.test?.steps ?? []).filter((x) => x.name === "빌드 입력 확인");
+if (s.length === 1 && typeof s[0].run === "string") process.stdout.write(s[0].run);' "$wf" >"$t/inputs.sh"
+[[ -s $t/inputs.sh ]] || { echo "app-build.test.sh: 빌드 입력 확인 단계를 찾지 못했다" >&2; exit 1; }
+
+# input_case 이름 기대rc image-suffix file context test-target deploy-pr
+#   거절(기대rc 1)은 그 단계의 ::error:: 줄로 끝나야 한다. 다른 까닭의 실패(문법 오류 등)는 통과로 치지 않는다.
+input_case() {
+  local name=$1 want_rc=$2 rc=0
+  env -i PATH="$PATH" IMAGE_SUFFIX="$3" BUILD_FILE="$4" BUILD_CONTEXT="$5" TEST_TARGET="$6" DEPLOY_PR="$7" \
+    bash -e "$t/inputs.sh" >"$t/out" 2>&1 || rc=$?
+  if [[ $rc == "$want_rc" ]] && { [[ $want_rc == 0 ]] || grep -q '^::error::' "$t/out"; }; then
+    pass=$((pass + 1)); echo "ok   입력 $name"
+  else
+    failn=$((failn + 1)); echo "FAIL 입력 $name (rc $rc/$want_rc)"; sed 's/^/     /' "$t/out"
+  fi
+}
+
+input_case "기본값(입력 없음) → 통과" 0 "" "" "." "test" "true"
+input_case "둘째 이미지(접미사·Containerfile·시험 없음·배포 PR 없음) → 통과" 0 "-body" "images/body/Containerfile" "." "" "false"
+input_case "하위 폴더 문맥과 그 안 Dockerfile → 통과" 0 "-web" "./web/Dockerfile" "web" "test" "false"
+input_case "접미사 + 배포 PR → 거절" 1 "-body" "" "." "test" "true"
+input_case "접미사에 / → 거절" 1 "/body" "" "." "test" "false"
+input_case "접미사 대문자 → 거절" 1 "-Body" "" "." "test" "false"
+input_case "접미사가 -로 시작하지 않음 → 거절" 1 "body" "" "." "test" "false"
+input_case "file 절대 경로 → 거절" 1 "" "/etc/passwd" "." "test" "true"
+input_case "file 중간 .. → 거절" 1 "" "images/../../x" "." "test" "true"
+input_case "context .. → 거절" 1 "" "" ".." "test" "true"
+input_case "context가 -로 시작(옵션) → 거절" 1 "" "" "--output=x" "test" "true"
+input_case "context 빈 값 → 거절" 1 "" "" "" "test" "true"
+input_case "file에 공백 → 거절" 1 "" "a b" "." "test" "true"
+input_case "test-target이 -로 시작 → 거절" 1 "" "" "." "-x" "true"
+input_case "deploy-pr이 true·false 밖 → 거절" 1 "" "" "." "test" "yes"
 
 echo "app-build.test.sh: 통과 ${pass}, 실패 ${failn}"
 [[ $failn == 0 ]]
