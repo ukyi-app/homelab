@@ -65,12 +65,12 @@ test "$(cat /proc/sys/fs/inotify/max_user_instances)" -ge "$want" \
   || { echo "inotify 인스턴스 한도가 ${want}보다 낮다. sudo host/install.sh --cluster prod --host-config를 먼저 한다"; exit 1; }
 install -d -m 0700 "$state"
 sudo apt-get update
-# 버전은 2026-11-26 resolute 저장소의 후보로 고정한다. 저장소가 넘어가 이 버전이 없으면 설치가 실패한다.
+# 버전은 2026-12-18 resolute 저장소의 후보로 고정한다. 저장소가 넘어가 이 버전이 없으면 설치가 실패한다.
 # 그때는 apt-cache policy로 새 후보를 보고 이 목록을 PR로 고친다.
 # systemd-container는 지금 깔린 systemd와 같은 버전으로 묶는다. 후보를 그대로 받으면 systemd·udev·resolved까지
 # 새 버전으로 올라가 운영 노드의 systemd가 재실행되고 resolved가 다시 시작된다(2026-10-26 apt-get -s로 확인).
 sysd="$(dpkg-query -W -f='${Version}' systemd)"
-pkgs=(qemu-system-x86=1:10.2.1+ds-1ubuntu3.3 qemu-utils=1:10.2.1+ds-1ubuntu3.3
+pkgs=(qemu-system-x86=1:10.2.1+ds-1ubuntu3.4 qemu-utils=1:10.2.1+ds-1ubuntu3.4
   libvirt-daemon-system=12.0.0-1ubuntu5.7 libvirt-clients=12.0.0-1ubuntu5.7
   virt-install=1:5.1.0-1ubuntu0.1 cloud-image-utils=0.33-1build1 "systemd-container=${sysd}")
 # 먼저 흉내만 낸다. 이미 깔린 패키지를 하나라도 올리거나 지우면 운영 노드가 바뀌므로 멈춘다
@@ -90,7 +90,7 @@ echo "새로 깐 패키지 $(wc -l <"$state/packages-new")개. 6절이 이 목�
 EOF
 ```
 
-2026-11-26 흉내 결과는 새 패키지 78개, 올림 0, 지움 0이었다.
+2026-12-18 흉내 결과는 새 패키지 78개, 올림 0, 지움 0이었다.
 
 ### 1.2 libvirt 네트워크
 
@@ -359,7 +359,7 @@ EOF
 
 ## 2. VM 안 호스트 단계
 
-`vmssh`로 들어가 VM 안에서 [bootstrap.md](bootstrap.md) 0.0(패키지, 작업 사본, main 일치)을 하고 1절을 `<이름>` = `vm`으로 한다. 순서는 1절과 같은 preflight → host-config → after → egress → sandbox-profiles → task-state-volume → tls-monitor → k3s → bulk-ssd → front-raw → verify다. 1절이 기준이고, 1절의 순서가 바뀌면 이 블록도 같은 PR에서 고친다.
+`vmssh`로 들어가 VM 안에서 [bootstrap.md](bootstrap.md) 0.0(패키지, 작업 사본, main 일치)을 하고 1절을 `<이름>` = `vm`으로 한다. 순서는 1절과 같은 preflight → host-config → after → egress → sandbox-profiles → task-state-volume → tls-monitor → watchdog → k3s → bulk-ssd → front-raw → verify다. 1절이 기준이고, 1절의 순서가 바뀌면 이 블록도 같은 PR에서 고친다.
 
 **먼저 원장 디스크를 ext4로 만든다(VM 안, VM을 만든 뒤 한 번).** `--bulk-ssd`는 포맷하지 않으므로 사슬 앞에 한다. 대상은 1.3이 만든 빈 가상 디스크 하나다. **루트 디스크를 고르지 않는다.** 장치 이름(`/dev/vdb`)은 순서로 바뀔 수 있어 쓰지 않고 1.4의 시리얼로 찾는다. 블록은 그 장치가 루트 디스크가 아니고 어디에도 마운트돼 있지 않으며, 20 GiB이고 파티션·파일시스템 서명이 없을 때만 포맷한다. 포맷 직전에 `lsblk` 표에서 대상 줄(SERIAL `homelab-vm-bulk`, 20G, FSTYPE 빈 칸, 마운트 없음)을 눈으로 확인하고 Enter를 누른다. 다른 줄이면 Ctrl+C로 멈춘다.
 
