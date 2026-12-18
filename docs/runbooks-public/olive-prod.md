@@ -110,9 +110,8 @@ sup="$(names_in /olive/supervisor)"; fd="$(names_in /olive/front-door)"; ses="$(
 ! grep -qx EFFECT_SIGNING_KEY <<<"$fd" || { echo "/olive/front-door에 키가 이미 있다. 아무것도 쓰지 않았다"; exit 1; }
 ! grep -qx EFFECT_SIGNING_KEY <<<"$ses" || { echo "/olive/executors/session에 키가 이미 있다. 아무것도 쓰지 않았다"; exit 1; }
 # 이 함수는 $(...) 안에서 돌아 stdout이 변수로 간다. 멈춤 사유는 stderr로 낸다
-# 함정: bash는 $(...) 안에서 set -e를 끈다. 그래서 inherit_errexit를 켜고, 쓰기 실패는 공개 값을 내기 전에 exit 1로 직접 끝낸다
-# (서브셸이 0으로 끝나면 넣지 못한 키의 공개 값이 파일과 성공 안내로 남는다)
-shopt -s inherit_errexit
+# 함정: bash는 $(...) 안에서 set -e를 끈다. 그래서 이 함수의 실패는 줄마다 공개 값을 내기 전에 exit 1로 직접 끝낸다
+# (서브셸이 0으로 끝나면 넣지 못한 키의 공개 값이 파일과 성공 안내로 남는다). inherit_errexit는 bash 4.4부터라 쓰지 않는다
 put_key() {  # $1 폴더, $2 키 이름, $3 pem|b64u
   local key pub
   key="$(openssl genpkey -algorithm ed25519)" || { echo "개인 키를 만들지 못했다. 넣지 않고 멈춘다" >&2; exit 1; }
