@@ -3,6 +3,7 @@
 시험 클러스터(VM)에서 세션 파드(O10)를 세울 때 관리자가 손으로 하는 절차다. 서명 키를 넣고, 세운 뒤 읽기로 확인하고, 저장소 ID를 얻어 등록표에 세션 줄을 넣고, 되돌린다.
 
 - **VM 현관이 꺼진 동안은 4절 6번에서 멈춘다.** 세션 파드 띄우기, 저장소 ID, 등록표 세션 줄, 감독 켜기(1~4절 5번)와 되돌리기(6절)는 할 수 있다. 감독은 현관이 답해야 세션 시작 박자까지 가므로 세션 시작은 현관을 켠 뒤다(7절).
+- **운영 클러스터에서는 이 문서가 아니라 [olive-prod.md](olive-prod.md)다**(Infisical prod의 키, 값 PR 셋, 저장소 ID를 `exec`로 읽지 않음).
 - 3절의 `homelab olive start --only session`은 관리자 기기의 `homelab` CLI를 그 플래그가 든 판으로 다시 설치한 뒤에만 된다(설치 명령은 `cli/README.md` 머리). 옛 CLI는 `--only`를 모르는 플래그로 거절한다(64).
 - 전제: main의 `platform/root/values-vm.yaml` `cluster.olive`에서 `sessionEgress`·`session`·`sessionBody`·`sessionTarget`이 모두 true다. 켜는 차례 검사는 `platform/root/templates/cluster-check.yaml`이 본다.
 - 근거: 올리브 명세(`docs/plans/2026-11-13-olive/spec.md`) D-63(등록표는 관리자가 Infisical에), D-73(실행기 서명 개인 키는 관리자가 만들어 전용 Secret으로), D-197(활성 등록표 줄은 감독의 필수 실행기), D-138(저장소 ID는 exec로 한 줄 읽기, 시험 클러스터 한정 예외 D-117), D-170·D-197(저장소를 비우면 새 저장소 ID로 등록표를 바꾼다). 코드의 원천은 올리브 저장소 README "세션 실행기 진입점"·"감독 진입점"과 `src/supervisor/transport/registry.ts`다.
