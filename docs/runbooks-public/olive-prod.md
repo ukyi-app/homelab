@@ -248,11 +248,15 @@ bash -euo pipefail <<'EOF'
 pid="$HOMELAB_INFISICAL_PROJECT_ID"
 [[ "$pid" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ ]] || { echo "project ID가 UUID 형식이 아니다"; exit 1; }
 [ -n "${OLIVE_PUB_DIR:-}" ] || read -r -p '1.4의 공개 값 폴더: ' OLIVE_PUB_DIR </dev/tty
-pub="$(cat "$OLIVE_PUB_DIR/session.b64u")"
+pub="$(cat "$OLIVE_PUB_DIR/session.b64u")" || { echo "$OLIVE_PUB_DIR/session.b64u를 읽지 못했다(1.4). 아무것도 쓰지 않았다"; exit 1; }
 [[ "$pub" =~ ^[A-Za-z0-9_-]{43}$ ]] || { echo "session.b64u가 43자 base64url이 아니다. 아무것도 쓰지 않았다"; exit 1; }
 # 감독이 0인 동안만 한다(감독은 등록표를 기동 때 한 번만 읽는다)
-[ "$(kubectl -n olive-control get deploy supervisor -o jsonpath='{.spec.replicas}')" = 0 ] || { echo "감독 replicas가 0이 아니다. 멈춘다"; exit 1; }
-[ -z "$(kubectl -n olive-control get pods -o name)" ] || { echo "감독 파드가 있다. 멈춘다"; exit 1; }
+# 읽기 실패를 빈 값으로 넘기지 않는다(빈 파드 목록을 "감독 없음"으로 오인한다)
+rep="$(kubectl -n olive-control get deploy supervisor -o jsonpath='{.spec.replicas}')" \
+  || { echo "감독 Deployment를 읽지 못했다(3.2 확인 전이다). 아무것도 쓰지 않았다"; exit 1; }
+[ "$rep" = 0 ] || { echo "감독 replicas가 0이 아니다. 멈춘다"; exit 1; }
+sup_pods="$(kubectl -n olive-control get pods -o name)" || { echo "olive-control 파드 목록을 읽지 못했다. 아무것도 쓰지 않았다"; exit 1; }
+[ -z "$sup_pods" ] || { echo "감독 파드가 있다. 멈춘다"; exit 1; }
 mkdir -p ~/.infisical
 if [ -d ~/.infisical/secrets-backup ]; then chmod 0700 ~/.infisical/secrets-backup; find ~/.infisical/secrets-backup -type f -delete; fi
 mkdir -p ~/.infisical/secrets-backup && chmod 0500 ~/.infisical/secrets-backup
@@ -268,7 +272,8 @@ printf '%s' "$cur" | jq -e 'type=="object" and (.revision|type=="number") and (.
   || { echo "등록표 꼴이 예상과 다르다(revision, executors, vm 아닌 environment). 멈춘다"; exit 1; }
 echo "== 지금 등록표"; printf '%s' "$cur" | shape
 # 로그를 다 받은 뒤 고른다(kubectl logs | grep -m1은 SIGPIPE 141로 쓰기 전에 끝난다)
-logs="$(kubectl -n olive-session logs deploy/session -c control)"
+logs="$(kubectl -n olive-session logs deploy/session -c control)" \
+  || { echo "세션 실행기 로그를 읽지 못했다(3.6 1번의 세션 파드가 없다). 아무것도 쓰지 않았다"; exit 1; }
 line="$(grep -m1 'store_opened storage=' <<<"$logs" || true)"
 unset logs
 uuid="${line##*storage=}"
@@ -294,10 +299,12 @@ back="$(getreg)"
 [ "$(find ~/.infisical/secrets-backup -type f | wc -l)" -eq 0 ] || { echo "Infisical 백업 파일이 생겼다. 멈춘다"; exit 1; }
 echo "등록표 저장 끝(바꾼 시각 $changed)"
 sleep 2
-kubectl -n olive-control annotate externalsecret olive-registry force-sync="$(date +%s)" --overwrite
+kubectl -n olive-control annotate externalsecret olive-registry force-sync="$(date +%s)" --overwrite \
+  || { echo "ExternalSecret olive-registry에 강제 동기화를 걸지 못했다. 감독을 켜지 않는다(실패 모양)"; exit 1; }
 ok=0
 for _ in $(seq 1 24); do
-  st="$(kubectl -n olive-control get externalsecret olive-registry -o jsonpath='{.status.refreshTime} {.status.conditions[0].reason}')"
+  st="$(kubectl -n olive-control get externalsecret olive-registry -o jsonpath='{.status.refreshTime} {.status.conditions[0].reason}')" \
+    || { echo "ExternalSecret olive-registry를 읽지 못했다. 감독을 켜지 않는다(실패 모양)"; exit 1; }
   echo "  $st"
   rt="${st%% *}"; rs="${st##* }"
   if [ "$rs" = SecretSynced ] && [[ "$rt" > "$changed" ]]; then ok=1; break; fi
@@ -346,7 +353,7 @@ EOF
 - `cluster.olive.supervisorSigningPublicKeyPem`: `instruction.pem`(1.7).
 - `cluster.olive.roleImages`·`roleProfiles`: **관리자 결정 전**(0.1 첫째 줄). 결정이 "운영은 렌더하지 않음"이면 그 칸이 아니라 차트 변경이 앞선다.
 - **세션 스위치 넷(`sessionEgress`·`session`·`sessionBody`·`sessionTarget`)은 모두 false로 둔다.** `session`을 켜면 빈 `trustBundlePem`에서 olive 렌더 전체가 멈춰 발급 기관도 생기지 않는다(3절 머리). `sessionEgress`만은 신뢰 묶음 없이도 렌더되지만 받을 세션 파드가 없으므로 M2에서 함께 켠다(`platform/root/values-prod.yaml` `sessionEgress` 주석).
-- `cluster.frontRaw`와 `host/clusters/prod.env` `FRONT_RAW_HOST_DIR`(그리고 `tools/ci/volume.ts` `FRONT_RAW_CLUSTERS`): M1에 넣으면 3.3에서 호스트 폴더를 만들 수 있다. nodeName만 있어도 PV·PVC·env ConfigMap이 생기지만 봇 파드에 붙는 것은 frontDoor와 함께다(`platform/root/templates/_helpers.tpl` `homelab.frontDoorAttach`).
+- `cluster.frontRaw`와 `host/clusters/prod.env` `FRONT_RAW_HOST_DIR`(그리고 `tools/ci/volume.ts` `FRONT_RAW_CLUSTERS`): M1에 넣는다. 3.3 (2)가 이 값으로 호스트 폴더를 만들고, 그 폴더는 M3 전에 있어야 한다. nodeName만 있어도 PV·PVC·env ConfigMap이 생기지만 봇 파드에 붙는 것은 frontDoor와 함께다(`platform/root/templates/_helpers.tpl` `homelab.frontDoorAttach`).
 - `ledgerCopy`: 1.9의 키 셋과 버킷이 있을 때만.
 
 병합 뒤 읽기 확인:
@@ -370,17 +377,20 @@ kubectl get clustersecretstore | grep -E 'NAME|olive'
 ```bash
 bash -euo pipefail <<'EOF'
 [ "$(kubectl config current-context)" = homelab ] || { echo "kubectl 문맥이 운영(homelab)이 아니다"; exit 1; }
-iss="$(kubectl -n olive-control get certificate olive-tls -o jsonpath='{.spec.issuerRef.name}')"
-sec="$(kubectl get clusterissuer "$iss" -o jsonpath='{.spec.ca.secretName}')"
+# M1 뒤에는 감독 leaf(olive-control)만 있다. 세션 leaf는 세션을 켜는 M2 뒤에 생기므로 3.4 확인 블록이 본다
+iss="$(kubectl -n olive-control get certificate olive-tls -o jsonpath='{.spec.issuerRef.name}')" \
+  || { echo "olive-control의 Certificate olive-tls를 읽지 못했다. 3.2 확인이 성공 모양인지 먼저 본다"; exit 1; }
+sec="$(kubectl get clusterissuer "$iss" -o jsonpath='{.spec.ca.secretName}')" \
+  || { echo "ClusterIssuer $iss를 읽지 못했다. 3.2 확인이 성공 모양인지 먼저 본다"; exit 1; }
 [ -n "$iss" ] && [ -n "$sec" ] || { echo "발급 기관을 따라가지 못했다"; exit 1; }
-ca="$(kubectl -n cert-manager get secret "$sec" -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509)"
+ca="$(kubectl -n cert-manager get secret "$sec" -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509)" \
+  || { echo "발급 기관 Secret cert-manager/$sec의 인증서를 읽지 못했다(발급 기관 Certificate가 Ready 전이다)"; exit 1; }
 [ "$(grep -c 'BEGIN CERTIFICATE' <<<"$ca")" = 1 ] || { echo "인증서가 한 장이 아니다"; exit 1; }
 bc="$(openssl x509 -noout -ext basicConstraints <<<"$ca")"
 grep -q 'CA:TRUE' <<<"$bc" || { echo "CA 인증서가 아니다"; exit 1; }
-for ns in olive-control olive-session; do
-  leaf="$(kubectl -n "$ns" get secret olive-tls -o jsonpath='{.data.tls\.crt}' | base64 -d)"
-  openssl verify -CAfile <(printf '%s\n' "$ca") <(printf '%s\n' "$leaf") >/dev/null || { echo "$ns leaf가 이 발급 기관으로 검증되지 않는다"; exit 1; }
-done
+leaf="$(kubectl -n olive-control get secret olive-tls -o jsonpath='{.data.tls\.crt}' | base64 -d)" \
+  || { echo "olive-control의 Secret olive-tls를 읽지 못했다(Certificate olive-tls가 Ready 전이다)"; exit 1; }
+openssl verify -CAfile <(printf '%s\n' "$ca") <(printf '%s\n' "$leaf") >/dev/null || { echo "olive-control leaf가 이 발급 기관으로 검증되지 않는다"; exit 1; }
 echo "== 발급 기관 $iss / $sec"
 openssl x509 -noout -subject -enddate -fingerprint -sha256 <<<"$ca"
 echo "== trustBundlePem"
@@ -388,9 +398,9 @@ printf '%s\n' "$ca"
 EOF
 ```
 
-성공 모양: `subject`(`olive-internal-ca-g<세대>`), `notAfter`, SHA256 지문, 그리고 PEM 한 장. 이 PEM이 M2의 `trustBundlePem`이다. 지문은 M2 PR 본문에 적는다(클러스터를 다시 만들면 발급 기관이 바뀌어 묶음도 바뀐다).
+성공 모양: `subject`(`olive-internal-ca-g<세대>`), `notAfter`, SHA256 지문, 그리고 PEM 한 장. 블록이 `… 읽지 못했다` 줄로 멈추면 PEM을 내지 않은 것이니 M2로 가지 않는다. 이 PEM이 M2의 `trustBundlePem`이다. 지문은 M2 PR 본문에 적는다(클러스터를 다시 만들면 발급 기관이 바뀌어 묶음도 바뀐다).
 
-**(2) 원문 폴더:** `sudo host/install.sh --cluster prod --front-raw`(`--bulk-ssd` 뒤, 운영은 `--bulk-ssd`를 이미 했다). M1에 `FRONT_RAW_HOST_DIR`이 들어간 main 체크아웃에서 돈다. 성공 모양은 종료 0이다. **M3 전에 끝나 있어야 한다:** 없으면 M3 뒤 봇 파드가 마운트에서 멈춘다(`host/install.sh` 머리 주석).
+**(2) 원문 폴더:** `sudo host/install.sh --cluster prod --front-raw`(`--bulk-ssd` 뒤, 운영은 `--bulk-ssd`를 이미 했다). M1에 `FRONT_RAW_HOST_DIR`이 들어간 main 체크아웃에서 돈다. 성공 모양은 종료 0과 `현관 원문 폴더 준비 완료` 줄이다. **종료 0만 보지 않는다:** `FRONT_RAW_HOST_DIR`이 비었으면 `… 비어 있다(host/clusters/prod.env). … 건너뛴다`를 찍고 폴더 없이 0으로 끝난다(`host/install.sh` `front_raw`). 그 줄이 나왔으면 원문 칸(3.2)을 넣는 PR을 M3 전에 병합하고 다시 돈다. **M3 전에 끝나 있어야 한다:** 없으면 M3 뒤 봇 파드가 마운트에서 멈춘다(`host/install.sh` 머리 주석).
 
 **(3) CLI 재설치:** 관리자 기기의 `homelab`을 지금 main으로 다시 설치한다(`cli/README.md` "설치·버전·되돌리기"). `--only`와 지금의 `targets.yaml`이 CLI에 들어간다. 옛 CLI는 `--only`를 64로 거절한다.
 
@@ -417,7 +427,26 @@ kubectl -n olive-control get configmap olive-trust
 kubectl get clustersecretstore infisical-olive-executor-session
 ```
 
-- **성공 모양:** olive `Synced`·`Healthy`. ExternalSecret `olive-effect-signing-key`(olive-session) `SecretSynced`, Certificate `olive-tls`(olive-session) Ready, Deployment `session` 0/0·파드 0개, PVC `executor-store`는 Pending(WaitForFirstConsumer라 3.6에서 세션 파드가 뜰 때 Bound). `egress-proxy` 1/1 Running, ConfigMap `olive-trust` 있음, Store Valid.
+세션 leaf가 신뢰 묶음으로 검증되는지(3.3 (1)에서 옮겨 온 확인). 신뢰 묶음은 M2가 Git 값에서 낸 ConfigMap `olive-trust`이고, 발급 기관 Secret은 읽지 않는다:
+
+```bash
+bash -euo pipefail <<'EOF'
+[ "$(kubectl config current-context)" = homelab ] || { echo "kubectl 문맥이 운영(homelab)이 아니다"; exit 1; }
+# 두 ns의 leaf가 Git 신뢰 묶음으로 검증되면 M2에 넣은 PEM이 실제 발급 기관과 같다
+for ns in olive-control olive-session; do
+  ca="$(kubectl -n "$ns" get configmap olive-trust -o jsonpath='{.data.ca-bundle\.pem}')" \
+    || { echo "$ns의 ConfigMap olive-trust를 읽지 못했다(M2가 아직 동기화되지 않았다)"; exit 1; }
+  [ -n "$ca" ] || { echo "$ns의 olive-trust에 신뢰 묶음이 비었다"; exit 1; }
+  leaf="$(kubectl -n "$ns" get secret olive-tls -o jsonpath='{.data.tls\.crt}' | base64 -d)" \
+    || { echo "$ns의 Secret olive-tls를 읽지 못했다(Certificate olive-tls가 Ready 전이다)"; exit 1; }
+  openssl verify -CAfile <(printf '%s\n' "$ca") <(printf '%s\n' "$leaf") >/dev/null \
+    || { echo "$ns leaf가 신뢰 묶음으로 검증되지 않는다. M2의 trustBundlePem이 지금 발급 기관과 다르다"; exit 1; }
+  echo "$ns leaf: 신뢰 묶음으로 검증됨"
+done
+EOF
+```
+
+- **성공 모양:** olive `Synced`·`Healthy`. ExternalSecret `olive-effect-signing-key`(olive-session) `SecretSynced`, Certificate `olive-tls`(olive-session) Ready와 위 블록의 `검증됨` 두 줄, Deployment `session` 0/0·파드 0개, PVC `executor-store`는 Pending(WaitForFirstConsumer라 3.6에서 세션 파드가 뜰 때 Bound). `egress-proxy` 1/1 Running, ConfigMap `olive-trust` 있음, Store Valid.
 - **실패 모양:** olive가 `ComparisonError`면 렌더가 멈춘 것이다(3.2 실패 모양의 명령): `session.enabled needs pki.enabled and pki.trustBundlePem`(신뢰 묶음이 비었다), `session.supervisorTarget needs …`(스위치 하나가 빠졌다). root 쪽이면 `cluster-check.yaml`의 세션 차례 메시지다. ExternalSecret이 Ready가 아니면 키 5와 폴더(1.1).
 - **되돌리기:** 세션 스위치 넷을 끄는 되돌림 PR. 신뢰 묶음은 남겨도 렌더된다. `olive-session` 네임스페이스와 세션 저장소 PVC는 `Prune=false,Delete=false`라 남는다.
 
@@ -516,7 +545,7 @@ kubectl -n olive-control get pods
 logs="$(kubectl -n olive-control logs deploy/supervisor)"; grep -E 'assign_inputs' <<<"$logs" | tail -1
 ```
 
-성공 모양: 첫 줄이 새 판 이름, 감독 파드가 병합 뒤 새로 떠 Running, `assign_inputs` 줄의 `accountRevision`이 `true`(판 값이 있다는 뜻이고 판 이름은 로그에 없다). 감독이 0이면 env만 보고, 파드 확인은 3.6 5번이다.
+M1 전이면 감독 Deployment가 아직 없어 첫 줄이 NotFound로 끝난다. 그때는 이 확인을 3.2 확인 뒤에 한다. 성공 모양: 첫 줄이 새 판 이름, 감독 파드가 병합 뒤 새로 떠 Running, `assign_inputs` 줄의 `accountRevision`이 `true`(판 값이 있다는 뜻이고 판 이름은 로그에 없다). 감독이 0이면 env만 보고, 파드 확인은 3.6 5번이다.
 6. **철회와 되돌리기:**
    - 옛 토큰은 새 판이 확인된 뒤 관리자가 공급자 쪽에서 철회한다(이 저장소 밖, 방법은 `accounts.md` "삭제(B-17)"). 철회가 관리자의 다른 로그인에 미치는 범위는 미확인이다.
    - **유출이면 먼저 정지한다:** `homelab olive stop on --apply`(5절) 뒤에 철회한다(`accounts.md`).
