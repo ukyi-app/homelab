@@ -291,7 +291,8 @@ executors:
 #   현관 env·재료를 거절한다.
 # 함정: 시험 현관 대역(supervisor.test.frontDoor)과 함께 켜면 감독이 91로 끝나므로 렌더가 먼저 멈춘다. 대역을 쓴 장부는 실제 현관과 쓰지 않는다.
 # 함정: pki.enabled와 신뢰 묶음이 없으면 현관 인증서·신뢰 기준이 없어 렌더가 멈춘다. 공개 키 둘(아래, supervisor.v2SigningKey)도 비면 멈춘다.
-# 함정: 봇은 재료(키·인증서 파일)를 기동 때 한 번 읽는다. leaf가 갱신(만료 240시간 전)되면 봇을 다시 띄워야 새 인증서를 쓴다.
+# 함정: 봇은 재료(키·인증서 파일)를 60초마다 다시 읽고 바뀌었을 때만 새 재료로 다시 붙는다(D-231). leaf 갱신(만료 240시간 전)에 재시작이
+#   들지 않는 것은 봇 쪽 볼륨이 subPath 없이 붙어 kubelet이 파일을 갱신하기 때문이다(platform/root/templates/_helpers.tpl homelab.frontDoorAttach).
 #   namespace: 현관(봇) 네임스페이스. 현관 인증서 URI(spiffe://olive.internal/ns/<ns>/front-door)와 감독 env OLIVE_FRONTDOOR_NAMESPACE가 이 값이다.
 #   signingPublicKeyPem: 현관 v2 서명 공개 키(PEM). 감독이 현관 봉투를 검증하는 기준이고 감독 ns의 olive-trust에 들어간다. 짝 개인 키는
 #     Infisical /olive/front-door/EFFECT_SIGNING_KEY다(봇 ns 하나만 쓰는 store, templates/front-door.yaml).
