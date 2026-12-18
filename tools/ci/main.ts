@@ -18,7 +18,7 @@ import { checkModelHostValues, checkModelRelay, checkModelRelayFixtures } from "
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
 import { checkOliveFixtures, checkOliveIsolation, checkOliveTargets, oliveInput } from "./olive";
 import { checkAll, checkAppNames, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, imageMarkers, readTailnetPolicy, renovateDocker } from "./policy";
-import { appKeysError, helmTemplate, kubeconform, parseRendered, pathAtRevision, renderAll } from "./render";
+import { appKeysError, helmTemplate, kubeconform, loadValues, parseRendered, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
 import { FRONT_RAW, FRONT_RAW_ENV_CM, FRONT_RAW_SC, checkVolumes, claimMountErrors } from "./volume";
 import { RULES, checkActionFile, checkBunPins, checkWorkflow, checkWorkflows } from "./workflow-guard";
@@ -49,6 +49,11 @@ const FRONT_DOOR_ON = {
   },
 };
 
+// 같은 검사의 꺼진 짝. 기본 렌더가 어느 쪽이든 꺼진 vm에서 봇에 원문이 붙지 않는지를 늘 본다.
+const FRONT_DOOR_OFF = {
+  vm: { cluster: { olive: { frontDoor: false, frontDoorSigningPublicKeyPem: "", supervisorV2SigningPublicKeyPem: "" } } },
+};
+
 // 정리 CronJob 렌더 검사. 가짜 digest다. 실제 값은 platform/root/values-vm.yaml frontRaw.purgeImage(사람 PR)다.
 const PURGE_IMAGE = `ghcr.io/ukyi-app/homelab-bot@sha256:${"0".repeat(64)}`;
 const FRONT_RAW_PURGE_ON = { vm: { cluster: { ...FRONT_DOOR_ON.vm.cluster, frontRaw: { purgeImage: PURGE_IMAGE } } } };
@@ -58,8 +63,9 @@ function frontRawRenders(): Violation[] {
   const v = (where: string, message: string) => out.push({ rule: "front-raw", where, message });
   const base = renderAll();
   const on = renderAll({ clusterOverlay: FRONT_DOOR_ON });
+  const off = renderAll({ clusterOverlay: FRONT_DOOR_OFF });
   const purge = renderAll({ clusterOverlay: FRONT_RAW_PURGE_ON });
-  for (const [name, r] of [["기본", base], ["vm 현관 켬", on], ["vm 정리 켬", purge]] as const) {
+  for (const [name, r] of [["기본", base], ["vm 현관 켬", on], ["vm 현관 끔", off], ["vm 정리 켬", purge]] as const) {
     if (r.violations.length > 0) v(`${name} 렌더`, `렌더가 실패했다: ${r.violations.map(fmt).join("; ")}`);
   }
   if (out.length > 0) return out;
@@ -76,18 +82,33 @@ function frontRawRenders(): Violation[] {
   const envFrom = (d: Doc | undefined) => (d?.obj.spec?.template?.spec?.containers ?? []).flatMap((c: any) => (c?.envFrom ?? []).map((e: any) => e?.configMapRef?.name));
   const count = (docs: Doc[], kind: string) => rawDocs(docs).filter((d) => d.obj.kind === kind).length;
 
-  // 기본 렌더: vm에는 볼륨·env만, 봇에는 붙지 않음. 운영 0.
-  const bv = of(base.docs, "vm");
-  const got = `SC ${count(bv, "StorageClass")}, PV ${count(bv, "PersistentVolume")}, PVC ${count(bv, "PersistentVolumeClaim")}, ConfigMap ${count(bv, "ConfigMap")}`;
-  if (got !== "SC 1, PV 2, PVC 2, ConfigMap 1") v("기본 렌더[vm]", `원문 리소스가 ${got}다(기대 SC 1, PV 2, PVC 2, ConfigMap 1, platform/root/values-vm.yaml frontRaw)`);
-  if (!bot(base.docs)) v("기본 렌더[vm]", "봇 Deployment를 찾지 못했다");
-  else if (rawVols(bot(base.docs)).length > 0 || envFrom(bot(base.docs)).includes(FRONT_RAW_ENV_CM)) v("기본 렌더[vm]", "실제 현관이 꺼졌는데 봇에 원문 볼륨·env가 붙었다(붙이기는 homelab.frontRawOn)");
-  for (const r of [base, on]) {
+  // 봇에 원문이 붙었는지. 켬이면 claim 둘과 env ConfigMap이 정확히, 끔이면 하나도 없어야 한다(붙이기는 homelab.frontRawOn).
+  const attachErrors = (docs: Doc[], want: boolean): string[] => {
+    const b = bot(docs);
+    if (!b) return ["봇 Deployment를 찾지 못했다"];
+    const vols = rawVols(b).sort().join(",");
+    const env = envFrom(b).includes(FRONT_RAW_ENV_CM);
+    if (want) return vols === "claim-front-raw,claim-front-raw-copy" && env ? [] : [`실제 현관이 켜졌는데 봇 Deployment의 원문 볼륨(${vols || "없음"})·env(${JSON.stringify(envFrom(b))})가 claim 둘과 ${FRONT_RAW_ENV_CM}가 아니다`];
+    return vols === "" && !env ? [] : [`실제 현관이 꺼졌는데 봇에 원문 볼륨(${vols || "없음"})·env가 붙었다(붙이기는 homelab.frontRawOn)`];
+  };
+
+  // 기본 렌더: vm에는 볼륨·env, 봇에 붙는지는 지금 값(platform/root/values-vm.yaml cluster.olive.frontDoor)을 따른다. 운영 0.
+  // 함정: 따옴표 붙은 "true"는 cluster-check가 렌더에서 먼저 거절하므로 여기서는 bool true만 켬으로 읽는다.
+  const vmFrontDoor = (loadValues(readText("platform/root/values-vm.yaml")) as any)?.cluster?.olive?.frontDoor === true;
+  for (const [name, r] of [["기본", base], ["vm 현관 끔", off]] as const) {
+    const bv = of(r.docs, "vm");
+    const got = `SC ${count(bv, "StorageClass")}, PV ${count(bv, "PersistentVolume")}, PVC ${count(bv, "PersistentVolumeClaim")}, ConfigMap ${count(bv, "ConfigMap")}`;
+    if (got !== "SC 1, PV 2, PVC 2, ConfigMap 1") v(`${name} 렌더[vm]`, `원문 리소스가 ${got}다(기대 SC 1, PV 2, PVC 2, ConfigMap 1, platform/root/values-vm.yaml frontRaw)`);
+  }
+  for (const e of attachErrors(base.docs, vmFrontDoor)) v("기본 렌더[vm]", e);
+  for (const e of attachErrors(off.docs, false)) v("vm 현관 끔 렌더[vm]", e);
+  for (const [name, r] of [["기본", base], ["vm 현관 켬", on], ["vm 현관 끔", off]] as const) {
     const n = rawDocs(of(r.docs, "prod")).length;
-    if (n !== 0) v(r === base ? "기본 렌더[prod]" : "vm 현관 켬 렌더[prod]", `운영 렌더에 원문 리소스가 ${n}개다(0이어야 한다, D-234)`);
+    if (n !== 0) v(`${name} 렌더[prod]`, `운영 렌더에 원문 리소스가 ${n}개다(0이어야 한다, D-234)`);
   }
   const full = (docs: Doc[]) => JSON.stringify(of(docs, "prod").map((d) => [d.origin, d.ns ?? null, d.obj]));
   if (full(base.docs) !== full(on.docs)) v("vm 현관 켬 렌더[prod]", "vm 값이 운영 렌더에 번졌다(기본 렌더와 다르다)");
+  if (full(base.docs) !== full(off.docs)) v("vm 현관 끔 렌더[prod]", "vm 값이 운영 렌더에 번졌다(기본 렌더와 다르다)");
   if (full(base.docs) !== full(purge.docs)) v("vm 정리 켬 렌더[prod]", "vm 정리 이미지 값이 운영 렌더에 번졌다(기본 렌더와 다르다)");
   // 정리 CronJob: purgeImage가 있는 클러스터에만. 기본 렌더의 vm은 값이 있을 때(1)와 비웠을 때(0, 정리 끄기·봇 되돌리기 첫 단계) 모두 받는다.
   const purgeJobs = (docs: Doc[], c: string) => of(docs, c).filter((d) => d.obj.kind === "CronJob" && d.obj.metadata?.name === "front-raw-purge");
@@ -102,10 +123,30 @@ function frontRawRenders(): Violation[] {
   // 켠 렌더: 위반 0, 봇에 claim 둘과 env.
   const onViol = checkVolumes(on.docs);
   for (const x of onViol) v(`vm 현관 켬 렌더 ${x.where}`, `${x.rule}: ${x.message}`);
-  const ob = bot(on.docs);
-  const vols = rawVols(ob).sort().join(",");
-  if (vols !== "claim-front-raw,claim-front-raw-copy" || !envFrom(ob).includes(FRONT_RAW_ENV_CM)) {
-    v("vm 현관 켬 렌더[vm]", `봇 Deployment의 원문 볼륨(${vols || "없음"})·env(${JSON.stringify(envFrom(ob))})가 claim 둘과 ${FRONT_RAW_ENV_CM}가 아니다`);
+  for (const e of attachErrors(on.docs, true)) v("vm 현관 켬 렌더[vm]", e);
+  const vols = rawVols(bot(on.docs)).sort().join(",");
+
+  // 붙음 판정의 변이: 켠 렌더에서 원문을 떼거나 끈 렌더에 붙이면 attachErrors가 걸려야 한다.
+  const isRawVol = (x: any) => FRONT_RAW.some((r) => r.claim === x?.persistentVolumeClaim?.claimName);
+  const attachMutants: [string, Doc[], boolean, (s: any) => void][] = [
+    ["켠 렌더 봇에서 원문 볼륨·env 떼기", on.docs, true, (s) => {
+      const names = s.volumes.filter(isRawVol).map((x: any) => x.name);
+      s.volumes = s.volumes.filter((x: any) => !isRawVol(x));
+      for (const c of s.containers) {
+        c.volumeMounts = (c.volumeMounts ?? []).filter((m: any) => !names.includes(m?.name));
+        c.envFrom = (c.envFrom ?? []).filter((e: any) => e?.configMapRef?.name !== FRONT_RAW_ENV_CM);
+      }
+    }],
+    ["끈 렌더 봇에 원문 볼륨·env 붙이기", off.docs, false, (s) => {
+      const src = bot(on.docs)!.obj.spec.template.spec;
+      s.volumes = [...(s.volumes ?? []), ...structuredClone(src.volumes.filter(isRawVol))];
+      s.containers[0].envFrom = [...(s.containers[0].envFrom ?? []), { configMapRef: { name: FRONT_RAW_ENV_CM } }];
+    }],
+  ];
+  for (const [name, src, want, mutate] of attachMutants) {
+    const docs = structuredClone(src);
+    mutate(bot(docs)!.obj.spec.template.spec);
+    if (attachErrors(docs, want).length === 0) v(`변이 ${name}`, "봇 원문 붙음 판정이 걸리지 않았다");
   }
 
   // 변이: 각 변이가 front-raw 위반으로 걸려야 한다. 검사가 조용히 빠지면 여기서 드러난다.
@@ -152,7 +193,7 @@ function frontRawRenders(): Violation[] {
       if (!got.some((x) => x.rule === "front-raw" && x.message.includes(want))) v(`변이 ${name}`, `front-raw 위반(${want})이 나지 않았다: ${got.map(fmt).join("; ") || "위반 없음"}`);
     }
   }
-  console.log(`기본 렌더[vm] 원문 ${got}·정리 CronJob ${purgeJobs(base.docs, "vm").length}, 켠 렌더 봇 볼륨 ${vols || "없음"}, 정리 켠 렌더 CronJob ${purgeJobs(purge.docs, "vm").length}, 변이 ${mutants.length + purgeMutants.length}개`);
+  console.log(`기본 렌더[vm] 현관 ${vmFrontDoor ? "켬" : "끔"}·정리 CronJob ${purgeJobs(base.docs, "vm").length}, 켠 렌더 봇 볼륨 ${vols || "없음"}, 정리 켠 렌더 CronJob ${purgeJobs(purge.docs, "vm").length}, 변이 ${mutants.length + purgeMutants.length + attachMutants.length}개`);
   return out;
 }
 
@@ -843,12 +884,14 @@ const steps: Step[] = [
   },
   {
     name: "front raw",
-    // 현관 원문 볼륨(D-234, tools/ci/volume.ts checkFrontRaw). 기본 렌더에서는 시험 클러스터도 실제 현관이 꺼져 봇 파드에 붙지 않아
-    // 붙이는 쪽 규칙(env·마운트 짝, 둘 함께)을 지나지 않는다. 그래서 vm에 실제 현관을 켠 렌더를 따로 만들어 본다.
-    //   - 기본 렌더: vm에 원문 SC 1·PV 2·PVC 2·env ConfigMap 1, 정리 CronJob 0 또는 1(values-vm.yaml purgeImage), 봇 Deployment에는 원문 볼륨 없음.
-    //     운영 렌더는 원문 리소스 0.
+    // 현관 원문 볼륨(D-234, tools/ci/volume.ts checkFrontRaw). 봇 파드에 붙는지는 vm 값 cluster.olive.frontDoor가 정하므로, 값과 상관없이
+    // 붙는 쪽과 안 붙는 쪽을 모두 보려고 vm에 실제 현관을 켠 렌더와 끈 렌더를 따로 만든다.
+    //   - 기본 렌더: vm에 원문 SC 1·PV 2·PVC 2·env ConfigMap 1, 정리 CronJob 0 또는 1(values-vm.yaml purgeImage). 봇 Deployment의 원문 볼륨·env는
+    //     values-vm.yaml frontDoor가 true면 claim 둘과 env ConfigMap, false면 없음. 운영 렌더는 원문 리소스 0.
+    //   - 끈 렌더: vm 원문 리소스는 기본과 같고 봇에는 원문 볼륨·env가 없다. 운영 렌더는 기본 렌더와 글자까지 같다.
     //   - 켠 렌더: 위반 0, vm 봇 Deployment에 claim 둘과 env ConfigMap. 운영 렌더는 기본 렌더와 글자까지 같다.
     //   - 정리 켠 렌더(vm 실제 현관 + 가짜 digest purgeImage): 위반 0, vm 정리 CronJob 하나, 운영 렌더는 기본과 같고 CronJob 0.
+    //   - 붙음 판정 변이 둘(켠 렌더에서 떼기, 끈 렌더에 붙이기)이 각각 걸린다.
     //   - 변이 아홉(env 바꾸기, 사본 claim 빼기, 운영에 PVC, 같은 폴더 PV, 운영에 정리 CronJob, 정리 fsGroup, 정리 command, 정리 postStart 훅,
     //     정리 마운트 맞바꿈)이 각각 걸린다(0건 통과 금지).
     run: () => frontRawRenders(),
