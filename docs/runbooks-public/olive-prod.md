@@ -427,7 +427,7 @@ kubectl -n olive-control get configmap olive-trust
 kubectl get clustersecretstore infisical-olive-executor-session
 ```
 
-세션 leaf가 신뢰 묶음으로 검증되는지(3.3 (1)에서 옮겨 온 확인). 신뢰 묶음은 M2가 Git 값에서 낸 ConfigMap `olive-trust`이고, 발급 기관 Secret은 읽지 않는다:
+세션 leaf가 신뢰 묶음으로 검증되는지 본다. 세션 leaf는 M2 뒤에 생기므로 3.3 (1)이 아니라 여기서 본다. 신뢰 묶음은 M2가 Git 값에서 낸 ConfigMap `olive-trust`이고, 발급 기관 Secret은 읽지 않는다:
 
 ```bash
 bash -euo pipefail <<'EOF'
