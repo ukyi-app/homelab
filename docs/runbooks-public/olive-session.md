@@ -17,31 +17,61 @@
 
 **없으면 감독도 뜨지 않는다.** ExternalSecret `olive-session/olive-effect-signing-key`(wave 1)가 Ready가 되지 않아 olive Application이 wave 1에서 멈추고, 감독을 포함한 Deployment(wave 2)가 만들어지지 않는다. 그래서 VM을 세우기 전에 넣는다. 폴더가 없으면 그 폴더를 읽는 ClusterSecretStore `infisical-olive-executor-session`도 Ready가 아니다(`platform/olive/templates/clustersecretstore.yaml` 머리 주석).
 
-값이 화면·셸 기록·파일에 남지 않게 개인 키는 셸 변수에만 두고, 셸 내장 `printf`로 파이프에 흘려 Infisical CLI가 표준 입력에서 읽게 한다(`이름=@경로` 꼴). 명령줄에는 값이 없어 셸 기록과 프로세스 목록에도 남지 않는다. 공개 키는 비밀이 아니어서 출력한다.
+값이 화면·셸 기록·파일에 남지 않게 개인 키는 블록 안의 셸 변수에만 두고, 셸 내장 `printf`로 파이프에 흘려 Infisical CLI가 표준 입력에서 읽게 한다(`이름=@/dev/stdin`). 명령줄에는 값이 없어 셸 기록과 프로세스 목록에도 남지 않는다. 공개 키는 비밀이 아니어서 출력하되, 개인 키를 넣은 뒤에만 낸다.
+
+먼저 `infisical login`(사람 계정)을 한다. 프로젝트 ID는 bootstrap.md 2.2 vm 1단계와 같은 `HOMELAB_DEV_PROJECT_ID`(homelab-dev 프로젝트 ID)로 받는다. 셸에 그 ID가 다른 이름으로 있으면 같은 셸에서 옮겨 둔다(예: `export HOMELAB_DEV_PROJECT_ID="$HOMELAB_DEV_INFISICAL_PROJECT_ID"`). 비어 있으면 블록이 터미널에서 묻고, UUID 꼴이 아니면 Infisical을 부르기 전에 멈춘다. 빈 ID로 부르면 CLI가 `--projectId`를 다른 곳(`INFISICAL_PROJECT_ID`, `.infisical.yaml`)에서 찾다가 "Please either run infisical init…"으로 실패한다.
 
 ```bash
-# 대화형 셸에서. HOMELAB_DEV_PROJECT_ID는 homelab-dev 프로젝트 ID(bootstrap.md와 같은 이름)
-infisical secrets folders create --env dev --projectId "$HOMELAB_DEV_PROJECT_ID" --path /olive/executors --name session
-key=$(openssl genpkey -algorithm ed25519)
+bash -euo pipefail <<'EOF'
+# 이 bash의 stdin은 스크립트 자체라 터미널에서 읽는다. ID는 저장소에 두지 않는다
+[ -n "${HOMELAB_DEV_PROJECT_ID:-}" ] || read -r -p 'Infisical homelab-dev project ID: ' HOMELAB_DEV_PROJECT_ID </dev/tty
+[[ "$HOMELAB_DEV_PROJECT_ID" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ ]] || { echo "project ID가 UUID 형식이 아니다"; exit 1; }
+# bootstrap.md 2.2 vm 1단계와 같은 잠금. 로그인 사용자의 CLI 0.45.21은 다룬 값을 ~/.infisical/secrets-backup/에 남긴다
+mkdir -p ~/.infisical
+if [ -d ~/.infisical/secrets-backup ]; then chmod 0700 ~/.infisical/secrets-backup; find ~/.infisical/secrets-backup -type f -delete; fi
+mkdir -p ~/.infisical/secrets-backup && chmod 0500 ~/.infisical/secrets-backup
+if touch ~/.infisical/secrets-backup/.probe 2>/dev/null; then
+  rm -f ~/.infisical/secrets-backup/.probe; echo "백업 폴더가 쓰기 가능하다. 멈춘다"; exit 1
+fi
+# 폴더가 이미 있으면 만들기가 실패한다. 그 실패는 넘기고, 폴더가 정말 없거나 로그인이 안 됐으면 아래 키 넣기가 멈춘다
+infisical secrets folders create --env dev --projectId "$HOMELAB_DEV_PROJECT_ID" --path /olive/executors --name session </dev/null \
+  || echo "폴더 만들기 실패(이미 있으면 정상). 키 넣기로 간다"
+key="$(openssl genpkey -algorithm ed25519)"
+# 짝 공개 키: 공개 키 DER의 끝 32바이트(원시 Ed25519 공개 키)를 채움 없는 base64url로. 키를 넣기 전에 셈해 둔다
+pub="$(printf '%s\n' "$key" | openssl pkey -pubout -outform DER | tail -c 32 | basenc --base64url | tr -d '=')"
+[ "${#pub}" -eq 43 ] || { echo "공개 키가 43자가 아니다. 키를 넣지 않고 멈춘다"; exit 1; }
 printf '%s\n' "$key" | infisical secrets set --env dev --projectId "$HOMELAB_DEV_PROJECT_ID" \
   --path /olive/executors/session --silent 'EFFECT_SIGNING_KEY=@/dev/stdin' >/dev/null
-# 짝 공개 키: 공개 키 DER의 끝 32바이트(원시 Ed25519 공개 키)를 채움 없는 base64url로. 43자여야 한다
-printf '%s\n' "$key" | openssl pkey -pubout -outform DER | tail -c 32 | basenc --base64url | tr -d '='
 unset key
+[ "$(find ~/.infisical/secrets-backup -type f | wc -l)" -eq 0 ] || { echo "Infisical 백업 파일이 생겼다. 멈춘다"; exit 1; }
+# 여기까지 오면 키 넣기가 성공했다(set -e, pipefail). 실패했으면 이 줄은 찍히지 않는다
+echo "공개 키: ${pub}"
+EOF
 ```
 
-- 폴더가 이미 있으면 첫 줄이 실패한다. 그대로 다음 줄로 간다.
-- 마지막 출력(43자)을 4절 3번에 쓸 때까지 적어 둔다. 등록표는 이 꼴만 받는다: 정규 base64url 43자이고 그 32바이트가 Ed25519 점이어야 한다(아니면 `bad_public_key`, `src/supervisor/transport/registry.ts`).
-- **짝을 잃으면 키를 새로 만든다.** 공개 키를 적기 전에 셸을 닫았으면 같은 개인 키에서 공개 키를 다시 얻을 길이 이 절차에 없다(개인 키를 읽지 않는다). 위 블록을 다시 돌려 개인 키를 덮어쓴다(`secrets set`은 있는 키를 바꾼다).
-- `EFFECT_SIGNING_KEY=@/dev/stdin`으로 표준 입력을 읽는 동작은 Infisical CLI 0.45.21의 도움말 꼴(`이름=@/path/to/file`)에서 온 것이고, 이 키로 돌려 본 적은 없다. 실패하면 키는 쓰이지 않는다. 그때는 위 블록을 다시 돌리기 전에 1.2로 키가 없는지 본다.
+- 마지막 줄 `공개 키: …`의 43자를 4절 3번에 쓸 때까지 적어 둔다. 이 줄이 없으면 키 넣기가 실패한 것이다. 등록표는 이 꼴만 받는다: 정규 base64url 43자이고 그 32바이트가 Ed25519 점이어야 한다(아니면 `bad_public_key`, `src/supervisor/transport/registry.ts`).
+- **짝을 잃으면 키를 새로 만든다.** 공개 키를 적기 전에 터미널을 닫았거나 블록이 키를 넣은 뒤 멈췄으면 같은 개인 키에서 공개 키를 다시 얻을 길이 이 절차에 없다(개인 키를 읽지 않는다). 위 블록을 다시 돌려 개인 키를 덮어쓴다(`secrets set`은 있는 키를 바꾼다).
+- `EFFECT_SIGNING_KEY=@/dev/stdin`으로 표준 입력에서 값을 읽는 꼴은 Infisical CLI 0.45.21에서 이 키로 돌려 확인했다(2026-12-18).
 
 ### 1.2 확인 [읽기]
 
-값 없이 이름만 본다. 목록 JSON에는 값도 오지만 `jq`가 이름만 남긴다(bootstrap.md의 같은 꼴).
+값 없이 이름만 본다. 목록 JSON에는 값도 오지만 `jq`가 이름만 남긴다(bootstrap.md의 같은 꼴). 목록을 읽으면 CLI가 개인 키 값을 백업 폴더에 남기려 하므로 1.1과 같은 잠금 아래에서 읽는다.
 
 ```bash
+bash -euo pipefail <<'EOF'
+[ -n "${HOMELAB_DEV_PROJECT_ID:-}" ] || read -r -p 'Infisical homelab-dev project ID: ' HOMELAB_DEV_PROJECT_ID </dev/tty
+[[ "$HOMELAB_DEV_PROJECT_ID" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ ]] || { echo "project ID가 UUID 형식이 아니다"; exit 1; }
+# 1.1과 같은 백업 폴더 잠금
+mkdir -p ~/.infisical
+if [ -d ~/.infisical/secrets-backup ]; then chmod 0700 ~/.infisical/secrets-backup; find ~/.infisical/secrets-backup -type f -delete; fi
+mkdir -p ~/.infisical/secrets-backup && chmod 0500 ~/.infisical/secrets-backup
+if touch ~/.infisical/secrets-backup/.probe 2>/dev/null; then
+  rm -f ~/.infisical/secrets-backup/.probe; echo "백업 폴더가 쓰기 가능하다. 멈춘다"; exit 1
+fi
 infisical secrets --env dev --projectId "$HOMELAB_DEV_PROJECT_ID" --path /olive/executors/session --silent -o json \
   --include-imports=false --expand=false </dev/null | jq -r '(. // [])[].secretKey'
+[ "$(find ~/.infisical/secrets-backup -type f | wc -l)" -eq 0 ] || { echo "Infisical 백업 파일이 생겼다. 멈춘다"; exit 1; }
+EOF
 ```
 
 기대 출력: `EFFECT_SIGNING_KEY` 한 줄.
