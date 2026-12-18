@@ -3360,6 +3360,9 @@ const SESSION_FETCH_UID = 10001;
 const SESSION_CLAUDE_MOUNT = { volume: "claude-bin", dir: "/opt/claude", bin: "/opt/claude/claude" };
 const SESSION_HC_MOUNT = { volume: "hc-bin", dir: "/opt/hc", bin: "/opt/hc/hc" };
 const SESSION_BODY_SWITCH_VALUES = ["on", "off"];
+// 세션 실행기가 OLIVE_TRUST_DIR 안에서 읽는 감독 지시 검증 공개 키의 파일 이름(olive src/session/config.ts files.supervisorKey).
+// 못 읽으면 기동 단계 material에서 supervisor_key_unreadable로 멈춘다(src/session/runtime.ts).
+const SESSION_SUPERVISOR_KEY_FILE = "supervisor-signing.pub";
 // fetch init의 고정 파일 둘. 접두사마다 _VERSION·_URL·_SHA256·_SIZE를 받는다.
 const SESSION_FETCH_FILES = ["HC", "CLAUDE"];
 const SESSION_FETCH_ENV = ["HOME", "HTTPS_PROXY", ...SESSION_FETCH_FILES.flatMap((p) => ["VERSION", "URL", "SHA256", "SIZE"].map((k) => `${p}_${k}`))].sort();
@@ -3510,6 +3513,20 @@ export function checkSessionPod(
     if (!same(mountAt(body, SESSION_CLAUDE_MOUNT.volume), [SESSION_CLAUDE_MOUNT.dir])) push(cw(body), `${SESSION_CLAUDE_MOUNT.volume}이 ${SESSION_CLAUDE_MOUNT.dir}에 붙지 않았다(${show(mountAt(body, SESSION_CLAUDE_MOUNT.volume))})`);
     if (!Array.isArray(body.command) || body.command.length !== 5 || body.command[3] !== SESSION_CLAUDE_MOUNT.bin) push(cw(body), `본체 command(${show(body.command)})의 Claude 실행 파일이 fetch가 대조한 ${SESSION_CLAUDE_MOUNT.bin}가 아니다(본체 init 인자 넷의 셋째)`);
     if (body.args !== undefined) push(cw(body), `본체 args(${show(body.args)})를 두지 않는다. 본체 init의 인자는 command가 다 준다`);
+    // 감독 공개 키: 제어의 OLIVE_TRUST_DIR에 붙은 ConfigMap 볼륨을 따라가 그 폴더의 supervisor-signing.pub이 값 supervisor.signingKey.publicKeyPem인지 본다.
+    const supKey = get?.("supervisor.signingKey.publicKeyPem");
+    if (isString(supKey) && supKey !== "") {
+      const trustDir = plainOne(envOf(control, "OLIVE_TRUST_DIR"));
+      const trustMount = (control.volumeMounts ?? []).find((m: any) => m?.mountPath === trustDir);
+      const trustVol = (spec.volumes ?? []).find((v: any) => v?.name === trustMount?.name)?.configMap;
+      const items: any[] | undefined = trustVol?.items;
+      const key = items === undefined ? SESSION_SUPERVISOR_KEY_FILE : items.find((x: any) => x?.path === SESSION_SUPERVISOR_KEY_FILE)?.key;
+      const cm = inNs.find((d) => d.obj.kind === "ConfigMap" && d.obj.metadata?.name === trustVol?.name);
+      const got = isString(key) ? cm?.obj.data?.[key] : undefined;
+      if (got !== supKey) {
+        push(cw(control), `OLIVE_TRUST_DIR(${show(trustDir)})의 ${SESSION_SUPERVISOR_KEY_FILE}이 값 supervisor.signingKey.publicKeyPem이 아니다(볼륨 ${show(trustMount?.name)}, ConfigMap ${show(trustVol?.name)}의 키 ${show(key)}: ${got === undefined ? "없음" : "다른 값"}). 세션 실행기가 감독 지시를 검증하지 못해 기동 단계 material에서 멈춘다`);
+      }
+    }
     const fetch = inits.find((c) => c.name === SESSION_FETCH);
     const proxyUrl = `http://${get?.("sessionEgress.clusterIP")}:${get?.("sessionEgress.port")}`;
     for (const m of fetchEnvProblems(fetch, proxyUrl, get?.("sessionEgress.allowedDomains"))) push(cw(fetch), `fetch: ${m}`);
@@ -3702,6 +3719,9 @@ function sessionPodTests(base: OliveInput): string[] {
     ["본체가 olive 이미지", (i) => { ctr(i, SESSION_BODY).image = ctr(i, SESSION_CONTROL).image; }, "본체 이미지 값"],
     ["한도가 제어 몫만", (i) => { pick(i, "ResourceQuota", "olive-session", "olive-limits")!.obj.spec.hard["limits.cpu"] = "500m"; }, "olive-limits"],
     ["RollingUpdate", (i) => { pick(i, "Deployment", "olive-session", "session")!.obj.spec.strategy = { type: "RollingUpdate" }; }, "Recreate"],
+    ["세션 olive-trust에 감독 공개 키 없음", (i) => { delete pick(i, "ConfigMap", "olive-session", "olive-trust")!.obj.data["supervisor-signing.pub"]; }, "supervisor-signing.pub"],
+    ["세션 olive-trust의 감독 공개 키가 다른 값", (i) => { pick(i, "ConfigMap", "olive-session", "olive-trust")!.obj.data["supervisor-signing.pub"] = "-----BEGIN PUBLIC KEY-----\nother\n-----END PUBLIC KEY-----\n"; }, "supervisor-signing.pub"],
+    ["trust 볼륨 items가 감독 공개 키를 뺌", (i) => { pod(i).volumes.find((v: any) => v.name === "trust").configMap.items = [{ key: "ca-bundle.pem", path: "ca-bundle.pem" }]; }, "supervisor-signing.pub"],
   ];
   for (const [name, mutate, match] of cases) {
     const i = structuredClone(base);
