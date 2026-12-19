@@ -508,7 +508,7 @@ kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m | grep -E 'olive_
 **경고: 감독이 떠 있는 동안 판을 바꾸면 감독이 다시 뜨고 진행 중 대화가 끊긴다(D-274).** 판 `supervisor.account.revision`은 감독 env `OLIVE_ACCOUNT_REVISION`이라, 그 값을 바꾸는 병합이 감독 파드를 다시 만든다. 관리자에게 미리 알리고 대화가 없는 때에 병합한다.
 
 - **진짜 토큰을 넣기 직전 승인은 따로 받는다(D-252).** 운영 자격 결정은 0.1 셋째 줄이다.
-- **함정: 판은 운영과 VM이 함께 쓰는 값이다.** `platform/olive/values.yaml` `supervisor.account.revision`(지금 `t1-fake-1`, VM 가짜 토큰의 판)은 공용 차트 값이라, 올리면 VM이 떠 있을 때 VM 감독도 다시 뜨고 VM의 가짜 토큰이 새 판 이름을 달게 된다. 클러스터별 값으로 나눌지는 정하지 않았다(관리자 결정 전).
+- **함정: 판은 운영과 VM이 함께 쓰는 값이다.** `platform/olive/values.yaml` `supervisor.account.revision`은 공용 차트 값이라, 올리면 VM이 떠 있을 때 VM 감독도 다시 뜨고 VM Infisical dev에 든 토큰이 새 판 이름을 달게 된다. 지금 판이 어느 토큰을 가리키는지는 그 값 옆 주석에 적는다. 클러스터별 값으로 나눌지는 정하지 않았다(관리자 결정 전).
 - 판의 꼴은 v1 revision(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, `platform/olive/values.schema.json`)이다. 비우면 감독은 자격 참조를 만들지 않아 새 실행이 0이다(같은 파일 주석). **한 번 쓴 판 이름을 다른 값에 다시 쓰지 않는다:** 감독은 판을 자격 참조에 싣는다(올리브 README `OLIVE_ACCOUNT_REVISION`).
 - **경합(미확인, D-111):** 감독은 계정 Secret을 볼륨으로 받는다. Infisical 값을 바꾸면 ESO가 다음 동기화(`refreshInterval: 1h`, 강제 동기화면 곧)에 Secret을 바꾸고, 감독이 판을 올리기 전에 새 값을 쓰는지는 확인하지 않았다.
 
