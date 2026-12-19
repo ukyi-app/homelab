@@ -128,7 +128,7 @@ supervisor:
   #   /bot-accounts/<name>)을 바꾸는 사람 PR이 함께 올린다. 꼴은 계약 v1 revision이다(values.schema.json).
   #   비면 env를 렌더하지 않는다. 감독은 없음을 판 모름으로 읽어 자격 참조를 만들지 않으므로(새 실행 0) 렌더는 막지 않는다.
   #   Secret 갱신과 이 값 사이의 경합은 확인하지 않았다(D-111).
-  #   지금 값 vm-real-1은 시험 클러스터 진짜 자격 회차(Infisical dev에 넣은 회차 전용 토큰)의 판이다(D-277).
+  #   이 판은 시험 클러스터 진짜 자격 회차의 회차 전용 토큰(Infisical dev에 넣은 것)을 가리킨다(D-277).
   #   운영을 켜는 PR이 실제 토큰과 함께 판을 다시 올린다. 한 번 쓴 판 이름은 다시 쓰지 않는다(감독이 판을 자격 참조에 싣는다).
   account:
     name: claude-olive
