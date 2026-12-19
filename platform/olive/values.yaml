@@ -123,16 +123,17 @@ supervisor:
   # 이 계정의 것만 감독 네임스페이스로 옮긴다. 공용 경로로 복사하지 않는다.
   # name이 비면 렌더가 실패한다. 값은 올리브 전용 계정 별칭 claude-olive다(D-131). 옛 봇 계정 경로와 겹치지 않게 새 별칭을 쓴다.
   # 같은 값이 감독 env OLIVE_ACCOUNT_NAME이 되어 배정이 고르는 계정 하나가 된다(D-126). 켠 클러스터가 함께 쓰는 이름이고, 그 경로의 값은
-  # 클러스터마다 Infisical 환경이 달라 따로다(VM homelab-dev는 가짜 토큰, D-118).
+  # 클러스터마다 Infisical 환경이 달라 따로다(VM homelab-dev는 가짜 토큰이 기본이고 진짜 자격 회차에는 회차 전용 토큰, D-118·D-277).
   # revision: 계정 자격의 판(D-111). 감독 env OLIVE_ACCOUNT_REVISION이 되고 감독이 자격 참조에 싣는다. 계정 Secret(Infisical
   #   /bot-accounts/<name>)을 바꾸는 사람 PR이 함께 올린다. 꼴은 계약 v1 revision이다(values.schema.json).
   #   비면 env를 렌더하지 않는다. 감독은 없음을 판 모름으로 읽어 자격 참조를 만들지 않으므로(새 실행 0) 렌더는 막지 않는다.
   #   Secret 갱신과 이 값 사이의 경합은 확인하지 않았다(D-111).
-  #   지금 값 t1-fake-1은 VM 가짜 토큰의 판이다(D-131). 운영을 켜는 PR이 실제 토큰과 함께 판을 올린다.
+  #   이 판은 시험 클러스터 진짜 자격 회차의 회차 전용 토큰(Infisical dev에 넣은 것)을 가리킨다(D-277).
+  #   운영을 켜는 PR이 실제 토큰과 함께 판을 다시 올린다. 한 번 쓴 판 이름은 다시 쓰지 않는다(감독이 판을 자격 참조에 싣는다).
   account:
     name: claude-olive
     key: CLAUDE_CODE_OAUTH_TOKEN
-    revision: t1-fake-1
+    revision: vm-real-1
   # 실행기 등록표(D-63·D-70). key: Infisical /olive/supervisor 아래 문서의 키 이름. environment: 그 문서의 environment와 같아야 하는
   # 클러스터 이름(env OLIVE_ENVIRONMENT). 둘 다 비면 렌더가 실패한다. 키 이름은 EXECUTOR_REGISTRY다(D-131). environment는 클러스터마다 달라
   # 여기는 빈 자리이고 root가 values-<클러스터>.yaml cluster.olive.registryEnvironment에서 넘긴다. 시험 값은 ci/enabled.yaml과 tools/ci/olive.ts RENDER_FILL의 가짜다.
