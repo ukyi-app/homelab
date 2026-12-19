@@ -138,17 +138,18 @@ flowchart TB
 **설계 제약: `kubectl exec`로 들어간 프로세스는 컨테이너의 원래 프로세스와 다른 AppArmor 라벨을 받는다**
 
 - [확인, O25 1차 실측 2026-11-16, 승인된 `step summary` 단계를 돌리는 동안 노드에서 읽음] 이 노드에서 컨테이너의 원래 프로세스는 `cri-containerd.apparmor.d (enforce)`, `kubectl exec`로 들어간 셸과 그 자식(`timeout`, `sleep`, 그 셸이 띄운 `python3`)은 `cri-containerd.apparmor.d//&unconfined (enforce)`였다. uid·gid·capability·`NoNewPrivs`·seccomp·`/proc/<pid>/environ`의 소유자와 모드는 같았다.
-- [확인, O25 1차 실측] 프로세스 환경 읽기는 방향에 따라 달랐다. 막힌 것은 **exec로 들어온 프로세스를 대상으로 하는 읽기**다.
+- [확인, O25 1차 실측] 프로세스 환경 읽기는 방향에 따라 달랐다. 그때 막힌 것은 **exec로 들어온 프로세스를 대상으로 하는 읽기**였다. **O25 열의 EACCES 두 줄은 2026-11-23 homelab #1339(커밋 `e30ade25`) 뒤로 지금 노드의 사실이 아니다.** 그 PR이 기본 프로필에 겹친 라벨끼리의 `ptrace (trace,tracedby,read,readby) peer=**cri-containerd.apparmor.d**` 줄을 더했고(`host/sandbox-profiles/apparmor-default/cri-containerd.apparmor.d`), 2026-12-19 시험 클러스터 세션 파드에서 exec → exec가 읽혔다. 판단은 "지금" 열로 한다.
 
-  | 읽는 쪽 → 읽히는 쪽 | 결과 | 근거(O25 "결과") |
-  |---|---|---|
-  | 원래 프로세스 → exec로 들어온 프로세스 | EACCES | 7단계: 제어 쪽 PID 1 계통의 검사기가 요청을 넣은 셸·`timeout`·`sleep`의 환경을 못 읽음(3개) |
-  | exec로 들어온 프로세스 → exec로 들어온 프로세스 | EACCES | 8단계: exec로 들어온 본체 쪽 검사기가 같은 exec 계통의 `bash` 둘을 못 읽음 |
-  | exec로 들어온 프로세스 → 원래 프로세스 | 읽힘 | 8단계: 같은 검사기가 본체 PID 1과 본체 프로그램(pid 7)의 환경을 읽었다 |
+  | 읽는 쪽 → 읽히는 쪽 | O25 1차(2026-11-16) | 지금(#1339 뒤) | 근거 |
+  |---|---|---|---|
+  | 원래 프로세스 → exec로 들어온 프로세스 | EACCES | 미확인(#1339의 줄로 읽힐 것으로 봄 [추론]) | O25 7단계: 제어 쪽 PID 1 계통의 검사기가 요청을 넣은 셸·`timeout`·`sleep`의 환경을 못 읽음(3개). 2026-12-19에는 원래 계통에 검사기가 없어 재지 않음 |
+  | exec로 들어온 프로세스 → exec로 들어온 프로세스 | EACCES | 읽힘 | O25 8단계: exec로 들어온 본체 쪽 검사기가 같은 exec 계통의 `bash` 둘을 못 읽음. 2026-12-19: exec 셸이 같은 exec의 `sleep` 환경을 읽음(종료 코드 0) |
+  | exec로 들어온 프로세스 → 원래 프로세스 | 읽힘 | 읽힘 | O25 8단계: 같은 검사기가 본체 PID 1과 본체 프로그램(pid 7)의 환경을 읽었다. 2026-12-19: exec 셸이 본체 PID 1과 Claude의 환경을 읽음(둘 다 종료 코드 0) |
 
 - [확인, O25 2차 실측 2026-11-17] 원래 계통 → exec로 들어온 프로세스 방향의 신호 0은 요청마다 모두 OK였다(셸 변형 다섯 요청과 Claude 변형 세 요청의 `sig0=OK`). 라벨 두 줄은 1차와 같았다.
 - [확인, O25 2차 실측] 자격 흔적 검사는 요청 제출과 결과 회수를 나눠, `kubectl exec`로 들어온 제출자가 사라진 것을 원래 PID 1 계통이 확인한 뒤(`gate state=gone`) 그 계통에서 검사하고 결과를 컨테이너 로그로 회수하는 방식으로 `됨`이 됐다. 검사 대상에 exec 계통이 남지 않아 매번 `unreadable=0`이었고, AppArmor 정책은 바꾸지 않았다.
 - [미확인] exec 쪽에서 제어 쪽 원래 프로세스(hc core·holder, 실행기)를 읽을 수 있는지는 재지 않았다(본체 쪽 표본에서만 봤다). 신호는 exec 쪽 → 원래 PID 1로 신호 0이 통했다는 것만 간접으로 보였다(단계가 돌았다). 2026-11-06의 커널 7.0.0-42 사고(컨테이너 신호가 AppArmor로 막힘)도 원래 라벨이 겹친 라벨을 상대로 한 거부였다 [추론, 같은 계열일 수 있음].
+- [확인, 시험 클러스터 세션 파드 2026-12-19 21:55, 진짜 자격 회차, `kubectl exec` 한 번] 라벨은 O25와 같았다: 본체 PID 1과 Claude는 `cri-containerd.apparmor.d (enforce)`, exec 셸은 `cri-containerd.apparmor.d//&unconfined (enforce)`. 환경 내용은 버리고 종료 코드만 남겼다. **뜻: 본체 컨테이너에 `kubectl exec`할 수 있는 쪽은 Claude 환경변수의 구독 토큰(`CLAUDE_CODE_OAUTH_TOKEN`)을 읽을 수 있다.** 그때 시험 클러스터에서 exec 권한이 있던 관리 자격은 같은 토큰이 든 계정 Secret도 읽을 수 있어(`kubectl auth can-i`) 새 주체가 늘지는 않는다. 다만 `env`·`ps e` 같은 흔한 진단 명령 하나가 토큰을 화면과 기록에 남긴다. 열린 것(관리자 결정 전): 토큰을 환경변수 밖으로 옮길지, 본체 exec 권한을 좁힐지.
 - 그래서 운영 설계에서 `kubectl exec`로 띄운 프로세스를 검사 대상으로 남기지 않는다. 세션 프로세스를 검사하거나 끝내는 일은 컨테이너의 원래 PID 1 계통(실행기와 그 자식)이 한다. exec로 들어가 원래 프로세스를 읽는 것은 본체 쪽 표본에서 됐지만, 운영 절차나 관리자 CLI가 exec로 들어가 세션 프로세스를 읽거나 끝내는 방식은 그 방향과 대상을 먼저 재지 않고 설계하지 않는다.
 
 **O25가 실측한 것(1차·2차)** (판정 문장은 `issues/O25-verify-split-main-container.md`의 완료 조건. 1차 시험 2026-11-16, 2차 시험 2026-11-17, 근거는 그 티켓의 "결과"와 "2차 시험 결과")
