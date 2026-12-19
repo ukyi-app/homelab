@@ -68,7 +68,7 @@ D-190이 정한 목록이다. 모두 찬 뒤에 연다.
   - 장부 사본: 위 "관리자 손"의 버킷·토큰·키 뒤에 켠다(런북에서는 M2부터).
 - 관리자 승인:
   - `ledgerCopy`를 켜는 PR, 운영 값 PR 셋. 병합하면 그 클러스터가 바뀐다.
-  - 진짜 자격: 시험 클러스터 진짜 자격 대화 한 번의 `claude-work` 구독 자격(D-273·D-275, 울타리는 D-198). 넣는 길은 차트 길이다(D-277): 시험 클러스터 Infisical(dev)의 `/bot-accounts/claude-olive/CLAUDE_CODE_OAUTH_TOKEN`을 그 회차 전용 토큰으로 바꾸고 `supervisor.account.revision`을 올리는 PR 하나(병합하면 시험 클러스터 감독이 다시 뜬다). **철회 전까지 토큰이 시험 클러스터의 Kubernetes Secret으로 있다.** 자격을 넣기 직전 승인(모델 호출 상한과 계정)을 따로 받고, 끝나면 사용량을 대조하고 토큰을 철회한다.
+  - 진짜 자격: 시험 클러스터 진짜 자격 대화 한 번의 `claude-work` 구독 자격(D-273·D-275, 울타리는 D-198). 넣는 길은 차트 길이다(D-277): 시험 클러스터 Infisical(dev)의 `/bot-accounts/claude-olive/CLAUDE_CODE_OAUTH_TOKEN`을 그 회차 전용 토큰으로 바꾸고 `supervisor.account.revision`을 올리는 PR 하나(차트 적용 때의 영향: 시험 클러스터 감독이 떠 있으면 병합 때 감독이 다시 뜬다). **철회 전까지 토큰이 시험 클러스터의 Kubernetes Secret으로 있다.** 자격을 넣기 직전 승인(모델 호출 상한과 계정)을 따로 받고, 끝나면 사용량을 대조하고 토큰을 철회한다.
 - 아직 없는 코드:
   - 관리 훅. 본체 관리 설정이 관리 훅만 허용하는데 관리 훅이 없어 훅이 하나도 돌지 않는다.
   - 도구 넷(`start_worker`·`worker_status`·`worker_result`·`cancel_worker`)의 감독 처리기. 지금은 `unknown_tool`로 거절된다(대화에 쓰는 `request_reply`는 이어져 있다).
