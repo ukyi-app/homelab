@@ -496,12 +496,12 @@ kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m | grep -E 'olive_
 
    - **성공 모양**(VM 2026-12-18에서 본 줄): 감독 1/1 Running 재시작 0, `front_door mode=live`, 등록표 `requiredPeers=2`(현관과 세션 실행기), `restore_step` 1~5와 `step=5 intakeMayOpen=true`, 그 뒤 `session_beat`가 `session_live`로 되풀이. 봇 `olive_link_handshake agreed`. 세션 제어 로그에 `session_start` 접수.
    - **실패 모양:** 감독 93 → 등록표 거절(`bad_public_key`, `duplicate_key`, `unknown_target` 등, `kubectl -n olive-control logs deploy/supervisor --previous`). 91 → env(현관 켬과 `test.frontDoor`를 함께 켬 등). `restore_retry step=1`에서 멈춤 → 현관이 답하지 않는다(봇 링크 로그). `intakeMayOpen=false` → `closedBecause`(활성 등록표 줄의 실행기가 붙었는지). 99·100은 고장이 아니다. 종료 코드 표는 [olive-session.md](olive-session.md) 5절.
-   - **세션 본체가 첫 idle까지 가는지는 진짜 자격 없이는 볼 수 없다.** 가짜 자격의 VM에서는 본체가 0.63초 만에 code 1로 끝나 세션 실행이 running이 되지 못했다(2026-12-18). 운영에서 이 단계가 성공 모양인지는 4절 자격 뒤에야 안다.
+   - **첫 idle만으로 모델 인증 성공을 판단할 수 없다.** 시험 클러스터에서 가짜 자격으로도 세션 본체의 첫 idle을 확인했다. 운영에서의 기동과 답 글 게시는 미확인이다. 진짜 자격의 확인은 3.7의 모델 답 글이다.
    - **되돌리기:** `homelab olive stop on --apply`(5절). 감독만 내리는 CLI 길은 없다.
 
 ### 3.7 Discord 첫 말
 
-관리자가 운영 대화 채널에서 봇을 멘션하고 말한다. 성공 모양: 봇 답 `부탁을 받았어요.`와 봇 로그 `olive_link_input_settled action=input_submit outcome=queued`. 모델 답 글이 Discord에 오는 것은 시험 클러스터에서 아직 보지 못했다(미확인). 감독이 없거나 링크가 끊겼으면 답은 `지금은 부탁을 받을 수 없어요.`다.
+관리자가 운영 대화 채널에서 봇을 멘션하고 말한다. 성공 모양: 봇 답 `부탁을 받았어요.`와 봇 로그 `olive_link_input_settled action=input_submit outcome=queued`. 시험 클러스터에서는 진짜 자격으로 첫 입력과 둘째 입력의 Discord 답 글 게시까지 확인했다. 운영에서는 봇의 접수와 모델 답 글 게시를 따로 확인한다. 감독이 없거나 링크가 끊겼으면 답은 `지금은 부탁을 받을 수 없어요.`다.
 
 ## 4. 계정 Secret과 자격 판을 함께 바꾸기
 
