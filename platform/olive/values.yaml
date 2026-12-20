@@ -133,7 +133,7 @@ supervisor:
   account:
     name: claude-olive
     key: CLAUDE_CODE_OAUTH_TOKEN
-    revision: vm-real-1
+    revision: vm-real-2
   # 실행기 등록표(D-63·D-70). key: Infisical /olive/supervisor 아래 문서의 키 이름. environment: 그 문서의 environment와 같아야 하는
   # 클러스터 이름(env OLIVE_ENVIRONMENT). 둘 다 비면 렌더가 실패한다. 키 이름은 EXECUTOR_REGISTRY다(D-131). environment는 클러스터마다 달라
   # 여기는 빈 자리이고 root가 values-<클러스터>.yaml cluster.olive.registryEnvironment에서 넘긴다. 시험 값은 ci/enabled.yaml과 tools/ci/olive.ts RENDER_FILL의 가짜다.
