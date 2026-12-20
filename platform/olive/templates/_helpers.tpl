@@ -1,8 +1,8 @@
 {{/*
 이 차트가 만드는 실행 대상(targets.yaml에서 declaredBy가 platform/olive인 줄). 결과는 {"items": [...]} YAML이고 부르는 쪽이
 fromYaml로 받는다. 모양이 틀리면 여기서 렌더를 멈춘다. CLI·CI가 같은 파일을 읽으므로 차트만 몰래 다른 모양을 받지 않게 한다.
-클러스터 값으로 끈 줄(세션은 session.enabled, 작업자 실행기는 workerExecutors.enabled)은 모양만 보고 결과에서 뺀다. 대상을 고르는
-템플릿이 모두 이 결과를 쓰므로 끄는 규칙은 여기 한 곳이다.
+클러스터 값으로 끈 줄(세션은 session.enabled, 작업자 실행기는 workerExecutors.enabled)은 모양만 보고 결과에서 뺀다. 작업자 실행기 줄을
+고르는 템플릿은 모두 이 결과를 써서 그 끄는 규칙은 여기 한 곳이다. 세션 프록시용 olive.sessionTarget은 세션 줄을 표에서 직접 읽는다.
 */}}
 {{- define "olive.targets" -}}
 {{- $doc := .Files.Get "targets.yaml" | fromYaml -}}
