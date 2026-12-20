@@ -3,22 +3,22 @@
 운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다.
 
 - **시험 클러스터(VM)에서는 이 문서를 쓰지 않는다.** VM은 [olive-session.md](olive-session.md)(Infisical dev, 세션 파드 세우기)다. 이 문서의 블록은 Infisical `prod`와 운영 kubectl 문맥만 받는다.
-- **아직 정하지 않은 것은 채우지 않았다.** 0절의 넷이 정해지기 전에는 그 단계에서 멈춘다. 값 PR의 정확한 diff는 그 PR의 몫이고, 여기서는 칸 이름만 가리킨다.
+- **정하지 않은 것과, 정했지만 구현 PR 전인 것은 채우지 않았다.** 0.1에서 결정 전이거나 PR 전인 줄은 그 단계에서 멈춘다. 값 PR의 정확한 diff는 그 PR의 몫이고, 여기서는 칸 이름만 가리킨다.
 - **감독이 다시 뜨면 진행 중 대화가 끊긴다(D-274).** 감독 이미지를 바꾸는 배포, 감독 env를 바꾸는 값 PR(4절의 자격 판 포함), D-197의 스스로 재시작이 모두 그렇다. 세션을 끝내고 새로 띄우며 대화 문맥은 잃는다.
-- 근거: 올리브 명세(`docs/plans/2026-11-13-olive/spec.md`) D-63(등록표는 관리자가 Infisical에), D-73(실행기 서명 키), D-87·D-202·D-229(v2 후보 표시와 운영 연결), D-111(자격 판), D-116(클러스터별 인증서), D-197(필수 실행기), D-200(v2 서명 키), D-234(원문 볼륨), D-252(진짜 자격 사용 승인), D-274(감독 재시작과 대화). 키를 읽는 쪽은 `platform/olive/templates/`의 ExternalSecret이다.
+- 근거: 올리브 명세(`docs/plans/2026-11-13-olive/spec.md`) D-63(등록표는 관리자가 Infisical에), D-73(실행기 서명 키), D-87·D-202·D-229(v2 후보 표시와 운영 연결), D-111(자격 판), D-116(클러스터별 인증서), D-197(필수 실행기), D-200(v2 서명 키), D-234(원문 볼륨), D-252(진짜 자격 사용 승인), D-274(감독 재시작과 대화), D-279~D-282(작업자 실행기 렌더, 운영 등록 이름, 운영 모델 자격, 클러스터별 자격 판). 키를 읽는 쪽은 `platform/olive/templates/`의 ExternalSecret이다.
 
 표시: **[Infisical]** 관리자가 Infisical(prod)에 쓴다. **[PR]** main을 바꾸는 값 PR이고 병합하면 운영 클러스터가 바뀐다(관리자 승인). **[쓰기]** 클러스터를 바꾸는 명령이다(관리자 승인 뒤 관리자가 친다). 표시가 없으면 읽기만 한다. 명령의 `kubectl`은 운영 kubeconfig(문맥 `homelab`)를 가리킨다. 쓰기 블록은 첫 줄에서 문맥을 확인한다.
 
 ## 0. 켜기 전에 정해져 있어야 하는 것
 
-### 0.1 관리자 결정 전(이 문서가 채우지 않음)
+### 0.1 관리자 결정(이 문서가 채우지 않음)
 
-| 무엇 | 걸리는 단계 | 왜 막히나 |
-|---|---|---|
-| 작업자 실행기 둘(진단·읽기)을 운영에서 어떻게 둘지 | 1.8, 3.2 | 차트는 `targets.yaml`의 kind executor 줄을 `start: false`여도 렌더하고, 그 렌더가 `roleImages`·`roleProfiles`를 required로 요구한다(`platform/olive/templates/executor-deployments.yaml`, `_helpers.tpl`). 운영 값은 둘 다 `{}`라 이대로 켜면 olive 렌더가 멈춘다. 같은 렌더가 `/olive/executors/diagnosis`·`/olive/executors/reader`의 키를 요구한다 |
-| 운영 `registryEnvironment` 이름 | 1.5, 3.2 | 감독 env `OLIVE_ENVIRONMENT`와 등록표 문서의 `environment`가 같아야 한다. `vm`은 쓰지 않는다(D-125, `platform/root/values-prod.yaml` 주석) |
-| 운영 모델 자격(진짜 토큰을 넣는 승인과 판 값) | 4절 | 진짜 자격 사용 승인은 미루지 않는다(D-252). `supervisor.account.revision`은 운영과 VM이 함께 쓰는 공용 차트 값이다(4절 머리) |
-| 공개 키를 잃었을 때의 길 | 1.4, 2절 | 이 문서는 만들 때 공개 값을 저장소 밖 폴더에 남기게 한다. 그 파일을 잃으면 키를 새로 만든다(개인 키를 읽지 않는다). 다른 길(개인 키에서 파이프로 다시 계산, Infisical에 공개 키를 함께 적기)은 정하지 않았다 |
+| 무엇 | 걸리는 단계 | 왜 막히나 | 결정 |
+|---|---|---|---|
+| 작업자 실행기 둘(진단·읽기)을 운영에서 어떻게 둘지 | 1.8, 3.2 | 차트는 `targets.yaml`의 kind executor 줄을 `start: false`여도 렌더하고, 그 렌더가 `roleImages`·`roleProfiles`를 required로 요구한다(`platform/olive/templates/executor-deployments.yaml`, `_helpers.tpl`). 운영 값은 둘 다 `{}`라 이대로 켜면 olive 렌더가 멈춘다. 같은 렌더가 `/olive/executors/diagnosis`·`/olive/executors/reader`의 키를 요구한다 | 정함(D-279): 운영에서는 렌더하지 않는다. 클러스터 값 스위치를 두는 차트 PR이 M1 앞에 든다(그 PR 전) |
+| 운영 `registryEnvironment` 이름 | 1.5, 3.2 | 감독 env `OLIVE_ENVIRONMENT`와 등록표 문서의 `environment`가 같아야 한다. `vm`은 쓰지 않는다(D-125, `platform/root/values-prod.yaml` 주석) | 정함(D-280): `prod` |
+| 운영 모델 자격(진짜 토큰을 넣는 승인과 판 값) | 4절 | 진짜 자격 사용 승인은 미루지 않는다(D-252). `supervisor.account.revision`은 운영과 VM이 함께 쓰는 공용 차트 값이다(4절 머리) | 정함: 자격은 `claude-work`의 운영 전용 새 1년 토큰(D-281, 넣기 직전 승인은 따로). 판은 클러스터별 값으로 나눈다(D-282, 그 PR 전) |
+| 공개 키를 잃었을 때의 길 | 1.4, 2절 | 이 문서는 만들 때 공개 값을 저장소 밖 폴더에 남기게 한다. 그 파일을 잃으면 키를 새로 만든다(개인 키를 읽지 않는다). 다른 길(개인 키에서 파이프로 다시 계산, Infisical에 공개 키를 함께 적기)은 정하지 않았다 | 결정 전 |
 
 ### 0.2 문서가 켜기 전 조건으로 둔 것
 
@@ -227,7 +227,7 @@ EOF
 
 ### 1.8 작업자 실행기 키 둘(정한 경우에만)
 
-0.1 첫째 줄을 "운영에서도 렌더한다"로 정했을 때만 한다. 1.4 블록의 `put_key`를 `/olive/executors/diagnosis`와 `/olive/executors/reader`에 `b64u`로 한 번씩 부르고(공개 값 파일 `diagnosis.b64u`·`reader.b64u`), 세 43자(세션 포함)가 서로 다른지 본다. 등록표가 같은 키를 두 줄에 두면 `duplicate_key`·`key_in_two_roles`로 판 전체를 거절한다. 그 실행기 줄은 띄우기 전까지 `"active": false`로 둔다(활성 줄은 필수 실행기, D-197).
+0.1 첫째 줄을 "운영에서도 렌더한다"로 정했을 때만 한다. D-279로 운영에서는 렌더하지 않기로 정해 지금은 하지 않는다. 1.4 블록의 `put_key`를 `/olive/executors/diagnosis`와 `/olive/executors/reader`에 `b64u`로 한 번씩 부르고(공개 값 파일 `diagnosis.b64u`·`reader.b64u`), 세 43자(세션 포함)가 서로 다른지 본다. 등록표가 같은 키를 두 줄에 두면 `duplicate_key`·`key_in_two_roles`로 판 전체를 거절한다. 그 실행기 줄은 띄우기 전까지 `"active": false`로 둔다(활성 줄은 필수 실행기, D-197).
 
 ### 1.9 장부 사본 키 셋(켤 때만)
 
@@ -349,9 +349,9 @@ EOF
 
 - `cluster.olive.enabled`·`pki.enabled`: true, 그리고 `tools/ci/olive.ts` `OLIVE_CLUSTER_STATE`의 prod 줄(같은 커밋).
 - `cluster.certManagerApproverPolicy.enabled`: true(pki와 짝, CI olive-pki-approver). **함정:** 켜는 순간 운영 cert-manager 기본 승인자가 네임스페이스 Issuer만 승인하도록 좁혀진다(같은 파일 주석).
-- `cluster.olive.registryEnvironment`: 운영 이름(**관리자 결정 전**, 1.5와 같은 값).
+- `cluster.olive.registryEnvironment`: 운영 이름 `prod`(D-280, 1.5와 같은 값).
 - `cluster.olive.supervisorSigningPublicKeyPem`: `instruction.pem`(1.7).
-- `cluster.olive.roleImages`·`roleProfiles`: **관리자 결정 전**(0.1 첫째 줄). 결정이 "운영은 렌더하지 않음"이면 그 칸이 아니라 차트 변경이 앞선다.
+- `cluster.olive.roleImages`·`roleProfiles`: **D-279로 운영에서는 작업자 실행기를 렌더하지 않는다**(0.1 첫째 줄). 그래서 이 칸이 아니라 클러스터 값 스위치를 두는 차트 PR이 M1 앞에 든다(그 PR 전).
 - **세션 스위치 넷(`sessionEgress`·`session`·`sessionBody`·`sessionTarget`)은 모두 false로 둔다.** `session`을 켜면 빈 `trustBundlePem`에서 olive 렌더 전체가 멈춰 발급 기관도 생기지 않는다(3절 머리). `sessionEgress`만은 신뢰 묶음 없이도 렌더되지만 받을 세션 파드가 없으므로 M2에서 함께 켠다(`platform/root/values-prod.yaml` `sessionEgress` 주석).
 - `cluster.frontRaw`와 `host/clusters/prod.env` `FRONT_RAW_HOST_DIR`(그리고 `tools/ci/volume.ts` `FRONT_RAW_CLUSTERS`): M1에 넣는다. 3.3 (2)가 이 값으로 호스트 폴더를 만들고, 그 폴더는 M3 전에 있어야 한다. nodeName만 있어도 PV·PVC·env ConfigMap이 생기지만 봇 파드에 붙는 것은 frontDoor와 함께다(`platform/root/templates/_helpers.tpl` `homelab.frontDoorAttach`).
 - `ledgerCopy`: **false로 둔다.** 신뢰 묶음이 빈 M1에서 켜면 olive 렌더가 `pki.trustBundlePem is required when ledgerCopy.enabled is true`로 멈춘다(`platform/olive/templates/_helpers.tpl` `olive.ledgerCopy.enabled`). 켜는 것은 M2나 그 뒤다(1.9, 3.4).
@@ -508,7 +508,7 @@ kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m | grep -E 'olive_
 **경고: 감독이 떠 있는 동안 판을 바꾸면 감독이 다시 뜨고 진행 중 대화가 끊긴다(D-274).** 판 `supervisor.account.revision`은 감독 env `OLIVE_ACCOUNT_REVISION`이라, 그 값을 바꾸는 병합이 감독 파드를 다시 만든다. 관리자에게 미리 알리고 대화가 없는 때에 병합한다.
 
 - **진짜 토큰을 넣기 직전 승인은 따로 받는다(D-252).** 운영 자격 결정은 0.1 셋째 줄이다.
-- **함정: 판은 운영과 VM이 함께 쓰는 값이다.** `platform/olive/values.yaml` `supervisor.account.revision`은 공용 차트 값이라, 올리면 VM이 떠 있을 때 VM 감독도 다시 뜨고 VM Infisical dev에 든 토큰이 새 판 이름을 달게 된다. 지금 판이 어느 토큰을 가리키는지는 그 값 옆 주석에 적는다. 클러스터별 값으로 나눌지는 정하지 않았다(관리자 결정 전).
+- **함정: 판은 운영과 VM이 함께 쓰는 값이다.** `platform/olive/values.yaml` `supervisor.account.revision`은 공용 차트 값이라, 올리면 VM이 떠 있을 때 VM 감독도 다시 뜨고 VM Infisical dev에 든 토큰이 새 판 이름을 달게 된다. 지금 판이 어느 토큰을 가리키는지는 그 값 옆 주석에 적는다. 클러스터별 값으로 나누기로 정했다(D-282). 나누는 PR이 병합되기 전까지는 이 함정이 그대로다.
 - 판의 꼴은 v1 revision(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, `platform/olive/values.schema.json`)이다. 비우면 감독은 자격 참조를 만들지 않아 새 실행이 0이다(같은 파일 주석). **한 번 쓴 판 이름을 다른 값에 다시 쓰지 않는다:** 감독은 판을 자격 참조에 싣는다(올리브 README `OLIVE_ACCOUNT_REVISION`).
 - **경합(미확인, D-111):** 감독은 계정 Secret을 볼륨으로 받는다. Infisical 값을 바꾸면 ESO가 다음 동기화(`refreshInterval: 1h`, 강제 동기화면 곧)에 Secret을 바꾸고, 감독이 판을 올리기 전에 새 값을 쓰는지는 확인하지 않았다.
 
