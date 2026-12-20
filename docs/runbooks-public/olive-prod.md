@@ -15,7 +15,7 @@
 
 | 무엇 | 걸리는 단계 | 왜 막히나 | 결정 |
 |---|---|---|---|
-| 작업자 실행기 둘(진단·읽기)을 운영에서 어떻게 둘지 | 1.8, 3.2 | 차트는 `targets.yaml`의 kind executor 줄을 `start: false`여도 렌더하고, 그 렌더가 `roleImages`·`roleProfiles`를 required로 요구한다(`platform/olive/templates/executor-deployments.yaml`, `_helpers.tpl`). 운영 값은 둘 다 `{}`라 이대로 켜면 olive 렌더가 멈춘다. 같은 렌더가 `/olive/executors/diagnosis`·`/olive/executors/reader`의 키를 요구한다 | 정함(D-279): 운영에서는 렌더하지 않는다. 클러스터 값 스위치를 두는 차트 PR이 M1 앞에 든다(그 PR 전) |
+| 작업자 실행기 둘(진단·읽기)을 운영에서 어떻게 둘지 | 1.8, 3.2 | 차트는 `targets.yaml`의 kind executor 줄을 `start: false`여도 렌더하고, 그 렌더가 `roleImages`·`roleProfiles`를 required로 요구한다(`platform/olive/templates/executor-deployments.yaml`, `_helpers.tpl`). 운영 값은 둘 다 `{}`라 이대로 켜면 olive 렌더가 멈춘다. 렌더된 실행기 ExternalSecret(`executor-externalsecrets.yaml`)이 동기화되려면 `/olive/executors/diagnosis`·`/olive/executors/reader`의 키도 있어야 한다 | 정함(D-279): 운영에서는 렌더하지 않는다. 클러스터 값 스위치를 두는 차트 PR이 M1 앞에 든다(그 PR 전) |
 | 운영 `registryEnvironment` 이름 | 1.5, 3.2 | 감독 env `OLIVE_ENVIRONMENT`와 등록표 문서의 `environment`가 같아야 한다. `vm`은 쓰지 않는다(D-125, `platform/root/values-prod.yaml` 주석) | 정함(D-280): `prod` |
 | 운영 모델 자격(진짜 토큰을 넣는 승인과 판 값) | 4절 | 진짜 자격 사용 승인은 미루지 않는다(D-252). `supervisor.account.revision`은 운영과 VM이 함께 쓰는 공용 차트 값이다(4절 머리) | 정함: 자격은 `claude-work`의 운영 전용 새 1년 토큰(D-281, 넣기 직전 승인은 따로). 판은 클러스터별 값으로 나눈다(D-282, 그 PR 전) |
 | 공개 키를 잃었을 때의 길 | 1.4, 2절 | 이 문서는 만들 때 공개 값을 저장소 밖 폴더에 남기게 한다. 그 파일을 잃으면 키를 새로 만든다(개인 키를 읽지 않는다). 다른 길(개인 키에서 파이프로 다시 계산, Infisical에 공개 키를 함께 적기)은 정하지 않았다 | 결정 전 |
@@ -26,7 +26,7 @@
 
 - **v2 후보 표시 떼기(D-87·D-229):** 올리브 계약 후보 표시와 감독의 `vm` 이름 제한, 봇 링크 스위치의 `vm` 상수. 그 전에는 운영 `frontDoor`를 켜지 않는다.
 - **운영 연결 금지 규칙 풀기(3.5의 M3와 함께):** `platform/root/templates/cluster-check.yaml`의 frontDoor 클러스터 제한, `tools/ci/olive.ts` olive-front-door의 운영 거절. 원문 볼륨 칸과 `tools/ci/volume.ts` `FRONT_RAW_CLUSTERS`는 그 칸을 넣는 PR이 함께 바꾼다(3.2).
-- **올리브 인증서(D-116):** [rotate.md](rotate.md) 3i 머리의 조건(VM 거절 시험으로 발급 범위 확인). 그 전에는 운영에서 `pki.enabled`를 켜지 않는다.
+- **올리브 인증서(D-116):** [rotate.md](rotate.md) 3i 머리의 조건 둘. VM 거절 시험으로 발급 범위를 확인하는 것, 그리고 그와 따로 발급 기관의 교체·폐기·키 유출 대응 절차와 상태 확인 명령을 VM에서 실제 응답으로 돌려 본 뒤 3i에 더하는 것이다. 둘 다 끝나기 전에는 운영에서 `pki.enabled`를 켜지 않는다.
 - **재시작 순서 점검(D-239):** 켜기 직전의 k3s 판으로 VM에서 한 번([olive-restart-check.md](olive-restart-check.md)).
 - **VM 대화 한 바퀴:** 세션 파드를 붙인 대화 한 바퀴(D-254, O26 여는 조건). 남은 것은 `docs/plans/2026-11-13-olive/issues/O26-conversation-pilot.md` "켜기 전에 남은 것"에 모여 있다.
 
