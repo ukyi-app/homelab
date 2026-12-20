@@ -200,6 +200,16 @@ pki:
   # 비면 ConfigMap과 볼륨이 생기지 않고, 감독·실행기 코드는 시작을 거부해야 한다.
   trustBundlePem: ""
 
+# 작업자 실행기(targets.yaml의 kind executor 줄)를 이 클러스터에 렌더할지. false면 templates/_helpers.tpl olive.targets가 그 줄을 빼서
+# 그 줄에서 나오는 리소스 전부와 감독 env OLIVE_TARGETS·OLIVE_PROFILE_REVISIONS의 그 칸이 함께 빠진다(템플릿은 모두 그 helper 하나로 대상을 고른다).
+# 역할 이미지·프로필과 Infisical /olive/executors/<인스턴스> 키도 요구하지 않는다. targets.yaml 줄과 아래 executors 값의 모양은 그대로 검사한다.
+# 기본값 true인 이유: root는 클러스터 값 cluster.olive.workerExecutors가 true가 아닐 때만 false를 넘긴다(platform/root/templates/olive.yaml).
+# 켠 클러스터의 Application 값이 이 칸 없이 그대로라 렌더가 바뀌지 않는다.
+# 함정: 끈 클러스터의 등록표에 작업자 실행기 줄이 있으면 감독이 그 대상을 모른다(unknown_target)며 판 전체를 거절해 93으로 끝난다. 줄을 먼저 뺀다.
+# 정지 대상(targets.yaml stop)은 그대로라 CLI 정지·확인은 없는 네임스페이스를 "네임스페이스 없음"으로 센다.
+workerExecutors:
+  enabled: true
+
 # 역할별 작업자 실행기. 키는 targets.yaml의 id다(kind executor인 줄마다 하나 있어야 렌더된다).
 # S-09의 "도는 작업 2 CPU·4GB"는 한 번에 하나 도는 작업자(B-07 작업자 1)의 몫이다. 진단·읽기에 그 절반씩을 줘서,
 # 감독의 대기열이 깨져 둘이 함께 돌아도 합이 그 몫을 넘지 않는다. 가장 무거운 작성·검증(sandbox)은 이 차트 밖이다.

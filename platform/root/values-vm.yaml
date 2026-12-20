@@ -86,6 +86,7 @@ cluster:
   #   함정: VM 계정 Secret의 가짜 토큰은 아래 글(program·cwd·argv·env 값)과 결과 JSON에 들어 있지 않은 값으로 둔다. 들어 있으면 실행기가
   #   띄우기를 거절하거나 결과를 실패로 바꾼다. 결과 role은 그 실행기의 역할이다.
   #   함정: 시험 전용 값이다. 운영 값에 옮겨 적지 않는다(운영은 모델 CLI가 든 역할 이미지와 실제 프로필, O11·O12).
+  # workerExecutors(values-prod.yaml 주석): 위 고정 프로그램으로 작업자 실행기 둘을 렌더한다.
   # frontDoor(values-prod.yaml 주석): 실제 현관을 켤 수 있는 유일한 클러스터이고 켠다(O08 F4d, issues/O08-front-door.md).
   #   공개 키 둘의 짝 개인 키는 VM Infisical(dev)의 /olive/front-door/EFFECT_SIGNING_KEY와 /olive/supervisor/V2_SIGNING_KEY다.
   #   세 공개 키(현관, 감독 v2, 위 supervisorSigningPublicKeyPem)는 서로 다른 키다(platform/olive/templates/_helpers.tpl이 같으면 멈춘다).
@@ -153,6 +154,7 @@ cluster:
         env:
           FIXED_RESULT: '{"role":"isolated_reader","outcome":"completed","summary":"T1 고정 시험 프로그램의 결과(모델 없음, D-118)","items":[],"refs":[]}'
         credentialEnv: CLAUDE_CODE_OAUTH_TOKEN
+    workerExecutors: true
     sessionEgress: true
     session: true
     sessionBody: true

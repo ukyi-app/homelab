@@ -9,6 +9,8 @@ pki.enabled는 true일 때만 넘긴다(bot-slot의 r08과 같다). 차트 기�
 세대 값은 늘 넘긴다. 차트 기본값을 두 클러스터가 함께 읽으면 한 클러스터의 세대를 옮기는 PR이 다른 클러스터의 leaf도 다시 발급한다.
 역할 이미지·프로필(cluster.olive.roleImages·roleProfiles → roleImages·roleProfiles)도 클러스터마다 따로 넘긴다. 시험 클러스터는 모델 없는
 고정 프로그램(D-118)이고 운영은 모델 CLI가 든 이미지라 한 값을 함께 쓸 수 없다. 비지 않을 때만 넘기고, 비면 차트 렌더가 required로 멈춘다.
+작업자 실행기(cluster.olive.workerExecutors → workerExecutors.enabled)는 다른 스위치와 반대로 false일 때만 넘긴다. 차트 기본값이 true라
+켠 클러스터의 값이 이 칸 없이 그대로다. 끈 클러스터는 실행기 줄 전체와 그 replicas 예외가 없고 역할 이미지·프로필이 비어도 렌더된다.
 시험 값 둘(cluster.olive.test.jobs·frontDoor → supervisor.test, D-98·D-101·D-109)도 true일 때만 넘긴다. 시험 클러스터(vm)만 켤 수 있고
 운영에서 켜면 templates/cluster-check.yaml이 렌더를 멈춘다. 차트 기본값이 false라 넘기지 않으면 꺼짐이다(tools/ci/olive.ts가 본다).
 등록표 environment(cluster.olive.registryEnvironment → supervisor.registry.environment, 감독 env OLIVE_ENVIRONMENT)도 클러스터 이름이라
@@ -69,6 +71,10 @@ spec:
         {{- with $olive.roleProfiles }}
         roleProfiles:
           {{- toYaml . | nindent 10 }}
+        {{- end }}
+        {{- if not $olive.workerExecutors }}
+        workerExecutors:
+          enabled: false
         {{- end }}
         {{- if or $olive.supervisorSigningPublicKeyPem $olive.registryEnvironment $test.jobs $test.frontDoor $frontDoor }}
         supervisor:
@@ -136,6 +142,7 @@ spec:
       name: supervisor
       jsonPointers:
         - /spec/replicas
+    {{- if $olive.workerExecutors }}
     - group: apps
       kind: Deployment
       namespace: olive-diagnosis
@@ -148,6 +155,7 @@ spec:
       name: executor
       jsonPointers:
         - /spec/replicas
+    {{- end }}
     {{- if $olive.session }}
     - group: apps
       kind: Deployment
