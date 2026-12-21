@@ -35,13 +35,16 @@ API에 저장된 객체에 두 칸이 남았는지 본다. 게이트가 꺼진 A
 ```bash
 # 작업자 실행기(D-104). 이름은 platform/olive의 대상 목록을 따른다
 kubectl -n <실행기 ns> get deploy <실행기> -o jsonpath='{.spec.template.spec.containers[?(@.name=="executor")].restartPolicy}{" "}{.spec.template.spec.containers[?(@.name=="executor")].restartPolicyRules}{"\n"}'
+# 세션(olive-session/session)·시험 파드(olive-o10m-test/o10m-session)는 컨테이너 이름이 control이다. 먼저 control이 있는지 본다
+kubectl -n <ns> get deploy <이름> -o jsonpath='{.spec.template.spec.containers[*].name}{"\n"}'
+kubectl -n <ns> get deploy <이름> -o jsonpath='{.spec.template.spec.containers[?(@.name=="control")].restartPolicy}{" "}{.spec.template.spec.containers[?(@.name=="control")].restartPolicyRules}{"\n"}'
 ```
 
-기대: `Always [{"action":"RestartAllContainers","exitCodes":{"operator":"In","values":[94]}}]`.
+기대: `Always [{"action":"RestartAllContainers","exitCodes":{"operator":"In","values":[94]}}]`(실행기와 세션은 94, 시험 파드는 86).
 
 ## 2. 순서 점검: 작업자 실행기 파드(D-104)
 
-작업자 실행기 파드가 없는 클러스터(운영은 D-279로 렌더하지 않고, 시험 클러스터 등록표의 실행기 줄이 `active: false`인 때)에서는 이 절과 4절을 "해당 없음"으로 적고, 작업자 실행기를 운영에서 켜는 PR 전에 시험 클러스터에서 한다(D-283).
+D-283으로 보류한 2·4절은 작업자 실행기를 운영에서 켜는 PR 전에 시험 클러스터에서 한다. 그 밖에 이 절이나 다른 절에서 증거를 얻지 못하면(파드가 뜨지 않은 경우 포함) "판단 필요"로 적는다.
 
 기대: 실행기가 94로 끝나면 executor와 role의 옛 프로세스가 모두 사라진 뒤에 init(`olive-init`)이 시작하고, 새 세대 표식을 본 실행기가 회복 요청의 실행을 닫는다.
 
@@ -80,51 +83,112 @@ D-104가 정하지 않은 것: 메모리 초과로 끝난 컨테이너가 재시
 
 ## 5. 게이트가 꺼진 API 서버(시험 클러스터만)
 
-기대(D-104, `platform/olive/templates/executor-deployments.yaml`의 주석): 두 게이트가 모두 꺼지면 새로 만드는 Deployment에서 두 칸(컨테이너의 `restartPolicy`·`restartPolicyRules`)이 말없이 지워지고, `ContainerRestartRules`는 켜지고 `RestartAllContainersOnContainerExits`만 꺼지면 `RestartAllContainers` action을 검증이 거부한다. `ContainerRestartRules`만 끈 API 서버는 만들 수 없다(머리의 의존 관계). 게이트를 끄기 전부터 그 칸을 쓰던 객체는 보존되므로 지우고 새로 만든 객체로 본다. 작업자 실행기 Deployment가 없는 회차(D-283)에는 세션 Deployment(`olive-session/session`)로 칸을 보고, 3절의 시험 파드 Deployment로 파드 동작까지 본다.
+기대(D-104, `platform/olive/templates/executor-deployments.yaml`의 주석): 두 게이트가 모두 꺼지면 새로 만드는 Deployment에서 두 칸(컨테이너의 `restartPolicy`·`restartPolicyRules`)이 말없이 지워지고, `ContainerRestartRules`는 켜지고 `RestartAllContainersOnContainerExits`만 꺼지면 `RestartAllContainers` action을 검증이 거부한다. `ContainerRestartRules`만 끈 API 서버는 만들 수 없다(머리의 의존 관계). 게이트를 끄기 전부터 그 칸을 쓰던 객체는 보존되므로 지우고 새로 만든 객체로 본다.
+
+**대상:** 작업자 실행기 파드를 띄우지 않는 시험(D-283으로 2·4절을 보류한 동안)에서는 3절의 시험 파드(`olive-o10m` 셸 변형)를 이 절 끝까지 켜 둔다. 작업자 실행기 Deployment는 렌더돼 있어도 replicas가 0이라 파드 동작을 볼 수 없다(`platform/olive/templates/executor-deployments.yaml`). 칸은 세션 `olive-session/session`(replicas 0인지 먼저 본다, 규칙 94)과 시험 파드 `olive-o10m-test/o10m-session`(규칙 86)의 `control` 컨테이너에서 보고, 파드 동작은 시험 파드에서만 본다. 두 대상 모두 `control` 컨테이너가 있는지 먼저 본 뒤 두 칸을 읽는다(없는데 읽으면 빈 값이 "지워짐"처럼 보인다).
 
 **함정: k3s에서는 API 서버 게이트만 끌 수 없다.** `kube-apiserver-arg`로 준 게이트가 kubelet metrics에도 0으로 나온다(k3s는 API 서버와 kubelet이 한 프로세스다). 그래서 이 절은 "API 서버만 꺼지고 kubelet은 그대로"인 클러스터를 재지 못하고, 두 쪽이 함께 꺼진 상태를 잰다.
 
-1. **[sudo]** 두 게이트를 함께 끄고 k3s를 다시 시작한다. VM 안 셸에서 아래를 스크립트 파일로 돌린다(`exit`가 셸을 닫지 않게).
+**kubectl은 시험 클러스터 하나로 고정한다.** kubectl을 쓰는 셸은 모두 [vm.md](vm.md) 3절처럼 `KUBECONFIG`를 VM 파일 하나로 두고, **[쓰기]** 전에 `host/verify.sh --cluster vm --identity`가 0인지 본다. 0이 아니면 지우지 않는다.
 
-   ```bash
-   set -u
-   f=/etc/rancher/k3s/config.yaml
-   sudo -v || exit 1
-   sudo cp -a "$f" "$f.restartcheck-bak" || exit 1
-   n=$(sudo grep -c 'kube-apiserver-arg' "$f")
-   [ "$n" = 0 ] || { echo "키가 이미 있거나 읽지 못했다($n). 멈춘다"; exit 1; }
-   [ -z "$(sudo tail -c 1 "$f")" ] || echo | sudo tee -a "$f" >/dev/null
-   printf 'kube-apiserver-arg:\n  - "feature-gates=ContainerRestartRules=false,RestartAllContainersOnContainerExits=false"\n' | sudo tee -a "$f" >/dev/null
-   restore() { sudo cp -a "$f.restartcheck-bak" "$f"; sudo systemctl restart k3s; echo "되돌렸다: $1"; exit 1; }
-   sudo python3 -I -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$f" || restore "YAML 오류"
-   sudo systemctl restart k3s || restore "k3s가 뜨지 않음(sudo journalctl -u k3s -n 50)"
-   ```
+1~4번의 sudo 단계는 VM 안 셸에서 아래 두 스크립트를 파일로 저장해 돌린다(`exit`가 셸을 닫지 않게). 1·3번은 같은 스크립트를 인자만 바꿔 부르고, 4번은 되돌리기 스크립트를 부른다.
 
-   - **sudo 인증을 먼저 확인한다(`sudo -v`).** 인증이 시간 초과로 실패해도 `sudo grep`은 "찾지 못함"과 같은 종료 코드 1을 낸다. 그래서 키 검사는 종료 코드 대신 `grep -c`가 찍은 `0`으로 본다.
-   - **설정 파일 끝 줄바꿈을 확인한다.** `install.sh`가 렌더한 이 파일은 끝에 줄바꿈이 없다(`host/install.sh`의 `printf '%s' "$cfg"`). 그냥 덧붙이면 새 키가 마지막 줄 값에 붙어 k3s가 뜨지 않는다.
-   - **쓴 뒤 파서로 검사하고, 실패하면 백업으로 되돌린다.** k3s가 뜨지 않을 때도 같다(k3s 로그는 `sudo journalctl -u k3s`). `ContainerRestartRules`만 끄면 k3s가 "RestartAllContainersOnContainerExits is enabled, but depends on features that are disabled: [ContainerRestartRules]"로 멈춘다.
-   - 이 파일은 `install.sh`가 렌더한 것이라 4번에서 백업으로 되돌린다(VM은 시험 뒤 지운다).
-   - 확인: 1절의 metrics에서 두 게이트가 API 서버와 kubelet 모두 0이어야 한다.
-2. **[쓰기]** 실행기 Deployment를 지우고 다시 만들게 한다(Argo CD 동기화). 1절의 확인으로 두 칸이 비었는지 본다. 그 파드가 94(시험 파드는 86)로 끝나면 제어만 다시 뜨고(`restartCount`가 오르며 CrashLoopBackOff, 나머지 컨테이너는 다시 뜨지 않음) 실행이 닫히지 않는지(2절 4) 본다. 다시 만들어진 Deployment는 칸이 비어 Application이 OutOfSync·Healthy로 남는다.
-3. **[sudo]** 게이트 값을 `RestartAllContainersOnContainerExits=false` 하나로 바꾸고 1번과 같이 검사·재시작한다(실패하면 게이트 없는 백업으로 돌아간다).
+- **한 번에 하나만 돈다.** 두 스크립트는 같은 잠금 파일(`~/.restartcheck.lock`)을 잡고, 잡지 못하면 바꾸지 않고 멈춘다. 다시 돌리기 전에 앞 탭과 암호를 기다리는 대기 작업이 끝났는지 본다. 남은 대기 작업이 같은 단계를 한 번 더 돌릴 수 있다.
+- **백업은 게이트 없는 원본으로 한 번만 만든다.** 1번 첫 실행만 백업을 만들고(설정에 `kube-apiserver-arg`가 없을 때만), 그다음부터는 백업을 덮어쓰지 않고 백업에서 다시 시작한다. 그래서 1번을 두 번 돌리거나 3번으로 넘어가도 게이트가 겹치지 않는다. 백업이 없으면 3번·4번은 바꾸지 않고 멈춘다.
+- **sudo 인증을 먼저 확인한다(`sudo -v`).** 인증이 시간 초과로 실패해도 `sudo grep -q`는 "찾지 못함"과 같은 종료 코드 1을 낸다. 그래서 인증을 따로 확인한 뒤에야 1을 "키 없음"으로 읽는다.
+- **설정 파일 끝 줄바꿈을 확인한다.** `install.sh`가 렌더한 이 파일은 끝에 줄바꿈이 없다(`host/install.sh`의 `printf '%s' "$cfg"`). 그냥 덧붙이면 새 키가 마지막 줄 값에 붙어 k3s가 뜨지 않는다.
+- **쓴 뒤 파서로 기대 값을 비교한다.** `kube-apiserver-arg`가 그 단계의 게이트 문자열 하나를 담은 목록이어야 한다. 읽기·쓰기·검사·재시작·준비 확인 중 하나라도 실패하면 백업으로 되돌린다. 검사는 VM의 `python3`와 PyYAML에 기댄다(없으면 "설정 검사 실패"로 되돌린다).
+- **"되돌렸다"는 복원이 끝까지 된 때만 나온다.** 복원은 백업 복사 → 내용 일치(`cmp`) → k3s 재시작 → `/readyz` 준비(2초 간격 최대 90회)가 모두 돼야 "되돌렸다"와 종료 코드 1을 낸다. 하나라도 실패하면 "복원 실패"와 실패한 단계를 찍고 백업을 남긴 채 종료 코드 2로 멈춘다. 그때는 k3s 로그(`sudo journalctl -u k3s -n 50`)를 보고 4번을 다시 돌린다.
+- **백업은 4번에서 k3s 준비를 확인한 뒤에만 지운다.** 1·3번은 성공해도 백업을 남긴다.
+- 이 설정 파일은 `install.sh`가 렌더한 것이라 4번에서 백업으로 되돌린다(VM은 시험 뒤 지운다).
 
-   ```bash
-   set -u
-   f=/etc/rancher/k3s/config.yaml
-   sudo -v || exit 1
-   sudo sed -i 's/feature-gates=ContainerRestartRules=false,RestartAllContainersOnContainerExits=false/feature-gates=RestartAllContainersOnContainerExits=false/' "$f"
-   n=$(sudo grep -c 'feature-gates=RestartAllContainersOnContainerExits=false"' "$f")
-   [ "$n" = 1 ] || { echo "바꾸지 못했다($n). 멈춘다"; exit 1; }
-   restore() { sudo cp -a "$f.restartcheck-bak" "$f"; sudo systemctl restart k3s; echo "되돌렸다: $1"; exit 1; }
-   sudo python3 -I -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$f" || restore "YAML 오류"
-   sudo systemctl restart k3s || restore "k3s가 뜨지 않음(sudo journalctl -u k3s -n 50)"
-   ```
+1·3번 스크립트(`restartcheck-gates.sh`):
 
-   그다음 2번처럼 Deployment를 지운다. 기대 확인: API 서버 metrics가 `ContainerRestartRules` 1, `RestartAllContainersOnContainerExits` 0. 지운 Deployment는 다시 생기지 않아야 하고, 같은 매니페스트를 `kubectl apply --dry-run=server`로 보내면 `spec.template.spec.containers[0].restartPolicyRules[0].action: Unsupported value: "RestartAllContainers": supported values: "Restart"`로 거부돼야 한다.
-   - **함정: Argo CD는 이 거부를 Application 상태에 드러내지 않는다.** Application은 OutOfSync·Healthy로 남고, 마지막 동작은 k3s 재시작 전의 Succeeded 그대로이며 거부 문구나 다시 시도한 흔적이 없다. 거부는 Deployment가 `NotFound`로 남는 것과 서버 dry-run으로 확인한다.
-   - 이 단계에서 지운 Deployment는 4번에서 되돌린 뒤에야 Argo CD가 다시 만든다. 그동안 그 파드가 없다.
-4. **[sudo]** 백업으로 되돌리고(`sudo cp -a /etc/rancher/k3s/config.yaml.restartcheck-bak /etc/rancher/k3s/config.yaml`, mtime까지 원래 값) k3s를 다시 시작한 뒤 백업을 지우고 `host/verify.sh --cluster vm`을 돈다. 1절이 API 서버와 kubelet 모두 1인지 본다. 두 Deployment에 두 칸이 돌아오고 Application이 Synced·Healthy인지 본다(되돌린 뒤 Argo CD가 스스로 맞춘다).
+```bash
+#!/usr/bin/env bash
+# 5절 1·3번. 사용: bash restartcheck-gates.sh both(1번) | bash restartcheck-gates.sh restart-all(3번)
+set -euo pipefail
+case "${1:-}" in
+  both) gates='ContainerRestartRules=false,RestartAllContainersOnContainerExits=false' ;;
+  restart-all) gates='RestartAllContainersOnContainerExits=false' ;;
+  *) echo "사용: $0 both|restart-all"; exit 1 ;;
+esac
+f=/etc/rancher/k3s/config.yaml
+b=$f.restartcheck-bak
+export KUBECONFIG="$HOME/.kube/homelab-vm.yaml"
+exec 9>"$HOME/.restartcheck.lock"
+flock -n 9 || { echo "다른 5절 실행이 돌고 있다. 바꾼 것 없음"; exit 1; }
+ready() { for _ in $(seq 1 90); do kubectl get --raw /readyz >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }
+restore() {
+  echo "복원 시작($1)"
+  sudo cp -a "$b" "$f" || { echo "복원 실패(복사). 백업은 남긴다"; exit 2; }
+  sudo cmp -s "$b" "$f" || { echo "복원 실패(백업과 다름). 백업은 남긴다"; exit 2; }
+  if ! { sudo systemctl restart k3s && ready; }; then
+    echo "복원 실패(k3s 준비 안 됨, sudo journalctl -u k3s -n 50). 백업은 남긴다"; exit 2
+  fi
+  echo "되돌렸다(게이트 없음, k3s 준비됨): $1"; exit 1
+}
+sudo -v || { echo "sudo 인증 실패. 바꾼 것 없음"; exit 1; }
+# 백업은 게이트 없는 원본으로 한 번만 만든다. 이미 있으면 덮어쓰지 않고 그 백업에서 시작한다.
+if ! sudo test -e "$b"; then
+  [ "$1" = both ] || { echo "백업이 없다. 1번부터 한다. 바꾼 것 없음"; exit 1; }
+  rc=0; sudo grep -q 'kube-apiserver-arg' "$f" || rc=$?
+  [ "$rc" = 1 ] || { echo "설정에 kube-apiserver-arg가 있거나 읽지 못했다(rc=$rc). 바꾼 것 없음"; exit 1; }
+  sudo cp -a "$f" "$b"
+fi
+rc=0; sudo grep -q 'kube-apiserver-arg' "$b" || rc=$?
+[ "$rc" = 1 ] || { echo "백업에 kube-apiserver-arg가 있거나 읽지 못했다(rc=$rc). 바꾼 것 없음"; exit 1; }
+sudo cp -a "$b" "$f" || restore "백업에서 시작 실패"
+last=$(sudo tail -c 1 "$f") || restore "끝 바이트 읽기 실패"
+if [ -n "$last" ]; then echo | sudo tee -a "$f" >/dev/null || restore "줄바꿈 쓰기 실패"; fi
+printf 'kube-apiserver-arg:\n  - "feature-gates=%s"\n' "$gates" | sudo tee -a "$f" >/dev/null || restore "쓰기 실패"
+sudo python3 -I -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); sys.exit(0 if isinstance(d, dict) and d.get("kube-apiserver-arg") == ["feature-gates=" + sys.argv[2]] else 1)' "$f" "$gates" || restore "설정 검사 실패"
+sudo systemctl restart k3s || restore "k3s 재시작 실패"
+ready || restore "k3s 준비 안 됨"
+echo "됨: $gates, k3s 준비됨. 백업은 4번까지 남긴다"
+```
+
+4번 스크립트(`restartcheck-restore.sh`):
+
+```bash
+#!/usr/bin/env bash
+# 5절 4번. 사용: bash restartcheck-restore.sh
+set -euo pipefail
+f=/etc/rancher/k3s/config.yaml
+b=$f.restartcheck-bak
+export KUBECONFIG="$HOME/.kube/homelab-vm.yaml"
+exec 9>"$HOME/.restartcheck.lock"
+flock -n 9 || { echo "다른 5절 실행이 돌고 있다. 바꾼 것 없음"; exit 1; }
+ready() { for _ in $(seq 1 90); do kubectl get --raw /readyz >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }
+sudo -v || { echo "sudo 인증 실패. 바꾼 것 없음"; exit 1; }
+sudo test -f "$b" || { echo "백업이 없다. 바꾼 것 없음"; exit 1; }
+rc=0; sudo grep -q 'kube-apiserver-arg' "$b" || rc=$?
+[ "$rc" = 1 ] || { echo "백업에 kube-apiserver-arg가 있거나 읽지 못했다(rc=$rc). 바꾼 것 없음"; exit 1; }
+sudo cp -a "$b" "$f" || { echo "복원 실패(복사). 백업은 남긴다"; exit 2; }
+sudo cmp -s "$b" "$f" || { echo "복원 실패(백업과 다름). 백업은 남긴다"; exit 2; }
+if ! { sudo systemctl restart k3s && ready; }; then
+  echo "복원 실패(k3s 준비 안 됨, sudo journalctl -u k3s -n 50). 백업은 남긴다"; exit 2
+fi
+# 준비를 확인한 뒤에만 지운다. 그 전에 지우면 실패했을 때 돌아갈 원본이 없다.
+sudo rm -- "$b"
+echo "되돌렸다(게이트 없음, k3s 준비됨, 백업 지움)"
+```
+
+1. **[sudo]** `bash restartcheck-gates.sh both`로 두 게이트를 함께 끄고 k3s를 다시 시작한다. 마지막 줄이 "됨"이 아니면 멈춘다. 확인: 1절의 metrics에서 두 게이트가 API 서버와 kubelet 모두 0이어야 한다.
+2. **[쓰기]** 세션의 replicas가 0인지 보고, `olive-session/session`과 `olive-o10m-test/o10m-session` Deployment를 각각 지워 Argo CD가 다시 만들게 한다. 다시 만들어진 두 Deployment의 `control` 컨테이너에서 두 칸이 비었는지 본다(1절의 조회에서 컨테이너 이름만 `control`로 바꾼다). 시험 파드가 86으로 끝나면 제어만 다시 뜨는지(`control`의 `restartCount`가 오르며 CrashLoopBackOff, `body`는 다시 뜨지 않음) 본다. Application의 동기화 상태·건강·마지막 동작을 적는다(두 게이트 모두 꺼진 2026-12-21 회차는 OutOfSync·Healthy였다).
+3. **[sudo]** `bash restartcheck-gates.sh restart-all`로 게이트를 `RestartAllContainersOnContainerExits=false` 하나로 바꾼다(백업에서 다시 시작하므로 1번의 게이트가 남지 않는다). 그다음 **[쓰기]** API 서버 metrics가 `ContainerRestartRules` 1, `RestartAllContainersOnContainerExits` 0인지 먼저 보고, **시험 파드 `olive-o10m-test/o10m-session` Deployment만** 지운다. 세션은 지우지 않는다(다시 만들어지지 않아 되돌릴 때까지 비게 된다). VM 확인이나 metrics 대조가 실패하면 지우지 않고 4번으로 간다.
+   - 기대: 지운 Deployment는 다시 생기지 않고, 시험 파드를 켠 동기화 커밋의 렌더를 서버 dry-run으로 보내면 거부돼야 한다. 2번 뒤의 라이브 객체에는 규칙이 없으니 그것을 다시 보내는 것은 검증이 아니다.
+
+     ```bash
+     helm template olive-o10m platform/olive-o10m --show-only templates/session.yaml \
+       | kubectl -n olive-o10m-test apply --dry-run=server -f -
+     ```
+
+     거부 문구: `spec.template.spec.containers[0].restartPolicyRules[0].action: Unsupported value: "RestartAllContainers": supported values: "Restart"`.
+   - **Argo CD 상태만으로는 거부 여부를 알 수 없다.** Application이 OutOfSync·Healthy이고 마지막 동작이 재시작 전의 Succeeded여도 거부됐는지는 모른다. 동기화 상태·건강·마지막 동작·재시도·오류를 그대로 적고, 거부는 Deployment가 `NotFound`로 남는지와 위 서버 dry-run 응답으로 판정한다.
+   - 이 단계에서 지운 Deployment는 4번에서 되돌린 뒤에야 다시 만들어질 수 있다. 그동안 그 파드가 없다.
+4. **[sudo]** `bash restartcheck-restore.sh`로 백업을 되돌리고(`cp -a`라 mtime까지 원래 값) k3s 준비를 확인한 뒤 백업을 지운다. 마지막 줄이 "되돌렸다"가 아니면 백업이 남아 있으니 k3s 로그를 보고 다시 돌린다. 그다음 `sudo -v && host/verify.sh --cluster vm`이 0인지, 1절이 API 서버와 kubelet 모두 1인지 본다. 2번과 같은 두 Deployment의 `control`에 두 칸(세션 94, 시험 파드 86)이 돌아왔는지, Application의 동기화 상태·건강과 자동 복구 여부를 적는다.
 
 ## 6. 기록
 
-결과 줄과 판 셋(k3s, containerd, runc), VM인지 운영인지, 2절 2의 트리거 방법(2절을 하지 않은 회차는 3절의 트리거)을 올리브 승인 기록(`docs/plans/2026-10-17-homelab-rebuild/approvals.md`)에 한 줄로 남긴다. 5절은 대상 Deployment와 거부 문구를 적는다. 하지 않은 절은 "해당 없음"과 다시 할 조건(D-283)을 적는다. 원출력은 저장소 밖에 둔다.
+결과 줄과 판 셋(k3s, containerd, runc), VM인지 운영인지, 2절 2의 트리거 방법(2절을 하지 않은 회차는 3절의 트리거)을 올리브 승인 기록(`docs/plans/2026-10-17-homelab-rebuild/approvals.md`)에 한 줄로 남긴다. 5절은 대상 Deployment와 거부 문구를 적는다. D-283으로 보류한 2·4절은 "해당 없음"과 다시 할 조건(작업자 실행기를 운영에서 켜는 PR 전, 시험 클러스터)을 적는다. 그 밖에 증거를 얻지 못한 절은 "판단 필요"로 적는다. 원출력은 저장소 밖에 둔다.
