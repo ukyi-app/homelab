@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 올리브 내부 인증서 상태 확인. docs/runbooks-public/rotate.md 3i "상태 확인이 봐야 할 것" 조건 1~8을 지키는 읽기 전용 명령이다.
+# 올리브 내부 인증서 상태 확인. docs/runbooks-public/rotate.md 3i "상태 확인이 봐야 할 것" 조건 1~8과, 같은 절 "쓰는 절차가 지켜야 할 조건"
+# 3·8·10·11의 확인(세대별 발급 기관 Secret의 UID·지문·공개 키, 남은 발급 기관 Certificate, 승인 규칙과 승인 사유)을 하는 읽기 전용 명령이다.
 #
 # 부르는 법
 #   status.sh check         --cluster <이름> --expect-fp SHA256... [--git-ref REF]   Secret을 읽지 않는 검사
@@ -16,7 +17,7 @@
 # Git과 다른 묶음을 넣어도 클러스터가 그 파일과 같기만 하면 "Git 묶음과 같다"고 보고하게 된다.
 #
 # Secret 읽기(check-secrets만): approved_secrets(관리자가 승인한 목록, 클러스터별)와 Git 렌더 대상·실제 대상이 셋 다 같을 때만 단건 GET을
-# 한다. 승인 목록을 렌더에서 바로 만들지 않는 까닭: --git-ref의 렌더와 클러스터가 함께 바뀌면 승인 밖 Secret까지 읽게 된다.
+# 한다. 대상은 렌더의 모든 세대 발급 기관 Secret(서명하지 않는 세대 포함)과 leaf Secret이다. 승인 목록을 렌더에서 바로 만들지 않는 까닭: --git-ref의 렌더와 클러스터가 함께 바뀌면 승인 밖 Secret까지 읽게 된다.
 # 함정: kubectl의 -o jsonpath·-o custom-columns는 Secret 전체를 받은 뒤 칸을 고른다. tls.crt 한 칸만 내도 응답에는 tls.key가 실려
 # kubectl 메모리까지 온다. 그래서 Secret은 승인 목록의 단건 GET으로만 읽고, Secret 목록은 어떤 꼴로도 요청하지 않는다.
 # check는 Secret을 요청하지 않는다(발급 기관 만료는 CA Certificate의 status.notAfter로 본다).
@@ -27,7 +28,9 @@
 # KUBE_CONTEXT다. 첫 네트워크 호출 전에 그 kubeconfig의 API 주소가 저장소 값으로 만든 기대 주소(expected_server)와 같은지, 다른 클러스터
 # kubeconfig의 주소와 다른지 보고, 모든 호출에 --server로 기대 주소를 넘긴다. 노드 목록이 NODE_NAME 하나가 아니면 멈춘다. 기대 주소를
 # 저장소 값으로 정할 수 없는 클러스터(운영)는 check·check-secrets를 거절한다. 임의 kubeconfig는 받지 않는다.
-# 이 스크립트는 kubectl proxy 같은 오래 도는 프로세스를 띄우지 않는다. kubectl은 호출마다 끝난다.
+# kubectl은 호출마다 끝난다. 예외는 check-secrets의 Secret 메타데이터 읽기 하나다: kubectl get은 Accept를 고를 수 없어(-o 형식은 받은 뒤에
+# 고른다) 메타데이터 전용 GET(Accept as=PartialObjectMetadata)을 kubectl proxy로 보낸다. proxy는 그 읽기 동안만 임시 폴더(0700)의 유닉스
+# 소켓에서 돌고, 받는 경로는 승인 목록의 발급 기관 Secret 단건뿐(--accept-paths), 쓰기 메서드는 거절한다. 띄운 pid로 끝내고 종료 트랩도 끝낸다.
 #
 # 시험(status.test.sh)은 PATH 앞의 가짜 kubectl로 응답을 준다. 이 스크립트에는 가짜 응답 분기가 없고, PKI_STATUS_로 시작하는 환경 변수가
 # 있으면 아무것도 하기 전에 거절한다. 남은 시험용 변수로 실제 검사를 건너뛰고 0으로 끝나는 길을 두지 않기 위해서다.
@@ -39,7 +42,13 @@
 #   20 클러스터 설정 파일(host/clusters/<이름>.env)이 KEY="리터럴" 꼴이 아님(NUL·크기 상한 초과 포함)·필요한 키가 없거나 모양이 틀림
 #   22 발급 기관 Secret 읽기 권한 없음
 #   23 승인 목록과 렌더·실제 대상이 다름. 첫 Secret 요청 전 대조(승인 목록 = 렌더 = 실제)와 다 읽은 뒤 대조(읽은 목록 = 승인 목록) 둘 다 23이다.
-#      앞의 것이면 Secret을 하나도 읽지 않았고, 뒤의 것이면 메시지의 "다 읽은 뒤"와 함께 읽은 목록을 낸다   128+n 신호
+#      앞의 것이면 Secret을 하나도 읽지 않았고, 뒤의 것이면 메시지의 "다 읽은 뒤"와 함께 읽은 목록을 낸다
+#   24 발급 기관 세대 둘 이상이 같은 공개 키(SPKI)를 쓴다   25 렌더의 발급 기관 Secret이 클러스터에 없다(메타데이터 GET이 404)
+#   26 승인 규칙(CertificateRequestPolicy) 목록이나 spec.selector.issuerRef가 렌더와 다름
+#   27 leaf의 최신 CertificateRequest가 승인 규칙 플러그인 말고 다른 승인자에게 승인됨(Approved 사유가 policy.cert-manager.io가 아님)
+#   28 leaf의 최신 CertificateRequest가 거절됨(Denied)   29 leaf의 최신 CertificateRequest에 승인도 거절도 없음(고르는 규칙 없음)
+#   30 leaf의 최신 CertificateRequest를 정할 수 없음(요청 없음, 리비전 주석 없음·같은 리비전 여럿) 또는 최신이 지금 세대의 요청이 아님
+#   27~30이 여러 leaf에서 함께 나면 leaf마다 줄을 내고 27 → 28 → 29 → 30 순서로 앞의 코드로 끝난다   128+n 신호
 set -euo pipefail
 shopt -s nullglob inherit_errexit
 
@@ -49,6 +58,8 @@ CA_NS=cert-manager
 OLIVE_SELECTOR=app.kubernetes.io/part-of=olive
 OLIVE_PKI_SELECTOR=app.kubernetes.io/part-of=olive,app.kubernetes.io/component=pki
 TRUST_KEY=ca-bundle.pem
+POLICY_REASON=policy.cert-manager.io
+META_ACCEPT='application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1'
 
 # 관리자가 단건 GET을 승인한 Secret(ns/이름). check-secrets는 Git 렌더와 실제 대상이 이 목록과 정확히 같을 때만 읽는다.
 # 인자로 넓어지지 않게 코드에 둔다. 차트·클러스터 값이 바뀌어 렌더와 갈라지면 status.test.sh의 targets 시험이 실패한다.
@@ -99,6 +110,11 @@ kc_args() {
     # stderr로 낸다. 누락 허용을 명시하고, tls_crt는 이 호출의 stderr를 버린다.
     tls-crt) reply=(-n "$2" get secret "$3" -o 'jsonpath={.data.tls\.crt}' --allow-missing-template-keys=true) ;;
     trust) reply=(get configmaps -A -l "$OLIVE_SELECTOR" -o json) ;;
+    # 승인 규칙은 라벨로 거르지 않는다. 라벨 없는 규칙도 올리브 발급 기관을 고를 수 있다(아래 조건 11 대조).
+    policies) reply=(get certificaterequestpolicies.policy.cert-manager.io -o json) ;;
+    requests) reply=(get certificaterequests.cert-manager.io -A -o json) ;;
+    # Secret 메타데이터 전용(머리 주석의 예외). $2 소켓, $3 받는 경로 정규식.
+    proxy) reply=(proxy --unix-socket "$2" --accept-paths "$3" --reject-methods '^(POST|PUT|PATCH|DELETE)$') ;;
     *) die 2 "알 수 없는 읽기 이름: $1" ;;
   esac
 }
@@ -119,7 +135,7 @@ kc() {
 rd() {
   local out=$1
   shift
-  [[ $1 != tls-crt ]] || die 2 "Secret은 rd로 읽지 않는다"
+  [[ $1 != tls-crt && $1 != proxy ]] || die 2 "Secret과 proxy는 rd로 읽지 않는다"
   kc_args "$@"
   kc "${reply[@]}" >"$out" || die 11 "읽기 실패: kubectl ${reply[*]}"
 }
@@ -184,7 +200,18 @@ esac
 
 # 함정: 트랩을 mktemp보다 먼저 건다. 폴더를 만든 뒤 트랩 전에 신호가 오면 폴더가 남는다.
 SCR=
-cleanup() { if [[ -n ${SCR:-} && -d $SCR ]]; then find "$SCR" -mindepth 1 -delete && rmdir -- "$SCR"; fi; }
+proxy_pid=
+proxy_stop() {
+  if [[ -n ${proxy_pid:-} ]]; then
+    kill "$proxy_pid" 2>/dev/null || true
+    wait "$proxy_pid" 2>/dev/null || true
+    proxy_pid=
+  fi
+}
+cleanup() {
+  proxy_stop
+  if [[ -n ${SCR:-} && -d $SCR ]]; then find "$SCR" -mindepth 1 -delete && rmdir -- "$SCR"; fi
+}
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -226,6 +253,14 @@ fp_of() {
   out=$(openssl x509 -in "$1" -noout -fingerprint -sha256) || die 13 "지문을 읽지 못함: ${1##*/}"
   printf '%s\n' "${out#*=}"
 }
+# spki_of <PEM>: 공개 키(SubjectPublicKeyInfo DER)의 SHA-256을 지문과 같은 꼴(대문자, 콜론)로 낸다. 같은 키로 다시 낸 인증서는 지문이 달라도 이 값이 같다.
+spki_of() {
+  local out
+  out=$(openssl x509 -in "$1" -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -c) || die 13 "공개 키를 읽지 못함: ${1##*/}"
+  out=${out##*= }
+  [[ $out =~ ^([0-9a-f]{2}:){31}[0-9a-f]{2}$ ]] || die 13 "공개 키 해시 모양을 모른다: ${1##*/}"
+  printf '%s\n' "${out^^}"
+}
 enddate_of() {
   local out
   out=$(openssl x509 -in "$1" -noout -enddate) || die 13 "만료를 읽지 못함: ${1##*/}"
@@ -262,6 +297,54 @@ tls_crt() {
   pem=$(printf '%s' "$b64" | base64 -d 2>/dev/null) || die 13 "Secret $ns/${sec}의 tls.crt가 base64가 아니다"
   [[ $pem != *'PRIVATE KEY'* ]] || die 18 "Secret $ns/${sec}의 tls.crt에 개인 키 모양의 블록이 있다"
   printf '%s\n' "$pem" >"$out"
+}
+
+# proxy_start <받을 Secret...>: 메타데이터 읽기용 kubectl proxy를 임시 폴더의 소켓에 띄운다(머리 주석의 예외). 받는 경로는 인자로 준
+# 승인 목록 Secret의 단건 경로뿐이다. 준비는 proxy가 "Starting to serve on <소켓>"을 낼 때까지 횟수로 기다린다.
+# 함정: 함수(kc)를 &로 띄우면 $!가 서브셸이라 kill이 kubectl에 닿지 않는다. kubectl을 바로 띄운다.
+proxy_sock=
+proxy_start() {
+  [[ -n $kc_server ]] || die 10 "대상 주소를 고정하기 전에 proxy를 띄우려 했다"
+  [[ -z $proxy_pid ]] || die 11 "proxy가 이미 떠 있다"
+  local p re='' i
+  for p in "$@"; do
+    in_list "$p" "${approved[@]}" || die 23 "관리자가 승인한 목록 밖의 Secret: $p"
+    re+="${re:+|}/api/v1/namespaces/${p%%/*}/secrets/${p#*/}"
+  done
+  [[ -n $re ]] || die 11 "메타데이터로 읽을 Secret이 없다"
+  proxy_sock=$SCR/kube.sock
+  kc_args proxy "$proxy_sock" "^($re)$"
+  kubectl --kubeconfig "$kc_cfg" --context "$kc_ctx" --server "$kc_server" "${reply[@]}" >"$SCR/proxy.log" 2>&1 &
+  proxy_pid=$!
+  for ((i = 0; i < 200; i++)); do
+    if grep -qxF "Starting to serve on $proxy_sock" "$SCR/proxy.log"; then return 0; fi
+    kill -0 "$proxy_pid" 2>/dev/null || die 11 "kubectl proxy가 끝났다: $(head -c 2000 "$SCR/proxy.log")"
+    sleep 0.05
+  done
+  die 11 "kubectl proxy가 준비되지 않았다(${i}번 확인)"
+}
+
+# meta_secret <ns> <이름>: Secret 메타데이터만 받아 전역 meta_uid·meta_created에 둔다. 0 있음, 3 없음(404). 그 밖은 11로 멈춘다.
+# 응답은 디스크에 쓰지 않는다. 메타데이터 종류가 아니면(서버가 본문째 보냈으면) 내용을 내지 않고 멈춘다.
+meta_uid=
+meta_created=
+meta_secret() {
+  local ns=$1 sec=$2 resp code body m
+  in_list "$ns/$sec" "${approved[@]}" || die 23 "관리자가 승인한 목록 밖의 Secret: $ns/$sec"
+  [[ -n $proxy_pid ]] || die 11 "proxy 없이 메타데이터를 읽으려 했다"
+  resp=$(curl -sS --max-time 30 --unix-socket "$proxy_sock" -H "Accept: $META_ACCEPT" -w '\n%{http_code}' \
+    "http://localhost/api/v1/namespaces/$ns/secrets/$sec" 2>/dev/null) || die 11 "메타데이터 요청 실패: Secret $ns/$sec"
+  code=${resp##*$'\n'} body=${resp%$'\n'*}
+  case $code in
+    200) ;;
+    404) return 3 ;;
+    *) die 11 "메타데이터 요청 실패(HTTP $code): Secret $ns/$sec" ;;
+  esac
+  m=$(jq -r 'if .kind == "PartialObjectMetadata" and .apiVersion == "meta.k8s.io/v1" then "\(.metadata.uid // "")\u001f\(.metadata.creationTimestamp // "")" else "UNEXPECTED" end' \
+    <<<"$body" 2>/dev/null) || die 11 "메타데이터 응답을 읽지 못함: Secret $ns/$sec"
+  [[ $m != UNEXPECTED ]] || die 11 "메타데이터가 아닌 응답: Secret $ns/$sec (내용은 내지 않는다)"
+  IFS=$'\x1f' read -r meta_uid meta_created <<<"$m"
+  [[ -n $meta_uid && -n $meta_created ]] || die 12 "Secret $ns/${sec}의 메타데이터에 UID나 생성 시각이 없다"
 }
 
 # git_sha: REF를 커밋으로 푼다. 이 스크립트가 든 저장소에서 읽는다.
@@ -416,7 +499,9 @@ render_expect() {
        leaves: ([.[] | select(.kind == "Certificate" and .spec.issuerRef.kind == "ClusterIssuer")
                  | [need(.metadata.namespace; "namespace"), .metadata.name, need(.spec.secretName; "\(.metadata.name) secretName"), need(.spec.duration; "\(.metadata.name) duration"), .spec.issuerRef.name]] | sort),
        trust: ([.[] | select(.kind == "ConfigMap" and .data[$k] != null) | "\(.metadata.namespace)/\(.metadata.name)"] | sort),
-       cacerts: [.[] | select(.kind == "Certificate" and .metadata.namespace == $cans) | select(.spec.secretName as $s | $iss | any(.secret == $s)) | {name: .metadata.name, secret: .spec.secretName}]}' >"$SCR/expect.json" || die 19 "렌더에서 기대 대상을 뽑지 못함"
+       cacerts: [.[] | select(.kind == "Certificate" and .metadata.namespace == $cans) | select(.spec.secretName as $s | $iss | any(.secret == $s)) | {name: .metadata.name, secret: .spec.secretName}],
+       ca_all: ([.[] | select(.kind == "Certificate" and .metadata.namespace == $cans) | [.metadata.name, (.spec.secretName // "")]] | sort),
+       policies: ([.[] | select(.kind == "CertificateRequestPolicy") | [.metadata.name, (.spec.selector.issuerRef.name // ""), (.spec.selector.issuerRef.kind // ""), (.spec.selector.issuerRef.group // "")]] | sort)}' >"$SCR/expect.json" || die 19 "렌더에서 기대 대상을 뽑지 못함"
   local nl ni nt
   nl=$(jq '.leaves | length' "$SCR/expect.json") || die 11 "jq 실패"
   ni=$(jq '.issuers | length' "$SCR/expect.json") || die 11 "jq 실패"
@@ -424,13 +509,15 @@ render_expect() {
   say "기대 대상: $git_ref = $sha 렌더(root values-$cluster.yaml → olive). leaf ${nl}개, 발급 기관 ${ni}개, 신뢰 묶음 ConfigMap ${nt}개"
 }
 
-# render_targets: 렌더에서 check-secrets가 읽을 Secret(서명 발급 기관 + leaf)을 정렬한 JSON 배열로 낸다. leaf가 없으면 [].
+# render_targets: 렌더에서 check-secrets가 읽을 Secret(모든 세대의 발급 기관 + leaf)을 정렬한 JSON 배열로 낸다. leaf가 없으면 [].
+# 서명하지 않는 세대도 넣는 까닭: 교체 중 새 세대의 공개 키를 옛 세대와 비교하고(조건 10) UID를 기록하려면(조건 3) 그 세대도 읽어야 한다.
 render_targets() {
   jq -c --arg ns "$CA_NS" '
     (.leaves | map(.[4]) | unique) as $sig
     | if ($sig | length) == 0 then []
       elif ($sig | length) != 1 then error("렌더의 leaf가 발급 기관 하나를 가리키지 않는다: \($sig | join(","))")
-      else [(.issuers[] | select(.name == $sig[0]) | "\($ns)/\(.secret)"), (.leaves[] | "\(.[0])/\(.[2])")] | sort end' "$SCR/expect.json"
+      elif (.issuers | any(.name == $sig[0]) | not) then error("렌더의 leaf가 가리키는 발급 기관이 렌더에 없다: \($sig[0])")
+      else [(.issuers[] | "\($ns)/\(.secret)"), (.leaves[] | "\(.[0])/\(.[2])")] | sort end' "$SCR/expect.json"
 }
 approved_json() { approved_secrets "$cluster" | jq -Rsc 'split("\n") | map(select(. != "")) | sort'; }
 
@@ -464,6 +551,7 @@ cmd_targets() {
 cmd_check() {
   local with_secrets=$1 x
   for x in openssl jq yq git helm kubectl; do command -v "$x" >/dev/null || die 11 "도구 없음: $x"; done
+  [[ $with_secrets != secrets ]] || command -v curl >/dev/null || die 11 "도구 없음: curl(Secret 메타데이터 읽기)"
   git_sha
   load_cluster_env
   render_expect
@@ -478,6 +566,8 @@ cmd_check() {
   rd "$SCR/issuers.json" issuers
   rd "$SCR/certs.json" certs
   rd "$SCR/trust.json" trust
+  rd "$SCR/policies.json" policies
+  rd "$SCR/requests.json" requests
   # 함정: 배열 대입·for 목록·산술 비교·함수 인자 안의 $(...) 실패는 버려진다. 먼저 변수로 받아 실패를 11로 낸다.
   local act_iss act_leaves exp_iss exp_leaves empty_fields
   act_iss=$(jq -c '[.items[] | {name: .metadata.name, secret: (.spec.ca.secretName // "")}] | sort' "$SCR/issuers.json") || die 11 "jq 실패"
@@ -527,6 +617,81 @@ cmd_check() {
   ((ca_after_s - now_s > max_s)) || die 15 "발급 기관 남은 기간 $(((ca_after_s - now_s) / 86400))일이 leaf 최대 수명 $((max_s / 3600))h보다 짧다(Certificate status)"
   say "조건 4 통과(Certificate status): 발급 기관 남은 기간 $(((ca_after_s - now_s) / 86400))일 > leaf 최대 수명 $((max_s / 3600))h"
 
+  # 쓰는 절차 조건 8: cert-manager 네임스페이스의 올리브 발급 기관 Certificate 목록이 렌더와 같다. 옛 세대를 값에서 뺀 뒤 지워지지 않고
+  # 남은 Certificate는 Secret에 새 키를 다시 낼 수 있다. 라벨이 지워진 것도 잡게 이름·secretName·자체 서명 Issuer 중 하나만 맞아도 올리브 것으로 본다.
+  local act_ca exp_ca nca
+  act_ca=$(jq -c --arg ns "$CA_NS" '[.items[] | select(.metadata.namespace == $ns)
+      | select((.metadata.labels["app.kubernetes.io/part-of"] == "olive" and .metadata.labels["app.kubernetes.io/component"] == "pki")
+          or (.metadata.name | startswith("olive-internal-ca-")) or ((.spec.secretName // "") | startswith("olive-internal-ca-"))
+          or (.spec.issuerRef.kind == "Issuer" and .spec.issuerRef.name == "olive-ca-bootstrap"))
+      | [.metadata.name, (.spec.secretName // "")]] | sort' "$SCR/certs.json") || die 11 "발급 기관 Certificate 목록 jq 실패"
+  exp_ca=$(jq -c .ca_all "$SCR/expect.json") || die 11 "기대 발급 기관 Certificate jq 실패"
+  same_set "$CA_NS 네임스페이스의 올리브 발급 기관 Certificate(이름/secretName)" 19 "$exp_ca" "$act_ca"
+  nca=$(jq length <<<"$act_ca") || die 11 "jq 실패"
+  say "조건 8(폐기) 통과: $CA_NS 네임스페이스의 올리브 발급 기관 Certificate ${nca}개가 Git 렌더와 같다"
+
+  # 쓰는 절차 조건 11: 승인 규칙. 라벨 없는 규칙이나 와일드카드·빈 issuerRef 규칙도 올리브 ClusterIssuer를 고를 수 있어 함께 센다
+  # (approver-policy는 selector.issuerRef의 칸에 *를 받고 빈 칸은 모두를 고른다).
+  local act_pol exp_pol npol
+  act_pol=$(jq -c --argjson iss "$act_iss" '
+      def glob($p; $s): ($p // "*") as $q | $s | test("^" + ($q | gsub("(?<c>[.+?^$()|\\[\\]{}\\\\])"; "\\\(.c)") | gsub("\\*"; ".*")) + "$");
+      ($iss | map(.name)) as $olive
+      | [.items[] | (.spec.selector.issuerRef // null) as $r
+         | select(.metadata.labels["app.kubernetes.io/part-of"] == "olive" or $r == null
+             or (($olive | any(. as $n | glob($r.name; $n))) and glob($r.kind; "ClusterIssuer") and glob($r.group; "cert-manager.io")))
+         | [.metadata.name, ($r.name // ""), ($r.kind // ""), ($r.group // "")]] | sort' "$SCR/policies.json") || die 11 "승인 규칙 목록 jq 실패"
+  exp_pol=$(jq -c .policies "$SCR/expect.json") || die 11 "기대 승인 규칙 jq 실패"
+  same_set "올리브 발급 기관을 고르는 승인 규칙(이름/issuerRef 이름/kind/group)" 26 "$exp_pol" "$act_pol"
+  npol=$(jq length <<<"$act_pol") || die 11 "jq 실패"
+  say "조건 11 통과(승인 규칙): 올리브 발급 기관을 고르는 규칙 ${npol}개의 spec.selector.issuerRef가 Git 렌더와 같다"
+
+  # 조건 11(승인 사유): leaf마다 최신 CertificateRequest. 요청은 그 Certificate UID를 controller 소유자로 가리키는 것만 본다(직접 낸 요청은
+  # 소유자가 없어 섞이지 않는다). 최신은 cert-manager가 Certificate마다 1씩 올리는 주석 cert-manager.io/certificate-revision이 가장 큰
+  # 것이다. 생성 시각은 초 단위라 같은 초의 요청을 가르지 못하고 목록 순서는 보장이 없다. 리비전이 숫자가 아니거나 최댓값이 둘이면 정하지
+  # 않는다. 최신 요청의 issuerRef가 leaf의 지금 발급 기관이 아니면 새 세대의 요청이 아직 없는 것이라 통과로 보지 않는다.
+  # 승인도 거절도 없는 요청은 고르는 규칙이 없다는 뜻이다(pki-policy.yaml 머리 "닫힌 실패").
+  local verdicts vline vk vleaf vdetail fail_code=0 nok=0
+  local -A vcode=([other]=27 [denied]=28 [unprocessed]=29 [none]=30 [badrev]=30 [dup]=30 [stale]=30)
+  verdicts=$(jq -r --slurpfile certs "$SCR/certs.json" --argjson leaves "$act_leaves" --arg why "$POLICY_REASON" '
+      . as $cr
+      | $leaves[] as $l
+      | ([$certs[0].items[] | select(.metadata.namespace == $l[0] and .metadata.name == $l[1]) | .metadata.uid]) as $u
+      | "\($l[0])/\($l[1])" as $id
+      | if ($u | length) != 1 then ["none", $id, "Certificate UID를 정하지 못함"]
+        else ([$cr.items[] | select(.metadata.namespace == $l[0])
+                | select(any(.metadata.ownerReferences[]?; .kind == "Certificate" and .controller == true and .uid == $u[0]))]) as $rs
+        | if ($rs | length) == 0 then ["none", $id, "CertificateRequest가 없다"]
+          elif any($rs[]; (.metadata.annotations["cert-manager.io/certificate-revision"] // "") | test("^[0-9]+$") | not) then ["badrev", $id, "리비전 주석이 숫자가 아닌 요청이 있다"]
+          else ($rs | map(.metadata.annotations["cert-manager.io/certificate-revision"] | tonumber) | max) as $max
+          | [$rs[] | select((.metadata.annotations["cert-manager.io/certificate-revision"] | tonumber) == $max)] as $top
+          | if ($top | length) != 1 then ["dup", $id, "리비전 \($max) 요청이 \($top | length)개"]
+            else $top[0] as $r
+            | ($r.status.conditions // []) as $c
+            | ([$c[] | select(.type == "Approved" and .status == "True")] | first // null) as $ap
+            | "요청 \($r.metadata.name)(리비전 \($max), 발급 기관 \($r.spec.issuerRef.name // ""))" as $d
+            | if ($r.spec.issuerRef.kind != "ClusterIssuer" or $r.spec.issuerRef.name != $l[4]) then ["stale", $id, "\($d)이 지금 발급 기관 \($l[4])의 요청이 아니다"]
+              elif any($c[]; .type == "Denied" and .status == "True") then ["denied", $id, "\($d) 거절됨"]
+              elif $ap == null then ["unprocessed", $id, "\($d)에 승인도 거절도 없다(고르는 규칙 없음)"]
+              elif $ap.reason != $why then ["other", $id, "\($d) 승인 사유 \($ap.reason // "")"]
+              else ["ok", $id, "\($d) 승인 사유 \($ap.reason)"] end end end end
+      | join("\u001f")' "$SCR/requests.json") || die 11 "CertificateRequest 판정 jq 실패"
+  local -a vlist=()
+  [[ -z $verdicts ]] || mapfile -t vlist <<<"$verdicts"
+  for vline in "${vlist[@]}"; do
+    IFS=$'\x1f' read -r vk vleaf vdetail <<<"$vline"
+    if [[ $vk == ok ]]; then
+      say "  leaf $vleaf: $vdetail"
+      nok=$((nok + 1))
+      continue
+    fi
+    [[ -n ${vcode[$vk]:-} ]] || die 11 "모르는 판정: $vk"
+    printf '  leaf %s: %s\n' "$vleaf" "$vdetail" >&2
+    if ((fail_code == 0 || vcode[$vk] < fail_code)); then fail_code=${vcode[$vk]}; fi
+  done
+  ((fail_code == 0)) || die "$fail_code" "leaf의 최신 CertificateRequest가 승인 규칙 플러그인($POLICY_REASON) 승인이 아니다(위 줄)"
+  ((nok == expected_leaf_count)) || die 11 "승인 사유를 leaf ${nok}개만 봤다(대상 ${expected_leaf_count}개)"
+  say "조건 11 통과(승인 사유): leaf ${nok}개의 최신 CertificateRequest가 모두 $POLICY_REASON 승인"
+
   # 조건 5: Git 묶음의 모든 지문이 --expect-fp 안.
   load_bundle_git
   check_bundle
@@ -565,28 +730,65 @@ cmd_check() {
   mapfile -t approved <<<"$approved_txt"
   fixed=$(approved_json) || die 11 "jq 실패"
   render_t=$(render_targets) || die 19 "렌더에서 읽을 대상을 뽑지 못함"
-  actual_t=$(jq -c --arg ca "$CA_NS/$ca_secret" '[$ca, (.[] | "\(.[0])/\(.[2])")] | sort' <<<"$act_leaves") || die 11 "jq 실패"
+  actual_t=$(jq -c --arg ns "$CA_NS" --argjson iss "$act_iss" '[($iss[] | "\($ns)/\(.secret)"), (.[] | "\(.[0])/\(.[2])")] | sort' <<<"$act_leaves") || die 11 "jq 실패"
   [[ $render_t == "$fixed" ]] || die 23 "Git 렌더의 읽을 대상이 승인 목록과 다르다. 렌더 $render_t, 승인 $fixed"
   [[ $actual_t == "$fixed" ]] || die 23 "실제로 읽을 대상이 승인 목록과 다르다. 실제 $actual_t, 승인 $fixed"
   say "읽을 Secret(승인 목록 = Git 렌더 = 실제): ${#approved[@]}개: ${approved[*]}"
-  # 조건 7: 발급 기관 Secret get 권한. 종료 코드와 출력이 함께 맞아야 한다.
-  local ans rc
-  kc_args can-i "$ca_secret"
-  ans=$(kc "${reply[@]}" 2>&1) && rc=0 || rc=$?
-  if [[ $rc == 0 && $ans == yes ]]; then
-    :
-  elif [[ $rc == 1 && $ans == no* ]]; then
-    die 22 "이 주체에 $CA_NS/$ca_secret get 권한이 없다"
-  else
-    die 11 "권한 확인 실패(rc $rc): $ans"
-  fi
-  say "조건 7 확인: 이 주체는 $CA_NS/$ca_secret get 권한이 있다. 같은 권한으로 tls.key도 읽을 수 있는 주체다"
+  # 조건 7: 발급 기관 Secret get 권한(모든 세대). 종료 코드와 출력이 함께 맞아야 한다.
+  local ans rc gsec gname gtxt
+  local -a gens=()
+  gtxt=$(jq -r '.[] | "\(.secret)\u001f\(.name)"' <<<"$act_iss") || die 11 "발급 기관 목록 jq 실패"
+  [[ -z $gtxt ]] || mapfile -t gens <<<"$gtxt"
+  for line in "${gens[@]}"; do
+    gsec=${line%%$'\x1f'*}
+    kc_args can-i "$gsec"
+    ans=$(kc "${reply[@]}" 2>&1) && rc=0 || rc=$?
+    if [[ $rc == 0 && $ans == yes ]]; then
+      :
+    elif [[ $rc == 1 && $ans == no* ]]; then
+      die 22 "이 주체에 $CA_NS/$gsec get 권한이 없다"
+    else
+      die 11 "권한 확인 실패(rc $rc): $ans"
+    fi
+    say "조건 7 확인: 이 주체는 $CA_NS/$gsec get 권한이 있다. 같은 권한으로 tls.key도 읽을 수 있는 주체다"
+  done
 
-  # 조건 2: 발급 기관은 인증서 정확히 한 장, 지문은 --expect-fp 안, Git 묶음에 있음.
-  local ca_pem=$SCR/ca-signing.pem n signing_fp end
-  tls_crt "$CA_NS" "$ca_secret" "$ca_pem"
-  n=$(pem_certs "$ca_pem") || exit $?
-  [[ $n == 1 ]] || die 13 "발급 기관 $CA_NS/${ca_secret}의 tls.crt가 인증서 한 장이 아니다(${n}장)"
+  # 쓰는 절차 조건 3·10: 세대마다 Secret의 UID·생성 시각(메타데이터 전용), 인증서 지문, 공개 키(SPKI) SHA-256. 세대끼리 공개 키가 같으면
+  # 새 세대가 옛 키로 만들어진 것이다(rotationPolicy Never는 같은 이름 Secret에 남은 키를 다시 쓴다). 키가 달라도 새로 만든 키라는 증거는
+  # 아니다. 그 판단은 UID·생성 시각을 시작 기록과 대조하는 절차가 한다(rotate.md 3i 조건 10).
+  # 메타데이터를 먼저 읽어 "없음"(25)을 본문 읽기 실패(11)와 가른다. 본문 읽기는 Secret 내용이 섞일 수 있어 kubectl 오류를 버린다.
+  local -a gpaths=()
+  for line in "${gens[@]}"; do gpaths+=("$CA_NS/${line%%$'\x1f'*}"); done
+  proxy_start "${gpaths[@]}"
+  local -a gmeta=()
+  for line in "${gens[@]}"; do
+    gsec=${line%%$'\x1f'*}
+    rc=0
+    meta_secret "$CA_NS" "$gsec" || rc=$?
+    ((rc != 3)) || die 25 "렌더의 발급 기관 Secret $CA_NS/$gsec이 클러스터에 없다(메타데이터 GET 404)"
+    gmeta+=("$meta_uid"$'\x1f'"$meta_created")
+  done
+  proxy_stop
+  local n gfp gspki i=0
+  local -A spki_seen=()
+  for line in "${gens[@]}"; do
+    gsec=${line%%$'\x1f'*} gname=${line#*$'\x1f'}
+    tls_crt "$CA_NS" "$gsec" "$SCR/ca-$gsec.pem"
+    n=$(pem_certs "$SCR/ca-$gsec.pem") || exit $?
+    [[ $n == 1 ]] || die 13 "발급 기관 $CA_NS/${gsec}의 tls.crt가 인증서 한 장이 아니다(${n}장)"
+    gfp=$(fp_of "$SCR/ca-$gsec.pem") || exit $?
+    gspki=$(spki_of "$SCR/ca-$gsec.pem") || exit $?
+    IFS=$'\x1f' read -r meta_uid meta_created <<<"${gmeta[i]}"
+    say "  세대 $gname ($CA_NS/$gsec): UID $meta_uid, 생성 $meta_created, 지문 $gfp, 공개 키 SHA-256 $gspki"
+    [[ -z ${spki_seen[$gspki]:-} ]] || die 24 "발급 기관 $CA_NS/$gsec과 $CA_NS/${spki_seen[$gspki]}이 같은 공개 키를 쓴다($gspki)"
+    spki_seen[$gspki]=$gsec
+    i=$((i + 1))
+  done
+  say "조건 10 통과: 발급 기관 세대 ${#gens[@]}개의 공개 키가 서로 다르다"
+
+  # 조건 2: 서명하는 발급 기관은 인증서 정확히 한 장(위에서 봄), 지문은 --expect-fp 안, Git 묶음에 있음.
+  local ca_pem=$SCR/ca-$ca_secret.pem signing_fp end
+  [[ -s $ca_pem ]] || die 11 "서명하는 발급 기관 $CA_NS/${ca_secret}을 읽지 않았다"
   signing_fp=$(fp_of "$ca_pem") || exit $?
   in_list "$signing_fp" "${expect_fps[@]}" || die 16 "서명하는 발급 기관 지문이 --expect-fp 목록 밖이다: $signing_fp"
   in_list "$signing_fp" "${bundle_fps[@]}" || die 16 "Git 묶음에 서명하는 발급 기관($signing_fp)이 없다"
