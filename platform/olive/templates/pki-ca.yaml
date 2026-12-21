@@ -10,7 +10,7 @@ ClusterIssuer인 이유: 인증서가 세 네임스페이스에 필요하다. �
 범위는 승인 규칙 플러그인(approver-policy, D-207)이 좁힌다. 플러그인을 켠 클러스터에서 기본 승인자는 네임스페이스 Issuer 요청만 승인하고
 (platform/root/templates/cert-manager.yaml), 이 발급 기관의 요청은 대상마다의 규칙(templates/pki-policy.yaml)과 네임스페이스·SAN·용도·
 isCA·수명·세대가 맞을 때만 승인된다. 맞는 규칙이 없으면 서명되지 않고 멈춘다. 요청에 용도가 없으면 용도 대조를 건너뛰고
-EKU 없는 인증서가 나간다. 남는 길은 올리브 네임스페이스에 Certificate를 만드는 주체뿐이다(아래 직접 배포).
+EKU 없는 인증서가 나간다. 남는 길은 올리브 네임스페이스에 Certificate를 만드는 주체(아래 직접 배포)와 클러스터 관리자의 직접 요청뿐이다.
 이 공존 설정을 시험 클러스터(VM, D-116)의 거절 시험으로 확인하기 전에는 운영에서 pki.enabled를 켜지 않는다. VM은 좁히기 전부터 켜 두었다(D-132).
 이 발급 기관으로 인증서를 받는 길은 셋이고, 규칙 뒤에 남는 것은 아래와 같다.
   직접 배포: Certificate를 선언한다. AppProject apps·data의 허용 목록에는 cert-manager.io가 없다. root와 AppProject platform의 Application,
@@ -18,8 +18,9 @@ EKU 없는 인증서가 나간다. 남는 길은 올리브 네임스페이스에
     올리브 네임스페이스에 Certificate를 만들 때만 그 네임스페이스의 올리브 신원을 받는다. 외부 차트가 설치한 권한은 저장소에서 보이지 않는다.
   간접: cert-manager의 ingress-shim이 Ingress 애너테이션(cluster-issuer, uri-sans, usages)을 읽어 Certificate를 대신 만든다. AppProject apps는 Ingress를 배포한다.
     지금 앱 차트의 Ingress는 임의 애너테이션을 받지 않아 앱 값으로는 이 길이 열리지 않는다. 올리브 네임스페이스 밖이면 고르는 규칙이 없다.
-  CertificateRequest 직접 생성: 만들 권한이 있는 주체가 CSR의 SAN과 요청의 용도·수명을 스스로 정한다. 규칙 사용 권한(use)이 cert-manager
-    컨트롤러 SA에만 있어, 다른 요청자의 요청은 고르는 규칙이 없어 서명되지 않는다.
+  CertificateRequest 직접 생성: 만들 권한이 있는 주체가 CSR의 SAN과 요청의 용도·수명을 스스로 정한다. 규칙 사용 권한(use)은 cert-manager
+    컨트롤러 SA에만 묶여 있어, 생성 권한만 있는 요청자의 요청은 고르는 규칙이 없어 서명되지 않는다. 모든 권한을 가진 클러스터 관리자는
+    use도 가져 직접 만든 요청도 규칙에 걸리고, 내용이 맞으면 승인·발급된다.
 렌더에 보이는 권한·문서·애너테이션이 이 범위를 넓히지 않는지는 CI(tools/ci/olive.ts olive-pki-requesters)가 본다.
 
 세대마다 ClusterIssuer를 따로 두는 이유: leaf의 issuerRef가 세대를 가리키면 activeGeneration을 바꾸는 것으로 leaf가 다시 발급된다.

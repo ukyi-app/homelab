@@ -7,7 +7,7 @@ ledgerCopy.enabled면 사본 작업 leaf의 규칙 olive-tls-ledger-copy도 같�
 leaf와 같은 URI SAN·DNS SAN(감독만)·용도, isCA 아님, 수명 상한(leaf 수명), ECDSA P-256 키만 허용한다. allowed에 적지 않은 칸(commonName,
 subject, IP·이메일 SAN 등)은 요청에 있으면 거절된다. 목록 칸은 부분집합만 허용하고 required가 있는 칸은 비면 거절된다.
 함정: 요청에 용도가 없으면 플러그인이 용도 대조를 건너뛰고, cert-manager는 EKU 없는 인증서를 낸다(EKU가 없으면 TLS 검증이 모든 용도로
-받는다). 남는 길은 올리브 네임스페이스에 Certificate를 만드는 주체뿐이다. 그 주체는 아래 규칙 사용 권한 문단과 같다.
+받는다). 남는 길은 아래 규칙 사용 권한 문단의 주체뿐이다.
 
 닫힌 실패: 플러그인은 고른 규칙이 하나도 없는 요청을 승인도 거절도 하지 않는다. 기본 승인자는 이 클러스터에서 네임스페이스 Issuer만
 승인하도록 좁혀져 있어(platform/root/templates/cert-manager.yaml approveSignerNames) 그런 요청은 서명되지 않은 채 남는다. 다른 네임스페이스,
@@ -17,8 +17,10 @@ subject, IP·이메일 SAN 등)은 요청에 있으면 거절된다. 목록 칸�
 olive-pki-approver)가 본다.
 
 규칙 사용 권한(use)은 cert-manager 컨트롤러 SA 하나에만 준다. Certificate에서 만든 CertificateRequest는 그 SA가 요청자다.
-플러그인은 요청자에게 그 규칙의 use 권한이 있을 때만 규칙을 고르므로, 사람이나 다른 SA가 CertificateRequest를 직접 만들면 고른 규칙이 없어
-서명되지 않는다. 남는 길은 그 네임스페이스에 Certificate를 만들 수 있는 주체(Argo CD, 클러스터 관리자)뿐이다.
+플러그인은 요청자에게 그 규칙의 use 권한이 있을 때만 규칙을 고르므로, CertificateRequest 생성 권한만 있는 사람이나 다른 SA가 요청을 직접
+만들면 고른 규칙이 없어 서명되지 않는다.
+함정: 모든 권한을 가진 클러스터 관리자는 use도 가져, 직접 만든 CertificateRequest도 규칙에 걸리고 내용이 맞으면 승인·서명된다.
+남는 길은 그 네임스페이스에 Certificate를 만들 수 있는 주체(Argo CD, 클러스터 관리자)와 클러스터 관리자의 직접 요청이다.
 함정: 컨트롤러 SA 이름은 cert-manager의 Helm 릴리스 이름(Argo CD Application 이름 cert-manager)에서 나온다. Application 이름을 바꾸면
 이 바인딩이 빈 주체를 가리켜 모든 올리브 요청이 고른 규칙 없이 멈춘다.
 

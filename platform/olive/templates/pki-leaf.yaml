@@ -5,7 +5,7 @@
 감독은 서버 용도만, 실행기·현관·사본 작업은 클라이언트 용도만 받는다(D-55: 실행기·현관이 감독에 먼저 붙는다). 그 인증서로 감독 행세를 하지 못하게 한다.
 dnsNames는 실행기의 OLIVE_SUPERVISOR_SERVER_NAME과 같아야 한다(templates/executor-deployments.yaml).
 rotationPolicy Always: 갱신마다 새 개인 키를 만든다. 발급 기관과 달리 leaf는 갱신해도 신뢰 기준이 바뀌지 않는다.
-issuerRef는 지금 서명하는 세대의 ClusterIssuer다. activeGeneration을 바꾸면 세 leaf가 새 세대로 다시 발급된다(templates/pki-ca.yaml).
+issuerRef는 지금 서명하는 세대의 ClusterIssuer다. activeGeneration을 바꾸면 이 파일의 모든 leaf가 새 세대로 다시 발급된다(templates/pki-ca.yaml).
 내용(수명, 키, 용도, SAN, 발급 기관)은 승인 규칙(templates/pki-policy.yaml)과 같은 helper olive.pki.leaf에서 받는다. 규칙에 맞지 않는 요청은 서명되지 않는다.
 wave 1: 발급 기관과 승인 규칙(wave 0) 뒤, Deployment(wave 2) 앞. 발급되지 않으면 Deployment까지 가지 않는다.
 */}}
