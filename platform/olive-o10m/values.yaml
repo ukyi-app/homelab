@@ -7,9 +7,13 @@
 #      그 Application의 resources-finalizer가 시험 ns와 안의 것을 함께 지운다(platform/root/templates/olive-o10m.yaml).
 #   2. 확인: kubectl get application -n argocd olive-o10m 와 kubectl get namespace olive-o10m-test 가 둘 다 NotFound.
 #      끄는 PR 병합 뒤 노드에서 tools/olive-o10m/node-cgroup.sh gone <파드 UID>(UID는 끄기 전 run.sh status, 같은 UID의 live 기록 필요, 3 전에).
-#   3. 치우는 PR: platform/olive-o10m/, platform/root/templates/olive-o10m.yaml, values.yaml·values-<클러스터>.yaml의 oliveO10m 블록,
-#      tools/olive-o10m/, tools/ci/fixtures/platform/olive-o10m/를 같은 PR에서 지운다. fixture만 남으면 CI가 그 fixture의
-#      차트를 찾지 못해 실패한다. 2를 확인하기 전에 지우지 않는다.
+#   3. 치우는 PR: 아래를 같은 PR에서 모두 지운다. 2를 확인하기 전에 지우지 않는다.
+#      - platform/olive-o10m/, tools/olive-o10m/, tools/ci/fixtures/platform/olive-o10m/. fixture만 남으면 CI가 그 fixture의 차트를 찾지 못해 실패한다.
+#      - platform/root/templates/olive-o10m.yaml, values.yaml·values-<클러스터>.yaml의 oliveO10m 블록, templates/cluster-check.yaml의 oliveO10m 검사.
+#      - tools/ci/main.ts의 "olive-o10m selftest" 단계. 남기면 지운 tools/olive-o10m/selftest.py를 실행해 CI가 실패한다.
+#      - tools/ci/cluster-ip.ts의 CLUSTER_ON 속 oliveO10m과 그 설명, tools/ci/render.ts RootOverlay의 oliveO10m 칸.
+#      지운 뒤 git grep -nE 'oliveO10m|olive-o10m'으로 남은 실행 참조를 본다. 다른 차트 주석이 이 차트를 견줌 대상으로 든 곳은
+#      지운 경로를 가리키지 않게 고치고, 과거 기록(계획·승인 문서)은 그대로 둔다.
 
 # 파드에 넣는 hc. O02·O25 시험과 같은 고정 파일이다. 세 값은 함께 바꾼다.
 hc:
