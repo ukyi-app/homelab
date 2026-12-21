@@ -464,7 +464,7 @@ h database r2-backup ACCESS_KEY_ID; h database r2-backup SECRET_ACCESS_KEY     #
 
 **상태 확인 명령**
 
-관리자의 kubeconfig(`host/install.sh`가 쓴 `~/.kube/<KUBE_CONTEXT>.yaml`)로 돈다. 기대 대상은 `origin/main`을 그 클러스터 값(`platform/root/values-<클러스터>.yaml`)으로 렌더한 결과라, 먼저 `git fetch origin`을 한다. `--expect-fp`는 관리자가 승인한 발급 기관 지문이고 클러스터에서 읽은 값을 넣지 않는다.
+관리자의 kubeconfig(`host/install.sh`가 쓴 `~/.kube/<KUBE_CONTEXT>.yaml`)로 돈다. 기대 대상은 `origin/main`을 그 클러스터 값(`platform/root/values-<클러스터>.yaml`)으로 렌더한 결과라, 먼저 `git fetch origin`을 한다. `--expect-fp`는 관리자가 승인한 발급 기관 지문이고 클러스터에서 읽은 값을 넣지 않는다. 꼴은 `openssl x509 -noout -fingerprint -sha256`이 내는 SHA256 지문(`AB:CD:…`, 콜론으로 나눈 32바이트)이고, 세대 전환 중처럼 승인한 세대가 여럿이면 `--expect-fp`를 세대마다 반복한다. `check`·`check-secrets`의 묶음은 언제나 Git(`cluster.olive.trustBundlePem`)이고 파일 묶음(`--bundle-file`)은 `bundle` 단계만 받는다.
 
 ```bash
 # 1) 클러스터 없이: 승인한 Secret 목록과 렌더의 읽을 대상 대조
@@ -475,10 +475,11 @@ bash tools/olive-pki/status.sh check --cluster vm --expect-fp <승인한 발급 
 bash tools/olive-pki/status.sh check-secrets --cluster vm --expect-fp <승인한 발급 기관 SHA256 지문>
 ```
 
-- **기대 결과:** 종료 코드 0. `targets`는 `결과: 같음`, `check`는 `결과: 통과(읽은 Secret 0개)`, `check-secrets`는 `읽은 Secret 6개`(VM: 발급 기관 하나와 leaf 다섯)와 `결과: 통과`로 끝난다. 0이 아니면 코드가 원인이다(스크립트 머리의 종료 코드 표). 읽기 실패는 11, 렌더와 다른 대상은 19, 승인 목록과 다른 대상은 23이고 23은 첫 Secret 요청 전에 멈춘다.
-- **대상 고정:** 첫 원격 호출 전에 kubeconfig의 API 주소가 다른 클러스터 kubeconfig의 주소와 다른지 보고, 모든 호출에 그 주소와 context(`host/clusters/<클러스터>.env`의 `KUBE_CONTEXT`)를 넘긴다. 노드가 그 파일의 `NODE_NAME` 하나가 아니면 10으로 멈춘다.
+- **기대 결과:** 종료 코드 0. `targets`는 `결과: 같음`, `check`는 `결과: 통과(읽은 Secret 0개)`, `check-secrets`는 `읽은 Secret 6개`(VM: 발급 기관 하나와 leaf 다섯)와 `결과: 통과`로 끝난다. 0이 아니면 코드가 원인이다(스크립트 머리의 종료 코드 표). 읽기 실패는 11, 렌더와 다른 발급 기관·Certificate는 19, 렌더와 다른 신뢰 묶음 ConfigMap(빠짐·더함·내용)은 17이다. 23은 두 자리에서 난다. 첫 Secret 요청 전 대조(승인 목록 = 렌더 = 실제)에서 나면 Secret을 하나도 읽지 않은 것이고, 다 읽은 뒤 대조(읽은 목록 = 승인 목록)에서 나면 메시지가 "다 읽은 뒤 대조"로 시작하고 이미 읽은 목록을 낸다.
+- **대상 고정:** 대상 신원은 `--git-ref`가 아니라 스크립트가 든 작업 트리의 `host/clusters/<클러스터>.env`에서 읽는다. 그 파일은 셸로 실행하지 않고 `KEY="리터럴"` 줄만 읽는다(치환식·중복이면 20). 첫 원격 호출 전에 kubeconfig의 API 주소가 저장소 값으로 만든 기대 주소(VM은 `https://<vm.env NODE_IP>:6443`, [vm.md](vm.md) 3절)와 같은지, 다른 클러스터 kubeconfig의 주소와 다른지 보고, 모든 호출에 기대 주소와 context(`KUBE_CONTEXT`)를 넘긴다. 노드가 그 파일의 `NODE_NAME` 하나가 아니면 10으로 멈춘다.
+- **운영은 거절한다(10).** 운영 kubeconfig의 주소는 호스트(`127.0.0.1`)와 운영자 기기(MagicDNS 이름, 저장소 밖)가 달라 저장소 값으로 기대 주소를 정할 수 없다. 그래서 `check`·`check-secrets --cluster prod`는 kubeconfig를 읽기 전에 10으로 멈춘다. 운영을 켜는 PR이 기대 주소 규칙(`status.sh`의 `expected_server`)과 승인 목록을 함께 더하고 관리자 승인을 받는다.
 - **`check`는 Secret을 요청하지 않는다.** 발급 기관의 남은 기간은 발급 기관 Certificate의 `status.notAfter`로 본다.
-- **`check-secrets`는 관리자 승인을 받고 돌린다. 운영에서 돌리는 것도 매번 관리자 승인이 든다.** 읽는 Secret은 `status.sh`의 `approved_secrets` 목록의 단건 GET뿐이고, 그 목록·렌더의 대상·실제 대상이 셋 다 같을 때만 읽는다. Secret 목록은 어떤 꼴로도 요청하지 않는다. **함정: `-o jsonpath`로 `tls.crt`만 골라도 kubectl은 Secret 전체(`tls.key` 포함)를 받는다(조건 7).** 스크립트는 키를 출력·저장하지 않지만 키는 kubectl 메모리까지 온다. 운영은 인증서 선언이 꺼져 있어 렌더에 leaf가 없고 승인 목록도 비어, `check`·`check-secrets`가 클러스터를 읽기 전에 19로 멈춘다. 운영을 켜는 PR이 운영 목록을 더하고 관리자 승인을 받는다. 차트·클러스터 값이 바뀌어 승인 목록과 렌더가 갈라지면 ci 단계 `olive-pki status`가 실패한다.
+- **`check-secrets`는 관리자 승인을 받고 돌린다. 운영에서 돌리는 것도 매번 관리자 승인이 든다.** 읽는 Secret은 `status.sh`의 `approved_secrets` 목록의 단건 GET뿐이고, 그 목록·렌더의 대상·실제 대상이 셋 다 같을 때만 읽는다. Secret 목록은 어떤 꼴로도 요청하지 않는다. **함정: `-o jsonpath`로 `tls.crt`만 골라도 kubectl은 Secret 전체(`tls.key` 포함)를 받는다(조건 7).** 스크립트는 키를 출력·저장하지 않지만 키는 kubectl 메모리까지 온다. 운영은 인증서 선언이 꺼져 있어 렌더에 leaf가 없고 승인 목록도 비어 있다. **함정: kuberc가 `allow-missing-template-keys`를 끄면 `tls.crt`가 없는 Secret에서 kubectl이 오류 진단에 객체 전체를 낸다.** 스크립트는 누락 허용을 명시하고 Secret 요청의 kubectl 오류 출력을 버려 자체 메시지만 낸다. 차트·클러스터 값이 바뀌어 승인 목록과 렌더가 갈라지면 ci 단계 `olive-pki status`가 실패한다.
 
 **VM 실측(2026-12-21)**
 
