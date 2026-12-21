@@ -33,8 +33,10 @@ restartRule:
 #   variant: shell   command의 대화형 셸. 중계로 셸 명령을 보내는 단계(relay·false-exit·plant·body-term)는 이 변형에서만 돈다.
 #   variant: claude  아래 claude 핀의 고정 파일 /opt/claude/claude를 인자 없이 띄운다(command는 쓰지 않는다). 셸 단계는 거절되고
 #                    claude-ui 단계만 돈다. 두 변형은 Recreate로 서로 다른 파드다(새 파드 UID·새 볼륨·새 장부).
+# 재시작 순서 점검 3절(docs/runbooks-public/olive-restart-check.md)은 shell로 켜고, 끄는 PR이 claude로 되돌린다.
+# 이 값은 클러스터 공용이라 shell인 동안 운영 cluster.oliveO10m.enabled는 false여야 한다.
 body:
-  variant: claude
+  variant: shell
   command: ["/bin/bash", "-i"]
 
 # claude 변형의 Claude Code. 공식 배포처의 버전별 고정 파일이다(GPG 서명된 manifest.json의 platforms.linux-x64-musl, D-48).
