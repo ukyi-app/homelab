@@ -28,9 +28,7 @@
 # KUBE_CONTEXT다. 첫 네트워크 호출 전에 그 kubeconfig의 API 주소가 저장소 값으로 만든 기대 주소(expected_server)와 같은지, 다른 클러스터
 # kubeconfig의 주소와 다른지 보고, 모든 호출에 --server로 기대 주소를 넘긴다. 노드 목록이 NODE_NAME 하나가 아니면 멈춘다. 기대 주소를
 # 저장소 값으로 정할 수 없는 클러스터(운영)는 check·check-secrets를 거절한다. 임의 kubeconfig는 받지 않는다.
-# kubectl은 호출마다 끝난다. 예외는 check-secrets의 Secret 메타데이터 읽기 하나다: kubectl get은 Accept를 고를 수 없어(-o 형식은 받은 뒤에
-# 고른다) 메타데이터 전용 GET(Accept as=PartialObjectMetadata)을 kubectl proxy로 보낸다. proxy는 그 읽기 동안만 임시 폴더(0700)의 유닉스
-# 소켓에서 돌고, 받는 경로는 승인 목록의 발급 기관 Secret 단건뿐(--accept-paths), 쓰기 메서드는 거절한다. 띄운 pid로 끝내고 종료 트랩도 끝낸다.
+# 이 스크립트는 kubectl proxy 같은 오래 도는 프로세스를 띄우지 않는다. kubectl은 호출마다 끝난다.
 #
 # 시험(status.test.sh)은 PATH 앞의 가짜 kubectl로 응답을 준다. 이 스크립트에는 가짜 응답 분기가 없고, PKI_STATUS_로 시작하는 환경 변수가
 # 있으면 아무것도 하기 전에 거절한다. 남은 시험용 변수로 실제 검사를 건너뛰고 0으로 끝나는 길을 두지 않기 위해서다.
@@ -43,7 +41,7 @@
 #   22 발급 기관 Secret 읽기 권한 없음
 #   23 승인 목록과 렌더·실제 대상이 다름. 첫 Secret 요청 전 대조(승인 목록 = 렌더 = 실제)와 다 읽은 뒤 대조(읽은 목록 = 승인 목록) 둘 다 23이다.
 #      앞의 것이면 Secret을 하나도 읽지 않았고, 뒤의 것이면 메시지의 "다 읽은 뒤"와 함께 읽은 목록을 낸다
-#   24 발급 기관 세대 둘 이상이 같은 공개 키(SPKI)를 쓴다   25 렌더의 발급 기관 Secret이 클러스터에 없다(메타데이터 GET이 404)
+#   24 발급 기관 세대 둘 이상이 같은 공개 키(SPKI)를 쓴다   25 렌더의 발급 기관 Secret이 클러스터에 없다(단건 GET이 NotFound)
 #   26 승인 규칙(CertificateRequestPolicy) 목록이나 spec.selector.issuerRef가 렌더와 다름
 #   27 leaf의 최신 CertificateRequest가 승인 규칙 플러그인 말고 다른 승인자에게 승인됨(Approved 사유가 policy.cert-manager.io가 아님)
 #   28 leaf의 최신 CertificateRequest가 거절됨(Denied)   29 leaf의 최신 CertificateRequest에 승인도 거절도 없음(고르는 규칙 없음)
@@ -59,7 +57,6 @@ OLIVE_SELECTOR=app.kubernetes.io/part-of=olive
 OLIVE_PKI_SELECTOR=app.kubernetes.io/part-of=olive,app.kubernetes.io/component=pki
 TRUST_KEY=ca-bundle.pem
 POLICY_REASON=policy.cert-manager.io
-META_ACCEPT='application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1'
 
 # 관리자가 단건 GET을 승인한 Secret(ns/이름). check-secrets는 Git 렌더와 실제 대상이 이 목록과 정확히 같을 때만 읽는다.
 # 인자로 넓어지지 않게 코드에 둔다. 차트·클러스터 값이 바뀌어 렌더와 갈라지면 status.test.sh의 targets 시험이 실패한다.
@@ -108,13 +105,13 @@ kc_args() {
     # 함정: jsonpath로 한 칸만 골라도 kubectl은 Secret 전체(tls.key 포함)를 받는다. 승인 목록 대조(tls_crt) 뒤에만 부른다.
     # 함정: kuberc가 get의 allow-missing-template-keys를 false로 두면 tls.crt가 없을 때 kubectl이 오류 진단에 객체 전체(tls.key 포함)를
     # stderr로 낸다. 누락 허용을 명시하고, tls_crt는 이 호출의 stderr를 버린다.
-    tls-crt) reply=(-n "$2" get secret "$3" -o 'jsonpath={.data.tls\.crt}' --allow-missing-template-keys=true) ;;
+    # UID·생성 시각은 같은 응답의 metadata에서 고른다(같은 Secret을 두 번 받지 않는다). --ignore-not-found: NotFound면 빈 출력에 0으로
+    # 끝나 "없음"을 stderr 없이 다른 실패와 가른다. 있는 Secret은 언제나 UID가 있어 구분자 '|' 둘이 찍힌다(base64·UID·시각에 없는 글자).
+    tls-crt) reply=(-n "$2" get secret "$3" -o 'jsonpath={.metadata.uid}|{.metadata.creationTimestamp}|{.data.tls\.crt}' --allow-missing-template-keys=true --ignore-not-found) ;;
     trust) reply=(get configmaps -A -l "$OLIVE_SELECTOR" -o json) ;;
     # 승인 규칙은 라벨로 거르지 않는다. 라벨 없는 규칙도 올리브 발급 기관을 고를 수 있다(아래 조건 11 대조).
     policies) reply=(get certificaterequestpolicies.policy.cert-manager.io -o json) ;;
     requests) reply=(get certificaterequests.cert-manager.io -A -o json) ;;
-    # Secret 메타데이터 전용(머리 주석의 예외). $2 소켓, $3 받는 경로 정규식.
-    proxy) reply=(proxy --unix-socket "$2" --accept-paths "$3" --reject-methods '^(POST|PUT|PATCH|DELETE)$') ;;
     *) die 2 "알 수 없는 읽기 이름: $1" ;;
   esac
 }
@@ -135,7 +132,7 @@ kc() {
 rd() {
   local out=$1
   shift
-  [[ $1 != tls-crt && $1 != proxy ]] || die 2 "Secret과 proxy는 rd로 읽지 않는다"
+  [[ $1 != tls-crt ]] || die 2 "Secret은 rd로 읽지 않는다"
   kc_args "$@"
   kc "${reply[@]}" >"$out" || die 11 "읽기 실패: kubectl ${reply[*]}"
 }
@@ -200,18 +197,7 @@ esac
 
 # 함정: 트랩을 mktemp보다 먼저 건다. 폴더를 만든 뒤 트랩 전에 신호가 오면 폴더가 남는다.
 SCR=
-proxy_pid=
-proxy_stop() {
-  if [[ -n ${proxy_pid:-} ]]; then
-    kill "$proxy_pid" 2>/dev/null || true
-    wait "$proxy_pid" 2>/dev/null || true
-    proxy_pid=
-  fi
-}
-cleanup() {
-  proxy_stop
-  if [[ -n ${SCR:-} && -d $SCR ]]; then find "$SCR" -mindepth 1 -delete && rmdir -- "$SCR"; fi
-}
+cleanup() { if [[ -n ${SCR:-} && -d $SCR ]]; then find "$SCR" -mindepth 1 -delete && rmdir -- "$SCR"; fi; }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -283,68 +269,28 @@ dur_s() {
   printf '%s\n' "$total"
 }
 
-# tls_crt <ns> <secret> <출력 파일>: 승인 목록과 대조한 뒤에만 Secret 단건을 읽고 tls.crt 한 칸만 PEM으로 쓴다.
+# tls_crt <ns> <secret> <출력 파일>: 승인 목록과 대조한 뒤에만 Secret 단건을 한 번 읽어 tls.crt 한 칸만 PEM으로 쓰고, 같은 응답의
+# metadata.uid·creationTimestamp를 전역 sec_uid·sec_created에 둔다. 0 읽음, 3 없음(NotFound). 그 밖의 실패는 11로 멈춘다.
 # 개인 키 모양인지는 디스크에 쓰기 전에 본다.
+# 함정: 부르는 쪽이 "tls_crt ... || rc=$?"로 부르면 이 함수 안에서는 set -e가 꺼진다. 실패 길은 모두 die를 직접 부른다.
 read_secrets=()
+sec_uid=
+sec_created=
 tls_crt() {
-  local ns=$1 sec=$2 out=$3 b64 pem
+  local ns=$1 sec=$2 out=$3 got b64 pem re='^([^|]*)\|([^|]*)\|([^|]*)$'
   in_list "$ns/$sec" "${approved[@]}" || die 23 "관리자가 승인한 목록 밖의 Secret: $ns/$sec"
   kc_args tls-crt "$ns" "$sec"
   # stderr는 버린다(kc_args tls-crt의 함정). 실패 원인은 원문 대신 이 메시지만 낸다.
-  b64=$(kc "${reply[@]}" 2>/dev/null) || die 11 "읽기 실패: Secret $ns/$sec (kubectl 오류 출력은 Secret 내용을 담을 수 있어 내지 않는다)"
+  got=$(kc "${reply[@]}" 2>/dev/null) || die 11 "읽기 실패: Secret $ns/$sec (kubectl 오류 출력은 Secret 내용을 담을 수 있어 내지 않는다)"
+  [[ -n $got ]] || return 3
   read_secrets+=("$ns/$sec")
+  [[ $got =~ $re ]] || die 11 "Secret $ns/${sec}의 응답 모양이 다르다(내용은 내지 않는다)"
+  sec_uid=${BASH_REMATCH[1]} sec_created=${BASH_REMATCH[2]} b64=${BASH_REMATCH[3]}
+  [[ -n $sec_uid && -n $sec_created ]] || die 12 "Secret $ns/${sec}에 UID나 생성 시각이 없다"
   [[ -n $b64 ]] || die 12 "Secret $ns/${sec}에 tls.crt가 비었거나 없다"
   pem=$(printf '%s' "$b64" | base64 -d 2>/dev/null) || die 13 "Secret $ns/${sec}의 tls.crt가 base64가 아니다"
   [[ $pem != *'PRIVATE KEY'* ]] || die 18 "Secret $ns/${sec}의 tls.crt에 개인 키 모양의 블록이 있다"
-  printf '%s\n' "$pem" >"$out"
-}
-
-# proxy_start <받을 Secret...>: 메타데이터 읽기용 kubectl proxy를 임시 폴더의 소켓에 띄운다(머리 주석의 예외). 받는 경로는 인자로 준
-# 승인 목록 Secret의 단건 경로뿐이다. 준비는 proxy가 "Starting to serve on <소켓>"을 낼 때까지 횟수로 기다린다.
-# 함정: 함수(kc)를 &로 띄우면 $!가 서브셸이라 kill이 kubectl에 닿지 않는다. kubectl을 바로 띄운다.
-proxy_sock=
-proxy_start() {
-  [[ -n $kc_server ]] || die 10 "대상 주소를 고정하기 전에 proxy를 띄우려 했다"
-  [[ -z $proxy_pid ]] || die 11 "proxy가 이미 떠 있다"
-  local p re='' i
-  for p in "$@"; do
-    in_list "$p" "${approved[@]}" || die 23 "관리자가 승인한 목록 밖의 Secret: $p"
-    re+="${re:+|}/api/v1/namespaces/${p%%/*}/secrets/${p#*/}"
-  done
-  [[ -n $re ]] || die 11 "메타데이터로 읽을 Secret이 없다"
-  proxy_sock=$SCR/kube.sock
-  kc_args proxy "$proxy_sock" "^($re)$"
-  kubectl --kubeconfig "$kc_cfg" --context "$kc_ctx" --server "$kc_server" "${reply[@]}" >"$SCR/proxy.log" 2>&1 &
-  proxy_pid=$!
-  for ((i = 0; i < 200; i++)); do
-    if grep -qxF "Starting to serve on $proxy_sock" "$SCR/proxy.log"; then return 0; fi
-    kill -0 "$proxy_pid" 2>/dev/null || die 11 "kubectl proxy가 끝났다: $(head -c 2000 "$SCR/proxy.log")"
-    sleep 0.05
-  done
-  die 11 "kubectl proxy가 준비되지 않았다(${i}번 확인)"
-}
-
-# meta_secret <ns> <이름>: Secret 메타데이터만 받아 전역 meta_uid·meta_created에 둔다. 0 있음, 3 없음(404). 그 밖은 11로 멈춘다.
-# 응답은 디스크에 쓰지 않는다. 메타데이터 종류가 아니면(서버가 본문째 보냈으면) 내용을 내지 않고 멈춘다.
-meta_uid=
-meta_created=
-meta_secret() {
-  local ns=$1 sec=$2 resp code body m
-  in_list "$ns/$sec" "${approved[@]}" || die 23 "관리자가 승인한 목록 밖의 Secret: $ns/$sec"
-  [[ -n $proxy_pid ]] || die 11 "proxy 없이 메타데이터를 읽으려 했다"
-  resp=$(curl -sS --max-time 30 --unix-socket "$proxy_sock" -H "Accept: $META_ACCEPT" -w '\n%{http_code}' \
-    "http://localhost/api/v1/namespaces/$ns/secrets/$sec" 2>/dev/null) || die 11 "메타데이터 요청 실패: Secret $ns/$sec"
-  code=${resp##*$'\n'} body=${resp%$'\n'*}
-  case $code in
-    200) ;;
-    404) return 3 ;;
-    *) die 11 "메타데이터 요청 실패(HTTP $code): Secret $ns/$sec" ;;
-  esac
-  m=$(jq -r 'if .kind == "PartialObjectMetadata" and .apiVersion == "meta.k8s.io/v1" then "\(.metadata.uid // "")\u001f\(.metadata.creationTimestamp // "")" else "UNEXPECTED" end' \
-    <<<"$body" 2>/dev/null) || die 11 "메타데이터 응답을 읽지 못함: Secret $ns/$sec"
-  [[ $m != UNEXPECTED ]] || die 11 "메타데이터가 아닌 응답: Secret $ns/$sec (내용은 내지 않는다)"
-  IFS=$'\x1f' read -r meta_uid meta_created <<<"$m"
-  [[ -n $meta_uid && -n $meta_created ]] || die 12 "Secret $ns/${sec}의 메타데이터에 UID나 생성 시각이 없다"
+  printf '%s\n' "$pem" >"$out" || die 11 "임시 파일을 쓰지 못함: ${out##*/}"
 }
 
 # git_sha: REF를 커밋으로 푼다. 이 스크립트가 든 저장소에서 읽는다.
@@ -551,7 +497,6 @@ cmd_targets() {
 cmd_check() {
   local with_secrets=$1 x
   for x in openssl jq yq git helm kubectl; do command -v "$x" >/dev/null || die 11 "도구 없음: $x"; done
-  [[ $with_secrets != secrets ]] || command -v curl >/dev/null || die 11 "도구 없음: curl(Secret 메타데이터 읽기)"
   git_sha
   load_cluster_env
   render_expect
@@ -753,36 +698,23 @@ cmd_check() {
     say "조건 7 확인: 이 주체는 $CA_NS/$gsec get 권한이 있다. 같은 권한으로 tls.key도 읽을 수 있는 주체다"
   done
 
-  # 쓰는 절차 조건 3·10: 세대마다 Secret의 UID·생성 시각(메타데이터 전용), 인증서 지문, 공개 키(SPKI) SHA-256. 세대끼리 공개 키가 같으면
+  # 쓰는 절차 조건 3·10: 세대마다 Secret의 UID·생성 시각, 인증서 지문, 공개 키(SPKI) SHA-256. 세대끼리 공개 키가 같으면
   # 새 세대가 옛 키로 만들어진 것이다(rotationPolicy Never는 같은 이름 Secret에 남은 키를 다시 쓴다). 키가 달라도 새로 만든 키라는 증거는
   # 아니다. 그 판단은 UID·생성 시각을 시작 기록과 대조하는 절차가 한다(rotate.md 3i 조건 10).
-  # 메타데이터를 먼저 읽어 "없음"(25)을 본문 읽기 실패(11)와 가른다. 본문 읽기는 Secret 내용이 섞일 수 있어 kubectl 오류를 버린다.
-  local -a gpaths=()
-  for line in "${gens[@]}"; do gpaths+=("$CA_NS/${line%%$'\x1f'*}"); done
-  proxy_start "${gpaths[@]}"
-  local -a gmeta=()
-  for line in "${gens[@]}"; do
-    gsec=${line%%$'\x1f'*}
-    rc=0
-    meta_secret "$CA_NS" "$gsec" || rc=$?
-    ((rc != 3)) || die 25 "렌더의 발급 기관 Secret $CA_NS/$gsec이 클러스터에 없다(메타데이터 GET 404)"
-    gmeta+=("$meta_uid"$'\x1f'"$meta_created")
-  done
-  proxy_stop
-  local n gfp gspki i=0
+  local n gfp gspki
   local -A spki_seen=()
   for line in "${gens[@]}"; do
     gsec=${line%%$'\x1f'*} gname=${line#*$'\x1f'}
-    tls_crt "$CA_NS" "$gsec" "$SCR/ca-$gsec.pem"
+    rc=0
+    tls_crt "$CA_NS" "$gsec" "$SCR/ca-$gsec.pem" || rc=$?
+    ((rc != 3)) || die 25 "렌더의 발급 기관 Secret $CA_NS/$gsec이 클러스터에 없다(단건 GET NotFound)"
     n=$(pem_certs "$SCR/ca-$gsec.pem") || exit $?
     [[ $n == 1 ]] || die 13 "발급 기관 $CA_NS/${gsec}의 tls.crt가 인증서 한 장이 아니다(${n}장)"
     gfp=$(fp_of "$SCR/ca-$gsec.pem") || exit $?
     gspki=$(spki_of "$SCR/ca-$gsec.pem") || exit $?
-    IFS=$'\x1f' read -r meta_uid meta_created <<<"${gmeta[i]}"
-    say "  세대 $gname ($CA_NS/$gsec): UID $meta_uid, 생성 $meta_created, 지문 $gfp, 공개 키 SHA-256 $gspki"
+    say "  세대 $gname ($CA_NS/$gsec): UID $sec_uid, 생성 $sec_created, 지문 $gfp, 공개 키 SHA-256 $gspki"
     [[ -z ${spki_seen[$gspki]:-} ]] || die 24 "발급 기관 $CA_NS/$gsec과 $CA_NS/${spki_seen[$gspki]}이 같은 공개 키를 쓴다($gspki)"
     spki_seen[$gspki]=$gsec
-    i=$((i + 1))
   done
   say "조건 10 통과: 발급 기관 세대 ${#gens[@]}개의 공개 키가 서로 다르다"
 
@@ -804,7 +736,9 @@ cmd_check() {
   [[ -z $leaf_txt ]] || mapfile -t leaf_list <<<"$leaf_txt"
   for line in "${leaf_list[@]}"; do
     IFS=$'\x1f' read -r lns lname lsec ldur _ <<<"$line"
-    tls_crt "$lns" "$lsec" "$SCR/leaf.pem"
+    rc=0
+    tls_crt "$lns" "$lsec" "$SCR/leaf.pem" || rc=$?
+    ((rc != 3)) || die 11 "leaf Secret $lns/$lsec이 클러스터에 없다(단건 GET NotFound)"
     n=$(pem_certs "$SCR/leaf.pem") || exit $?
     [[ $n == 1 ]] || die 13 "leaf $lns/${lsec}의 tls.crt가 인증서 한 장이 아니다(${n}장)"
     v=$(openssl verify -no-CApath -no-CAstore -CAfile "$ca_pem" "$SCR/leaf.pem" 2>&1) || die 14 "leaf $lns/${lsec}이 발급 기관 $issuer 한 장으로 검증되지 않는다: $v"

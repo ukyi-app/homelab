@@ -2,8 +2,7 @@
 # tools/olive-pki/status.sh의 시험. ci(단계 olive-pki status)가 부른다. 클러스터·네트워크 없이 돈다.
 #   클러스터 응답은 PATH 앞의 가짜 kubectl이 준다. 응답 모양은 시험 클러스터에서 읽은 실제 응답(fixtures/, Certificate·ClusterIssuer·
 #   신뢰 묶음 ConfigMap·CertificateRequest·CertificateRequestPolicy 목록, cert-manager v1.21.3·approver-policy v0.29.0)이고, 시험용
-#   발급 기관·leaf 인증서를 넣었다. Secret 메타데이터 읽기의 kubectl proxy는 가짜 kubectl이 준비 줄만 내고 sleep으로 버티며,
-#   그 요청은 PATH 앞의 가짜 curl이 URL 글자로 응답 파일(meta-*)을 찾아 답한다(Accept가 메타데이터 전용이 아니면 Secret 본문 모양을 낸다). 시험 키는 임시 폴더에서 만들고 인증서를 낸 뒤 바로 지운다.
+#   발급 기관·leaf 인증서를 넣었다. 시험 키는 임시 폴더에서 만들고 인증서를 낸 뒤 바로 지운다.
 #   가짜 kubectl은 config view만 로컬로 답하고, 그 밖의 호출은 앞 여섯 인자가 고정 꼴(--kubeconfig·--context·--server)인지 본 뒤
 #   나머지 인자 글자 그대로를 키로 응답 파일을 찾는다. 응답 파일 이름은 아래 A_* 글자에서 나와, status.sh가 요청 인자를 바꾸면 시험이 실패한다.
 #   기대 대상과 Git 묶음은 격리된 시험용 Git 저장소(TR)에서 온다: HEAD의 platform/root·platform/olive·host/clusters와 지금 작업 트리의
@@ -78,24 +77,15 @@ A_ISS='get clusterissuers.cert-manager.io -l app.kubernetes.io/part-of=olive,app
 A_CERTS='get certificates.cert-manager.io -A -o json'
 A_TRUST='get configmaps -A -l app.kubernetes.io/part-of=olive -o json'
 A_CANI='auth can-i get secret/olive-internal-ca-g1 -n cert-manager'
-a_sec() { printf -- '-n %s get secret %s -o jsonpath={.data.tls\\.crt} --allow-missing-template-keys=true' "$1" "$2"; }
+a_sec() { printf -- '-n %s get secret %s -o jsonpath={.metadata.uid}|{.metadata.creationTimestamp}|{.data.tls\\.crt} --allow-missing-template-keys=true --ignore-not-found' "$1" "$2"; }
 A_POL='get certificaterequestpolicies.policy.cert-manager.io -o json'
 A_CR='get certificaterequests.cert-manager.io -A -o json'
 A_CANI2='auth can-i get secret/olive-internal-ca-g2 -n cert-manager'
-META_ACCEPT='application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1'
-# a_meta <ns> <이름>: Secret 메타데이터 요청 URL(가짜 curl 응답 파일의 키).
-a_meta() { printf 'http://localhost/api/v1/namespaces/%s/secrets/%s' "$1" "$2"; }
-# meta_ok <응답 폴더> <ns> <이름> <UID> <생성 시각>: 200 PartialObjectMetadata 응답(API v1.36 모양).
-meta_ok() {
-  local k
-  k=$(fk "$1" "meta-$(a_meta "$2" "$3")")
-  jq -nc --arg ns "$2" --arg n "$3" --arg u "$4" --arg t "$5" '{kind: "PartialObjectMetadata", apiVersion: "meta.k8s.io/v1",
-    metadata: {name: $n, namespace: $ns, uid: $u, resourceVersion: "4242", creationTimestamp: $t,
-      labels: {"controller.cert-manager.io/fao": "true"},
-      annotations: {"cert-manager.io/certificate-name": $n, "cert-manager.io/issuer-kind": "Issuer", "cert-manager.io/issuer-name": "olive-ca-bootstrap"},
-      managedFields: [{manager: "cert-manager-certificates-issuing", operation: "Update", apiVersion: "v1", time: $t, fieldsType: "FieldsV1", fieldsV1: {}}]}}' >"$k.out"
-  echo 200 >"$k.code"
-}
+# sec_resp <UID> <생성 시각> <PEM 파일>: a_sec 요청의 출력. 실제 kubectl v1.36.8이 있는 Secret에 내는 꼴 "UID|생성 시각|tls.crt base64"다.
+# 없는 Secret(NotFound)에는 --ignore-not-found로 빈 출력에 종료 0이다.
+sec_resp() { printf '%s|%s|%s' "$1" "$2" "$(b64 "$3")"; }
+CA_UID=0f6c2b1e-7d1a-4c55-9a43-5b8f0d2e9a11
+CA_CREATED=2026-12-18T07:28:19Z
 
 mk_ca ca 3650
 mk_ca other 3650
@@ -114,9 +104,8 @@ cp "$REAL/clusterissuers.json" "$(fk "$base" "$A_ISS").out"
 cp "$REAL/certificates.json" "$(fk "$base" "$A_CERTS").out"
 cp "$REAL/certificaterequestpolicies.json" "$(fk "$base" "$A_POL").out"
 cp "$REAL/certificaterequests.json" "$(fk "$base" "$A_CR").out"
-meta_ok "$base" cert-manager olive-internal-ca-g1 0f6c2b1e-7d1a-4c55-9a43-5b8f0d2e9a11 2026-12-18T07:28:19Z
 echo yes >"$(fk "$base" "$A_CANI").out"
-b64 "$W/ca.pem" >"$(fk "$base" "$(a_sec cert-manager olive-internal-ca-g1)").out"
+sec_resp "$CA_UID" "$CA_CREATED" "$W/ca.pem" >"$(fk "$base" "$(a_sec cert-manager olive-internal-ca-g1)").out"
 rows=$(jq -r '.items[] | select(.spec.issuerRef.kind == "ClusterIssuer") | [.metadata.namespace, .spec.secretName, .spec.uris[0]] | @tsv' "$REAL/certificates.json")
 mapfile -t leaf_rows <<<"$rows"
 [[ ${#leaf_rows[@]} == 5 ]] || die "녹화한 leaf 수가 5가 아니다: ${#leaf_rows[@]}"
@@ -125,7 +114,7 @@ for row in "${leaf_rows[@]}"; do
   IFS=$'\t' read -r ns sec uri <<<"$row"
   i=$((i + 1))
   mk_leaf "leaf$i" ca "$uri"
-  b64 "$W/leaf$i.pem" >"$(fk "$base" "$(a_sec "$ns" "$sec")").out"
+  sec_resp "$(printf '9d8e7f60-0000-4000-8000-%012d' "$i")" 2026-12-18T07:30:00Z "$W/leaf$i.pem" >"$(fk "$base" "$(a_sec "$ns" "$sec")").out"
   printf '%s %s\n' "$ns" "$sec" >"$W/leaf$i.where"
 done
 mk_leaf leafother other spiffe://olive.internal/ns/olive-diagnosis/executor/diagnosis
@@ -183,7 +172,7 @@ sed 's#^        cert-manager/olive-internal-ca-g1 \\$#&\n        cert-manager/ol
 FAKE_HOME=$W/home
 mkdir -p "$FAKE_HOME/.kube" "$W/kshim"
 : >"$FAKE_HOME/.kube/homelab-vm.yaml"
-export KC_LOG=$W/kc.log KC_LOCAL_LOG=$W/kc-local.log KC_SERVERS=$W/kc-servers CURL_LOG=$W/curl.log KC_PROXY_PIDS=$W/proxy.pids
+export KC_LOG=$W/kc.log KC_LOCAL_LOG=$W/kc-local.log KC_SERVERS=$W/kc-servers
 export KC_WANT_CFG=$FAKE_HOME/.kube/homelab-vm.yaml KC_WANT_SRV=https://192.168.122.10:6443
 vm_servers() { printf '%s %s\n' "$KC_WANT_CFG" "$KC_WANT_SRV" >"$KC_SERVERS"; }
 vm_servers
@@ -201,7 +190,6 @@ vm_servers
     'fi' \
     'shift 6' \
     'printf "%s\n" "$*" >>"$KC_LOG"' \
-    'if [[ $1 == proxy ]]; then printf "%s\n" "$$" >>"$KC_PROXY_PIDS"; printf "Starting to serve on %s\n" "$3"; exec sleep 300; fi' \
     'k=$KC_FAKE/$(key_of "$*")' \
     '[[ ! -e $k.err ]] || cat -- "$k.err" >&2' \
     '[[ -e $k.out ]] || { printf "가짜 응답 없음: %s\n" "$*" >&2; exit 97; }' \
@@ -210,24 +198,6 @@ vm_servers
     'exit "$rc"'
 } >"$W/kshim/kubectl"
 chmod +x "$W/kshim/kubectl"
-# 가짜 curl: status.sh의 메타데이터 요청 꼴만 받는다. 응답은 KC_FAKE의 meta-<URL 키>.out(본문)·.code(HTTP 상태)이고, 파일이 없으면
-# 연결 실패(7)다. Accept가 메타데이터 전용이 아니면 Secret 본문 모양을 내 status.sh가 그것을 거르는지 보게 한다.
-{
-  echo '#!/usr/bin/env bash'
-  declare -f key_of
-  printf '%s\n' \
-    'accept= url= w= sock=' \
-    'while (($#)); do case $1 in -sS) shift ;; --max-time) shift 2 ;; --unix-socket) sock=$2; shift 2 ;; -H) accept=${2#Accept: }; shift 2 ;; -w) w=$2; shift 2 ;; http://*) url=$1; shift ;; *) printf "모르는 curl 인자: %s\n" "$1" >&2; exit 98 ;; esac; done' \
-    'printf "%s %s %s\n" "$accept" "$url" "$w" >>"$CURL_LOG"' \
-    '[[ -n $sock ]] || exit 98' \
-    'k=$KC_FAKE/$(key_of "meta-$url")' \
-    '[[ -e $k.out ]] || { echo "curl: (7) Failed to connect" >&2; exit 7; }' \
-    'if [[ $accept != "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1" ]]; then printf "%s" "{\"kind\":\"Secret\",\"apiVersion\":\"v1\",\"data\":{\"tls.key\":\"PKITEST-WRONG-ACCEPT\"}}"; printf "\n200"; exit 0; fi' \
-    'cat -- "$k.out"' \
-    'printf "\n%s" "$(<"$k.code")"'
-} >"$W/kshim/curl"
-chmod +x "$W/kshim/curl"
-
 # run <이름> <기대 코드(17|19처럼 여럿 가능)> <기대 문구(빈 값이면 보지 않음)> <설명> -- <status.sh 인자...>
 # 시험 대상은 SUBJ(기본 TR의 status.sh), 가짜 응답 폴더는 FAKE, PATH 앞 jq shim 폴더는 JQSHIM으로 준다. 사례마다 호출 기록을 비운다.
 OUT=
@@ -237,8 +207,6 @@ run() {
   shift 5
   : >"$KC_LOG"
   : >"$KC_LOCAL_LOG"
-  : >"$CURL_LOG"
-  : >"$KC_PROXY_PIDS"
   OUT=$(PATH=${JQSHIM:+$JQSHIM:}$W/kshim:$PATH HOME=$FAKE_HOME KC_FAKE=${FAKE:-$W/nofake} \
     JQ_FAIL_ARGS=${JQ_FAIL_ARGS:-} JQ_AFTER_ARGS=${JQ_AFTER_ARGS:-} JQ_AFTER_NTH=${JQ_AFTER_NTH:-0} JQ_AFTER_COUNT=$W/jq-after.count \
     bash "$SUBJ" "$@" 2>&1) && rc=0 || rc=$?
@@ -251,13 +219,6 @@ run() {
   else
     pass "$name: $what"
   fi
-  # 띄운 proxy(가짜는 sleep)가 남으면 실패로 보고, 이 사례가 띄운 pid만 끝낸다.
-  local p
-  while read -r p; do
-    [[ -n $p && -e /proc/$p ]] || continue
-    fail "$name: kubectl proxy(pid $p)가 끝나지 않고 남았다"
-    kill "$p" 2>/dev/null || true
-  done <"$KC_PROXY_PIDS"
 }
 # no_remote <이름>: 방금 사례가 원격 kubectl 호출을 하지 않았는지.
 no_remote() { if [[ -s $KC_LOG ]]; then fail "$1: 원격 kubectl 호출이 있다: $(head -n 1 "$KC_LOG")"; else pass "$1: 원격 kubectl 호출 0건"; fi; }
@@ -356,29 +317,16 @@ want=$(for p in cert-manager/olive-internal-ca-g1 app-homelab-bot/olive-front-do
   a_sec "${p%/*}" "${p#*/}"
   echo
 done | sort)
-if [[ $got == "$want" ]]; then pass "F0r: Secret 요청은 승인한 여섯의 단건 GET뿐(누락 허용 명시)"; else
+if [[ $got == "$want" ]]; then pass "F0r: Secret 요청은 승인한 여섯의 단건 GET 한 번씩(누락 허용·NotFound 빈 출력 명시)"; else
   fail "F0r: Secret 요청이 승인 목록과 다름"
   printf '%s\n' "$got" >&2
 fi
-# 메타데이터 요청: 발급 기관 Secret 하나에 Accept 메타데이터 전용, proxy는 그 경로만 받고 쓰기 메서드를 거절한다.
-# -w의 \n은 curl이 줄바꿈으로 푸는 글자 그대로 넘어간다.
-want="$META_ACCEPT $(a_meta cert-manager olive-internal-ca-g1) "'\n%{http_code}'
-if [[ $(<"$CURL_LOG") == "$want" ]]; then pass "F0m: 메타데이터 요청은 발급 기관 Secret 단건 하나, Accept as=PartialObjectMetadata"; else
-  fail "F0m: 메타데이터 요청이 기대와 다름"
-  cat "$CURL_LOG" >&2
-fi
-got=$(grep '^proxy ' "$KC_LOG" | sed 's#--unix-socket [^ ]*#--unix-socket SOCK#' || true)
-want="proxy --unix-socket SOCK --accept-paths ^(/api/v1/namespaces/cert-manager/secrets/olive-internal-ca-g1)$ --reject-methods ^(POST|PUT|PATCH|DELETE)$"
-if [[ $got == "$want" ]]; then pass "F0p: proxy는 승인한 발급 기관 Secret 경로만 받고 쓰기 메서드를 거절"; else
-  fail "F0p: proxy 인자가 기대와 다름"
-  printf '%s\n' "$got" >&2
-fi
-if [[ $OUT == *"UID 0f6c2b1e-7d1a-4c55-9a43-5b8f0d2e9a11, 생성 2026-12-18T07:28:19Z"* ]]; then pass "F0u: 세대 Secret의 UID·생성 시각을 낸다"; else fail "F0u: UID·생성 시각 줄이 없다"; fi
+if [[ $OUT == *"UID $CA_UID, 생성 $CA_CREATED"* ]]; then pass "F0u: 세대 Secret의 UID·생성 시각을 낸다(같은 단건 GET 응답에서)"; else fail "F0u: UID·생성 시각 줄이 없다"; fi
 FAKE=$(variant f0n)
 rm -f -- "$FAKE"/*secret* "$(fk "$FAKE" "$A_CANI").out"
 run F0n 0 "읽은 Secret 0개" "check는 Secret을 읽지 않음(can-i·Secret 가짜 응답을 지운 폴더)" -- check "${C[@]}" --expect-fp "$CA_FP"
 want=$(printf '%s\n' "$A_NODES" "$A_ISS" "$A_CERTS" "$A_TRUST" "$A_POL" "$A_CR")
-if [[ $(<"$KC_LOG") == "$want" && ! -s $CURL_LOG ]]; then pass "F0nr: check의 원격 호출은 nodes·issuers·certs·trust·승인 규칙·요청 여섯 건뿐, 메타데이터 요청 0건"; else
+if [[ $(<"$KC_LOG") == "$want" ]]; then pass "F0nr: check의 원격 호출은 nodes·issuers·certs·trust·승인 규칙·요청 여섯 건뿐"; else
   fail "F0nr: check의 원격 호출이 기대와 다름"
   cat "$KC_LOG" >&2
 fi
@@ -388,11 +336,12 @@ run F14 10 "기대 API 주소를 저장소 값으로 정할 수 없어" "운영�
 no_remote F14r
 if [[ -s $KC_LOCAL_LOG ]]; then fail "F14l: kubeconfig를 읽었다"; else pass "F14l: kubeconfig도 읽지 않음"; fi
 FAKE=$(variant f1)
-cat "$W/ca.pem" "$W/other.pem" | base64 -w0 >"$(fk "$FAKE" "$(a_sec cert-manager olive-internal-ca-g1)").out"
+cat "$W/ca.pem" "$W/other.pem" >"$W/two.pem"
+sec_resp "$CA_UID" "$CA_CREATED" "$W/two.pem" >"$(fk "$FAKE" "$(a_sec cert-manager olive-internal-ca-g1)").out"
 run F1 13 "인증서 한 장이 아니다(2장)" "발급 기관 tls.crt가 두 장" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
 FAKE=$(variant f2)
 read -r ns sec <"$W/leaf2.where"
-b64 "$W/leafother.pem" >"$(fk "$FAKE" "$(a_sec "$ns" "$sec")").out"
+sec_resp 9d8e7f60-0000-4000-8000-0000000000ff 2026-12-18T07:30:00Z "$W/leafother.pem" >"$(fk "$FAKE" "$(a_sec "$ns" "$sec")").out"
 run F2 14 "한 장으로 검증되지 않는다" "leaf 하나가 다른 발급 기관 서명" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
 FAKE=$(variant f3)
 k=$(fk "$FAKE" "$A_CERTS").out
@@ -406,8 +355,8 @@ echo 'error: the server has asked for the client to provide credentials' >"$(fk 
 echo 1 >"$(fk "$FAKE" "$A_CERTS").rc"
 run F5 11 "읽기 실패: kubectl get certificates" "일부 출력 뒤 Certificate 읽기 실패" -- check "${C[@]}" --expect-fp "$CA_FP"
 FAKE=$(variant f6)
-: >"$(fk "$FAKE" "$(a_sec cert-manager olive-internal-ca-g1)").out"
-run F6 12 "tls.crt가 비었거나 없다" "발급 기관 tls.crt 빈 값(누락 허용으로 키 없음도 빈 출력)" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
+printf '%s|%s|' "$CA_UID" "$CA_CREATED" >"$(fk "$FAKE" "$(a_sec cert-manager olive-internal-ca-g1)").out"
+run F6 12 "tls.crt가 비었거나 없다" "발급 기관 tls.crt 빈 값(누락 허용으로 키 없음도 빈 칸)" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
 FAKE=$(variant f7)
 printf '%s' 'node-a node-b' >"$(fk "$FAKE" "$A_NODES").out"
 run F7 10 "노드가 vm-node 하나가 아니다" "노드가 vm-node 하나가 아님" -- check "${C[@]}" --expect-fp "$CA_FP"
@@ -422,7 +371,7 @@ FAKE=$(variant f11)
 rm -f -- "$(fk "$FAKE" "$A_TRUST").out"
 run F11 11 "읽기 실패: kubectl get configmaps" "신뢰 묶음 ConfigMap 읽기 실패(가짜 응답 없음)" -- check "${C[@]}" --expect-fp "$CA_FP"
 FAKE=$(variant f12)
-b64 "$W/other.pem" >"$(fk "$FAKE" "$(a_sec cert-manager olive-internal-ca-g1)").out"
+sec_resp "$CA_UID" "$CA_CREATED" "$W/other.pem" >"$(fk "$FAKE" "$(a_sec cert-manager olive-internal-ca-g1)").out"
 run F12 16 "서명하는 발급 기관 지문이 --expect-fp 목록 밖" "발급 기관 Secret의 인증서가 --expect-fp 밖" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
 run F12c 16 "Git 묶음에 서명하는 발급 기관" "발급 기관 Secret의 인증서가 --expect-fp 안이지만 Git 묶음에 없음" -- check-secrets "${C[@]}" --expect-fp "$CA_FP" --expect-fp "$OTHER_FP"
 FAKE=$base
@@ -470,7 +419,7 @@ for p in olive-control olive-diagnosis olive-reader olive-session; do
   cp -- "$(fk "$base" "$(a_sec "$p" olive-tls)").out" "$(fk "$FAKE" "$(a_sec "$p" unapproved-demo)").out"
 done
 run N7 23 "Git 렌더의 읽을 대상이 승인 목록과 다르다" "렌더와 실제가 함께 olive-tls secretName을 unapproved-demo로 바꿈" -- check-secrets --cluster vm --git-ref n7 --expect-fp "$CA_FP"
-if grep -q 'secret' "$KC_LOG" || [[ -s $CURL_LOG ]]; then fail "N7r: 멈추기 전에 Secret을 요청했다"; else pass "N7r: Secret 요청 0건(메타데이터 포함)"; fi
+if grep -q 'secret' "$KC_LOG"; then fail "N7r: 멈추기 전에 Secret을 요청했다"; else pass "N7r: Secret 요청 0건"; fi
 run N7t 23 "승인 목록과 다르다" "같은 렌더에서 targets도 다름을 낸다" -- targets --cluster vm --git-ref n7
 FAKE=$(variant n8)
 jq --arg t "$(date -u -d '+2 days' +%Y-%m-%dT%H:%M:%SZ)" '
@@ -482,7 +431,7 @@ run N8 19 "정확히 한 건이 아니다" "같은 이름 CA Certificate가 다�
 
 # ---------------------------------------------------------------------- 세대·남은 발급 기관·승인 규칙·승인 사유(쓰는 절차 조건 3·8·10·11)
 # gens_fake <폴더 이름> <세대 2 인증서 이름>: ref gens(세대 [1,2])에 맞게 실제 응답에 세대 2의 ClusterIssuer·발급 기관 Certificate·
-# Secret(tls.crt, 메타데이터)·권한을 더한다. 승인 목록에 세대 2를 더한 사본(SUT2)으로 돈다.
+# Secret(tls.crt, UID·생성 시각)·권한을 더한다. 승인 목록에 세대 2를 더한 사본(SUT2)으로 돈다.
 gens_fake() {
   local d
   d=$(variant "$1")
@@ -491,8 +440,7 @@ gens_fake() {
   jq '.items += [(.items[] | select(.metadata.namespace == "cert-manager" and .metadata.name == "olive-internal-ca-g1") | .metadata.name = "olive-internal-ca-g2" | .metadata.uid = "8a3e6f10-6b2d-4f7c-b1d9-0c4e2a7b5d03" | .spec.secretName = "olive-internal-ca-g2")]' \
     "$(fk "$base" "$A_CERTS").out" >"$(fk "$d" "$A_CERTS").out"
   echo yes >"$(fk "$d" "$A_CANI2").out"
-  b64 "$W/$2.pem" >"$(fk "$d" "$(a_sec cert-manager olive-internal-ca-g2)").out"
-  meta_ok "$d" cert-manager olive-internal-ca-g2 3c9b8e2a-4d1f-4a6b-8e0c-7f2d1a5b9c04 2026-12-22T01:00:00Z
+  sec_resp 3c9b8e2a-4d1f-4a6b-8e0c-7f2d1a5b9c04 2026-12-22T01:00:00Z "$W/$2.pem" >"$(fk "$d" "$(a_sec cert-manager olive-internal-ca-g2)").out"
   printf '%s\n' "$d"
 }
 SUBJ=$SUT2
@@ -566,25 +514,18 @@ FAKE=$(cr_fake e8 "($RD | .status) = {} | ($SD) |= ($DEFAULT_OK)")
 run E8 27 "leaf olive-reader/olive-tls: 요청 olive-tls-1(리비전 1, 발급 기관 olive-internal-g1)에 승인도 거절도 없다" "leaf 둘이 다른 이유로 실패하면 둘 다 내고 기본 승인자(27)로 끝남" -- check "${C[@]}" --expect-fp "$CA_FP"
 if [[ $OUT == *"leaf olive-session/olive-tls: 요청 olive-tls-1(리비전 1, 발급 기관 olive-internal-g1) 승인 사유 cert-manager.io"* ]]; then pass "E8o: 둘째 leaf 줄도 냄"; else fail "E8o: 둘째 leaf 줄이 없다"; fi
 
-# 메타데이터 GET: 없음(404)과 실패를 가르고, 메타데이터가 아닌 응답은 내용을 내지 않는다.
-MK=$(key_of "meta-$(a_meta cert-manager olive-internal-ca-g1)")
+# 발급 기관 Secret 단건 GET: 없음(NotFound는 --ignore-not-found로 빈 출력에 종료 0)과 읽기 실패(종료 1)를 가른다.
+SK=$(fk "$base" "$(a_sec cert-manager olive-internal-ca-g1)")
+SK=${SK##*/}
 FAKE=$(variant m1)
-printf '%s' '{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"secrets \"olive-internal-ca-g1\" not found","reason":"NotFound","details":{"name":"olive-internal-ca-g1","kind":"secrets"},"code":404}' >"$FAKE/$MK.out"
-echo 404 >"$FAKE/$MK.code"
-run M1 25 "클러스터에 없다(메타데이터 GET 404)" "발급 기관 Secret 메타데이터 GET이 NotFound" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
-if grep -q '^-n .* get secret ' "$KC_LOG"; then fail "M1r: 없음을 본 뒤에도 Secret 본문을 요청했다"; else pass "M1r: Secret 본문 요청 0건"; fi
+: >"$FAKE/$SK.out"
+run M1 25 "클러스터에 없다(단건 GET NotFound)" "발급 기관 Secret이 NotFound(빈 출력, 종료 0)" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
+if [[ $(grep -c ' get secret ' "$KC_LOG") == 1 ]]; then pass "M1r: 없음을 본 뒤 다른 Secret을 요청하지 않음"; else fail "M1r: 없음을 본 뒤에도 Secret을 요청했다"; fi
 FAKE=$(variant m2)
-printf '%s' '{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"etcdserver: request timed out","reason":"InternalError","code":500}' >"$FAKE/$MK.out"
-echo 500 >"$FAKE/$MK.code"
-run M2 11 "메타데이터 요청 실패(HTTP 500)" "메타데이터 GET이 500(없음과 다른 코드)" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
-FAKE=$(variant m3)
-printf '%s' '{"kind":"Secret","apiVersion":"v1","metadata":{"name":"olive-internal-ca-g1","namespace":"cert-manager","uid":"x","creationTimestamp":"2026-12-18T07:28:19Z"},"data":{"tls.key":"PKITEST-META-MARKER"}}' >"$FAKE/$MK.out"
-echo 200 >"$FAKE/$MK.code"
-run M3 11 "메타데이터가 아닌 응답" "서버가 메타데이터 대신 본문을 보냄" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
-if [[ $OUT == *PKITEST-META-MARKER* ]]; then fail "M3r: 본문 응답 내용이 밖으로 나왔다"; else pass "M3r: 본문 응답 내용을 내지 않음"; fi
-FAKE=$(variant m4)
-rm -f -- "$FAKE/$MK.out" "$FAKE/$MK.code"
-run M4 11 "메타데이터 요청 실패: Secret cert-manager/olive-internal-ca-g1" "메타데이터 요청 연결 실패" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
+: >"$FAKE/$SK.out"
+echo 1 >"$FAKE/$SK.rc"
+printf 'Error from server (InternalError): etcdserver: request timed out\n' >"$FAKE/$SK.err"
+run M2 11 "읽기 실패: Secret cert-manager/olive-internal-ca-g1" "발급 기관 Secret GET이 서버 오류(종료 1, 없음과 다른 코드)" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
 
 # ---------------------------------------------------------------------- 명령 치환 안 jq 실패
 # PATH 앞에 둔 jq가 지정한 인자 조합에서만 5로 끝난다. JQ_FAIL_ARGS는 인자 글자와 같을 때, JQ_AFTER_ARGS는 글롭으로 맞는 호출 중
