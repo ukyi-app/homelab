@@ -77,6 +77,8 @@ cluster:
   # registryEnvironment(values-prod.yaml 주석): vm이다(D-125). 감독은 시험 현관 대역을 OLIVE_ENVIRONMENT가 이 이름과 글자까지 같을 때만 받고
   #   (ukyi-app/olive의 상수), CI(tools/ci/olive.ts olive-test-values)도 대역을 켠 렌더에서 vm이 아니면 거절한다. 바꾸면 대역이 꺼진다.
   #   VM Infisical의 등록표 문서 environment도 같은 vm이어야 한다(다르면 감독이 등록표를 적용하지 않는다).
+  # accountRevision(values-prod.yaml 주석): VM Infisical(dev) /bot-accounts/claude-olive의 토큰을 가리킨다. 지금 판은 가짜 토큰(D-118)이다.
+  #   진짜 자격 회차(D-277)는 회차마다 새 판 이름을 쓰고, 회차 뒤 가짜 토큰으로 되돌릴 때도 그 토큰에 맞는 판으로 바꾼다.
   # test(values-prod.yaml 주석): 시험 값을 켤 수 있는 유일한 클러스터다. frontDoor는 jobs와 함께만 켠다
   #   (jobs 없이 켜면 감독이 91로 끝나 root 렌더가 먼저 멈춘다). 함정: 대역을 켠 장부를 나중에 실제 현관과 쓰지 않는다.
   # roleImages·roleProfiles(values-prod.yaml 주석): T1의 모델 없는 고정 프로그램(D-118). 공개 glibc 이미지 debian:trixie-slim(13.8-slim과
@@ -127,6 +129,7 @@ cluster:
       MCowBQYDK2VwAyEABoVC9JDkYQIcd7gDjE4C4FZJkuGsGP+hkC3XPwmLPPI=
       -----END PUBLIC KEY-----
     registryEnvironment: vm
+    accountRevision: vm-fake-1
     test:
       jobs: true
       frontDoor: false

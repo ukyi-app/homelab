@@ -1142,7 +1142,104 @@ function checkIgnoreDifferences(targets: Target[], deployed: Record<string, Doc[
 // olive targets 단계. 규칙 검사에 더해 값 파일의 복구 스위치가 올리브 Application까지 전달됐는지 본다.
 // 배선 검사는 저장소의 값 파일을 읽으므로 fixture·합성 사례가 쓰는 oliveChecks(allChecks)에는 넣지 않는다.
 export function checkOliveTargets(input: OliveInput): Violation[] {
-  return [...oliveChecks(input), ...checkKeySwitchWiring(input.keySwitch, restoreOffClusters()), ...checkClusterEnable(input.deployed[REAL] ?? [], targetList(input.targets), clusterNames()), ...checkOlivePki(input), ...checkTestValueFiles(), ...checkFrontDoorDefault()];
+  return [...oliveChecks(input), ...checkKeySwitchWiring(input.keySwitch, restoreOffClusters()), ...checkClusterEnable(input.deployed[REAL] ?? [], targetList(input.targets), clusterNames()), ...checkAccountRevision(input.deployed[REAL] ?? [], clusterNames()), ...checkOlivePki(input), ...checkTestValueFiles(), ...checkFrontDoorDefault()];
+}
+
+// 자격 판(D-282). 감독 env OLIVE_ACCOUNT_REVISION은 클러스터마다 그 Infisical 환경의 토큰을 가리키므로 값은 클러스터 값
+// (platform/root/values-<클러스터>.yaml cluster.olive.accountRevision)이고 root가 차트 supervisor.account.revision으로 넘긴다.
+// 보는 것:
+//   차트 기본값이 빈 값: 기본값이 있으면 값을 넘기지 않은 클러스터가 그 판(다른 클러스터 토큰의 이름)으로 뜬다. 꺼 둔 클러스터의 렌더에는
+//     나타나지 않아 렌더 대조로는 못 잡는다.
+//   꼴: 있으면 글이고 빈 값이거나 계약 v1 revision 꼴.
+//   올리브를 켠 클러스터(cluster.olive.enabled true)는 판이 있다. 비면 차트 required로 렌더가 멈추지만, 그 멈춤을 풀어도 여기서 걸린다.
+//   두 클러스터가 같은 판 이름을 쓰지 않는다: 같은 이름이면 서로 다른 토큰이 같은 자격 참조로 실린다(한 번 쓴 이름을 다시 쓰지 않는 규칙,
+//     docs/runbooks-public/olive-prod.md 4절. 지난 이름의 재사용은 Git 이력이라 여기서 보지 않는다).
+//   지금 root 렌더(REAL)의 olive Application이 받은 supervisor.account.revision이 그 클러스터 값과 같다(root가 넘기는지).
+const ACCOUNT_REVISION_RULE = "olive-account-revision";
+export function checkAccountRevision(
+  docs: Doc[],
+  clusters: string[],
+  chartValues: unknown = loadValues(readText(`${OLIVE_CHART}/values.yaml`)),
+  clusterValues: Record<string, unknown> = Object.fromEntries(clusters.map((c) => [c, loadValues(readText(`platform/root/values-${c}.yaml`))])),
+): Violation[] {
+  const out: Violation[] = [];
+  const push = (where: string, message: string) => out.push({ rule: ACCOUNT_REVISION_RULE, where, message });
+  const chartDefault = getPath(chartValues, "supervisor.account.revision");
+  if (chartDefault !== "") push(`${OLIVE_CHART}/values.yaml`, `supervisor.account.revision 기본값은 빈 값이다(지금 ${show(chartDefault)}). 판은 클러스터 값 cluster.olive.accountRevision이고, 기본값이 있으면 값을 넘기지 않은 클러스터가 그 판으로 뜬다`);
+  const named = new Map<string, string[]>();
+  for (const c of clusters) {
+    const file = `platform/root/values-${c}.yaml`;
+    const v = getPath(clusterValues[c], "cluster.olive.accountRevision");
+    if (v !== undefined && !(isString(v) && (v === "" || POLICY_REVISION.test(v)))) push(file, `cluster.olive.accountRevision(${show(v)})이 계약 v1 revision 꼴의 글이 아니다`);
+    const name = isString(v) && v !== "" ? v : undefined;
+    if (getPath(clusterValues[c], "cluster.olive.enabled") === true && name === undefined) push(file, `올리브를 켠 클러스터 ${c}에 자격 판 cluster.olive.accountRevision이 없다(지금 ${show(v)}). 판 없이 뜬 감독은 새 실행을 시작하지 않는다`);
+    if (name !== undefined) named.set(name, [...(named.get(name) ?? []), c]);
+    const apps = deployersOf(argoApps(expand(docs).filter((d) => deployedDoc(d) && sourceOf(d.origin).cluster === c)), c, OLIVE_CHART);
+    for (const a of apps) {
+      const src = effectiveSources(a.obj.spec).find((s: any) => sameRepo(s?.repoURL) && s?.path === OLIVE_CHART);
+      const got = getPath(src?.helm?.valuesObject, "supervisor.account.revision");
+      if (got !== name) push(`${REAL}[${c}]`, `olive Application이 받은 supervisor.account.revision(${show(got)})이 클러스터 값 cluster.olive.accountRevision(${show(name)})과 다르다(root가 넘기는지 본다)`);
+    }
+  }
+  for (const [name, cs] of named) if (cs.length > 1) push(cs.map((c) => `platform/root/values-${c}.yaml`).join(", "), `클러스터 ${cs.join("·")}가 같은 자격 판 ${JSON.stringify(name)}을 쓴다. 판은 클러스터마다 그 토큰에만 쓰는 이름이다`);
+  return out;
+}
+
+// checkAccountRevision의 사례. 값 파일 자리는 합성 값으로 직접 부르고(렌더 없음), 배선은 지금 root 렌더의 olive Application을 고쳐 본다.
+// 값 → 렌더의 멈춤(차트 required, root cluster-check)은 helm으로 직접 본다. 기대는 계약(빈 기본값, 켠 클러스터의 판, 클러스터마다 다른 이름)에서 정한다.
+function accountRevisionTests(base: OliveInput): string[] {
+  const bad: string[] = [];
+  const clusters = clusterNames();
+  const real = base.deployed[REAL] ?? [];
+  const expectHits = (name: string, got: Violation[], want: string[]) => {
+    if (got.length !== want.length || want.some((w, i) => got[i].rule !== ACCOUNT_REVISION_RULE || !got[i].message.includes(w))) bad.push(`${name}: 기대 ${JSON.stringify(want)}, 실제 ${JSON.stringify(got.map(fmt))}`);
+  };
+  if (!clusters.includes("prod") || !clusters.includes("vm")) return [`클러스터 prod·vm을 전제로 한 사례다(지금 ${clusters.join("·")})`];
+  const files = (prod: Record<string, unknown>, vm: Record<string, unknown>) => ({ prod: { cluster: { olive: prod } }, vm: { cluster: { olive: vm } } });
+  const ok = files({ enabled: false, accountRevision: "" }, { enabled: true, accountRevision: "vm-a" });
+  const chart = { supervisor: { account: { revision: "" } } };
+  expectHits("켠 vm에만 판", checkAccountRevision([], clusters, chart, ok), []);
+  expectHits("두 클러스터가 다른 판", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "prod-a" }, { enabled: true, accountRevision: "vm-a" })), []);
+  expectHits("두 클러스터가 같은 판", checkAccountRevision([], clusters, chart, files({ enabled: false, accountRevision: "vm-a" }, { enabled: true, accountRevision: "vm-a" })), ['클러스터 prod·vm가 같은 자격 판 "vm-a"을 쓴다']);
+  expectHits("켠 클러스터의 빈 판", checkAccountRevision([], clusters, chart, files({ enabled: false }, { enabled: true, accountRevision: "" })), ["올리브를 켠 클러스터 vm에 자격 판"]);
+  expectHits("켠 클러스터에 판 칸 없음", checkAccountRevision([], clusters, chart, files({ enabled: false }, { enabled: true })), ["올리브를 켠 클러스터 vm에 자격 판"]);
+  expectHits("운영을 켜며 판 없음", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "" }, { enabled: true, accountRevision: "vm-a" })), ["올리브를 켠 클러스터 prod에 자격 판"]);
+  expectHits("판이 수", checkAccountRevision([], clusters, chart, files({ enabled: false, accountRevision: 1.1 }, { enabled: true, accountRevision: "vm-a" })), ["cluster.olive.accountRevision(1.1)이 계약 v1 revision 꼴의 글이 아니다"]);
+  expectHits("판 꼴", checkAccountRevision([], clusters, chart, files({ enabled: false, accountRevision: "a b" }, { enabled: true, accountRevision: "vm-a" })), ['cluster.olive.accountRevision("a b")이 계약 v1 revision 꼴의 글이 아니다']);
+  expectHits("차트 기본값에 판", checkAccountRevision([], clusters, { supervisor: { account: { revision: "vm-a" } } }, ok), ["supervisor.account.revision 기본값은 빈 값이다"]);
+  expectHits("차트 기본값 칸 없음", checkAccountRevision([], clusters, {}, ok), ["supervisor.account.revision 기본값은 빈 값이다"]);
+  // 배선: 지금 root 렌더의 vm olive Application에서 판을 빼거나 클러스터 값과 다른 이름으로 바꾼다. 값 파일은 실제 파일 그대로다.
+  // 다른 이름은 유효한 두 이름 중 지금 판과 다른 것을 고른다. 고정 이름 하나면 vm 값이 그 이름이 되는 날 바꾼 렌더가 지금과 같아져 정상 값을 거절하고,
+  // 지금 판에 글을 붙이면 상한(64자) 가까운 판에서 꼴부터 틀려 이름 대조 없이 꼴만 보는 검사도 이 사례를 통과한다.
+  const vmApp = (docs: Doc[]) => {
+    const app = deployersOf(argoApps(docs.filter((d) => sourceOf(d.origin).cluster === "vm")), "vm", OLIVE_CHART)[0];
+    return app ? effectiveSources(app.obj.spec).find((s: any) => sameRepo(s?.repoURL) && s?.path === OLIVE_CHART) : undefined;
+  };
+  expectHits("지금 root 렌더와 값 파일", checkAccountRevision(real, clusters), []);
+  const revPath = "helm.valuesObject.supervisor.account.revision";
+  for (const [name, change] of [
+    ["root가 판을 넘기지 않은 렌더", (s: any) => unsetPath(s, revPath)],
+    ["root가 다른 판을 넘긴 렌더", (s: any) => setPath(s, revPath, getPath(s, revPath) === "other-rev" ? "other-rev-2" : "other-rev")],
+  ] as const) {
+    const docs = structuredClone(expand(real));
+    const s = vmApp(docs);
+    if (!s) {
+      bad.push(`${name}: 지금 root 렌더에서 vm의 olive Application을 찾지 못했다`);
+      continue;
+    }
+    change(s);
+    expectHits(name, checkAccountRevision(docs, clusters), [`supervisor.account.revision(${show(getPath(s, revPath))})이 클러스터 값`]);
+  }
+  // root 렌더: 수로 읽히는 판은 cluster-check가 멈춘다.
+  const dir = tempDir("olive-account-revision");
+  const vfile = join(dir, "number.json");
+  writeFileSync(vfile, JSON.stringify({ cluster: { olive: { accountRevision: 1.1 } } }));
+  const num = helmTemplate("root-prod", "platform/root", "argocd", ["platform/root/values-prod.yaml", vfile]);
+  if (num.ok || !num.out.includes("cluster.olive.accountRevision은 글이다")) bad.push(`수인 cluster.olive.accountRevision을 root 렌더가 막지 않았다: ${num.ok ? "렌더됨" : num.out.trim().slice(0, 300)}`);
+  // 전체 렌더: 켠 vm의 판을 비우면 root는 넘기지 않고 olive 차트 렌더가 required로 멈춘다.
+  const empty = renderAll({ clusterOverlay: { vm: { cluster: { olive: { accountRevision: "" } } } } });
+  if (!empty.violations.some((v) => v.message.includes("supervisor.account.revision is required"))) bad.push(`켠 vm의 판을 비운 렌더가 차트 required로 멈추지 않았다: ${empty.violations.map(fmt).join("; ").slice(0, 300) || "위반 없음"}`);
+  return bad;
 }
 
 // 값 파일(platform/root/values-<클러스터>.yaml)에서 cluster.restore.externalSecrets를 bool false로 끈 클러스터(복구 PR).
@@ -4201,6 +4298,7 @@ const RENDER_FILL: Record<string, Record<string, string>> = {
     "session.body.image.repository": "example.invalid/olive-body",
     "session.body.image.digest": `sha256:${"2".repeat(64)}`,
     "supervisor.account.name": "ci-account",
+    "supervisor.account.revision": "ci-account-rev",
     "supervisor.registry.key": "CI_REGISTRY",
     "supervisor.registry.environment": "ci",
     "policy.revision": "ci-policy",
@@ -4561,7 +4659,7 @@ function executorTlsPathTest(): string[] {
 //   - ci/enabled.yaml과 다른 값으로 렌더해 helper가 입력을 버리고 고정 값을 내는 것을 가려낸다: ConfigMap profile.json은 입력 그대로의 일곱 칸
 //     (키 정렬, 맵은 Helm처럼 ci 파일과 깊게 합쳐진다), 감독 OLIVE_PROFILE_REVISIONS는 실행기 role마다 그 revision, 실행기 파드의
 //     checksum/role-profile은 profile.json의 sha256이다(내용이 바뀌면 템플릿이 바뀌어 실행기가 다시 뜬다).
-//   - 계정 판은 비면 감독 env가 없고, 값이 있으면 그 값 하나다. OLIVE_ACCOUNT_NAME은 계정 별칭 그대로다.
+//   - 계정 판은 비면 렌더가 required로 멈추고, 값이 있으면 감독 env가 그 값 하나다. OLIVE_ACCOUNT_NAME은 계정 별칭 그대로다.
 function roleProfileRenderTest(): string[] {
   const dir = tempDir("olive-role-profile");
   const render = (name: string, body: string) => {
@@ -4610,8 +4708,7 @@ function roleProfileRenderTest(): string[] {
   if (plainOne(supEnv(docs, "OLIVE_ACCOUNT_REVISION")) !== "acct-2026.11_b") bad.push(`supervisor.account.revision으로 렌더한 감독 OLIVE_ACCOUNT_REVISION이 입력 그대로가 아니다(${envValues(supEnv(docs, "OLIVE_ACCOUNT_REVISION"))})`);
   if (plainOne(supEnv(docs, "OLIVE_ACCOUNT_NAME")) !== "ci-account") bad.push(`감독 OLIVE_ACCOUNT_NAME이 계정 별칭 ci-account가 아니다(${envValues(supEnv(docs, "OLIVE_ACCOUNT_NAME"))})`);
   const empty = render("account-empty", 'supervisor:\n  account:\n    revision: ""\n');
-  if (!empty.ok) bad.push(`계정 판이 빈 값인데 렌더되지 않았다: ${empty.out.trim().slice(0, 300)}`);
-  else if (supEnv(parseAll(empty.out), "OLIVE_ACCOUNT_REVISION").length !== 0) bad.push("계정 판이 빈 값인데 감독 env OLIVE_ACCOUNT_REVISION이 있다(감독은 빈 값과 없음을 같게 읽지만 표는 없음이다)");
+  if (empty.ok || !empty.out.includes("supervisor.account.revision is required")) bad.push(`계정 판이 빈 값인데 렌더가 required로 멈추지 않았다: ${empty.ok ? "렌더 성공" : empty.out.trim().slice(0, 300)}`);
   return bad;
 }
 
@@ -5062,7 +5159,11 @@ function sessionOnlyClientTests(base: OliveInput, fixtures: Fixture[]): string[]
       continue;
     }
     for (const d of deployed) setPath(d.obj, values, ["olive-session"]);
-    const chartCount = Object.values(input.charts).flat().filter(isPolicy).length;
+    // 차트 ci 렌더의 기대: 출처마다 세션을 뺀 상대 목록. 남는 상대가 없는 출처는 정책을 통째로 지우므로 기대에서 뺀다.
+    const clientsByOrigin = (ds: Doc[]) => ds.map((d) => [d.origin, getPath(d.obj, values)] as const);
+    const chartWant = clientsByOrigin(Object.values(input.charts).flat().filter(isPolicy))
+      .map(([o, v]) => [o, Array.isArray(v) ? v.filter((n) => n !== "olive-session") : v] as const)
+      .filter(([, v]) => !Array.isArray(v) || v.length > 0);
     const err = applyPatch(input, fx.ops);
     if (err) {
       bad.push(`${name}: 세션만 받는 입력에 patch를 얹지 못했다: ${err}`);
@@ -5070,9 +5171,9 @@ function sessionOnlyClientTests(base: OliveInput, fixtures: Fixture[]): string[]
     }
     const left = Object.values(input.deployed).flat().filter(fromRoot);
     if (left.length > 0) bad.push(`${name}: 세션만 받던 감독 허용 정책이 남았다(${left.map((d) => `${d.origin} ${show(getPath(d.obj, values))}`).join(", ")}). 유일한 상대면 정책을 통째로 지운다`);
-    const charts = Object.values(input.charts).flat().filter(isPolicy);
-    if (charts.length !== chartCount || charts.some((d) => !Array.isArray(getPath(d.obj, values)) || getPath(d.obj, values).length === 0 || getPath(d.obj, values).includes("olive-session"))) {
-      bad.push(`${name}: 다른 상대가 남는 차트 ci 렌더의 감독 허용 정책에서 세션 이름만 지우지 않았다(${chartCount}개 → ${charts.map((d) => `${d.origin} ${show(getPath(d.obj, values))}`).join(", ")})`);
+    const chartGot = clientsByOrigin(Object.values(input.charts).flat().filter(isPolicy));
+    if (!same(chartGot, chartWant)) {
+      bad.push(`${name}: 차트 ci 렌더의 감독 허용 정책이 출처마다 세션만 뺀 상대 목록이 아니다(남는 상대가 없으면 정책이 없다): ${show(chartGot)}, 기대 ${show(chartWant)}`);
     }
   }
   return bad;
@@ -5559,7 +5660,7 @@ function frontDoorLinkTests(base: OliveInput): string[] {
 
 // olive-role-profile의 음성 사례와, 역할 프로필·배정 값을 경계 표(olive-executor-split)와 감독 표(olive-supervisor-env)가 잡는지.
 // 지금 입력의 문서를 고친 사본에 allChecks를 걸어 기대한 위반만 나는지 본다(원인 하나에 진단 하나). 대부분 차트 ci 렌더(ci/enabled.yaml)의
-// 문서를 고치고, 판 값이 빈 모양과 클러스터 값의 역할 이미지는 켠 root 렌더(운영·vm)의 문서를 고친다.
+// 문서를 고치고, 판이 없는 운영 값과 클러스터 값의 역할 이미지는 켠 root 렌더(운영·vm)의 문서를 고친다.
 function roleProfileTests(base: OliveInput): string[] {
   const bad: string[] = [];
   const flat = flatInput(base);
@@ -5621,16 +5722,15 @@ function roleProfileTests(base: OliveInput): string[] {
     ["계정 별칭 env가 다른 이름", (i) => setEnv(supCtr(i), "OLIVE_ACCOUNT_NAME", "other-account"), [[E, 'env OLIVE_ACCOUNT_NAME("other-account")이 표의 값 "ci-account"과 다르다']]],
     ["계정 판 env 없음(값은 있음)", (i) => dropEnv(supCtr(i), "OLIVE_ACCOUNT_REVISION"), [[E, '빠짐 ["OLIVE_ACCOUNT_REVISION"], 표 밖 []']]],
     ["계정 판 env가 다른 값", (i) => setEnv(supCtr(i), "OLIVE_ACCOUNT_REVISION", "acct-other"), [[E, 'env OLIVE_ACCOUNT_REVISION("acct-other")이 표의 값 "ci-account-rev"과 다르다']]],
-    // 운영 olive Application의 판 값을 빈 값으로 덮고 판 env를 하나만 둔다. values.yaml의 판 값이 비었는지와 상관없이 같은 모양이 된다.
-    ["판 값이 빈 운영 켠 root 렌더에 판 env", (i) => {
+    // 판이 없는 운영 값은 켠 root 렌더에서 RENDER_FILL의 판으로 채워진다. 표도 같은 채움을 읽어 다른 판 env를 거절하는지 본다.
+    // 운영 값에 판이 있으면 렌더와 표가 그 판을 쓰므로, olive Application의 판을 먼저 지워 빈 판 전제를 만든다.
+    ["판이 없는 운영 켠 root 렌더에 다른 판 env", (i) => {
       const app = argoApps(i.deployed[FORCED] ?? []).find((a) => sourceOf(a.origin).cluster === "prod" && effectiveSources(a.obj.spec).some((s: any) => sameRepo(s?.repoURL) && s?.path === OLIVE_CHART));
-      const src = app ? effectiveSources(app.obj.spec).find((s: any) => sameRepo(s?.repoURL) && s?.path === OLIVE_CHART) : undefined;
-      if (!src) throw new Error("운영 olive Application을 찾지 못했다");
-      setPath(src, "helm.valuesObject.supervisor.account.revision", "");
-      const c = podSpec(forcedDoc(i, "prod", "olive-control", "supervisor")!.obj).containers[0];
-      dropEnv(c, "OLIVE_ACCOUNT_REVISION");
-      c.env.push({ name: "OLIVE_ACCOUNT_REVISION", value: "acct-1" });
-    }, [[E, '표 밖 ["OLIVE_ACCOUNT_REVISION"]']]],
+      const src = app && effectiveSources(app.obj.spec).find((s: any) => sameRepo(s?.repoURL) && s?.path === OLIVE_CHART);
+      if (!src) throw new Error("운영 켠 root 렌더에 olive Application이 없다");
+      unsetPath(src, "helm.valuesObject.supervisor.account.revision");
+      setEnv(podSpec(forcedDoc(i, "prod", "olive-control", "supervisor")!.obj).containers[0], "OLIVE_ACCOUNT_REVISION", "acct-1");
+    }, [[E, 'env OLIVE_ACCOUNT_REVISION("acct-1")이 표의 값 "ci-account-rev"과 다르다']]],
   ];
   for (const [name, mutate, want] of cases) {
     const input = structuredClone(flat);
@@ -6153,6 +6253,7 @@ export function checkOliveFixtures(base: OliveInput): Violation[] {
   for (const m of executorKeyTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts executorKeyTests", message: m });
   for (const m of clusterEnableTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts clusterEnableTests", message: m });
   for (const m of clusterWiringTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts clusterWiringTests", message: m });
+  for (const m of accountRevisionTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts accountRevisionTests", message: m });
   for (const m of workerExecutorTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts workerExecutorTests", message: m });
   for (const m of supervisorPolicyTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts supervisorPolicyTests", message: m });
   for (const m of olivePkiTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts olivePkiTests", message: m });

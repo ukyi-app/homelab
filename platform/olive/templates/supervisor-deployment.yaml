@@ -126,11 +126,10 @@ spec:
             # 고정 계정의 별칭(D-126). 아래 account 마운트와 같은 값이라 배정이 고른 계정의 자격 파일이 그 폴더에 있다.
             - name: OLIVE_ACCOUNT_NAME
               value: {{ $account | quote }}
-            {{- /* 계정 자격의 판(D-111). 비면 렌더하지 않는다. 감독은 없음과 빈 값을 같은 "판 모름"으로 읽는다(자격 참조를 만들지 않아 새 실행 0). */}}
-            {{- with .Values.supervisor.account.revision }}
+            {{- /* 계정 자격의 판(D-111, D-282). 비면 렌더를 멈춘다. 감독은 없음을 "판 모름"으로 읽어 새 실행 없이 조용히 뜨므로,
+            값을 빠뜨린 클러스터가 자격 없이 뜨는 것보다 렌더에서 멈추는 쪽을 고른다. */}}
             - name: OLIVE_ACCOUNT_REVISION
-              value: {{ . | quote }}
-            {{- end }}
+              value: {{ required "supervisor.account.revision is required (credential revision; root passes cluster.olive.accountRevision from values-<cluster>.yaml)" .Values.supervisor.account.revision | quote }}
             # 역할별 기대 프로필 revision(JSON 객체). 실행기 파드가 받는 역할 프로필과 같은 helper에서 만든다(templates/_helpers.tpl).
             - name: OLIVE_PROFILE_REVISIONS
               value: {{ include "olive.profileRevisionsJson" . | quote }}
