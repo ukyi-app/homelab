@@ -3,7 +3,7 @@
 k3s·containerd(그 안의 runc 포함)의 판이 바뀌면, 올리브가 기대는 kubelet의 전체 컨테이너 재시작 순서가 그 판에서도 그대로인지 이 절차로 확인한다. **결과 줄이 하나라도 `됨`이 아니면 그 판으로 올리지 않고(올리브가 켜져 있으면) 관리자에게 묻는다.** 묻는 자리는 올리브 명세 §5.3의 "전체 컨테이너 재시작에 묶을 수 없을 때의 대안" 줄이다.
 
 - 근거: 올리브 명세(`docs/plans/2026-11-13-olive/spec.md`) D-50(세션 파드), D-104(작업자 실행기 파드), D-51(뜰 때마다 규칙 확인). 처음 잰 방법과 결과는 O25(`issues/O25-verify-split-main-container.md` "결과").
-- 기대는 기능: `restartPolicyRules`의 `RestartAllContainers`(기능 게이트 `ContainerRestartRules`·`RestartAllContainersOnContainerExits`, Kubernetes 1.36·1.37 모두 BETA·기본 켜짐). 규칙에 맞는 종료 코드로 컨테이너가 끝나면 kubelet이 파드의 모든 컨테이너를 끝내고 지운 뒤 init부터 다시 띄운다. 파드 UID·볼륨은 남는다.
+- 기대는 기능: `restartPolicyRules`의 `RestartAllContainers`(기능 게이트 `ContainerRestartRules`·`RestartAllContainersOnContainerExits`, Kubernetes 1.36·1.37 모두 BETA·기본 켜짐). 규칙에 맞는 종료 코드로 컨테이너가 끝나면 kubelet이 파드의 모든 컨테이너를 끝내고 지운 뒤 init부터 다시 띄운다. 파드 UID·볼륨은 남는다. `RestartAllContainersOnContainerExits`는 `ContainerRestartRules`·`NodeDeclaredFeatures`에 기대므로, 앞의 것만 끄면 API 서버가 뜨지 않는다(Kubernetes v1.36.7 `pkg/features/kube_features.go`의 `defaultKubernetesFeatureGateDependencies`).
 - 판정: `됨`은 안전한 쪽 성질이 성립한다, `판단 필요`는 증거를 얻지 못했다(통과가 아니다), `안 됨`은 깨진 증거가 있다.
 
 표시: **[sudo]** 호스트나 VM의 root가 필요하다. **[쓰기]** 클러스터를 바꾼다(관리자 승인 뒤). 표시가 없으면 읽기만 한다.
@@ -40,6 +40,8 @@ kubectl -n <실행기 ns> get deploy <실행기> -o jsonpath='{.spec.template.sp
 기대: `Always [{"action":"RestartAllContainers","exitCodes":{"operator":"In","values":[94]}}]`.
 
 ## 2. 순서 점검: 작업자 실행기 파드(D-104)
+
+작업자 실행기 파드가 없는 클러스터(운영은 D-279로 렌더하지 않고, 시험 클러스터 등록표의 실행기 줄이 `active: false`인 때)에서는 이 절과 4절을 "해당 없음"으로 적고, 작업자 실행기를 운영에서 켜는 PR 전에 시험 클러스터에서 한다(D-283).
 
 기대: 실행기가 94로 끝나면 executor와 role의 옛 프로세스가 모두 사라진 뒤에 init(`olive-init`)이 시작하고, 새 세대 표식을 본 실행기가 회복 요청의 실행을 닫는다.
 
@@ -78,13 +80,51 @@ D-104가 정하지 않은 것: 메모리 초과로 끝난 컨테이너가 재시
 
 ## 5. 게이트가 꺼진 API 서버(시험 클러스터만)
 
-기대(D-104, `platform/olive/templates/executor-deployments.yaml`의 주석): `ContainerRestartRules`가 꺼지면 새로 만드는 Deployment에서 두 칸이 말없이 지워지고, 그것만 켜지고 `RestartAllContainersOnContainerExits`가 꺼지면 `RestartAllContainers` action을 검증이 거부한다. 게이트를 끄기 전부터 그 칸을 쓰던 객체는 보존되므로 지우고 새로 만든 객체로 본다.
+기대(D-104, `platform/olive/templates/executor-deployments.yaml`의 주석): 두 게이트가 모두 꺼지면 새로 만드는 Deployment에서 두 칸(컨테이너의 `restartPolicy`·`restartPolicyRules`)이 말없이 지워지고, `ContainerRestartRules`는 켜지고 `RestartAllContainersOnContainerExits`만 꺼지면 `RestartAllContainers` action을 검증이 거부한다. `ContainerRestartRules`만 끈 API 서버는 만들 수 없다(머리의 의존 관계). 게이트를 끄기 전부터 그 칸을 쓰던 객체는 보존되므로 지우고 새로 만든 객체로 본다. 작업자 실행기 Deployment가 없는 회차(D-283)에는 세션 Deployment(`olive-session/session`)로 칸을 보고, 3절의 시험 파드 Deployment로 파드 동작까지 본다.
 
-1. **[sudo]** VM의 `/etc/rancher/k3s/config.yaml`에 `kube-apiserver-arg: ["feature-gates=ContainerRestartRules=false"]`를 더하고 `systemctl restart k3s`. 이 파일은 `install.sh`가 렌더한 것이라 끝나면 원래대로 되돌린다(VM은 시험 뒤 지운다).
-2. **[쓰기]** 실행기 Deployment를 지우고 다시 만들게 한다(Argo CD 동기화). 1절의 확인으로 두 칸이 비었는지 본다. 그 파드가 94로 끝나면 제어만 다시 뜨고 실행이 닫히지 않는지(2절 4) 본다.
-3. **[sudo]** 게이트를 `RestartAllContainersOnContainerExits=false`로 바꿔 같은 것을 한다. 만들기가 거부되는지, Argo CD에 어떤 오류로 보이는지 적는다.
-4. **[sudo]** config를 되돌리고 k3s를 다시 시작한 뒤 1절이 모두 1인지 본다.
+**함정: k3s에서는 API 서버 게이트만 끌 수 없다.** `kube-apiserver-arg`로 준 게이트가 kubelet metrics에도 0으로 나온다(k3s는 API 서버와 kubelet이 한 프로세스다). 그래서 이 절은 "API 서버만 꺼지고 kubelet은 그대로"인 클러스터를 재지 못하고, 두 쪽이 함께 꺼진 상태를 잰다.
+
+1. **[sudo]** 두 게이트를 함께 끄고 k3s를 다시 시작한다. VM 안 셸에서 아래를 스크립트 파일로 돌린다(`exit`가 셸을 닫지 않게).
+
+   ```bash
+   set -u
+   f=/etc/rancher/k3s/config.yaml
+   sudo -v || exit 1
+   sudo cp -a "$f" "$f.restartcheck-bak" || exit 1
+   n=$(sudo grep -c 'kube-apiserver-arg' "$f")
+   [ "$n" = 0 ] || { echo "키가 이미 있거나 읽지 못했다($n). 멈춘다"; exit 1; }
+   [ -z "$(sudo tail -c 1 "$f")" ] || echo | sudo tee -a "$f" >/dev/null
+   printf 'kube-apiserver-arg:\n  - "feature-gates=ContainerRestartRules=false,RestartAllContainersOnContainerExits=false"\n' | sudo tee -a "$f" >/dev/null
+   restore() { sudo cp -a "$f.restartcheck-bak" "$f"; sudo systemctl restart k3s; echo "되돌렸다: $1"; exit 1; }
+   sudo python3 -I -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$f" || restore "YAML 오류"
+   sudo systemctl restart k3s || restore "k3s가 뜨지 않음(sudo journalctl -u k3s -n 50)"
+   ```
+
+   - **sudo 인증을 먼저 확인한다(`sudo -v`).** 인증이 시간 초과로 실패해도 `sudo grep`은 "찾지 못함"과 같은 종료 코드 1을 낸다. 그래서 키 검사는 종료 코드 대신 `grep -c`가 찍은 `0`으로 본다.
+   - **설정 파일 끝 줄바꿈을 확인한다.** `install.sh`가 렌더한 이 파일은 끝에 줄바꿈이 없다(`host/install.sh`의 `printf '%s' "$cfg"`). 그냥 덧붙이면 새 키가 마지막 줄 값에 붙어 k3s가 뜨지 않는다.
+   - **쓴 뒤 파서로 검사하고, 실패하면 백업으로 되돌린다.** k3s가 뜨지 않을 때도 같다(k3s 로그는 `sudo journalctl -u k3s`). `ContainerRestartRules`만 끄면 k3s가 "RestartAllContainersOnContainerExits is enabled, but depends on features that are disabled: [ContainerRestartRules]"로 멈춘다.
+   - 이 파일은 `install.sh`가 렌더한 것이라 4번에서 백업으로 되돌린다(VM은 시험 뒤 지운다).
+   - 확인: 1절의 metrics에서 두 게이트가 API 서버와 kubelet 모두 0이어야 한다.
+2. **[쓰기]** 실행기 Deployment를 지우고 다시 만들게 한다(Argo CD 동기화). 1절의 확인으로 두 칸이 비었는지 본다. 그 파드가 94(시험 파드는 86)로 끝나면 제어만 다시 뜨고(`restartCount`가 오르며 CrashLoopBackOff, 나머지 컨테이너는 다시 뜨지 않음) 실행이 닫히지 않는지(2절 4) 본다. 다시 만들어진 Deployment는 칸이 비어 Application이 OutOfSync·Healthy로 남는다.
+3. **[sudo]** 게이트 값을 `RestartAllContainersOnContainerExits=false` 하나로 바꾸고 1번과 같이 검사·재시작한다(실패하면 게이트 없는 백업으로 돌아간다).
+
+   ```bash
+   set -u
+   f=/etc/rancher/k3s/config.yaml
+   sudo -v || exit 1
+   sudo sed -i 's/feature-gates=ContainerRestartRules=false,RestartAllContainersOnContainerExits=false/feature-gates=RestartAllContainersOnContainerExits=false/' "$f"
+   n=$(sudo grep -c 'feature-gates=RestartAllContainersOnContainerExits=false"' "$f")
+   [ "$n" = 1 ] || { echo "바꾸지 못했다($n). 멈춘다"; exit 1; }
+   restore() { sudo cp -a "$f.restartcheck-bak" "$f"; sudo systemctl restart k3s; echo "되돌렸다: $1"; exit 1; }
+   sudo python3 -I -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$f" || restore "YAML 오류"
+   sudo systemctl restart k3s || restore "k3s가 뜨지 않음(sudo journalctl -u k3s -n 50)"
+   ```
+
+   그다음 2번처럼 Deployment를 지운다. 기대 확인: API 서버 metrics가 `ContainerRestartRules` 1, `RestartAllContainersOnContainerExits` 0. 지운 Deployment는 다시 생기지 않아야 하고, 같은 매니페스트를 `kubectl apply --dry-run=server`로 보내면 `spec.template.spec.containers[0].restartPolicyRules[0].action: Unsupported value: "RestartAllContainers": supported values: "Restart"`로 거부돼야 한다.
+   - **함정: Argo CD는 이 거부를 Application 상태에 드러내지 않는다.** Application은 OutOfSync·Healthy로 남고, 마지막 동작은 k3s 재시작 전의 Succeeded 그대로이며 거부 문구나 다시 시도한 흔적이 없다. 거부는 Deployment가 `NotFound`로 남는 것과 서버 dry-run으로 확인한다.
+   - 이 단계에서 지운 Deployment는 4번에서 되돌린 뒤에야 Argo CD가 다시 만든다. 그동안 그 파드가 없다.
+4. **[sudo]** 백업으로 되돌리고(`sudo cp -a /etc/rancher/k3s/config.yaml.restartcheck-bak /etc/rancher/k3s/config.yaml`, mtime까지 원래 값) k3s를 다시 시작한 뒤 백업을 지우고 `host/verify.sh --cluster vm`을 돈다. 1절이 API 서버와 kubelet 모두 1인지 본다. 두 Deployment에 두 칸이 돌아오고 Application이 Synced·Healthy인지 본다(되돌린 뒤 Argo CD가 스스로 맞춘다).
 
 ## 6. 기록
 
-결과 줄과 판 셋(k3s, containerd, runc), VM인지 운영인지, 2절 2의 트리거 방법을 올리브 승인 기록(`docs/plans/2026-10-17-homelab-rebuild/approvals.md`)에 한 줄로 남긴다. 원출력은 저장소 밖에 둔다.
+결과 줄과 판 셋(k3s, containerd, runc), VM인지 운영인지, 2절 2의 트리거 방법(2절을 하지 않은 회차는 3절의 트리거)을 올리브 승인 기록(`docs/plans/2026-10-17-homelab-rebuild/approvals.md`)에 한 줄로 남긴다. 5절은 대상 Deployment와 거부 문구를 적는다. 하지 않은 절은 "해당 없음"과 다시 할 조건(D-283)을 적는다. 원출력은 저장소 밖에 둔다.
