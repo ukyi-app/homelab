@@ -20,9 +20,8 @@ CertificateRequest를 직접 내는 길(아래 CertificateRequest 직접 생성)
   간접: cert-manager의 ingress-shim이 Ingress 애너테이션(cluster-issuer, uri-sans, usages)을 읽어 Certificate를 대신 만든다. AppProject apps는 Ingress를 배포한다.
     지금 앱 차트의 Ingress는 임의 애너테이션을 받지 않아 앱 값으로는 이 길이 열리지 않는다. 올리브 네임스페이스 밖이면 고르는 규칙이 없다.
   CertificateRequest 직접 생성: 만들 권한이 있는 주체가 CSR의 SAN과 요청의 용도·수명을 스스로 정한다. 이 차트는 규칙 사용 권한(use)을
-    cert-manager 컨트롤러 SA에만 묶어, 생성 권한만 있는 요청자의 요청은 고르는 규칙이 없어 서명되지 않는다. 다른 역할로 use를 가진
-    주체의 요청은 규칙에 걸려, 네임스페이스·발급 기관과 내용이 맞으면 승인·발급된다. 클러스터 관리자와 Argo CD 애플리케이션 컨트롤러 SA가
-    그 예다(근거는 templates/pki-policy.yaml 규칙 사용 권한 문단).
+    cert-manager 컨트롤러 SA에만 묶는다. 생성 권한만 있으면 고르는 규칙이 없어 서명되지 않는다. 이 바인딩 밖에서도 해당 규칙의
+    use 검사를 통과하면 네임스페이스·발급 기관과 요청 내용이 규칙에 맞는 직접 요청은 승인된다(templates/pki-policy.yaml 규칙 사용 권한 문단).
 렌더에 보이는 권한·문서·애너테이션이 이 범위를 넓히지 않는지는 CI(tools/ci/olive.ts olive-pki-requesters)가 본다.
 
 세대마다 ClusterIssuer를 따로 두는 이유: leaf의 issuerRef가 세대를 가리키면 activeGeneration을 바꾸는 것으로 leaf가 다시 발급된다.
