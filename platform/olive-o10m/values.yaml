@@ -1,12 +1,13 @@
-# O10 첫 단계 측정 파드의 값. 켜고 끄는 스위치는 여기가 아니라 platform/root/values.yaml의 components.oliveO10m.enabled다(기본 꺼짐).
+# O10 첫 단계 측정 파드의 값. 켜고 끄는 스위치는 여기가 아니라 클러스터 값 platform/root/values-<클러스터>.yaml의 cluster.oliveO10m.enabled다
+# (기본 꺼짐. 공용 components.oliveO10m.enabled도 true여야 한다, platform/root/templates/olive-o10m.yaml).
 # 이 값 어디에도 자격·Infisical 경로·키 이름이 없다. 자격은 관리자가 실행 때 표준 입력으로 넘기고, 끝나면 철회한다(D-199).
 #
 # 되돌리기(검증이 끝나면):
-#   1. 끄는 PR: components.oliveO10m.enabled를 false로 되돌린다. root Application이 olive-o10m Application을 지우고,
+#   1. 끄는 PR: 켠 클러스터의 cluster.oliveO10m.enabled를 false로 되돌린다. 그 클러스터의 root Application이 olive-o10m Application을 지우고,
 #      그 Application의 resources-finalizer가 시험 ns와 안의 것을 함께 지운다(platform/root/templates/olive-o10m.yaml).
 #   2. 확인: kubectl get application -n argocd olive-o10m 와 kubectl get namespace olive-o10m-test 가 둘 다 NotFound.
 #      끄는 PR 병합 뒤 노드에서 tools/olive-o10m/node-cgroup.sh gone <파드 UID>(UID는 끄기 전 run.sh status, 같은 UID의 live 기록 필요, 3 전에).
-#   3. 치우는 PR: platform/olive-o10m/, platform/root/templates/olive-o10m.yaml, values.yaml의 oliveO10m 블록,
+#   3. 치우는 PR: platform/olive-o10m/, platform/root/templates/olive-o10m.yaml, values.yaml·values-<클러스터>.yaml의 oliveO10m 블록,
 #      tools/olive-o10m/, tools/ci/fixtures/platform/olive-o10m/를 같은 PR에서 지운다. fixture만 남으면 CI가 그 fixture의
 #      차트를 찾지 못해 실패한다. 2를 확인하기 전에 지우지 않는다.
 

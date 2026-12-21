@@ -64,7 +64,7 @@ kubectl -n <실행기 ns> get deploy <실행기> -o jsonpath='{.spec.template.sp
 
 ## 3. 순서 점검: 세션 파드(D-50)
 
-운영 세션 파드는 O10이 만든다. 그 전에는 O25와 같은 모양의 시험 파드 `platform/olive-o10m`(셸 변형, `body.variant: shell`)을 시험 클러스터에서 켜고, `tools/olive-o10m/run.sh`의 `step plant` → `step restart` → `step after-restart`와 `tools/olive-o10m/node-cgroup.sh watch·judge`로 O25의 노드 판정 네 줄(`3.node.준비-대상-고정`, `3.node.옛-본체-소멸-관측`, `3.node.옛-본체-소멸이-새-init-앞`, `4.node.옛-본체-소멸이-새-자격-앞`)을 다시 낸다. 순서와 승인 범위는 O25 "결과"의 절차를 따른다. 같은 회차에 2절의 `restart-watch.py`를 함께 돌리면 두 도구의 판정을 견줄 수 있다.
+운영 세션 파드는 O10이 만든다. 그 전에는 O25와 같은 모양의 시험 파드 `platform/olive-o10m`(셸 변형, `body.variant: shell`)을 시험 클러스터에서 켜고(**[쓰기]** 시험 클러스터 값 `platform/root/values-vm.yaml`의 `cluster.oliveO10m.enabled`를 `true`로 바꾸는 PR. 운영 값 `values-prod.yaml`은 `false` 그대로라 운영에는 파드가 생기지 않는다. 끝나면 `false`로 되돌리는 PR), `tools/olive-o10m/run.sh`의 `step plant` → `step restart` → `step after-restart`와 `tools/olive-o10m/node-cgroup.sh watch·judge`로 O25의 노드 판정 네 줄(`3.node.준비-대상-고정`, `3.node.옛-본체-소멸-관측`, `3.node.옛-본체-소멸이-새-init-앞`, `4.node.옛-본체-소멸이-새-자격-앞`)을 다시 낸다. 순서와 승인 범위는 O25 "결과"의 절차를 따른다. 같은 회차에 2절의 `restart-watch.py`를 함께 돌리면 두 도구의 판정을 견줄 수 있다.
 
 `platform/olive-o10m`과 `tools/olive-o10m`은 O10 측정이 끝나면 치운다(그 values.yaml 머리 주석). 치운 뒤와 운영 세션 파드가 생긴 뒤에는 2절과 같은 방법(`restart-watch.py`)으로 세션 파드를 본다.
 
