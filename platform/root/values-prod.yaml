@@ -105,7 +105,8 @@ cluster:
   # workerExecutors: 작업자 실행기 둘(targets.yaml의 진단·읽기 줄)을 이 클러스터에 렌더할지(platform/olive/values.yaml workerExecutors).
   #   false면 그 둘의 네임스페이스와 리소스, 감독 OLIVE_TARGETS의 그 줄, replicas 예외를 렌더하지 않고 역할 이미지·프로필과
   #   Infisical /olive/executors/diagnosis·reader 키도 요구하지 않는다(켰다가 끄면 Namespace·PVC는 Prune=false라 남는다). 운영은 O11·O12 전이라 false다. 따옴표 없는 true·false만 받는다.
-  #   함정: 끈 클러스터의 등록표에 작업자 실행기 줄을 두지 않는다(감독이 모르는 대상이라 판 전체를 거절하고 93으로 끝난다).
+  #   함정(D-279): 끄기 전에 그 클러스터의 등록표에서 작업자 실행기 줄을 먼저 뺀다. 감독은 모르는 대상의 줄이 든 등록표를 판 전체로
+  #   거절한다(ukyi-app/olive test/supervisor/transport/registry.test.ts "모르는 대상" 사례).
   # frontDoor: 실제 현관(O08, D-227). 켜면 올리브 차트가 봇 ns에 현관 재료를 내고, ApplicationSet apps가 봇 앱 하나에 붙이기 칸(attach)을
   #   넣고, bot-slot이 봇 → 감독 현관 포트를 연다. 셋은 templates/_helpers.tpl homelab.frontDoorOn 한 판정으로 함께 켜지고 꺼진다.
   #   운영 연결은 후보 계약을 뗀 뒤라(D-87·D-202) 운영은 늘 false다. 시험 클러스터(vm) 밖에서 켜면 root 렌더(templates/cluster-check.yaml)와

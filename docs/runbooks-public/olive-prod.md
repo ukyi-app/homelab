@@ -361,13 +361,14 @@ EOF
 ```bash
 kubectl -n argocd get application olive cert-manager-approver-policy
 kubectl -n olive-control get externalsecret,certificate,deploy,pods
+kubectl -n olive-control get networkpolicy -o yaml
 kubectl get clusterissuer | grep -E 'NAME|olive'
 kubectl -n cert-manager get certificate | grep -E 'NAME|olive'
 kubectl get clustersecretstore | grep -E 'NAME|olive'
 kubectl get ns olive-diagnosis olive-reader olive-session olive-egress
 ```
 
-- **성공 모양:** olive `Synced`·`Healthy`. ExternalSecret `olive-signing-key`·`olive-registry`·`olive-account-claude-olive`(olive-control)가 `SecretSynced`. ClusterIssuer `olive-internal-g<세대>`와 발급 기관 Certificate `olive-internal-ca-g<세대>`(cert-manager), leaf Certificate `olive-tls`(olive-control)가 Ready. `olive-diagnosis`·`olive-reader` 네임스페이스는 없다(마지막 줄이 넷 모두 NotFound). 감독 ns의 NetworkPolicy는 `default-deny` 하나다(감독에 붙을 ns가 아직 없어 허용 정책을 렌더하지 않는다). Deployment `supervisor` 0/0, 파드 0개. olive store가 모두 Valid. `olive-session`·`olive-egress` 네임스페이스는 아직 없다(M2). approver-policy Application(`cert-manager-approver-policy`)도 `Synced`·`Healthy`.
+- **성공 모양:** olive `Synced`·`Healthy`. ExternalSecret `olive-signing-key`·`olive-registry`·`olive-account-claude-olive`(olive-control)가 `SecretSynced`. ClusterIssuer `olive-internal-g<세대>`와 발급 기관 Certificate `olive-internal-ca-g<세대>`(cert-manager), leaf Certificate `olive-tls`(olive-control)가 Ready. `olive-diagnosis`·`olive-reader` 네임스페이스는 없다(마지막 줄이 넷 모두 NotFound). 감독 ns의 NetworkPolicy는 `default-deny` 하나다: 셋째 명령 출력의 `items`가 하나이고 `podSelector: {}`(ns의 모든 파드), `policyTypes`가 Ingress·Egress 둘, `ingress`·`egress` 허용 규칙이 없다(감독에 붙을 ns가 아직 없어 허용 정책을 렌더하지 않는다). Deployment `supervisor` 0/0, 파드 0개. olive store가 모두 Valid. `olive-session`·`olive-egress` 네임스페이스는 아직 없다(M2). approver-policy Application(`cert-manager-approver-policy`)도 `Synced`·`Healthy`.
 - **실패 모양:** olive가 `Progressing`에서 멈추고 감독 Deployment가 없다 → `kubectl -n <ns> describe externalsecret <이름>`과 `kubectl describe clustersecretstore <이름>`(1.1 표의 폴더·키). olive가 `ComparisonError`·`Unknown`이면 렌더가 멈춘 것이다: `kubectl -n argocd get application olive -o jsonpath='{.status.conditions}'`의 required 메시지(역할 이미지·프로필, registryEnvironment, 공개 키). 메시지가 `session.enabled needs pki.enabled and pki.trustBundlePem`이면 세션 스위치가, `pki.trustBundlePem is required when ledgerCopy.enabled is true`이면 `ledgerCopy`가 M1에 들어간 것이다: 그 스위치를 끄는 PR로 바로잡는다. Certificate가 Ready가 아니면 [rotate.md](rotate.md) 3i "발급 범위"(승인 규칙이 맞지 않으면 서명되지 않고 멈춘다).
 - **되돌리기:** 6절 6~8번(M1 되돌림 직전 확인, 되돌림 PR, 남은 것 지우기)을 따른다. **되돌림 PR만으로 끝나지 않는다:** `enabled`를 끄면 root가 `olive` Application을 지우는데 resources-finalizer가 없어 M1이 만든 리소스(ExternalSecret과 그 Secret, Deployment, 발급 기관, ClusterIssuer 등)가 모두 추적 없이 남는다. 한 번 쓴 발급 기관 세대 번호는 다시 쓰지 않는다([rotate.md](rotate.md) 3i "끄는 것은 폐기가 아니다"). approver-policy를 끄면 기본 승인자 범위가 원래대로 돌아가고, 그 Application의 Deployment·webhook·CRD는 남는다.
 

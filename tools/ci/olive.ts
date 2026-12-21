@@ -1029,7 +1029,16 @@ function checkDeployed(targets: Target[], deployed: Record<string, Doc[]>): Viol
         const own = at.filter((d) => sourceOf(d.origin).cluster === c && sourceOf(d.origin).path === t.declaredBy);
         const apps = [...new Set(own.map((d) => sourceOf(d.origin).app))];
         if (apps.length > 1) out.push({ rule: "olive-owner", where: `${variant}[${c}]`, message: `대상 ${t.id}를 Application ${apps.join(", ")}가 함께 낸다(하나여야 한다)` });
-        const deployed = (forced || deployersOf(applications, c, t.declaredBy).length > 0) && !targetOff(t, clusterValues(c, deployedAll));
+        const get = clusterValues(c, deployedAll);
+        // 값을 읽었고 그 값이 대상을 끈 렌더(get이 없으면 소유 Application 누락이라 olive-ignore-differences가 낸다). 끈 대상은 Deployment뿐
+        // 아니라 Namespace와 그 ns의 문서도 내지 않는다. 남으면 끈 실행기가 PVC·ServiceAccount와 함께 다시 선언된다(D-279).
+        if (get !== undefined && targetOff(t, get)) {
+          const left = docs.filter((d) => sourceOf(d.origin).cluster === c && sourceOf(d.origin).path === OLIVE_CHART && (nsOf(d) === t.namespace || (d.obj.kind === "Namespace" && d.obj.metadata?.name === t.namespace)));
+          if (left.length > 0) out.push({ rule: "olive-chart-targets", where: `${variant}[${c}]`, message: `값으로 끈 대상 ${t.id}의 ns ${t.namespace} 문서가 있다(${left.map((d) => `${d.obj.kind}/${d.obj.metadata?.name}`).join(", ")}). 끈 대상은 그 Namespace와 ns 문서를 렌더하지 않는다` });
+          continue;
+        }
+        // 값을 못 읽은 렌더도 실행기·세션은 요구하지 않는다(targetOff가 끔으로 본다).
+        const deployed = (forced || deployersOf(applications, c, t.declaredBy).length > 0) && !targetOff(t, get);
         if (deployed && own.length === 0) out.push({ rule: "olive-chart-targets", where: `${variant}[${c}]`, message: `대상 ${t.id}(Deployment ${t.namespace}/${t.deployment})가 ${t.declaredBy}의 실제 값 렌더에 없다` });
         for (const d of own) out.push(...replicasViolations(d, t), ...annotationViolations(d, t));
       }
@@ -1085,6 +1094,9 @@ function checkIgnoreDifferences(targets: Target[], deployed: Record<string, Doc[
       const app = deployers[0];
       const appName = app.obj.metadata?.name;
       const entries: any[] = Array.isArray(app.obj.spec?.ignoreDifferences) ? app.obj.spec.ignoreDifferences : [];
+      // 값을 읽지 못한 렌더(get 없음)는 끈 것으로 보지 않는다. 그 경우는 위의 소유 Application 개수 검사가 낸다.
+      const get = clusterValues(c, deployed);
+      const offHere = (t: Target) => get !== undefined && targetOff(t, get);
       entries.forEach((e, i) => {
         const w = `${id(app)} ignoreDifferences[${i}]`;
         const hit = mine.filter((t) => applies(e, t));
@@ -1093,6 +1105,11 @@ function checkIgnoreDifferences(targets: Target[], deployed: Record<string, Doc[
           return;
         }
         for (const t of hit) {
+          // 값으로 끈 대상의 예외는 모양과 상관없이 거절한다. root는 켠 클러스터에만 넣는다(platform/root/templates/olive.yaml).
+          if (offHere(t)) {
+            push(w, `값으로 끈 대상 ${t.id}의 replicas 예외다(Deployment ${t.namespace}/${t.deployment}). 끈 대상의 예외는 렌더하지 않는다`);
+            continue;
+          }
           if (exactSelector(e, t) && !exactEntry(e, t)) {
             const extra = Object.keys(e).filter((k) => !["group", "kind", "namespace", "name", "jsonPointers"].includes(k));
             push(w, `대상 ${t.id}의 예외가 /spec/replicas 말고 다른 칸을 가리킨다(jsonPointers ${JSON.stringify(e.jsonPointers ?? [])}${extra.length ? `, ${extra.join(", ")}` : ""})`);
@@ -1106,9 +1123,9 @@ function checkIgnoreDifferences(targets: Target[], deployed: Record<string, Doc[
       // platform/olive는 대상 전부(start와 상관없이 켜고 끄기는 CLI다). 다른 차트는 지금 켤 수 있는(start: true) 대상만 요구한다.
       // 선택자가 정확한 항목이 있으면 칸이 틀린 것은 위에서 따로 낸다(원인을 둘로 보이지 않게).
       for (const t of mine) {
-        if (entries.some((e) => exactSelector(e, t))) continue;
         // 세션·작업자 실행기 Deployment는 값을 켠 클러스터에만 있고 root도 그때만 예외를 넣는다(platform/root/templates/olive.yaml).
-        if (targetOff(t, clusterValues(c, deployed))) continue;
+        if (targetOff(t, get)) continue;
+        if (entries.some((e) => exactSelector(e, t))) continue;
         if (chart === OLIVE_CHART) push(id(app), `대상 ${t.id}(Deployment ${t.namespace}/${t.deployment})의 /spec/replicas 예외가 없다`);
         else if (t.start === true) push(id(app), `대상 ${t.id}가 start: true인데 그 Deployment(${t.namespace}/${t.deployment})를 배포하는 ${appName}에 /spec/replicas 예외가 없다. selfHeal이 CLI가 켠 값을 0으로 되돌린다`);
       }
@@ -2780,6 +2797,38 @@ function checkFrontDoorLink(sup: Target, deployed: Record<string, Doc[]>, keySwi
 // 파드 구성이 표(일반 컨테이너 supervisor 하나, init result-dir 하나)와 다르면 olive-supervisor-env가 내므로 건너뛴다. init의 uid도 그 표가 본다.
 const OLIVE_ADMIN_RULE = "olive-supervisor-admin";
 const SUPERVISOR_COMMAND = ["bun", "src/main/supervisor.ts"];
+// 감독 ns NetworkPolicy 계약(D-55, platform/olive/templates/networkpolicy-supervisor.yaml 머리 주석). 일반 검사(checkSupervisorPolicy)와
+// 단계별 시험(workerExecutorTests)이 이 정의 하나로 기대를 만든다. 렌더를 다시 돌려 기대를 얻지 않는다(템플릿이 틀리면 기대도 함께 틀린다).
+//   - default-deny: ns 전체의 Ingress·Egress 거부. 다른 ns의 default-deny(세션 출구 프록시, 장부 사본)도 같은 spec이다(DENY_ALL_SPEC).
+//   - supervisor-from-clients: 받는 ns가 있을 때만. 감독 파드만 고르고 그 ns 목록에서 TCP 감독 포트 수신만 연다. 받는 ns가 없으면 정책이 없다
+//     (빈 In 목록은 Kubernetes가 거절한다).
+//   - 그 밖의 이름은 없다. NetworkPolicy는 합집합이라 다른 이름의 허용 정책 하나가 위 둘을 무력하게 만든다.
+const DENY_ALL_SPEC = { podSelector: {}, policyTypes: ["Ingress", "Egress"] };
+const SUPERVISOR_DENY = "default-deny";
+const SUPERVISOR_ALLOW = "supervisor-from-clients";
+// 감독 포트(platform/olive/values.yaml supervisor.port). 계약 값이라 값 파일에서 읽지 않는다: 포트만 바꾸는 PR은 여기서 걸려 함께 고친다.
+const SUPERVISOR_PORT = 8443;
+function supervisorPolicyContract(podLabels: unknown, clients: string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = { [SUPERVISOR_DENY]: DENY_ALL_SPEC };
+  if (clients.length === 0) return out;
+  const from = [{ namespaceSelector: { matchExpressions: [{ key: "kubernetes.io/metadata.name", operator: "In", values: [...new Set(clients)].sort() }] } }];
+  out[SUPERVISOR_ALLOW] = { podSelector: { matchLabels: podLabels }, policyTypes: ["Ingress"], ingress: [{ from, ports: [{ protocol: "TCP", port: SUPERVISOR_PORT }] }] };
+  return out;
+}
+// 허용 정책이 받는 ns 목록(정렬). 그 자리의 값이 문자열 목록이 아니면 undefined.
+function allowClients(spec: any): string[] | undefined {
+  const v = spec?.ingress?.[0]?.from?.[0]?.namespaceSelector?.matchExpressions?.[0]?.values;
+  return Array.isArray(v) && v.every(isString) ? [...new Set(v as string[])].sort() : undefined;
+}
+// 견주기 전에 받는 ns 목록만 정렬한다(순서는 뜻이 없다). 나머지 칸은 그대로 둔다.
+function normalPolicy(name: unknown, spec: any): unknown {
+  const clients = name === SUPERVISOR_ALLOW ? allowClients(spec) : undefined;
+  if (!clients) return spec;
+  const out = structuredClone(spec);
+  out.ingress[0].from[0].namespaceSelector.matchExpressions[0].values = clients;
+  return out;
+}
+
 function checkSupervisorAdmin(targets: Target[], charts: Record<string, Doc[]>, deployed: Record<string, Doc[]>): Violation[] {
   const out: Violation[] = [];
   const sup = targets.find((t) => t.kind === "supervisor" && t.declaredBy === OLIVE_CHART);
@@ -2908,7 +2957,7 @@ export function checkSessionEgress(targets: Target[], charts: Record<string, Doc
     const np = one("networking.k8s.io/NetworkPolicy", SESSION_EGRESS_NAME);
     const deny = one("networking.k8s.io/NetworkPolicy", "default-deny");
     if (ns && ns.obj.metadata?.labels?.["pod-security.kubernetes.io/enforce"] !== "restricted") push(id(ns), "pod-security.kubernetes.io/enforce: restricted가 없다");
-    if (deny && !same(deny.obj.spec, { podSelector: {}, policyTypes: ["Ingress", "Egress"] })) push(id(deny), `default-deny가 ns 전체의 Ingress·Egress 거부가 아니다(${show(deny.obj.spec)})`);
+    if (deny && !same(deny.obj.spec, DENY_ALL_SPEC)) push(id(deny), `default-deny가 ns 전체의 Ingress·Egress 거부가 아니다(${show(deny.obj.spec)})`);
     const ref = (k: string) => u.sandbox.filter((d) => d.obj.kind === k && nsOf(d) === SANDBOX_PROXY_NS && d.obj.metadata?.name === SESSION_EGRESS_NAME);
     const [refCm, refDep, refNp] = [ref("ConfigMap"), ref("Deployment"), ref("NetworkPolicy")];
     if (refCm.length !== 1 || refDep.length !== 1 || refNp.length !== 1) {
@@ -3137,7 +3186,7 @@ export function checkLedgerCopy(
     };
     const [ns, , , es, cj, deny, np] = LEDGER_COPY_DOCS.map(([k, n]) => one(k, n, k === "external-secrets.io/ExternalSecret" && !u.secrets));
     if (ns && ns.obj.metadata?.labels?.["pod-security.kubernetes.io/enforce"] !== "restricted") push(id(ns), "pod-security.kubernetes.io/enforce: restricted가 없다");
-    if (deny && !same(deny.obj.spec, { podSelector: {}, policyTypes: ["Ingress", "Egress"] })) push(id(deny), `default-deny가 ns 전체의 Ingress·Egress 거부가 아니다(${show(deny.obj.spec)})`);
+    if (deny && !same(deny.obj.spec, DENY_ALL_SPEC)) push(id(deny), `default-deny가 ns 전체의 Ingress·Egress 거부가 아니다(${show(deny.obj.spec)})`);
     if (cj) {
       const got = { schedule: cj.obj.spec?.schedule, timeZone: cj.obj.spec?.timeZone, concurrencyPolicy: cj.obj.spec?.concurrencyPolicy };
       if (!same(got, LEDGER_COPY_SCHEDULE)) push(id(cj), `일정이 ${show(LEDGER_COPY_SCHEDULE)}가 아니다(지금 ${show(got)}). 시각은 D-269, 동시 실행 금지는 감독 쓰기가 막히는 시간이 겹치지 않게 하려는 것이다`);
@@ -3816,6 +3865,7 @@ function oliveChecks(input: OliveInput): Violation[] {
     ...checkTestEnv(targets, input.charts, input.deployed, input.keySwitch),
     ...checkFrontDoor(targets, input.charts, input.deployed, input.keySwitch),
     ...checkSupervisorAdmin(targets, input.charts, input.deployed),
+    ...checkSupervisorPolicy(targets, input.charts, input.deployed),
     ...checkSessionEgress(targets, input.charts, input.deployed),
     ...checkSessionPod(targets, input.charts, input.deployed),
     ...checkLedgerCopy(targets, input.charts, input.deployed, input.keySwitch),
@@ -3824,6 +3874,59 @@ function oliveChecks(input: OliveInput): Violation[] {
     ...checkOliveIsolation(forcedApps, input.targets, input.host),
     ...checkLabelSelectors([...Object.values(input.charts).flat(), ...forcedApps]),
   ];
+}
+
+// 감독 ns NetworkPolicy 계약을 맥락마다(차트 ci 렌더 하나, 실제 값 렌더의 클러스터 하나) 본다. 출처와 상관없이 감독 ns의 정책 전체가 대상이다.
+// 감독 Deployment가 없는 맥락(올리브를 끈 클러스터)은 보지 않는다.
+//   - default-deny가 정확히 하나이고 spec이 DENY_ALL_SPEC이다. 없으면 감독의 수신·송신 격리가 모두 사라진다.
+//   - 그 밖에는 supervisor-from-clients 하나까지이고, 모양이 supervisorPolicyContract(감독 파드 라벨, 그 정책이 받는 ns)와 같다.
+//   - 받는 ns: platform/olive가 선언한 실행기·세션 대상 ns는 그 ns에 Deployment가 같은 맥락에 있을 때만 받는다(값으로 끈 대상의 ns를 받으면
+//     나중에 그 ns에 생긴 파드가 감독 포트에 닿는다). 장부 사본 ns는 checkLedgerCopy가 켬·끔과 함께 본다. 그 밖의 ns는 이 맥락에서
+//     올리브 차트가 문서를 내는 ns(실제 현관의 봇 ns)만이다. supervisor.extraClientNamespaces로 넓히는 PR은 이 규칙을 함께 고친다.
+function checkSupervisorPolicy(targets: Target[], charts: Record<string, Doc[]>, deployed: Record<string, Doc[]>): Violation[] {
+  const out: Violation[] = [];
+  const push = (where: string, message: string) => out.push({ rule: "olive-isolation", where, message });
+  const sup = targets.find((t) => t.kind === "supervisor" && t.declaredBy === OLIVE_CHART);
+  if (!sup) return out;
+  // declaredBy와 상관없이 kind로 고른다(세션을 다른 차트가 선언하는 경우도 감독은 같은 ns를 받는다).
+  const clientTargets = targets.filter((t) => t.kind === EXECUTOR_KIND || t.kind === SESSION_KIND);
+  const targetNs = new Set(targets.map((t) => t.namespace));
+  for (const u of sessionEgressUnits(charts, deployed)) {
+    const supDeps = u.olive.filter((d) => d.obj.kind === "Deployment" && nsOf(d) === sup.namespace && d.obj.metadata?.name === sup.deployment);
+    if (supDeps.length !== 1) continue;
+    const policies = u.others.filter((d) => d.obj.kind === "NetworkPolicy" && nsOf(d) === sup.namespace);
+    const deny = policies.filter((d) => d.obj.metadata?.name === SUPERVISOR_DENY);
+    if (deny.length !== 1) push(u.where, `감독 ns ${sup.namespace}의 ${SUPERVISOR_DENY}가 ${deny.length}개다(정확히 하나). 없으면 감독의 수신·송신 격리가 모두 사라진다`);
+    for (const d of deny) if (!same(d.obj.spec, DENY_ALL_SPEC)) push(id(d), `감독 ns의 ${SUPERVISOR_DENY}가 ns 전체의 Ingress·Egress 거부가 아니다(${show(d.obj.spec)})`);
+    for (const d of policies.filter((x) => x.obj.metadata?.name !== SUPERVISOR_DENY && x.obj.metadata?.name !== SUPERVISOR_ALLOW)) {
+      push(id(d), `감독 ns ${sup.namespace}에 계약 밖 NetworkPolicy ${d.obj.metadata?.name}가 있다(${SUPERVISOR_DENY}와 ${SUPERVISOR_ALLOW}만 둔다). NetworkPolicy는 합집합이라 허용 정책 하나가 격리를 연다`);
+    }
+    const allow = policies.filter((d) => d.obj.metadata?.name === SUPERVISOR_ALLOW);
+    if (allow.length > 1) push(u.where, `감독 ns의 ${SUPERVISOR_ALLOW}가 ${allow.length}개다(없거나 하나)`);
+    const labels = supDeps[0].obj.spec?.selector?.matchLabels;
+    const olivens = new Set(u.olive.map(nsOf).filter(isString));
+    for (const d of allow) {
+      const clients = allowClients(d.obj.spec);
+      const want = clients && clients.length > 0 ? supervisorPolicyContract(labels, clients)[SUPERVISOR_ALLOW] : undefined;
+      if (!want || !same(normalPolicy(SUPERVISOR_ALLOW, d.obj.spec), want)) {
+        push(id(d), `감독 허용 정책이 계약 모양(감독 파드만, kubernetes.io/metadata.name In 받는 ns, TCP ${SUPERVISOR_PORT} 수신 하나)이 아니다(${show(d.obj.spec)})`);
+        continue;
+      }
+      for (const ns of clients ?? []) {
+        if (ns === LEDGER_COPY_NS) continue;
+        const owners = clientTargets.filter((t) => t.namespace === ns);
+        // 다른 차트가 선언(또는 아직 선언 전)한 대상의 ns는 그 차트가 켬·끔을 정한다. 이 차트는 받는 자리만 열어 둔다(대조군 O10).
+        if (owners.length > 0 && !owners.some((t) => t.declaredBy === OLIVE_CHART)) continue;
+        if (owners.length > 0) {
+          // 그 ns에 Deployment가 하나라도 있으면 켠 것으로 본다(대상 줄의 Deployment 이름·선언 차트가 바뀌는 대조군 O10도 같은 ns다).
+          if (!u.others.some((x) => x.obj.kind === "Deployment" && nsOf(x) === ns)) push(id(d), `감독 허용 정책이 렌더하지 않는 대상 ${owners.map((t) => t.id).join("·")}의 ns ${ns}를 받는다. 그 대상을 켜는 렌더에서만 받는다`);
+        } else if (ns === sup.namespace || targetNs.has(ns) || !olivens.has(ns)) {
+          push(id(d), `감독 허용 정책이 받는 ns ${ns}는 이 렌더의 실행기·세션·장부 사본·현관 ns가 아니다`);
+        }
+      }
+    }
+  }
+  return out;
 }
 
 // 렌더된 LabelSelector·NodeSelector 조건(matchExpressions)의 꼴. Kubernetes는 In·NotIn에 값이 없거나 Exists·DoesNotExist에 값이 있는
@@ -5567,7 +5670,11 @@ const PROD_STAGE_M1 = {
 const PROD_STAGES: [string, Record<string, unknown>][] = [
   ["M1", PROD_STAGE_M1],
   ["M2", { ...PROD_STAGE_M1, trustBundlePem: CI_TRUST_PEM, sessionEgress: true, session: true, sessionBody: true, sessionTarget: true }],
+  // 런북 3.4 되돌리기: 세션 스위치 넷만 끄고 신뢰 묶음은 남긴다(그래도 렌더된다).
+  ["M2 세션 다시 끔", { ...PROD_STAGE_M1, trustBundlePem: CI_TRUST_PEM }],
 ];
+// 단계별 감독 정책이 받는 ns(supervisorPolicyContract의 clients). 켬은 실행기 ns 둘을, 세션을 켠 단계는 세션 ns를 받는다.
+const stageClients = (workers: Target[], on: boolean, session: boolean) => [...(on ? workers.map((t) => t.namespace) : []), ...(session ? ["olive-session"] : [])];
 function workerExecutorTests(base: OliveInput): string[] {
   const bad: string[] = [];
   const targets = targetList(base.targets);
@@ -5584,9 +5691,12 @@ function workerExecutorTests(base: OliveInput): string[] {
   delete noRole[OLIVE_CHART].roleProfiles;
   for (const [stage, olive] of PROD_STAGES) {
     const session = olive.sessionTarget === true;
-    for (const on of [false, true]) {
+    // 켬을 먼저 렌더한다. 끈 렌더의 변이 시험이 켠 렌더의 실행기 문서를 옮겨 넣는다.
+    let onProd: Doc[] = [];
+    for (const on of [true, false]) {
       const tag = `운영 ${stage} + workerExecutors ${on}`;
-      const overlay = { certManagerApproverPolicy: { enabled: true }, cluster: { certManagerApproverPolicy: { enabled: true }, olive: { ...olive, workerExecutors: on } } };
+      // restore.externalSecrets를 적는다: 운영 값 파일이 복구 중(false)이어도 이 시험은 감독 store가 있는 렌더를 본다(복구 스위치는 따로 검사한다).
+      const overlay = { certManagerApproverPolicy: { enabled: true }, cluster: { certManagerApproverPolicy: { enabled: true }, restore: { externalSecrets: true }, olive: { ...olive, workerExecutors: on } } };
       const r = renderAll({ ...forcedOptions(declaringCharts(base.targets)), clusterOverlay: { prod: overlay }, fill: on ? fill : noRole });
       if (r.violations.length > 0) {
         bad.push(`${tag} 렌더가 실패했다: ${r.violations.map(fmt).join("; ")}`);
@@ -5613,15 +5723,17 @@ function workerExecutorTests(base: OliveInput): string[] {
       const wantRows = [...(on ? SUP_TARGET_ROWS : []), ...(session ? [SUP_SESSION_ROW] : [])];
       if (!same(rows, wantRows)) bad.push(`${tag}: 감독 OLIVE_TARGETS가 ${show(rows)}다(기대 ${show(wantRows)})`);
       const exceptions: any[] = app.obj.spec?.ignoreDifferences ?? [];
-      const policy = prod.filter((d) => d.obj.kind === "NetworkPolicy" && nsOf(d) === sup.namespace && d.obj.metadata?.name === "supervisor-from-clients");
-      const clients = policy.map((d) => d.obj.spec?.ingress?.[0]?.from?.[0]?.namespaceSelector?.matchExpressions?.[0]?.values);
+      // 출처와 상관없이 감독 ns의 정책 전체를 단계 계약과 견준다(이름이 다른 허용 정책, 빠진 기본 거부도 여기서 걸린다).
+      const policies = prod.filter((d) => d.obj.kind === "NetworkPolicy" && nsOf(d) === sup.namespace).map((d) => [d.obj.metadata?.name, normalPolicy(d.obj.metadata?.name, d.obj.spec)] as [unknown, unknown]);
+      const wantPolicies = Object.entries(supervisorPolicyContract(supDep?.obj.spec?.selector?.matchLabels, stageClients(workers, on, session)));
+      const byName = (a: [unknown, unknown], b: [unknown, unknown]) => String(a[0]).localeCompare(String(b[0]));
+      if (!same(policies.sort(byName), wantPolicies.sort(byName))) bad.push(`${tag}: 감독 ns ${sup.namespace}의 NetworkPolicy가 단계 계약과 다르다(지금 ${show(policies)}, 기대 ${show(wantPolicies)})`);
+      if (on) onProd = prod;
       if (!on) {
         const hits = prod.filter((d) => (d === app || sourceOf(d.origin).path === OLIVE_CHART) && names.some((n) => JSON.stringify(d.obj).includes(n) || d.ns === n)).map((d) => `${d.origin} ${d.obj.kind}/${d.obj.metadata?.name}`);
         if (hits.length > 0) bad.push(`${tag}: 실행기 대상(${names.join("·")})을 가리키는 문서가 있다: ${hits.join(", ")}`);
         if (supEnv("OLIVE_PROFILE_REVISIONS") !== "{}") bad.push(`${tag}: 감독 OLIVE_PROFILE_REVISIONS가 {}가 아니다: ${show(supEnv("OLIVE_PROFILE_REVISIONS"))}`);
-        const wantClients = session ? [["olive-session"]] : [];
-        if (!same(clients, wantClients)) bad.push(`${tag}: 감독 허용 정책 supervisor-from-clients의 받는 ns가 ${show(clients)}다(기대 ${show(wantClients)}, 없으면 정책 없음)`);
-        bad.push(...workerOffMutationTests(base, tag, r.docs, workers, sup, session));
+        bad.push(...workerOffMutationTests(base, tag, r.docs, onProd, workers, sup, session));
         continue;
       }
       for (const t of workers) {
@@ -5636,7 +5748,8 @@ function workerExecutorTests(base: OliveInput): string[] {
 
 // 작업자 실행기를 끈 운영 렌더(docs)를 올리브 검사 전체에 넣는다. 정상은 위반 0건이고, 변이마다 기대한 위반이 각각 정확히 한 번씩만 나와야 한다.
 // 세션·장부 사본의 클러스터 값 짝 규칙은 값 파일을 읽으므로(덧씌운 단계 칸과 다르다) sessionSwitchTests처럼 뺀다.
-function workerOffMutationTests(base: OliveInput, tag: string, docs: Doc[], workers: Target[], sup: Target, session: boolean): string[] {
+// onProd: 같은 단계에서 작업자 실행기를 켠 운영 렌더. 끈 실행기의 문서를 옮겨 넣는 변이의 재료다.
+function workerOffMutationTests(base: OliveInput, tag: string, docs: Doc[], onProd: Doc[], workers: Target[], sup: Target, session: boolean): string[] {
   const bad: string[] = [];
   const pairs = (v: Violation) => (v.rule === SESSION_RULE || v.rule === LEDGER_COPY_RULE) && v.message.includes("클러스터 값 cluster.olive.");
   const prodOlive = (d: Doc) => sourceOf(d.origin).cluster === "prod" && sourceOf(d.origin).path === OLIVE_CHART;
@@ -5647,12 +5760,75 @@ function workerOffMutationTests(base: OliveInput, tag: string, docs: Doc[], work
     metadata: { name: "ci-foreign", namespace: reader.namespace },
     spec: { secretStoreRef: { kind: "ClusterSecretStore", name: effectKeyStore(reader) }, target: { name: EFFECT_KEY_SECRET }, data: [{ secretKey: EFFECT_KEY, remoteRef: { key: EFFECT_KEY } }] },
   };
-  const cases: [string, ((i: OliveInput) => boolean) | undefined, [string, string][]][] = [
+  // 켠 렌더의 reader 문서(Namespace와 그 ns의 문서 전부: ResourceQuota·ServiceAccount·ConfigMap·PVC·Deployment·ExternalSecret 등).
+  const readerDocs = onProd.filter((d) => prodOlive(d) && (nsOf(d) === reader.namespace || (d.obj.kind === "Namespace" && d.obj.metadata?.name === reader.namespace)));
+  const readerDoc = (kind: string) => readerDocs.filter((d) => d.obj.kind === kind);
+  const add = (pick: () => Doc[]) => (ds: Doc[]) => {
+    const got = pick();
+    ds.push(...structuredClone(got));
+    return got.length > 0;
+  };
+  const oliveApp = (ds: Doc[]) => argoApps(ds).find((a) => sourceOf(a.origin).cluster === "prod" && effectiveSources(a.obj.spec).some((s: any) => sameRepo(s?.repoURL) && s?.path === OLIVE_CHART));
+  const offDocs = (t: Target) => `값으로 끈 대상 ${t.id}의 ns ${t.namespace} 문서가 있다`;
+  // 둘째 칸: 변이(렌더 하나를 고친다). 넷째 칸: 변이를 넣을 렌더. 기본은 켠 root 렌더(FORCED)만이고, 실제·강제 렌더 어느 한쪽에만
+  // 생겨도 걸려야 하는 변이는 둘 각각에 넣는다.
+  const BOTH = [REAL, FORCED];
+  const cases: [string, ((ds: Doc[]) => boolean) | undefined, [string, string][], string[]?][] = [
     ["정상", undefined, []],
     [
+      "감독 default-deny 삭제",
+      (ds) => {
+        const at = ds.findIndex((d) => prodOlive(d) && d.obj.kind === "NetworkPolicy" && nsOf(d) === sup.namespace && d.obj.metadata?.name === SUPERVISOR_DENY);
+        if (at < 0) return false;
+        ds.splice(at, 1);
+        return true;
+      },
+      [["olive-isolation", `감독 ns ${sup.namespace}의 ${SUPERVISOR_DENY}가 0개다`]],
+      BOTH,
+    ],
+    [
+      "감독 ns에 다른 이름의 전체 허용 정책",
+      (ds) => {
+        ds.push({ origin: `olive[prod]:${OLIVE_CHART}`, obj: { apiVersion: "networking.k8s.io/v1", kind: "NetworkPolicy", metadata: { name: "ci-allow-all", namespace: sup.namespace }, spec: { podSelector: {}, policyTypes: ["Ingress"], ingress: [{}] } } });
+        return true;
+      },
+      [["olive-isolation", `감독 ns ${sup.namespace}에 계약 밖 NetworkPolicy ci-allow-all`]],
+      BOTH,
+    ],
+    ["끈 실행기 Namespace", add(() => readerDoc("Namespace")), [["olive-chart-targets", offDocs(reader)]], BOTH],
+    // ExternalSecret은 뺀다: 그 ns의 ExternalSecret은 olive-executor-key가 따로 낸다(아래 다른 출처 사례).
+    ["끈 실행기 Deployment와 ns 문서", add(() => readerDocs.filter((d) => d.obj.kind !== "ExternalSecret")), [["olive-chart-targets", offDocs(reader)]], BOTH],
+    [
+      "끈 실행기의 replicas 예외",
+      (ds) => {
+        const app = oliveApp(ds);
+        if (!app) return false;
+        (app.obj.spec.ignoreDifferences ??= []).push({ group: "apps", kind: "Deployment", namespace: reader.namespace, name: reader.deployment, jsonPointers: REPLICAS_POINTER });
+        return true;
+      },
+      [["olive-ignore-differences", `값으로 끈 대상 ${reader.id}의 replicas 예외다`]],
+      BOTH,
+    ],
+    ...(session
+      ? ([
+          [
+            "감독 허용 정책이 끈 실행기 ns를 받음",
+            (ds) => {
+              const np = ds.find((d) => prodOlive(d) && d.obj.kind === "NetworkPolicy" && nsOf(d) === sup.namespace && d.obj.metadata?.name === SUPERVISOR_ALLOW);
+              const e = np?.obj.spec?.ingress?.[0]?.from?.[0]?.namespaceSelector?.matchExpressions?.[0];
+              if (!Array.isArray(e?.values)) return false;
+              e.values.push(reader.namespace);
+              return true;
+            },
+            [["olive-isolation", `렌더하지 않는 대상 ${reader.id}의 ns ${reader.namespace}를 받는다`]],
+            BOTH,
+          ],
+        ] as typeof cases)
+      : []),
+    [
       "감독 store의 conditions 삭제",
-      (i) => {
-        const s = (i.deployed[FORCED] ?? []).find((d) => prodOlive(d) && d.obj.kind === "ClusterSecretStore" && d.obj.metadata?.name === SUPERVISOR_STORE);
+      (ds) => {
+        const s = ds.find((d) => prodOlive(d) && d.obj.kind === "ClusterSecretStore" && d.obj.metadata?.name === SUPERVISOR_STORE);
         if (!s) return false;
         delete s.obj.spec.conditions;
         return true;
@@ -5662,16 +5838,16 @@ function workerOffMutationTests(base: OliveInput, tag: string, docs: Doc[], work
     ],
     [
       "끈 실행기 ns에 다른 출처의 ExternalSecret",
-      (i) => {
-        (i.deployed[FORCED] ??= []).push({ origin: "external-secrets-stores[prod]:platform/external-secrets", obj: structuredClone(foreignEs) });
+      (ds) => {
+        ds.push({ origin: "external-secrets-stores[prod]:platform/external-secrets", obj: structuredClone(foreignEs) });
         return true;
       },
       [["olive-executor-key", `작업자 실행기를 끈 렌더의 실행기 ns ${reader.namespace}에 ExternalSecret이 있다`]],
     ],
     [
       "감독에 끈 실행기의 프로필 칸",
-      (i) => {
-        const d = (i.deployed[FORCED] ?? []).find((x) => prodOlive(x) && x.obj.kind === "Deployment" && nsOf(x) === sup.namespace && x.obj.metadata?.name === sup.deployment);
+      (ds) => {
+        const d = ds.find((x) => prodOlive(x) && x.obj.kind === "Deployment" && nsOf(x) === sup.namespace && x.obj.metadata?.name === sup.deployment);
         const env = (podSpec(d?.obj)?.containers ?? []).find((c: any) => c?.name === SUPERVISOR_CONTAINER)?.env;
         const e = Array.isArray(env) ? env.find((x: any) => x?.name === "OLIVE_PROFILE_REVISIONS") : undefined;
         if (!e) return false;
@@ -5681,16 +5857,19 @@ function workerOffMutationTests(base: OliveInput, tag: string, docs: Doc[], work
       [[ROLE_PROFILE_RULE, `OLIVE_PROFILE_REVISIONS의 역할(${workers[0].role})이 실행기들의 OLIVE_ROLE(없음)과 다르다`]],
     ],
   ];
-  for (const [name, mutate, want] of cases) {
-    // REAL도 같은 렌더로 둔다. 실제 값 파일의 지금 root 렌더를 섞으면 운영 값 파일이 단계를 옮기는 날 두 렌더가 어긋나 정상 사례가 걸린다.
-    const input = flatInput({ ...structuredClone(base), deployed: { [REAL]: structuredClone(docs), [FORCED]: structuredClone(docs) }, keySwitch: renderedKeySwitch(docs) });
-    if (mutate && !mutate(input)) {
-      bad.push(`${tag} ${name}: 렌더에 변이할 문서가 없다(이 시험의 전제)`);
-      continue;
+  for (const [name, mutate, want, variants = [FORCED]] of cases) {
+    for (const variant of mutate ? variants : [REAL]) {
+      // REAL도 같은 렌더로 둔다. 실제 값 파일의 지금 root 렌더를 섞으면 운영 값 파일이 단계를 옮기는 날 두 렌더가 어긋나 정상 사례가 걸린다.
+      const input = flatInput({ ...structuredClone(base), deployed: { [REAL]: structuredClone(docs), [FORCED]: structuredClone(docs) }, keySwitch: renderedKeySwitch(docs) });
+      const at = mutate ? `${tag} ${name}(${variant})` : `${tag} ${name}`;
+      if (mutate && !mutate((input.deployed[variant] ??= []))) {
+        bad.push(`${at}: 렌더에 변이할 문서가 없다(이 시험의 전제)`);
+        continue;
+      }
+      const got = allChecks(input).filter((v) => !pairs(v));
+      const ok = got.length === want.length && want.every(([rule, m]) => got.filter((v) => v.rule === rule && v.message.includes(m)).length === 1);
+      if (!ok) bad.push(`${at}: 기대 ${JSON.stringify(want)}, 실제 ${JSON.stringify(got.map(fmt))}`);
     }
-    const got = allChecks(input).filter((v) => !pairs(v));
-    const ok = got.length === want.length && want.every(([rule, m]) => got.filter((v) => v.rule === rule && v.message.includes(m)).length === 1);
-    if (!ok) bad.push(`${tag} ${name}: 기대 ${JSON.stringify(want)}, 실제 ${JSON.stringify(got.map(fmt))}`);
   }
   return bad;
 }
