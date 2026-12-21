@@ -439,11 +439,11 @@ h database r2-backup ACCESS_KEY_ID; h database r2-backup SECRET_ACCESS_KEY     #
 
 **관리자가 정한 것은 D-58까지다.** mTLS와 효과별 Ed25519 서명, 인증서를 클러스터 cert-manager의 올리브 전용 발급 기관에서 낸다는 것이다. 발급 기관 키의 보관 자리, 수명, 교체 방식, 인증서 신원과 역할을 잇는 규칙은 **승인되지 않은 안**이다. 대상 클러스터에서 처음 켜기 전에 끝낼 것과 발급 뒤에 활성화 PR이 순서대로 확인할 것의 목록은 [PR #1328](https://github.com/ukyi-app/homelab/pull/1328) 본문에 있다.
 
-**인증서가 가는 길.** 발급 기관 `olive-internal-ca-g<세대>`는 `cert-manager` 네임스페이스의 Certificate이고 키는 같은 이름의 Secret에만 있다. 세대마다 ClusterIssuer `olive-internal-g<세대>`가 있고, leaf는 `pki.ca.activeGeneration` 세대의 ClusterIssuer를 가리킨다. leaf는 `platform/olive/templates/pki-leaf.yaml`이 낸다. 감독·실행기·세션의 네임스페이스마다 Certificate `olive-tls`가 Secret `olive-tls`를 만들고, 현관을 켜면 봇 네임스페이스에 `olive-front-door`(Secret `olive-front-door-tls`), 장부 사본을 켜면 `olive-ledger-copy`가 더해진다. 그래서 어느 leaf가 있는지는 그 클러스터 값으로 렌더한 결과가 정한다. 파드에는 `tls.crt`와 `tls.key`만 붙는다. 상대를 확인하는 기준은 `platform/root/values-<클러스터>.yaml`의 `cluster.olive.trustBundlePem`에서 만든 ConfigMap이다. 대상 네임스페이스마다 `olive-trust`(`templates/pki-trust.yaml`), 봇 네임스페이스에는 `olive-link-files`(`templates/front-door.yaml`)다.
+**인증서가 가는 길.** 발급 기관 `olive-internal-ca-g<세대>`는 `cert-manager` 네임스페이스의 Certificate이고 키는 같은 이름의 Secret에만 있다. 세대마다 ClusterIssuer `olive-internal-g<세대>`가 있고, leaf는 `pki.ca.activeGeneration` 세대의 ClusterIssuer를 가리킨다. leaf는 `platform/olive/templates/pki-leaf.yaml`이 낸다. 감독·실행기·세션의 네임스페이스마다 Certificate `olive-tls`가 Secret `olive-tls`를 만들고, 현관을 켜면 봇 네임스페이스에 `olive-front-door`(Secret `olive-front-door-tls`), 장부 사본을 켜면 `olive-ledger-copy`가 더해진다. 그래서 어느 leaf가 있는지는 그 클러스터 값으로 렌더한 결과가 정한다. 파드에는 `tls.crt`와 `tls.key`만 붙는다. 상대를 확인하는 기준은 `platform/root/values-<클러스터>.yaml`의 `cluster.olive.trustBundlePem`에서 만든 ConfigMap이다. 대상 네임스페이스마다 `olive-trust`(`templates/pki-trust.yaml`), 봇 네임스페이스에는 `olive-link-files`(`templates/front-door.yaml`)다. 장부 사본을 켜면 사본 네임스페이스의 `olive-ledger-copy-trust`(`platform/olive/templates/ledger-copy.yaml`)도 같은 묶음을 쓴다.
 
 **알아 둘 것**
 
-- **발급 범위(D-207).** 올리브 발급 기관(ClusterIssuer)의 요청은 승인 규칙 플러그인(approver-policy)만 승인한다. 규칙은 leaf 대상마다 하나이고 네임스페이스, URI·DNS SAN, 용도, CA 아님, 수명 상한, 지금 세대의 발급 기관을 leaf와 같은 값으로 대조한다(`platform/olive/templates/pki-policy.yaml`). 플러그인을 켠 클러스터의 기본 승인자는 네임스페이스 Issuer(Barman TLS, 올리브 CA bootstrap)만 승인한다(`platform/root/templates/cert-manager.yaml`). 맞는 규칙이 없거나 플러그인이 멈추면 올리브 요청은 서명되지 않고 멈춘다(닫히는 쪽). 규칙 뒤에 남는 길은 `platform/olive/templates/pki-ca.yaml` 머리 주석에 있다. VM 거절 시험에서 이 동작을 확인했다(아래 "VM 실측"). **함정: 클러스터 관리자가 직접 낸 CertificateRequest는 승인·발급됐다(사례 T11).** 승인 규칙은 요청자를 가리지 않고 규칙 사용(use) 권한만 보는데, 클러스터 관리자는 그 권한 검사를 통과한다(RBAC를 거치지 않는 `system:masters`이기 때문으로 본다. 관측한 것은 승인·발급이다). 그래서 규칙이 있는 올리브 네임스페이스(예: 진단)에 CertificateRequest를 만들 수 있는 주체가 곧 그 네임스페이스의 올리브 신원을 받을 수 있는 주체다. 규칙 사용 권한이 없는 SA가 직접 낸 요청은 미처리로 멈췄다(사례 T10).
+- **발급 범위(D-207).** 올리브 발급 기관(ClusterIssuer)의 요청은 승인 규칙 플러그인(approver-policy)만 승인한다. 규칙은 leaf 대상마다 하나이고 네임스페이스, URI·DNS SAN, 용도, CA 아님, 수명 상한, 지금 세대의 발급 기관을 leaf와 같은 값으로 대조한다(`platform/olive/templates/pki-policy.yaml`). 플러그인을 켠 클러스터의 기본 승인자는 네임스페이스 Issuer(Barman TLS, 올리브 CA bootstrap)만 승인한다(`platform/root/templates/cert-manager.yaml`). 맞는 규칙이 없거나 플러그인이 멈추면 올리브 요청은 서명되지 않고 멈춘다(닫히는 쪽). 규칙 뒤에 남는 길은 `platform/olive/templates/pki-ca.yaml` 머리 주석에 있다. VM에서 규칙이 맞지 않는 요청의 거절과 적용할 규칙이 없는 요청의 미처리를 확인했다(아래 "VM 실측"). 플러그인 중단은 시험하지 않았다. CertificateRequest를 직접 낼 때는 요청자가 해당 규칙을 사용(use)할 수 있어야 하고 요청 내용도 규칙에 맞아야 한다. 진단 네임스페이스에서 생성 권한만 받은 SA의 요청은 미처리였고(T10), 클러스터 관리자(`system:admin`)의 요청은 승인·발급됐다(T11). **함정: 클러스터 관리자는 규칙 사용 권한 검사를 통과해, 직접 낸 요청이 규칙에 맞으면 그 네임스페이스의 올리브 신원을 받는다(T11).** RBAC를 거치지 않는 `system:masters`이기 때문으로 본다(관측한 것은 승인·발급이다).
 - **켜짐과 세대 값은 클러스터마다 따로다(D-116).** 운영과 VM의 root는 같은 main을 읽지만, 올리브의 켜짐(`cluster.olive.enabled`, 공용 `components.olive.enabled`와 함께 true일 때만)과 인증서의 켜짐·세대(`cluster.olive.pki.enabled`, `generations`, `activeGeneration`)는 `platform/root/values-<클러스터>.yaml`에서 클러스터마다 넘어간다. `platform/olive/values.yaml`의 같은 값은 차트만 렌더할 때의 기본값이다. 켜지 않은 클러스터의 렌더가 그대로인지는 CI(`tools/ci/olive.ts`의 `olive-cluster-enable`과 클러스터 배선 시험)가 두 root 렌더로 본다. 최초 발급은 VM에서 먼저 하고, 운영은 그 뒤의 운영 켜기 PR이 맡는다. 세대 번호도 클러스터마다 따로 세며, 한 번 쓴 번호를 그 클러스터에서 다시 쓰지 않는다.
 - **끄는 것은 폐기가 아니다.** root에서 올리브를 꺼도 자식 Application에 finalizer가 없어 자체 서명 Issuer와 발급 기관 Certificate가 클러스터에 남는다. 그 상태에서 발급 기관 Secret을 지우면 cert-manager가 같은 세대 이름으로 새 키를 낼 수 있다.
 - **클러스터별 값.** 운영과 VM은 발급 기관과 지시 서명 키가 서로 달라 공개 값도 다르다. `platform/olive/values.yaml`에 넣지 않고 `platform/root/values-<클러스터>.yaml`의 `cluster.olive`에 넣는다. PR로만 바뀐다. 발급 기관이 생겨야 얻는 값은 `trustBundlePem`이고, `supervisorSigningPublicKeyPem`은 Infisical에 둔 Ed25519 개인 키의 짝이라 발급과 무관하다. 두 값 모두 최초 발급의 전제가 아니고, 발급을 확인한 뒤 같은 PR로 넣는다. 클러스터를 새로 만들면 새 발급 기관이 생겨, 그 클러스터의 묶음 PR이 들어갈 때까지 연결이 거절되고 올리브가 멈춘다(닫히는 쪽이다).
@@ -464,7 +464,7 @@ h database r2-backup ACCESS_KEY_ID; h database r2-backup SECRET_ACCESS_KEY     #
 
 **VM 실측(2026-12-21)**
 
-VM의 발급 기관 세대 1에서 올리브를 정지한 채 돌렸다(cert-manager `v1.21.3`, 승인 규칙 플러그인 `v0.29.0`). 실행 기록은 [approvals.md](../plans/2026-10-17-homelab-rebuild/approvals.md)의 2026-12-21 16:00~16:06 줄이다. 확인에 쓴 스크립트는 이 저장소에 없다.
+VM의 발급 기관 세대 1에서 올리브를 정지한 채 돌렸다(cert-manager `v1.21.3`, 승인 규칙 플러그인 `v0.29.0`). 실행 기록은 [approvals.md](../plans/2026-10-17-homelab-rebuild/approvals.md)의 2026-12-21 15:58:59~16:06 줄이다. 확인에 쓴 스크립트는 이 저장소에 없다.
 
 거절 시험은 사례마다 Certificate·Ingress·CertificateRequest를 만들고 요청마다 125초 넘게 지켜본 뒤 지웠다. "미처리"는 Approved·Denied 조건이 없고 같은 요청에 `Unprocessed` 이벤트가 있는 것이다. "컨트롤러"는 cert-manager 컨트롤러 SA로, Certificate에서 만들어진 요청의 요청자다. 대상 발급 기관은 T9·T13 말고는 지금 세대의 ClusterIssuer다.
 
@@ -486,12 +486,12 @@ VM의 발급 기관 세대 1에서 올리브를 정지한 채 돌렸다(cert-man
 
 - **T11:** 위 "발급 범위"의 함정이다.
 - **T12:** 올리브 네임스페이스에 Certificate를 만들 수 있는 주체는 그 신원을 받는다(`pki-ca.yaml` 머리 "직접 배포"의 실측).
-- **T2:** ingress-shim이 만든 Certificate·요청·임시 키 Secret은 시험이 만든 객체 목록 밖이라, 목록을 대조한 뒤 시험 네임스페이스째 지워 정리했다.
+- **T2:** ingress-shim이 만든 Certificate와 그 Certificate에서 파생된 요청·임시 키 Secret은 시험이 만든 객체 목록 밖이라, 목록을 대조한 뒤 시험 네임스페이스째 지워 정리했다.
 - **재지 않은 것:** 플러그인이 멈췄을 때 요청이 서명되지 않고 멈춘다는 것(Argo CD selfHeal이 플러그인을 곧 되돌려 그대로는 잴 수 없다).
 
-상태 확인은 두 단계로 돌렸다. 첫 단계는 Secret을 읽지 않고 Certificate·ClusterIssuer·ConfigMap과 Certificate status만 본다. 둘째 단계는 대상 목록의 Secret만 단건으로 읽는다. 대상 목록(leaf, 발급 기관, 신뢰 묶음 ConfigMap, 읽을 Secret)은 main을 그 클러스터 값으로 렌더한 결과에서 얻어 실제 클러스터와 대조했다. 결과는 모두 통과다.
+상태 확인은 두 단계로 돌렸다. 첫 단계는 노드 하나를 확인한 뒤 Secret을 읽지 않고 Certificate와 그 상태, ClusterIssuer, ConfigMap을 봤다. 둘째 단계는 대상 목록의 Secret만 단건으로 읽는다. 대상 목록(leaf, 발급 기관, 신뢰 묶음 ConfigMap, 읽을 Secret)은 origin/main `232a4c80`을 그 클러스터 값으로 렌더한 결과에서 얻어 실제 클러스터와 대조했다. 결과는 모두 통과다.
 
-- **조건 1·3:** leaf 5개가 모두 ClusterIssuer `olive-internal-g1`을 가리키고, 그 `spec.ca.secretName`은 `cert-manager/olive-internal-ca-g1`이다.
+- **조건 1·3:** leaf 5개의 issuerRef는 모두 ClusterIssuer `olive-internal-g1`이다. 이 발급 기관의 `spec.ca.secretName`은 `olive-internal-ca-g1`이고 Secret은 `cert-manager` 네임스페이스에 있다. 각 leaf의 Secret 이름은 해당 Certificate의 `spec.secretName`에서 읽어 렌더 결과와 대조했다.
 - **조건 2:** 발급 기관 인증서 한 장만 믿고 leaf 5개가 모두 검증됐다.
 - **조건 4:** 발급 기관 남은 기간 3647일, leaf 선언 수명의 최댓값 720h.
 - **조건 5:** Git 묶음은 인증서 1장, 만료 2036-12-15, 지문 `A1:0E:8F:70…52:F8`로 승인한 세대 1의 발급 기관과 같다.
