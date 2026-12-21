@@ -1,0 +1,568 @@
+#!/usr/bin/env bash
+# 올리브 내부 인증서 상태 확인. docs/runbooks-public/rotate.md 3i "상태 확인이 봐야 할 것" 조건 1~8을 지키는 읽기 전용 명령이다.
+#
+# 부르는 법
+#   status.sh check         --cluster <이름> --expect-fp SHA256... [--git-ref REF] [--bundle-file PATH]   Secret을 읽지 않는 검사
+#   status.sh check-secrets --cluster <이름> --expect-fp SHA256... [--git-ref REF] [--bundle-file PATH]   Secret 단건 읽기(관리자 승인 뒤)
+#   status.sh bundle        --bundle-file PATH --expect-fp SHA256...                                       클러스터 없이 묶음만 본다
+#   status.sh targets       --cluster <이름> [--git-ref REF]                                                클러스터 없이 렌더의 읽을 Secret과 승인 목록을 대조한다
+#   status.sh fake-key      <읽기 이름> [인자...]                                                            가짜 응답 파일 이름을 낸다(시험용)
+# <이름>은 host/clusters/<이름>.env가 있는 클러스터다. REF 기본값은 origin/main(Argo CD가 적용하는 브랜치)이다.
+#
+# 기대 대상은 클러스터가 아니라 Git 렌더에서 구한다: REF의 platform/root를 values-<이름>.yaml로 렌더해 olive Application의 값을 얻고,
+# 그 값으로 platform/olive를 렌더한다. 거기서 나온 leaf Certificate·ClusterIssuer·신뢰 묶음 ConfigMap이 클러스터 실제 목록과 정확히
+# 같아야 한다(빠짐·더함 모두 실패). --expect-fp는 클러스터와 독립된 승인 지문이고, Git 묶음의 모든 인증서와 발급 기관 인증서가 그 안에
+# 있어야 한다.
+#
+# Secret 읽기(check-secrets만): approved_secrets(관리자가 승인한 목록, 클러스터별)와 Git 렌더 대상·실제 대상이 셋 다 같을 때만 단건 GET을
+# 한다. 승인 목록을 렌더에서 바로 만들지 않는 까닭: --git-ref의 렌더와 클러스터가 함께 바뀌면 승인 밖 Secret까지 읽게 된다.
+# 함정: kubectl의 -o jsonpath·-o custom-columns는 Secret 전체를 받은 뒤 칸을 고른다. tls.crt 한 칸만 내도 응답에는 tls.key가 실려
+# kubectl 메모리까지 온다. 그래서 Secret은 승인 목록의 단건 GET으로만 읽고, Secret 목록은 어떤 꼴로도 요청하지 않는다.
+# check는 Secret을 요청하지 않는다(발급 기관 만료는 CA Certificate의 status.notAfter로 본다).
+#
+# 대상 고정: kubeconfig는 host/install.sh가 쓰는 ~/.kube/<KUBE_CONTEXT>.yaml 하나, context는 KUBE_CONTEXT다(둘 다 REF의
+# host/clusters/<이름>.env). 첫 네트워크 호출 전에 그 kubeconfig의 API 주소를 읽어 다른 클러스터 kubeconfig의 주소와 다른지 보고, 모든 호출에
+# --server로 그 주소를 직접 넘긴다. 노드 목록이 NODE_NAME 하나가 아니면 멈춘다. 임의 kubeconfig는 받지 않는다.
+# 이 스크립트는 kubectl proxy 같은 오래 도는 프로세스를 띄우지 않는다. kubectl은 호출마다 끝난다.
+#
+# 가짜 응답: 환경 변수 PKI_STATUS_FAKE_DIR이 있으면 kubectl을 부르지 않고 그 폴더의 <키>.out(표준 출력)과 <키>.rc(종료 코드, 없으면 0)를
+# 쓴다. 키는 kc_args 한 표에서 나온다. PKI_STATUS_FAKE_LOG가 있으면 부른 kubectl 인자를 한 줄씩 남긴다(시험이 요청 범위를 단언한다).
+#
+# 종료 코드(원인별)
+#   0 통과   2 사용법   10 대상 클러스터가 아님(주소·노드)   11 읽기 실패(kubectl·git·helm·yq·jq)   12 빈 입력·없는 값
+#   13 PEM이 깨졌거나 인증서 한 장이 아님   14 leaf가 발급 기관 한 장으로 검증되지 않음   15 발급 기관 남은 기간 부족
+#   16 지문이 승인 목록 밖·만료   17 실제 신뢰 묶음 ConfigMap 불일치·빠짐·더함   18 개인 키 모양의 입력   19 Git 렌더와 대상이 다름
+#   20 가짜 응답 없음   22 발급 기관 Secret 읽기 권한 없음   23 승인 목록과 렌더·실제 대상이 다름(읽기 전 멈춤)   128+n 신호
+set -euo pipefail
+shopt -s nullglob inherit_errexit
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# ClusterIssuer는 cluster resource namespace의 Secret만 읽는다. 이 저장소는 기본값 cert-manager를 쓴다(platform/olive/templates/pki-ca.yaml 머리).
+CA_NS=cert-manager
+OLIVE_SELECTOR=app.kubernetes.io/part-of=olive
+OLIVE_PKI_SELECTOR=app.kubernetes.io/part-of=olive,app.kubernetes.io/component=pki
+TRUST_KEY=ca-bundle.pem
+
+# 관리자가 단건 GET을 승인한 Secret(ns/이름). check-secrets는 Git 렌더와 실제 대상이 이 목록과 정확히 같을 때만 읽는다.
+# 인자로 넓어지지 않게 코드에 둔다. 차트·클러스터 값이 바뀌어 렌더와 갈라지면 status.test.sh의 targets 시험이 실패한다.
+# 그때 관리자 승인을 다시 받고 이 목록을 고친다. 목록이 없는 클러스터는 check-secrets를 거절한다.
+approved_secrets() {
+  case $1 in
+    vm)
+      printf '%s\n' \
+        cert-manager/olive-internal-ca-g1 \
+        app-homelab-bot/olive-front-door-tls \
+        olive-control/olive-tls \
+        olive-diagnosis/olive-tls \
+        olive-reader/olive-tls \
+        olive-session/olive-tls
+      ;;
+  esac
+}
+
+die() {
+  local code=$1
+  shift
+  printf '실패(%s): %s\n' "$code" "$*" >&2
+  exit "$code"
+}
+fake=${PKI_STATUS_FAKE_DIR:-}
+fake_log=${PKI_STATUS_FAKE_LOG:-}
+say() { printf '%s%s\n' "${fake:+[가짜 응답] }" "$*"; }
+usage() { die 2 "사용법: status.sh <check|check-secrets|bundle|targets|fake-key> [옵션] (머리 주석 참고)"; }
+
+# in_list <값> <목록...>
+in_list() {
+  local x=$1 y
+  shift
+  for y in "$@"; do [[ $y == "$x" ]] && return 0; done
+  return 1
+}
+
+# 읽기 이름 → kubectl 인자(전역 reply). 클러스터 읽기는 이 표에 있는 것만 한다(Secret은 tls-crt 하나, check-secrets에서만).
+kc_args() {
+  case $1 in
+    nodes) reply=(get nodes -o 'jsonpath={.items[*].metadata.name}') ;;
+    issuers) reply=(get clusterissuers.cert-manager.io -l "$OLIVE_PKI_SELECTOR" -o json) ;;
+    certs) reply=(get certificates.cert-manager.io -A -o json) ;;
+    can-i) reply=(auth can-i get "secret/$2" -n "$CA_NS") ;;
+    # 함정: jsonpath로 한 칸만 골라도 kubectl은 Secret 전체(tls.key 포함)를 받는다. 승인 목록 대조(tls_crt) 뒤에만 부른다.
+    tls-crt) reply=(-n "$2" get secret "$3" -o 'jsonpath={.data.tls\.crt}') ;;
+    trust) reply=(get configmaps -A -l "$OLIVE_SELECTOR" -o json) ;;
+    *) die 2 "알 수 없는 읽기 이름: $1" ;;
+  esac
+}
+
+fake_key() {
+  local a out=
+  for a in "$@"; do
+    a=${a//[^A-Za-z0-9._=-]/_}
+    out+=${out:+_}$a
+  done
+  printf '%s\n' "$out"
+}
+
+# kc_server: pin_target이 정한 API 주소. 모든 kubectl 호출에 넘긴다.
+kc_server=
+kc_cfg=
+kc_ctx=
+node_name=
+kc() {
+  if [[ -n $fake ]]; then
+    local key rc=0
+    key=$(fake_key "$@")
+    [[ -z $fake_log ]] || printf '%s\n' "$*" >>"$fake_log"
+    [[ -r $fake/$key.out ]] || die 20 "가짜 응답 없음: $fake/$key.out"
+    [[ ! -r $fake/$key.rc ]] || rc=$(<"$fake/$key.rc")
+    cat -- "$fake/$key.out"
+    return "$rc"
+  fi
+  [[ -n $kc_server ]] || die 10 "대상 주소를 고정하기 전에 kubectl을 부르려 했다"
+  kubectl --kubeconfig "$kc_cfg" --context "$kc_ctx" --server "$kc_server" "$@"
+}
+
+# rd <출력 파일> <읽기 이름> [인자...]: 실패하면 확인 전체를 11로 끝낸다(조건 6). Secret에는 쓰지 않는다(tls_crt가 따로 읽는다).
+rd() {
+  local out=$1
+  shift
+  [[ $1 != tls-crt ]] || die 2 "Secret은 rd로 읽지 않는다"
+  kc_args "$@"
+  kc "${reply[@]}" >"$out" || die 11 "읽기 실패: kubectl ${reply[*]}"
+}
+
+# ---- 인자. 아무것도 하기 전에 허용 목록 밖을 거절한다.
+mode=${1:-}
+[[ $# -eq 0 ]] || shift
+git_ref=origin/main
+bundle_file=
+cluster=
+expect_fps=()
+parse_opts() {
+  local allow=" $1 "
+  shift
+  while (($# > 0)); do
+    [[ $allow == *" $1 "* ]] || die 2 "모르는 인자: $1"
+    (($# >= 2)) || die 2 "$1 값 없음"
+    case $1 in
+      --git-ref) git_ref=$2 ;;
+      --bundle-file) bundle_file=$2 ;;
+      --expect-fp)
+        [[ $2 =~ ^([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}$ ]] || die 2 "--expect-fp는 SHA256 지문(AA:BB:… 32바이트)이어야 한다: $2"
+        expect_fps+=("${2^^}")
+        ;;
+      --cluster)
+        [[ $2 =~ ^[a-z][a-z0-9-]*$ ]] || die 2 "--cluster 값 모양이 아니다: $2"
+        cluster=$2
+        ;;
+    esac
+    shift 2
+  done
+}
+case $mode in
+  check | check-secrets)
+    parse_opts "--cluster --expect-fp --git-ref --bundle-file" "$@"
+    [[ -n $cluster ]] || die 2 "--cluster가 필요하다"
+    ((${#expect_fps[@]} > 0)) || die 2 "--expect-fp(관리자가 승인한 발급 기관 지문)가 하나 이상 필요하다"
+    ;;
+  bundle)
+    parse_opts "--bundle-file --expect-fp" "$@"
+    [[ -n $bundle_file ]] || die 2 "bundle에는 --bundle-file이 필요하다"
+    ((${#expect_fps[@]} > 0)) || die 2 "bundle에는 --expect-fp가 하나 이상 필요하다"
+    ;;
+  targets)
+    parse_opts "--cluster --git-ref" "$@"
+    [[ -n $cluster ]] || die 2 "--cluster가 필요하다"
+    ;;
+  fake-key)
+    (($# > 0)) || die 2 "fake-key <읽기 이름> [인자...]"
+    kc_args "$@"
+    fake_key "${reply[@]}"
+    exit 0
+    ;;
+  *) usage ;;
+esac
+
+SCR=$(mktemp -d) || die 11 "임시 폴더를 만들지 못함"
+chmod 700 "$SCR"
+cleanup() { if [[ -n ${SCR:-} && -d $SCR ]]; then find "$SCR" -mindepth 1 -delete && rmdir -- "$SCR"; fi; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+# pem_certs <파일>: 인증서 PEM만 들었는지 인증서로 읽어 판정하고 장 수를 낸다.
+pem_certs() {
+  local f=$1 begins certs st n=0 re='Total found: ([0-9]+)'
+  if grep -q 'PRIVATE KEY' "$f"; then die 18 "개인 키 모양의 블록이 있다: ${f##*/}"; fi
+  begins=$(grep -c -- '-----BEGIN ' "$f") || true
+  certs=$(grep -c -- '-----BEGIN CERTIFICATE-----' "$f") || true
+  ((begins == certs)) || die 13 "인증서가 아닌 PEM 블록이 있다: ${f##*/} (블록 $begins, 인증서 $certs)"
+  ((certs > 0)) || die 12 "빈 입력: ${f##*/}"
+  st=$(openssl storeutl -noout -certs "$f" 2>&1) || die 13 "PEM을 읽지 못함: ${f##*/}"
+  [[ $st =~ $re ]] && n=${BASH_REMATCH[1]}
+  ((n == certs)) || die 13 "깨진 PEM: ${f##*/} (블록 $certs, 인증서로 읽힌 것 $n)"
+  printf '%s\n' "$n"
+}
+
+split_certs() {
+  local f=$1 prefix=$2 p
+  awk -v pre="$SCR/$prefix" '/-----BEGIN CERTIFICATE-----/{n++; out=sprintf("%s-%03d.pem", pre, n)} out{print > out} /-----END CERTIFICATE-----/{close(out); out=""}' "$f" || die 13 "묶음을 나누지 못함"
+  for p in "$SCR/$prefix"-*.pem; do
+    openssl x509 -in "$p" -noout 2>/dev/null || die 13 "인증서로 읽히지 않음: ${p##*/}"
+  done
+}
+fp_of() {
+  local out
+  out=$(openssl x509 -in "$1" -noout -fingerprint -sha256) || die 13 "지문을 읽지 못함: ${1##*/}"
+  printf '%s\n' "${out#*=}"
+}
+enddate_of() {
+  local out
+  out=$(openssl x509 -in "$1" -noout -enddate) || die 13 "만료를 읽지 못함: ${1##*/}"
+  printf '%s\n' "${out#notAfter=}"
+}
+
+# Go duration(720h, 720h0m0s)을 초로. cert-manager Certificate의 spec.duration 모양이다.
+dur_s() {
+  local s=$1 rest=$1 total=0 re='^([0-9]+)(h|m|s)(.*)$'
+  [[ -n $s ]] || die 12 "leaf에 spec.duration이 없다"
+  while [[ -n $rest ]]; do
+    [[ $rest =~ $re ]] || die 19 "duration 모양을 모른다: $s"
+    case ${BASH_REMATCH[2]} in
+      h) total=$((total + 10#${BASH_REMATCH[1]} * 3600)) ;;
+      m) total=$((total + 10#${BASH_REMATCH[1]} * 60)) ;;
+      s) total=$((total + 10#${BASH_REMATCH[1]})) ;;
+    esac
+    rest=${BASH_REMATCH[3]}
+  done
+  printf '%s\n' "$total"
+}
+
+# tls_crt <ns> <secret> <출력 파일>: 승인 목록과 대조한 뒤에만 Secret 단건을 읽고 tls.crt 한 칸만 PEM으로 쓴다.
+# 개인 키 모양인지는 디스크에 쓰기 전에 본다.
+read_secrets=()
+tls_crt() {
+  local ns=$1 sec=$2 out=$3 b64 pem
+  in_list "$ns/$sec" "${approved[@]}" || die 23 "관리자가 승인한 목록 밖의 Secret: $ns/$sec"
+  kc_args tls-crt "$ns" "$sec"
+  b64=$(kc "${reply[@]}") || die 11 "읽기 실패: Secret $ns/$sec"
+  read_secrets+=("$ns/$sec")
+  [[ -n $b64 ]] || die 12 "Secret $ns/${sec}에 tls.crt가 비었거나 없다"
+  pem=$(printf '%s' "$b64" | base64 -d 2>/dev/null) || die 13 "Secret $ns/${sec}의 tls.crt가 base64가 아니다"
+  [[ $pem != *'PRIVATE KEY'* ]] || die 18 "Secret $ns/${sec}의 tls.crt에 개인 키 모양의 블록이 있다"
+  printf '%s\n' "$pem" >"$out"
+}
+
+# git_sha: REF를 커밋으로 푼다. 이 스크립트가 든 저장소에서 읽는다.
+repo=
+sha=
+git_sha() {
+  repo=$(git -C "$HERE" rev-parse --show-toplevel) || die 11 "저장소를 찾지 못함"
+  sha=$(git -C "$repo" rev-parse --verify --quiet "$git_ref^{commit}") || die 11 "git ref를 읽지 못함: $git_ref"
+}
+
+# load_cluster_env: REF의 host/clusters/<이름>.env에서 KUBE_CONTEXT·NODE_NAME을 읽는다. 같은 파일을 host/*.sh가 source하므로
+# 같은 셸 규칙으로 서브셸에서 source해 읽는다.
+load_cluster_env() {
+  local f=$SCR/cluster.env out
+  git -C "$repo" show "$sha:host/clusters/$cluster.env" >"$f" 2>/dev/null || die 2 "모르는 클러스터: $cluster ($git_ref에 host/clusters/$cluster.env 없음)"
+  out=$(
+    set +u
+    # shellcheck disable=SC1090
+    . "$f"
+    printf '%s\t%s\n' "${KUBE_CONTEXT:-}" "${NODE_NAME:-}"
+  ) || die 11 "host/clusters/$cluster.env를 읽지 못함"
+  IFS=$'\t' read -r kc_ctx node_name <<<"$out"
+  [[ -n $kc_ctx && -n $node_name ]] || die 12 "host/clusters/$cluster.env에 KUBE_CONTEXT·NODE_NAME이 없다"
+  kc_cfg=$HOME/.kube/$kc_ctx.yaml
+}
+
+# pin_target: 첫 네트워크 호출 전에 API 주소를 정하고, 다른 클러스터 kubeconfig와 주소가 겹치지 않는지 본다.
+pin_target() {
+  [[ -z $fake ]] || return 0
+  [[ -r $kc_cfg ]] || die 10 "kubeconfig가 없다: $kc_cfg"
+  local srv other octx osrv
+  srv=$(kubectl config view --kubeconfig "$kc_cfg" --context "$kc_ctx" --minify -o 'jsonpath={.clusters[0].cluster.server}') || die 11 "kubeconfig 읽기 실패: $kc_cfg"
+  [[ -n $srv ]] || die 10 "kubeconfig $kc_cfg의 context $kc_ctx에 API 주소가 없다"
+  for other in "$repo"/host/clusters/*.env; do
+    [[ ${other##*/} != "$cluster.env" ]] || continue
+    octx=$(
+      set +u
+      # shellcheck disable=SC1090
+      . "$other"
+      printf '%s' "${KUBE_CONTEXT:-}"
+    ) || die 11 "${other##*/}를 읽지 못함"
+    [[ -n $octx && -e $HOME/.kube/$octx.yaml ]] || continue
+    osrv=$(kubectl config view --kubeconfig "$HOME/.kube/$octx.yaml" --minify -o 'jsonpath={.clusters[0].cluster.server}') || die 11 "다른 클러스터 kubeconfig 읽기 실패: ${other##*/}"
+    [[ $osrv != "$srv" ]] || die 10 "다른 클러스터(${other##*/})의 kubeconfig가 같은 API 주소 $srv를 쓴다"
+  done
+  kc_server=$srv
+}
+
+# Git 묶음을 $SCR/bundle.pem에 바이트 그대로 둔다. 개인 키 모양인지는 쓰기 전에 본다.
+load_bundle() {
+  if [[ -n $bundle_file ]]; then
+    [[ -r $bundle_file ]] || die 11 "묶음 파일을 읽지 못함: $bundle_file"
+    if grep -q 'PRIVATE KEY' "$bundle_file"; then die 18 "개인 키 모양의 블록이 있다: ${bundle_file##*/}"; fi
+    cat -- "$bundle_file" >"$SCR/bundle.pem"
+    say "묶음 출처: 파일 $bundle_file"
+    return 0
+  fi
+  local bjson
+  bjson=$(git -C "$repo" show "$sha:platform/root/values-$cluster.yaml" | yq -o=json '.cluster.olive.trustBundlePem') || die 11 "values-$cluster.yaml을 읽지 못함"
+  jq -e 'type == "string"' <<<"$bjson" >/dev/null || die 12 "cluster.olive.trustBundlePem이 없다"
+  jq -e 'contains("PRIVATE KEY") | not' <<<"$bjson" >/dev/null || die 18 "Git 묶음에 개인 키 모양의 블록이 있다"
+  jq -j '.' <<<"$bjson" >"$SCR/bundle.pem" || die 11 "jq 실패"
+  say "묶음 출처: $git_ref = $sha platform/root/values-$cluster.yaml cluster.olive.trustBundlePem"
+}
+
+# 조건 5: 묶음의 인증서 수, 각 만료, 각 지문이 --expect-fp(클러스터와 독립된 승인 목록) 안인지.
+bundle_fps=()
+check_bundle() {
+  local n p f e
+  n=$(pem_certs "$SCR/bundle.pem") || exit $?
+  split_certs "$SCR/bundle.pem" bundle
+  for p in "$SCR"/bundle-*.pem; do
+    f=$(fp_of "$p") || exit $?
+    e=$(enddate_of "$p") || exit $?
+    openssl x509 -in "$p" -noout -checkend 0 >/dev/null || die 16 "묶음 인증서가 만료됨: $f (만료 $e)"
+    in_list "$f" "${expect_fps[@]}" || die 16 "묶음 인증서 지문이 --expect-fp 목록 밖이다: $f"
+    bundle_fps+=("$f")
+    p=${p##*/}
+    say "  묶음 인증서 ${p%.pem}: 지문 $f, 만료 $e"
+  done
+  ((${#bundle_fps[@]} == n)) || die 13 "나눈 수(${#bundle_fps[@]})와 센 수($n)가 다르다"
+  say "조건 5 통과: 묶음 인증서 ${n}장, 모두 만료 전, 모두 --expect-fp 안"
+}
+
+# render_expect: REF의 차트를 렌더해 기대 대상을 $SCR/expect.json에 둔다. 그 클러스터에서 올리브가 꺼져 있으면 빈 목록이다.
+render_expect() {
+  # 가짜 응답 시험만: 렌더 대신 준비한 기대 대상을 쓴다(렌더와 실제가 함께 바뀐 경우를 재현한다). 클러스터 호출은 없다.
+  if [[ -n $fake && -r $fake/expect.json ]]; then
+    cp -- "$fake/expect.json" "$SCR/expect.json"
+    say "기대 대상: 가짜 응답의 expect.json"
+    return 0
+  fi
+  mkdir -p "$SCR/git"
+  git -C "$repo" archive "$sha" platform/root platform/olive | tar -x -C "$SCR/git" || die 11 "git archive 실패"
+  [[ -r $SCR/git/platform/root/values-$cluster.yaml ]] || die 2 "모르는 클러스터: $cluster ($git_ref에 platform/root/values-$cluster.yaml 없음)"
+  helm template root "$SCR/git/platform/root" -f "$SCR/git/platform/root/values-$cluster.yaml" >"$SCR/root.yaml" 2>"$SCR/helm.err" || die 11 "root 렌더 실패: $(<"$SCR/helm.err")"
+  yq 'select(.kind == "Application" and .metadata.name == "olive") | .spec.source.helm.valuesObject' "$SCR/root.yaml" >"$SCR/olive-values.yaml" || die 11 "yq 실패"
+  if [[ -s $SCR/olive-values.yaml && $(<"$SCR/olive-values.yaml") != null ]]; then
+    helm template olive "$SCR/git/platform/olive" -f "$SCR/olive-values.yaml" >"$SCR/olive.yaml" 2>"$SCR/helm.err" || die 11 "olive 렌더 실패: $(<"$SCR/helm.err")"
+  else
+    : >"$SCR/olive.yaml"
+  fi
+  yq -o=json -I=0 'select(. != null)' "$SCR/olive.yaml" | jq -s --arg cans "$CA_NS" --arg k "$TRUST_KEY" '
+    def need($v; $what): if ($v // "") == "" then error("렌더에 빈 필드: \($what)") else $v end;
+    ([.[] | select(.kind == "ClusterIssuer" and .spec.ca != null) | {name: .metadata.name, secret: need(.spec.ca.secretName; "ClusterIssuer \(.metadata.name) spec.ca.secretName")}] | sort) as $iss
+    | {issuers: $iss,
+       leaves: ([.[] | select(.kind == "Certificate" and .spec.issuerRef.kind == "ClusterIssuer")
+                 | [need(.metadata.namespace; "namespace"), .metadata.name, need(.spec.secretName; "\(.metadata.name) secretName"), need(.spec.duration; "\(.metadata.name) duration"), .spec.issuerRef.name]] | sort),
+       trust: ([.[] | select(.kind == "ConfigMap" and .data[$k] != null) | "\(.metadata.namespace)/\(.metadata.name)"] | sort),
+       cacerts: [.[] | select(.kind == "Certificate" and .metadata.namespace == $cans) | select(.spec.secretName as $s | $iss | any(.secret == $s)) | {name: .metadata.name, secret: .spec.secretName}]}' >"$SCR/expect.json" || die 19 "렌더에서 기대 대상을 뽑지 못함"
+  local nl ni nt
+  nl=$(jq '.leaves | length' "$SCR/expect.json") || die 11 "jq 실패"
+  ni=$(jq '.issuers | length' "$SCR/expect.json") || die 11 "jq 실패"
+  nt=$(jq '.trust | length' "$SCR/expect.json") || die 11 "jq 실패"
+  say "기대 대상: $git_ref = $sha 렌더(root values-$cluster.yaml → olive). leaf ${nl}개, 발급 기관 ${ni}개, 신뢰 묶음 ConfigMap ${nt}개"
+}
+
+# render_targets: 렌더에서 check-secrets가 읽을 Secret(서명 발급 기관 + leaf)을 정렬한 JSON 배열로 낸다. leaf가 없으면 [].
+render_targets() {
+  jq -c --arg ns "$CA_NS" '
+    (.leaves | map(.[4]) | unique) as $sig
+    | if ($sig | length) == 0 then []
+      elif ($sig | length) != 1 then error("렌더의 leaf가 발급 기관 하나를 가리키지 않는다: \($sig | join(","))")
+      else [(.issuers[] | select(.name == $sig[0]) | "\($ns)/\(.secret)"), (.leaves[] | "\(.[0])/\(.[2])")] | sort end' "$SCR/expect.json"
+}
+approved_json() { approved_secrets "$cluster" | jq -Rsc 'split("\n") | map(select(. != "")) | sort'; }
+
+# same_set <이름> <코드> <기대 JSON 배열> <실제 JSON 배열>: 빠짐·더함을 출력하고 다르면 멈춘다.
+same_set() {
+  local what=$1 code=$2 diff
+  diff=$(jq -nr --argjson e "$3" --argjson a "$4" '($e - $a) as $miss | ($a - $e) as $extra
+    | if ($miss | length) == 0 and ($extra | length) == 0 then empty
+      else "빠짐: \($miss | map(if type == "array" then join("/") else tostring end) | join(", ")); 더함: \($extra | map(if type == "array" then join("/") else tostring end) | join(", "))" end') || die 11 "jq 실패"
+  [[ -z $diff ]] || die "$code" "${what}가 Git 렌더와 다르다. $diff"
+}
+
+cmd_bundle() {
+  load_bundle
+  check_bundle
+  say "결과: 묶음 통과"
+}
+
+cmd_targets() {
+  git_sha
+  render_expect
+  local rt fixed
+  rt=$(render_targets) || die 19 "렌더에서 읽을 대상을 뽑지 못함"
+  fixed=$(approved_json) || die 11 "jq 실패"
+  say "렌더의 읽을 Secret: $rt"
+  say "승인 목록: $fixed"
+  [[ $rt == "$fixed" ]] || die 23 "클러스터 $cluster: 렌더의 읽을 Secret이 승인 목록과 다르다"
+  say "결과: 같음"
+}
+
+cmd_check() {
+  local with_secrets=$1 x
+  for x in openssl jq yq git helm; do command -v "$x" >/dev/null || die 11 "도구 없음: $x"; done
+  [[ -n $fake ]] || command -v kubectl >/dev/null || die 11 "도구 없음: kubectl"
+  git_sha
+  load_cluster_env
+  render_expect
+  jq -e '(.issuers | length) > 0 and (.leaves | length) > 0 and (.trust | length) > 0' "$SCR/expect.json" >/dev/null || die 19 "렌더에 발급 기관·leaf·신뢰 묶음이 없다(클러스터 $cluster에서 올리브 인증서가 꺼져 있다)"
+  # 대상: 주소 고정, 노드 이름 대조. 첫 네트워크 호출 전에 주소를 본다.
+  pin_target
+  rd "$SCR/nodes.txt" nodes
+  [[ "$(<"$SCR/nodes.txt")" == "$node_name" ]] || die 10 "노드가 $node_name 하나가 아니다: $(<"$SCR/nodes.txt")"
+  say "대상: 클러스터 $cluster, context $kc_ctx, API ${kc_server:-가짜}, 노드 $node_name"
+
+  # 조건 1·3: 실제 발급 기관·leaf가 렌더와 정확히 같다. 빈 필드는 셸로 넘기기 전에 jq에서 멈춘다.
+  rd "$SCR/issuers.json" issuers
+  rd "$SCR/certs.json" certs
+  rd "$SCR/trust.json" trust
+  local act_iss act_leaves
+  act_iss=$(jq -c '[.items[] | {name: .metadata.name, secret: (.spec.ca.secretName // "")}] | sort' "$SCR/issuers.json") || die 11 "jq 실패"
+  same_set "올리브 ClusterIssuer(이름·spec.ca.secretName)" 19 "$(jq -c .issuers "$SCR/expect.json")" "$act_iss"
+  act_leaves=$(jq -c --argjson iss "$act_iss" '
+      def need($v; $what): if ($v // "") == "" then error("빈 필드: \($what)") else $v end;
+      ($iss | map(.name)) as $olive
+      | [.items[] | select(.spec.issuerRef.kind == "ClusterIssuer" and ((.spec.issuerRef.group // "cert-manager.io") == "cert-manager.io"))
+         | select(.spec.issuerRef.name as $n | ($olive | index($n)) or ($n | startswith("olive-")))
+         | [.metadata.namespace, .metadata.name, need(.spec.secretName; "\(.metadata.namespace)/\(.metadata.name) spec.secretName"),
+            need(.spec.duration; "\(.metadata.namespace)/\(.metadata.name) spec.duration"), .spec.issuerRef.name]] | sort' "$SCR/certs.json") || die 12 "Certificate 필수 필드가 비었다"
+  same_set "올리브 ClusterIssuer를 가리키는 Certificate(ns/이름/secretName/duration/발급 기관)" 19 "$(jq -c .leaves "$SCR/expect.json")" "$act_leaves"
+  # 함정: 배열 대입·for 목록·산술 비교 안의 $(...) 실패는 버려진다. 먼저 변수로 받아 실패를 11로 낸다.
+  local sig_txt
+  sig_txt=$(jq -r 'map(.[4]) | unique | .[]' <<<"$act_leaves") || die 11 "jq 실패"
+  local -a signing=()
+  [[ -z $sig_txt ]] || mapfile -t signing <<<"$sig_txt"
+  ((${#signing[@]} == 1)) || die 19 "leaf가 발급 기관 하나를 가리키지 않는다: ${signing[*]}"
+  local issuer=${signing[0]} ca_secret
+  ca_secret=$(jq -r --arg n "$issuer" '.[] | select(.name == $n) | .secret' <<<"$act_iss") || die 11 "jq 실패"
+  local expected_leaf_count
+  expected_leaf_count=$(jq length <<<"$act_leaves") || die 11 "leaf 수 확인 실패"
+  say "조건 1·3 통과: leaf ${expected_leaf_count}개(Git 렌더와 같음)가 ClusterIssuer ${issuer}를 가리키고, 그 spec.ca.secretName은 $CA_NS/$ca_secret"
+
+  # 조건 4(Secret 없이): 발급 기관 Certificate의 status.notAfter와 leaf 선언 수명 최댓값.
+  local max_s=0 s d ca_cert ca_after ca_after_s now_s durs nd=0
+  local -a dur_list=()
+  durs=$(jq -r '.[] | .[3]' <<<"$act_leaves") || die 11 "jq 실패"
+  [[ -z $durs ]] || mapfile -t dur_list <<<"$durs"
+  for d in "${dur_list[@]}"; do
+    s=$(dur_s "$d") || exit $?
+    ((s <= max_s)) || max_s=$s
+    nd=$((nd + 1))
+  done
+  ((nd == expected_leaf_count)) || die 11 "leaf 수명 ${nd}개만 읽었다"
+  ca_cert=$(jq -r --arg s "$ca_secret" '.cacerts[] | select(.secret == $s) | .name' "$SCR/expect.json") || die 11 "jq 실패"
+  [[ -n $ca_cert ]] || die 19 "렌더에 $CA_NS/${ca_secret}을 내는 Certificate가 없다"
+  # 실제 목록에서 ns·이름·spec.secretName이 모두 맞는 발급 기관 Certificate가 정확히 한 건일 때만 그 만료를 쓴다.
+  ca_after=$(jq -r --arg ns "$CA_NS" --arg n "$ca_cert" --arg s "$ca_secret" '[.items[] | select(.metadata.namespace == $ns and .metadata.name == $n and .spec.secretName == $s)]
+      | if length != 1 then "MISMATCH" else (.[0].status.notAfter // "") end' "$SCR/certs.json") || die 11 "jq 실패"
+  [[ $ca_after != MISMATCH ]] || die 19 "실제 발급 기관 Certificate $CA_NS/${ca_cert}(spec.secretName ${ca_secret})가 정확히 한 건이 아니다"
+  [[ -n $ca_after ]] || die 12 "발급 기관 Certificate $CA_NS/${ca_cert}에 status.notAfter가 없다"
+  ca_after_s=$(date -u -d "$ca_after" +%s) || die 13 "만료 시각을 읽지 못함: $ca_after"
+  now_s=$(date -u +%s)
+  ((ca_after_s - now_s > max_s)) || die 15 "발급 기관 남은 기간 $(((ca_after_s - now_s) / 86400))일이 leaf 최대 수명 $((max_s / 3600))h보다 짧다(Certificate status)"
+  say "조건 4 통과(Certificate status): 발급 기관 남은 기간 $(((ca_after_s - now_s) / 86400))일 > leaf 최대 수명 $((max_s / 3600))h"
+
+  # 조건 5: Git 묶음의 모든 지문이 --expect-fp 안.
+  load_bundle
+  check_bundle
+
+  # 조건 8: 실제 신뢰 묶음 ConfigMap 목록이 렌더와 같고 모두 Git 묶음과 바이트가 같다.
+  local act_trust ns cm line trust_txt ncmp=0 ntrust
+  local -a trust_list=()
+  act_trust=$(jq -c --arg k "$TRUST_KEY" '[.items[] | select(.data[$k] != null) | "\(.metadata.namespace)/\(.metadata.name)"] | sort' "$SCR/trust.json") || die 11 "jq 실패"
+  same_set "신뢰 묶음 ConfigMap" 17 "$(jq -c .trust "$SCR/expect.json")" "$act_trust"
+  trust_txt=$(jq -r '.[]' <<<"$act_trust") || die 11 "신뢰 묶음 목록 jq 실패"
+  ntrust=$(jq length <<<"$act_trust") || die 11 "jq 실패"
+  [[ -z $trust_txt ]] || mapfile -t trust_list <<<"$trust_txt"
+  for line in "${trust_list[@]}"; do
+    ns=${line%%/*} cm=${line#*/}
+    jq -j --arg ns "$ns" --arg n "$cm" --arg k "$TRUST_KEY" '.items[] | select(.metadata.namespace == $ns and .metadata.name == $n) | .data[$k]' "$SCR/trust.json" >"$SCR/cm.pem" || die 11 "jq 실패"
+    cmp -s "$SCR/cm.pem" "$SCR/bundle.pem" || die 17 "ConfigMap $ns/${cm}의 ${TRUST_KEY}가 Git 묶음과 다르다"
+    say "  ConfigMap $ns/$cm: Git 묶음과 바이트 같음"
+    ncmp=$((ncmp + 1))
+  done
+  ((ncmp == ntrust && ncmp > 0)) || die 11 "신뢰 묶음 비교를 ${ncmp}번만 했다(대상 ${ntrust}개)"
+  say "조건 8 통과: 신뢰 묶음 ConfigMap ${ntrust}개(Git 렌더와 같음) 모두 Git 묶음과 같다"
+
+  if [[ $with_secrets != secrets ]]; then
+    say "결과: 통과(읽은 Secret 0개). 발급 기관 인증서 지문·leaf 검증(조건 2·7)은 check-secrets가 본다"
+    return 0
+  fi
+
+  # ---- 여기부터 Secret 단건 읽기(관리자 승인 뒤) ----
+  # 첫 Secret 요청 전에 세 목록(승인 목록, Git 렌더의 서명 발급 기관 + leaf, 실제로 읽을 서명 발급 기관 + leaf)을 대조한다.
+  # 정렬만 하고 중복은 지우지 않아 이름 교체·추가·누락·중복이 모두 다름으로 잡힌다.
+  local fixed render_t actual_t approved_txt
+  approved=()
+  approved_txt=$(approved_secrets "$cluster")
+  [[ -n $approved_txt ]] || die 23 "클러스터 ${cluster}에는 관리자가 승인한 Secret 목록이 없다(approved_secrets)"
+  mapfile -t approved <<<"$approved_txt"
+  fixed=$(approved_json) || die 11 "jq 실패"
+  render_t=$(render_targets) || die 19 "렌더에서 읽을 대상을 뽑지 못함"
+  actual_t=$(jq -c --arg ca "$CA_NS/$ca_secret" '[$ca, (.[] | "\(.[0])/\(.[2])")] | sort' <<<"$act_leaves") || die 11 "jq 실패"
+  [[ $render_t == "$fixed" ]] || die 23 "Git 렌더의 읽을 대상이 승인 목록과 다르다. 렌더 $render_t, 승인 $fixed"
+  [[ $actual_t == "$fixed" ]] || die 23 "실제로 읽을 대상이 승인 목록과 다르다. 실제 $actual_t, 승인 $fixed"
+  say "읽을 Secret(승인 목록 = Git 렌더 = 실제): ${#approved[@]}개: ${approved[*]}"
+  # 조건 7: 발급 기관 Secret get 권한. 종료 코드와 출력이 함께 맞아야 한다.
+  local ans rc
+  kc_args can-i "$ca_secret"
+  ans=$(kc "${reply[@]}" 2>&1) && rc=0 || rc=$?
+  if [[ $rc == 0 && $ans == yes ]]; then
+    :
+  elif [[ $rc == 1 && $ans == no* ]]; then
+    die 22 "이 주체에 $CA_NS/$ca_secret get 권한이 없다"
+  else
+    die 11 "권한 확인 실패(rc $rc): $ans"
+  fi
+  say "조건 7 확인: 이 주체는 $CA_NS/$ca_secret get 권한이 있다. 같은 권한으로 tls.key도 읽을 수 있는 주체다"
+
+  # 조건 2: 발급 기관은 인증서 정확히 한 장, 지문은 --expect-fp 안, Git 묶음에 있음.
+  local ca_pem=$SCR/ca-signing.pem n signing_fp
+  tls_crt "$CA_NS" "$ca_secret" "$ca_pem"
+  n=$(pem_certs "$ca_pem") || exit $?
+  [[ $n == 1 ]] || die 13 "발급 기관 $CA_NS/${ca_secret}의 tls.crt가 인증서 한 장이 아니다(${n}장)"
+  signing_fp=$(fp_of "$ca_pem") || exit $?
+  in_list "$signing_fp" "${expect_fps[@]}" || die 16 "서명하는 발급 기관 지문이 --expect-fp 목록 밖이다: $signing_fp"
+  in_list "$signing_fp" "${bundle_fps[@]}" || die 16 "Git 묶음에 서명하는 발급 기관($signing_fp)이 없다"
+  say "  발급 기관 $issuer ($CA_NS/$ca_secret): 지문 $signing_fp, 만료 $(enddate_of "$ca_pem")"
+  openssl x509 -in "$ca_pem" -noout -checkend "$max_s" >/dev/null || die 15 "발급 기관 인증서 남은 기간이 leaf 최대 수명 $((max_s / 3600))h보다 짧다"
+
+  # 조건 2·3: leaf Secret은 렌더와 같은 spec.secretName에서, 서명하는 발급 기관 한 장만 믿고 검증.
+  # 칸 구분은 US(0x1f)다. 함정: 탭 같은 공백 IFS로 read하면 빈 칸이 합쳐져 뒤 칸이 당겨진다.
+  local v leaf_txt nleaf=0 lns lname lsec ldur
+  local -a leaf_list=()
+  leaf_txt=$(jq -r '.[] | join("\u001f")' <<<"$act_leaves") || die 11 "leaf 목록 jq 실패"
+  [[ -z $leaf_txt ]] || mapfile -t leaf_list <<<"$leaf_txt"
+  for line in "${leaf_list[@]}"; do
+    IFS=$'\x1f' read -r lns lname lsec ldur _ <<<"$line"
+    tls_crt "$lns" "$lsec" "$SCR/leaf.pem"
+    n=$(pem_certs "$SCR/leaf.pem") || exit $?
+    [[ $n == 1 ]] || die 13 "leaf $lns/${lsec}의 tls.crt가 인증서 한 장이 아니다(${n}장)"
+    v=$(openssl verify -no-CApath -no-CAstore -CAfile "$ca_pem" "$SCR/leaf.pem" 2>&1) || die 14 "leaf $lns/${lsec}이 발급 기관 $issuer 한 장으로 검증되지 않는다: $v"
+    say "  leaf $lns/$lname (Secret $lsec): 검증 OK, 선언 수명 $ldur, 만료 $(enddate_of "$SCR/leaf.pem")"
+    rm -f -- "$SCR/leaf.pem"
+    nleaf=$((nleaf + 1))
+  done
+  ((nleaf == expected_leaf_count)) || die 11 "leaf 검증을 ${nleaf}번만 했다"
+  # Git 렌더 사본(git/)은 템플릿 문자열이라 빼고, Secret·묶음에서 쓴 PEM만 본다.
+  if grep -lq 'PRIVATE KEY' "$SCR"/*.pem /dev/null; then die 18 "임시 PEM에 개인 키 모양의 내용이 있다"; fi
+  # 실제로 읽은 목록이 승인 목록과 같아야 한다(빠짐·더함·중복 모두 다름).
+  [[ $(printf '%s\n' "${read_secrets[@]}" | sort) == "$(printf '%s\n' "${approved[@]}" | sort)" ]] || die 23 "읽은 Secret이 승인 목록과 다르다: ${read_secrets[*]}"
+  say "읽은 Secret ${#read_secrets[@]}개: ${read_secrets[*]}"
+  say "결과: 통과 (leaf ${expected_leaf_count}개, 발급 기관 $issuer, 지문 $signing_fp)"
+}
+
+approved=()
+case $mode in
+  check) cmd_check none ;;
+  check-secrets) cmd_check secrets ;;
+  bundle) cmd_bundle ;;
+  targets) cmd_targets ;;
+esac

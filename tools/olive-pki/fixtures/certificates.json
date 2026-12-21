@@ -1,0 +1,482 @@
+{
+    "apiVersion": "v1",
+    "items": [
+        {
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "Certificate",
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/sync-wave": "1",
+                    "argocd.argoproj.io/tracking-id": "olive:cert-manager.io/Certificate:app-homelab-bot/olive-front-door",
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"cert-manager.io/v1\",\"kind\":\"Certificate\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"1\",\"argocd.argoproj.io/tracking-id\":\"olive:cert-manager.io/Certificate:app-homelab-bot/olive-front-door\"},\"labels\":{\"app.kubernetes.io/component\":\"front-door\",\"app.kubernetes.io/name\":\"olive\",\"app.kubernetes.io/part-of\":\"olive\"},\"name\":\"olive-front-door\",\"namespace\":\"app-homelab-bot\"},\"spec\":{\"duration\":\"720h\",\"issuerRef\":{\"group\":\"cert-manager.io\",\"kind\":\"ClusterIssuer\",\"name\":\"olive-internal-g1\"},\"privateKey\":{\"algorithm\":\"ECDSA\",\"encoding\":\"PKCS8\",\"rotationPolicy\":\"Always\",\"size\":256},\"renewBefore\":\"240h\",\"secretName\":\"olive-front-door-tls\",\"uris\":[\"spiffe://olive.internal/ns/app-homelab-bot/front-door\"],\"usages\":[\"digital signature\",\"client auth\"]}}\n"
+                },
+                "creationTimestamp": "2026-12-18T09:56:34Z",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/component": "front-door",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive"
+                },
+                "name": "olive-front-door",
+                "namespace": "app-homelab-bot",
+                "resourceVersion": "33570",
+                "uid": "2a11a4dd-260a-448c-a068-6e1b5995eb7f"
+            },
+            "spec": {
+                "duration": "720h",
+                "issuerRef": {
+                    "group": "cert-manager.io",
+                    "kind": "ClusterIssuer",
+                    "name": "olive-internal-g1"
+                },
+                "privateKey": {
+                    "algorithm": "ECDSA",
+                    "encoding": "PKCS8",
+                    "rotationPolicy": "Always",
+                    "size": 256
+                },
+                "renewBefore": "240h",
+                "secretName": "olive-front-door-tls",
+                "uris": [
+                    "spiffe://olive.internal/ns/app-homelab-bot/front-door"
+                ],
+                "usages": [
+                    "digital signature",
+                    "client auth"
+                ]
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T09:56:34Z",
+                        "message": "Certificate is up to date and has not expired",
+                        "observedGeneration": 1,
+                        "reason": "Ready",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ],
+                "notAfter": "2027-01-17T09:56:34Z",
+                "notBefore": "2026-12-18T09:56:34Z",
+                "renewalTime": "2027-01-07T09:56:34Z",
+                "revision": 1
+            }
+        },
+        {
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "Certificate",
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/sync-wave": "0",
+                    "argocd.argoproj.io/tracking-id": "olive:cert-manager.io/Certificate:cert-manager/olive-internal-ca-g1",
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"cert-manager.io/v1\",\"kind\":\"Certificate\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"0\",\"argocd.argoproj.io/tracking-id\":\"olive:cert-manager.io/Certificate:cert-manager/olive-internal-ca-g1\"},\"labels\":{\"app.kubernetes.io/component\":\"pki\",\"app.kubernetes.io/name\":\"olive\",\"app.kubernetes.io/part-of\":\"olive\"},\"name\":\"olive-internal-ca-g1\",\"namespace\":\"cert-manager\"},\"spec\":{\"commonName\":\"olive-internal-ca-g1\",\"duration\":\"87600h\",\"isCA\":true,\"issuerRef\":{\"group\":\"cert-manager.io\",\"kind\":\"Issuer\",\"name\":\"olive-ca-bootstrap\"},\"privateKey\":{\"algorithm\":\"ECDSA\",\"encoding\":\"PKCS8\",\"rotationPolicy\":\"Never\",\"size\":256},\"renewBefore\":\"8760h\",\"secretName\":\"olive-internal-ca-g1\",\"usages\":[\"cert sign\",\"crl sign\"]}}\n"
+                },
+                "creationTimestamp": "2026-12-18T07:28:18Z",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/component": "pki",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive"
+                },
+                "name": "olive-internal-ca-g1",
+                "namespace": "cert-manager",
+                "resourceVersion": "4989",
+                "uid": "72275cce-322b-4efe-970c-f86bfe8b9315"
+            },
+            "spec": {
+                "commonName": "olive-internal-ca-g1",
+                "duration": "87600h",
+                "isCA": true,
+                "issuerRef": {
+                    "group": "cert-manager.io",
+                    "kind": "Issuer",
+                    "name": "olive-ca-bootstrap"
+                },
+                "privateKey": {
+                    "algorithm": "ECDSA",
+                    "encoding": "PKCS8",
+                    "rotationPolicy": "Never",
+                    "size": 256
+                },
+                "renewBefore": "8760h",
+                "secretName": "olive-internal-ca-g1",
+                "usages": [
+                    "cert sign",
+                    "crl sign"
+                ]
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:18Z",
+                        "message": "Certificate is up to date and has not expired",
+                        "observedGeneration": 1,
+                        "reason": "Ready",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ],
+                "notAfter": "2036-12-15T07:28:18Z",
+                "notBefore": "2026-12-18T07:28:18Z",
+                "renewalTime": "2035-12-16T07:28:18Z",
+                "revision": 1
+            }
+        },
+        {
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "Certificate",
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/tracking-id": "cnpg-operator:cert-manager.io/Certificate:cnpg-system/barman-cloud-client"
+                },
+                "creationTimestamp": "2026-12-18T07:26:13Z",
+                "generation": 1,
+                "name": "barman-cloud-client",
+                "namespace": "cnpg-system",
+                "resourceVersion": "3405",
+                "uid": "c5254557-760f-4b8d-a0fa-1a5a5878e630"
+            },
+            "spec": {
+                "commonName": "barman-cloud-client",
+                "duration": "2160h",
+                "isCA": false,
+                "issuerRef": {
+                    "group": "cert-manager.io",
+                    "kind": "Issuer",
+                    "name": "cnpg-operator-plugin-barman-cloud-selfsigned-issuer"
+                },
+                "privateKey": {
+                    "rotationPolicy": "Always"
+                },
+                "renewBefore": "360h",
+                "secretName": "barman-cloud-client-tls",
+                "usages": [
+                    "client auth"
+                ]
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T07:26:13Z",
+                        "message": "Certificate is up to date and has not expired",
+                        "observedGeneration": 1,
+                        "reason": "Ready",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ],
+                "notAfter": "2027-03-18T07:26:13Z",
+                "notBefore": "2026-12-18T07:26:13Z",
+                "renewalTime": "2027-03-03T07:26:13Z",
+                "revision": 1
+            }
+        },
+        {
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "Certificate",
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/tracking-id": "cnpg-operator:cert-manager.io/Certificate:cnpg-system/barman-cloud-server"
+                },
+                "creationTimestamp": "2026-12-18T07:26:13Z",
+                "generation": 1,
+                "name": "barman-cloud-server",
+                "namespace": "cnpg-system",
+                "resourceVersion": "3409",
+                "uid": "b5d3fa91-0f3d-467a-bc5f-96f74eec23a7"
+            },
+            "spec": {
+                "commonName": "barman-cloud",
+                "dnsNames": [
+                    "barman-cloud"
+                ],
+                "duration": "2160h",
+                "isCA": false,
+                "issuerRef": {
+                    "group": "cert-manager.io",
+                    "kind": "Issuer",
+                    "name": "cnpg-operator-plugin-barman-cloud-selfsigned-issuer"
+                },
+                "privateKey": {
+                    "rotationPolicy": "Always"
+                },
+                "renewBefore": "360h",
+                "secretName": "barman-cloud-server-tls",
+                "usages": [
+                    "server auth"
+                ]
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T07:26:13Z",
+                        "message": "Certificate is up to date and has not expired",
+                        "observedGeneration": 1,
+                        "reason": "Ready",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ],
+                "notAfter": "2027-03-18T07:26:13Z",
+                "notBefore": "2026-12-18T07:26:13Z",
+                "renewalTime": "2027-03-03T07:26:13Z",
+                "revision": 1
+            }
+        },
+        {
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "Certificate",
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/sync-wave": "1",
+                    "argocd.argoproj.io/tracking-id": "olive:cert-manager.io/Certificate:olive-control/olive-tls",
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"cert-manager.io/v1\",\"kind\":\"Certificate\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"1\",\"argocd.argoproj.io/tracking-id\":\"olive:cert-manager.io/Certificate:olive-control/olive-tls\"},\"labels\":{\"app.kubernetes.io/component\":\"supervisor\",\"app.kubernetes.io/name\":\"olive\",\"app.kubernetes.io/part-of\":\"olive\",\"homelab.ukyi.app/olive-target\":\"supervisor\"},\"name\":\"olive-tls\",\"namespace\":\"olive-control\"},\"spec\":{\"dnsNames\":[\"supervisor.olive-control.svc\"],\"duration\":\"720h\",\"issuerRef\":{\"group\":\"cert-manager.io\",\"kind\":\"ClusterIssuer\",\"name\":\"olive-internal-g1\"},\"privateKey\":{\"algorithm\":\"ECDSA\",\"encoding\":\"PKCS8\",\"rotationPolicy\":\"Always\",\"size\":256},\"renewBefore\":\"240h\",\"secretName\":\"olive-tls\",\"uris\":[\"spiffe://olive.internal/ns/olive-control/supervisor\"],\"usages\":[\"digital signature\",\"server auth\"]}}\n"
+                },
+                "creationTimestamp": "2026-12-18T07:28:24Z",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/component": "supervisor",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive",
+                    "homelab.ukyi.app/olive-target": "supervisor"
+                },
+                "name": "olive-tls",
+                "namespace": "olive-control",
+                "resourceVersion": "5260",
+                "uid": "cbc1ec27-5a4c-4e8f-8f86-edfad72651c7"
+            },
+            "spec": {
+                "dnsNames": [
+                    "supervisor.olive-control.svc"
+                ],
+                "duration": "720h",
+                "issuerRef": {
+                    "group": "cert-manager.io",
+                    "kind": "ClusterIssuer",
+                    "name": "olive-internal-g1"
+                },
+                "privateKey": {
+                    "algorithm": "ECDSA",
+                    "encoding": "PKCS8",
+                    "rotationPolicy": "Always",
+                    "size": 256
+                },
+                "renewBefore": "240h",
+                "secretName": "olive-tls",
+                "uris": [
+                    "spiffe://olive.internal/ns/olive-control/supervisor"
+                ],
+                "usages": [
+                    "digital signature",
+                    "server auth"
+                ]
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:25Z",
+                        "message": "Certificate is up to date and has not expired",
+                        "observedGeneration": 1,
+                        "reason": "Ready",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ],
+                "notAfter": "2027-01-17T07:28:25Z",
+                "notBefore": "2026-12-18T07:28:25Z",
+                "renewalTime": "2027-01-07T07:28:25Z",
+                "revision": 1
+            }
+        },
+        {
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "Certificate",
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/sync-wave": "1",
+                    "argocd.argoproj.io/tracking-id": "olive:cert-manager.io/Certificate:olive-diagnosis/olive-tls",
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"cert-manager.io/v1\",\"kind\":\"Certificate\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"1\",\"argocd.argoproj.io/tracking-id\":\"olive:cert-manager.io/Certificate:olive-diagnosis/olive-tls\"},\"labels\":{\"app.kubernetes.io/component\":\"executor\",\"app.kubernetes.io/name\":\"olive\",\"app.kubernetes.io/part-of\":\"olive\",\"homelab.ukyi.app/olive-target\":\"diagnosis\"},\"name\":\"olive-tls\",\"namespace\":\"olive-diagnosis\"},\"spec\":{\"duration\":\"720h\",\"issuerRef\":{\"group\":\"cert-manager.io\",\"kind\":\"ClusterIssuer\",\"name\":\"olive-internal-g1\"},\"privateKey\":{\"algorithm\":\"ECDSA\",\"encoding\":\"PKCS8\",\"rotationPolicy\":\"Always\",\"size\":256},\"renewBefore\":\"240h\",\"secretName\":\"olive-tls\",\"uris\":[\"spiffe://olive.internal/ns/olive-diagnosis/executor/diagnosis\"],\"usages\":[\"digital signature\",\"client auth\"]}}\n"
+                },
+                "creationTimestamp": "2026-12-18T07:28:24Z",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/component": "executor",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive",
+                    "homelab.ukyi.app/olive-target": "diagnosis"
+                },
+                "name": "olive-tls",
+                "namespace": "olive-diagnosis",
+                "resourceVersion": "5257",
+                "uid": "601cb9b7-e5f2-49da-aea3-ffb80b823c54"
+            },
+            "spec": {
+                "duration": "720h",
+                "issuerRef": {
+                    "group": "cert-manager.io",
+                    "kind": "ClusterIssuer",
+                    "name": "olive-internal-g1"
+                },
+                "privateKey": {
+                    "algorithm": "ECDSA",
+                    "encoding": "PKCS8",
+                    "rotationPolicy": "Always",
+                    "size": 256
+                },
+                "renewBefore": "240h",
+                "secretName": "olive-tls",
+                "uris": [
+                    "spiffe://olive.internal/ns/olive-diagnosis/executor/diagnosis"
+                ],
+                "usages": [
+                    "digital signature",
+                    "client auth"
+                ]
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:25Z",
+                        "message": "Certificate is up to date and has not expired",
+                        "observedGeneration": 1,
+                        "reason": "Ready",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ],
+                "notAfter": "2027-01-17T07:28:25Z",
+                "notBefore": "2026-12-18T07:28:25Z",
+                "renewalTime": "2027-01-07T07:28:25Z",
+                "revision": 1
+            }
+        },
+        {
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "Certificate",
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/sync-wave": "1",
+                    "argocd.argoproj.io/tracking-id": "olive:cert-manager.io/Certificate:olive-reader/olive-tls",
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"cert-manager.io/v1\",\"kind\":\"Certificate\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"1\",\"argocd.argoproj.io/tracking-id\":\"olive:cert-manager.io/Certificate:olive-reader/olive-tls\"},\"labels\":{\"app.kubernetes.io/component\":\"executor\",\"app.kubernetes.io/name\":\"olive\",\"app.kubernetes.io/part-of\":\"olive\",\"homelab.ukyi.app/olive-target\":\"reader\"},\"name\":\"olive-tls\",\"namespace\":\"olive-reader\"},\"spec\":{\"duration\":\"720h\",\"issuerRef\":{\"group\":\"cert-manager.io\",\"kind\":\"ClusterIssuer\",\"name\":\"olive-internal-g1\"},\"privateKey\":{\"algorithm\":\"ECDSA\",\"encoding\":\"PKCS8\",\"rotationPolicy\":\"Always\",\"size\":256},\"renewBefore\":\"240h\",\"secretName\":\"olive-tls\",\"uris\":[\"spiffe://olive.internal/ns/olive-reader/executor/reader\"],\"usages\":[\"digital signature\",\"client auth\"]}}\n"
+                },
+                "creationTimestamp": "2026-12-18T07:28:24Z",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/component": "executor",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive",
+                    "homelab.ukyi.app/olive-target": "reader"
+                },
+                "name": "olive-tls",
+                "namespace": "olive-reader",
+                "resourceVersion": "5250",
+                "uid": "9d38707d-cdf4-410f-b518-81738d25d501"
+            },
+            "spec": {
+                "duration": "720h",
+                "issuerRef": {
+                    "group": "cert-manager.io",
+                    "kind": "ClusterIssuer",
+                    "name": "olive-internal-g1"
+                },
+                "privateKey": {
+                    "algorithm": "ECDSA",
+                    "encoding": "PKCS8",
+                    "rotationPolicy": "Always",
+                    "size": 256
+                },
+                "renewBefore": "240h",
+                "secretName": "olive-tls",
+                "uris": [
+                    "spiffe://olive.internal/ns/olive-reader/executor/reader"
+                ],
+                "usages": [
+                    "digital signature",
+                    "client auth"
+                ]
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:25Z",
+                        "message": "Certificate is up to date and has not expired",
+                        "observedGeneration": 1,
+                        "reason": "Ready",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ],
+                "notAfter": "2027-01-17T07:28:25Z",
+                "notBefore": "2026-12-18T07:28:25Z",
+                "renewalTime": "2027-01-07T07:28:25Z",
+                "revision": 1
+            }
+        },
+        {
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "Certificate",
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/sync-wave": "1",
+                    "argocd.argoproj.io/tracking-id": "olive:cert-manager.io/Certificate:olive-session/olive-tls",
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"cert-manager.io/v1\",\"kind\":\"Certificate\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"1\",\"argocd.argoproj.io/tracking-id\":\"olive:cert-manager.io/Certificate:olive-session/olive-tls\"},\"labels\":{\"app.kubernetes.io/component\":\"session\",\"app.kubernetes.io/name\":\"olive\",\"app.kubernetes.io/part-of\":\"olive\",\"homelab.ukyi.app/olive-target\":\"session\"},\"name\":\"olive-tls\",\"namespace\":\"olive-session\"},\"spec\":{\"duration\":\"720h\",\"issuerRef\":{\"group\":\"cert-manager.io\",\"kind\":\"ClusterIssuer\",\"name\":\"olive-internal-g1\"},\"privateKey\":{\"algorithm\":\"ECDSA\",\"encoding\":\"PKCS8\",\"rotationPolicy\":\"Always\",\"size\":256},\"renewBefore\":\"240h\",\"secretName\":\"olive-tls\",\"uris\":[\"spiffe://olive.internal/ns/olive-session/executor/session\"],\"usages\":[\"digital signature\",\"client auth\"]}}\n"
+                },
+                "creationTimestamp": "2026-12-18T07:28:24Z",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/component": "session",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive",
+                    "homelab.ukyi.app/olive-target": "session"
+                },
+                "name": "olive-tls",
+                "namespace": "olive-session",
+                "resourceVersion": "5259",
+                "uid": "1f533f6f-c911-4d97-bc78-cccb2b66c609"
+            },
+            "spec": {
+                "duration": "720h",
+                "issuerRef": {
+                    "group": "cert-manager.io",
+                    "kind": "ClusterIssuer",
+                    "name": "olive-internal-g1"
+                },
+                "privateKey": {
+                    "algorithm": "ECDSA",
+                    "encoding": "PKCS8",
+                    "rotationPolicy": "Always",
+                    "size": 256
+                },
+                "renewBefore": "240h",
+                "secretName": "olive-tls",
+                "uris": [
+                    "spiffe://olive.internal/ns/olive-session/executor/session"
+                ],
+                "usages": [
+                    "digital signature",
+                    "client auth"
+                ]
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:25Z",
+                        "message": "Certificate is up to date and has not expired",
+                        "observedGeneration": 1,
+                        "reason": "Ready",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ],
+                "notAfter": "2027-01-17T07:28:25Z",
+                "notBefore": "2026-12-18T07:28:25Z",
+                "renewalTime": "2027-01-07T07:28:25Z",
+                "revision": 1
+            }
+        }
+    ],
+    "kind": "List",
+    "metadata": {
+        "resourceVersion": ""
+    }
+}

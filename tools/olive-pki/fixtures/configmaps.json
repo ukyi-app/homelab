@@ -1,0 +1,113 @@
+{
+    "apiVersion": "v1",
+    "items": [
+        {
+            "apiVersion": "v1",
+            "data": {
+                "ca-bundle.pem": "-----BEGIN CERTIFICATE-----\nMIIBgzCCASigAwIBAgIUElJ341zyHvsnzK2lzXiualesiWAwCgYIKoZIzj0EAwIw\nHzEdMBsGA1UEAxMUb2xpdmUtaW50ZXJuYWwtY2EtZzEwHhcNMjYxMjE4MDcyODE4\nWhcNMzYxMjE1MDcyODE4WjAfMR0wGwYDVQQDExRvbGl2ZS1pbnRlcm5hbC1jYS1n\nMTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABD2xxA2yMgJSZdoE/qMcR90Flzic\nZjk/75YOB73aNpUnKoobOOOTvbb7cj4XzmFCat+zQr/uwUvB2XZ8BcBAq16jQjBA\nMA4GA1UdDwEB/wQEAwIBBjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBRDhEOE\n6RN0u83kuOg1zDDd+YiJkjAKBggqhkjOPQQDAgNJADBGAiEA8RXFGv9uRaGOwFKa\nP35Zlg3hyfGkkRsITPU2TxGKeTQCIQDkw8LimTT74b8PJ/Q6BikYwp2K80f7lRaP\n1wLDL0d5Pw==\n-----END CERTIFICATE-----\n",
+                "front-door-signing.pub": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAxxbR9WBSntdNFvQXnzpU34DJ+7ygxNbo+humIZxZA0M=\n-----END PUBLIC KEY-----\n"
+            },
+            "kind": "ConfigMap",
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/sync-wave": "1",
+                    "argocd.argoproj.io/tracking-id": "olive:/ConfigMap:olive-control/olive-trust",
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"v1\",\"data\":{\"ca-bundle.pem\":\"-----BEGIN CERTIFICATE-----\\nMIIBgzCCASigAwIBAgIUElJ341zyHvsnzK2lzXiualesiWAwCgYIKoZIzj0EAwIw\\nHzEdMBsGA1UEAxMUb2xpdmUtaW50ZXJuYWwtY2EtZzEwHhcNMjYxMjE4MDcyODE4\\nWhcNMzYxMjE1MDcyODE4WjAfMR0wGwYDVQQDExRvbGl2ZS1pbnRlcm5hbC1jYS1n\\nMTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABD2xxA2yMgJSZdoE/qMcR90Flzic\\nZjk/75YOB73aNpUnKoobOOOTvbb7cj4XzmFCat+zQr/uwUvB2XZ8BcBAq16jQjBA\\nMA4GA1UdDwEB/wQEAwIBBjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBRDhEOE\\n6RN0u83kuOg1zDDd+YiJkjAKBggqhkjOPQQDAgNJADBGAiEA8RXFGv9uRaGOwFKa\\nP35Zlg3hyfGkkRsITPU2TxGKeTQCIQDkw8LimTT74b8PJ/Q6BikYwp2K80f7lRaP\\n1wLDL0d5Pw==\\n-----END CERTIFICATE-----\\n\",\"front-door-signing.pub\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEAxxbR9WBSntdNFvQXnzpU34DJ+7ygxNbo+humIZxZA0M=\\n-----END PUBLIC KEY-----\\n\"},\"kind\":\"ConfigMap\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"1\",\"argocd.argoproj.io/tracking-id\":\"olive:/ConfigMap:olive-control/olive-trust\"},\"labels\":{\"app.kubernetes.io/component\":\"supervisor\",\"app.kubernetes.io/name\":\"olive\",\"app.kubernetes.io/part-of\":\"olive\",\"homelab.ukyi.app/olive-target\":\"supervisor\"},\"name\":\"olive-trust\",\"namespace\":\"olive-control\"}}\n"
+                },
+                "creationTimestamp": "2026-12-18T07:28:24Z",
+                "labels": {
+                    "app.kubernetes.io/component": "supervisor",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive",
+                    "homelab.ukyi.app/olive-target": "supervisor"
+                },
+                "name": "olive-trust",
+                "namespace": "olive-control",
+                "resourceVersion": "33542",
+                "uid": "597180fc-32bd-47be-82c1-41b823bd7be2"
+            }
+        },
+        {
+            "apiVersion": "v1",
+            "data": {
+                "ca-bundle.pem": "-----BEGIN CERTIFICATE-----\nMIIBgzCCASigAwIBAgIUElJ341zyHvsnzK2lzXiualesiWAwCgYIKoZIzj0EAwIw\nHzEdMBsGA1UEAxMUb2xpdmUtaW50ZXJuYWwtY2EtZzEwHhcNMjYxMjE4MDcyODE4\nWhcNMzYxMjE1MDcyODE4WjAfMR0wGwYDVQQDExRvbGl2ZS1pbnRlcm5hbC1jYS1n\nMTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABD2xxA2yMgJSZdoE/qMcR90Flzic\nZjk/75YOB73aNpUnKoobOOOTvbb7cj4XzmFCat+zQr/uwUvB2XZ8BcBAq16jQjBA\nMA4GA1UdDwEB/wQEAwIBBjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBRDhEOE\n6RN0u83kuOg1zDDd+YiJkjAKBggqhkjOPQQDAgNJADBGAiEA8RXFGv9uRaGOwFKa\nP35Zlg3hyfGkkRsITPU2TxGKeTQCIQDkw8LimTT74b8PJ/Q6BikYwp2K80f7lRaP\n1wLDL0d5Pw==\n-----END CERTIFICATE-----\n",
+                "supervisor-signing.pub": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEABoVC9JDkYQIcd7gDjE4C4FZJkuGsGP+hkC3XPwmLPPI=\n-----END PUBLIC KEY-----\n"
+            },
+            "kind": "ConfigMap",
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/sync-wave": "1",
+                    "argocd.argoproj.io/tracking-id": "olive:/ConfigMap:olive-diagnosis/olive-trust",
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"v1\",\"data\":{\"ca-bundle.pem\":\"-----BEGIN CERTIFICATE-----\\nMIIBgzCCASigAwIBAgIUElJ341zyHvsnzK2lzXiualesiWAwCgYIKoZIzj0EAwIw\\nHzEdMBsGA1UEAxMUb2xpdmUtaW50ZXJuYWwtY2EtZzEwHhcNMjYxMjE4MDcyODE4\\nWhcNMzYxMjE1MDcyODE4WjAfMR0wGwYDVQQDExRvbGl2ZS1pbnRlcm5hbC1jYS1n\\nMTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABD2xxA2yMgJSZdoE/qMcR90Flzic\\nZjk/75YOB73aNpUnKoobOOOTvbb7cj4XzmFCat+zQr/uwUvB2XZ8BcBAq16jQjBA\\nMA4GA1UdDwEB/wQEAwIBBjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBRDhEOE\\n6RN0u83kuOg1zDDd+YiJkjAKBggqhkjOPQQDAgNJADBGAiEA8RXFGv9uRaGOwFKa\\nP35Zlg3hyfGkkRsITPU2TxGKeTQCIQDkw8LimTT74b8PJ/Q6BikYwp2K80f7lRaP\\n1wLDL0d5Pw==\\n-----END CERTIFICATE-----\\n\",\"supervisor-signing.pub\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEABoVC9JDkYQIcd7gDjE4C4FZJkuGsGP+hkC3XPwmLPPI=\\n-----END PUBLIC KEY-----\\n\"},\"kind\":\"ConfigMap\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"1\",\"argocd.argoproj.io/tracking-id\":\"olive:/ConfigMap:olive-diagnosis/olive-trust\"},\"labels\":{\"app.kubernetes.io/component\":\"executor\",\"app.kubernetes.io/name\":\"olive\",\"app.kubernetes.io/part-of\":\"olive\",\"homelab.ukyi.app/olive-target\":\"diagnosis\"},\"name\":\"olive-trust\",\"namespace\":\"olive-diagnosis\"}}\n"
+                },
+                "creationTimestamp": "2026-12-18T07:28:24Z",
+                "labels": {
+                    "app.kubernetes.io/component": "executor",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive",
+                    "homelab.ukyi.app/olive-target": "diagnosis"
+                },
+                "name": "olive-trust",
+                "namespace": "olive-diagnosis",
+                "resourceVersion": "15759",
+                "uid": "6ac1428b-5a38-42da-861d-f2501dae3de2"
+            }
+        },
+        {
+            "apiVersion": "v1",
+            "data": {
+                "ca-bundle.pem": "-----BEGIN CERTIFICATE-----\nMIIBgzCCASigAwIBAgIUElJ341zyHvsnzK2lzXiualesiWAwCgYIKoZIzj0EAwIw\nHzEdMBsGA1UEAxMUb2xpdmUtaW50ZXJuYWwtY2EtZzEwHhcNMjYxMjE4MDcyODE4\nWhcNMzYxMjE1MDcyODE4WjAfMR0wGwYDVQQDExRvbGl2ZS1pbnRlcm5hbC1jYS1n\nMTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABD2xxA2yMgJSZdoE/qMcR90Flzic\nZjk/75YOB73aNpUnKoobOOOTvbb7cj4XzmFCat+zQr/uwUvB2XZ8BcBAq16jQjBA\nMA4GA1UdDwEB/wQEAwIBBjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBRDhEOE\n6RN0u83kuOg1zDDd+YiJkjAKBggqhkjOPQQDAgNJADBGAiEA8RXFGv9uRaGOwFKa\nP35Zlg3hyfGkkRsITPU2TxGKeTQCIQDkw8LimTT74b8PJ/Q6BikYwp2K80f7lRaP\n1wLDL0d5Pw==\n-----END CERTIFICATE-----\n",
+                "supervisor-signing.pub": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEABoVC9JDkYQIcd7gDjE4C4FZJkuGsGP+hkC3XPwmLPPI=\n-----END PUBLIC KEY-----\n"
+            },
+            "kind": "ConfigMap",
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/sync-wave": "1",
+                    "argocd.argoproj.io/tracking-id": "olive:/ConfigMap:olive-reader/olive-trust",
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"v1\",\"data\":{\"ca-bundle.pem\":\"-----BEGIN CERTIFICATE-----\\nMIIBgzCCASigAwIBAgIUElJ341zyHvsnzK2lzXiualesiWAwCgYIKoZIzj0EAwIw\\nHzEdMBsGA1UEAxMUb2xpdmUtaW50ZXJuYWwtY2EtZzEwHhcNMjYxMjE4MDcyODE4\\nWhcNMzYxMjE1MDcyODE4WjAfMR0wGwYDVQQDExRvbGl2ZS1pbnRlcm5hbC1jYS1n\\nMTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABD2xxA2yMgJSZdoE/qMcR90Flzic\\nZjk/75YOB73aNpUnKoobOOOTvbb7cj4XzmFCat+zQr/uwUvB2XZ8BcBAq16jQjBA\\nMA4GA1UdDwEB/wQEAwIBBjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBRDhEOE\\n6RN0u83kuOg1zDDd+YiJkjAKBggqhkjOPQQDAgNJADBGAiEA8RXFGv9uRaGOwFKa\\nP35Zlg3hyfGkkRsITPU2TxGKeTQCIQDkw8LimTT74b8PJ/Q6BikYwp2K80f7lRaP\\n1wLDL0d5Pw==\\n-----END CERTIFICATE-----\\n\",\"supervisor-signing.pub\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEABoVC9JDkYQIcd7gDjE4C4FZJkuGsGP+hkC3XPwmLPPI=\\n-----END PUBLIC KEY-----\\n\"},\"kind\":\"ConfigMap\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"1\",\"argocd.argoproj.io/tracking-id\":\"olive:/ConfigMap:olive-reader/olive-trust\"},\"labels\":{\"app.kubernetes.io/component\":\"executor\",\"app.kubernetes.io/name\":\"olive\",\"app.kubernetes.io/part-of\":\"olive\",\"homelab.ukyi.app/olive-target\":\"reader\"},\"name\":\"olive-trust\",\"namespace\":\"olive-reader\"}}\n"
+                },
+                "creationTimestamp": "2026-12-18T07:28:24Z",
+                "labels": {
+                    "app.kubernetes.io/component": "executor",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive",
+                    "homelab.ukyi.app/olive-target": "reader"
+                },
+                "name": "olive-trust",
+                "namespace": "olive-reader",
+                "resourceVersion": "15760",
+                "uid": "791888d2-79cf-42ee-aea0-1339965e0401"
+            }
+        },
+        {
+            "apiVersion": "v1",
+            "data": {
+                "ca-bundle.pem": "-----BEGIN CERTIFICATE-----\nMIIBgzCCASigAwIBAgIUElJ341zyHvsnzK2lzXiualesiWAwCgYIKoZIzj0EAwIw\nHzEdMBsGA1UEAxMUb2xpdmUtaW50ZXJuYWwtY2EtZzEwHhcNMjYxMjE4MDcyODE4\nWhcNMzYxMjE1MDcyODE4WjAfMR0wGwYDVQQDExRvbGl2ZS1pbnRlcm5hbC1jYS1n\nMTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABD2xxA2yMgJSZdoE/qMcR90Flzic\nZjk/75YOB73aNpUnKoobOOOTvbb7cj4XzmFCat+zQr/uwUvB2XZ8BcBAq16jQjBA\nMA4GA1UdDwEB/wQEAwIBBjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBRDhEOE\n6RN0u83kuOg1zDDd+YiJkjAKBggqhkjOPQQDAgNJADBGAiEA8RXFGv9uRaGOwFKa\nP35Zlg3hyfGkkRsITPU2TxGKeTQCIQDkw8LimTT74b8PJ/Q6BikYwp2K80f7lRaP\n1wLDL0d5Pw==\n-----END CERTIFICATE-----\n",
+                "supervisor-signing.pub": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEABoVC9JDkYQIcd7gDjE4C4FZJkuGsGP+hkC3XPwmLPPI=\n-----END PUBLIC KEY-----\n"
+            },
+            "kind": "ConfigMap",
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/sync-wave": "1",
+                    "argocd.argoproj.io/tracking-id": "olive:/ConfigMap:olive-session/olive-trust",
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"v1\",\"data\":{\"ca-bundle.pem\":\"-----BEGIN CERTIFICATE-----\\nMIIBgzCCASigAwIBAgIUElJ341zyHvsnzK2lzXiualesiWAwCgYIKoZIzj0EAwIw\\nHzEdMBsGA1UEAxMUb2xpdmUtaW50ZXJuYWwtY2EtZzEwHhcNMjYxMjE4MDcyODE4\\nWhcNMzYxMjE1MDcyODE4WjAfMR0wGwYDVQQDExRvbGl2ZS1pbnRlcm5hbC1jYS1n\\nMTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABD2xxA2yMgJSZdoE/qMcR90Flzic\\nZjk/75YOB73aNpUnKoobOOOTvbb7cj4XzmFCat+zQr/uwUvB2XZ8BcBAq16jQjBA\\nMA4GA1UdDwEB/wQEAwIBBjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBRDhEOE\\n6RN0u83kuOg1zDDd+YiJkjAKBggqhkjOPQQDAgNJADBGAiEA8RXFGv9uRaGOwFKa\\nP35Zlg3hyfGkkRsITPU2TxGKeTQCIQDkw8LimTT74b8PJ/Q6BikYwp2K80f7lRaP\\n1wLDL0d5Pw==\\n-----END CERTIFICATE-----\\n\",\"supervisor-signing.pub\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEABoVC9JDkYQIcd7gDjE4C4FZJkuGsGP+hkC3XPwmLPPI=\\n-----END PUBLIC KEY-----\\n\"},\"kind\":\"ConfigMap\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"1\",\"argocd.argoproj.io/tracking-id\":\"olive:/ConfigMap:olive-session/olive-trust\"},\"labels\":{\"app.kubernetes.io/component\":\"session\",\"app.kubernetes.io/name\":\"olive\",\"app.kubernetes.io/part-of\":\"olive\",\"homelab.ukyi.app/olive-target\":\"session\"},\"name\":\"olive-trust\",\"namespace\":\"olive-session\"}}\n"
+                },
+                "creationTimestamp": "2026-12-18T07:28:24Z",
+                "labels": {
+                    "app.kubernetes.io/component": "session",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive",
+                    "homelab.ukyi.app/olive-target": "session"
+                },
+                "name": "olive-trust",
+                "namespace": "olive-session",
+                "resourceVersion": "15758",
+                "uid": "c2c556b0-334b-47c2-8e6b-5efd1dfa4e59"
+            }
+        }
+    ],
+    "kind": "List",
+    "metadata": {
+        "resourceVersion": ""
+    }
+}

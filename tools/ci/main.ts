@@ -538,6 +538,12 @@ const steps: Step[] = [
     run: () => tool("olive-d50-selftest", ["python3", "-I", "-B", "tools/olive-d50/selftest.py"]),
   },
   {
+    name: "olive-pki status",
+    // 올리브 내부 인증서 상태 확인(tools/olive-pki/status.sh)의 시험. 녹화 모양의 가짜 응답과 가짜 kubectl로 돌아 클러스터에 닿지 않는다.
+    // 승인한 Secret 목록과 HEAD 렌더의 대조(targets)도 여기서 돈다. 차트가 바뀌어 읽을 Secret이 달라지면 이 단계가 실패한다.
+    run: () => tool("olive-pki-status", ["bash", "tools/olive-pki/status.test.sh"]),
+  },
+  {
     name: "workflows",
     run: () => {
       const files = gitFiles(".github/workflows/*.yaml", ".github/workflows/*.yml").map((path) => ({ path, text: readText(path) }));

@@ -435,7 +435,7 @@ h database r2-backup ACCESS_KEY_ID; h database r2-backup SECRET_ACCESS_KEY     #
 
 ## 3i. 올리브 내부 인증서
 
-**발급 기관의 교체·폐기·키 유출 대응 절차는 아직 없고, 상태 확인 명령은 VM에서 돌렸지만 이 저장소에 없다. 시험 클러스터(VM)에서 실제 응답으로 돌려 본 뒤에 더한다. 그 전에는 운영에서 올리브의 인증서 선언을 켜지 않는다(D-116).** 발급 범위 거절 시험과 상태 확인은 VM에서 실제 응답으로 돌렸다(아래 "VM 실측"). 인증서 선언은 클러스터마다 켜고, 최초 발급은 VM에서 먼저 한다. VM은 운영과 같은 main을 읽지만 켜짐·세대 값이 클러스터마다 따로 넘어가 VM만 켤 수 있다(아래 "알아 둘 것"). 어느 클러스터가 켰는지는 그 클러스터의 `platform/root/values-<클러스터>.yaml` `cluster.olive.pki.enabled`가 정하고, CI가 그 값을 `tools/ci/olive.ts`의 `OLIVE_CLUSTER_STATE` 표와 대조한다. VM은 발급 범위를 좁히기 전부터 켰다(D-132). 범위는 승인 규칙 플러그인이 좁히고(D-207, 아래 "발급 범위"), VM 거절 시험으로 그 동작을 확인하는 것이 운영 켜기 전 조건이다. 이 절에는 선언의 관계, 상태 확인이 봐야 할 것, 쓰는 절차가 지켜야 할 조건만 있다.
+**발급 기관의 교체·폐기·키 유출 대응 절차는 아직 없다. 그 전에는 운영에서 올리브의 인증서 선언을 켜지 않는다(D-116).** 상태 확인은 `tools/olive-pki/status.sh`가 한다(아래 "상태 확인 명령"). 발급 범위 거절 시험과 상태 확인은 VM에서 실제 응답으로 돌렸다(아래 "VM 실측"). 인증서 선언은 클러스터마다 켜고, 최초 발급은 VM에서 먼저 한다. VM은 운영과 같은 main을 읽지만 켜짐·세대 값이 클러스터마다 따로 넘어가 VM만 켤 수 있다(아래 "알아 둘 것"). 어느 클러스터가 켰는지는 그 클러스터의 `platform/root/values-<클러스터>.yaml` `cluster.olive.pki.enabled`가 정하고, CI가 그 값을 `tools/ci/olive.ts`의 `OLIVE_CLUSTER_STATE` 표와 대조한다. VM은 발급 범위를 좁히기 전부터 켰다(D-132). 범위는 승인 규칙 플러그인이 좁히고(D-207, 아래 "발급 범위"), VM 거절 시험으로 그 동작을 확인하는 것이 운영 켜기 전 조건이다. 이 절에는 선언의 관계, 상태 확인이 봐야 할 것, 쓰는 절차가 지켜야 할 조건만 있다.
 
 **관리자가 정한 것은 D-58까지다.** mTLS와 효과별 Ed25519 서명, 인증서를 클러스터 cert-manager의 올리브 전용 발급 기관에서 낸다는 것이다. 발급 기관 키의 보관 자리, 수명, 교체 방식, 인증서 신원과 역할을 잇는 규칙은 **승인되지 않은 안**이다. 대상 클러스터에서 처음 켜기 전에 끝낼 것과 발급 뒤에 활성화 PR이 순서대로 확인할 것의 목록은 [PR #1328](https://github.com/ukyi-app/homelab/pull/1328) 본문에 있다.
 
@@ -451,7 +451,7 @@ h database r2-backup ACCESS_KEY_ID; h database r2-backup SECRET_ACCESS_KEY     #
 
 **상태 확인이 봐야 할 것**
 
-명령이 아니라 조건이다. 명령을 더할 때 아래를 모두 지킨다.
+`tools/olive-pki/status.sh`가 지키는 조건이다. 명령을 고칠 때도 아래를 모두 지킨다.
 
 1. **지금 서명하는 발급 기관.** leaf의 `issuerRef`가 가리키는 실제 ClusterIssuer를 읽고, 그 `spec.ca.secretName`이 가리키는 Secret을 따라간다. 세대 번호로 Secret 이름을 지어내지 않는다.
 2. **발급 기관 하나로 검증.** 모든 leaf가 그 발급 기관 인증서 한 장만 믿었을 때 검증되어야 한다. 호스트의 기본 신뢰 저장소를 쓰지 않고, 입력이 정확히 인증서 한 장인지 인증서로 읽어서 판정한다.
@@ -461,6 +461,24 @@ h database r2-backup ACCESS_KEY_ID; h database r2-backup SECRET_ACCESS_KEY     #
 6. **읽기 실패.** 어느 읽기든 실패하면 확인 전체가 실패로 끝난다. 일부를 출력한 뒤 실패한 읽기, 깨진 PEM, 빈 입력도 성공으로 끝나지 않는다.
 7. **필요한 권한.** 발급 기관 Secret의 `tls.crt`를 읽으려면 그 Secret의 `get` 권한이 든다. 이 권한은 같은 Secret의 `tls.key`도 읽을 수 있어, 출력에 공개 인증서만 남겨도 이 확인을 맡는 주체는 발급 기관 키를 읽을 수 있는 주체다. **함정: kubectl의 `-o jsonpath`·`-o custom-columns`는 Secret 전체를 받은 뒤 칸을 고른다.** `tls.crt` 칸만 골라도 응답에는 `tls.key`가 실린다. 그래서 읽는 Secret은 대상 목록의 단건 조회로만 하고, 그 밖의 Secret은 이름만 필요하면 메타데이터 전용 요청(Accept `application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1`, 단건은 `as=PartialObjectMetadata`)으로 보며 Secret 목록을 본문째 받지 않는다.
 8. **실제 신뢰 묶음.** 신뢰 묶음을 담은 실제 ConfigMap 모두(위 "인증서가 가는 길")에 든 묶음이 Git에 고정한 묶음과 같고, 지금 서명하는 발급 기관을 포함한다. 하나라도 다르거나 빠지면 실패다.
+
+**상태 확인 명령**
+
+관리자의 kubeconfig(`host/install.sh`가 쓴 `~/.kube/<KUBE_CONTEXT>.yaml`)로 돈다. 기대 대상은 `origin/main`을 그 클러스터 값(`platform/root/values-<클러스터>.yaml`)으로 렌더한 결과라, 먼저 `git fetch origin`을 한다. `--expect-fp`는 관리자가 승인한 발급 기관 지문이고 클러스터에서 읽은 값을 넣지 않는다.
+
+```bash
+# 1) 클러스터 없이: 승인한 Secret 목록과 렌더의 읽을 대상 대조
+bash tools/olive-pki/status.sh targets --cluster vm
+# 2) Secret 없이: 조건 1·3·4·5·6·8
+bash tools/olive-pki/status.sh check --cluster vm --expect-fp <승인한 발급 기관 SHA256 지문>
+# 3) Secret 단건 읽기(관리자 승인 뒤): 조건 2·7을 더한다
+bash tools/olive-pki/status.sh check-secrets --cluster vm --expect-fp <승인한 발급 기관 SHA256 지문>
+```
+
+- **기대 결과:** 종료 코드 0. `targets`는 `결과: 같음`, `check`는 `결과: 통과(읽은 Secret 0개)`, `check-secrets`는 `읽은 Secret 6개`(VM: 발급 기관 하나와 leaf 다섯)와 `결과: 통과`로 끝난다. 0이 아니면 코드가 원인이다(스크립트 머리의 종료 코드 표). 읽기 실패는 11, 렌더와 다른 대상은 19, 승인 목록과 다른 대상은 23이고 23은 첫 Secret 요청 전에 멈춘다.
+- **대상 고정:** 첫 원격 호출 전에 kubeconfig의 API 주소가 다른 클러스터 kubeconfig의 주소와 다른지 보고, 모든 호출에 그 주소와 context(`host/clusters/<클러스터>.env`의 `KUBE_CONTEXT`)를 넘긴다. 노드가 그 파일의 `NODE_NAME` 하나가 아니면 10으로 멈춘다.
+- **`check`는 Secret을 요청하지 않는다.** 발급 기관의 남은 기간은 발급 기관 Certificate의 `status.notAfter`로 본다.
+- **`check-secrets`는 관리자 승인을 받고 돌린다. 운영에서 돌리는 것도 매번 관리자 승인이 든다.** 읽는 Secret은 `status.sh`의 `approved_secrets` 목록의 단건 GET뿐이고, 그 목록·렌더의 대상·실제 대상이 셋 다 같을 때만 읽는다. Secret 목록은 어떤 꼴로도 요청하지 않는다. **함정: `-o jsonpath`로 `tls.crt`만 골라도 kubectl은 Secret 전체(`tls.key` 포함)를 받는다(조건 7).** 스크립트는 키를 출력·저장하지 않지만 키는 kubectl 메모리까지 온다. 운영은 인증서 선언이 꺼져 있어 렌더에 leaf가 없고 승인 목록도 비어, `check`·`check-secrets`가 클러스터를 읽기 전에 19로 멈춘다. 운영을 켜는 PR이 운영 목록을 더하고 관리자 승인을 받는다. 차트·클러스터 값이 바뀌어 승인 목록과 렌더가 갈라지면 ci 단계 `olive-pki status`가 실패한다.
 
 **VM 실측(2026-12-21)**
 
