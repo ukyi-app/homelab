@@ -1208,15 +1208,17 @@ function accountRevisionTests(base: OliveInput): string[] {
   expectHits("판 꼴", checkAccountRevision([], clusters, chart, files({ enabled: false, accountRevision: "a b" }, { enabled: true, accountRevision: "vm-a" })), ['cluster.olive.accountRevision("a b")이 계약 v1 revision 꼴의 글이 아니다']);
   expectHits("차트 기본값에 판", checkAccountRevision([], clusters, { supervisor: { account: { revision: "vm-a" } } }, ok), ["supervisor.account.revision 기본값은 빈 값이다"]);
   expectHits("차트 기본값 칸 없음", checkAccountRevision([], clusters, {}, ok), ["supervisor.account.revision 기본값은 빈 값이다"]);
-  // 배선: 지금 root 렌더의 vm olive Application에서 판을 빼거나 바꾼다. 값 파일은 실제 파일 그대로다.
+  // 배선: 지금 root 렌더의 vm olive Application에서 판을 빼거나 클러스터 값과 다른 이름으로 바꾼다. 값 파일은 실제 파일 그대로다.
+  // 다른 이름은 지금 판에 글을 붙여 만든다: 고정 이름이면 vm 값이 그 이름이 되는 날 바꾼 렌더가 지금과 같아져 시험이 정상 값을 거절한다.
   const vmApp = (docs: Doc[]) => {
     const app = deployersOf(argoApps(docs.filter((d) => sourceOf(d.origin).cluster === "vm")), "vm", OLIVE_CHART)[0];
     return app ? effectiveSources(app.obj.spec).find((s: any) => sameRepo(s?.repoURL) && s?.path === OLIVE_CHART) : undefined;
   };
   expectHits("지금 root 렌더와 값 파일", checkAccountRevision(real, clusters), []);
-  for (const [name, change, want] of [
-    ["root가 판을 넘기지 않은 렌더", (s: any) => unsetPath(s, "helm.valuesObject.supervisor.account.revision"), "supervisor.account.revision(없음)이 클러스터 값"],
-    ["root가 다른 판을 넘긴 렌더", (s: any) => setPath(s, "helm.valuesObject.supervisor.account.revision", "other-rev"), 'supervisor.account.revision("other-rev")이 클러스터 값'],
+  const revPath = "helm.valuesObject.supervisor.account.revision";
+  for (const [name, change] of [
+    ["root가 판을 넘기지 않은 렌더", (s: any) => unsetPath(s, revPath)],
+    ["root가 다른 판을 넘긴 렌더", (s: any) => setPath(s, revPath, `${getPath(s, revPath)}-other`)],
   ] as const) {
     const docs = structuredClone(expand(real));
     const s = vmApp(docs);
@@ -1225,7 +1227,7 @@ function accountRevisionTests(base: OliveInput): string[] {
       continue;
     }
     change(s);
-    expectHits(name, checkAccountRevision(docs, clusters), [want]);
+    expectHits(name, checkAccountRevision(docs, clusters), [`supervisor.account.revision(${show(getPath(s, revPath))})이 클러스터 값`]);
   }
   // root 렌더: 수로 읽히는 판은 cluster-check가 멈춘다.
   const dir = tempDir("olive-account-revision");
@@ -5720,7 +5722,14 @@ function roleProfileTests(base: OliveInput): string[] {
     ["계정 판 env 없음(값은 있음)", (i) => dropEnv(supCtr(i), "OLIVE_ACCOUNT_REVISION"), [[E, '빠짐 ["OLIVE_ACCOUNT_REVISION"], 표 밖 []']]],
     ["계정 판 env가 다른 값", (i) => setEnv(supCtr(i), "OLIVE_ACCOUNT_REVISION", "acct-other"), [[E, 'env OLIVE_ACCOUNT_REVISION("acct-other")이 표의 값 "ci-account-rev"과 다르다']]],
     // 판이 없는 운영 값은 켠 root 렌더에서 RENDER_FILL의 판으로 채워진다. 표도 같은 채움을 읽어 다른 판 env를 거절하는지 본다.
-    ["판이 없는 운영 켠 root 렌더에 다른 판 env", (i) => setEnv(podSpec(forcedDoc(i, "prod", "olive-control", "supervisor")!.obj).containers[0], "OLIVE_ACCOUNT_REVISION", "acct-1"), [[E, 'env OLIVE_ACCOUNT_REVISION("acct-1")이 표의 값 "ci-account-rev"과 다르다']]],
+    // 운영 값에 판이 있으면(M1부터) 렌더와 표가 그 판을 쓰므로, olive Application의 판을 먼저 지워 빈 판 전제를 만든다.
+    ["판이 없는 운영 켠 root 렌더에 다른 판 env", (i) => {
+      const app = argoApps(i.deployed[FORCED] ?? []).find((a) => sourceOf(a.origin).cluster === "prod" && effectiveSources(a.obj.spec).some((s: any) => sameRepo(s?.repoURL) && s?.path === OLIVE_CHART));
+      const src = app && effectiveSources(app.obj.spec).find((s: any) => sameRepo(s?.repoURL) && s?.path === OLIVE_CHART);
+      if (!src) throw new Error("운영 켠 root 렌더에 olive Application이 없다");
+      unsetPath(src, "helm.valuesObject.supervisor.account.revision");
+      setEnv(podSpec(forcedDoc(i, "prod", "olive-control", "supervisor")!.obj).containers[0], "OLIVE_ACCOUNT_REVISION", "acct-1");
+    }, [[E, 'env OLIVE_ACCOUNT_REVISION("acct-1")이 표의 값 "ci-account-rev"과 다르다']]],
   ];
   for (const [name, mutate, want] of cases) {
     const input = structuredClone(flat);
