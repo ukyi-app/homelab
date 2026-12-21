@@ -1,6 +1,8 @@
 {{/*
 이 차트가 만드는 실행 대상(targets.yaml에서 declaredBy가 platform/olive인 줄). 결과는 {"items": [...]} YAML이고 부르는 쪽이
 fromYaml로 받는다. 모양이 틀리면 여기서 렌더를 멈춘다. CLI·CI가 같은 파일을 읽으므로 차트만 몰래 다른 모양을 받지 않게 한다.
+클러스터 값으로 끈 줄(세션은 session.enabled, 작업자 실행기는 workerExecutors.enabled)은 모양만 보고 결과에서 뺀다. 작업자 실행기 줄을
+고르는 템플릿은 모두 이 결과를 써서 그 끄는 규칙은 여기 한 곳이다. 세션 프록시용 olive.sessionTarget은 세션 줄을 표에서 직접 읽는다.
 */}}
 {{- define "olive.targets" -}}
 {{- $doc := .Files.Get "targets.yaml" | fromYaml -}}
@@ -44,6 +46,9 @@ env OLIVE_ROLE과 역할 이미지가 이 값을 쓴다. 실행기는 대상 id�
 {{- if not (and (kindIs "string" $t.role) $t.role (has $t.role $t.roles)) -}}
 {{- fail (printf "targets.yaml: executor %s needs role, one v1 role name from its roles (the role assigned to this executor, D-64)" $t.id) -}}
 {{- end -}}
+{{- if $.Values.workerExecutors.enabled -}}
+{{- $items = append $items $t -}}
+{{- end -}}
 {{- else if eq $t.kind "session" -}}
 {{- /*
 세션 줄은 session.enabled일 때만 낸다. 꺼져 있으면 이 줄을 받는 템플릿(ns·SA·인증서·한도·PVC·ExternalSecret·Deployment·NetworkPolicy)이
@@ -59,7 +64,7 @@ env OLIVE_ROLE과 역할 이미지가 이 값을 쓴다. 실행기는 대상 id�
 {{- else -}}
 {{- fail (printf "targets.yaml: platform/olive declares only supervisor, executor and session, not %s (%s)" $t.kind $t.id) -}}
 {{- end -}}
-{{- if ne $t.kind "session" -}}
+{{- if eq $t.kind "supervisor" -}}
 {{- $items = append $items $t -}}
 {{- end -}}
 {{- end -}}
@@ -71,7 +76,7 @@ env OLIVE_ROLE과 역할 이미지가 이 값을 쓴다. 실행기는 대상 id�
 {{- end }}
 
 {{/*
-감독 env OLIVE_TARGETS(등록표·배정의 대상 표). 받는 값: root. targets.yaml의 kind executor 줄마다 {target, namespace, roles}이고,
+감독 env OLIVE_TARGETS(등록표·배정의 대상 표). 받는 값: root. olive.targets에 남은 kind executor 줄마다 {target, namespace, roles}이고,
 session.supervisorTarget이 true일 때만 세션 줄 {target, namespace, roles: [session]}을 targets.yaml 차례대로 더한다. 감독은 세션 자리가 이 표에
 들어오는 순간 세션 박자를 돌리므로 그 문은 따로 연다(값 차례는 olive.session.switches, CI olive-session-pod).
 target은 대상 id다(인스턴스 이름과 같은 값, olive.instance). 같은 파일에서 만들어 실행기 Deployment와 따로 적은 목록이 없다.

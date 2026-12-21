@@ -93,7 +93,7 @@
   },
   "type": "object",
   "additionalProperties": false,
-  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "externalSecrets"],
+  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "workerExecutors", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "externalSecrets"],
   "if": {
     "required": ["pki"],
     "properties": { "pki": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } }
@@ -268,6 +268,12 @@
           "not": { "pattern": "PRIVATE KEY" }
         }
       }
+    },
+    "workerExecutors": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": { "enabled": { "type": "boolean" } }
     },
     "executors": {
       "type": "object",

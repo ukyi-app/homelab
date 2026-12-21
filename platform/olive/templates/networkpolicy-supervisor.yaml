@@ -32,6 +32,11 @@ spec:
   policyTypes:
     - Ingress
     - Egress
+{{- /*
+받을 ns가 하나도 없으면(작업자 실행기·세션·현관·장부 사본이 모두 꺼진 클러스터) 허용 정책을 내지 않는다. 빈 In 목록은 Kubernetes가
+거절해 olive 전체 동기화가 멈춘다(CI olive-isolation 선택자 검사). 그때 감독 ns는 위 기본 거부만 받는다.
+*/}}
+{{- if $clients }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -59,3 +64,4 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.supervisor.port }}
+{{- end }}

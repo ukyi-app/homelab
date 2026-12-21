@@ -34,7 +34,7 @@ export function pickStart(only: string | undefined): string | null {
 }
 
 // 세션 대상은 세션 값을 켠 클러스터에만 네임스페이스가 있다(platform/olive/templates/_helpers.tpl olive.targets, CI tools/ci/olive.ts의
-// sessionOff가 렌더마다 대조한다). 그래서 세션 네임스페이스가 없으면 고장이 아니라 "이 클러스터에 없음"으로 보고 건너뛴다.
+// targetOff가 렌더마다 대조한다). 그래서 세션 네임스페이스가 없으면 고장이 아니라 "이 클러스터에 없음"으로 보고 건너뛴다.
 // 다른 대상의 네임스페이스가 없는 것은 배포가 빠진 것이라 그대로 켜기를 막는다.
 // 함정: 세션을 켠 클러스터에서 Argo CD가 아직 네임스페이스를 만들지 못했어도 같은 모양이라 건너뛴다. 건너뜀은 출력의 한 줄로만 보인다.
 const absentHere = (s: Spot) => s.target.kind === "session" && s.mark === "no-namespace";
