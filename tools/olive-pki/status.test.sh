@@ -236,6 +236,25 @@ run B0 0 "결과: 묶음 통과" "묶음 정상(시험 발급 기관 한 장)" -
 run B1 12 "빈 입력" "빈 묶음" -- bundle --bundle-file "$W/empty.pem" --expect-fp "$CA_FP"
 awk 'NR==3{print substr($0,1,20) "@@@" substr($0,24); next} {print}' "$W/ca.pem" >"$W/broken.pem"
 run B2 13 "PEM을 읽지 못함" "깨진 PEM(본문 글자 변조)" -- bundle --bundle-file "$W/broken.pem" --expect-fp "$CA_FP"
+# 파일 읽기의 상한은 status.sh의 READ_MAX에서 읽는다. 상한 + 1바이트는 거절, 상한과 같은 크기는 통과해야 한다.
+READ_MAX=$(sed -n 's/^READ_MAX=\([0-9][0-9]*\)$/\1/p' "$HERE/status.sh")
+[[ -n $READ_MAX ]] || die "status.sh에서 READ_MAX를 찾지 못함"
+# pad_to <크기> <출력> <파일...>: 빈 줄을 앞에 채워 출력 파일 크기를 정확히 <크기>바이트로 만든다.
+pad_to() {
+  local size=$1 out=$2 body
+  shift 2
+  body=$(cat -- "$@" | wc -c)
+  { head -c "$((size - body))" /dev/zero | tr '\0' '\n'; cat -- "$@"; } >"$out"
+}
+run B9 11 "묶음 파일 $W/nonexistent.pem를 읽지 못함" "없는 묶음 파일(열기 실패)" -- bundle --bundle-file "$W/nonexistent.pem" --expect-fp "$CA_FP"
+mkdir -p "$W/bundle-dir"
+run B10 11 "묶음 파일 $W/bundle-dir를 읽지 못함" "묶음 경로가 폴더(읽기 실패)" -- bundle --bundle-file "$W/bundle-dir" --expect-fp "$CA_FP"
+{ cat "$W/ca.pem"; printf '\0'; cat "$W/ca.pem"; } >"$W/nul.pem"
+run B11 13 "NUL 바이트" "인증서 뒤 NUL(NUL 앞만 받으면 통과로 보임)" -- bundle --bundle-file "$W/nul.pem" --expect-fp "$CA_FP"
+pad_to "$((READ_MAX + 1))" "$W/big.pem" "$W/ca.pem"
+run B12 13 "크기 상한 ${READ_MAX}바이트를 넘는다" "상한 + 1바이트 묶음(빈 줄 뒤 정상 인증서)" -- bundle --bundle-file "$W/big.pem" --expect-fp "$CA_FP"
+pad_to "$READ_MAX" "$W/max.pem" "$W/ca.pem"
+run B12c 0 "결과: 묶음 통과" "상한과 같은 크기의 묶음(대조군)" -- bundle --bundle-file "$W/max.pem" --expect-fp "$CA_FP"
 cat "$W/ca.pem" "$W/other.pem" >"$W/two.pem"
 run B3 16 "--expect-fp 목록 밖" "인증서 두 장, 하나는 --expect-fp 밖" -- bundle --bundle-file "$W/two.pem" --expect-fp "$CA_FP"
 run B3c 0 "결과: 묶음 통과" "인증서 두 장, 둘 다 --expect-fp 안(세대 전환 중 대조군)" -- bundle --bundle-file "$W/two.pem" --expect-fp "$CA_FP" --expect-fp "$OTHER_FP"
@@ -458,6 +477,22 @@ printf 'KUBE_CONTEXT=homelab\n' >>"$TR/host/clusters/prod.env"
 run G4 20 "prod.env" "다른 클러스터 설정의 따옴표 없는 줄도 거절(대상 고정 대조 중)" -- check "${C[@]}" --expect-fp "$CA_FP"
 no_remote G4k
 trg checkout -q -- host/clusters/prod.env
+# NUL 뒤의 줄은 read가 버려, 줄 검사에 닿지 않은 채 앞부분만으로 대상 확인을 마칠 수 있다.
+printf '\0NODE_NAME="another"\n' >>"$TR/host/clusters/vm.env"
+run G5 20 "vm.env에 NUL 바이트가 있다" "작업 트리 클러스터 설정의 NUL 뒤 중복 키" -- check "${C[@]}" --expect-fp "$CA_FP"
+no_remote G5k
+trg checkout -q -- host/clusters/vm.env
+mv -- "$TR/host/clusters/vm.env" "$W/vm.env.aside"
+mkdir "$TR/host/clusters/vm.env"
+run G6 11 "vm.env를 읽지 못함" "클러스터 설정 경로가 폴더(읽기 실패)" -- check "${C[@]}" --expect-fp "$CA_FP"
+no_remote G6k
+rmdir -- "$TR/host/clusters/vm.env"
+mv -- "$W/vm.env.aside" "$TR/host/clusters/vm.env"
+cp -- "$TR/host/clusters/vm.env" "$W/vm.env.orig"
+pad_to "$((READ_MAX + 1))" "$TR/host/clusters/vm.env" "$W/vm.env.orig"
+run G7 20 "vm.env가 크기 상한" "상한 + 1바이트 클러스터 설정(빈 줄 뒤 정상 줄)" -- check "${C[@]}" --expect-fp "$CA_FP"
+no_remote G7k
+trg checkout -q -- host/clusters/vm.env
 run T3 0 "결과: 같음" "시험 저장소의 ref test도 승인 목록과 같음" -- targets --cluster vm --git-ref test
 SUBJ=$ST
 
@@ -468,7 +503,8 @@ declare -A want_rc=([TERM]=143 [INT]=130 [HUP]=129)
 for sig in TERM INT HUP; do
   mkdir -p "$W/tmpd-$sig"
   mkfifo "$W/fifo-$sig"
-  { printf -- '-----BEGIN CERTIFICATE-----\n' && sleep 60; } >"$W/fifo-$sig" &
+  # exec: 쓰는 쪽 셸 자체가 sleep이 되어, 기록한 wpid를 끝내면 FIFO를 연 프로세스가 남지 않는다.
+  { printf -- '-----BEGIN CERTIFICATE-----\n' && exec sleep 60; } >"$W/fifo-$sig" &
   wpid=$!
   # 함정: 작업 제어 없는 셸의 & 자식은 SIGINT를 무시한 채 뜬다. set -m 아래서 띄워야 INT가 닿는다.
   set -m
@@ -476,21 +512,34 @@ for sig in TERM INT HUP; do
   spid=$!
   set +m
   ready=0
+  # 쓰는 쪽도 다 써서 sleep에 들어갈 때까지 기다린다(자기가 sleep이 됐거나 자식을 띄움). 그래야 아래 자식 목록이 빠지지 않는다.
   for _ in $(seq 300); do
-    if [[ $(readlink /proc/"$spid"/fd/* 2>/dev/null || true) == *"$W/fifo-$sig"* ]]; then
+    wcomm=$(cat /proc/"$wpid"/comm 2>/dev/null || true)
+    wkids=$(cat /proc/"$wpid"/task/"$wpid"/children 2>/dev/null || true)
+    if [[ $(readlink /proc/"$spid"/fd/* 2>/dev/null || true) == *"$W/fifo-$sig"* && ($wcomm == sleep || -n $wkids) ]]; then
       ready=1
       break
     fi
     sleep 0.1
   done
+  # 이 사례가 띄운 프로세스: 확인 대상, 쓰는 쪽, 쓰는 쪽의 자식. 끝난 뒤 모두 /proc에 없어야 한다.
+  mine=("$spid" "$wpid")
+  read -ra wk <<<"$(cat /proc/"$wpid"/task/"$wpid"/children 2>/dev/null || true)"
+  mine+=("${wk[@]}")
   kill "-$sig" "$spid" 2>/dev/null || true
   rc=0
   wait "$spid" || rc=$?
   kill "$wpid" 2>/dev/null || true
   wait "$wpid" 2>/dev/null || true
+  alive=()
+  for p in "${mine[@]}"; do [[ ! -e /proc/$p ]] || alive+=("$p"); done
   left=("$W/tmpd-$sig"/* "$W/tmpd-$sig"/.[!.]*)
-  if ((ready == 1 && rc == want_rc[$sig] && ${#left[@]} == 0)); then pass "S-$sig: 묶음을 읽는 중 $sig → exit $rc, 남은 임시 항목 0개"; else
-    fail "S-$sig: 준비 $ready, exit $rc(기대 ${want_rc[$sig]}), 남은 임시 항목 ${#left[@]}개"
+  if ((ready == 1 && rc == want_rc[$sig] && ${#left[@]} == 0 && ${#alive[@]} == 0)); then
+    pass "S-$sig: 묶음을 읽는 중 $sig → exit $rc, 남은 임시 항목 0개, 띄운 프로세스 ${#mine[@]}개 모두 끝남"
+  else
+    fail "S-$sig: 준비 $ready, exit $rc(기대 ${want_rc[$sig]}), 남은 임시 항목 ${#left[@]}개, 남은 프로세스 ${alive[*]:-없음}"
+    # 남은 것은 이 사례가 띄운 pid뿐이므로 그것만 끝낸다.
+    for p in "${alive[@]}"; do kill "$p" 2>/dev/null || true; done
   fi
   rm -f -- "$W/fifo-$sig"
   rmdir -- "$W/tmpd-$sig"

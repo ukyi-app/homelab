@@ -34,9 +34,9 @@
 #
 # 종료 코드(원인별)
 #   0 통과   2 사용법   10 대상 클러스터가 아님(주소·노드)·기대 API 주소를 정할 수 없는 클러스터   11 읽기 실패(kubectl·git·helm·yq·jq)
-#   12 빈 입력·없는 값   13 PEM이 깨졌거나 인증서 한 장이 아님   14 leaf가 발급 기관 한 장으로 검증되지 않음   15 발급 기관 남은 기간 부족
+#   12 빈 입력·없는 값   13 PEM이 깨졌거나 인증서 한 장이 아님(묶음 파일의 NUL·크기 상한 초과 포함)   14 leaf가 발급 기관 한 장으로 검증되지 않음   15 발급 기관 남은 기간 부족
 #   16 지문이 승인 목록 밖·만료   17 실제 신뢰 묶음 ConfigMap 불일치·빠짐·더함   18 개인 키 모양의 입력   19 Git 렌더와 대상이 다름
-#   20 클러스터 설정 파일(host/clusters/<이름>.env)이 KEY="리터럴" 꼴이 아님·필요한 키가 없거나 모양이 틀림
+#   20 클러스터 설정 파일(host/clusters/<이름>.env)이 KEY="리터럴" 꼴이 아님(NUL·크기 상한 초과 포함)·필요한 키가 없거나 모양이 틀림
 #   22 발급 기관 Secret 읽기 권한 없음
 #   23 승인 목록과 렌더·실제 대상이 다름. 첫 Secret 요청 전 대조(승인 목록 = 렌더 = 실제)와 다 읽은 뒤 대조(읽은 목록 = 승인 목록) 둘 다 23이다.
 #      앞의 것이면 Secret을 하나도 읽지 않았고, 뒤의 것이면 메시지의 "다 읽은 뒤"와 함께 읽은 목록을 낸다   128+n 신호
@@ -272,6 +272,25 @@ git_sha() {
   sha=$(git -C "$repo" rev-parse --verify --quiet "$git_ref^{commit}") || die 11 "git ref를 읽지 못함: $git_ref"
 }
 
+# READ_MAX: 파일 하나를 셸 변수로 받는 상한(바이트). 끝없는 FIFO나 큰 파일을 통째로 받다 메모리가 바닥나면 bash가 2로 죽어
+# 사용법 오류처럼 보인다. 클러스터 설정과 신뢰 묶음은 이보다 한참 작다.
+READ_MAX=65536
+# read_once <파일> <이름> <형식 거절 코드>: 파일을 한 번만 열어 전역 read_data에 바이트 그대로 둔다.
+# 열기·읽기 실패는 11, NUL이나 상한 초과는 <형식 거절 코드>로 멈춘다. 검사와 사용이 파일을 따로 열면 FIFO나 그새 바뀐 파일의
+# 둘째 읽기가 검사 없이 쓰이므로, 호출자는 read_data만 쓴다.
+# 함정: read -d ''는 NUL에서 멈추고 그 뒤를 버린다. 종료 0은 NUL에 닿았거나 상한+1바이트를 채운 것이라 거절하고, 종료 1(EOF)이어도
+# 변수가 대입되지 않았으면 읽기 오류(폴더, 읽다 끊긴 터미널)다. 열기 실패도 그룹이 돌지 않아 변수가 비대입으로 남는다.
+# 함정: read -n과 ${#}은 로캘의 글자 수를 센다. LC_ALL=C로 바이트를 세게 한다(local이라 함수가 끝나면 되돌아간다).
+read_data=
+read_once() {
+  local f=$1 label=$2 bad=$3 data rc=0 LC_ALL=C
+  { IFS= read -r -d '' -n $((READ_MAX + 1)) data || rc=$?; } 2>/dev/null <"$f" && [[ -v data ]] || die 11 "${label}를 읽지 못함"
+  ((rc <= 1)) || die 11 "${label}를 읽다 멈춤(read 종료 $rc)"
+  ((${#data} <= READ_MAX)) || die "$bad" "${label}가 크기 상한 ${READ_MAX}바이트를 넘는다"
+  ((rc == 1)) || die "$bad" "${label}에 NUL 바이트가 있다"
+  read_data=$data
+}
+
 # parse_env <파일>: KEY="리터럴" 줄만 읽어 전역 env_kv에 둔다. 셸로 source하지 않는다(파일에 든 명령이 이 사용자 권한으로 돌지 않게).
 # 빈 줄과 #로 시작하는 줄 말고는 모두 이 꼴이어야 하고, 값에 $·`·\·"가 있거나 같은 키가 두 번이면 20으로 멈춘다. 파일이 없으면 3을 돌려준다.
 declare -A env_kv=()
@@ -280,7 +299,9 @@ parse_env() {
   local -a lines=()
   env_kv=()
   [[ -e $f ]] || return 3
-  mapfile -t lines <"$f" || die 11 "${f##*/}를 읽지 못함"
+  read_once "$f" "${f##*/}" 20
+  # 끝 개행이 있으면 here-string이 빈 줄 하나를 더하지만 빈 줄은 건너뛴다.
+  mapfile -t lines <<<"$read_data" || die 11 "${f##*/}를 줄로 나누지 못함"
   for line in "${lines[@]}"; do
     n=$((n + 1))
     if [[ -z $line || $line == '#'* ]]; then continue; fi
@@ -338,15 +359,12 @@ pin_target() {
   kc_server=$want_server
 }
 
-# load_bundle_file: 파일을 한 번만 열어 메모리에서 개인 키 모양을 본 뒤, 검사한 그 바이트만 $SCR/bundle.pem에 쓴다.
-# 함정: 검사와 복사가 파일을 따로 열면 FIFO나 그새 바뀐 파일의 둘째 읽기가 검사 없이 기록된다. $(...)는 끝 개행을 버려 바이트가 달라진다.
-# read -d ''는 NUL에서 멈추므로 NUL에 닿으면(종료 0) 거절한다. 열기 실패는 묶음 명령이 돌지 않아 11이다.
+# load_bundle_file: read_once로 한 번 읽은 바이트에서 개인 키 모양을 본 뒤, 검사한 그 바이트만 $SCR/bundle.pem에 쓴다.
+# 함정: $(...)는 끝 개행을 버려 바이트가 달라진다.
 load_bundle_file() {
-  local data rc=0
-  if ! { IFS= read -r -d '' data || rc=$?; } <"$bundle_file" 2>/dev/null; then die 11 "묶음 파일을 읽지 못함: $bundle_file"; fi
-  ((rc == 1)) || die 13 "묶음 파일에 NUL 바이트가 있다: ${bundle_file##*/}"
-  [[ $data != *'PRIVATE KEY'* ]] || die 18 "개인 키 모양의 블록이 있다: ${bundle_file##*/}"
-  printf '%s' "$data" >"$SCR/bundle.pem"
+  read_once "$bundle_file" "묶음 파일 $bundle_file" 13
+  [[ $read_data != *'PRIVATE KEY'* ]] || die 18 "개인 키 모양의 블록이 있다: ${bundle_file##*/}"
+  printf '%s' "$read_data" >"$SCR/bundle.pem"
   say "묶음 출처: 파일 $bundle_file"
 }
 
