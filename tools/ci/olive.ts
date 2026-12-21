@@ -734,7 +734,7 @@ function checkExecutorKey(targets: Target[], charts: Record<string, Doc[]>, depl
   // 끈 작업자 실행기의 ns에도 다른 store가 열려 있으면 안 된다(그 클러스터에서 켜는 순간 열린 채로 생긴다).
   return keyUnits(charts, deployed, keySwitch).flatMap((u) => {
     const cluster = u.where.match(/\[([a-z0-9-]+)\]$/)?.[1];
-    const get = cluster === undefined ? renderValues(u.where, deployed)?.get : clusterValues(cluster, deployed);
+    const get = cluster === undefined ? renderValues(u.where, deployed)?.get : clusterValues(cluster, deployed, FORCED);
     const all = [...executors, ...sessions];
     return executorKeyViolations(u, all.filter((t) => !targetOff(t, get)), sup, executors.filter((t) => targetOff(t, get)), get !== undefined);
   });
@@ -4296,6 +4296,7 @@ export function collectChartRenders(dir: string, files: string[], render: (f: st
 //   append({목록 경로: 값}): 끝에 더한다.
 //   edit({목록 경로: {match: {칸: 값}, set: {점 경로: 값}}}): 맞는 항목이 하나 이상이어야 한다.
 //   drop(true): 고른 문서를 지운다. 없어도 된다.
+//   when({점 경로: 값}): select에 더하는 문서 조건. 그 경로의 값이 모두 같은 문서만 고른다(in: targets 밖에서만).
 //   add(문서): chart는 그 차트의 ci 렌더마다, render는 origin(필수) 출처로, host는 host:<origin> 출처로 더한다.
 //     ns는 그 출처 Application의 destination.namespace다.
 //   addRender(출처): chart에 문서 0개인 ci 렌더 호출 하나를 더한다.
@@ -4318,6 +4319,7 @@ type PatchOp = {
   edit?: Record<string, { match?: Record<string, unknown>; set?: Record<string, unknown> }>;
   add?: unknown;
   origin?: string;
+  when?: Record<string, unknown>;
 };
 
 function header(text: string, key: string): string | undefined {
@@ -4359,7 +4361,8 @@ function docPicked(op: PatchOp, d: Doc): boolean {
     (sel.kind === undefined || d.obj.kind === sel.kind) &&
     (sel.namespace === undefined || nsOf(d) === sel.namespace) &&
     (sel.name === undefined || d.obj.metadata?.name === sel.name) &&
-    (sel.origin === undefined || d.origin === sel.origin)
+    (sel.origin === undefined || d.origin === sel.origin) &&
+    Object.entries(op.when ?? {}).every(([p, v]) => JSON.stringify(getPath(d.obj, p)) === JSON.stringify(v))
   );
 }
 
@@ -4370,6 +4373,7 @@ export function applyPatch(input: OliveInput, ops: PatchOp[]): string | undefine
     const sel = op.select ?? {};
     let objs: any[];
     if (op.in === "targets") {
+      if (op.when !== undefined) return `patch[${i}]: when은 문서를 고르는 patch에만 쓴다`;
       objs = (input.targets?.targets ?? []).filter((t: any) => Object.entries(sel).every(([k, v]) => t?.[k] === v));
     } else if (["chart", "render", "apps", "all", "host"].includes(op.in ?? "")) {
       const chart = op.chart ?? OLIVE_CHART;
@@ -5033,6 +5037,45 @@ function flatInput(input: OliveInput): OliveInput {
   for (const k of Object.keys(out.deployed)) out.deployed[k] = expand(out.deployed[k]);
   out.host.docs = expand(out.host.docs);
   return out;
+}
+
+// 세션이 감독 허용 정책의 유일한 상대인 입력(작업자·현관·장부 사본을 끈 운영 M2)에서 세션 수신을 지우는 fixture가 빈 In을 남기지 않는지.
+// 빈 In은 Kubernetes가 거절하는 모양이라 그 fixture가 대조군마다 기대하지 않은 위반으로 실패한다. 운영 M2 렌더 전체에 fixture를 다시
+// 돌리는 대신 지금 입력의 root 렌더 출처(Application)가 낸 감독 허용 정책의 상대를 세션 하나로 줄이고 patch만 얹는다. 차트 ci 렌더는 그대로 둬
+// 다른 상대가 남는 정책은 이름만 지우는지도 함께 본다.
+const SESSION_ONLY_FIXTURES = ["owner-undeclared.yaml", "session-declared-elsewhere.yaml"];
+function sessionOnlyClientTests(base: OliveInput, fixtures: Fixture[]): string[] {
+  const bad: string[] = [];
+  const values = "spec.ingress.0.from.0.namespaceSelector.matchExpressions.0.values";
+  const isPolicy = (d: Doc) => d.obj.kind === "NetworkPolicy" && nsOf(d) === "olive-control" && d.obj.metadata?.name === "supervisor-from-clients";
+  for (const name of SESSION_ONLY_FIXTURES) {
+    const fx = fixtures.find((x) => x.file === `${FIXTURE_DIR}/${name}`);
+    if (!fx) {
+      bad.push(`${FIXTURE_DIR}/${name}가 없다`);
+      continue;
+    }
+    const input = structuredClone(base);
+    const fromRoot = (d: Doc) => isPolicy(d) && !d.origin.startsWith("chart:");
+    const deployed = Object.values(input.deployed).flat().filter(fromRoot);
+    if (deployed.length === 0) {
+      bad.push(`${name}: 배포 렌더에 감독 허용 정책이 없다(이 시험의 전제)`);
+      continue;
+    }
+    for (const d of deployed) setPath(d.obj, values, ["olive-session"]);
+    const chartCount = Object.values(input.charts).flat().filter(isPolicy).length;
+    const err = applyPatch(input, fx.ops);
+    if (err) {
+      bad.push(`${name}: 세션만 받는 입력에 patch를 얹지 못했다: ${err}`);
+      continue;
+    }
+    const left = Object.values(input.deployed).flat().filter(fromRoot);
+    if (left.length > 0) bad.push(`${name}: 세션만 받던 감독 허용 정책이 남았다(${left.map((d) => `${d.origin} ${show(getPath(d.obj, values))}`).join(", ")}). 유일한 상대면 정책을 통째로 지운다`);
+    const charts = Object.values(input.charts).flat().filter(isPolicy);
+    if (charts.length !== chartCount || charts.some((d) => !Array.isArray(getPath(d.obj, values)) || getPath(d.obj, values).length === 0 || getPath(d.obj, values).includes("olive-session"))) {
+      bad.push(`${name}: 다른 상대가 남는 차트 ci 렌더의 감독 허용 정책에서 세션 이름만 지우지 않았다(${chartCount}개 → ${charts.map((d) => `${d.origin} ${show(getPath(d.obj, values))}`).join(", ")})`);
+    }
+  }
+  return bad;
 }
 
 function buildControls(base: OliveInput, fixtures: Fixture[]): { controls: [string, OliveInput][]; errors: Violation[] } {
@@ -5713,7 +5756,7 @@ const PROD_STAGES: [string, Record<string, unknown>][] = [
   ["M2", { ...PROD_STAGE_M1, trustBundlePem: CI_TRUST_PEM, sessionEgress: true, session: true, sessionBody: true, sessionTarget: true }],
   // 런북 3.4 되돌리기: 세션 스위치 넷만 끄고 신뢰 묶음은 남긴다(그래도 렌더된다).
   ["M2 세션 다시 끔", { ...PROD_STAGE_M1, trustBundlePem: CI_TRUST_PEM }],
-  // 런북 4절 장부 사본: M2에 사본 스위치를 더한 조합. 감독 정책이 세션 ns와 사본 ns를 함께 받는다.
+  // 런북 3.4절 장부 사본: M2에 사본 스위치를 더한 조합. 감독 정책이 세션 ns와 사본 ns를 함께 받는다.
   ["M2+장부 사본", { ...PROD_STAGE_M1, trustBundlePem: CI_TRUST_PEM, sessionEgress: true, session: true, sessionBody: true, sessionTarget: true, ledgerCopy: true }],
 ];
 // 단계별 감독 정책이 받는 ns(supervisorPolicyContract의 clients). 켬은 실행기 ns 둘을, 세션을 켠 단계는 세션 ns를, 사본을 켠 단계는 사본 ns를 받는다.
@@ -6131,6 +6174,7 @@ export function checkOliveFixtures(base: OliveInput): Violation[] {
     else fixtures.push(fx);
   }
   for (const m of listedSessionTest(base, fixtures)) out.push({ rule: "fixture", where: "tools/ci/olive.ts listedSessionTest", message: m });
+  for (const m of sessionOnlyClientTests(base, fixtures)) out.push({ rule: "fixture", where: "tools/ci/olive.ts sessionOnlyClientTests", message: m });
   const { controls, errors } = buildControls(base, fixtures);
   out.push(...errors);
   const ran = controls.map(([n]) => n);
