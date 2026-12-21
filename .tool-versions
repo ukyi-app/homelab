@@ -1,6 +1,6 @@
 # 도구 버전은 이 파일 한 곳에 둔다(설계 C.4.6: 버전 선언이 여러 곳이면 어긋난다).
 # 로컬은 mise install, CI는 .github/workflows/ci.yaml이 이 값을 읽는다.
-# CI가 받는 도구(actionlint, alertmanager, bun, gitleaks, helm, kubeconform, kustomize, shellcheck, terraform, vmutils)의 버전을 바꾸면
+# CI가 받는 도구(actionlint, alertmanager, bun, gitleaks, helm, kubeconform, kustomize, shellcheck, terraform, vmutils, yq)의 버전을 바꾸면
 # ci.yaml의 sha256도 같은 커밋에서 바꾼다.
 # 안 바꾸면 ci의 설치 단계가 sha256 불일치로 실패한다.
 actionlint 1.7.12
