@@ -464,7 +464,7 @@ h database r2-backup ACCESS_KEY_ID; h database r2-backup SECRET_ACCESS_KEY     #
 
 **상태 확인 명령**
 
-관리자의 kubeconfig(`host/install.sh`가 쓴 `~/.kube/<KUBE_CONTEXT>.yaml`)로 돈다. 기대 대상은 `origin/main`을 그 클러스터 값(`platform/root/values-<클러스터>.yaml`)으로 렌더한 결과라, 먼저 `git fetch origin`을 한다. `--expect-fp`는 관리자가 승인한 발급 기관 지문이고 클러스터에서 읽은 값을 넣지 않는다. 꼴은 `openssl x509 -noout -fingerprint -sha256`이 내는 SHA256 지문(`AB:CD:…`, 콜론으로 나눈 32바이트)이고, 세대 전환 중처럼 승인한 세대가 여럿이면 `--expect-fp`를 세대마다 반복한다. `check`·`check-secrets`의 묶음은 언제나 Git(`cluster.olive.trustBundlePem`)이고 파일 묶음(`--bundle-file`)은 `bundle` 단계만 받는다.
+관리자의 kubeconfig(`host/install.sh`가 쓴 `~/.kube/<KUBE_CONTEXT>.yaml`)로 돈다. 기대 대상은 `origin/main`을 그 클러스터 값(`platform/root/values-<클러스터>.yaml`)으로 렌더한 결과라, 먼저 `git fetch origin`을 한다. 승인 목록(`status.sh`의 `approved_secrets`)과 대상 신원(`host/clusters/<클러스터>.env`)은 렌더와 달리 실행하는 작업 트리에서 읽으므로, 그 작업 트리가 `origin/main`과 같은지 `git diff --exit-code origin/main -- tools/olive-pki host/clusters`(종료 0)로 먼저 본다. **함정: 렌더만 새 `origin/main`이고 스크립트가 옛 판이면 승인 목록이 렌더와 달라 23으로 멈춘다.** `--expect-fp`는 관리자가 승인한 발급 기관 지문이고 클러스터에서 읽은 값을 넣지 않는다. 꼴은 `openssl x509 -noout -fingerprint -sha256`이 내는 SHA256 지문(`AB:CD:…`, 콜론으로 나눈 32바이트)이고, 세대 전환 중처럼 승인한 세대가 여럿이면 `--expect-fp`를 세대마다 반복한다. `check`·`check-secrets`의 묶음은 언제나 Git(`cluster.olive.trustBundlePem`)이고 파일 묶음(`--bundle-file`)은 `bundle` 단계만 받는다.
 
 ```bash
 # 1) 클러스터 없이: 승인한 Secret 목록과 렌더의 읽을 대상 대조
