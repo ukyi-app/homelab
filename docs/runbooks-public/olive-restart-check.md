@@ -97,7 +97,7 @@ D-104가 정하지 않은 것: 메모리 초과로 끝난 컨테이너가 재시
 - **백업은 게이트 없는 원본으로 한 번만 만든다.** 1번 첫 실행만 백업을 만들고(설정이 아래 검사를 통과할 때만), 같은 디렉터리의 임시 파일에 복사해 원본과 `cmp`로 같은 것을 본 뒤에만 `ln -T`로 백업 이름을 붙인다. 복사가 실패하면 임시 파일만 지우고 원본을 건드리지 않은 채 멈춘다(쓰다 만 파일이 백업 이름으로 남으면 다음 실행이 그것으로 원본을 덮는다). 그다음부터는 백업을 덮어쓰지 않고 백업에서 다시 시작한다. 그래서 1번을 두 번 돌리거나 3번으로 넘어가도 게이트가 겹치지 않는다. 백업이 없으면 3번·4번은 바꾸지 않고 멈춘다.
 - **조회 실패를 "없음"으로 읽지 않는다.** 인증이 시간 초과로 실패해도 `sudo grep`은 "찾지 못함"과 같은 종료 코드 1을 낸다. 그래서 백업과 설정은 두 스크립트가 같은 글자로 가진 함수 `st` 하나로 본다. `st`는 sudo 안에서 끝까지 돈 때만 `none`(없음)·`clean`·`dirty` 중 하나를 찍고, 실패하면 아무것도 찍지 않아 멈춘다. `clean`은 링크가 아닌 비지 않은 일반 파일이고 `grep -c`가 **출력 0과 종료 1을 함께** 낸 때(`kube-apiserver-arg`·`feature-gates` 어느 쪽도 없음)만이다. `sudo -v`는 암호를 먼저 받으려고 둔다.
 - **설정 파일 끝 줄바꿈을 확인한다.** `install.sh`가 렌더한 이 파일은 끝에 줄바꿈이 없다(`host/install.sh`의 `printf '%s' "$cfg"`). 그냥 덧붙이면 새 키가 마지막 줄 값에 붙어 k3s가 뜨지 않는다.
-- **쓴 뒤 파서로 기대 값을 비교한다.** `kube-apiserver-arg`가 그 단계의 게이트 문자열 하나를 담은 목록이어야 한다. 읽기·쓰기·검사·재시작·준비 확인 중 하나라도 실패하면 백업으로 되돌린다. 검사는 VM의 `python3`와 PyYAML에 기댄다(없으면 "설정 검사 실패"로 되돌린다).
+- **쓴 뒤 파서로 기대 값을 비교한다.** `kube-apiserver-arg`가 그 단계의 게이트 문자열 하나를 담은 목록이어야 한다. 읽기·쓰기·검사·재시작·준비 확인 중 하나라도 실패하면 백업으로 되돌린다. 재시작은 180초 안에 끝나지 않으면 실패로 본다(k3s 유닛이 시작 통지를 기다리는 상한이 없어서, `host/install.sh`의 `RESTART_WAIT_MAX`와 같은 값). 시간 초과로 끝내는 것은 기다리던 `systemctl`뿐이고 k3s의 시작 작업은 남으므로, 복원의 재시작이 그 작업을 바꿔 다시 시작한다. 검사는 VM의 `python3`와 PyYAML에 기댄다(없으면 "설정 검사 실패"로 되돌린다).
 - **1·3번의 "되돌렸다"는 자동 복원이 끝까지 된 때만 나온다.** 1·3번이 실패해 하는 복원은 백업 복사 → 내용 일치(`cmp`) → k3s 재시작 → `/readyz` 준비(2초 간격 최대 90회)가 모두 돼야 "되돌렸다"와 종료 코드 1을 낸다. 하나라도 실패하면 "복원 실패"와 실패한 단계를 찍고 백업을 남긴 채 종료 코드 2로 멈춘다. 그때는 k3s 로그(`sudo journalctl -u k3s -n 50`)를 보고 4번을 돌린다.
 - **백업은 4번에서 k3s 준비를 확인한 뒤에만 지운다.** 1·3번은 성공해도 백업을 남긴다. 4번의 종료 코드: 0 되돌렸다, 1 바꾼 것 없음(백업 없음·백업 검사 실패·인자·잠금·인증), 2 복원 실패(백업 남음), 3 설정 복원·k3s 준비는 됐고 백업 삭제만 실패.
 - 이 설정 파일은 `install.sh`가 렌더한 것이라 4번에서 백업으로 되돌린다(VM은 시험 뒤 지운다).
@@ -119,14 +119,16 @@ export KUBECONFIG="$HOME/.kube/homelab-vm.yaml"
 exec 9>"$HOME/.restartcheck.lock"
 flock -n 9 || { echo "다른 5절 실행이 돌고 있다. 바꾼 것 없음"; exit 1; }
 ready() { for _ in $(seq 1 90); do kubectl get --raw /readyz >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }
+# 유닛이 Type=notify, TimeoutStartSec=0이라 시작 통지가 없으면 restart가 끝나지 않는다. 180초는 host/install.sh의 RESTART_WAIT_MAX와 같은 값이다. timeout을 sudo 안에 둬야 root인 timeout이 systemctl을 직접 끝낸다.
+restart_k3s() { sudo timeout 180 systemctl restart k3s; }
 # none: 없음, clean: 게이트 키가 없는 비지 않은 일반 파일, dirty: 그 밖. sudo·grep이 실패하면 아무것도 찍지 않으므로 빈 값을 "없음"으로 읽지 않는다.
 st() { sudo sh -c 'if [ -L "$1" ]; then echo dirty; elif [ ! -e "$1" ]; then echo none; elif [ ! -f "$1" ] || [ ! -s "$1" ]; then echo dirty; else n=$(grep -cE "kube-apiserver-arg|feature-gates" "$1"); case $?$n in 10) echo clean ;; 0*) echo dirty ;; esac; fi' st "$1" || :; }
 restore() {
   echo "복원 시작($1)"
   sudo cp -a "$b" "$f" || { echo "복원 실패(복사). 백업은 남긴다"; exit 2; }
   sudo cmp -s "$b" "$f" || { echo "복원 실패(백업과 다름). 백업은 남긴다"; exit 2; }
-  if ! { sudo systemctl restart k3s && ready; }; then
-    echo "복원 실패(k3s 준비 안 됨, sudo journalctl -u k3s -n 50). 백업은 남긴다"; exit 2
+  if ! { restart_k3s && ready; }; then
+    echo "복원 실패(k3s 재시작 실패·시간 초과 또는 준비 안 됨, sudo journalctl -u k3s -n 50). 백업은 남긴다"; exit 2
   fi
   echo "되돌렸다(게이트 없음, k3s 준비됨): $1"; exit 1
 }
@@ -146,7 +148,7 @@ last=$(sudo tail -c 1 "$f") || restore "끝 바이트 읽기 실패"
 if [ -n "$last" ]; then echo | sudo tee -a "$f" >/dev/null || restore "줄바꿈 쓰기 실패"; fi
 printf 'kube-apiserver-arg:\n  - "feature-gates=%s"\n' "$gates" | sudo tee -a "$f" >/dev/null || restore "쓰기 실패"
 sudo python3 -I -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); sys.exit(0 if isinstance(d, dict) and d.get("kube-apiserver-arg") == ["feature-gates=" + sys.argv[2]] else 1)' "$f" "$gates" || restore "설정 검사 실패"
-sudo systemctl restart k3s || restore "k3s 재시작 실패"
+restart_k3s || restore "k3s 재시작 실패·시간 초과"
 ready || restore "k3s 준비 안 됨"
 echo "됨: $gates, k3s 준비됨. 백업은 4번까지 남긴다"
 ```
@@ -164,6 +166,8 @@ export KUBECONFIG="$HOME/.kube/homelab-vm.yaml"
 exec 9>"$HOME/.restartcheck.lock"
 flock -n 9 || { echo "다른 5절 실행이 돌고 있다. 바꾼 것 없음"; exit 1; }
 ready() { for _ in $(seq 1 90); do kubectl get --raw /readyz >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }
+# 유닛이 Type=notify, TimeoutStartSec=0이라 시작 통지가 없으면 restart가 끝나지 않는다. 180초는 host/install.sh의 RESTART_WAIT_MAX와 같은 값이다. timeout을 sudo 안에 둬야 root인 timeout이 systemctl을 직접 끝낸다.
+restart_k3s() { sudo timeout 180 systemctl restart k3s; }
 # none: 없음, clean: 게이트 키가 없는 비지 않은 일반 파일, dirty: 그 밖. sudo·grep이 실패하면 아무것도 찍지 않으므로 빈 값을 "없음"으로 읽지 않는다.
 st() { sudo sh -c 'if [ -L "$1" ]; then echo dirty; elif [ ! -e "$1" ]; then echo none; elif [ ! -f "$1" ] || [ ! -s "$1" ]; then echo dirty; else n=$(grep -cE "kube-apiserver-arg|feature-gates" "$1"); case $?$n in 10) echo clean ;; 0*) echo dirty ;; esac; fi' st "$1" || :; }
 sudo -v || { echo "sudo 인증 실패. 바꾼 것 없음"; exit 1; }
@@ -171,8 +175,8 @@ s=$(st "$b"); [ "$s" != none ] || { echo "백업이 없다. 이미 되돌렸을 
 [ "$s" = clean ] || { echo "백업이 온전하지 않거나 읽지 못했다(${s:-조회 실패}). 바꾼 것 없음"; exit 1; }
 sudo cp -a "$b" "$f" || { echo "복원 실패(복사). 백업은 남긴다"; exit 2; }
 sudo cmp -s "$b" "$f" || { echo "복원 실패(백업과 다름). 백업은 남긴다"; exit 2; }
-if ! { sudo systemctl restart k3s && ready; }; then
-  echo "복원 실패(k3s 준비 안 됨, sudo journalctl -u k3s -n 50). 백업은 남긴다"; exit 2
+if ! { restart_k3s && ready; }; then
+  echo "복원 실패(k3s 재시작 실패·시간 초과 또는 준비 안 됨, sudo journalctl -u k3s -n 50). 백업은 남긴다"; exit 2
 fi
 # 준비를 확인한 뒤에만 지운다. 그 전에 지우면 실패했을 때 돌아갈 원본이 없다.
 sudo rm -- "$b" || { echo "설정 복원·k3s 준비 완료, 백업 삭제 실패. 백업 정리만 다시 한다: sudo rm -- $b"; exit 3; }
