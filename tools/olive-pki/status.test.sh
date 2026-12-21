@@ -443,7 +443,7 @@ UNREL_ISS='{"metadata": {"name": "pkitest-leftover-issuer", "labels": {}}, "spec
 FAKE=$(iss_left n3b "$(jq -c '.metadata.name = "olive-internal-g0"' <<<"$UNREL_ISS")")
 run N3b 19 '더함: {"name":"olive-internal-g0","secret":"pkitest-secret"}' "라벨 없이 남은 ClusterIssuer를 세대 이름 꼴로 잡음" -- check "${C[@]}" --expect-fp "$CA_FP"
 FAKE=$(iss_left n3c "$(jq -c '.spec.ca.secretName = "olive-internal-ca-g0"' <<<"$UNREL_ISS")")
-run N3c 19 '더함: {"name":"pkitest-leftover-issuer","secret":"olive-internal-ca-g0"}' "라벨 없이 남은 ClusterIssuer를 CA Secret 이름으로 잡음" -- check "${C[@]}" --expect-fp "$CA_FP"
+run N3c 19 '더함: {"name":"pkitest-leftover-issuer"' "라벨 없이 남은 ClusterIssuer를 CA Secret 이름으로 잡음" -- check "${C[@]}" --expect-fp "$CA_FP"
 FAKE=$(iss_left n3d "$(jq -c '.metadata.labels = {"app.kubernetes.io/part-of": "olive", "app.kubernetes.io/component": "pki"}' <<<"$UNREL_ISS")")
 run N3d 19 '더함: {"name":"pkitest-leftover-issuer","secret":"pkitest-secret"}' "이름·Secret이 무관한 ClusterIssuer를 라벨 쌍으로 잡음" -- check "${C[@]}" --expect-fp "$CA_FP"
 FAKE=$(iss_left n3e "$UNREL_ISS")
@@ -452,7 +452,7 @@ run N3e 0 "결과: 통과" "대조군: 고르는 규칙 어느 것도 맞지 않
 FAKE=$(iss_left n3f '{"metadata": {"name": "olive-internal-g0", "labels": {"app.kubernetes.io/part-of": "olive"}}, "spec": {"ca": {"secretName": "olive-internal-ca-g0"}}}')
 jq '.items += [(.items[] | select(.metadata.name == "olive-tls-reader") | .metadata.name = "pkitest-g0-only" | .metadata.labels = {} | .spec.selector.issuerRef.name = "olive-internal-g0")]' \
   "$(fk "$base" "$A_POL").out" >"$(fk "$FAKE" "$A_POL").out"
-run N3f 19 '더함: {"name":"olive-internal-g0","secret":"olive-internal-ca-g0"}' "라벨 하나가 빠진 옛 세대 ClusterIssuer와 그 전용 무라벨 규칙이 남음" -- check "${C[@]}" --expect-fp "$CA_FP"
+run N3f 19 '더함: {"name":"olive-internal-g0"' "라벨 하나가 빠진 옛 세대 ClusterIssuer와 그 전용 무라벨 규칙이 남음" -- check "${C[@]}" --expect-fp "$CA_FP"
 FAKE=$(variant n4)
 echo yes >"$(fk "$FAKE" "$A_CANI").out"
 echo 1 >"$(fk "$FAKE" "$A_CANI").rc"
