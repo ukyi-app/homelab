@@ -1395,7 +1395,8 @@ const APPROVER_SIGNERS = ["clusterissuers.cert-manager.io/*"];
 //     있을 때만, required), constraints = maxDuration(leaf duration)·privateKey(leaf 알고리즘, min = max = leaf 크기). 다른 칸(plugins, CEL 등)은 없다.
 //     차트는 두 쪽을 helper 하나(olive.pki.leaf)에서 내지만, 템플릿을 고치는 PR이 한쪽만 바꾸면 렌더에서만 드러난다.
 //   - 규칙 사용 권한(use)은 ClusterRole olive-pki-policy-use 하나가 그 렌더의 규칙 이름 전부에만 주고, ClusterRoleBinding 하나(같은 이름)가
-//     cert-manager 컨트롤러 SA 하나에만 묶는다. 다른 주체가 use를 가지면 그 주체가 직접 만든 요청도 규칙에 걸려 서명된다.
+//     cert-manager 컨트롤러 SA 하나에만 묶는다. 다른 주체가 use를 가지면 그 주체가 직접 낸 요청도 규칙에 걸려,
+//     네임스페이스·발급 기관과 요청 내용이 규칙에 맞으면 승인된다.
 //   - leaf가 없는 렌더(pki 꺼짐)에는 규칙·권한도 없다.
 function coversNs(p: Doc, ns: string): boolean {
   const sel = p.obj.spec?.selector?.namespace;

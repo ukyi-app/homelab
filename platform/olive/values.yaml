@@ -170,7 +170,7 @@ supervisor:
 # 기본이 false인 이유: root는 그 클러스터 값이 true일 때만 enabled: true를 넘긴다. 여기를 true로 바꾸면 클러스터 값이 false인 곳에서도
 # 발급 기관이 생기므로 CI(tools/ci/olive.ts의 olive-cluster-enable)가 거절한다.
 # 함정: false로 root에서 켜면 파드에 신뢰 묶음이 없고, tls.secretName도 비어 있으면 인증서도 없다. 감독·실행기 코드는 그 상태에서 시작을 거부해야 한다.
-# 함정: true면 cert-manager가 세 네임스페이스의 Secret olive-tls에 쓴다. 같은 이름의 Secret을 다른 주체가 공급하고 있으면 둘이 같은 Secret을 덮어쓴다.
+# 함정: true면 cert-manager가 olive.targets가 고른 각 네임스페이스의 Secret olive-tls에 쓴다. 같은 이름의 Secret을 다른 주체가 공급하고 있으면 둘이 같은 Secret을 덮어쓴다.
 pki:
   enabled: false
   ca:
