@@ -7,7 +7,7 @@ ledgerCopy.enabled면 사본 작업 leaf의 규칙 olive-tls-ledger-copy도 같�
 leaf와 같은 URI SAN·DNS SAN(감독만)·용도, isCA 아님, 수명 상한(leaf 수명), ECDSA P-256 키만 허용한다. allowed에 적지 않은 칸(commonName,
 subject, IP·이메일 SAN 등)은 요청에 있으면 거절된다. 목록 칸은 부분집합만 허용하고 required가 있는 칸은 비면 거절된다.
 함정: 요청에 용도가 없으면 플러그인이 용도 대조를 건너뛰고, cert-manager는 EKU 없는 인증서를 낸다(EKU가 없으면 TLS 검증이 모든 용도로
-받는다). 남는 길은 올리브 네임스페이스에 Certificate를 만드는 주체뿐이다. 그 주체는 아래 규칙 사용 권한 문단과 같다.
+받는다). 남는 길은 아래 규칙 사용 권한 문단의 주체뿐이다.
 
 닫힌 실패: 플러그인은 고른 규칙이 하나도 없는 요청을 승인도 거절도 하지 않는다. 기본 승인자는 이 클러스터에서 네임스페이스 Issuer만
 승인하도록 좁혀져 있어(platform/root/templates/cert-manager.yaml approveSignerNames) 그런 요청은 서명되지 않은 채 남는다. 다른 네임스페이스,
@@ -16,11 +16,17 @@ subject, IP·이메일 SAN 등)은 요청에 있으면 거절된다. 목록 칸�
 좁혀지지 않아 ClusterIssuer 요청을 내용과 상관없이 승인한다. pki 켬과 플러그인 켬이 같은 클러스터의 짝인지는 CI(tools/ci/olive.ts
 olive-pki-approver)가 본다.
 
-규칙 사용 권한(use)은 cert-manager 컨트롤러 SA 하나에만 준다. Certificate에서 만든 CertificateRequest는 그 SA가 요청자다.
-플러그인은 요청자에게 그 규칙의 use 권한이 있을 때만 규칙을 고르므로, 사람이나 다른 SA가 CertificateRequest를 직접 만들면 고른 규칙이 없어
-서명되지 않는다. 남는 길은 그 네임스페이스에 Certificate를 만들 수 있는 주체(Argo CD, 클러스터 관리자)뿐이다.
-함정: 컨트롤러 SA 이름은 cert-manager의 Helm 릴리스 이름(Argo CD Application 이름 cert-manager)에서 나온다. Application 이름을 바꾸면
-이 바인딩이 빈 주체를 가리켜 모든 올리브 요청이 고른 규칙 없이 멈춘다.
+이 차트는 규칙 사용 권한(use)을 cert-manager 컨트롤러 SA 하나에만 묶는다(아래 ClusterRoleBinding). Certificate에서 만든
+CertificateRequest는 그 SA가 요청자다.
+플러그인은 요청자에게 그 규칙의 use 권한이 있을 때만 규칙을 고르므로, CertificateRequest 생성 권한만 있는 사람이나 다른 SA가 요청을 직접
+만들면 고른 규칙이 없어 서명되지 않는다.
+함정: 이 바인딩 밖의 주체도 해당 규칙의 use 검사를 통과할 수 있고, 그 주체가 직접 낸 CertificateRequest는 네임스페이스·발급 기관과
+요청 내용이 규칙에 맞으면 승인된다. 직접 요청 가능 여부는 요청자의 바인딩과 역할에서 요청 생성 권한과 규칙 사용 권한을 함께 확인한다.
+모든 API 그룹·리소스·동작을 허용하는 역할은 use도 허용한다(Argo CD는 platform/argocd 렌더의 ClusterRoleBinding과 ClusterRole 참조).
+남는 길은 그 네임스페이스에 Certificate를 만들 수 있는 주체(Argo CD, 클러스터 관리자)와 use 검사를 통과하는 주체의 직접 요청이다.
+함정: cert-manager의 Helm 릴리스 이름이 바뀌면 아래 바인딩이 새 컨트롤러 SA를 가리키는지 확인한다. 새 SA가 다른 경로로도
+해당 규칙을 사용할 수 없으면 그 SA가 Certificate에서 만든 올리브 요청은 고르는 규칙이 없어 멈춘다.
+이 바인딩 밖에서 use 검사를 통과하는 주체의 직접 요청은 이 바인딩에 기대지 않는다(직접 요청 비교는 docs/runbooks-public/rotate.md 3i T10·T11).
 
 세대: issuerRef는 지금 서명하는 세대(pki.ca.activeGeneration)의 ClusterIssuer 하나다. 세대를 옮기는 PR은 leaf와 규칙을 함께 새 세대로 옮기고,
 규칙(wave 0)이 leaf(wave 1)보다 먼저 적용된다. 옛 세대의 ClusterIssuer는 목록에 남아 있어도 고르는 규칙이 없어 새 요청에 서명하지 않는다.
