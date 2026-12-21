@@ -100,8 +100,11 @@ components:
     enabled: true
 
   # olive-o10m(올리브 계획 O10 첫 단계의 임시 측정 파드: 로그인한 Claude Code의 동작, D-198·D-199), wave 1
-  # 평소 false다. 켜는 것은 관리자 승인 뒤 이 한 줄만 바꾸는 PR로 한다. 측정이 끝나면 false로 되돌린다.
-  # 끄면 시험 ns와 안의 것이 함께 지워진다(templates/olive-o10m.yaml의 resources-finalizer).
+  # 이 값과 클러스터 값 cluster.oliveO10m.enabled(values-<클러스터>.yaml)가 모두 true인 클러스터에만 Application·시험 ns·파드가 생긴다.
+  # 시험 클러스터에서만 켜는 회차(재시작 순서 점검 3절, docs/runbooks-public/olive-restart-check.md)가 운영에 파드를 띄우지 않게
+  # 하기 위해서다(위 "두 클러스터가 같아야 한다"의 예외, olive와 같다). 켜고 끄는 것은 관리자 승인 뒤 그 클러스터 값을 바꾸는 PR로 한다.
+  # 재시작 점검 때 같은 PR에서 함께 바꿀 값(차트의 본체 변형)은 그 런북 3절이 정한다.
+  # 함정: 이 값을 끄면 켠 클러스터 모두의 시험 ns와 안의 것이 함께 지워진다(templates/olive-o10m.yaml의 resources-finalizer).
   # 켜고 끄는 순서와 치우는 PR은 platform/olive-o10m/values.yaml 머리 주석. 진짜 자격 사용 승인은 켜기와 따로 실행 직전에 받는다.
   oliveO10m:
-    enabled: false
+    enabled: true

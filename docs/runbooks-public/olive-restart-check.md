@@ -64,7 +64,7 @@ kubectl -n <실행기 ns> get deploy <실행기> -o jsonpath='{.spec.template.sp
 
 ## 3. 순서 점검: 세션 파드(D-50)
 
-운영 세션 파드는 O10이 만든다. 그 전에는 O25와 같은 모양의 시험 파드 `platform/olive-o10m`(셸 변형, `body.variant: shell`)을 시험 클러스터에서 켜고, `tools/olive-o10m/run.sh`의 `step plant` → `step restart` → `step after-restart`와 `tools/olive-o10m/node-cgroup.sh watch·judge`로 O25의 노드 판정 네 줄(`3.node.준비-대상-고정`, `3.node.옛-본체-소멸-관측`, `3.node.옛-본체-소멸이-새-init-앞`, `4.node.옛-본체-소멸이-새-자격-앞`)을 다시 낸다. 순서와 승인 범위는 O25 "결과"의 절차를 따른다. 같은 회차에 2절의 `restart-watch.py`를 함께 돌리면 두 도구의 판정을 견줄 수 있다.
+운영 세션 파드는 O10이 만든다. 그 전에는 O25와 같은 모양의 시험 파드 `platform/olive-o10m`(셸 변형, `body.variant: shell`)을 시험 클러스터에서 켜고(**[쓰기]** 관리자 승인 뒤 한 PR에서 시험 클러스터 값 `platform/root/values-vm.yaml`의 `cluster.oliveO10m.enabled`를 `true`로, 차트 값 `platform/olive-o10m/values.yaml`의 `body.variant`를 `shell`로 둔다. root는 차트에 변형을 넘기지 않아 스위치만 켜면 차트 기본값 `claude`가 배포되고, 그 변형에서는 `run.sh`가 `step plant`를 exit 5로 거절한다. 같은 PR에서 운영 값 `values-prod.yaml`의 `cluster.oliveO10m.enabled`가 `false`인지 확인한다. 차트 값은 클러스터 공용이라 운영이 켜져 있으면 운영 파드도 셸 변형으로 바뀐다. 끝나면 두 값을 각각 `false`와 `claude`로 되돌리는 PR), `tools/olive-o10m/run.sh`의 `step plant` → `step restart` → `step after-restart`와 `tools/olive-o10m/node-cgroup.sh watch·judge`로 O25의 노드 판정 네 줄(`3.node.준비-대상-고정`, `3.node.옛-본체-소멸-관측`, `3.node.옛-본체-소멸이-새-init-앞`, `4.node.옛-본체-소멸이-새-자격-앞`)을 다시 낸다. 순서와 승인 범위는 O25 "결과"의 절차를 따른다. 같은 회차에 2절의 `restart-watch.py`를 함께 돌리면 두 도구의 판정을 견줄 수 있다.
 
 `platform/olive-o10m`과 `tools/olive-o10m`은 O10 측정이 끝나면 치운다(그 values.yaml 머리 주석). 치운 뒤와 운영 세션 파드가 생긴 뒤에는 2절과 같은 방법(`restart-watch.py`)으로 세션 파드를 본다.
 

@@ -79,6 +79,15 @@ cluster:
   certManagerApproverPolicy:
     enabled: false
 
+  # O10 측정 파드(templates/olive-o10m.yaml, platform/olive-o10m). values.yaml의 components.oliveO10m.enabled도 true일 때만 Application이 생긴다.
+  # 클러스터 값인 이유: 재시작 순서 점검(docs/runbooks-public/olive-restart-check.md 3절, D-239)은 시험 클러스터에서만 이 파드를 켠다.
+  # 공용 값이면 시험 클러스터를 켜는 PR이 운영에도 같은 파드를 띄운다. 평소 두 클러스터 모두 false다.
+  # 켜는 PR은 관리자 승인 뒤 그 클러스터의 이 값을 바꾼다. 재시작 점검 때 같은 PR에서 함께 바꿀 값(차트의 본체 변형)은 그 런북 3절이 정한다.
+  # 끄면 그 클러스터의 시험 ns와 안의 것이 함께 지워진다(resources-finalizer).
+  # 함정: 따옴표 없는 true·false만 받는다(templates/cluster-check.yaml). 문자열 "false"는 켬으로 읽힌다.
+  oliveO10m:
+    enabled: false
+
   # 올리브(templates/olive.yaml이 platform/olive로 넘긴다). 클러스터마다 켜짐과 내부 인증서의 켜짐·세대를 따로 정한다(D-116).
   # enabled: 이 클러스터에서 켠다. values.yaml의 components.olive.enabled도 true일 때만 olive Application이 생긴다.
   #   클러스터 값인 이유: VM에서 먼저 켜고 인증서를 처음 발급한 뒤 운영을 켠다. 공용 값이면 VM을 켜는 PR이 운영도 켠다.
