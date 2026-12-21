@@ -36,7 +36,7 @@ restartRule:
 # 재시작 순서 점검 3절(docs/runbooks-public/olive-restart-check.md)은 shell로 켜고, 끄는 PR이 claude로 되돌린다.
 # 이 값은 클러스터 공용이라 shell인 동안 운영 cluster.oliveO10m.enabled는 false여야 한다.
 body:
-  variant: shell
+  variant: claude
   command: ["/bin/bash", "-i"]
 
 # claude 변형의 Claude Code. 공식 배포처의 버전별 고정 파일이다(GPG 서명된 manifest.json의 platforms.linux-x64-musl, D-48).
