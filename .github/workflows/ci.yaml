@@ -32,7 +32,10 @@ jobs:
     # 호스트와 같은 amd64라 로컬 mise와 같은 linux x64 바이너리를 쓴다.
     runs-on: ubuntu-24.04
     # 기본 상한은 6시간이다. 멈춘 job이 필수 검사를 그만큼 붙잡지 않게 한다.
-    timeout-minutes: 15
+    # 값은 Actions 기록에서 성공한 ci job 전체 시간(체크아웃·캐시·도구 설치 포함) 중앙값의 두 배 안팎으로 잡는다.
+    # bun run ci 단계 시간만 재면 설치·캐시가 느려진 몫을 빠뜨린다. 두 배의 여유는 러너 편차와 검사 증가를 받는 몫이다.
+    # 취소로 끝난 실행은 이 상한에 걸렸을 수도, 위 concurrency로 같은 PR의 새 실행에 밀렸을 수도 있다. job 경과 시간과 그 PR의 다음 실행을 함께 본다.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
