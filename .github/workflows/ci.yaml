@@ -32,7 +32,10 @@ jobs:
     # 호스트와 같은 amd64라 로컬 mise와 같은 linux x64 바이너리를 쓴다.
     runs-on: ubuntu-24.04
     # 기본 상한은 6시간이다. 멈춘 job이 필수 검사를 그만큼 붙잡지 않게 한다.
-    timeout-minutes: 15
+    # 값은 정상 실행 시간의 두 배 안팎이다. 정상 시간의 원천은 Actions 실행 기록의 bun run ci 단계 시간이다.
+    # 같은 커밋도 러너에 따라 크게 느려지고 검사를 더할수록 길어지니, 상한 가까이 붙은 실행이 보이면 기록을 다시 보고 올린다.
+    # 상한에 걸린 job은 실패가 아니라 취소(The operation was canceled)로 끝나 검사 결과처럼 보이지 않는다.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
