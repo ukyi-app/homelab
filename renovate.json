@@ -191,7 +191,7 @@
     },
     {
       "description": "CI가 받는 도구는 ci.yaml(bun은 deploy-merge.yaml도)에 sha256이 있다. Renovate는 이 값을 못 바꿔 PR의 ci가 sha256 불일치로 실패한다. 그 실패를 신호로 사람이 같은 PR에 sha256 커밋을 더한다(AGENTS.md의 '같은 커밋'은 병합되는 squash 커밋 기준).",
-      "matchDepNames": ["actionlint", "bun", "gitleaks", "shellcheck", "kubeconform", "terraform", "hashicorp/terraform"],
+      "matchDepNames": ["actionlint", "bun", "gitleaks", "shellcheck", "kubeconform", "terraform", "hashicorp/terraform", "yq"],
       "prBodyNotes": ["ci.yaml의 sha256(bun은 deploy-merge.yaml도)을 새 버전 linux amd64 파일 값으로 바꾸는 커밋을 이 PR에 더한다. 안 하면 ci가 sha256 불일치로 실패한다."]
     },
     {
