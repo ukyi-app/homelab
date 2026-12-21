@@ -44,8 +44,10 @@
 #   24 발급 기관 세대 둘 이상이 같은 공개 키(SPKI)를 쓴다   25 렌더의 발급 기관 Secret이 클러스터에 없다(단건 GET이 NotFound)
 #   26 승인 규칙(CertificateRequestPolicy) 목록이나 spec.selector.issuerRef가 렌더와 다름
 #   27 leaf의 최신 CertificateRequest가 승인 규칙 플러그인 말고 다른 승인자에게 승인됨(Approved 사유가 policy.cert-manager.io가 아님)
-#   28 leaf의 최신 CertificateRequest가 거절됨(Denied)   29 leaf의 최신 CertificateRequest에 승인도 거절도 없음(고르는 규칙 없음)
-#   30 leaf의 최신 CertificateRequest를 정할 수 없음(요청 없음, 리비전 주석 없음·같은 리비전 여럿) 또는 최신이 지금 세대의 요청이 아님
+#   28 leaf의 최신 CertificateRequest가 거절됨(Denied)
+#   29 leaf의 최신 CertificateRequest에 Approved·Denied 조건이 없음(맞는 규칙이 없을 수도, 아직 처리 전이거나 플러그인이 멈췄을 수도 있다)
+#   30 leaf의 최신 CertificateRequest를 정할 수 없음(요청 없음, 리비전 주석 없음, 최대 리비전의 요청이 여러 개) 또는 최신이 지금 세대
+#      ClusterIssuer(이름·kind·그룹)의 요청이 아님, Certificate의 발급 리비전(status.revision)이 없거나 최신 요청보다 큼
 #   27~30이 여러 leaf에서 함께 나면 leaf마다 줄을 내고 27 → 28 → 29 → 30 순서로 앞의 코드로 끝난다   128+n 신호
 set -euo pipefail
 shopt -s nullglob inherit_errexit
@@ -54,7 +56,20 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # ClusterIssuer는 cluster resource namespace의 Secret만 읽는다. 이 저장소는 기본값 cert-manager를 쓴다(platform/olive/templates/pki-ca.yaml 머리).
 CA_NS=cert-manager
 OLIVE_SELECTOR=app.kubernetes.io/part-of=olive
-OLIVE_PKI_SELECTOR=app.kubernetes.io/part-of=olive,app.kubernetes.io/component=pki
+# 올리브 PKI 객체(ClusterIssuer, cert-manager 네임스페이스의 발급 기관 Certificate)를 고르는 규칙. 클러스터 목록과 렌더 대조가 모두 이 정의를 쓴다.
+# 라벨이 지워진 채 남은 옛 세대도 잡도록 라벨 쌍, 이름 꼴, CA Secret 이름 중 하나만 맞아도 올리브 것으로 본다.
+# 이름 꼴은 차트의 olive-internal-ca-g<세대>(pki-ca.yaml)와 olive-internal-g<세대>(_helpers.tpl)다. 렌더한 객체가 이 규칙에 맞지 않으면
+# render_expect가 19로 멈춘다(차트 이름이 바뀌면 남은 객체를 놓치므로).
+# cm_group: issuerRef.group이 없거나 빈 값이면 cert-manager.io다(cert-manager와 approver-policy가 같은 규칙으로 읽는다).
+OLIVE_PKI_JQ='
+def olive_pki_labels: (.metadata.labels // {}) | (.["app.kubernetes.io/part-of"] == "olive" and .["app.kubernetes.io/component"] == "pki");
+def olive_ca_name: type == "string" and startswith("olive-internal-ca-");
+def olive_issuer_name: type == "string" and startswith("olive-internal-g");
+def olive_cluster_issuer: olive_pki_labels or (.metadata.name | olive_issuer_name) or (.spec.ca.secretName | olive_ca_name);
+def olive_ca_certificate: olive_pki_labels or (.metadata.name | olive_ca_name) or (.spec.secretName | olive_ca_name)
+  or (.spec.issuerRef.kind == "Issuer" and .spec.issuerRef.name == "olive-ca-bootstrap");
+def cm_group: if (. // "") == "" then "cert-manager.io" else . end;
+'
 TRUST_KEY=ca-bundle.pem
 POLICY_REASON=policy.cert-manager.io
 
@@ -99,7 +114,9 @@ in_list() {
 kc_args() {
   case $1 in
     nodes) reply=(get nodes -o 'jsonpath={.items[*].metadata.name}') ;;
-    issuers) reply=(get clusterissuers.cert-manager.io -l "$OLIVE_PKI_SELECTOR" -o json) ;;
+    # ClusterIssuer는 라벨로 거르지 않고 클러스터 범위 목록 전체를 받는다(Secret이 아니다). 라벨이 빠진 채 남은 옛 세대를 서버 필터가
+    # 빼 버리면 폐기 확인과 승인 규칙 대조가 그 발급 기관을 못 본다. 올리브 것은 OLIVE_PKI_JQ의 olive_cluster_issuer로 고른다.
+    issuers) reply=(get clusterissuers.cert-manager.io -o json) ;;
     certs) reply=(get certificates.cert-manager.io -A -o json) ;;
     can-i) reply=(auth can-i get "secret/$2" -n "$CA_NS") ;;
     # 함정: jsonpath로 한 칸만 골라도 kubectl은 Secret 전체(tls.key 포함)를 받는다. 승인 목록 대조(tls_crt) 뒤에만 부른다.
@@ -438,8 +455,13 @@ render_expect() {
   else
     : >"$SCR/olive.yaml"
   fi
-  yq -o=json -I=0 'select(. != null)' "$SCR/olive.yaml" | jq -s --arg cans "$CA_NS" --arg k "$TRUST_KEY" '
+  yq -o=json -I=0 'select(. != null)' "$SCR/olive.yaml" | jq -s --arg cans "$CA_NS" --arg k "$TRUST_KEY" "$OLIVE_PKI_JQ"'
     def need($v; $what): if ($v // "") == "" then error("렌더에 빈 필드: \($what)") else $v end;
+    ([.[] | select(.kind == "ClusterIssuer" and ((olive_cluster_issuer and .spec.ca != null) | not)) | .metadata.name]) as $bad_iss
+    | if ($bad_iss | length) > 0 then error("렌더의 ClusterIssuer가 올리브 고르기 규칙(OLIVE_PKI_JQ)에 맞지 않거나 spec.ca가 없다: \($bad_iss | join(","))") else . end
+    | ([.[] | select(.kind == "Certificate" and .metadata.namespace == $cans and (olive_ca_certificate | not)) | .metadata.name]) as $bad_ca
+    | if ($bad_ca | length) > 0 then error("렌더의 발급 기관 Certificate가 올리브 고르기 규칙(OLIVE_PKI_JQ)에 맞지 않는다: \($bad_ca | join(","))") else . end
+    |
     ([.[] | select(.kind == "ClusterIssuer" and .spec.ca != null) | {name: .metadata.name, secret: need(.spec.ca.secretName; "ClusterIssuer \(.metadata.name) spec.ca.secretName")}] | sort) as $iss
     | {issuers: $iss,
        leaves: ([.[] | select(.kind == "Certificate" and .spec.issuerRef.kind == "ClusterIssuer")
@@ -515,13 +537,14 @@ cmd_check() {
   rd "$SCR/requests.json" requests
   # 함정: 배열 대입·for 목록·산술 비교·함수 인자 안의 $(...) 실패는 버려진다. 먼저 변수로 받아 실패를 11로 낸다.
   local act_iss act_leaves exp_iss exp_leaves empty_fields
-  act_iss=$(jq -c '[.items[] | {name: .metadata.name, secret: (.spec.ca.secretName // "")}] | sort' "$SCR/issuers.json") || die 11 "jq 실패"
+  # 쓰는 절차 조건 8(폐기)도 여기서 본다: 라벨이 빠진 채 남은 옛 세대 ClusterIssuer도 고르므로 렌더에 없으면 더함으로 19다.
+  act_iss=$(jq -c "$OLIVE_PKI_JQ"'[.items[] | select(olive_cluster_issuer) | {name: .metadata.name, secret: (.spec.ca.secretName // "")}] | sort' "$SCR/issuers.json") || die 11 "jq 실패"
   exp_iss=$(jq -c .issuers "$SCR/expect.json") || die 11 "기대 발급 기관 jq 실패"
   same_set "올리브 ClusterIssuer(이름·spec.ca.secretName)" 19 "$exp_iss" "$act_iss"
   # 빈 필드(12)와 jq 실패(11)를 가르려고 뽑기와 빈 칸 찾기를 나눈다.
-  act_leaves=$(jq -c --argjson iss "$act_iss" '
+  act_leaves=$(jq -c --argjson iss "$act_iss" "$OLIVE_PKI_JQ"'
       ($iss | map(.name)) as $olive
-      | [.items[] | select(.spec.issuerRef.kind == "ClusterIssuer" and ((.spec.issuerRef.group // "cert-manager.io") == "cert-manager.io"))
+      | [.items[] | select(.spec.issuerRef.kind == "ClusterIssuer" and ((.spec.issuerRef.group | cm_group) == "cert-manager.io"))
          | select(.spec.issuerRef.name as $n | ($olive | index($n)) or ($n | startswith("olive-")))
          | [.metadata.namespace, .metadata.name, (.spec.secretName // ""), (.spec.duration // ""), .spec.issuerRef.name]] | sort' "$SCR/certs.json") || die 11 "Certificate 목록 jq 실패"
   empty_fields=$(jq -r '.[] | select(.[2] == "" or .[3] == "") | "\(.[0])/\(.[1])"' <<<"$act_leaves") || die 11 "빈 필드 jq 실패"
@@ -563,16 +586,13 @@ cmd_check() {
   say "조건 4 통과(Certificate status): 발급 기관 남은 기간 $(((ca_after_s - now_s) / 86400))일 > leaf 최대 수명 $((max_s / 3600))h"
 
   # 쓰는 절차 조건 8: cert-manager 네임스페이스의 올리브 발급 기관 Certificate 목록이 렌더와 같다. 옛 세대를 값에서 뺀 뒤 지워지지 않고
-  # 남은 Certificate는 Secret에 새 키를 다시 낼 수 있다. 라벨이 지워진 것도 잡게 이름·secretName·자체 서명 Issuer 중 하나만 맞아도 올리브 것으로 본다.
+  # 남은 Certificate는 Secret에 새 키를 다시 낼 수 있다. 고르는 규칙은 ClusterIssuer와 같은 원천(OLIVE_PKI_JQ olive_ca_certificate)이다.
   local act_ca exp_ca nca
-  act_ca=$(jq -c --arg ns "$CA_NS" '[.items[] | select(.metadata.namespace == $ns)
-      | select((.metadata.labels["app.kubernetes.io/part-of"] == "olive" and .metadata.labels["app.kubernetes.io/component"] == "pki")
-          or (.metadata.name | startswith("olive-internal-ca-")) or ((.spec.secretName // "") | startswith("olive-internal-ca-"))
-          or (.spec.issuerRef.kind == "Issuer" and .spec.issuerRef.name == "olive-ca-bootstrap"))
+  act_ca=$(jq -c --arg ns "$CA_NS" "$OLIVE_PKI_JQ"'[.items[] | select(.metadata.namespace == $ns) | select(olive_ca_certificate)
       | [.metadata.name, (.spec.secretName // "")]] | sort' "$SCR/certs.json") || die 11 "발급 기관 Certificate 목록 jq 실패"
   exp_ca=$(jq -c .ca_all "$SCR/expect.json") || die 11 "기대 발급 기관 Certificate jq 실패"
   same_set "$CA_NS 네임스페이스의 올리브 발급 기관 Certificate(이름/secretName)" 19 "$exp_ca" "$act_ca"
-  nca=$(jq length <<<"$act_ca") || die 11 "jq 실패"
+  nca=$(jq length <<<"$act_ca") || die 11 "발급 기관 Certificate 수 확인 실패"
   say "조건 8(폐기) 통과: $CA_NS 네임스페이스의 올리브 발급 기관 Certificate ${nca}개가 Git 렌더와 같다"
 
   # 쓰는 절차 조건 11: 승인 규칙. 라벨 없는 규칙이나 와일드카드·빈 issuerRef 규칙도 올리브 ClusterIssuer를 고를 수 있어 함께 센다
@@ -587,24 +607,27 @@ cmd_check() {
          | [.metadata.name, ($r.name // ""), ($r.kind // ""), ($r.group // "")]] | sort' "$SCR/policies.json") || die 11 "승인 규칙 목록 jq 실패"
   exp_pol=$(jq -c .policies "$SCR/expect.json") || die 11 "기대 승인 규칙 jq 실패"
   same_set "올리브 발급 기관을 고르는 승인 규칙(이름/issuerRef 이름/kind/group)" 26 "$exp_pol" "$act_pol"
-  npol=$(jq length <<<"$act_pol") || die 11 "jq 실패"
+  npol=$(jq length <<<"$act_pol") || die 11 "승인 규칙 수 확인 실패"
   say "조건 11 통과(승인 규칙): 올리브 발급 기관을 고르는 규칙 ${npol}개의 spec.selector.issuerRef가 Git 렌더와 같다"
 
   # 조건 11(승인 사유): leaf마다 최신 CertificateRequest. 요청은 그 Certificate UID를 controller 소유자로 가리키는 것만 본다(직접 낸 요청은
   # 소유자가 없어 섞이지 않는다). 최신은 cert-manager가 Certificate마다 1씩 올리는 주석 cert-manager.io/certificate-revision이 가장 큰
   # 것이다. 생성 시각은 초 단위라 같은 초의 요청을 가르지 못하고 목록 순서는 보장이 없다. 리비전이 숫자가 아니거나 최댓값이 둘이면 정하지
-  # 않는다. 최신 요청의 issuerRef가 leaf의 지금 발급 기관이 아니면 새 세대의 요청이 아직 없는 것이라 통과로 보지 않는다.
-  # 승인도 거절도 없는 요청은 고르는 규칙이 없다는 뜻이다(pki-policy.yaml 머리 "닫힌 실패").
+  # 않는다. 최신 요청의 issuerRef(이름·kind·그룹)가 leaf의 지금 발급 기관이 아니면 새 세대의 요청이 아직 없는 것이라 통과로 보지 않는다.
+  # 최신 리비전이 Certificate의 status.revision(발급을 마친 리비전)보다 작으면 지금 발급분의 요청이 지워지고 옛 요청만 남은 것이라
+  # 승인 근거로 쓰지 않는다. 재발급 중에는 다음 리비전 요청이 먼저 보이므로 크거나 같으면 그 요청을 본다(미승인이면 29).
+  # 승인도 거절도 없는 요청은 관측한 사실만 낸다. 맞는 규칙이 없는 것(pki-policy.yaml 머리 "닫힌 실패")일 수도, 아직 처리 전이거나
+  # 플러그인이 멈춘 것일 수도 있다.
   local verdicts vline vk vleaf vdetail fail_code=0 nok=0
-  local -A vcode=([other]=27 [denied]=28 [unprocessed]=29 [none]=30 [badrev]=30 [dup]=30 [stale]=30)
-  verdicts=$(jq -r --slurpfile certs "$SCR/certs.json" --argjson leaves "$act_leaves" --arg why "$POLICY_REASON" '
+  local -A vcode=([other]=27 [denied]=28 [unprocessed]=29 [none]=30 [badrev]=30 [dup]=30 [stale]=30 [norev]=30 [behind]=30)
+  verdicts=$(jq -r --slurpfile certs "$SCR/certs.json" --argjson leaves "$act_leaves" --arg why "$POLICY_REASON" "$OLIVE_PKI_JQ"'
       . as $cr
       | $leaves[] as $l
-      | ([$certs[0].items[] | select(.metadata.namespace == $l[0] and .metadata.name == $l[1]) | .metadata.uid]) as $u
+      | ([$certs[0].items[] | select(.metadata.namespace == $l[0] and .metadata.name == $l[1]) | {uid: .metadata.uid, rev: .status.revision}]) as $u
       | "\($l[0])/\($l[1])" as $id
       | if ($u | length) != 1 then ["none", $id, "Certificate UID를 정하지 못함"]
         else ([$cr.items[] | select(.metadata.namespace == $l[0])
-                | select(any(.metadata.ownerReferences[]?; .kind == "Certificate" and .controller == true and .uid == $u[0]))]) as $rs
+                | select(any(.metadata.ownerReferences[]?; .kind == "Certificate" and .controller == true and .uid == $u[0].uid))]) as $rs
         | if ($rs | length) == 0 then ["none", $id, "CertificateRequest가 없다"]
           elif any($rs[]; (.metadata.annotations["cert-manager.io/certificate-revision"] // "") | test("^[0-9]+$") | not) then ["badrev", $id, "리비전 주석이 숫자가 아닌 요청이 있다"]
           else ($rs | map(.metadata.annotations["cert-manager.io/certificate-revision"] | tonumber) | max) as $max
@@ -614,9 +637,13 @@ cmd_check() {
             | ($r.status.conditions // []) as $c
             | ([$c[] | select(.type == "Approved" and .status == "True")] | first // null) as $ap
             | "요청 \($r.metadata.name)(리비전 \($max), 발급 기관 \($r.spec.issuerRef.name // ""))" as $d
-            | if ($r.spec.issuerRef.kind != "ClusterIssuer" or $r.spec.issuerRef.name != $l[4]) then ["stale", $id, "\($d)이 지금 발급 기관 \($l[4])의 요청이 아니다"]
+            | ($r.spec.issuerRef.group | cm_group) as $g
+            | if ($u[0].rev | type) != "number" then ["norev", $id, "Certificate의 발급 리비전(status.revision)이 없다. \($d)"]
+              elif $max < $u[0].rev then ["behind", $id, "\($d): 요청 리비전 \($max)이 Certificate의 발급 리비전 \($u[0].rev)보다 작다(지금 발급분의 요청이 없다)"]
+              elif ($r.spec.issuerRef.kind != "ClusterIssuer" or $r.spec.issuerRef.name != $l[4]) then ["stale", $id, "\($d)이 지금 발급 기관 \($l[4])의 요청이 아니다"]
+              elif $g != "cert-manager.io" then ["stale", $id, "\($d)의 issuerRef 그룹 \($g)이 cert-manager.io가 아니다(다른 발급 기관)"]
               elif any($c[]; .type == "Denied" and .status == "True") then ["denied", $id, "\($d) 거절됨"]
-              elif $ap == null then ["unprocessed", $id, "\($d)에 승인도 거절도 없다(고르는 규칙 없음)"]
+              elif $ap == null then ["unprocessed", $id, "\($d)에 승인·거절 조건이 없다(맞는 규칙이 없거나 아직 처리 전일 수 있다)"]
               elif $ap.reason != $why then ["other", $id, "\($d) 승인 사유 \($ap.reason // "")"]
               else ["ok", $id, "\($d) 승인 사유 \($ap.reason)"] end end end end
       | join("\u001f")' "$SCR/requests.json") || die 11 "CertificateRequest 판정 jq 실패"
@@ -648,7 +675,7 @@ cmd_check() {
   exp_trust=$(jq -c .trust "$SCR/expect.json") || die 11 "기대 신뢰 묶음 jq 실패"
   same_set "신뢰 묶음 ConfigMap" 17 "$exp_trust" "$act_trust"
   trust_txt=$(jq -r '.[]' <<<"$act_trust") || die 11 "신뢰 묶음 목록 jq 실패"
-  ntrust=$(jq length <<<"$act_trust") || die 11 "jq 실패"
+  ntrust=$(jq length <<<"$act_trust") || die 11 "신뢰 묶음 수 확인 실패"
   [[ -z $trust_txt ]] || mapfile -t trust_list <<<"$trust_txt"
   for line in "${trust_list[@]}"; do
     ns=${line%%/*} cm=${line#*/}
