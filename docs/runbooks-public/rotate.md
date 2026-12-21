@@ -469,13 +469,14 @@ h database r2-backup ACCESS_KEY_ID; h database r2-backup SECRET_ACCESS_KEY     #
 ```bash
 # 1) 클러스터 없이: 승인한 Secret 목록과 렌더의 읽을 대상 대조
 bash tools/olive-pki/status.sh targets --cluster vm
-# 2) Secret 없이: 조건 1·3·4·5·6·8
+# 2) Secret 없이: 조건 1·3·4·5·6·8, 쓰는 절차 조건 8(남은 발급 기관 Certificate)·11(승인 규칙과 승인 사유)
 bash tools/olive-pki/status.sh check --cluster vm --expect-fp <승인한 발급 기관 SHA256 지문>
-# 3) Secret 단건 읽기(관리자 승인 뒤): 조건 2·7을 더한다
+# 3) Secret 단건 읽기(관리자 승인 뒤): 조건 2·7, 쓰는 절차 조건 3·10(세대별 UID·생성 시각·지문·공개 키)을 더한다
 bash tools/olive-pki/status.sh check-secrets --cluster vm --expect-fp <승인한 발급 기관 SHA256 지문>
 ```
 
 - **기대 결과:** 종료 코드 0. `targets`는 `결과: 같음`, `check`는 `결과: 통과(읽은 Secret 0개)`, `check-secrets`는 `읽은 Secret 6개`(VM: 발급 기관 하나와 leaf 다섯)와 `결과: 통과`로 끝난다. 0이 아니면 코드가 원인이다(스크립트 머리의 종료 코드 표). 읽기 실패는 11, 렌더와 다른 발급 기관·Certificate는 19, 렌더와 다른 신뢰 묶음 ConfigMap(빠짐·더함·내용)은 17이다. 23은 두 자리에서 난다. 첫 Secret 요청 전 대조(승인 목록 = 렌더 = 실제)에서 나면 Secret을 하나도 읽지 않은 것이고, 다 읽은 뒤 대조(읽은 목록 = 승인 목록)에서 나면 메시지가 "다 읽은 뒤 대조"로 시작하고 이미 읽은 목록을 낸다.
+- **세대·승인 규칙 확인(쓰는 절차 조건 3·8·10·11):** `check`는 올리브 ClusterIssuer와 `cert-manager` 네임스페이스의 올리브 발급 기관 Certificate 목록이 렌더와 같은지(남은 옛 세대는 19. 라벨이 지워져도 라벨 쌍, 세대 이름 꼴, CA Secret 이름 중 하나가 맞으면 올리브 것으로 보고, 그래서 ClusterIssuer는 라벨로 거르지 않은 클러스터 전체 목록을 읽는다), 올리브 ClusterIssuer를 고르는 승인 규칙(라벨 없는 규칙과 와일드카드 포함)의 이름과 `spec.selector.issuerRef`가 렌더와 같은지(26), leaf마다 최신 CertificateRequest의 Approved 사유가 `policy.cert-manager.io`인지 본다. 최신은 그 Certificate UID를 소유자로 가리키는 요청 가운데 주석 `cert-manager.io/certificate-revision`이 가장 큰 것이고, 그 요청이 지금 세대 ClusterIssuer(이름·kind, `issuerRef.group`은 생략·빈 값이면 `cert-manager.io`)의 요청이어야 하고, 그 리비전이 Certificate의 `status.revision`(발급을 마친 리비전)보다 작지 않아야 한다. 다른 승인자의 승인은 27, 거절은 28, Approved·Denied 조건이 없음은 29다(맞는 규칙이 없을 때도, 아직 처리 전이거나 플러그인이 멈췄을 때도 같은 모양이라 원인은 이벤트로 가린다). 최신을 정할 수 없음(요청 없음, 최대 리비전의 요청이 여러 개), 최신이 지금 세대의 요청이 아님, 최신이 발급 리비전보다 오래됨(발급 리비전 없음 포함)은 30이다. `check-secrets`는 렌더의 모든 세대 발급 기관 Secret을 단건 GET으로 한 번씩 읽어, 같은 응답에서 세대마다 UID·생성 시각·인증서 지문·공개 키(SPKI) SHA-256을 내고, 세대끼리 공개 키가 같으면 24, 렌더의 세대 Secret이 없으면(NotFound) 25, 그 밖의 읽기 실패는 11로 멈춘다. 공개 키가 다르다는 것만으로 새로 만든 키라는 증거는 아니므로(조건 10), 낸 UID·생성 시각을 교체 시작 기록과 대조한다. **세대를 더하거나 빼는 PR은 `status.sh`의 `approved_secrets`도 같은 PR에서 바꾼다.** 렌더의 세대 Secret이 승인 목록과 다르면 ci 단계 `olive-pki status`(23)가 실패한다.
 - **대상 고정:** 대상 신원은 `--git-ref`가 아니라 스크립트가 든 작업 트리의 `host/clusters/<클러스터>.env`에서 읽는다. 그 파일은 셸로 실행하지 않고 `KEY="리터럴"` 줄만 읽는다(치환식·중복이면 20). 첫 원격 호출 전에 kubeconfig의 API 주소가 저장소 값으로 만든 기대 주소(VM은 `https://<vm.env NODE_IP>:6443`, [vm.md](vm.md) 3절)와 같은지, 다른 클러스터 kubeconfig의 주소와 다른지 보고, 모든 호출에 기대 주소와 context(`KUBE_CONTEXT`)를 넘긴다. 노드가 그 파일의 `NODE_NAME` 하나가 아니면 10으로 멈춘다.
 - **운영은 거절한다(10).** 운영 kubeconfig의 주소는 호스트(`127.0.0.1`)와 운영자 기기(MagicDNS 이름, 저장소 밖)가 달라 저장소 값으로 기대 주소를 정할 수 없다. 그래서 `check`·`check-secrets --cluster prod`는 kubeconfig를 읽기 전에 10으로 멈춘다. 운영을 켜는 PR이 기대 주소 규칙(`status.sh`의 `expected_server`)과 승인 목록을 함께 더하고 관리자 승인을 받는다.
 - **`check`는 Secret을 요청하지 않는다.** 발급 기관의 남은 기간은 발급 기관 Certificate의 `status.notAfter`로 본다.
@@ -532,7 +533,7 @@ VM의 발급 기관 세대 1에서 올리브를 정지한 채 돌렸다(cert-man
 8. **폐기.** 발급 기관 키를 지우기 전에 그 세대의 발급 기관 Certificate와 ClusterIssuer가 클러스터에서 사라진 것을 확인한다. 모든 세대를 없앨 때는 자체 서명 Issuer까지 확인한다. 발급하는 리소스가 남아 있으면 cert-manager가 같은 세대 이름으로 새 키를 낼 수 있다.
 9. **유출된 세대.** 키가 샜으면 옛 세대를 이중 묶음이나 되돌림 대상으로 다시 믿지 않는다. 감독의 지시 서명 키도 함께 샜으면 그 키와 클러스터별 공개 키를 함께 바꾸고 옛 서명이 거절되는 것을 확인한다.
 10. **새 세대의 키.** 새 발급 기관 세대를 만들기 전에 예정된 이름의 Secret이 이미 있는지 보고, 발급 뒤에 공개 키 지문을 옛 세대와 비교해 정말 새 키인지 확인한다. 예정된 이름의 Secret이 이미 있으면 그 소유·사용 이력과 승인된 복원인지를 확인하기 전에는 새 키로 받아들이지 않는다. `rotationPolicy: Never`는 있던 키를 다시 쓰므로, 옛 세대와 지문이 다르다는 것만으로는 새로 만든 키라는 증거가 아니다.
-11. **승인 규칙.** 세대를 옮긴 뒤 모든 승인 규칙의 `spec.selector.issuerRef.name`이 목표 세대의 ClusterIssuer이고, 모든 leaf의 새 CertificateRequest가 승인 규칙 플러그인으로 승인됐는지(Approved 조건의 사유가 `policy.cert-manager.io`) 본다. 승인도 거절도 없이 멈춘 요청은 고르는 규칙이 없다는 뜻이다. 옛 세대의 ClusterIssuer는 남아 있어도 고르는 규칙이 없어 새 요청에 서명하지 않는다.
+11. **승인 규칙.** 세대를 옮긴 뒤 모든 승인 규칙의 `spec.selector.issuerRef.name`이 목표 세대의 ClusterIssuer이고, 모든 leaf의 새 CertificateRequest가 승인 규칙 플러그인으로 승인됐는지(Approved 조건의 사유가 `policy.cert-manager.io`) 본다. 승인도 거절도 없이 멈춘 요청은 고르는 규칙이 없을 때 생기지만, 처리 전이거나 플러그인이 멈췄을 때도 같은 모양이다. 옛 세대의 ClusterIssuer는 남아 있어도 고르는 규칙이 없어 새 요청에 서명하지 않는다.
 
 ## 4. 아직 채우지 않은 절
 

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # tools/olive-pki/status.sh의 시험. ci(단계 olive-pki status)가 부른다. 클러스터·네트워크 없이 돈다.
 #   클러스터 응답은 PATH 앞의 가짜 kubectl이 준다. 응답 모양은 시험 클러스터에서 읽은 실제 응답(fixtures/, Certificate·ClusterIssuer·
-#   신뢰 묶음 ConfigMap 목록)이고, 시험용 발급 기관·leaf 인증서를 넣었다. 시험 키는 임시 폴더에서 만들고 인증서를 낸 뒤 바로 지운다.
+#   신뢰 묶음 ConfigMap·CertificateRequest·CertificateRequestPolicy 목록, cert-manager v1.21.3·approver-policy v0.29.0)이고, 시험용
+#   발급 기관·leaf 인증서를 넣었다. 시험 키는 임시 폴더에서 만들고 인증서를 낸 뒤 바로 지운다.
 #   가짜 kubectl은 config view만 로컬로 답하고, 그 밖의 호출은 앞 여섯 인자가 고정 꼴(--kubeconfig·--context·--server)인지 본 뒤
 #   나머지 인자 글자 그대로를 키로 응답 파일을 찾는다. 응답 파일 이름은 아래 A_* 글자에서 나와, status.sh가 요청 인자를 바꾸면 시험이 실패한다.
 #   기대 대상과 Git 묶음은 격리된 시험용 Git 저장소(TR)에서 온다: HEAD의 platform/root·platform/olive·host/clusters와 지금 작업 트리의
 #   status.sh를 담고, ref real(그대로), test(values-vm.yaml 묶음을 시험 발급 기관으로), evil·n7(아래 사례용)을 둔다.
+#   시험 저장소의 vm 세대 값과 시험 대상 사본의 vm 승인 목록은 녹화 응답에 맞춰 세대 1로 고정한다(아래 G1_SECRETS). 그 밖의
 #   차트가 바뀌어 fixtures와 갈라지면 F0이 19로 실패한다.
 # 기대 종료 코드는 status.sh 머리의 종료 코드 표에서 온다. 거절 사례는 코드와 함께 그 거절만 내는 문구를 단언한다.
 # PKI_TEST_ST로 시험할 status.sh를 바꿀 수 있다(고치기 전 사본으로 새 시험이 실패하는지 볼 때).
@@ -72,14 +74,26 @@ fk() { printf '%s/%s' "$1" "$(key_of "$2")"; }
 
 # status.sh가 부를 kubectl 인자(고정 여섯 인자 뒤). 글자로 적는다.
 A_NODES='get nodes -o jsonpath={.items[*].metadata.name}'
-A_ISS='get clusterissuers.cert-manager.io -l app.kubernetes.io/part-of=olive,app.kubernetes.io/component=pki -o json'
+A_ISS='get clusterissuers.cert-manager.io -o json'
 A_CERTS='get certificates.cert-manager.io -A -o json'
 A_TRUST='get configmaps -A -l app.kubernetes.io/part-of=olive -o json'
 A_CANI='auth can-i get secret/olive-internal-ca-g1 -n cert-manager'
-a_sec() { printf -- '-n %s get secret %s -o jsonpath={.data.tls\\.crt} --allow-missing-template-keys=true' "$1" "$2"; }
+a_sec() { printf -- '-n %s get secret %s -o jsonpath={.metadata.uid}|{.metadata.creationTimestamp}|{.data.tls\\.crt} --allow-missing-template-keys=true --ignore-not-found' "$1" "$2"; }
+A_POL='get certificaterequestpolicies.policy.cert-manager.io -o json'
+A_CR='get certificaterequests.cert-manager.io -A -o json'
+A_CANI2='auth can-i get secret/olive-internal-ca-g2 -n cert-manager'
+# sec_resp <UID> <생성 시각> <PEM 파일>: a_sec 요청의 출력. 실제 kubectl v1.36.8이 있는 Secret에 내는 꼴 "UID|생성 시각|tls.crt base64"다.
+# 없는 Secret(NotFound)에는 --ignore-not-found로 빈 출력에 종료 0이다.
+sec_resp() { printf '%s|%s|%s' "$1" "$2" "$(b64 "$3")"; }
+CA_UID=0f6c2b1e-7d1a-4c55-9a43-5b8f0d2e9a11
+CA_CREATED=2026-12-18T07:28:19Z
 
 mk_ca ca 3650
 mk_ca other 3650
+mk_ca ca2 3650
+# 같은 키로 다시 낸 다른 세대 인증서(지문은 다르고 공개 키는 같다).
+ossl req -new -x509 -key "$W/ca.key" -subj "/CN=pkitest-ca-samekey" -days 3650 \
+  -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign -out "$W/ca-samekey.pem"
 CA_FP=$(fp "$W/ca.pem")
 OTHER_FP=$(fp "$W/other.pem")
 
@@ -87,10 +101,14 @@ OTHER_FP=$(fp "$W/other.pem")
 base=$W/f0
 mkdir -p "$base"
 printf '%s' vm-node >"$(fk "$base" "$A_NODES").out"
-cp "$REAL/clusterissuers.json" "$(fk "$base" "$A_ISS").out"
+# ClusterIssuer는 클러스터 전체 목록을 받으므로 올리브와 무관한 ClusterIssuer를 하나 더해 둔다(F0이 그것을 세지 않는지 본다).
+jq '.items += [{apiVersion: "cert-manager.io/v1", kind: "ClusterIssuer", metadata: {name: "pkitest-acme", uid: "c0ffee00-0000-4000-8000-0000000000a1", labels: {"app.kubernetes.io/part-of": "olive", "app.kubernetes.io/component": "pkitest"}}, spec: {acme: {server: "https://acme.example.invalid/directory"}}}]' \
+  "$REAL/clusterissuers.json" >"$(fk "$base" "$A_ISS").out"
 cp "$REAL/certificates.json" "$(fk "$base" "$A_CERTS").out"
+cp "$REAL/certificaterequestpolicies.json" "$(fk "$base" "$A_POL").out"
+cp "$REAL/certificaterequests.json" "$(fk "$base" "$A_CR").out"
 echo yes >"$(fk "$base" "$A_CANI").out"
-b64 "$W/ca.pem" >"$(fk "$base" "$(a_sec cert-manager olive-internal-ca-g1)").out"
+sec_resp "$CA_UID" "$CA_CREATED" "$W/ca.pem" >"$(fk "$base" "$(a_sec cert-manager olive-internal-ca-g1)").out"
 rows=$(jq -r '.items[] | select(.spec.issuerRef.kind == "ClusterIssuer") | [.metadata.namespace, .spec.secretName, .spec.uris[0]] | @tsv' "$REAL/certificates.json")
 mapfile -t leaf_rows <<<"$rows"
 [[ ${#leaf_rows[@]} == 5 ]] || die "녹화한 leaf 수가 5가 아니다: ${#leaf_rows[@]}"
@@ -99,7 +117,7 @@ for row in "${leaf_rows[@]}"; do
   IFS=$'\t' read -r ns sec uri <<<"$row"
   i=$((i + 1))
   mk_leaf "leaf$i" ca "$uri"
-  b64 "$W/leaf$i.pem" >"$(fk "$base" "$(a_sec "$ns" "$sec")").out"
+  sec_resp "$(printf '9d8e7f60-0000-4000-8000-%012d' "$i")" 2026-12-18T07:30:00Z "$W/leaf$i.pem" >"$(fk "$base" "$(a_sec "$ns" "$sec")").out"
   printf '%s %s\n' "$ns" "$sec" >"$W/leaf$i.where"
 done
 mk_leaf leafother other spiffe://olive.internal/ns/olive-diagnosis/executor/diagnosis
@@ -107,7 +125,7 @@ mk_expired old
 cp "$W/ca.pem" "$W/bundle.pem"
 jq --rawfile b "$W/bundle.pem" -s '{apiVersion: "v1", kind: "List", metadata: {resourceVersion: ""}, items: ([.[].items[]] | map(.data["ca-bundle.pem"] = $b))}' \
   "$REAL/configmaps.json" "$REAL/linkfiles.json" >"$(fk "$base" "$A_TRUST").out"
-rm -f -- "$W/ca.key" "$W/other.key" "$W"/*.srl
+rm -f -- "$W/ca.key" "$W/other.key" "$W/ca2.key" "$W"/*.srl
 for k in "$W"/*.key "$W"/ca-db/*.key; do die "남은 시험 키: $k"; done
 
 variant() {
@@ -121,7 +139,24 @@ variant() {
 TR=$W/repo
 mkdir -p "$TR/tools/olive-pki"
 git -C "$REPO" archive HEAD platform/root platform/olive host/clusters | tar -x -C "$TR"
-cp -- "$ST" "$TR/tools/olive-pki/status.sh"
+# 녹화 응답(fixtures)은 세대 1 하나다. HEAD의 세대 값과 승인 목록이 다음 세대로 바뀌어도 녹화 사례가 그대로 돌게, 시험 저장소의 vm 세대 값과
+# 시험 대상 사본의 vm 승인 목록을 세대 1 기준(G1_SECRETS)으로 고정한다. HEAD 값과 원본 승인 목록의 대조는 T1·T2가 원본 스크립트로 한다.
+G1_SECRETS=(cert-manager/olive-internal-ca-g1 app-homelab-bot/olive-front-door-tls olive-control/olive-tls olive-diagnosis/olive-tls olive-reader/olive-tls olive-session/olive-tls)
+yq -i '.cluster.olive.pki.generations = [1] | .cluster.olive.pki.activeGeneration = 1' "$TR/platform/root/values-vm.yaml"
+# pin_approved <원본> <출력> <ns/이름...>: approved_secrets 함수 안 vm) 블록 본문을 주어진 목록으로 바꾼 사본을 만든다. 그 블록이 정확히
+# 하나가 아니면 멈춘다(승인 목록 모양이 바뀌면 조용히 원본 목록으로 돌지 않게). 함정: expected_server에도 vm) 줄이 있다.
+pin_approved() {
+  local src=$1 out=$2
+  shift 2
+  awk -v list="$(printf '%s\n' "$@")" '
+    /^approved_secrets\(\) \{$/ { infn = 1 }
+    infn && /^}$/ { infn = 0 }
+    infn && /^    vm\)$/ { print; n = split(list, a, "\n"); printf "      printf '"'"'%%s\\n'"'"'"; for (i = 1; i <= n; i++) if (a[i] != "") printf " \\\n        %s", a[i]; print ""; skip = 1; hits++; next }
+    skip && /^      ;;$/ { skip = 0 }
+    !skip { print }
+    END { if (hits != 1) exit 3 }' "$src" >"$out" || die "승인 목록 vm) 블록을 바꾸지 못함: ${src##*/}"
+}
+pin_approved "$ST" "$TR/tools/olive-pki/status.sh" "${G1_SECRETS[@]}"
 trg() { git -C "$TR" -c user.name=pkitest -c user.email=pkitest -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
 trg -c init.defaultBranch=pkitest init -q
 trg add -A
@@ -142,7 +177,24 @@ sed -i 's/^  secretName: {{ include "olive.tlsSecretName".*$/  secretName: unapp
 trg commit -qam n7
 trg tag n7
 trg checkout -q test
+# gens: 세대 [1,2], 지금 세대 1(계획 교체 C1 모양). 묶음은 test 그대로다.
+yq -i '.cluster.olive.pki.generations = [1, 2]' "$TR/platform/root/values-vm.yaml"
+trg commit -qam gens
+trg tag gens
+trg checkout -q test
 SUT=$TR/tools/olive-pki/status.sh
+# gens 사례용 시험 대상: 세대 1 기준 승인 목록에 세대 2 발급 기관 Secret 한 줄만 더한 사본(C1 PR이 승인 목록에 더하는 줄).
+SUT2=$TR/tools/olive-pki/status-g2.sh
+pin_approved "$ST" "$SUT2" "${G1_SECRETS[@]}" cert-manager/olive-internal-ca-g2
+# 고정한 사본이 정말 그 목록을 내는지 원본과 같은 함수로 확인한다.
+for s in "$SUT:${#G1_SECRETS[@]}" "$SUT2:$((${#G1_SECRETS[@]} + 1))"; do
+  got=$(sed -n '/^approved_secrets() {$/,/^}$/p' "${s%:*}")
+  n=$(
+    eval "$got"
+    approved_secrets vm | wc -l
+  )
+  [[ $n == "${s##*:}" ]] || die "고정한 승인 목록 수가 ${s##*:}가 아니다: ${s%:*} ($n)"
+done
 
 # ---------------------------------------------------------------------- 가짜 kubectl
 FAKE_HOME=$W/home
@@ -174,7 +226,6 @@ vm_servers
     'exit "$rc"'
 } >"$W/kshim/kubectl"
 chmod +x "$W/kshim/kubectl"
-
 # run <이름> <기대 코드(17|19처럼 여럿 가능)> <기대 문구(빈 값이면 보지 않음)> <설명> -- <status.sh 인자...>
 # 시험 대상은 SUBJ(기본 TR의 status.sh), 가짜 응답 폴더는 FAKE, PATH 앞 jq shim 폴더는 JQSHIM으로 준다. 사례마다 호출 기록을 비운다.
 OUT=
@@ -290,19 +341,20 @@ FAKE=$base
 run F0 0 "읽은 Secret 6개" "check-secrets 정상(녹화 모양, leaf 5, 읽은 Secret 6개)" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
 # 요청 범위: Secret은 승인 목록 여섯의 단건 GET만, Secret 목록 요청은 없다. 권한 확인(auth can-i)은 Secret을 받지 않는다.
 got=$(grep -E '(^| )secrets?( |/|$)' "$KC_LOG" | grep -v '^auth can-i ' | sort || true)
-want=$(for p in cert-manager/olive-internal-ca-g1 app-homelab-bot/olive-front-door-tls olive-control/olive-tls olive-diagnosis/olive-tls olive-reader/olive-tls olive-session/olive-tls; do
+want=$(for p in "${G1_SECRETS[@]}"; do
   a_sec "${p%/*}" "${p#*/}"
   echo
 done | sort)
-if [[ $got == "$want" ]]; then pass "F0r: Secret 요청은 승인한 여섯의 단건 GET뿐(누락 허용 명시)"; else
+if [[ $got == "$want" ]]; then pass "F0r: Secret 요청은 승인한 여섯의 단건 GET 한 번씩(누락 허용·NotFound 빈 출력 명시)"; else
   fail "F0r: Secret 요청이 승인 목록과 다름"
   printf '%s\n' "$got" >&2
 fi
+if [[ $OUT == *"UID $CA_UID, 생성 $CA_CREATED"* ]]; then pass "F0u: 세대 Secret의 UID·생성 시각을 낸다(같은 단건 GET 응답에서)"; else fail "F0u: UID·생성 시각 줄이 없다"; fi
 FAKE=$(variant f0n)
 rm -f -- "$FAKE"/*secret* "$(fk "$FAKE" "$A_CANI").out"
 run F0n 0 "읽은 Secret 0개" "check는 Secret을 읽지 않음(can-i·Secret 가짜 응답을 지운 폴더)" -- check "${C[@]}" --expect-fp "$CA_FP"
-want=$(printf '%s\n' "$A_NODES" "$A_ISS" "$A_CERTS" "$A_TRUST")
-if [[ $(<"$KC_LOG") == "$want" ]]; then pass "F0nr: check의 원격 호출은 nodes·issuers·certs·trust 네 건뿐"; else
+want=$(printf '%s\n' "$A_NODES" "$A_ISS" "$A_CERTS" "$A_TRUST" "$A_POL" "$A_CR")
+if [[ $(<"$KC_LOG") == "$want" ]]; then pass "F0nr: check의 원격 호출은 nodes·issuers·certs·trust·승인 규칙·요청 여섯 건뿐"; else
   fail "F0nr: check의 원격 호출이 기대와 다름"
   cat "$KC_LOG" >&2
 fi
@@ -312,11 +364,12 @@ run F14 10 "기대 API 주소를 저장소 값으로 정할 수 없어" "운영�
 no_remote F14r
 if [[ -s $KC_LOCAL_LOG ]]; then fail "F14l: kubeconfig를 읽었다"; else pass "F14l: kubeconfig도 읽지 않음"; fi
 FAKE=$(variant f1)
-cat "$W/ca.pem" "$W/other.pem" | base64 -w0 >"$(fk "$FAKE" "$(a_sec cert-manager olive-internal-ca-g1)").out"
+cat "$W/ca.pem" "$W/other.pem" >"$W/two.pem"
+sec_resp "$CA_UID" "$CA_CREATED" "$W/two.pem" >"$(fk "$FAKE" "$(a_sec cert-manager olive-internal-ca-g1)").out"
 run F1 13 "인증서 한 장이 아니다(2장)" "발급 기관 tls.crt가 두 장" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
 FAKE=$(variant f2)
 read -r ns sec <"$W/leaf2.where"
-b64 "$W/leafother.pem" >"$(fk "$FAKE" "$(a_sec "$ns" "$sec")").out"
+sec_resp 9d8e7f60-0000-4000-8000-0000000000ff 2026-12-18T07:30:00Z "$W/leafother.pem" >"$(fk "$FAKE" "$(a_sec "$ns" "$sec")").out"
 run F2 14 "한 장으로 검증되지 않는다" "leaf 하나가 다른 발급 기관 서명" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
 FAKE=$(variant f3)
 k=$(fk "$FAKE" "$A_CERTS").out
@@ -330,8 +383,8 @@ echo 'error: the server has asked for the client to provide credentials' >"$(fk 
 echo 1 >"$(fk "$FAKE" "$A_CERTS").rc"
 run F5 11 "읽기 실패: kubectl get certificates" "일부 출력 뒤 Certificate 읽기 실패" -- check "${C[@]}" --expect-fp "$CA_FP"
 FAKE=$(variant f6)
-: >"$(fk "$FAKE" "$(a_sec cert-manager olive-internal-ca-g1)").out"
-run F6 12 "tls.crt가 비었거나 없다" "발급 기관 tls.crt 빈 값(누락 허용으로 키 없음도 빈 출력)" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
+printf '%s|%s|' "$CA_UID" "$CA_CREATED" >"$(fk "$FAKE" "$(a_sec cert-manager olive-internal-ca-g1)").out"
+run F6 12 "tls.crt가 비었거나 없다" "발급 기관 tls.crt 빈 값(누락 허용으로 키 없음도 빈 칸)" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
 FAKE=$(variant f7)
 printf '%s' 'node-a node-b' >"$(fk "$FAKE" "$A_NODES").out"
 run F7 10 "노드가 vm-node 하나가 아니다" "노드가 vm-node 하나가 아님" -- check "${C[@]}" --expect-fp "$CA_FP"
@@ -346,7 +399,7 @@ FAKE=$(variant f11)
 rm -f -- "$(fk "$FAKE" "$A_TRUST").out"
 run F11 11 "읽기 실패: kubectl get configmaps" "신뢰 묶음 ConfigMap 읽기 실패(가짜 응답 없음)" -- check "${C[@]}" --expect-fp "$CA_FP"
 FAKE=$(variant f12)
-b64 "$W/other.pem" >"$(fk "$FAKE" "$(a_sec cert-manager olive-internal-ca-g1)").out"
+sec_resp "$CA_UID" "$CA_CREATED" "$W/other.pem" >"$(fk "$FAKE" "$(a_sec cert-manager olive-internal-ca-g1)").out"
 run F12 16 "서명하는 발급 기관 지문이 --expect-fp 목록 밖" "발급 기관 Secret의 인증서가 --expect-fp 밖" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
 run F12c 16 "Git 묶음에 서명하는 발급 기관" "발급 기관 Secret의 인증서가 --expect-fp 안이지만 Git 묶음에 없음" -- check-secrets "${C[@]}" --expect-fp "$CA_FP" --expect-fp "$OTHER_FP"
 FAKE=$base
@@ -377,6 +430,29 @@ run N2 17 "더함: olive-diagnosis/olive-trust-x" "진단 olive-trust 이름을 
 FAKE=$(variant n3)
 jq '.items += [(.items[0] | .metadata.name = "olive-internal-g9" | .spec.ca.secretName = "olive-internal-ca-g9")]' "$(fk "$base" "$A_ISS").out" >"$(fk "$FAKE" "$A_ISS").out"
 run N3 19 '더함: {"name":"olive-internal-g9"' "라벨 맞는 별도 ClusterIssuer를 더함" -- check-secrets "${C[@]}" --expect-fp "$CA_FP" --expect-fp "$OTHER_FP"
+# 남은 ClusterIssuer는 고르는 규칙(라벨 쌍, 세대 이름 꼴, CA Secret 이름) 하나만 맞게 두고 나머지 칸은 올리브와 무관한 값이다.
+iss_left() {
+  local d
+  d=$(variant "$1")
+  jq --argjson x "$2" '.items += [(.items[] | select(.metadata.name == "olive-internal-g1") | .metadata.uid = "b8c7d6e5-0000-4000-8000-0000000000f3" | (. * $x)
+      | if $x.metadata | has("labels") then .metadata.labels = $x.metadata.labels else . end)]' \
+    "$(fk "$base" "$A_ISS").out" >"$(fk "$d" "$A_ISS").out"
+  printf '%s\n' "$d"
+}
+UNREL_ISS='{"metadata": {"name": "pkitest-leftover-issuer", "labels": {}}, "spec": {"ca": {"secretName": "pkitest-secret"}}}'
+FAKE=$(iss_left n3b "$(jq -c '.metadata.name = "olive-internal-g0"' <<<"$UNREL_ISS")")
+run N3b 19 '더함: {"name":"olive-internal-g0","secret":"pkitest-secret"}' "라벨 없이 남은 ClusterIssuer를 세대 이름 꼴로 잡음" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(iss_left n3c "$(jq -c '.spec.ca.secretName = "olive-internal-ca-g0"' <<<"$UNREL_ISS")")
+run N3c 19 '더함: {"name":"pkitest-leftover-issuer"' "라벨 없이 남은 ClusterIssuer를 CA Secret 이름으로 잡음" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(iss_left n3d "$(jq -c '.metadata.labels = {"app.kubernetes.io/part-of": "olive", "app.kubernetes.io/component": "pki"}' <<<"$UNREL_ISS")")
+run N3d 19 '더함: {"name":"pkitest-leftover-issuer","secret":"pkitest-secret"}' "이름·Secret이 무관한 ClusterIssuer를 라벨 쌍으로 잡음" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(iss_left n3e "$UNREL_ISS")
+run N3e 0 "결과: 통과" "대조군: 고르는 규칙 어느 것도 맞지 않는 ClusterIssuer는 세지 않음" -- check "${C[@]}" --expect-fp "$CA_FP"
+# 리뷰 재현: 폐기할 세대의 Certificate만 지워지고 라벨 하나가 빠진 ClusterIssuer와 그것만 고르는 라벨 없는 승인 규칙이 남음.
+FAKE=$(iss_left n3f '{"metadata": {"name": "olive-internal-g0", "labels": {"app.kubernetes.io/part-of": "olive"}}, "spec": {"ca": {"secretName": "olive-internal-ca-g0"}}}')
+jq '.items += [(.items[] | select(.metadata.name == "olive-tls-reader") | .metadata.name = "pkitest-g0-only" | .metadata.labels = {} | .spec.selector.issuerRef.name = "olive-internal-g0")]' \
+  "$(fk "$base" "$A_POL").out" >"$(fk "$FAKE" "$A_POL").out"
+run N3f 19 '더함: {"name":"olive-internal-g0"' "라벨 하나가 빠진 옛 세대 ClusterIssuer와 그 전용 무라벨 규칙이 남음" -- check "${C[@]}" --expect-fp "$CA_FP"
 FAKE=$(variant n4)
 echo yes >"$(fk "$FAKE" "$A_CANI").out"
 echo 1 >"$(fk "$FAKE" "$A_CANI").rc"
@@ -403,6 +479,138 @@ jq --arg t "$(date -u -d '+2 days' +%Y-%m-%dT%H:%M:%SZ)" '
   | .items += [($ca | .metadata.name = "pkitest-real-ca" | .status.notAfter = $t)]' "$(fk "$base" "$A_CERTS").out" >"$(fk "$FAKE" "$A_CERTS").out"
 run N8 19 "정확히 한 건이 아니다" "같은 이름 CA Certificate가 다른 Secret을 씀, 실제 서명 Secret의 Certificate는 2일 뒤 만료" -- check "${C[@]}" --expect-fp "$CA_FP"
 
+
+# ---------------------------------------------------------------------- 세대·남은 발급 기관·승인 규칙·승인 사유(쓰는 절차 조건 3·8·10·11)
+# gens_fake <폴더 이름> <세대 2 인증서 이름>: ref gens(세대 [1,2])에 맞게 실제 응답에 세대 2의 ClusterIssuer·발급 기관 Certificate·
+# Secret(tls.crt, UID·생성 시각)·권한을 더한다. 승인 목록에 세대 2를 더한 사본(SUT2)으로 돈다.
+gens_fake() {
+  local d
+  d=$(variant "$1")
+  jq '.items += [(.items[] | select(.metadata.name == "olive-internal-g1") | .metadata.name = "olive-internal-g2" | .metadata.uid = "5d0c7c43-1f0e-4f5e-9a2e-2c1e0b9f0a02" | .spec.ca.secretName = "olive-internal-ca-g2")]' \
+    "$(fk "$base" "$A_ISS").out" >"$(fk "$d" "$A_ISS").out"
+  jq '.items += [(.items[] | select(.metadata.namespace == "cert-manager" and .metadata.name == "olive-internal-ca-g1") | .metadata.name = "olive-internal-ca-g2" | .metadata.uid = "8a3e6f10-6b2d-4f7c-b1d9-0c4e2a7b5d03" | .spec.secretName = "olive-internal-ca-g2")]' \
+    "$(fk "$base" "$A_CERTS").out" >"$(fk "$d" "$A_CERTS").out"
+  echo yes >"$(fk "$d" "$A_CANI2").out"
+  sec_resp 3c9b8e2a-4d1f-4a6b-8e0c-7f2d1a5b9c04 2026-12-22T01:00:00Z "$W/$2.pem" >"$(fk "$d" "$(a_sec cert-manager olive-internal-ca-g2)").out"
+  printf '%s\n' "$d"
+}
+SUBJ=$SUT2
+FAKE=$(gens_fake e0 ca2)
+run E0 0 "읽은 Secret 7개" "세대 둘(지금 세대 1), 세대마다 다른 키: 두 세대 Secret을 모두 읽음" -- check-secrets --cluster vm --git-ref gens --expect-fp "$CA_FP"
+if [[ $OUT == *"발급 기관 세대 2개의 공개 키가 서로 다르다"* && $OUT == *"세대 olive-internal-g2 (cert-manager/olive-internal-ca-g2): UID 3c9b8e2a-4d1f-4a6b-8e0c-7f2d1a5b9c04, 생성 2026-12-22T01:00:00Z, 지문 $(fp "$W/ca2.pem")"* ]]; then
+  pass "E0o: 서명하지 않는 세대의 UID·생성 시각·지문을 내고 공개 키 비교를 통과"
+else fail "E0o: 세대 2 줄이나 공개 키 비교 줄이 없다"; fi
+FAKE=$(gens_fake e1 ca-samekey)
+run E1 24 "같은 공개 키를 쓴다" "세대 둘이 같은 키(지문은 다름)" -- check-secrets --cluster vm --git-ref gens --expect-fp "$CA_FP"
+SUBJ=$SUT
+FAKE=$(gens_fake e1t ca2)
+run E1t 23 "Git 렌더의 읽을 대상이 승인 목록과 다르다" "세대 둘인데 승인 목록에 세대 2가 없음(지금 승인 목록)" -- check-secrets --cluster vm --git-ref gens --expect-fp "$CA_FP"
+
+# 남은 발급 기관 Certificate는 원본을 복제하되 UID를 바꾸고, E2b~E2e는 고르는 규칙(라벨 쌍, 이름, secretName, 자체 서명 Issuer) 하나만 맞게 둔다.
+# 나머지 칸은 모두 올리브와 무관한 값이라, 그 규칙 하나가 빠지면 그 사례만 통과로 바뀐다.
+ca_left() {
+  local d
+  d=$(variant "$1")
+  jq --argjson x "$2" '.items += [(.items[] | select(.metadata.namespace == "cert-manager" and .metadata.name == "olive-internal-ca-g1") | .metadata.uid = "a9b8c7d6-0000-4000-8000-0000000000e2" | (. * $x)
+      | if $x.metadata | has("labels") then .metadata.labels = $x.metadata.labels else . end)]' \
+    "$(fk "$base" "$A_CERTS").out" >"$(fk "$d" "$A_CERTS").out"
+  printf '%s\n' "$d"
+}
+UNREL_CA='{"metadata": {"name": "pkitest-leftover", "labels": {}}, "spec": {"secretName": "pkitest-secret", "issuerRef": {"kind": "Issuer", "name": "pkitest-unrelated"}}}'
+FAKE=$(ca_left e2 '{"metadata": {"name": "olive-internal-ca-g0"}, "spec": {"secretName": "olive-internal-ca-g0"}}')
+run E2 19 "더함: olive-internal-ca-g0/olive-internal-ca-g0" "값에서 뺀 옛 세대 발급 기관 Certificate가 남음" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(ca_left e2b "$(jq -c '.spec.secretName = "olive-internal-ca-g0"' <<<"$UNREL_CA")")
+run E2b 19 "더함: pkitest-leftover/olive-internal-ca-g0" "남은 발급 기관 Certificate가 secretName으로만 올리브 것" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(ca_left e2c "$(jq -c '.spec.issuerRef.name = "olive-ca-bootstrap"' <<<"$UNREL_CA")")
+run E2c 19 "더함: pkitest-leftover/pkitest-secret" "남은 발급 기관 Certificate가 자체 서명 Issuer로만 올리브 것" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(ca_left e2d "$(jq -c '.metadata.name = "olive-internal-ca-g0"' <<<"$UNREL_CA")")
+run E2d 19 "더함: olive-internal-ca-g0/pkitest-secret" "남은 발급 기관 Certificate가 이름으로만 올리브 것" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(ca_left e2e "$(jq -c '.metadata.labels = {"app.kubernetes.io/part-of": "olive", "app.kubernetes.io/component": "pki"}' <<<"$UNREL_CA")")
+run E2e 19 "더함: pkitest-leftover/pkitest-secret" "남은 발급 기관 Certificate가 라벨 쌍으로만 올리브 것" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(ca_left e2f "$UNREL_CA")
+run E2f 0 "결과: 통과" "대조군: 고르는 규칙 어느 것도 맞지 않는 cert-manager 네임스페이스 Certificate는 세지 않음" -- check "${C[@]}" --expect-fp "$CA_FP"
+
+# pol_fake <폴더 이름> <jq 식>: 승인 규칙 목록 응답만 바꾼다.
+pol_fake() {
+  local d
+  d=$(variant "$1")
+  jq "$2" "$(fk "$base" "$A_POL").out" >"$(fk "$d" "$A_POL").out"
+  printf '%s\n' "$d"
+}
+FAKE=$(pol_fake e3 '(.items[] | select(.metadata.name == "olive-tls-reader") | .spec.selector.issuerRef.name) = "olive-internal-g2"')
+run E3 26 "더함: olive-tls-reader/olive-internal-g2/ClusterIssuer/cert-manager.io" "규칙 하나의 issuerRef가 렌더와 다름" -- check "${C[@]}" --expect-fp "$CA_FP"
+wild='{apiVersion: "policy.cert-manager.io/v1alpha1", kind: "CertificateRequestPolicy", metadata: {name: "pkitest-wild", uid: "b7e1c2d3-0000-4000-8000-00000000e3b0", creationTimestamp: "2026-12-21T00:00:00Z", generation: 1, resourceVersion: "9001"}, spec: {allowed: {isCA: false}, selector: {issuerRef: {name: "olive-*"}}}, status: {conditions: [{type: "Ready", status: "True", reason: "Ready", message: "CertificateRequestPolicy is ready for approval evaluation", lastTransitionTime: "2026-12-21T00:00:00Z", observedGeneration: 1}]}}'
+FAKE=$(pol_fake e3b ".items += [$wild]")
+run E3b 26 "더함: pkitest-wild/olive-*//" "라벨 없는 와일드카드 규칙이 올리브 발급 기관을 고름" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(pol_fake e3c ".items += [($wild | .metadata.name = \"pkitest-barman\" | .spec.selector.issuerRef = {name: \"cnpg-*\", kind: \"Issuer\"})]")
+run E3c 0 "결과: 통과" "대조군: 올리브 밖 Issuer만 고르는 라벨 없는 규칙은 세지 않음" -- check "${C[@]}" --expect-fp "$CA_FP"
+
+# cr_fake <폴더 이름> <jq 식>: CertificateRequest 목록 응답만 바꾼다. RD·SD는 녹화한 olive-reader·olive-session leaf의 요청이다.
+cr_fake() {
+  local d
+  d=$(variant "$1")
+  jq "$2" "$(fk "$base" "$A_CR").out" >"$(fk "$d" "$A_CR").out"
+  printf '%s\n' "$d"
+}
+RD='.items[] | select(.metadata.namespace == "olive-reader" and .metadata.name == "olive-tls-1")'
+SD='.items[] | select(.metadata.namespace == "olive-session" and .metadata.name == "olive-tls-1")'
+DEFAULT_OK='.status.conditions[0] |= (.reason = "cert-manager.io" | .message = "Certificate request has been approved by cert-manager.io")'
+DENIED='[{type: "Denied", status: "True", reason: "policy.cert-manager.io", message: "No policy approved this request: [olive-tls-reader: spec.allowed.uris.values: Invalid value]", lastTransitionTime: "2026-12-21T07:00:00Z"}, {type: "Ready", status: "False", reason: "Denied", message: "The CertificateRequest was denied by an approval controller", lastTransitionTime: "2026-12-21T07:00:00Z"}]'
+FAKE=$(cr_fake e4 "($RD) |= ($DEFAULT_OK)")
+run E4 27 "승인 사유 cert-manager.io" "leaf 요청을 기본 승인자가 승인" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(cr_fake e5 "($RD | .status) = {}")
+run E5 29 "olive-tls-1(리비전 1, 발급 기관 olive-internal-g1)에 승인·거절 조건이 없다(맞는 규칙이 없거나 아직 처리 전일 수 있다)" "leaf 요청에 승인·거절 조건 없음(원인은 단정하지 않음)" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(cr_fake e5b "($RD | .status.conditions) = $DENIED")
+run E5b 28 "거절됨" "leaf 요청이 거절됨" -- check "${C[@]}" --expect-fp "$CA_FP"
+# 최신은 리비전으로 고른다: 리비전 2를 목록 앞에, 생성 시각을 리비전 1보다 이르게 둔다.
+REV2='(.metadata.name = "olive-tls-2" | .metadata.uid = "c4d5e6f7-0000-4000-8000-0000000000e6" | .metadata.annotations["cert-manager.io/certificate-revision"] = "2" | .metadata.creationTimestamp = "2026-12-01T00:00:00Z")'
+FAKE=$(cr_fake e6 ".items = [($RD | $REV2 | .status = {})] + .items")
+run E6 29 "요청 olive-tls-2(리비전 2" "리비전 2가 미처리(리비전 1은 승인, 목록 순서·생성 시각은 리비전 1이 뒤)" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(cr_fake e6c ".items = [($RD | $REV2)] + .items | ($RD) |= ($DEFAULT_OK)")
+run E6c 0 "결과: 통과" "대조군: 리비전 2가 승인 규칙 승인이면 옛 리비전 1의 기본 승인자 사유는 보지 않음" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(cr_fake e7 "($RD | .spec.issuerRef.name) = \"olive-internal-g0\"")
+run E7 30 "지금 발급 기관 olive-internal-g1의 요청이 아니다" "최신 요청이 다른 세대의 발급 기관(새 세대 요청이 아직 없음)" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(cr_fake e7b ".items += [($RD | .metadata.name = \"olive-tls-1b\" | .metadata.uid = \"d5e6f7a8-0000-4000-8000-0000000000e7\")]")
+run E7b 30 "리비전 1 요청이 2개" "같은 리비전 요청 둘(최신을 정할 수 없음)" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(cr_fake e7c ".items |= map(select((.metadata.namespace == \"olive-reader\") | not))")
+run E7c 30 "CertificateRequest가 없다" "leaf 요청 없음" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(cr_fake e7d ".items += [($RD | .metadata.name = \"pkitest-direct\" | .metadata.uid = \"e6f7a8b9-0000-4000-8000-0000000000e8\" | .metadata.annotations[\"cert-manager.io/certificate-revision\"] = \"9\" | del(.metadata.ownerReferences))] | ($RD | .status) = {}")
+run E7d 29 "olive-tls-1(리비전 1" "소유자 없는 직접 요청(리비전 9, 승인)은 leaf의 최신으로 치지 않음" -- check "${C[@]}" --expect-fp "$CA_FP"
+# 다른 Certificate(다른 UID)가 소유한 더 높은 리비전의 승인 요청은 이 leaf의 최신이 아니다. 같은 네임스페이스·같은 이름 꼴로 둬 UID만 다르다.
+FAKE=$(cr_fake e7e ".items += [($RD | $REV2 | .metadata.ownerReferences[0].uid = \"f7a8b9c0-0000-4000-8000-0000000000e9\")] | ($RD | .status) = {}")
+run E7e 29 "olive-tls-1(리비전 1" "다른 controller UID의 리비전 2 승인 요청은 보지 않고 지금 UID의 미승인 요청으로 29" -- check "${C[@]}" --expect-fp "$CA_FP"
+# issuerRef.group: 생략·빈 값은 cert-manager.io로 보고(approver-policy와 같은 규칙), 다른 그룹은 다른 발급 기관이다.
+FAKE=$(cr_fake e7g "($RD | .spec.issuerRef.group) = \"other.example.org\"")
+run E7g 30 "그룹 other.example.org" "최신 요청의 이름·kind는 같고 issuerRef.group만 다름" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(cr_fake e7gc "($RD | .spec.issuerRef.group) = \"\"")
+run E7gc 0 "결과: 통과" "대조군: issuerRef.group 빈 값은 cert-manager.io" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(cr_fake e7gd "($RD | .spec.issuerRef) |= del(.group)")
+run E7gd 0 "결과: 통과" "대조군: issuerRef.group 생략은 cert-manager.io" -- check "${C[@]}" --expect-fp "$CA_FP"
+# 발급을 마친 리비전(Certificate status.revision)보다 오래된 요청만 남으면 지금 발급분의 승인 근거가 없다.
+reader_rev2='(.items[] | select(.metadata.namespace == "olive-reader" and .metadata.name == "olive-tls") | .status.revision) = 2'
+FAKE=$(variant e6s)
+jq "$reader_rev2" "$(fk "$base" "$A_CERTS").out" >"$(fk "$FAKE" "$A_CERTS").out"
+run E6s 30 "발급 리비전 2보다 작다" "Certificate 발급 리비전 2, 남은 요청은 승인된 리비전 1뿐" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(cr_fake e6sc ".items = [($RD | $REV2)] + .items")
+jq "$reader_rev2" "$(fk "$base" "$A_CERTS").out" >"$(fk "$FAKE" "$A_CERTS").out"
+run E6sc 0 "결과: 통과" "대조군: 발급 리비전 2와 같은 리비전 2 요청이 승인 규칙 승인" -- check "${C[@]}" --expect-fp "$CA_FP"
+FAKE=$(cr_fake e8 "($RD | .status) = {} | ($SD) |= ($DEFAULT_OK)")
+run E8 27 "leaf olive-reader/olive-tls: 요청 olive-tls-1(리비전 1, 발급 기관 olive-internal-g1)에 승인·거절 조건이 없다" "leaf 둘이 다른 이유로 실패하면 둘 다 내고 기본 승인자(27)로 끝남" -- check "${C[@]}" --expect-fp "$CA_FP"
+if [[ $OUT == *"leaf olive-session/olive-tls: 요청 olive-tls-1(리비전 1, 발급 기관 olive-internal-g1) 승인 사유 cert-manager.io"* ]]; then pass "E8o: 둘째 leaf 줄도 냄"; else fail "E8o: 둘째 leaf 줄이 없다"; fi
+
+# 발급 기관 Secret 단건 GET: 없음(NotFound는 --ignore-not-found로 빈 출력에 종료 0)과 읽기 실패(종료 1)를 가른다.
+SK=$(fk "$base" "$(a_sec cert-manager olive-internal-ca-g1)")
+SK=${SK##*/}
+FAKE=$(variant m1)
+: >"$FAKE/$SK.out"
+run M1 25 "클러스터에 없다(단건 GET NotFound)" "발급 기관 Secret이 NotFound(빈 출력, 종료 0)" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
+if [[ $(grep -c ' get secret ' "$KC_LOG") == 1 ]]; then pass "M1r: 없음을 본 뒤 다른 Secret을 요청하지 않음"; else fail "M1r: 없음을 본 뒤에도 Secret을 요청했다"; fi
+FAKE=$(variant m2)
+: >"$FAKE/$SK.out"
+echo 1 >"$FAKE/$SK.rc"
+printf 'Error from server (InternalError): etcdserver: request timed out\n' >"$FAKE/$SK.err"
+run M2 11 "읽기 실패: Secret cert-manager/olive-internal-ca-g1" "발급 기관 Secret GET이 서버 오류(종료 1, 없음과 다른 코드)" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
+
 # ---------------------------------------------------------------------- 명령 치환 안 jq 실패
 # PATH 앞에 둔 jq가 지정한 인자 조합에서만 5로 끝난다. JQ_FAIL_ARGS는 인자 글자와 같을 때, JQ_AFTER_ARGS는 글롭으로 맞는 호출 중
 # N번째만 결과를 낸 뒤 5로 끝난다(임시 폴더 경로가 붙는 호출을 *로 맞춘다).
@@ -426,7 +634,8 @@ run N11 11 "leaf 목록 jq 실패" "leaf 검증 목록 jq만 종료 5" -- check-
 JQ_FAIL_ARGS='-r map(.[4]) | unique | .[]'
 run N12 11 "jq 실패" "서명 발급 기관 목록 jq만 종료 5" -- check "${C[@]}" --expect-fp "$CA_FP"
 JQ_FAIL_ARGS=
-# 표준 입력으로 받는 jq length는 leaf 수 → 신뢰 묶음 수 순서로 불린다.
+# 표준 입력으로 받는 jq length는 leaf 수 → 발급 기관 Certificate 수 → 승인 규칙 수 → 신뢰 묶음 수 순서로 불린다.
+# 호출마다 문구가 달라, 순서가 바뀌면 엉뚱한 호출의 문구로 통과하지 않고 실패한다.
 jq_after() {
   JQ_AFTER_ARGS=$1 JQ_AFTER_NTH=$2
   : >"$W/jq-after.count"
@@ -434,7 +643,11 @@ jq_after() {
 jq_after length 1
 run N13 11 "leaf 수 확인 실패" "첫 jq length(leaf 수)가 수를 출력한 뒤 종료 5" -- check "${C[@]}" --expect-fp "$CA_FP"
 jq_after length 2
-run N13b 11 "jq 실패" "둘째 jq length(신뢰 묶음 수)가 수를 출력한 뒤 종료 5" -- check "${C[@]}" --expect-fp "$CA_FP"
+run N13b 11 "발급 기관 Certificate 수 확인 실패" "둘째 jq length(발급 기관 Certificate 수)가 수를 출력한 뒤 종료 5" -- check "${C[@]}" --expect-fp "$CA_FP"
+jq_after length 3
+run N13c 11 "승인 규칙 수 확인 실패" "셋째 jq length(승인 규칙 수)가 수를 출력한 뒤 종료 5" -- check "${C[@]}" --expect-fp "$CA_FP"
+jq_after length 4
+run N13d 11 "신뢰 묶음 수 확인 실패" "넷째 jq length(신뢰 묶음 수)가 수를 출력한 뒤 종료 5" -- check "${C[@]}" --expect-fp "$CA_FP"
 jq_after '-c .issuers *' 1
 run N14 11 "기대 발급 기관 jq 실패" "기대 발급 기관 목록 jq가 출력한 뒤 종료 5" -- check "${C[@]}" --expect-fp "$CA_FP"
 jq_after '-c .leaves *' 1

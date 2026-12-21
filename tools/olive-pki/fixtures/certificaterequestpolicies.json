@@ -1,0 +1,359 @@
+{
+    "apiVersion": "v1",
+    "items": [
+        {
+            "apiVersion": "policy.cert-manager.io/v1alpha1",
+            "kind": "CertificateRequestPolicy",
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/sync-wave": "0",
+                    "argocd.argoproj.io/tracking-id": "olive:policy.cert-manager.io/CertificateRequestPolicy:/olive-tls-diagnosis",
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"policy.cert-manager.io/v1alpha1\",\"kind\":\"CertificateRequestPolicy\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"0\",\"argocd.argoproj.io/tracking-id\":\"olive:policy.cert-manager.io/CertificateRequestPolicy:/olive-tls-diagnosis\"},\"labels\":{\"app.kubernetes.io/component\":\"executor\",\"app.kubernetes.io/name\":\"olive\",\"app.kubernetes.io/part-of\":\"olive\",\"homelab.ukyi.app/olive-target\":\"diagnosis\"},\"name\":\"olive-tls-diagnosis\"},\"spec\":{\"allowed\":{\"isCA\":false,\"uris\":{\"required\":true,\"values\":[\"spiffe://olive.internal/ns/olive-diagnosis/executor/diagnosis\"]},\"usages\":[\"digital signature\",\"client auth\"]},\"constraints\":{\"maxDuration\":\"720h\",\"privateKey\":{\"algorithm\":\"ECDSA\",\"maxSize\":256,\"minSize\":256}},\"selector\":{\"issuerRef\":{\"group\":\"cert-manager.io\",\"kind\":\"ClusterIssuer\",\"name\":\"olive-internal-g1\"},\"namespace\":{\"matchNames\":[\"olive-diagnosis\"]}}}}\n"
+                },
+                "creationTimestamp": "2026-12-18T07:28:18Z",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/component": "executor",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive",
+                    "homelab.ukyi.app/olive-target": "diagnosis"
+                },
+                "name": "olive-tls-diagnosis",
+                "resourceVersion": "4963",
+                "uid": "328a4c9f-07e7-4061-82b6-11503a681d62"
+            },
+            "spec": {
+                "allowed": {
+                    "isCA": false,
+                    "uris": {
+                        "required": true,
+                        "values": [
+                            "spiffe://olive.internal/ns/olive-diagnosis/executor/diagnosis"
+                        ]
+                    },
+                    "usages": [
+                        "digital signature",
+                        "client auth"
+                    ]
+                },
+                "constraints": {
+                    "maxDuration": "720h",
+                    "privateKey": {
+                        "algorithm": "ECDSA",
+                        "maxSize": 256,
+                        "minSize": 256
+                    }
+                },
+                "selector": {
+                    "issuerRef": {
+                        "group": "cert-manager.io",
+                        "kind": "ClusterIssuer",
+                        "name": "olive-internal-g1"
+                    },
+                    "namespace": {
+                        "matchNames": [
+                            "olive-diagnosis"
+                        ]
+                    }
+                }
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:18Z",
+                        "message": "CertificateRequestPolicy is ready for approval evaluation",
+                        "observedGeneration": 1,
+                        "reason": "Ready",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ]
+            }
+        },
+        {
+            "apiVersion": "policy.cert-manager.io/v1alpha1",
+            "kind": "CertificateRequestPolicy",
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/sync-wave": "0",
+                    "argocd.argoproj.io/tracking-id": "olive:policy.cert-manager.io/CertificateRequestPolicy:/olive-tls-front-door",
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"policy.cert-manager.io/v1alpha1\",\"kind\":\"CertificateRequestPolicy\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"0\",\"argocd.argoproj.io/tracking-id\":\"olive:policy.cert-manager.io/CertificateRequestPolicy:/olive-tls-front-door\"},\"labels\":{\"app.kubernetes.io/component\":\"front-door\",\"app.kubernetes.io/name\":\"olive\",\"app.kubernetes.io/part-of\":\"olive\"},\"name\":\"olive-tls-front-door\"},\"spec\":{\"allowed\":{\"isCA\":false,\"uris\":{\"required\":true,\"values\":[\"spiffe://olive.internal/ns/app-homelab-bot/front-door\"]},\"usages\":[\"digital signature\",\"client auth\"]},\"constraints\":{\"maxDuration\":\"720h\",\"privateKey\":{\"algorithm\":\"ECDSA\",\"maxSize\":256,\"minSize\":256}},\"selector\":{\"issuerRef\":{\"group\":\"cert-manager.io\",\"kind\":\"ClusterIssuer\",\"name\":\"olive-internal-g1\"},\"namespace\":{\"matchNames\":[\"app-homelab-bot\"]}}}}\n"
+                },
+                "creationTimestamp": "2026-12-18T09:56:32Z",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/component": "front-door",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive"
+                },
+                "name": "olive-tls-front-door",
+                "resourceVersion": "33492",
+                "uid": "764972a6-5435-4d58-a2e5-b24dfc6115e7"
+            },
+            "spec": {
+                "allowed": {
+                    "isCA": false,
+                    "uris": {
+                        "required": true,
+                        "values": [
+                            "spiffe://olive.internal/ns/app-homelab-bot/front-door"
+                        ]
+                    },
+                    "usages": [
+                        "digital signature",
+                        "client auth"
+                    ]
+                },
+                "constraints": {
+                    "maxDuration": "720h",
+                    "privateKey": {
+                        "algorithm": "ECDSA",
+                        "maxSize": 256,
+                        "minSize": 256
+                    }
+                },
+                "selector": {
+                    "issuerRef": {
+                        "group": "cert-manager.io",
+                        "kind": "ClusterIssuer",
+                        "name": "olive-internal-g1"
+                    },
+                    "namespace": {
+                        "matchNames": [
+                            "app-homelab-bot"
+                        ]
+                    }
+                }
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T09:56:32Z",
+                        "message": "CertificateRequestPolicy is ready for approval evaluation",
+                        "observedGeneration": 1,
+                        "reason": "Ready",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ]
+            }
+        },
+        {
+            "apiVersion": "policy.cert-manager.io/v1alpha1",
+            "kind": "CertificateRequestPolicy",
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/sync-wave": "0",
+                    "argocd.argoproj.io/tracking-id": "olive:policy.cert-manager.io/CertificateRequestPolicy:/olive-tls-reader",
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"policy.cert-manager.io/v1alpha1\",\"kind\":\"CertificateRequestPolicy\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"0\",\"argocd.argoproj.io/tracking-id\":\"olive:policy.cert-manager.io/CertificateRequestPolicy:/olive-tls-reader\"},\"labels\":{\"app.kubernetes.io/component\":\"executor\",\"app.kubernetes.io/name\":\"olive\",\"app.kubernetes.io/part-of\":\"olive\",\"homelab.ukyi.app/olive-target\":\"reader\"},\"name\":\"olive-tls-reader\"},\"spec\":{\"allowed\":{\"isCA\":false,\"uris\":{\"required\":true,\"values\":[\"spiffe://olive.internal/ns/olive-reader/executor/reader\"]},\"usages\":[\"digital signature\",\"client auth\"]},\"constraints\":{\"maxDuration\":\"720h\",\"privateKey\":{\"algorithm\":\"ECDSA\",\"maxSize\":256,\"minSize\":256}},\"selector\":{\"issuerRef\":{\"group\":\"cert-manager.io\",\"kind\":\"ClusterIssuer\",\"name\":\"olive-internal-g1\"},\"namespace\":{\"matchNames\":[\"olive-reader\"]}}}}\n"
+                },
+                "creationTimestamp": "2026-12-18T07:28:18Z",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/component": "executor",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive",
+                    "homelab.ukyi.app/olive-target": "reader"
+                },
+                "name": "olive-tls-reader",
+                "resourceVersion": "4976",
+                "uid": "39d89f53-70ca-4349-a40c-1277552ac86f"
+            },
+            "spec": {
+                "allowed": {
+                    "isCA": false,
+                    "uris": {
+                        "required": true,
+                        "values": [
+                            "spiffe://olive.internal/ns/olive-reader/executor/reader"
+                        ]
+                    },
+                    "usages": [
+                        "digital signature",
+                        "client auth"
+                    ]
+                },
+                "constraints": {
+                    "maxDuration": "720h",
+                    "privateKey": {
+                        "algorithm": "ECDSA",
+                        "maxSize": 256,
+                        "minSize": 256
+                    }
+                },
+                "selector": {
+                    "issuerRef": {
+                        "group": "cert-manager.io",
+                        "kind": "ClusterIssuer",
+                        "name": "olive-internal-g1"
+                    },
+                    "namespace": {
+                        "matchNames": [
+                            "olive-reader"
+                        ]
+                    }
+                }
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:18Z",
+                        "message": "CertificateRequestPolicy is ready for approval evaluation",
+                        "observedGeneration": 1,
+                        "reason": "Ready",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ]
+            }
+        },
+        {
+            "apiVersion": "policy.cert-manager.io/v1alpha1",
+            "kind": "CertificateRequestPolicy",
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/sync-wave": "0",
+                    "argocd.argoproj.io/tracking-id": "olive:policy.cert-manager.io/CertificateRequestPolicy:/olive-tls-session",
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"policy.cert-manager.io/v1alpha1\",\"kind\":\"CertificateRequestPolicy\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"0\",\"argocd.argoproj.io/tracking-id\":\"olive:policy.cert-manager.io/CertificateRequestPolicy:/olive-tls-session\"},\"labels\":{\"app.kubernetes.io/component\":\"session\",\"app.kubernetes.io/name\":\"olive\",\"app.kubernetes.io/part-of\":\"olive\",\"homelab.ukyi.app/olive-target\":\"session\"},\"name\":\"olive-tls-session\"},\"spec\":{\"allowed\":{\"isCA\":false,\"uris\":{\"required\":true,\"values\":[\"spiffe://olive.internal/ns/olive-session/executor/session\"]},\"usages\":[\"digital signature\",\"client auth\"]},\"constraints\":{\"maxDuration\":\"720h\",\"privateKey\":{\"algorithm\":\"ECDSA\",\"maxSize\":256,\"minSize\":256}},\"selector\":{\"issuerRef\":{\"group\":\"cert-manager.io\",\"kind\":\"ClusterIssuer\",\"name\":\"olive-internal-g1\"},\"namespace\":{\"matchNames\":[\"olive-session\"]}}}}\n"
+                },
+                "creationTimestamp": "2026-12-18T07:28:18Z",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/component": "session",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive",
+                    "homelab.ukyi.app/olive-target": "session"
+                },
+                "name": "olive-tls-session",
+                "resourceVersion": "4969",
+                "uid": "e40294aa-b790-476d-94cc-a163752436c1"
+            },
+            "spec": {
+                "allowed": {
+                    "isCA": false,
+                    "uris": {
+                        "required": true,
+                        "values": [
+                            "spiffe://olive.internal/ns/olive-session/executor/session"
+                        ]
+                    },
+                    "usages": [
+                        "digital signature",
+                        "client auth"
+                    ]
+                },
+                "constraints": {
+                    "maxDuration": "720h",
+                    "privateKey": {
+                        "algorithm": "ECDSA",
+                        "maxSize": 256,
+                        "minSize": 256
+                    }
+                },
+                "selector": {
+                    "issuerRef": {
+                        "group": "cert-manager.io",
+                        "kind": "ClusterIssuer",
+                        "name": "olive-internal-g1"
+                    },
+                    "namespace": {
+                        "matchNames": [
+                            "olive-session"
+                        ]
+                    }
+                }
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:18Z",
+                        "message": "CertificateRequestPolicy is ready for approval evaluation",
+                        "observedGeneration": 1,
+                        "reason": "Ready",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ]
+            }
+        },
+        {
+            "apiVersion": "policy.cert-manager.io/v1alpha1",
+            "kind": "CertificateRequestPolicy",
+            "metadata": {
+                "annotations": {
+                    "argocd.argoproj.io/sync-wave": "0",
+                    "argocd.argoproj.io/tracking-id": "olive:policy.cert-manager.io/CertificateRequestPolicy:/olive-tls-supervisor",
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"policy.cert-manager.io/v1alpha1\",\"kind\":\"CertificateRequestPolicy\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"0\",\"argocd.argoproj.io/tracking-id\":\"olive:policy.cert-manager.io/CertificateRequestPolicy:/olive-tls-supervisor\"},\"labels\":{\"app.kubernetes.io/component\":\"supervisor\",\"app.kubernetes.io/name\":\"olive\",\"app.kubernetes.io/part-of\":\"olive\",\"homelab.ukyi.app/olive-target\":\"supervisor\"},\"name\":\"olive-tls-supervisor\"},\"spec\":{\"allowed\":{\"dnsNames\":{\"required\":true,\"values\":[\"supervisor.olive-control.svc\"]},\"isCA\":false,\"uris\":{\"required\":true,\"values\":[\"spiffe://olive.internal/ns/olive-control/supervisor\"]},\"usages\":[\"digital signature\",\"server auth\"]},\"constraints\":{\"maxDuration\":\"720h\",\"privateKey\":{\"algorithm\":\"ECDSA\",\"maxSize\":256,\"minSize\":256}},\"selector\":{\"issuerRef\":{\"group\":\"cert-manager.io\",\"kind\":\"ClusterIssuer\",\"name\":\"olive-internal-g1\"},\"namespace\":{\"matchNames\":[\"olive-control\"]}}}}\n"
+                },
+                "creationTimestamp": "2026-12-18T07:28:18Z",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/component": "supervisor",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive",
+                    "homelab.ukyi.app/olive-target": "supervisor"
+                },
+                "name": "olive-tls-supervisor",
+                "resourceVersion": "4955",
+                "uid": "d6a9150d-cbab-4075-b248-bc286a08b347"
+            },
+            "spec": {
+                "allowed": {
+                    "dnsNames": {
+                        "required": true,
+                        "values": [
+                            "supervisor.olive-control.svc"
+                        ]
+                    },
+                    "isCA": false,
+                    "uris": {
+                        "required": true,
+                        "values": [
+                            "spiffe://olive.internal/ns/olive-control/supervisor"
+                        ]
+                    },
+                    "usages": [
+                        "digital signature",
+                        "server auth"
+                    ]
+                },
+                "constraints": {
+                    "maxDuration": "720h",
+                    "privateKey": {
+                        "algorithm": "ECDSA",
+                        "maxSize": 256,
+                        "minSize": 256
+                    }
+                },
+                "selector": {
+                    "issuerRef": {
+                        "group": "cert-manager.io",
+                        "kind": "ClusterIssuer",
+                        "name": "olive-internal-g1"
+                    },
+                    "namespace": {
+                        "matchNames": [
+                            "olive-control"
+                        ]
+                    }
+                }
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:18Z",
+                        "message": "CertificateRequestPolicy is ready for approval evaluation",
+                        "observedGeneration": 1,
+                        "reason": "Ready",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ]
+            }
+        }
+    ],
+    "kind": "List",
+    "metadata": {
+        "resourceVersion": ""
+    }
+}
