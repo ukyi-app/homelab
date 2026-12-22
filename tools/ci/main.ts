@@ -581,6 +581,11 @@ const steps: Step[] = [
     run: () => tool("olive-pki-status", ["bash", "tools/olive-pki/status.test.sh"]),
   },
   {
+    name: "secret gone",
+    // Secret 삭제 확인(tools/secret-gone.sh)의 시험. 가짜 kubectl과 로컬 유닉스 소켓의 가짜 API로 돌아 클러스터에 닿지 않는다.
+    run: () => tool("secret-gone", ["bash", "tools/secret-gone.test.sh"]),
+  },
+  {
     name: "workflows",
     run: () => {
       const files = gitFiles(".github/workflows/*.yaml", ".github/workflows/*.yml").map((path) => ({ path, text: readText(path) }));
