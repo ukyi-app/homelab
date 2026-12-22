@@ -34,9 +34,10 @@ cluster=${2:-}
 [[ $cluster =~ ^[a-z][a-z0-9-]*$ ]] || die 2 "--cluster 값 모양이 아니다: '$cluster'"
 shift 2
 (($# > 0)) || die 2 "볼 Secret(네임스페이스/이름)을 하나 이상 적는다"
+label='[a-z0-9]([a-z0-9-]*[a-z0-9])?'
 for t in "$@"; do
-  # Kubernetes 이름 꼴만 받는다. 요청 경로에 그대로 들어가고, 있을 수 없는 이름은 언제나 "없음"으로 보인다.
-  [[ $t =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?/[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die 2 "네임스페이스/이름 꼴이 아니다: '$t'"
+  # Kubernetes 이름 꼴만 받는다(Secret 이름은 점으로 나눈 부분마다). 요청 경로에 그대로 들어가고, 있을 수 없는 이름은 언제나 "없음"으로 보인다.
+  [[ $t =~ ^$label/$label(\.$label)*$ ]] || die 2 "네임스페이스/이름 꼴이 아니다: '$t'"
 done
 env_file=$HERE/../host/clusters/$cluster.env
 [[ -f $env_file ]] || die 2 "모르는 클러스터: $cluster (host/clusters/$cluster.env 없음)"
@@ -116,7 +117,9 @@ ask() {
 }
 
 # shellcheck disable=SC2016  # $code·$b·$node·$name·$ns는 jq 변수다
-NODE_JQ='if $code == "200" and ([$b.items[]?.metadata.name] == [$node]) then "same" elif $code == "200" then "other" else "HTTP \($code)" end'
+NODE_JQ='if $code != "200" then "HTTP \($code)"
+  elif $b.kind != "PartialObjectMetadataList" or ($b.items | type) != "array" or ($b.metadata.continue // "") != "" then "HTTP 200, 끝까지 받은 노드 목록이 아니다"
+  elif [$b.items[].metadata.name] == [$node] then "same" else "other" end'
 v=$(ask /api/v1/nodes PartialObjectMetadataList "$NODE_JQ" --arg node "$want_node") || die 11 "노드를 읽지 못함"
 case $v in
   same) ;;
@@ -125,10 +128,10 @@ case $v in
 esac
 printf '대상: 클러스터 %s, 문맥 %s, 노드 %s\n' "$cluster" "$ctx" "$want_node"
 
-# 없음은 API 서버가 이 Secret을 두고 낸 NotFound일 때만이다. 경로를 모르는 404, 다른 객체의 404, 잘린 404는 판정하지 못한 것이다.
+# 없음은 API 서버가 이 Secret을 두고 낸 NotFound일 때만이다. 경로를 모르는 404, 다른 객체·다른 API 그룹의 404, 잘린 404는 판정하지 못한 것이다.
 # shellcheck disable=SC2016
-SECRET_JQ='if $code == "404" and $b.kind == "Status" and $b.reason == "NotFound" and $b.code == 404
-    and $b.details.kind == "secrets" and $b.details.name == $name then "absent"
+SECRET_JQ='if $code == "404" and $b.kind == "Status" and $b.apiVersion == "v1" and $b.status == "Failure" and $b.reason == "NotFound"
+    and $b.code == 404 and $b.details.kind == "secrets" and $b.details.name == $name and ($b.details.group | . == null or . == "") then "absent"
   elif $code == "200" and $b.kind == "PartialObjectMetadata" and $b.metadata.namespace == $ns and $b.metadata.name == $name then "found"
   else "HTTP \($code)" end'
 found=0

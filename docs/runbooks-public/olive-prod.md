@@ -394,10 +394,10 @@ git fetch origin && git diff --exit-code origin/main -- tools/olive-pki host/clu
   && bash tools/olive-pki/status.sh ca-cert --cluster prod
 ```
 
-- **하는 것:** 운영 렌더, 승인 목록(`approved_secrets`), 실제 Certificate·ClusterIssuer가 모두 같을 때만 Secret 둘(지금 서명하는 발급 기관, 감독 leaf)을 읽고, 감독 leaf가 그 발급 기관으로 검증되는지 본다. 신뢰 묶음이 빈 지금도 돈다. `check`·`check-secrets`는 신뢰 묶음이 들어가는 M2 뒤에 돈다.
+- **하는 것:** 운영 렌더, 승인 목록(`approved_secrets`), 실제 Certificate·ClusterIssuer가 모두 같을 때만 Secret 둘(지금 서명하는 발급 기관, 감독 leaf)을 읽고, 감독 leaf가 그 발급 기관으로 검증되는지 본다. **신뢰 묶음이 빈 동안만 돈다.** 렌더에 묶음이 있으면 19로 거절한다. `check`·`check-secrets`는 신뢰 묶음이 들어가는 M2 뒤에 돈다.
 - **함정: 개인 키는 kubectl 메모리까지 온다.** 출력에는 공개 인증서만 남는다([rotate.md](rotate.md) 3i 조건 7). Secret을 이 명령 밖에서 손으로 읽지 않는다. 실패한 kubectl의 오류 출력에 Secret 전체가 실릴 수 있다.
 
-성공 모양: `결과: 통과`로 시작하는 줄과 그 아래 PEM 한 장. 그 위에 `subject`(`olive-internal-ca-g<세대>`), `만료`, `SHA256 지문`이 있다. PEM이 나오지 않았으면 멈춘 것이니 M2로 가지 않는다(종료 코드의 뜻은 `status.sh` 머리의 표). 이 PEM이 M2의 `trustBundlePem`이다. **지문은 M2 PR 본문에 적는다. 관리자가 그 PR을 승인하면 승인한 지문이 되고, 3.4의 `--expect-fp`에 그 값을 넣는다.** 클러스터를 다시 만들면 발급 기관이 바뀌어 묶음과 지문도 바뀐다.
+성공 모양: `결과: 통과`로 시작하는 줄과 그 아래 PEM 한 장. 그 위에 `subject`(`olive-internal-ca-g<세대>`), `만료`, `SHA256 지문`이 있다. **명령의 종료 코드 0과 온전한 PEM 한 장(`BEGIN` 줄부터 `END` 줄까지)을 모두 확인한다.** PEM이 다 나온 뒤에도 임시 폴더 정리가 실패하면 0이 아닌 코드로 끝난다. 둘 중 하나라도 아니면 M2로 가지 않는다(종료 코드의 뜻은 `status.sh` 머리의 표). 이 PEM이 M2의 `trustBundlePem`이다. **지문은 M2 PR 본문에 적는다. 관리자가 그 PR을 승인하면 승인한 지문이 되고, 3.4의 `--expect-fp`에 그 값을 넣는다.** 클러스터를 다시 만들면 발급 기관이 바뀌어 묶음과 지문도 바뀐다. 그때는 Git에 옛 묶음이 남아 있어 `ca-cert`가 19로 거절한다.
 
 **(2) 원문 폴더:** `sudo host/install.sh --cluster prod --front-raw`(`--bulk-ssd` 뒤, 운영은 `--bulk-ssd`를 이미 했다). M1에 `FRONT_RAW_HOST_DIR`이 들어간 main 체크아웃에서 돈다. 성공 모양은 종료 0과 `현관 원문 폴더 준비 완료` 줄이다. **종료 0만 보지 않는다:** `FRONT_RAW_HOST_DIR`이 비었으면 `… 비어 있다(host/clusters/prod.env). … 건너뛴다`를 찍고 폴더 없이 0으로 끝난다(`host/install.sh` `front_raw`). 그 줄이 나왔으면 원문 칸(3.2)을 넣는 PR을 M3 전에 병합하고 다시 돈다. **M3 전에 끝나 있어야 한다:** 없으면 M3 뒤 봇 파드가 마운트에서 멈춘다(`host/install.sh` 머리 주석). M1을 병합한 main에서는 이 단계를 마칠 때까지 `host/verify.sh --cluster prod`의 원문 폴더 확인(`check_front_raw`)이 실패한다.
 

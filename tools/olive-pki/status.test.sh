@@ -235,6 +235,8 @@ vm_servers
     'exit "$rc"'
 } >"$W/kshim/kubectl"
 chmod +x "$W/kshim/kubectl"
+# 가짜가 정말 앞에 있는지 먼저 본다. 실행 권한이 없으면 셸은 뒤의 진짜 kubectl을 부른다.
+[[ $(PATH=$W/kshim:$PATH command -v kubectl) == "$W/kshim/kubectl" ]] || die "가짜 kubectl이 PATH 앞에서 불리지 않는다"
 # run <이름> <기대 코드(17|19처럼 여럿 가능)> <기대 문구(빈 값이면 보지 않음)> <설명> -- <status.sh 인자...>
 # 시험 대상은 SUBJ(기본 TR의 status.sh), 가짜 응답 폴더는 FAKE, PATH 앞 jq shim 폴더는 JQSHIM으로 준다. 사례마다 호출 기록을 비운다.
 OUT=
@@ -566,6 +568,69 @@ sec_resp "$CA_UID" "$CA_CREATED" "$W/trailer.pem" >"$(fk "$FAKE" "$CA_SEC").out"
 run K8 0 "결과: 통과" "인증서 뒤에 다른 글자가 붙은 tls.crt" -- ca-cert "${M1[@]}"
 if [[ $OUT == *"
 $(<"$W/ca.pem")" ]]; then pass "K8o: 끝은 인증서 한 장뿐이다"; else fail "K8o: 인증서 밖의 글자가 출력에 실렸다"; fi
+# K9: 신뢰 묶음이 있는 렌더(ref test)는 클러스터에 닿기 전에 거절한다.
+SUBJ=$SUT
+FAKE=$base
+run K9 19 "ca-cert는 신뢰 묶음이 빈 클러스터에서만 돈다" "신뢰 묶음이 있는 렌더의 ca-cert" -- ca-cert "${C[@]}"
+no_remote K9r
+no_pem K9p
+SUBJ=$SUTM1
+# 발급 기관 Certificate가 렌더와 다르면 첫 Secret 요청 전에 멈춘다. ca_case <이름> <문구> <설명> <Certificate 목록을 고치는 jq 식>
+ca_case() {
+  FAKE=$(m1_fake "$1")
+  jq "$4" "$(fk "$base" "$A_CERTS").out" | jq '.items |= map(select(.metadata.namespace == "cert-manager" or .metadata.namespace == "olive-control"))' >"$(fk "$FAKE" "$A_CERTS").out"
+  run "$1" 19 "$2" "$3" -- ca-cert "${M1[@]}"
+  if grep -q ' get secret ' "$KC_LOG"; then fail "$1r: Secret을 요청했다"; else pass "$1r: Secret 요청 0건"; fi
+  no_pem "$1p"
+}
+G1_CA='.items[] | select(.metadata.namespace == "cert-manager" and .metadata.name == "olive-internal-ca-g1")'
+ca_case K10 "정확히 한 건이 아니다" "서명하는 발급 기관 Certificate가 없음" "del($G1_CA)"
+ca_case K11 "정확히 한 건이 아니다" "서명하는 발급 기관 Certificate의 secretName이 다름" "($G1_CA | .spec.secretName) = \"pkitest-other-ca\""
+ca_case K12 '더함: olive-internal-ca-g0/olive-internal-ca-g0' "옛 세대 발급 기관 Certificate가 남음" ".items += [($G1_CA | .metadata.name = \"olive-internal-ca-g0\" | .spec.secretName = \"olive-internal-ca-g0\")]"
+# K13: 감독 leaf 자리에 발급 기관 인증서 자체. openssl verify는 통과시키므로 CA 여부로 거절해야 한다.
+FAKE=$(m1_fake k13)
+sec_resp 9d8e7f60-0000-4000-8000-0000000000ff 2026-12-18T07:30:00Z "$W/ca.pem" >"$(fk "$FAKE" "$SUP_SEC").out"
+run K13 13 "leaf olive-control/olive-tls의 tls.crt가 CA 인증서다" "감독 leaf 자리의 CA 인증서" -- ca-cert "${M1[@]}"
+no_pem K13p
+# K14·K15: PEM 머리 줄에 NUL 한 바이트. $(...)가 NUL을 버리면 온전한 인증서로 보인다.
+{ head -c 15 "$W/ca.pem"; printf '\0'; tail -c +16 "$W/ca.pem"; } >"$W/nul-ca.pem"
+FAKE=$(m1_fake k14)
+sec_resp "$CA_UID" "$CA_CREATED" "$W/nul-ca.pem" >"$(fk "$FAKE" "$CA_SEC").out"
+run K14 13 "Secret cert-manager/olive-internal-ca-g1의 tls.crt에 NUL 바이트가 있다" "발급 기관 tls.crt의 NUL" -- ca-cert "${M1[@]}"
+no_pem K14p
+read -r ns sec <"$W/leaf1.where"
+{ head -c 15 "$W/leaf1.pem"; printf '\0'; tail -c +16 "$W/leaf1.pem"; } >"$W/nul-leaf.pem"
+FAKE=$(variant k15)
+sec_resp 9d8e7f60-0000-4000-8000-0000000000ff 2026-12-18T07:30:00Z "$W/nul-leaf.pem" >"$(fk "$FAKE" "$(a_sec "$ns" "$sec")").out"
+SUBJ=$SUT
+run K15 13 "Secret $ns/${sec}의 tls.crt에 NUL 바이트가 있다" "leaf tls.crt의 NUL" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
+# K16: 감독이 아닌 leaf의 CA 인증서도 거절한다.
+FAKE=$(variant k16)
+sec_resp 9d8e7f60-0000-4000-8000-0000000000ff 2026-12-18T07:30:00Z "$W/ca.pem" >"$(fk "$FAKE" "$(a_sec "$ns" "$sec")").out"
+run K16 13 "leaf $ns/${sec}의 tls.crt가 CA 인증서다" "감독이 아닌 leaf 자리의 CA 인증서" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
+# K17~K20: grep이 결과를 낸 뒤 2로 끝남. 가짜 grep은 진짜를 돌린 뒤 인자가 GREP_BREAK 글롭에 맞을 때만 2를 낸다.
+mkdir -p "$W/grepshim"
+printf '%s\n' '#!/usr/bin/env bash' "'$(command -v grep)' \"\$@\"" 'rc=$?' '[[ "$*" != $GREP_BREAK ]] || exit 2' 'exit "$rc"' >"$W/grepshim/grep"
+chmod +x "$W/grepshim/grep"
+# grep_case <이름> <GREP_BREAK> <문구> <설명> <status.sh 인자...>
+grep_case() {
+  local name=$1 msg=$3 what=$4
+  export GREP_BREAK=$2
+  shift 4
+  JQSHIM=$W/grepshim
+  run "$name" 11 "$msg" "$what" -- "$@"
+  JQSHIM=
+  no_pem "${name}p"
+}
+FAKE=$(m1_fake k17)
+SUBJ=$SUTM1
+grep_case K17 '-c -- -----BEGIN  /*' "PEM 블록을 세지 못함" "PEM 블록 수를 낸 뒤 2로 끝난 grep" ca-cert "${M1[@]}"
+grep_case K18 '-c -- -----BEGIN CERTIFICATE----- *' "인증서 블록을 세지 못함" "인증서 블록 수를 낸 뒤 2로 끝난 grep" ca-cert "${M1[@]}"
+grep_case K19 '-q PRIVATE KEY */ca-*.pem' "개인 키 모양을 확인하지 못함" "인증서의 키 표식 검사가 2로 끝남" ca-cert "${M1[@]}"
+FAKE=$base
+SUBJ=$SUT
+grep_case K20 '-q PRIVATE KEY * /dev/null' "개인 키 모양을 확인하지 못함" "마지막 키 표식 검사가 2로 끝남" check-secrets "${C[@]}" --expect-fp "$CA_FP"
+export GREP_BREAK=
 SUBJ=$SUT
 
 # ---------------------------------------------------------------------- 세대·남은 발급 기관·승인 규칙·승인 사유(쓰는 절차 조건 3·8·10·11)

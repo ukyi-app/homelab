@@ -76,7 +76,7 @@ class H(http.server.BaseHTTPRequestHandler):
         canned = text("r." + ("nodes" if parts[-1] == "nodes" else parts[3] + "." + parts[5]))
         if not ok(self.path): code, body = "403", "Forbidden"
         elif canned is not None: code, body = canned.split("\n", 1)
-        elif parts[-1] == "nodes": code, body = "200", json.dumps({"kind": "PartialObjectMetadataList", "items": [{"metadata": {"name": "demo-node"}}]})
+        elif parts[-1] == "nodes": code, body = "200", json.dumps({"kind": "PartialObjectMetadataList", "apiVersion": "meta.k8s.io/v1", "metadata": {"resourceVersion": "1"}, "items": [{"metadata": {"name": "demo-node"}}]})
         else: code, body = "404", json.dumps({"kind": "Status", "apiVersion": "v1", "metadata": {}, "status": "Failure", "message": 'secrets "%s" not found' % parts[5], "reason": "NotFound", "details": {"name": parts[5], "kind": "secrets"}, "code": 404})
         if code == "hang":
             log("hanging", "x")
@@ -172,12 +172,16 @@ new cutjson
 resp a.one 404 "$(status_404 . | head -c 120)"
 run N2 11 "a/one: 읽지 못했다(HTTP 404" "잘린 JSON 404" "${D[@]}" a/one
 i=0
-for e in '.details.name = "other"' '.details.kind = "namespaces"' '.reason = "Expired"' '.code = 403' '.kind = "Other"'; do
+for e in '.details.name = "other"' '.details.kind = "namespaces"' '.reason = "Expired"' '.code = 403' '.kind = "Other"' \
+  '.details.group = "example.invalid"' '.status = "Success"' '.apiVersion = "example.invalid/v1"'; do
   i=$((i + 1))
   new "s$i"
   resp a.one 404 "$(status_404 "$e")"
   run "N3-$i" 11 "a/one: 읽지 못했다(HTTP 404" "404 본문이 요청과 다름: $e" "${D[@]}" a/one
 done
+new emptygroup
+resp a.one 404 "$(status_404 '.details.group = ""')"
+run N3c 0 "결과: 모두 없음" "대조군: details.group이 빈 문자열인 NotFound" "${D[@]}" a/one
 new body200
 resp a.one 200 "$(status_404 .)"
 run N4 11 "a/one: 읽지 못했다(HTTP 200" "NotFound 본문이지만 HTTP 200" "${D[@]}" a/one
@@ -213,6 +217,19 @@ new node
 resp nodes 200 '{"kind": "PartialObjectMetadataList", "items": [{"metadata": {"name": "demo-node"}}, {"metadata": {"name": "node-b"}}]}'
 run C3 10 "노드가 demo-node 하나가 아니다" "문맥 이름은 맞고 노드가 다름" "${D[@]}" a/one
 requests C3r "$NODES"
+# node_list <jq 식>: 노드 하나를 담은 목록 응답을 고친 것.
+node_list() { jq -nc '{kind: "PartialObjectMetadataList", apiVersion: "meta.k8s.io/v1", metadata: {resourceVersion: "1"}, items: [{metadata: {name: "demo-node"}}]} | '"$1"; }
+i=0
+for e in '.kind = "Status"' '.items = {a: .items[0]}' '.metadata.continue = "next"'; do
+  i=$((i + 1))
+  new "list$i"
+  resp nodes 200 "$(node_list "$e")"
+  run "C5-$i" 11 "노드를 읽지 못함(HTTP 200, 끝까지 받은 노드 목록이 아니다)" "불완전한 노드 응답: $e" "${D[@]}" a/one
+  requests "C5-${i}r" "$NODES"
+done
+new listend
+resp nodes 200 "$(node_list '.metadata.continue = ""')"
+run C6 0 "결과: 모두 없음" "대조군: continue가 빈 문자열인 목록" "${D[@]}" a/one
 new node403
 resp nodes 403 '{"kind": "Status"}'
 run C4 11 "노드를 읽지 못함(HTTP 403)" "노드 읽기 거절" "${D[@]}" a/one
@@ -233,7 +250,7 @@ bad_arg "사용법" "--cluster 없이 이름만" a/one
 bad_arg "하나 이상" "볼 Secret 없음" "${D[@]}"
 bad_arg "모르는 클러스터: nope" "없는 클러스터" --cluster nope a/one
 bad_arg "값 모양이 아니다" "클러스터 이름에 경로" --cluster ../demo a/one
-for t in noslash /one a/ a/b/c a/.. A/one a/One 'a/one?x' 'a b/one' ''; do
+for t in noslash /one a/ a/b/c a/.. A/one a/One 'a/one?x' 'a b/one' '' a/b..c a/b.-c a/b-.c a.b/one; do
   bad_arg "꼴이 아니다: '$t'" "이름 꼴 '$t'(앞의 맞는 이름도 묻지 않음)" "${D[@]}" a/one "$t"
 done
 new env

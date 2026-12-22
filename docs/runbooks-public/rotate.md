@@ -473,15 +473,19 @@ bash tools/olive-pki/status.sh targets --cluster vm
 bash tools/olive-pki/status.sh check --cluster vm --expect-fp <승인한 발급 기관 SHA256 지문>
 # 3) Secret 단건 읽기(관리자 승인 뒤): 조건 2·7, 쓰는 절차 조건 3·10(세대별 UID·생성 시각·지문·공개 키)을 더한다
 bash tools/olive-pki/status.sh check-secrets --cluster vm --expect-fp <승인한 발급 기관 SHA256 지문>
-# 신뢰 묶음에 넣을 인증서 읽기(Secret 둘, 관리자 승인 뒤): 지금 서명하는 발급 기관의 subject·만료·지문과 PEM 한 장을 낸다
-bash tools/olive-pki/status.sh ca-cert --cluster vm
+```
+
+**묶음이 빈 클러스터에서만** 쓰는 명령이 하나 더 있다. 신뢰 묶음에 넣을 인증서를 읽는다(Secret 둘, 관리자 승인 뒤). 지금 서명하는 발급 기관의 subject·만료·지문과 PEM 한 장을 낸다.
+
+```bash
+bash tools/olive-pki/status.sh ca-cert --cluster <클러스터>
 ```
 
 - **기대 결과:** 종료 코드 0. `targets`는 `결과: 같음`, `check`는 `결과: 통과(읽은 Secret 0개)`, `check-secrets`는 `읽은 Secret <세대 수 + leaf 수>개`(VM: `generations`의 세대마다 발급 기관 Secret 하나와 leaf 다섯. 세대 [1, 2]면 7개)와 `결과: 통과`로 끝난다. 0이 아니면 코드가 원인이다(스크립트 머리의 종료 코드 표). 읽기 실패는 11, 렌더와 다른 발급 기관·Certificate는 19, 렌더와 다른 신뢰 묶음 ConfigMap(빠짐·더함·내용)은 17이다. 23은 두 자리에서 난다. 첫 Secret 요청 전 대조(승인 목록 = 렌더 = 실제)에서 나면 Secret을 하나도 읽지 않은 것이고, 다 읽은 뒤 대조(읽은 목록 = 승인 목록)에서 나면 메시지가 "다 읽은 뒤 대조"로 시작하고 이미 읽은 목록을 낸다.
 - **세대·승인 규칙 확인(쓰는 절차 조건 3·8·10·11):** `check`는 올리브 ClusterIssuer와 `cert-manager` 네임스페이스의 올리브 발급 기관 Certificate 목록이 렌더와 같은지(남은 옛 세대는 19. 라벨이 지워져도 라벨 쌍, 세대 이름 꼴, CA Secret 이름 중 하나가 맞으면 올리브 것으로 보고, 그래서 ClusterIssuer는 라벨로 거르지 않은 클러스터 전체 목록을 읽는다), 올리브 ClusterIssuer를 고르는 승인 규칙(라벨 없는 규칙과 와일드카드 포함)의 이름과 `spec.selector.issuerRef`가 렌더와 같은지(26), leaf마다 최신 CertificateRequest의 Approved 사유가 `policy.cert-manager.io`인지 본다. 최신은 그 Certificate UID를 소유자로 가리키는 요청 가운데 주석 `cert-manager.io/certificate-revision`이 가장 큰 것이고, 그 요청이 지금 세대 ClusterIssuer(이름·kind, `issuerRef.group`은 생략·빈 값이면 `cert-manager.io`)의 요청이어야 하고, 그 리비전이 Certificate의 `status.revision`(발급을 마친 리비전)보다 작지 않아야 한다. 다른 승인자의 승인은 27, 거절은 28, Approved·Denied 조건이 없음은 29다(맞는 규칙이 없을 때도, 아직 처리 전이거나 플러그인이 멈췄을 때도 같은 모양이라 원인은 이벤트로 가린다). 최신을 정할 수 없음(요청 없음, 최대 리비전의 요청이 여러 개), 최신이 지금 세대의 요청이 아님, 최신이 발급 리비전보다 오래됨(발급 리비전 없음 포함)은 30이다. `check-secrets`는 렌더의 모든 세대 발급 기관 Secret을 단건 GET으로 한 번씩 읽어, 같은 응답에서 세대마다 UID·생성 시각·인증서 지문·공개 키(SPKI) SHA-256을 내고, 세대끼리 공개 키가 같으면 24, 렌더의 세대 Secret이 없으면(NotFound) 25, 그 밖의 읽기 실패는 11로 멈춘다. 공개 키가 다르다는 것만으로 새로 만든 키라는 증거는 아니므로(조건 10), 낸 UID·생성 시각을 교체 시작 기록과 대조한다. **세대를 더하거나 빼는 PR은 `status.sh`의 `approved_secrets`도 같은 PR에서 바꾼다.** 렌더의 세대 Secret이 승인 목록과 다르면 ci 단계 `olive-pki status`(23)가 실패한다.
 - **대상 고정:** 대상 신원은 `--git-ref`가 아니라 스크립트가 든 작업 트리의 `host/clusters/<클러스터>.env`에서 읽는다. 그 파일은 셸로 실행하지 않고 `KEY="리터럴"` 줄만 읽는다(치환식·중복이면 20). 첫 원격 호출 전에 kubeconfig의 API 주소가 저장소 값으로 만든 기대 주소(VM은 `https://<vm.env NODE_IP>:6443`, [vm.md](vm.md) 3절)와 같은지, 다른 클러스터 kubeconfig의 주소와 다른지 보고, 모든 호출에 기대 주소와 context(`KUBE_CONTEXT`)를 넘긴다. 노드가 그 파일의 `NODE_NAME` 하나가 아니면 10으로 멈춘다.
 - **운영은 거절한다(10).** 운영 kubeconfig의 주소는 호스트(`127.0.0.1`)와 운영자 기기(MagicDNS 이름, 저장소 밖)가 달라 저장소 값으로 기대 주소를 정할 수 없다. 그래서 `check`·`check-secrets`·`ca-cert --cluster prod`는 kubeconfig를 읽기 전에 10으로 멈춘다. 운영을 켜는 PR이 기대 주소 규칙(`status.sh`의 `expected_server`)과 승인 목록을 함께 더하고 관리자 승인을 받는다.
-- **`ca-cert`는 신뢰 묶음이 아직 빈 클러스터에서 쓴다.** 대상 고정, 승인 목록·렌더·실제 대조, Secret 읽기는 `check-secrets`와 같고, 읽는 Secret은 지금 서명하는 발급 기관과 감독 leaf 둘이다. 감독 leaf가 그 발급 기관으로 검증된 뒤에만 PEM을 낸다. **승인 지문이나 신뢰 묶음과는 대조하지 않는다.** 낸 지문을 관리자가 승인하고 묶음에 넣은 뒤 `check-secrets`로 확인한다.
+- **`ca-cert`는 신뢰 묶음이 아직 빈 클러스터에서만 쓴다.** `--git-ref` 렌더에 신뢰 묶음이 있으면 클러스터에 닿기 전에 19로 거절한다. **함정: 이 검사는 고른 Git 렌더만 본다. 실제 클러스터에 묶음이 없다는 뜻은 아니다.** 있는 묶음은 승인 지문을 넣은 `check-secrets`로 확인한다. 클러스터를 다시 만든 뒤처럼 Git 묶음이 옛 발급 기관의 것이어도 `ca-cert`는 거절한다. 대상 고정, 발급 기관 Certificate 대조, 승인 목록·렌더·실제 대조, Secret 읽기는 `check-secrets`와 같고, 읽는 Secret은 지금 서명하는 발급 기관과 감독 leaf 둘이다. 감독 leaf가 그 발급 기관으로 검증된 뒤에만 PEM을 낸다. **승인 지문과는 대조하지 않는다.** 낸 지문을 관리자가 승인하고 묶음에 넣은 뒤 `check-secrets`로 확인한다.
 - **`check`는 Secret을 요청하지 않는다.** 발급 기관의 남은 기간은 발급 기관 Certificate의 `status.notAfter`로 본다.
 - **`check-secrets`와 `ca-cert`는 관리자 승인을 받고 돌린다. 운영에서 돌리는 것도 매번 관리자 승인이 든다.** 읽는 Secret은 `status.sh`의 `approved_secrets` 목록의 단건 GET뿐이고, 그 목록·렌더의 대상·실제 대상이 셋 다 같을 때만 읽는다. Secret 목록은 어떤 꼴로도 요청하지 않는다. **함정: `-o jsonpath`로 `tls.crt`만 골라도 kubectl은 Secret 전체(`tls.key` 포함)를 받는다(조건 7).** 스크립트는 키를 출력·저장하지 않지만 키는 kubectl 메모리까지 온다. 운영은 인증서 선언이 꺼져 있어 렌더에 leaf가 없고 승인 목록도 비어 있다. **함정: kuberc가 `allow-missing-template-keys`를 끄면 `tls.crt`가 없는 Secret에서 kubectl이 오류 진단에 객체 전체를 낸다.** 스크립트는 누락 허용을 명시하고 Secret 요청의 kubectl 오류 출력을 버려 자체 메시지만 낸다. 차트·클러스터 값이 바뀌어 승인 목록과 렌더가 갈라지면 ci 단계 `olive-pki status`가 실패한다.
 
