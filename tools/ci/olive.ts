@@ -59,6 +59,8 @@ export type OliveInput = { targets: any; charts: Record<string, Doc[]>; chartRen
 
 // 빈 문자열도 생략과 같다. Argo CD는 namespaced 리소스의 빈 namespace를 Application destination으로 채운다(v3.6.6 controller/state.go).
 const nsOf = (d: Doc): string | undefined => d.obj.metadata?.namespace || d.ns;
+// namespace를 생략한 문서를 Application이 채울 ns로 적는 id. id만 쓰면 어느 ns의 문서인지 보이지 않는다.
+const idInNs = (d: Doc) => id({ ...d, obj: { ...d.obj, metadata: { ...d.obj.metadata, namespace: nsOf(d) } } });
 const isString = (v: unknown): v is string => typeof v === "string";
 
 // 렌더 출처에서 그 문서를 낸 Application·클러스터·source path. cluster가 없으면 배포되지 않는 렌더(차트 시험 값, 남은 kustomization)다.
@@ -725,6 +727,9 @@ const socketMessage = (e: any[]) =>
 //     그 대상·store·키를 여기에 명시해 늘린다. 이름만 다른 ExternalSecret을 허용하면 위 정규화 함정으로 폴더 경계가 사라진다.
 //   - 끈 렌더(복구 스위치 externalSecrets.enabled=false): 이 차트의 store·ExternalSecret이 0개, 실행기 ns의 ExternalSecret도 0개다.
 //     같은 이름 Secret은 사람이 손으로 만든다(restore.md 3절 U40). 볼륨은 스위치와 상관없이 olive-executor-split이 본다.
+//   - 감독 ns와 장부 사본 ns에 열린 store는 표의 store(감독 infisical-olive, 사본 infisical-olive-ledger-copy) 하나씩뿐이고, 감독 ns에 다른 출처의
+//     ExternalSecret은 0개다. 스위치·사본·올리브 전체가 꺼진 렌더도 같다(켜는 순간 열린 채로 생긴다). 이 차트가 감독 ns에 내는 ExternalSecret의
+//     표는 olive-supervisor-env, 사본 ns의 문서 표는 olive-ledger-copy가 본다.
 // 켬·끔은 문서 개수가 아니라 렌더에 넣은 값으로 정한다. 문서로 정하면 ExternalSecret 생성이 빠진 렌더가 store 검사까지 건너뛴다.
 // 배포 렌더는 실제(REAL)·강제(FORCED)를 따로, 각각 그 렌더의 값과 문서로 판정한다. 문서를 합치면 정상 store가 둘로 세어지고, 한쪽만 보면 다른
 // 쪽에만 있는 store·ExternalSecret을 놓친다. 위반도 렌더마다 그대로 내고 where 앞에 렌더 이름을 붙인다. 같은 문서가 두 렌더에 있으면 두 건이다.
@@ -741,7 +746,7 @@ function checkExecutorKey(targets: Target[], charts: Record<string, Doc[]>, depl
     const get = u.deployed === undefined ? renderValues(u.where, deployed)?.get : clusterValues(u.deployed.cluster, deployed, u.deployed.variant);
     const real = u.deployed?.variant === REAL;
     // 실제 렌더에 소유 Application이 없으면 올리브 전체가 꺼진 클러스터다. 감독 store를 요구하지 않고 다른 출처의 store·ExternalSecret만 본다.
-    return executorKeyViolations(u, all.filter((t) => !targetOff(t, get)), real && get === undefined ? undefined : sup, all.filter((t) => targetOff(t, get)), get !== undefined);
+    return executorKeyViolations(u, all.filter((t) => !targetOff(t, get)), sup, all.filter((t) => targetOff(t, get)), get !== undefined, !(real && get === undefined));
   });
 }
 
@@ -886,11 +891,11 @@ const sameKindAs = (c: string, a: string) => (/[a-z]/.test(a) ? /[a-z]/.test(c) 
 // off: 이 렌더에서 끈 작업자 실행기·세션. 자기 store·ES는 요구하지 않고, 그 ns에 열린 store(감독 store 포함)와 그 ns의 ExternalSecret이 0개인지 본다.
 // valuesKnown: 렌더 값을 읽었는지. false면 소유 Application을 읽지 못해 끔으로 본 것이라(누락은 olive-ignore-differences가 낸다)
 //   이 차트 자신의 store·ES는 끈 대상 검사에서 빼고, 감독 store 조건은 감독 store 검사가 직접 낸다.
-function executorKeyViolations(u: KeyUnit, executors: Target[], sup: Target | undefined, off: Target[] = [], valuesKnown = true): Violation[] {
+// needSupStore: 이 렌더에 감독 store를 요구하는지. false면(올리브 전체가 꺼진 렌더) 감독 ns에 열린 store는 이름과 상관없이 표 밖이다.
+function executorKeyViolations(u: KeyUnit, executors: Target[], sup: Target | undefined, off: Target[] = [], valuesKnown = true, needSupStore = true): Violation[] {
   const out: Violation[] = [];
   const push = (where: string, message: string) => out.push({ rule: "olive-executor-key", where, message });
-  // namespace를 생략한 ExternalSecret은 Application이 채울 ns로 적는다. id만 쓰면 어느 실행기의 문서인지 보이지 않는다.
-  const label = (d: Doc) => id(d.obj.kind === "ExternalSecret" ? { ...d, obj: { ...d.obj, metadata: { ...d.obj.metadata, namespace: nsOf(d) } } } : d);
+  const label = (d: Doc) => (d.obj.kind === "ExternalSecret" ? idInNs(d) : id(d));
   // 문서 출처에는 클러스터만 있고 어느 배포 렌더인지는 없다. 차트 ci 렌더는 출처가 곧 렌더 이름이다.
   const pushDoc = (d: Doc, message: string) => push(u.deployed ? `${u.where} ${label(d)}` : label(d), message);
   const counted = (docs: Doc[]) => `${docs.length}개${docs.length > 0 ? `: ${docs.map(label).join(", ")}` : ""}`;
@@ -901,7 +906,7 @@ function executorKeyViolations(u: KeyUnit, executors: Target[], sup: Target | un
   if (!u.enabled) {
     const left = u.docs.filter((d) => u.owned(d) && (d.obj.kind === "ClusterSecretStore" || d.obj.kind === "ExternalSecret"));
     if (left.length > 0) push(u.where, `복구 스위치(externalSecrets.enabled)를 끈 렌더에 이 차트의 store·ExternalSecret이 ${left.length}개 있다(${left.map(label).join(", ")}). 끄면 0개다(같은 이름 Secret은 사람이 만든다)`);
-  } else if (sup) {
+  } else if (sup && needSupStore) {
     // 켠 렌더에서는 출처와 상관없이 이름으로 모은다. 다른 차트가 같은 이름으로 감독 ns를 막은 store를 내도 클러스터의 store는 하나다.
     // 실행기 ns에 열린 경우는 아래 실행기별·끈 대상별 검사가 낸다(원인 하나에 위반 하나). 그 검사가 건너뛰는 문서(offSkips)는 여기서 낸다.
     const supStores = stores.filter((d) => d.obj.metadata?.name === SUPERVISOR_STORE);
@@ -912,6 +917,23 @@ function executorKeyViolations(u: KeyUnit, executors: Target[], sup: Target | un
       if (!same(conds, [{ namespaces: [sup.namespace] }]) && !reportedBy.some((t) => storeOpensTo(conds, t.namespace))) {
         pushDoc(s, `감독 store ${SUPERVISOR_STORE}의 conditions(${show(conds)})가 [{namespaces: [${sup.namespace}]}]가 아니다(감독 ns 하나만 계정·서명 키 폴더를 읽는다)`);
       }
+    }
+  }
+  // conditions가 정해진 ns 하나인지 이름으로 이미 견주는 store. 감독 store는 위에서, 켠 실행기의 전용 store는 아래에서 낸다(원인 하나에 위반 하나).
+  const pinned = new Set(u.enabled ? [...(sup && needSupStore ? [SUPERVISOR_STORE] : []), ...executors.map(effectKeyStore)] : []);
+  const guarded: [string, string, string][] = [...(sup ? [["감독 ns", sup.namespace, SUPERVISOR_STORE] as [string, string, string]] : []), ["장부 사본 ns", LEDGER_COPY_NS, LEDGER_COPY_STORE]];
+  for (const s of stores) {
+    const name = s.obj.metadata?.name;
+    // 이 차트의 사본 store는 olive-ledger-copy가, 복구 스위치를 끈 렌더에 남은 이 차트 store는 위의 스위치 검사가 낸다.
+    if (pinned.has(name) || (u.owned(s) && (!u.enabled || name === LEDGER_COPY_STORE))) continue;
+    for (const [what, ns, table] of guarded) {
+      const why = storeOpensTo(s.obj.spec?.conditions, ns);
+      if (why) pushDoc(s, `store ${name}가 ${what} ${ns}에 열려 있다(${why}). 이 ns에 여는 store는 ${OLIVE_CHART}의 ${table} 하나뿐이다`);
+    }
+  }
+  if (sup) {
+    for (const es of u.docs.filter((d) => d.obj.kind === "ExternalSecret" && nsOf(d) === sup.namespace && !u.owned(d))) {
+      pushDoc(es, `감독 ns ${sup.namespace}에 다른 출처의 ExternalSecret이 있다(target ${show(esTarget(es))}). 감독 ns의 ExternalSecret은 ${OLIVE_CHART}만 낸다(서명 키·계정 Secret을 덮거나 감독 store로 계정 폴더를 읽는다)`);
     }
   }
   for (const t of off) {
@@ -1910,8 +1932,9 @@ function clusterWiringTests(base: OliveInput): string[] {
 //   마운트: 목록 전체가 표와 같다. 항목의 칸은 name·mountPath·readOnly(생략은 false)뿐이고 subPath는 결과 마운트의 results만 받는다
 //     (subPathExpr 등은 폴더 자리를 파일 하나로 바꾸거나 필수 파일을 가린다).
 //   볼륨: 이름마다 하나이고 내용이 표와 같다. Secret 모드는 십진 288(0440, fsGroup 65532로 읽는다), 신뢰 ConfigMap은 292(0444).
-//   생산자: 복구 스위치가 켠 렌더에서 감독 ns의 ExternalSecret이 표의 셋(현관 켬이면 넷)과 같다(store infisical-olive, target 이름 = 볼륨의 secretName,
-//     data의 Secret 키 = 볼륨 items의 key). 끈 렌더의 0개는 olive-executor-key가 본다(같은 이름 Secret은 사람이 만든다).
+//   생산자: 복구 스위치가 켠 렌더에서 이 차트가 감독 ns에 낸 ExternalSecret이 표의 셋(현관 켬이면 넷)과 같다(store infisical-olive, target 이름 = 볼륨의
+//     secretName, data의 Secret 키 = 볼륨 items의 key). 끈 렌더의 0개와 다른 출처가 낸 것은 olive-executor-key가 본다(끈 렌더의 같은 이름 Secret은
+//     사람이 만든다).
 // 렌더마다 다른 칸(등록표 키, 클러스터 이름, 계정 별칭, 장부 경로, pki 켬, 신뢰 묶음, 직접 준 TLS Secret)은 그 렌더에 넣은 값에서 얻는다:
 // 차트 ci 렌더는 values.yaml + ci 파일, 켠 root 렌더는 values.yaml + Application의 valueFiles·valuesObject + RENDER_FILL(빈 칸만).
 // TLS 볼륨·마운트는 값이 TLS Secret을 정할 때(pki 켬이면 olive-tls, 끄면 supervisor.tls.secretName), 신뢰는 pki 켬과 묶음이 있을 때 있어야 한다.
@@ -2996,6 +3019,7 @@ function checkSupervisorAdmin(targets: Target[], charts: Record<string, Doc[]>, 
 //     같은 맥락의 platform/sandbox 렌더(egress/egress-proxy)와 같다. 두 차트가 helper를 함께 쓰지 못해 따로 적은 사본이라서다.
 //   - 들어오는 길: 세션 대상(targets.yaml kind session)의 ns와 그 olive.selectorLabels 파드에서 프록시 포트 하나뿐이다.
 //   - 자리: ns olive-egress에는 Namespace(PSA restricted)·ConfigMap·Deployment·Service·NetworkPolicy 둘(default-deny, egress-proxy)만 있다.
+//     이 차트만 낸다. 프록시가 꺼진 렌더와 올리브 전체가 꺼진 클러스터에서도 다른 출처의 문서는 종류와 이름에 상관없이 0개다.
 //     Service의 clusterIP는 같은 맥락의 다른 Service 주소와 겹치지 않는다(겹치면 생성이 실패한다).
 //   - 차트 기본값 sessionEgress.enabled는 false다(root가 넘기지 않는 클러스터가 모두 켜지지 않게).
 const SESSION_EGRESS_RULE = "olive-session-egress";
@@ -3072,7 +3096,12 @@ export function checkSessionEgress(targets: Target[], charts: Record<string, Doc
   const wantHosts = [...SESSION_EGRESS_HOSTS].sort();
   let onInCi = 0;
   for (const u of sessionEgressUnits(charts, deployed)) {
-    const mine = u.olive.filter((d) => nsOf(d) === SESSION_EGRESS_NS || (d.obj.kind === "Namespace" && d.obj.metadata?.name === SESSION_EGRESS_NS));
+    const inNs = (d: Doc) => nsOf(d) === SESSION_EGRESS_NS || (d.obj.kind === "Namespace" && d.obj.metadata?.name === SESSION_EGRESS_NS);
+    const mine = u.olive.filter(inNs);
+    // 아래 개수 검사와 합치지 않는다. 합치면 프록시가 꺼진 렌더의 문서 하나가 빠진 프록시 문서 여섯의 위반까지 낸다.
+    for (const d of u.others.filter((x) => inNs(x) && sourceOf(x.origin).path !== OLIVE_CHART)) {
+      push(`${u.where} ${d.obj.kind === "Namespace" ? id(d) : idInNs(d)}`, `${SESSION_EGRESS_NS}에 다른 출처의 문서가 있다. 이 ns의 문서는 ${OLIVE_CHART}만 낸다(프록시 ns에 자격이나 표 밖 문서를 두지 않는다)`);
+    }
     if (mine.length === 0) continue;
     if (!deployedDoc(mine[0])) onInCi++;
     const one = (gk: string, name: string) => {
@@ -5064,7 +5093,7 @@ function executorKeyTests(base: OliveInput): string[] {
           origin: STORES_PROD,
           obj: { ...structuredClone(EXTRA_STORE), metadata: { name: "ci-posix-class" }, spec: { ...structuredClone(EXTRA_STORE.spec), conditions: [{ namespaceRegexes: ["[[:lower:]]"] }] } },
         }),
-      prodExecutorNs.map(posixOpen),
+      [...prodExecutorNs.map(posixOpen), ...["감독 ns olive-control", "장부 사본 ns olive-ledger-copy"].map((at) => `store ci-posix-class가 ${at}에 열려 있다(namespaceRegexes "[[:lower:]]": 이 검사가 풀지 않는 정규식 문법이다`)],
     ],
   ];
   const compare = (name: string, got: Violation[], want: string[]) => {
@@ -5187,6 +5216,19 @@ function syntheticKeyTests(base: OliveInput, offObjs: any[], residual: Doc | und
   // 두 렌더에 서로 다른 문서가 하나씩 샌다. 문구가 같아도 렌더마다 한 건이고, 한쪽이 다른 쪽을 가리지 않는다.
   const CI_OTHER = "ci-other[ci]:platform/ci-other";
   const openTo = (name: string, ns: string, origin = CI_STORES): Doc => ({ origin, obj: { ...EXTRA_STORE, metadata: { name }, spec: { ...EXTRA_STORE.spec, conditions: [{ namespaces: [ns] }] } } });
+  // 감독 ns·장부 사본 ns는 켬·끔 없이 본다. 복구 스위치를 끈 렌더, 올리브가 없는 렌더에서도 다른 출처의 것은 렌더마다 한 건이다.
+  // 감독 store와 이름이 같은 store: 켠 렌더에서는 개수 검사가 내고, 끈 렌더와 올리브가 없는 렌더에는 그 검사가 없다.
+  const supEs = (name: string, explicit = true): Doc => ({ origin: CI_OTHER, ns: "olive-control", obj: { apiVersion: "external-secrets.io/v1", kind: "ExternalSecret", metadata: explicit ? { name, namespace: "olive-control" } : { name }, spec: {} } });
+  const supEsHit = (render: string, name: string): KeyWant => [`${render} ci-other[ci]:platform/ci-other ExternalSecret/olive-control/${name}`, "감독 ns olive-control에 다른 출처의 ExternalSecret이 있다"];
+  const openHit = (render: string, name: string, at: string): KeyWant => [`${render} external-secrets-stores[ci]:platform/external-secrets ClusterSecretStore/${name}`, `store ${name}가 ${at}에 열려 있다(`];
+  for (const [state, docs] of [["켠", on], ["복구 스위치를 끈", off], ["올리브가 없는", []]] as [string, Doc[]][]) {
+    // 표의 이름과 같은 ExternalSecret, ns를 Application이 채운 ExternalSecret도 다른 출처면 걸린다.
+    runReal(`${state} 실제 렌더의 감독 ns에 다른 출처의 ExternalSecret`, [...docs, supEs("olive-signing-key")], on, [supEsHit("root[ci]", "olive-signing-key")]);
+    runReal(`${state} 실제 렌더와 켠 root 렌더의 감독 ns에 다른 출처의 ExternalSecret`, [...docs, supEs("ci-real")], [...on, supEs("ci-forced", false)], [supEsHit("root[ci]", "ci-real"), supEsHit("root+켬[ci]", "ci-forced")]);
+    runReal(`${state} 실제 렌더의 감독 ns·사본 ns에 다른 이름의 store`, [...docs, openTo("ci-sup", "olive-control"), openTo("ci-copy", "olive-ledger-copy")], on, [openHit("root[ci]", "ci-sup", "감독 ns olive-control"), openHit("root[ci]", "ci-copy", "장부 사본 ns olive-ledger-copy")]);
+    if (docs !== on) runReal(`${state} 실제 렌더에 다른 출처의 ${SUPERVISOR_STORE}`, [...docs, openTo(SUPERVISOR_STORE, "olive-control")], on, [openHit("root[ci]", "infisical-olive", "감독 ns olive-control")]);
+  }
+  runReal("복구 스위치를 끈 강제 렌더의 감독 ns에 다른 출처의 ExternalSecret과 store", on, [...off, supEs("ci-forced"), openTo("ci-sup", "olive-control")], [supEsHit("root+켬[ci]", "ci-forced"), openHit("root+켬[ci]", "ci-sup", "감독 ns olive-control")]);
   runReal("이름만 다른 store", [...on, openTo("ci-real", "olive-reader")], [...on, openTo("ci-forced", "olive-reader")], [
     ["root[ci] external-secrets-stores[ci]:platform/external-secrets ClusterSecretStore/ci-real", "store ci-real가 실행기 ns olive-reader에 열려 있다("],
     ["root+켬[ci] external-secrets-stores[ci]:platform/external-secrets ClusterSecretStore/ci-forced", "store ci-forced가 실행기 ns olive-reader에 열려 있다("],
@@ -6156,6 +6198,9 @@ function workerOffMutationTests(base: OliveInput, tag: string, docs: Doc[], onPr
   const reader = workers.find((t) => t.id === "reader") ?? workers[0];
   const sessionTarget = targetList(base.targets).find((t) => t.kind === SESSION_KIND && t.declaredBy === OLIVE_CHART);
   if (!sessionTarget) return [`${OLIVE_TARGETS_FILE}에 platform/olive의 세션 줄이 없다(이 시험의 전제)`];
+  const FOREIGN = "external-secrets-stores[prod]:platform/external-secrets";
+  const addDoc = (d: Doc) => (ds: Doc[]) => ds.push(structuredClone(d)) > 0;
+  const foreignStore = (name: string, namespaces: string[]): Doc => ({ origin: FOREIGN, obj: { ...EXTRA_STORE, metadata: { name }, spec: { ...EXTRA_STORE.spec, conditions: [{ namespaces }] } } });
   const addForeignEs = (t: Target) => (ds: Doc[]) => {
     ds.push({
       origin: "external-secrets-stores[prod]:platform/external-secrets",
@@ -6355,6 +6400,23 @@ function workerOffMutationTests(base: OliveInput, tag: string, docs: Doc[], onPr
           ["끈 세션 ns에 다른 출처의 ExternalSecret", addForeignEs(sessionTarget), [["olive-executor-key", "세션을 끈 렌더의 실행기 ns olive-session에 ExternalSecret이 있다", "external-secrets-stores[prod]:platform/external-secrets ExternalSecret/olive-session/ci-foreign"]], EACH_AND_TOGETHER],
         ] as typeof cases)
       : []),
+    // 감독·출구 프록시·장부 사본 ns. 단계마다 프록시와 사본이 켜졌든 꺼졌든 같은 결과다.
+    ["감독 ns에 다른 출처의 ExternalSecret", addForeignEs(sup), [["olive-executor-key", "감독 ns olive-control에 다른 출처의 ExternalSecret이 있다", `${FOREIGN} ExternalSecret/olive-control/ci-foreign`]], EACH_AND_TOGETHER],
+    ["출구 프록시 ns에 다른 출처의 ExternalSecret", addForeignEs({ ...sup, namespace: "olive-egress" }), [[SESSION_EGRESS_RULE, "olive-egress에 다른 출처의 문서가 있다", `${FOREIGN} ExternalSecret/olive-egress/ci-foreign`]], EACH_AND_TOGETHER],
+    [
+      "출구 프록시 ns에 다른 출처가 표와 같은 이름으로 낸 ConfigMap",
+      addDoc({ origin: FOREIGN, ns: "olive-egress", obj: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: "egress-proxy" }, data: {} } }),
+      [[SESSION_EGRESS_RULE, "olive-egress에 다른 출처의 문서가 있다", `${FOREIGN} ConfigMap/olive-egress/egress-proxy`]],
+      EACH_AND_TOGETHER,
+    ],
+    ["감독 ns에 다른 이름의 store", addDoc(foreignStore("ci-sup", ["olive-control"])), [["olive-executor-key", "store ci-sup가 감독 ns olive-control에 열려 있다(", `${FOREIGN} ClusterSecretStore/ci-sup`]], EACH_AND_TOGETHER],
+    ["장부 사본 ns에 다른 이름의 store", addDoc(foreignStore("ci-copy", ["olive-ledger-copy"])), [["olive-executor-key", "store ci-copy가 장부 사본 ns olive-ledger-copy에 열려 있다(", `${FOREIGN} ClusterSecretStore/ci-copy`]], EACH_AND_TOGETHER],
+    [
+      "장부 사본 ns에 다른 출처가 사본 store와 같은 이름으로 연 store",
+      addDoc(foreignStore("infisical-olive-ledger-copy", ["olive-ledger-copy"])),
+      [["olive-executor-key", "store infisical-olive-ledger-copy가 장부 사본 ns olive-ledger-copy에 열려 있다(", `${FOREIGN} ClusterSecretStore/infisical-olive-ledger-copy`]],
+      EACH_AND_TOGETHER,
+    ],
     [
       "감독에 끈 실행기의 프로필 칸",
       (ds) => {
@@ -6408,6 +6470,14 @@ function workerOffMutationTests(base: OliveInput, tag: string, docs: Doc[], onPr
       const got = allChecks(input).filter((v) => !pairs(v));
       if (!keyHitsAre(got, want)) bad.push(`${tag} 실제 올리브 꺼짐·${worker} ${name}: 기대 ${JSON.stringify(want)}, 실제 ${JSON.stringify(got.map(fmt))}`);
     }
+  }
+  // 올리브 전체가 꺼진 실제 렌더에도 출구 프록시 ns의 다른 출처 문서는 남으면 안 된다(감독·사본 ns는 합성 클러스터 시험이 본다).
+  for (const into of [[REAL], [REAL, FORCED]]) {
+    const deployed: Record<string, Doc[]> = { [REAL]: structuredClone(realOff), [FORCED]: structuredClone(docs) };
+    for (const v of into) addForeignEs({ ...sup, namespace: "olive-egress" })(deployed[v]);
+    const got = allChecks(flatInput({ ...structuredClone(base), deployed, keySwitch: renderedKeySwitch(docs) })).filter((v) => !pairs(v));
+    const want = into.map((v) => `${v}[prod] ${FOREIGN} ExternalSecret/olive-egress/ci-foreign`);
+    if (got.length !== want.length || !want.every((w) => got.filter((v) => v.rule === SESSION_EGRESS_RULE && v.where === w).length === 1)) bad.push(`${tag} 실제 올리브 꺼짐·출구 프록시 ns의 다른 출처 ExternalSecret(${into.join("·")}): 기대 ${JSON.stringify(want)}, 실제 ${JSON.stringify(got.map(fmt))}`);
   }
   return bad;
 }
