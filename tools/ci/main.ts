@@ -160,6 +160,13 @@ function frontRawRenders(): Violation[] {
     if (attachErrors(docs, want).length === 0) v(`변이 ${name}`, "봇 원문 붙음 판정이 걸리지 않았다");
   }
 
+  // 표 밖 클러스터의 이름과 기대 문구(원문 PVC, 정리 CronJob). ci-unlisted는 표에 들어갈 일이 없는 가짜 이름이라 늘 본다. 운영은 표에 없을 때만
+  // 실제 이름으로도 본다. 가짜 이름만 쓰면 검사가 운영을 예외로 허용해도 드러나지 않고, 표에 든 운영에서는 다른 위반이 난다.
+  const offTable: [string, string, string][] = [
+    ["ci-unlisted", "ci-unlisted에는 현관 원문 리소스를 두지 않는다", "ci-unlisted에서 현관 원문 볼륨·env를 가리킨다"],
+    ...(prodRaw ? [] : [["prod", "prod에는 현관 원문 리소스를 두지 않는다", "prod에서 현관 원문 볼륨·env를 가리킨다"] as [string, string, string]]),
+  ];
+
   // 변이: 각 변이가 front-raw 위반으로 걸려야 한다. 검사가 조용히 빠지면 여기서 드러난다.
   const mutants: [string, (docs: Doc[]) => void, string][] = [
     ["env 두 값 바꾸기", (docs) => {
@@ -172,11 +179,10 @@ function frontRawRenders(): Violation[] {
       s.volumes = s.volumes.filter((x: any) => x?.name !== "claim-front-raw-copy");
       for (const c of s.containers) c.volumeMounts = (c.volumeMounts ?? []).filter((m: any) => m?.name !== "claim-front-raw-copy");
     }, "front-raw-copy가 없다"],
-    // 표 밖 클러스터는 표에 들어갈 일이 없는 가짜 이름으로 만든다. 실제 클러스터 이름이면 그 클러스터가 표에 들어가는 날 다른 위반이 난다.
-    ["표 밖 클러스터 렌더에 원문 PVC", (docs) => {
+    ...offTable.map(([c, want]): [string, (docs: Doc[]) => void, string] => [`표 밖 클러스터(${c}) 렌더에 원문 PVC`, (docs) => {
       const pvc = of(docs, "vm").find((d) => d.obj.kind === "PersistentVolumeClaim" && d.obj.metadata?.name === "front-raw")!;
-      docs.push({ ...structuredClone(pvc), origin: pvc.origin.replace("[vm]", "[ci-unlisted]") });
-    }, "ci-unlisted에는 현관 원문 리소스를 두지 않는다"],
+      docs.push({ ...structuredClone(pvc), origin: pvc.origin.replace("[vm]", `[${c}]`) });
+    }, want]),
     ["사본 PV가 주 폴더를 가리킴", (docs) => {
       const pv = of(docs, "vm").find((d) => d.obj.kind === "PersistentVolume" && d.obj.metadata?.name === "homelab-bot-front-raw-copy")!;
       pv.obj.spec.local.path = FRONT_RAW[0].hostPath;
@@ -185,10 +191,10 @@ function frontRawRenders(): Violation[] {
   // 정리 CronJob 변이는 실제 렌더한 CronJob에 건다(정책 fixture와 달리 템플릿이 내는 모양 그대로).
   const purgeSpec = (docs: Doc[]) => purgeJobs(docs, "vm")[0].obj.spec.jobTemplate.spec.template.spec;
   const purgeMutants: [string, (docs: Doc[]) => void, string][] = [
-    ["표 밖 클러스터 렌더에 정리 CronJob", (docs) => {
+    ...offTable.map(([c, , want]): [string, (docs: Doc[]) => void, string] => [`표 밖 클러스터(${c}) 렌더에 정리 CronJob`, (docs) => {
       const job = purgeJobs(docs, "vm")[0];
-      docs.push({ ...structuredClone(job), origin: job.origin.replace("[vm]", "[ci-unlisted]") });
-    }, "ci-unlisted에서 현관 원문 볼륨·env를 가리킨다"],
+      docs.push({ ...structuredClone(job), origin: job.origin.replace("[vm]", `[${c}]`) });
+    }, want]),
     ["정리 파드에 fsGroup", (docs) => { purgeSpec(docs).securityContext.fsGroup = 65532; }, "fsGroup"],
     ["정리 command 바꾸기", (docs) => { purgeSpec(docs).containers[0].command = ["sh", "-c", "true"]; }, "command는 정확히"],
     ["정리 컨테이너에 postStart 훅", (docs) => { purgeSpec(docs).containers[0].lifecycle = { postStart: { exec: { command: ["sh", "-c", "true"] } } }; }, "허용 목록 밖 키(lifecycle)"],
@@ -911,7 +917,7 @@ const steps: Step[] = [
     //   - 켠 렌더: 위반 0, vm 봇 Deployment에 claim 둘과 env ConfigMap. 운영 렌더는 기본 렌더와 글자까지 같다.
     //   - 정리 켠 렌더(vm 실제 현관 + 가짜 digest purgeImage): 위반 0, vm 정리 CronJob 하나, 운영 렌더는 기본과 같고 CronJob 0.
     //   - 붙음 판정 변이 둘(켠 렌더에서 떼기, 끈 렌더에 붙이기)이 각각 걸린다.
-    //   - 변이 아홉(env 바꾸기, 사본 claim 빼기, 표 밖 클러스터에 PVC, 같은 폴더 PV, 표 밖 클러스터에 정리 CronJob, 정리 fsGroup, 정리 command, 정리 postStart 훅,
+    //   - 변이(env 바꾸기, 사본 claim 빼기, 표 밖 클러스터에 PVC, 같은 폴더 PV, 표 밖 클러스터에 정리 CronJob, 정리 fsGroup, 정리 command, 정리 postStart 훅,
     //     정리 마운트 맞바꿈)이 각각 걸린다(0건 통과 금지).
     run: () => frontRawRenders(),
   },

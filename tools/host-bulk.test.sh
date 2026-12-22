@@ -100,9 +100,10 @@ EOF
 chmod +x "$STUB"/*
 
 # host/ 사본: 값 형식 시험용 클러스터 파일을 더한다.
+# 원문 경로는 비운다. 경로가 있으면 bulk 마운트를 요구해(아래 t-raw-nobulk) bulk가 빈 사례가 다른 이유로 멈춘다.
 cp -R "$ROOT/host" "$TMP/host"
 mkenv() { sed -e "s|^BULK_SSD_LABEL=.*|BULK_SSD_LABEL=\"$2\"|" -e "s|^BULK_MOUNT=.*|BULK_MOUNT=\"$3\"|" \
-  "$ROOT/host/clusters/prod.env" >"$TMP/host/clusters/$1.env"; }
+  -e 's|^FRONT_RAW_HOST_DIR=.*|FRONT_RAW_HOST_DIR=""|' "$ROOT/host/clusters/prod.env" >"$TMP/host/clusters/$1.env"; }
 mkenv t-empty "" ""
 mkenv t-label-only bulk-ssd ""
 mkenv t-root bulk-ssd /
@@ -112,6 +113,7 @@ mkenv t-long "abcdefghijklmnopq" /mnt/bulk
 # 원문 폴더 값. 경로는 실행 틀이 임시 디렉터리로 바꾼다. 값 형식 시험은 그대로 쓴다.
 mkraw() { sed -e "s|^FRONT_RAW_HOST_DIR=.*|FRONT_RAW_HOST_DIR=\"$3\"|" "$TMP/host/clusters/$2.env" >"$TMP/host/clusters/$1.env"; }
 mkraw t-raw prod /var/lib/homelab-bot/front-raw
+mkraw t-raw-empty prod ""
 mkraw t-raw-under prod /mnt/bulk/front-raw
 mkraw t-raw-nobulk t-empty /var/lib/homelab-bot/front-raw
 mkraw t-raw-short prod /front-raw
@@ -673,8 +675,8 @@ fi
 RAWOK="$D"
 
 new_case raw-empty
-run_raw "$D" prod
-expect "원문 빈 값(운영): 건너뜀, blkid 없음" "$D" rc:0 "out:건너뛴다" "!log:blkid"
+run_raw "$D" t-raw-empty
+expect "원문 빈 값: 건너뜀, blkid 없음" "$D" rc:0 "out:건너뛴다" "!log:blkid"
 if noraw "$D"; then pass "원문 빈 값: 폴더 없음"; else fail "원문 빈 값: 폴더가 생겼다"; fi
 
 new_case raw-unmounted
@@ -789,7 +791,7 @@ run_raw_verify() {
 
 vexpect "원문 정상: 폴더·장치·표식 둘 ok, 원문 파일 출력 없음" "$(run_raw_verify "$RAWOK")" "FAILS=0 UNVERIFIED=0" \
   "서로 다른 장치" "역할 primary" "역할 copy" '!raw-secret-body' '!0b6f1c3e' '!FAIL '
-vexpect "원문 빈 값: 건너뜀" "$(run_raw_verify "$TMP/raw-empty" prod)" "FAILS=0 UNVERIFIED=0" "쓰지 않는다(FRONT_RAW_HOST_DIR 빈 값)"
+vexpect "원문 빈 값: 건너뜀" "$(run_raw_verify "$TMP/raw-empty" t-raw-empty)" "FAILS=0 UNVERIFIED=0" "쓰지 않는다(FRONT_RAW_HOST_DIR 빈 값)"
 vexpect "원문 같은 장치: FAIL" "$(STUB_SAME_DEV=1 run_raw_verify "$RAWOK")" "FAILS=1" "같은 장치다"
 if [ "$(id -u)" -ne 0 ]; then
   vexpect "원문 sudo 자격 없음: 표식은 SKIP(미검증)" "$(STUB_NO_SUDO=1 run_raw_verify "$RAWOK")" "FAILS=0 UNVERIFIED=1" "SKIP 현관 원문 표식"

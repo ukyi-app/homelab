@@ -1348,8 +1348,9 @@ function clusterEnableTests(base: OliveInput): string[] {
   const realNoProd = real.filter((d) => !oliveOf("prod")(d));
   const runProdOff = (docs: Doc[], values = prodOffFiles) => checkClusterEnable(docs, targets, clusters, prodOff, off, values);
   expectHits("운영을 끈 렌더와 표", runProdOff(realNoProd), []);
-  // 발급 리소스는 뺀다. 켠 root 렌더의 운영 pki는 값 파일을 따르고, 그 위반은 아래 발급 기관 사례가 본다.
-  const prodOlive = (base.deployed[FORCED] ?? []).filter((d) => sourceOf(d.origin).cluster === "prod" && !isOlivePki(d) && (sourceOf(d.origin).path === OLIVE_CHART || deployersOf(argoApps([d]), "prod", OLIVE_CHART).length > 0));
+  // 켠 root 렌더의 운영 pki는 값 파일을 따른다. 켠 값이면 발급 리소스가 정상으로 나오므로 빼고, 그 위반은 아래 발급 기관 사례가 본다.
+  // 끈 값이면 그대로 넘긴다. 올리브만 켜도 발급은 꺼져 있어야 하고, 새어 나온 발급 리소스는 아래에서 기대 밖 위반으로 드러난다.
+  const prodOlive = (base.deployed[FORCED] ?? []).filter((d) => sourceOf(d.origin).cluster === "prod" && (!OLIVE_CLUSTER_STATE.prod.pki || !isOlivePki(d)) && (sourceOf(d.origin).path === OLIVE_CHART || deployersOf(argoApps([d]), "prod", OLIVE_CHART).length > 0));
   if (deployersOf(argoApps(prodOlive), "prod", OLIVE_CHART).length !== 1 || prodOlive.length < 2) bad.push(`켠 root 렌더에서 운영의 olive Application과 그 문서를 찾지 못했다(${prodOlive.length}개)`);
   expectHits("운영에 올리브를 켠 렌더", runProdOff([...realNoProd, ...prodOlive]), ["올리브가 꺼짐인데 root 렌더에 있다: Application/argocd/olive"]);
   const ns: Doc = { origin: "adguard[prod]:platform/adguard", obj: { apiVersion: "v1", kind: "Namespace", metadata: { name: "olive-control" } } };
@@ -1698,6 +1699,8 @@ function olivePkiTests(base: OliveInput): string[] {
   const appIn = (dep: Record<string, Doc[]>, render: string, c: string, chart: string) => (dep[render] ?? []).find((d) => d.obj.kind === "Application" && sourceOf(d.origin).cluster === c && effectiveSources(d.obj.spec).some((s: any) => s?.chart === chart));
   const helmOf = (app: Doc | undefined, chart: string) => effectiveSources(app?.obj.spec).find((s: any) => s?.chart === chart)?.helm?.valuesObject;
   if (!appIn(base.deployed, REAL, "vm", APPROVER_CHART) || !appIn(base.deployed, REAL, "prod", CM_CHART)) bad.push("지금 root 렌더에서 vm 승인 규칙 플러그인이나 운영 cert-manager Application을 찾지 못했다(아래 사례는 vm에 플러그인이 켜졌다고 둔다)");
+  // 원본에서 본다. 아래 운영 사례(prodPluginOff)는 사본에서 플러그인과 좁힌 승인자 범위를 지우고, 둘이 함께 있으면 checkPkiApprover는 짝이 맞다고 본다.
+  if (!OLIVE_CLUSTER_STATE.prod.pki && appIn(base.deployed, REAL, "prod", APPROVER_CHART)) bad.push("올리브 발급 기관을 끈 운영(OLIVE_CLUSTER_STATE)의 지금 root 렌더에 승인 규칙 플러그인 Application이 있다. 플러그인은 발급 기관과 함께만 켠다");
   expectHits("olive-pki-approver 지금 렌더", checkPkiApprover(base.deployed, clusters, rootOn, files()), []);
   const prodPkiOn = files({ prod: { cluster: { olive: { pki: { enabled: true } }, certManagerApproverPolicy: { enabled: false } } } });
   expectHits("olive-pki-approver 운영 값 파일만 pki 켬", checkPkiApprover(base.deployed, clusters, rootOn, prodPkiOn), [[A, "prod: cluster.olive.pki.enabled가 true인데 cluster.certManagerApproverPolicy.enabled가 true가 아니다(지금 false)"]]);
