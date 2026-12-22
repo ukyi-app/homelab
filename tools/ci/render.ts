@@ -271,8 +271,8 @@ function esSwitchUnsupported(kind: "app" | "data", app: string, version: unknown
 export const APP_RESERVED_KEYS = ["path", "values", "tailnetPrefix", "cacheServer", "global", "externalSecrets", "attach"];
 export const APP_IMAGE_KEYS = ["repository", "digest", "revision", "hold"];
 // 올리브 실제 현관의 env 이름(봇 OLIVE_LINK*, 감독 OLIVE_LIVE_FRONTDOOR·OLIVE_FRONTDOOR_*·OLIVE_V2_SIGNING_KEY_FILE). 대소문자는 가리지 않는다.
-// 앱 values.yaml은 운영·VM 공용이라 env·secrets에 이 이름을 두면 운영 파드에 닿는다. 봇의 링크 값은 시험 클러스터에서만 붙이기 칸
-// (olive-link-env)으로 들어간다(D-227). 차트 env는 envFrom보다 이겨서, 공용 env에 같은 이름을 두면 VM에서도 붙인 값을 조용히 덮는다.
+// 앱 values.yaml은 운영·VM 공용이라 env·secrets에 이 이름을 두면 운영 파드에 닿는다. 봇의 링크 값은 실제 현관을 켠 클러스터에서만 붙이기 칸
+// (olive-link-env)으로 들어간다(D-227). 차트 env는 envFrom보다 이겨서, 공용 env에 같은 이름을 두면 켠 클러스터에서도 붙인 값을 조용히 덮는다.
 export const FRONT_DOOR_ENV_LIKE = /^(olive_link|olive_live_frontdoor$|olive_frontdoor_|olive_v2_signing_key_file$)/i;
 export function appKeysError(human: Record<string, unknown>, image: Record<string, unknown>): string | undefined {
   const badHuman = Object.keys(human).filter((k) => APP_RESERVED_KEYS.includes(k) || APP_IMAGE_KEYS.includes(k));
@@ -282,7 +282,7 @@ export function appKeysError(human: Record<string, unknown>, image: Record<strin
   const env = human.env && typeof human.env === "object" && !Array.isArray(human.env) ? Object.keys(human.env) : [];
   const secrets = Array.isArray(human.secrets) ? human.secrets.map(String) : [];
   const link = [...env, ...secrets].filter((k) => FRONT_DOOR_ENV_LIKE.test(k));
-  if (link.length > 0) return `values.yaml의 env·secrets에 올리브 현관 키를 두지 않는다: ${link.join(", ")}(운영·VM 공용 값이라 운영 파드에 닿는다. 링크 값은 시험 클러스터에서만 붙이기 칸으로 들어간다, D-227)`;
+  if (link.length > 0) return `values.yaml의 env·secrets에 올리브 현관 키를 두지 않는다: ${link.join(", ")}(운영·VM 공용 값이라 두 클러스터의 파드에 모두 닿는다. 링크 값은 실제 현관을 켠 클러스터에서만 붙이기 칸으로 들어간다, D-227)`;
   return undefined;
 }
 

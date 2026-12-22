@@ -1,4 +1,4 @@
-# 봇 → 감독 현관 포트를 켠 렌더. root 렌더는 실제 현관이 켠 클러스터에서만 oliveLink.enabled를 넘기므로, 이 파일이 켠 쪽의 정책·kubeconform 검사를 받는다.
+# 봇 → 감독 현관 포트를 켠 렌더. root 렌더는 실제 현관을 켠 클러스터에서만 oliveLink.enabled를 넘기므로, 이 파일이 켠 쪽의 정책·kubeconform 검사를 받는다.
 tailscale:
   prefix: vm-
 oliveLink:

@@ -142,7 +142,7 @@ spec:
             - name: OLIVE_TEST_FRONTDOOR
               value: "on"
             {{- end }}
-            {{- /* 실제 현관(D-202). 감독은 "on"을 OLIVE_ENVIRONMENT가 시험 클러스터 이름일 때만 받고(아니면 91), 이때만 아래 셋을 읽는다. */}}
+            {{- /* 실제 현관(D-202). 감독은 "on"을 OLIVE_ENVIRONMENT가 이미지의 허용 목록에 있을 때만 받고(아니면 91), 이때만 아래 셋을 읽는다. */}}
             {{- if $frontDoor }}
             - name: OLIVE_LIVE_FRONTDOOR
               value: "on"

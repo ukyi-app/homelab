@@ -107,15 +107,15 @@ function frontRawRenders(): Violation[] {
   }
   for (const e of attachErrors(base.docs, vmFrontDoor)) v("기본 렌더[vm]", e);
   for (const e of attachErrors(off.docs, false)) v("vm 현관 끔 렌더[vm]", e);
-  // 운영: 표(FRONT_RAW_CLUSTERS)에 없으면 원문 리소스 0, 있으면 vm과 같은 한 벌이고 봇에 붙는지는 운영 값의 현관을 따른다. 값 파일만 채우거나
-  // 표만 바꾸면 어느 쪽이든 걸린다.
+  // 운영: 표(FRONT_RAW_CLUSTERS)에 없으면 원문 리소스 0, 있으면 vm과 같은 한 벌이다. 값 파일만 채우거나 표만 바꾸면 어느 쪽이든 걸린다.
+  // 봇에 붙는지는 vm처럼 값 파일의 현관만 따른다. 표로도 거르면 원문 볼륨 없이 현관만 켠 운영이 통과하고, 봇은 보관소가 없어 입력을 받지 못한다.
   const prodRaw = FRONT_RAW_CLUSTERS.includes("prod");
   for (const [name, r] of [["기본", base], ["vm 현관 켬", on], ["vm 현관 끔", off]] as const) {
     const n = rawDocs(of(r.docs, "prod")).length;
     if (!prodRaw && n !== 0) v(`${name} 렌더[prod]`, `운영 렌더에 원문 리소스가 ${n}개다(0이어야 한다, D-234)`);
     const got = rawCounts(r.docs, "prod");
     if (prodRaw && got !== RAW_SET) v(`${name} 렌더[prod]`, `원문 리소스가 ${got}다(기대 ${RAW_SET}, platform/root/values-prod.yaml frontRaw)`);
-    for (const e of attachErrors(r.docs, prodRaw && frontDoorOn("prod"), "prod")) v(`${name} 렌더[prod]`, e);
+    for (const e of attachErrors(r.docs, frontDoorOn("prod"), "prod")) v(`${name} 렌더[prod]`, e);
   }
   const full = (docs: Doc[]) => JSON.stringify(of(docs, "prod").map((d) => [d.origin, d.ns ?? null, d.obj]));
   if (full(base.docs) !== full(on.docs)) v("vm 현관 켬 렌더[prod]", "vm 값이 운영 렌더에 번졌다(기본 렌더와 다르다)");
@@ -912,7 +912,7 @@ const steps: Step[] = [
     // 붙는 쪽과 안 붙는 쪽을 모두 보려고 vm에 실제 현관을 켠 렌더와 끈 렌더를 따로 만든다.
     //   - 기본 렌더: vm에 원문 SC 1·PV 2·PVC 2·env ConfigMap 1, 정리 CronJob 0 또는 1(values-vm.yaml purgeImage). 봇 Deployment의 원문 볼륨·env는
     //     values-vm.yaml frontDoor가 true면 claim 둘과 env ConfigMap, false면 없음. 운영 렌더는 FRONT_RAW_CLUSTERS에 없으면 원문 리소스 0,
-    //     있으면 vm과 같은 한 벌이고 봇의 원문은 values-prod.yaml frontDoor를 따른다.
+    //     있으면 vm과 같은 한 벌이다. 봇의 원문은 표와 상관없이 values-prod.yaml frontDoor를 따른다.
     //   - 끈 렌더: vm 원문 리소스는 기본과 같고 봇에는 원문 볼륨·env가 없다. 운영 렌더는 기본 렌더와 글자까지 같다.
     //   - 켠 렌더: 위반 0, vm 봇 Deployment에 claim 둘과 env ConfigMap. 운영 렌더는 기본 렌더와 글자까지 같다.
     //   - 정리 켠 렌더(vm 실제 현관 + 가짜 digest purgeImage): 위반 0, vm 정리 CronJob 하나, 운영 렌더는 기본과 같고 CronJob 0.
