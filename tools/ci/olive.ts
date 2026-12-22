@@ -1338,33 +1338,40 @@ function clusterEnableTests(base: OliveInput): string[] {
     if (got.length !== want.length || want.some((w, i) => !got[i].message.includes(w))) bad.push(`${name}: 기대 ${JSON.stringify(want)}, 실제 ${JSON.stringify(got.map(fmt))}`);
   };
   expectHits("지금 root 렌더와 지금 표", checkClusterEnable(real, targets, clusters, OLIVE_CLUSTER_STATE, off, files), []);
-  const prodOlive = (base.deployed[FORCED] ?? []).filter((d) => sourceOf(d.origin).cluster === "prod" && (sourceOf(d.origin).path === OLIVE_CHART || deployersOf(argoApps([d]), "prod", OLIVE_CHART).length > 0));
+  const oliveNs = new Set(targets.filter((t) => t.declaredBy === OLIVE_CHART).map((t) => t.namespace));
+  const oliveOf = (c: string) => (d: Doc) =>
+    sourceOf(d.origin).cluster === c &&
+    (sourceOf(d.origin).path === OLIVE_CHART || deployersOf(argoApps([d]), c, OLIVE_CHART).length > 0 || oliveNs.has(nsOf(d) ?? "") || (d.obj.kind === "Namespace" && oliveNs.has(d.obj.metadata?.name)) || isOlivePki(d));
+  // 아래 운영 사례는 꺼 둔 클러스터에 올리브가 새는 것을 본다. 운영을 켠 값 파일에서도 같은 것을 보도록 표·값 파일·렌더를 운영 끔으로 직접 만든다.
+  const prodOff = { ...OLIVE_CLUSTER_STATE, prod: { olive: false, pki: false } };
+  const prodOffFiles = filesOf(prodOff);
+  const realNoProd = real.filter((d) => !oliveOf("prod")(d));
+  const runProdOff = (docs: Doc[], values = prodOffFiles) => checkClusterEnable(docs, targets, clusters, prodOff, off, values);
+  expectHits("운영을 끈 렌더와 표", runProdOff(realNoProd), []);
+  // 발급 리소스는 뺀다. 켠 root 렌더의 운영 pki는 값 파일을 따르고, 그 위반은 아래 발급 기관 사례가 본다.
+  const prodOlive = (base.deployed[FORCED] ?? []).filter((d) => sourceOf(d.origin).cluster === "prod" && !isOlivePki(d) && (sourceOf(d.origin).path === OLIVE_CHART || deployersOf(argoApps([d]), "prod", OLIVE_CHART).length > 0));
   if (deployersOf(argoApps(prodOlive), "prod", OLIVE_CHART).length !== 1 || prodOlive.length < 2) bad.push(`켠 root 렌더에서 운영의 olive Application과 그 문서를 찾지 못했다(${prodOlive.length}개)`);
-  expectHits("운영에 올리브를 켠 렌더", checkClusterEnable([...real, ...prodOlive], targets, clusters, OLIVE_CLUSTER_STATE, off, files), ["올리브가 꺼짐인데 root 렌더에 있다: Application/argocd/olive"]);
+  expectHits("운영에 올리브를 켠 렌더", runProdOff([...realNoProd, ...prodOlive]), ["올리브가 꺼짐인데 root 렌더에 있다: Application/argocd/olive"]);
   const ns: Doc = { origin: "adguard[prod]:platform/adguard", obj: { apiVersion: "v1", kind: "Namespace", metadata: { name: "olive-control" } } };
-  expectHits("다른 출처가 운영에 올리브 네임스페이스를 낸 렌더", checkClusterEnable([...real, ns], targets, clusters, OLIVE_CLUSTER_STATE, off, files), ["올리브가 꺼짐인데 root 렌더에 있다: Namespace/olive-control"]);
+  expectHits("다른 출처가 운영에 올리브 네임스페이스를 낸 렌더", runProdOff([...realNoProd, ns]), ["올리브가 꺼짐인데 root 렌더에 있다: Namespace/olive-control"]);
   const issuer: Doc = {
     origin: "cert-manager[prod]:platform/cert-manager",
     obj: { apiVersion: "cert-manager.io/v1", kind: "ClusterIssuer", metadata: { name: "ci-issuer", labels: { "app.kubernetes.io/part-of": "olive", "app.kubernetes.io/component": "pki" } } },
   };
-  expectHits("운영에 올리브 발급 기관만 있는 렌더", checkClusterEnable([...real, issuer], targets, clusters, OLIVE_CLUSTER_STATE, off, files), ["인증서(pki)가 꺼짐인데"]);
+  expectHits("운영에 올리브 발급 기관만 있는 렌더", runProdOff([...realNoProd, issuer]), ["인증서(pki)가 꺼짐인데"]);
   // vm은 켬(올리브·인증서)이다. 지금 root 렌더에서 vm의 올리브 문서를 빼거나 표를 끔으로 바꿔 두 방향의 어긋남을 본다.
   if (!OLIVE_CLUSTER_STATE.vm?.olive || !OLIVE_CLUSTER_STATE.vm?.pki) bad.push("아래 vm 사례는 표의 vm 줄이 켬(올리브·인증서)이라고 둔다. 줄을 바꾸는 PR은 사례도 고친다");
   const vmOn = { ...OLIVE_CLUSTER_STATE, vm: { olive: true, pki: true } };
   const vmOff = { ...OLIVE_CLUSTER_STATE, vm: { olive: false, pki: false } };
   const vmPkiOff = { ...OLIVE_CLUSTER_STATE, vm: { olive: true, pki: false } };
-  const oliveNs = new Set(targets.filter((t) => t.declaredBy === OLIVE_CHART).map((t) => t.namespace));
-  const vmOlive = (d: Doc) =>
-    sourceOf(d.origin).cluster === "vm" &&
-    (sourceOf(d.origin).path === OLIVE_CHART || deployersOf(argoApps([d]), "vm", OLIVE_CHART).length > 0 || oliveNs.has(nsOf(d) ?? "") || (d.obj.kind === "Namespace" && oliveNs.has(d.obj.metadata?.name)) || isOlivePki(d));
-  const realNoVm = real.filter((d) => !vmOlive(d));
+  const realNoVm = real.filter((d) => !oliveOf("vm")(d));
   if (realNoVm.length === real.length) bad.push("지금 root 렌더에서 vm의 올리브 문서를 찾지 못했다");
   expectHits("vm 올리브 문서를 뺀 렌더(표와 값 파일은 켬)", checkClusterEnable(realNoVm, targets, clusters, vmOn, off, filesOf(vmOn)), ["올리브가 켬인데", "인증서(pki)가 켬인데"]);
   expectHits("표와 값 파일만 vm 끔으로 바꾼 렌더", checkClusterEnable(real, targets, clusters, vmOff, off, filesOf(vmOff)), ["올리브가 꺼짐인데 root 렌더에 있다: Application/argocd/olive", "인증서(pki)가 꺼짐인데"]);
   expectHits("표만 vm 끔으로 바꾼 렌더", checkClusterEnable(real, targets, clusters, vmOff, off, filesOf(vmOn)), ["cluster.olive.enabled(지금 true)가 표(false)와 다르다", "cluster.olive.pki.enabled(지금 true)가 표(false)와 다르다", "올리브가 꺼짐인데 root 렌더에 있다", "인증서(pki)가 꺼짐인데"]);
   expectHits("표와 값 파일만 vm 인증서 끔으로 바꾼 렌더", checkClusterEnable(real, targets, clusters, vmPkiOff, off, filesOf(vmPkiOff)), ["인증서(pki)가 꺼짐인데 root 렌더에 발급 리소스가 있다"]);
-  const prodValueOn = { ...files, prod: { cluster: { olive: { enabled: true, pki: { enabled: false } } } } };
-  expectHits("값 파일만 운영 켬(공용 스위치가 꺼져 렌더는 그대로)", checkClusterEnable(real, targets, clusters, OLIVE_CLUSTER_STATE, off, prodValueOn), ["cluster.olive.enabled(지금 true)가 표(false)와 다르다"]);
+  const prodValueOn = { ...prodOffFiles, prod: { cluster: { olive: { enabled: true, pki: { enabled: false } } } } };
+  expectHits("값 파일만 운영 켬(공용 스위치가 꺼져 렌더는 그대로)", runProdOff(realNoProd, prodValueOn), ["cluster.olive.enabled(지금 true)가 표(false)와 다르다"]);
   expectHits("vm 줄이 없는 표", checkClusterEnable(real, targets, clusters, { prod: OLIVE_CLUSTER_STATE.prod }, off, files), ["클러스터 vm의 줄이 없다"]);
   expectHits("pki만 켠 표", checkClusterEnable(real, targets, clusters, { ...OLIVE_CLUSTER_STATE, vm: { olive: false, pki: true } }, off, files), ["vm: pki만 켬이다", "cluster.olive.enabled(지금 true)가 표(false)와 다르다", "올리브가 꺼짐인데 root 렌더에 있다"]);
   expectHits("차트 기본값 pki.enabled가 true", checkClusterEnable(real, targets, clusters, OLIVE_CLUSTER_STATE, { pki: { enabled: true } }, files), ["pki.enabled 기본값은 false다"]);
@@ -1694,7 +1701,9 @@ function olivePkiTests(base: OliveInput): string[] {
   expectHits("olive-pki-approver 지금 렌더", checkPkiApprover(base.deployed, clusters, rootOn, files()), []);
   const prodPkiOn = files({ prod: { cluster: { olive: { pki: { enabled: true } }, certManagerApproverPolicy: { enabled: false } } } });
   expectHits("olive-pki-approver 운영 값 파일만 pki 켬", checkPkiApprover(base.deployed, clusters, rootOn, prodPkiOn), [[A, "prod: cluster.olive.pki.enabled가 true인데 cluster.certManagerApproverPolicy.enabled가 true가 아니다(지금 false)"]]);
-  expectHits("olive-pki-approver 공용 스위치 끔", checkPkiApprover(base.deployed, clusters, { components: { certManagerApproverPolicy: { enabled: false } } }, files()), [[A, "vm: cluster.olive.pki.enabled가 true인데 components.certManagerApproverPolicy.enabled가 true가 아니다(지금 false)"]]);
+  // 켠 클러스터마다 한 건씩 나므로 운영은 값 파일과 상관없이 끔으로 둔다.
+  const prodPkiOff = files({ prod: { cluster: { olive: { pki: { enabled: false } }, certManagerApproverPolicy: { enabled: false } } } });
+  expectHits("olive-pki-approver 공용 스위치 끔", checkPkiApprover(base.deployed, clusters, { components: { certManagerApproverPolicy: { enabled: false } } }, prodPkiOff), [[A, "vm: cluster.olive.pki.enabled가 true인데 components.certManagerApproverPolicy.enabled가 true가 아니다(지금 false)"]]);
   const runApprover = (name: string, change: (dep: Record<string, Doc[]>) => void, want: [string, string][]) => {
     const dep = deployed();
     change(dep);
@@ -1706,8 +1715,17 @@ function olivePkiTests(base: OliveInput): string[] {
   runApprover("vm 기본 승인자에 clusterissuers를 더함", (dep) => { helmOf(appIn(dep, REAL, "vm", CM_CHART), CM_CHART).approveSignerNames.push("clusterissuers.cert-manager.io/*"); }, [[A, "승인 규칙 플러그인이 있는데 cert-manager 값 approveSignerNames가"]]);
   runApprover("vm 플러그인 서명자를 빈 목록으로", (dep) => { helmOf(appIn(dep, REAL, "vm", APPROVER_CHART), APPROVER_CHART).app.approveSignerNames = []; }, [[A, "app.approveSignerNames가 [\"clusterissuers.cert-manager.io/*\"]가 아니다(지금 []"]]);
   runApprover("운영 기본 승인자를 끔", (dep) => { helmOf(appIn(dep, REAL, "prod", CM_CHART), CM_CHART).disableAutoApproval = true; }, [[A, "disableAutoApproval을 쓰지 않는다"]]);
-  runApprover("운영에 플러그인 없이 기본 승인자만 좁힘", (dep) => { helmOf(appIn(dep, REAL, "prod", CM_CHART), CM_CHART).approveSignerNames = ["issuers.cert-manager.io/*"]; }, [[A, "승인 규칙 플러그인이 없는데 cert-manager 값에 approveSignerNames가 있다"]]);
+  // 아래 두 사례의 전제는 플러그인도 올리브 발급 기관도 없는 운영이다. 운영에서 둘을 켠 값 파일에서도 같은 전제가 되게 지금 root의 사본에서
+  // 직접 뺀다. 올리브 문서는 출처로 골라, 다른 출처의 ClusterIssuer가 생기면 이 전제 사례가 그것을 낸다.
+  const prodPluginOff = (dep: Record<string, Doc[]>) => {
+    const plugin = appIn(dep, REAL, "prod", APPROVER_CHART);
+    dep[REAL] = dep[REAL].filter((d) => d !== plugin && !(sourceOf(d.origin).cluster === "prod" && sourceOf(d.origin).path === OLIVE_CHART));
+    delete helmOf(appIn(dep, REAL, "prod", CM_CHART), CM_CHART).approveSignerNames;
+  };
+  runApprover("운영에 플러그인도 올리브 발급 기관도 없음", prodPluginOff, []);
+  runApprover("운영에 플러그인 없이 기본 승인자만 좁힘", (dep) => { prodPluginOff(dep); helmOf(appIn(dep, REAL, "prod", CM_CHART), CM_CHART).approveSignerNames = ["issuers.cert-manager.io/*"]; }, [[A, "승인 규칙 플러그인이 없는데 cert-manager 값에 approveSignerNames가 있다"]]);
   runApprover("운영에 다른 출처의 ClusterIssuer", (dep) => {
+    prodPluginOff(dep);
     dep[REAL].push({ origin: "adguard[prod]:platform/adguard", obj: { apiVersion: "cert-manager.io/v1", kind: "ClusterIssuer", metadata: { name: "ci-issuer" }, spec: { selfSigned: {} } } });
   }, [[A, "ClusterIssuer·승인 규칙이 있는데 승인 규칙 플러그인 Application이 없다"]]);
   // 템플릿 배선: vm 값에서 플러그인만 끈 root 렌더. 플러그인 Application과 기본 승인자 좁히기가 함께 사라지고(같은 helper), 올리브 발급 기관은 남아 걸린다.
@@ -4991,6 +5009,9 @@ function executorKeyTests(base: OliveInput): string[] {
   const leave = (input: OliveInput) => (residual ? input.deployed[FORCED].push({ origin: "olive[vm]:platform/olive", obj: structuredClone(residual.obj) }) : 0);
   const addVm = (input: OliveInput) => input.deployed[FORCED].push({ origin: "external-secrets-stores[vm]:platform/external-secrets", obj: structuredClone(EXTRA_STORE) });
   const STORES_PROD = "external-secrets-stores[prod]:platform/external-secrets";
+  // 운영에서 세션을 켜면 세션 실행기 ns도 이 렌더의 대상이라 같은 store가 그 ns 몫으로 한 번 더 걸린다. 켜짐은 값 파일에서 읽는다.
+  const prodSession = getPath(loadValues(readText("platform/root/values-prod.yaml")), "cluster.olive.session") === true;
+  const prodExecutorNs = [...executors, ...targetList(base.targets).filter((t) => t.kind === SESSION_KIND && t.declaredBy === OLIVE_CHART && prodSession)].map((t) => t.namespace);
   const posixOpen = (ns: string) => `store ci-posix-class가 실행기 ns ${ns}에 열려 있다(namespaceRegexes "[[:lower:]]": 이 검사가 풀지 않는 정규식 문법이다`;
   const cases: [string, PatchOp[], ((i: OliveInput) => unknown) | undefined, string[]][] = [
     ["켠 값에서 ExternalSecret이 0개", dropEs, undefined, [...noEs, noSupEs]],
@@ -5023,7 +5044,7 @@ function executorKeyTests(base: OliveInput): string[] {
           origin: STORES_PROD,
           obj: { ...structuredClone(EXTRA_STORE), metadata: { name: "ci-posix-class" }, spec: { ...structuredClone(EXTRA_STORE.spec), conditions: [{ namespaceRegexes: ["[[:lower:]]"] }] } },
         }),
-      executors.map((t) => posixOpen(t.namespace)),
+      prodExecutorNs.map(posixOpen),
     ],
   ];
   const compare = (name: string, got: Violation[], want: string[]) => {
@@ -5096,8 +5117,9 @@ function syntheticKeyTests(base: OliveInput, offObjs: any[], residual: Doc | und
     const a = structuredClone(app);
     a.origin = a.origin.replace(/\[[^\]]+\]/, "[ci]");
     for (const s of effectiveSources(a.obj.spec).filter((s) => sameRepo(s?.repoURL) && s?.path === OLIVE_CHART)) {
-      // 실행기 스위치는 켬으로 둔다. 견줄 차트 렌더(ci/enabled.yaml)에 실행기가 있다.
-      s.helm = { ...s.helm, valuesObject: { ...s.helm?.valuesObject, externalSecrets: { enabled }, workerExecutors: { enabled: true } } };
+      // 작업자 실행기는 켬, 세션은 끔으로 둔다. 견줄 차트 렌더(ci/enabled.yaml)에 작업자 실행기만 있다. 옮겨 온 클러스터의 값에 맡기면 그 클러스터가
+      // 세션을 켜는 날 합성 렌더에 없는 세션 store를 요구한다.
+      s.helm = { ...s.helm, valuesObject: { ...s.helm?.valuesObject, externalSecrets: { enabled }, workerExecutors: { enabled: true }, session: { enabled: false } } };
     }
     return a;
   };
