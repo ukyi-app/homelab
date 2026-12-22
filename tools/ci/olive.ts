@@ -727,9 +727,8 @@ const socketMessage = (e: any[]) =>
 //     그 대상·store·키를 여기에 명시해 늘린다. 이름만 다른 ExternalSecret을 허용하면 위 정규화 함정으로 폴더 경계가 사라진다.
 //   - 끈 렌더(복구 스위치 externalSecrets.enabled=false): 이 차트의 store·ExternalSecret이 0개, 실행기 ns의 ExternalSecret도 0개다.
 //     같은 이름 Secret은 사람이 손으로 만든다(restore.md 3절 U40). 볼륨은 스위치와 상관없이 olive-executor-split이 본다.
-//   - 감독 ns와 장부 사본 ns에 열린 store는 표의 store(감독 infisical-olive, 사본 infisical-olive-ledger-copy) 하나씩뿐이고, 감독 ns에 다른 출처의
-//     ExternalSecret은 0개다. 스위치·사본·올리브 전체가 꺼진 렌더도 같다(켜는 순간 열린 채로 생긴다). 이 차트가 감독 ns에 내는 ExternalSecret의
-//     표는 olive-supervisor-env, 사본 ns의 문서 표는 olive-ledger-copy가 본다.
+//   - 감독·사본 ns에는 각 연결을 켰을 때만 해당 전용 store를 허용한다. 다른 출처의 감독 ExternalSecret은 항상 거절한다. 이 차트가 감독 ns에
+//     내는 ExternalSecret의 표는 olive-supervisor-env, 사본 ns의 문서 표는 olive-ledger-copy가 본다.
 // 켬·끔은 문서 개수가 아니라 렌더에 넣은 값으로 정한다. 문서로 정하면 ExternalSecret 생성이 빠진 렌더가 store 검사까지 건너뛴다.
 // 배포 렌더는 실제(REAL)·강제(FORCED)를 따로, 각각 그 렌더의 값과 문서로 판정한다. 문서를 합치면 정상 store가 둘로 세어지고, 한쪽만 보면 다른
 // 쪽에만 있는 store·ExternalSecret을 놓친다. 위반도 렌더마다 그대로 내고 where 앞에 렌더 이름을 붙인다. 같은 문서가 두 렌더에 있으면 두 건이다.
@@ -3098,8 +3097,16 @@ export function checkSessionEgress(targets: Target[], charts: Record<string, Doc
   for (const u of sessionEgressUnits(charts, deployed)) {
     const inNs = (d: Doc) => nsOf(d) === SESSION_EGRESS_NS || (d.obj.kind === "Namespace" && d.obj.metadata?.name === SESSION_EGRESS_NS);
     const mine = u.olive.filter(inNs);
-    // 아래 개수 검사와 합치지 않는다. 합치면 프록시가 꺼진 렌더의 문서 하나가 빠진 프록시 문서 여섯의 위반까지 낸다.
-    for (const d of u.others.filter((x) => inNs(x) && sourceOf(x.origin).path !== OLIVE_CHART)) {
+    // 다른 출처의 클러스터 범위 문서에는 Application destination이 붙지 않는다. ClusterSecretStore를 CLUSTER_SCOPED_KINDS에 더하면
+    // olive-isolation의 허용 종류 검사까지 느슨해져 여기서만 뺀다.
+    const foreignInNs = (d: Doc) => {
+      const gk = groupKind(d);
+      if (gk === "/Namespace") return d.obj.metadata?.name === SESSION_EGRESS_NS;
+      const clusterScoped = CLUSTER_SCOPED_KINDS.has(gk) || gk === "external-secrets.io/ClusterSecretStore";
+      return (clusterScoped ? d.obj.metadata?.namespace : nsOf(d)) === SESSION_EGRESS_NS;
+    };
+    // 아래 개수 검사와 합치지 않는다. 합치면 프록시가 꺼진 렌더의 문서 하나가 필수 프록시 문서 누락 위반까지 낸다.
+    for (const d of u.others.filter((x) => foreignInNs(x) && sourceOf(x.origin).path !== OLIVE_CHART)) {
       push(`${u.where} ${d.obj.kind === "Namespace" ? id(d) : idInNs(d)}`, `${SESSION_EGRESS_NS}에 다른 출처의 문서가 있다. 이 ns의 문서는 ${OLIVE_CHART}만 낸다(프록시 ns에 자격이나 표 밖 문서를 두지 않는다)`);
     }
     if (mine.length === 0) continue;
@@ -6409,6 +6416,16 @@ function workerOffMutationTests(base: OliveInput, tag: string, docs: Doc[], onPr
       [[SESSION_EGRESS_RULE, "olive-egress에 다른 출처의 문서가 있다", `${FOREIGN} ConfigMap/olive-egress/egress-proxy`]],
       EACH_AND_TOGETHER,
     ],
+    [
+      "destination이 다른 ns인 다른 출처의 출구 프록시 Namespace",
+      addDoc({ origin: FOREIGN, ns: "ci-other", obj: { apiVersion: "v1", kind: "Namespace", metadata: { name: "olive-egress" } } }),
+      [[SESSION_EGRESS_RULE, "olive-egress에 다른 출처의 문서가 있다", `${FOREIGN} Namespace/olive-egress`]],
+      EACH_AND_TOGETHER,
+    ],
+    // 클러스터 범위 문서는 Application destination이 출구 프록시 ns여도 그 ns의 문서가 아니다.
+    ["destination이 출구 프록시 ns인 다른 이름의 Namespace", addDoc({ origin: FOREIGN, ns: "olive-egress", obj: { apiVersion: "v1", kind: "Namespace", metadata: { name: "ci-other" } } }), [], EACH_AND_TOGETHER],
+    ["destination이 출구 프록시 ns인 무관한 ClusterSecretStore", addDoc({ ...foreignStore("ci-unrelated", ["ci-other"]), ns: "olive-egress" }), [], EACH_AND_TOGETHER],
+    ["destination이 출구 프록시 ns인 ClusterRole", addDoc({ origin: FOREIGN, ns: "olive-egress", obj: { apiVersion: "rbac.authorization.k8s.io/v1", kind: "ClusterRole", metadata: { name: "ci-other" }, rules: [] } }), [], EACH_AND_TOGETHER],
     ["감독 ns에 다른 이름의 store", addDoc(foreignStore("ci-sup", ["olive-control"])), [["olive-executor-key", "store ci-sup가 감독 ns olive-control에 열려 있다(", `${FOREIGN} ClusterSecretStore/ci-sup`]], EACH_AND_TOGETHER],
     ["장부 사본 ns에 다른 이름의 store", addDoc(foreignStore("ci-copy", ["olive-ledger-copy"])), [["olive-executor-key", "store ci-copy가 장부 사본 ns olive-ledger-copy에 열려 있다(", `${FOREIGN} ClusterSecretStore/ci-copy`]], EACH_AND_TOGETHER],
     [
