@@ -143,6 +143,10 @@
 {{- if not (hasKey $frontDoorClusters $name) }}
 {{- fail (printf "front-door-cluster-not-listed: cluster.olive.frontDoor는 platform/root/files/front-door-clusters.yaml에 있는 클러스터에서만 켠다(지금 %s)" $name) }}
 {{- end }}
+{{- $frontDoorEnvironment := get $frontDoorClusters $name }}
+{{- if not (and $frontDoorEnvironment (kindIs "string" $frontDoorEnvironment)) }}
+{{- fail (printf "front-door-table-row: platform/root/files/front-door-clusters.yaml의 %s 행이 환경 이름(빈 값이 아닌 문자열)이 아니다(지금 %s)" $name (toJson $frontDoorEnvironment)) }}
+{{- end }}
 {{- if not (and $oliveOn $pkiOn) }}
 {{- fail (printf "cluster.olive.frontDoor는 cluster.olive.enabled·pki.enabled가 모두 true일 때만 켠다(지금 %v, %v). 현관 인증서는 올리브 발급 기관이 낸다" $oliveOn $pkiOn) }}
 {{- end }}

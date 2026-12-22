@@ -1,0 +1,8 @@
+# reads: values
+# differs: frontDoor.live
+# 둘째 문서의 따옴표 없는 on. Helm에서는 첫 문서의 false를 참으로 덮고 CI에서는 글이다.
+frontDoor:
+  live: false
+---
+frontDoor:
+  live: on

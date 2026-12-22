@@ -1,3 +1,4 @@
+# reads: values, fromYaml
 # differs: cluster.olive.frontDoor, cluster.olive.session, cluster.r08.enabled, cluster.list[1], cluster.mode, cluster.off, cluster.false
 # Helm(YAML 1.1)과 CI 파서(YAML 1.2)가 다르게 읽는 표기. 앞의 셋은 Helm에서 참·거짓이고 CI에서는 글이다.
 cluster:

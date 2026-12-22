@@ -16,11 +16,11 @@ import { checkHandSecrets } from "./hand-secrets";
 import { IMAGE_COPY_RULES, checkImageCopies, repoImageCopyFiles } from "./image-copies";
 import { checkModelHostValues, checkModelRelay, checkModelRelayFixtures } from "./model-relay";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
-import { checkOliveFixtures, checkOliveIsolation, checkOliveTargets, frontDoorLive, oliveInput, renderFrontDoorText } from "./olive";
+import { checkOliveFixtures, checkOliveIsolation, checkOliveTargets, frontDoorLive, oliveInput, renderFrontDoorText, renderedValueFiles } from "./olive";
 import { checkAll, checkAppNames, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, imageMarkers, readTailnetPolicy, renovateDocker } from "./policy";
 import { appKeysError, helmTemplate, kubeconform, loadValues, parseRendered, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
-import { HELM_YAML_FILES, checkValuesYaml, yamlDiffs } from "./values-yaml";
+import { HELM_YAML_FILES, type Reader, type YamlFile, checkValuesYaml, yamlDiffs } from "./values-yaml";
 import { FRONT_RAW, FRONT_RAW_CLUSTERS, FRONT_RAW_ENV_CM, FRONT_RAW_SC, checkVolumes, claimMountErrors } from "./volume";
 import { RULES, checkActionFile, checkBunPins, checkWorkflow, checkWorkflows } from "./workflow-guard";
 import { type Facts, evaluate } from "../deploy-merge/conditions";
@@ -967,19 +967,37 @@ const steps: Step[] = [
   },
   {
     name: "values yaml",
-    // Helm과 CI의 파서가 값 파일을 같은 값으로 읽는지(tools/ci/values-yaml.ts). fixture는 머리 주석 # differs:에 갈라져야 하는 자리를 모두 적는다.
+    // Helm과 CI의 파서가 값 파일을 같은 값으로 읽는지(tools/ci/values-yaml.ts). 이름 꼴로 찾은 파일에, 렌더가 Helm에 실제로 넘긴 값 파일을 더한다.
+    // fixture는 머리 주석 # reads:에 읽는 길(values, fromYaml)을, # differs:에 갈라져야 하는 자리를 모두 적는다.
     run: () => {
-      const files = gitFiles(...HELM_YAML_FILES).map((path) => ({ path, text: readText(path) }));
+      const read = (path: string, reader: Reader): YamlFile => ({ path, text: readText(path), reader });
+      const rendered = renderedValueFiles();
+      const files = [...[...new Set([...gitFiles(...HELM_YAML_FILES.values), ...rendered])].map((p) => read(p, "values")), ...gitFiles(...HELM_YAML_FILES.fromYaml).map((p) => read(p, "fromYaml"))];
       const out = checkValuesYaml(files);
-      const fixtures = gitFiles("tools/ci/fixtures/values-yaml/*.yaml").map((path) => ({ path, text: readText(path) }));
-      const wants = fixtures.map((f) => header(f.text, "differs"));
-      for (const [i, [path, ds]] of [...yamlDiffs(fixtures)].entries()) {
-        const got = ds.map((d) => d.path).sort().join(", ") || "없음";
-        const want = wants[i]?.split(", ").sort().join(", ");
-        if (got !== want) out.push({ rule: "fixture", where: path, message: `갈라진 자리가 # differs:와 다르다: ${got}(기대 ${want ?? "머리 주석 없음"})` });
+      // root는 늘 클러스터 값 파일을 넘긴다. 하나라도 없으면 렌더가 넘긴 경로를 모으는 자리(render.ts renderSource)가 깨진 것이다.
+      for (const f of gitFiles("platform/root/values-*.yaml")) if (!rendered.includes(f)) out.push({ rule: "values-yaml", where: f, message: "렌더가 넘긴 값 파일 목록에 없다. 이름 꼴 밖의 값 파일도 빠진다" });
+      const readers = Object.keys(HELM_YAML_FILES) as Reader[];
+      const cases: { f: YamlFile; want: string }[] = [];
+      for (const path of gitFiles("tools/ci/fixtures/values-yaml/*.yaml")) {
+        const text = readText(path);
+        const reads = header(text, "reads")?.split(", ") ?? [];
+        const want = header(text, "differs");
+        if (!want || reads.length === 0 || reads.some((r) => !readers.includes(r as Reader))) {
+          out.push({ rule: "fixture", where: path, message: `머리 주석 # reads:(${readers.join(", ")})와 # differs:가 필요하다` });
+          continue;
+        }
+        cases.push(...reads.map((r) => ({ f: { path, text, reader: r as Reader }, want: want.split(", ").sort().join(", ") })));
       }
-      if (!wants.includes("없음") || !wants.some((w) => w && w !== "없음")) out.push({ rule: "fixture", where: "tools/ci/fixtures/values-yaml", message: "음성 fixture와 대조군(# differs: 없음)이 모두 있어야 한다" });
-      console.log(`값 파일 ${files.length}개, fixture ${fixtures.length}개`);
+      for (const [i, ds] of yamlDiffs(cases.map((c) => c.f)).entries()) {
+        const { f, want } = cases[i];
+        const got = ds.map((d) => d.path || "문서 전체").sort().join(", ") || "없음";
+        if (got !== want) out.push({ rule: "fixture", where: `${f.path}(${f.reader})`, message: `갈라진 자리가 # differs:와 다르다: ${got}(기대 ${want})` });
+      }
+      for (const r of readers) {
+        const mine = cases.filter((c) => c.f.reader === r);
+        if (!mine.some((c) => c.want === "없음") || !mine.some((c) => c.want !== "없음")) out.push({ rule: "fixture", where: "tools/ci/fixtures/values-yaml", message: `${r}의 음성 fixture와 대조군(# differs: 없음)이 모두 있어야 한다` });
+      }
+      console.log(`값 파일 ${files.length}개(렌더가 넘긴 것 ${rendered.length}개: ${rendered.join(", ")}), fixture ${cases.length}건`);
       return out;
     },
   },

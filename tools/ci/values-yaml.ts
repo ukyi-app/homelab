@@ -7,18 +7,19 @@
 // 읽어 걸리지 않고, 목록에 없는 갈라짐(8진수, 1_000, 키 자리의 on)도 드러난다.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { loadValues } from "./render";
 import { type Violation, mustRun, tempDir } from "./lib";
 
-// Helm과 CI가 함께 읽는 파일: 값 파일, 차트 시험 값, 앱·데이터 값, 차트가 .Files.Get으로 읽는 표.
-export const HELM_YAML_FILES = [
-  ":(glob)platform/**/values*.yaml",
-  ":(glob)platform/**/ci/*.yaml",
-  "apps/*/values.yaml",
-  "apps/*/image.yaml",
-  "data/*/values.yaml",
-  "platform/olive/targets.yaml",
-  "platform/root/files/front-door-clusters.yaml",
-];
+// Helm과 CI가 함께 읽는 파일과 읽는 길. 길마다 여러 문서를 다루는 법이 달라 CI 쪽도 그 길의 파서로 읽는다.
+//   values: helm -f로 넘기는 값 파일. Helm은 문서를 차례로 겹치고 CI는 loadValues로 읽는다. 이 목록은 꺼 둔 차트의 값까지 보려고 둔다.
+//     이름이 이 꼴이 아닌 값 파일은 렌더가 실제로 넘긴 경로(tools/ci/olive.ts renderedValueFiles)에서 더한다.
+//   fromYaml: 문서 하나로 읽는 파일. 차트가 .Files.Get | fromYaml로 읽는 표와, render.ts가 문서 하나로 읽는 앱·데이터 값이다. fromYaml은
+//     첫 문서만 읽으므로 여러 문서면 갈라진다.
+export type Reader = "values" | "fromYaml";
+export const HELM_YAML_FILES: Record<Reader, string[]> = {
+  values: [":(glob)platform/**/values*.yaml", ":(glob)platform/**/ci/*.yaml"],
+  fromYaml: ["apps/*/values.yaml", "apps/*/image.yaml", "data/*/values.yaml", "platform/olive/targets.yaml", "platform/root/files/front-door-clusters.yaml"],
+};
 
 const isMap = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const show = (v: unknown) => (v === undefined ? "없음" : JSON.stringify(v));
@@ -30,37 +31,39 @@ function diff(path: string, helm: unknown, ci: unknown): Diff[] {
   return Object.is(helm, ci) ? [] : [{ path, helm, ci }];
 }
 
-// 파일마다 두 파서의 결과가 갈라지는 자리. 파일을 임시 차트에 넣고 Helm의 fromYaml로 읽게 한다(-f 값 파일과 같은 파서).
-export function yamlDiffs(files: { path: string; text: string }[]): Map<string, Diff[]> {
+export type YamlFile = { path: string; text: string; reader: Reader };
+
+// 파일마다 두 파서의 결과가 갈라지는 자리(files와 같은 차례). path가 비면 문서 전체다.
+export function yamlDiffs(files: YamlFile[]): Diff[][] {
   const dir = tempDir("values-yaml");
-  mkdirSync(join(dir, "in"));
+  const input = join(dir, "input.yaml");
+  mkdirSync(join(dir, "files"));
   mkdirSync(join(dir, "templates"));
   writeFileSync(join(dir, "Chart.yaml"), "apiVersion: v2\nname: values-yaml\nversion: 0.0.0\n");
-  // 한 줄에 파일 하나를 JSON으로 낸다. 이름은 차례 번호다.
-  writeFileSync(join(dir, "templates/out.yaml"), '{{ range $p, $_ := .Files.Glob "in/*" }}\n---\n{{ dict "file" (base $p) "value" ($.Files.Get $p | fromYaml) | toJson }}\n{{ end }}');
-  files.forEach((f, i) => writeFileSync(join(dir, "in", String(i)), f.text));
-  const helm = new Map<string, unknown>();
-  for (const line of mustRun(["helm", "template", "values-yaml", dir]).split("\n")) {
-    if (!line.startsWith("{")) continue;
-    const r = JSON.parse(line);
-    helm.set(r.file, r.value);
-  }
-  return new Map(
-    files.map((f, i) => {
-      if (!helm.has(String(i))) throw new Error(`${f.path}: Helm이 읽은 결과가 없다`);
-      let ci: unknown;
-      try {
-        ci = Bun.YAML.parse(f.text) ?? {};
-      } catch (e) {
-        throw new Error(`${f.path}: CI 파서가 읽지 못한다: ${(e as Error).message}`);
-      }
-      return [f.path, diff("", helm.get(String(i)), ci)];
-    }),
-  );
+  // 읽은 값을 한 줄 JSON으로 낸다. 값을 v 아래에 두는 이유: Helm이 렌더 결과의 최상위 kind·metadata를 매니페스트로 읽는다.
+  const template: Record<Reader, string> = { values: "{{ dict \"v\" .Values | toJson }}", fromYaml: '{{ dict "v" (.Files.Get "files/input.yaml" | fromYaml) | toJson }}' };
+  return files.map((f) => {
+    writeFileSync(join(dir, "templates/out.yaml"), template[f.reader]);
+    writeFileSync(f.reader === "values" ? input : join(dir, "files/input.yaml"), f.text);
+    let line: string | undefined;
+    try {
+      line = mustRun(["helm", "template", "values-yaml", dir, ...(f.reader === "values" ? ["-f", input] : [])]).split("\n").find((l) => l.startsWith("{"));
+    } catch (e) {
+      throw new Error(`${f.path}: Helm이 읽지 못한다: ${(e as Error).message}`);
+    }
+    if (line === undefined) throw new Error(`${f.path}: Helm이 읽은 결과가 없다`);
+    let ci: unknown;
+    try {
+      ci = f.reader === "values" ? loadValues(f.text) : (Bun.YAML.parse(f.text) ?? {});
+    } catch (e) {
+      throw new Error(`${f.path}: CI 파서가 읽지 못한다: ${(e as Error).message}`);
+    }
+    return diff("", JSON.parse(line).v, ci);
+  });
 }
 
-export function checkValuesYaml(files: { path: string; text: string }[]): Violation[] {
-  return [...yamlDiffs(files)].flatMap(([where, ds]) =>
-    ds.map((d) => ({ rule: "values-yaml", where, message: `${d.path || "문서 전체"}: Helm은 ${show(d.helm)}, CI는 ${show(d.ci)}로 읽는다. 참·거짓은 따옴표 없는 true·false로, 글은 따옴표로 감싸 적는다` })),
+export function checkValuesYaml(files: YamlFile[]): Violation[] {
+  return yamlDiffs(files).flatMap((ds, i) =>
+    ds.map((d) => ({ rule: "values-yaml", where: files[i].path, message: `${d.path || "문서 전체"}: Helm은 ${show(d.helm)}, CI는 ${show(d.ci)}로 읽는다. 참·거짓은 따옴표 없는 true·false로, 글은 따옴표로 감싸 적는다` })),
   );
 }
