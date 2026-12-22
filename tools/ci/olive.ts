@@ -731,12 +731,13 @@ function checkExecutorKey(targets: Target[], charts: Record<string, Doc[]>, depl
   const sessions = targets.filter((t) => t.kind === SESSION_KIND && t.declaredBy === OLIVE_CHART);
   const sup = targets.find((t) => t.kind === "supervisor" && t.declaredBy === OLIVE_CHART);
   // 세션 실행기도 같은 꼴의 효과 키(/olive/executors/session)다. 그 렌더에서 켠 대상만 자기 store·ES를 요구한다.
-  // 끈 작업자 실행기의 ns에도 다른 store가 열려 있으면 안 된다(그 클러스터에서 켜는 순간 열린 채로 생긴다).
+  // 끈 대상(작업자 실행기·세션)의 ns에도 store가 열려 있으면 안 된다(그 클러스터에서 켜는 순간 열린 채로 생긴다). 켬·끔 목록은 같은 대상
+  // 목록을 targetOff 하나로 가른다. 따로 고르면 두 목록에서 다 빠진 대상의 ns를 아무도 보지 않는다.
   return keyUnits(charts, deployed, keySwitch).flatMap((u) => {
     const cluster = u.where.match(/\[([a-z0-9-]+)\]$/)?.[1];
     const get = cluster === undefined ? renderValues(u.where, deployed)?.get : clusterValues(cluster, deployed, FORCED);
     const all = [...executors, ...sessions];
-    return executorKeyViolations(u, all.filter((t) => !targetOff(t, get)), sup, executors.filter((t) => targetOff(t, get)), get !== undefined);
+    return executorKeyViolations(u, all.filter((t) => !targetOff(t, get)), sup, all.filter((t) => targetOff(t, get)), get !== undefined);
   });
 }
 
@@ -875,7 +876,7 @@ function namespaceRegexOpens(re: string, ns: string): boolean | undefined {
 }
 const sameKindAs = (c: string, a: string) => (/[a-z]/.test(a) ? /[a-z]/.test(c) : /[0-9]/.test(c));
 
-// off: 이 렌더에서 끈 작업자 실행기. 자기 store·ES는 요구하지 않고, 그 ns에 열린 store(감독 store 포함)와 그 ns의 ExternalSecret이 0개인지 본다.
+// off: 이 렌더에서 끈 작업자 실행기·세션. 자기 store·ES는 요구하지 않고, 그 ns에 열린 store(감독 store 포함)와 그 ns의 ExternalSecret이 0개인지 본다.
 // valuesKnown: 렌더 값을 읽었는지. false면 소유 Application을 읽지 못해 끔으로 본 것이라(누락은 olive-ignore-differences가 낸다)
 //   이 차트 자신의 store·ES는 끈 대상 검사에서 빼고, 감독 store 조건은 감독 store 검사가 직접 낸다.
 function executorKeyViolations(u: KeyUnit, executors: Target[], sup: Target | undefined, off: Target[] = [], valuesKnown = true): Violation[] {
@@ -902,14 +903,15 @@ function executorKeyViolations(u: KeyUnit, executors: Target[], sup: Target | un
     }
   }
   for (const t of off) {
+    const offRender = `${t.kind === SESSION_KIND ? "세션을" : "작업자 실행기를"} 끈 렌더`;
     // 출처와 상관없이 본다. 이 차트의 감독 store가 조건을 잃어도, 다른 차트가 그 ns에 ExternalSecret을 내도 켜는 순간 열린 채로 생긴다.
     for (const s of stores) {
       if (offSkips(s)) continue;
       const why = storeOpensTo(s.obj.spec?.conditions, t.namespace);
-      if (why) push(id(s), `store ${s.obj.metadata?.name}가 실행기 ns ${t.namespace}에 열려 있다(${why}). 작업자 실행기를 끈 렌더라 그 ns에 열린 store는 없다(감독 ns용 비밀 연결을 실행기에 열지 않는다, D-73)`);
+      if (why) push(id(s), `store ${s.obj.metadata?.name}가 실행기 ns ${t.namespace}에 열려 있다(${why}). ${offRender}라 그 ns에 열린 store는 없다(감독 ns용 비밀 연결을 실행기에 열지 않는다, D-73)`);
     }
     for (const es of u.docs.filter((d) => d.obj.kind === "ExternalSecret" && nsOf(d) === t.namespace && !offSkips(d))) {
-      push(id(es), `작업자 실행기를 끈 렌더의 실행기 ns ${t.namespace}에 ExternalSecret이 있다(target ${show(esTarget(es))}). 끈 실행기 ns의 ExternalSecret은 출처와 상관없이 0개다`);
+      push(id(es), `${offRender}의 실행기 ns ${t.namespace}에 ExternalSecret이 있다(target ${show(esTarget(es))}). 끈 실행기 ns의 ExternalSecret은 출처와 상관없이 0개다`);
     }
   }
   for (const t of executors) {
@@ -5012,9 +5014,8 @@ function executorKeyTests(base: OliveInput): string[] {
   const leave = (input: OliveInput) => (residual ? input.deployed[FORCED].push({ origin: "olive[vm]:platform/olive", obj: structuredClone(residual.obj) }) : 0);
   const addVm = (input: OliveInput) => input.deployed[FORCED].push({ origin: "external-secrets-stores[vm]:platform/external-secrets", obj: structuredClone(EXTRA_STORE) });
   const STORES_PROD = "external-secrets-stores[prod]:platform/external-secrets";
-  // 운영에서 세션을 켜면 세션 실행기 ns도 이 렌더의 대상이라 같은 store가 그 ns 몫으로 한 번 더 걸린다. 켜짐은 값 파일에서 읽는다.
-  const prodSession = getPath(loadValues(readText("platform/root/values-prod.yaml")), "cluster.olive.session") === true;
-  const prodExecutorNs = [...executors, ...targetList(base.targets).filter((t) => t.kind === SESSION_KIND && t.declaredBy === OLIVE_CHART && prodSession)].map((t) => t.namespace);
+  // 세션 ns도 작업자 실행기 ns처럼 운영 값이 켬이든 끔이든 한 번씩 걸린다.
+  const prodExecutorNs = [...executors, ...targetList(base.targets).filter((t) => t.kind === SESSION_KIND && t.declaredBy === OLIVE_CHART)].map((t) => t.namespace);
   const posixOpen = (ns: string) => `store ci-posix-class가 실행기 ns ${ns}에 열려 있다(namespaceRegexes "[[:lower:]]": 이 검사가 풀지 않는 정규식 문법이다`;
   const cases: [string, PatchOp[], ((i: OliveInput) => unknown) | undefined, string[]][] = [
     ["켠 값에서 ExternalSecret이 0개", dropEs, undefined, [...noEs, noSupEs]],
@@ -5861,8 +5862,8 @@ function supervisorInitTests(base: OliveInput): string[] {
 //     효과 키 store 이름이 없다(리소스, 정책, 승인 규칙, 신뢰 묶음, replicas 예외, 감독 env 모두). 감독 OLIVE_TARGETS는 M1 [], M2 세션 줄 하나,
 //     OLIVE_PROFILE_REVISIONS는 {}다. 감독 허용 정책은 M1에 없고(받을 ns가 없다) M2에는 세션 ns 하나만 받는다.
 //   켬: 실행기 대상마다 Namespace와 Deployment, 그 replicas 예외가 있다(끔의 0건이 다른 이유로 생긴 것이 아님을 보인다).
-//   끔 M1 렌더를 올리브 검사 전체에 넣어 위반 0건을 보고, 끈 실행기 ns를 노리는 변이(감독 store 조건 삭제, 다른 출처의 ExternalSecret,
-//   감독에 남은 끈 실행기의 프로필 칸)가 각각 걸리는지 본다.
+//   끔 렌더를 단계마다 올리브 검사 전체에 넣어 위반 0건을 보고, 끈 실행기 ns와 끈 세션 ns를 노리는 변이(감독 store 조건 삭제, 남은 세션 store,
+//   다른 출처의 ExternalSecret, 감독에 남은 끈 실행기의 프로필 칸)가 각각 걸리는지 본다.
 // 끔·켬 모두 다른 클러스터의 렌더는 지금 켠 root 렌더(FORCED)와 같다(클러스터 값이 그 클러스터에만 닿는다).
 const CI_SIGNING_PEM = "-----BEGIN PUBLIC KEY-----\nci-placeholder\n-----END PUBLIC KEY-----\n";
 const PROD_STAGE_M1 = {
@@ -6063,11 +6064,19 @@ function workerOffMutationTests(base: OliveInput, tag: string, docs: Doc[], onPr
   const pairs = (v: Violation) => (v.rule === SESSION_RULE || v.rule === LEDGER_COPY_RULE) && v.message.includes("클러스터 값 cluster.olive.");
   const prodOlive = (d: Doc) => sourceOf(d.origin).cluster === "prod" && sourceOf(d.origin).path === OLIVE_CHART;
   const reader = workers.find((t) => t.id === "reader") ?? workers[0];
-  const foreignEs = {
-    apiVersion: "external-secrets.io/v1",
-    kind: "ExternalSecret",
-    metadata: { name: "ci-foreign", namespace: reader.namespace },
-    spec: { secretStoreRef: { kind: "ClusterSecretStore", name: effectKeyStore(reader) }, target: { name: EFFECT_KEY_SECRET }, data: [{ secretKey: EFFECT_KEY, remoteRef: { key: EFFECT_KEY } }] },
+  const sessionTarget = targetList(base.targets).find((t) => t.kind === SESSION_KIND && t.declaredBy === OLIVE_CHART);
+  if (!sessionTarget) return [`${OLIVE_TARGETS_FILE}에 platform/olive의 세션 줄이 없다(이 시험의 전제)`];
+  const addForeignEs = (t: Target) => (ds: Doc[]) => {
+    ds.push({
+      origin: "external-secrets-stores[prod]:platform/external-secrets",
+      obj: {
+        apiVersion: "external-secrets.io/v1",
+        kind: "ExternalSecret",
+        metadata: { name: "ci-foreign", namespace: t.namespace },
+        spec: { secretStoreRef: { kind: "ClusterSecretStore", name: effectKeyStore(t) }, target: { name: EFFECT_KEY_SECRET }, data: [{ secretKey: EFFECT_KEY, remoteRef: { key: EFFECT_KEY } }] },
+      },
+    });
+    return true;
   };
   // 켠 렌더의 reader 문서(Namespace와 그 ns의 문서 전부: ResourceQuota·ServiceAccount·ConfigMap·PVC·Deployment·ExternalSecret 등).
   const readerDocs = onProd.filter((d) => prodOlive(d) && (nsOf(d) === reader.namespace || (d.obj.kind === "Namespace" && d.obj.metadata?.name === reader.namespace)));
@@ -6223,17 +6232,34 @@ function workerOffMutationTests(base: OliveInput, tag: string, docs: Doc[], onPr
         delete s.obj.spec.conditions;
         return true;
       },
-      // 세션을 켠 단계(M2)에서는 세션 실행기 검사도 같은 store를 낸다.
-      [...workers.map((t) => t.namespace), ...(session ? ["olive-session"] : [])].map((ns) => ["olive-executor-key", `store ${SUPERVISOR_STORE}가 실행기 ns ${ns}에 열려 있다(conditions 없음`]),
+      // 세션 ns 몫은 세션을 켠 단계든 끈 단계든 한 번 나온다.
+      [...workers.map((t) => t.namespace), "olive-session"].map((ns) => ["olive-executor-key", `store ${SUPERVISOR_STORE}가 실행기 ns ${ns}에 열려 있다(conditions 없음`]),
     ],
     [
       "끈 실행기 ns에 다른 출처의 ExternalSecret",
-      (ds) => {
-        ds.push({ origin: "external-secrets-stores[prod]:platform/external-secrets", obj: structuredClone(foreignEs) });
-        return true;
-      },
+      addForeignEs(reader),
       [["olive-executor-key", `작업자 실행기를 끈 렌더의 실행기 ns ${reader.namespace}에 ExternalSecret이 있다`]],
     ],
+    ...(!session
+      ? ([
+          [
+            "끈 세션의 store가 이 차트에서 남음",
+            (ds) => {
+              const s = ds.find((d) => prodOlive(d) && d.obj.kind === "ClusterSecretStore" && d.obj.metadata?.name === SUPERVISOR_STORE);
+              if (!s) return false;
+              const left = structuredClone(s);
+              left.obj.metadata.name = "infisical-olive-executor-session";
+              left.obj.spec.provider.infisical.secretsScope.secretsPath = "/olive/executors/session";
+              left.obj.spec.conditions = [{ namespaces: ["olive-session"] }];
+              ds.push(left);
+              return true;
+            },
+            [["olive-executor-key", "store infisical-olive-executor-session가 실행기 ns olive-session에 열려 있다(conditions namespaces에 olive-session가 있다). 세션을 끈 렌더라"]],
+          ],
+          // 이 차트가 낸 ExternalSecret은 olive-chart-targets의 "ns 문서가 있다"에도 걸린다. 다른 출처는 olive-executor-key만 본다.
+          ["끈 세션 ns에 다른 출처의 ExternalSecret", addForeignEs(sessionTarget), [["olive-executor-key", "세션을 끈 렌더의 실행기 ns olive-session에 ExternalSecret이 있다"]]],
+        ] as typeof cases)
+      : []),
     [
       "감독에 끈 실행기의 프로필 칸",
       (ds) => {
