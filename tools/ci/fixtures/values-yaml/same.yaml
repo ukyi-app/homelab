@@ -1,0 +1,18 @@
+# differs: 없음
+# 대조군. 글로 쓸 자리의 on·no는 따옴표가 있거나 더 긴 글의 일부라 두 파서가 같은 글로 읽는다.
+cluster:
+  olive:
+    frontDoor: true
+    session: false
+  switch: "on"
+  country: 'no'
+  name: on-call
+  time: 12:30
+  date: 2026-12-01
+  version: 1.10
+  empty:
+  "off": 1
+  list: [true, "yes"]
+  text: |
+    on
+    yes

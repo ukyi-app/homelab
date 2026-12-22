@@ -16,10 +16,11 @@ import { checkHandSecrets } from "./hand-secrets";
 import { IMAGE_COPY_RULES, checkImageCopies, repoImageCopyFiles } from "./image-copies";
 import { checkModelHostValues, checkModelRelay, checkModelRelayFixtures } from "./model-relay";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
-import { checkOliveFixtures, checkOliveIsolation, checkOliveTargets, oliveInput } from "./olive";
+import { checkOliveFixtures, checkOliveIsolation, checkOliveTargets, frontDoorLive, oliveInput, renderFrontDoorText } from "./olive";
 import { checkAll, checkAppNames, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, imageMarkers, readTailnetPolicy, renovateDocker } from "./policy";
 import { appKeysError, helmTemplate, kubeconform, loadValues, parseRendered, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
+import { HELM_YAML_FILES, checkValuesYaml, yamlDiffs } from "./values-yaml";
 import { FRONT_RAW, FRONT_RAW_CLUSTERS, FRONT_RAW_ENV_CM, FRONT_RAW_SC, checkVolumes, claimMountErrors } from "./volume";
 import { RULES, checkActionFile, checkBunPins, checkWorkflow, checkWorkflows } from "./workflow-guard";
 import { type Facts, evaluate } from "../deploy-merge/conditions";
@@ -92,10 +93,16 @@ function frontRawRenders(): Violation[] {
     return vols === "" && !env ? [] : [`실제 현관이 꺼졌는데 봇에 원문 볼륨(${vols || "없음"})·env가 붙었다(붙이기는 homelab.frontRawOn)`];
   };
 
-  // 기본 렌더: vm에는 볼륨·env, 봇에 붙는지는 지금 값(platform/root/values-<클러스터>.yaml cluster.olive.frontDoor)을 따른다.
-  // 함정: 따옴표 붙은 "true"는 cluster-check가 렌더에서 먼저 거절하므로 여기서는 bool true만 켬으로 읽는다.
-  const frontDoorOn = (c: string) => (loadValues(readText(`platform/root/values-${c}.yaml`)) as any)?.cluster?.olive?.frontDoor === true;
-  const vmFrontDoor = frontDoorOn("vm");
+  // 값 파일을 따르는 렌더에서 클러스터 c의 봇. 원문이 붙어야 하는지는 그 렌더가 켠 현관(frontDoorLive)으로 정한다. 값 파일을 읽어 정하면
+  // Helm만 참으로 읽는 표기(따옴표 없는 on)에서 원문 없이 켜진 현관이 통과하고, 봇은 보관소가 없어 입력을 받지 못한다.
+  // 값과 렌더가 다르면 그것도 위반이다. text는 값 파일 위에 글자 그대로 얹은 YAML(RenderOptions clusterText)이다.
+  const frontDoorErrors = (docs: Doc[], c: string, text = ""): string[] => {
+    const file = `platform/root/values-${c}.yaml`;
+    const value = (loadValues(`${readText(file)}\n---\n${text}`) as any)?.cluster?.olive?.frontDoor ?? false;
+    const live = frontDoorLive(docs, c);
+    const differs = value === live ? [] : [`실제 현관이 렌더에서는 ${live ? "켜졌는데" : "꺼졌는데"} CI가 읽은 ${file} cluster.olive.frontDoor는 ${JSON.stringify(value)}다`];
+    return [...differs, ...attachErrors(docs, live, c)];
+  };
   const RAW_SET = "SC 1, PV 2, PVC 2, ConfigMap 1";
   const rawCounts = (docs: Doc[], c: string) => {
     const mine = of(docs, c);
@@ -105,17 +112,17 @@ function frontRawRenders(): Violation[] {
     const got = rawCounts(r.docs, "vm");
     if (got !== RAW_SET) v(`${name} 렌더[vm]`, `원문 리소스가 ${got}다(기대 ${RAW_SET}, platform/root/values-vm.yaml frontRaw)`);
   }
-  for (const e of attachErrors(base.docs, vmFrontDoor)) v("기본 렌더[vm]", e);
+  for (const e of frontDoorErrors(base.docs, "vm")) v("기본 렌더[vm]", e);
   for (const e of attachErrors(off.docs, false)) v("vm 현관 끔 렌더[vm]", e);
   // 운영: 표(FRONT_RAW_CLUSTERS)에 없으면 원문 리소스 0, 있으면 vm과 같은 한 벌이다. 값 파일만 채우거나 표만 바꾸면 어느 쪽이든 걸린다.
-  // 봇에 붙는지는 vm처럼 값 파일의 현관만 따른다. 표로도 거르면 원문 볼륨 없이 현관만 켠 운영이 통과하고, 봇은 보관소가 없어 입력을 받지 못한다.
+  // 봇에 붙는지는 vm처럼 렌더가 켠 현관만 따른다. 표로도 거르면 원문 볼륨 없이 현관만 켠 운영이 통과한다.
   const prodRaw = FRONT_RAW_CLUSTERS.includes("prod");
   for (const [name, r] of [["기본", base], ["vm 현관 켬", on], ["vm 현관 끔", off]] as const) {
     const n = rawDocs(of(r.docs, "prod")).length;
     if (!prodRaw && n !== 0) v(`${name} 렌더[prod]`, `운영 렌더에 원문 리소스가 ${n}개다(0이어야 한다, D-234)`);
     const got = rawCounts(r.docs, "prod");
     if (prodRaw && got !== RAW_SET) v(`${name} 렌더[prod]`, `원문 리소스가 ${got}다(기대 ${RAW_SET}, platform/root/values-prod.yaml frontRaw)`);
-    for (const e of attachErrors(r.docs, frontDoorOn("prod"), "prod")) v(`${name} 렌더[prod]`, e);
+    for (const e of frontDoorErrors(r.docs, "prod")) v(`${name} 렌더[prod]`, e);
   }
   const full = (docs: Doc[]) => JSON.stringify(of(docs, "prod").map((d) => [d.origin, d.ns ?? null, d.obj]));
   if (full(base.docs) !== full(on.docs)) v("vm 현관 켬 렌더[prod]", "vm 값이 운영 렌더에 번졌다(기본 렌더와 다르다)");
@@ -158,6 +165,18 @@ function frontRawRenders(): Violation[] {
     const docs = structuredClone(src);
     mutate(bot(docs)!.obj.spec.template.spec);
     if (attachErrors(docs, want).length === 0) v(`변이 ${name}`, "봇 원문 붙음 판정이 걸리지 않았다");
+  }
+
+  // 원문 볼륨 없이 실제 현관만 켠 운영. Helm이 똑같이 참으로 읽는 두 표기에서 모두 원문 누락이 걸려야 한다. on은 CI가 읽은 값과 렌더도 다르다.
+  const noRaw = "실제 현관이 켜졌는데 봇 Deployment의 원문 볼륨(없음)";
+  for (const [live, want] of [["true", [noRaw]], ["on", ["실제 현관이 렌더에서는 켜졌는데", noRaw]]] as const) {
+    const r = renderFrontDoorText("prod", live, { frontRaw: null });
+    if (r.violations.length > 0) {
+      v(`운영 현관만 ${live} 렌더`, `렌더가 실패했다: ${r.violations.map(fmt).join("; ")}`);
+      continue;
+    }
+    const got = frontDoorErrors(r.docs, "prod", r.text);
+    if (got.length !== want.length || !want.every((w, i) => got[i].startsWith(w))) v(`운영 현관만 ${live} 렌더`, `기대한 위반(${want.join(" / ")})이 아니다: ${got.join(" / ") || "없음"}`);
   }
 
   // 표 밖 클러스터의 이름과 기대 문구(원문 PVC, 정리 CronJob). ci-unlisted는 표에 들어갈 일이 없는 가짜 이름이라 늘 본다. 운영은 표에 없을 때만
@@ -211,7 +230,7 @@ function frontRawRenders(): Violation[] {
       if (!got.some((x) => x.rule === "front-raw" && x.message.includes(want))) v(`변이 ${name}`, `front-raw 위반(${want})이 나지 않았다: ${got.map(fmt).join("; ") || "위반 없음"}`);
     }
   }
-  console.log(`기본 렌더[vm] 현관 ${vmFrontDoor ? "켬" : "끔"}·정리 CronJob ${purgeJobs(base.docs, "vm").length}, 켠 렌더 봇 볼륨 ${vols || "없음"}, 정리 켠 렌더 CronJob ${purgeJobs(purge.docs, "vm").length}, 변이 ${mutants.length + purgeMutants.length + attachMutants.length}개`);
+  console.log(`기본 렌더[vm] 현관 ${frontDoorLive(base.docs, "vm") ? "켬" : "끔"}·정리 CronJob ${purgeJobs(base.docs, "vm").length}, 켠 렌더 봇 볼륨 ${vols || "없음"}, 정리 켠 렌더 CronJob ${purgeJobs(purge.docs, "vm").length}, 변이 ${mutants.length + purgeMutants.length + attachMutants.length}개`);
   return out;
 }
 
@@ -908,14 +927,16 @@ const steps: Step[] = [
   },
   {
     name: "front raw",
-    // 현관 원문 볼륨(D-234, tools/ci/volume.ts checkFrontRaw). 봇 파드에 붙는지는 vm 값 cluster.olive.frontDoor가 정하므로, 값과 상관없이
+    // 현관 원문 볼륨(D-234, tools/ci/volume.ts checkFrontRaw). 봇 파드에 붙는지는 렌더가 켠 현관이 정하므로, 값과 상관없이
     // 붙는 쪽과 안 붙는 쪽을 모두 보려고 vm에 실제 현관을 켠 렌더와 끈 렌더를 따로 만든다.
     //   - 기본 렌더: vm에 원문 SC 1·PV 2·PVC 2·env ConfigMap 1, 정리 CronJob 0 또는 1(values-vm.yaml purgeImage). 봇 Deployment의 원문 볼륨·env는
-    //     values-vm.yaml frontDoor가 true면 claim 둘과 env ConfigMap, false면 없음. 운영 렌더는 FRONT_RAW_CLUSTERS에 없으면 원문 리소스 0,
-    //     있으면 vm과 같은 한 벌이다. 봇의 원문은 표와 상관없이 values-prod.yaml frontDoor를 따른다.
+    //     그 렌더의 현관이 켜졌으면 claim 둘과 env ConfigMap, 꺼졌으면 없음. 운영 렌더는 FRONT_RAW_CLUSTERS에 없으면 원문 리소스 0,
+    //     있으면 vm과 같은 한 벌이다. 봇의 원문은 표와 상관없이 그 렌더의 운영 현관을 따른다.
+    //     켜짐이 CI가 읽은 값 파일과 다르면 그것도 위반이다.
     //   - 끈 렌더: vm 원문 리소스는 기본과 같고 봇에는 원문 볼륨·env가 없다. 운영 렌더는 기본 렌더와 글자까지 같다.
     //   - 켠 렌더: 위반 0, vm 봇 Deployment에 claim 둘과 env ConfigMap. 운영 렌더는 기본 렌더와 글자까지 같다.
     //   - 정리 켠 렌더(vm 실제 현관 + 가짜 digest purgeImage): 위반 0, vm 정리 CronJob 하나, 운영 렌더는 기본과 같고 CronJob 0.
+    //   - 원문 볼륨 없이 운영 현관만 켠 렌더(값 표기 true와 on): 원문 누락이 걸린다.
     //   - 붙음 판정 변이 둘(켠 렌더에서 떼기, 끈 렌더에 붙이기)이 각각 걸린다.
     //   - 변이(env 바꾸기, 사본 claim 빼기, 표 밖 클러스터에 PVC, 같은 폴더 PV, 표 밖 클러스터에 정리 CronJob, 정리 fsGroup, 정리 command, 정리 postStart 훅,
     //     정리 마운트 맞바꿈)이 각각 걸린다(0건 통과 금지).
@@ -941,6 +962,24 @@ const steps: Step[] = [
       }
       if (files.length === 0) out.push({ rule: "fixture", where: "tools/ci/fixtures/apps", message: "앱 values 음성 fixture가 없다" });
       console.log(`app values fixture ${files.length}개`);
+      return out;
+    },
+  },
+  {
+    name: "values yaml",
+    // Helm과 CI의 파서가 값 파일을 같은 값으로 읽는지(tools/ci/values-yaml.ts). fixture는 머리 주석 # differs:에 갈라져야 하는 자리를 모두 적는다.
+    run: () => {
+      const files = gitFiles(...HELM_YAML_FILES).map((path) => ({ path, text: readText(path) }));
+      const out = checkValuesYaml(files);
+      const fixtures = gitFiles("tools/ci/fixtures/values-yaml/*.yaml").map((path) => ({ path, text: readText(path) }));
+      const wants = fixtures.map((f) => header(f.text, "differs"));
+      for (const [i, [path, ds]] of [...yamlDiffs(fixtures)].entries()) {
+        const got = ds.map((d) => d.path).sort().join(", ") || "없음";
+        const want = wants[i]?.split(", ").sort().join(", ");
+        if (got !== want) out.push({ rule: "fixture", where: path, message: `갈라진 자리가 # differs:와 다르다: ${got}(기대 ${want ?? "머리 주석 없음"})` });
+      }
+      if (!wants.includes("없음") || !wants.some((w) => w && w !== "없음")) out.push({ rule: "fixture", where: "tools/ci/fixtures/values-yaml", message: "음성 fixture와 대조군(# differs: 없음)이 모두 있어야 한다" });
+      console.log(`값 파일 ${files.length}개, fixture ${fixtures.length}개`);
       return out;
     },
   },

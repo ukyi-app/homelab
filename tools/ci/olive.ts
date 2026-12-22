@@ -6,8 +6,8 @@
 // CLI의 올리브 명령(cli/src/commands/olive-*.ts)이 쓰는 대상은 이 검사가 대조하지 않는다. 그 명령은 대상을 이 파일에서 읽어야 하고,
 // 손으로 적은 목록을 두면 이 검사가 그 목록을 보지 못한다.
 import { createHash } from "node:crypto";
-import { existsSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, posix, relative } from "node:path";
+import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import { type Doc, type Violation, ROOT, effectiveSources, fmt, gitFiles, parseAll, podObjectRefs, readText, sameRepo, tempDir } from "./lib";
 import { WORKLOAD_KINDS, context, expand, id, podSpec } from "./policy";
 import { type RenderOptions, clusterRestore, fillEmpty, filledValuesObject, helmTemplate, listShapeErrors, listedArgoApps, loadValues, parseRendered, renderAll } from "./render";
@@ -778,12 +778,11 @@ function keyUnits(charts: Record<string, Doc[]>, deployed: Record<string, Doc[]>
 // (platform/root/templates/olive.yaml). valueFiles가 생겨도 같은 순서로 쌓는다. 같은 차트를 내는 Application이 여럿이거나 없으면
 // olive-owner가 낸다. 여기서는 하나라도 켰으면 켠 것으로, 없으면 값을 두지 않아 keyUnits가 차트 기본값으로 본다.
 function renderedKeySwitch(rendered: Doc[]): Record<string, boolean> {
-  const base = valueLayers(`${OLIVE_CHART}/values.yaml`);
   const out: Record<string, boolean> = {};
   const docs = expand(rendered).filter(deployedDoc);
   for (const cluster of [...new Set(docs.map((d) => sourceOf(d.origin).cluster!))]) {
-    const apps = argoApps(docs.filter((d) => sourceOf(d.origin).cluster === cluster)).flatMap((a) => effectiveSources(a.obj.spec).filter((s) => sameRepo(s?.repoURL) && s?.path === OLIVE_CHART));
-    if (apps.length > 0) out[cluster] = apps.some((s) => switchOn([...base, ...(s?.helm?.valueFiles ?? []).flatMap((f: unknown) => (isString(f) ? valueLayers(posix.join(OLIVE_CHART, f)) : [])), s?.helm?.valuesObject]));
+    const apps = argoApps(docs.filter((d) => sourceOf(d.origin).cluster === cluster)).flatMap(oliveSources);
+    if (apps.length > 0) out[cluster] = apps.some((s) => switchOn(sourceLayers(s)));
   }
   return out;
 }
@@ -792,13 +791,25 @@ function valueLayers(path: string): unknown[] {
   const v = Bun.YAML.parse(readText(path));
   return Array.isArray(v) ? v : [v];
 }
-// Helm처럼 뒤 층이 이긴다. 비어 있으면 Helm의 if처럼 꺼짐이다.
-function switchOn(layers: unknown[]): boolean {
+// Application이 platform/olive를 배포하는 source와, 그 source에 Helm이 겹치는 값의 층. passedLayers는 Application이 넘기는 것(valueFiles → valuesObject),
+// sourceLayers는 그 앞에 차트 기본값을 둔 전체다.
+const oliveSources = (app: Doc): any[] => effectiveSources(app.obj.spec).filter((s) => sameRepo(s?.repoURL) && s?.path === OLIVE_CHART);
+const passedLayers = (s: any): unknown[] => [...(s?.helm?.valueFiles ?? []).flatMap((f: unknown) => (isString(f) ? valueLayers(posix.join(OLIVE_CHART, f)) : [])), s?.helm?.valuesObject];
+const sourceLayers = (s: any): unknown[] => [...valueLayers(`${OLIVE_CHART}/values.yaml`), ...passedLayers(s)];
+// Helm처럼 뒤 층이 이긴다.
+function lastValue(layers: unknown[], path: string): unknown {
   let v: unknown;
   for (const l of layers) {
-    const x = (l as any)?.externalSecrets?.enabled;
+    const x = getPath(l, path);
     if (x !== undefined) v = x;
   }
+  return v;
+}
+// Helm의 if가 참으로 읽는 값인지.
+const helmOn = (v: unknown) => !(v === undefined || v === null || v === false || v === 0 || v === "");
+// 비어 있으면 Helm의 if처럼 꺼짐이다. 어느 층에도 없으면 켬이다(차트 기본값이 켬).
+function switchOn(layers: unknown[]): boolean {
+  const v = lastValue(layers, "externalSecrets.enabled");
   return !(v === false || v === null || v === 0 || v === "");
 }
 
@@ -1973,28 +1984,23 @@ type SupValues = { registryKey: unknown; environment: unknown; ledgerDir: unknow
 // (olive-owner·olive-ignore-differences가 낸다). layers는 채우기 전의 층, cluster는 root 렌더의 클러스터다.
 type RenderValues = { get: (p: string) => unknown; layers: unknown[]; cluster?: string };
 function renderValues(origin: string, deployed: Record<string, Doc[]>, variant: string = FORCED): RenderValues | undefined {
-  const base = valueLayers(`${OLIVE_CHART}/values.yaml`);
   let layers: unknown[];
   let fill: Record<string, string> = {};
   let cluster: string | undefined;
   const m = origin.match(/^chart:olive\/(ci\/.+)$/);
-  if (m) layers = [...base, ...valueLayers(`${OLIVE_CHART}/${m[1]}`)];
+  if (m) layers = [...valueLayers(`${OLIVE_CHART}/values.yaml`), ...valueLayers(`${OLIVE_CHART}/${m[1]}`)];
   else {
     cluster = sourceOf(origin).cluster;
     if (cluster === undefined) return undefined;
     const docs = expand(deployed[variant] ?? []).filter((d) => deployedDoc(d) && sourceOf(d.origin).cluster === cluster);
-    const s = argoApps(docs).flatMap((a) => effectiveSources(a.obj.spec)).find((x) => sameRepo(x?.repoURL) && x?.path === OLIVE_CHART);
+    const s = argoApps(docs).flatMap(oliveSources)[0];
     if (!s) return undefined;
-    layers = [...base, ...(s?.helm?.valueFiles ?? []).flatMap((f: unknown) => (isString(f) ? valueLayers(posix.join(OLIVE_CHART, f)) : [])), s?.helm?.valuesObject];
+    layers = sourceLayers(s);
     fill = RENDER_FILL[OLIVE_CHART];
   }
-  // Helm처럼 뒤 층이 이긴다. 빈 값("", null)만 RENDER_FILL이 채운다(render.ts fillEmpty).
+  // 빈 값("", null)만 RENDER_FILL이 채운다(render.ts fillEmpty).
   const get = (p: string) => {
-    let v: unknown;
-    for (const l of layers) {
-      const x = getPath(l, p);
-      if (x !== undefined) v = x;
-    }
+    const v = lastValue(layers, p);
     return (v === undefined || v === null || v === "") && fill[p] !== undefined ? fill[p] : v;
   };
   return { get, layers, cluster };
@@ -2485,10 +2491,9 @@ function checkTestEnv(targets: Target[], charts: Record<string, Doc[]>, deployed
     for (const app of argoApps(expand(docs))) {
       const c = sourceOf(app.origin).cluster;
       if (isTest(c)) continue;
-      for (const s of effectiveSources(app.obj.spec).filter((x: any) => sameRepo(x?.repoURL) && x?.path === OLIVE_CHART)) {
-        const layers = [...(s?.helm?.valueFiles ?? []).flatMap((f: unknown) => (isString(f) ? valueLayers(posix.join(OLIVE_CHART, f)) : [])), s?.helm?.valuesObject];
+      for (const s of oliveSources(app)) {
         for (const k of TEST_KEYS) {
-          const set = layers.map((l) => getPath(l, `supervisor.test.${k}`)).filter((v) => !testOff(v));
+          const set = passedLayers(s).map((l) => getPath(l, `supervisor.test.${k}`)).filter((v) => !testOff(v));
           const key = `${id(app)}|${k}`;
           if (set.length === 0 || seen.has(key)) continue;
           seen.add(key);
@@ -2545,11 +2550,11 @@ function checkTestEnv(targets: Target[], charts: Record<string, Doc[]>, deployed
 // 봇 ns에 현관 재료(leaf·승인 규칙·ConfigMap 둘·store·ExternalSecret)를 낸다. 켤 수 있는 클러스터는 아래 표가 정한다. 켠 클러스터는 감독과 봇의
 // 짝을 모두 보고, 표에 없거나 꺼 둔 클러스터에는 재료와 길이 하나도 없어야 한다. 네 겹으로 본다:
 //   1. 값 파일(checkFrontDoorDefault): 차트 기본값 frontDoor.live는 false다(root가 넘기지 않는 클러스터가 모두 켜지지 않게).
-//   2. root 렌더(checkFrontDoorRoot): platform/root/templates/cluster-check.yaml의 목록이 이 표와 같다. root 차트는 이 파일을 읽지 못해 따로 적는다.
+//   2. root 렌더(checkFrontDoorRoot): root가 표의 클러스터에서만 켜진다. 표는 root 차트 안의 파일 하나이고 root와 여기가 같은 파일을 읽는다.
 //   3. 켜지 않은 클러스터의 렌더(지금 root·켠 root): 출처·컨테이너와 상관없이 현관 env(OLIVE_LINK*, OLIVE_LIVE_FRONTDOOR, OLIVE_FRONTDOOR_*,
 //      OLIVE_V2_SIGNING_KEY_FILE, 이름 대소문자 무시), 현관 재료 문서, 그 재료(같은 접두의 이름 포함)를 envFrom·env·볼륨으로 가리키는 파드,
-//      붙이기 칸(attach)·oliveLink를 넘기는 Application, 감독 ns로 가는 egress가 없다. 켜짐은 그 렌더의 olive Application이 frontDoor.live를
-//      넘기는지로 정하고, 표에 없는 클러스터는 넘기는 것부터 거절한다.
+//      붙이기 칸(attach)·oliveLink를 넘기는 Application, 감독 ns로 가는 egress가 없다. 켜짐은 그 렌더의 olive Application이
+//      넘기는 값을 Helm처럼 겹친 최종 frontDoor.live로 정한다. 켜지지 않은 클러스터는 뒤 층이 끄더라도 켬 값을 넘기는 것부터 거절한다.
 //   4. 차트 ci 렌더와 켠 클러스터의 렌더: 켬이면 재료가 감독과 짝이다. 봇 env(olive-link-env)는 정확히 열셋이고 값이 감독 렌더(환경 이름,
 //      포트, 정책 판, 감독 leaf DNS SAN, 감독 ns)와 현관 값(ns, 파일 경로)에서 얻은 것과 같다. 파일 ConfigMap의 신뢰 묶음은 감독 olive-trust와 같고
 //      감독 v2 공개 키는 현관 공개 키와 다르다(봇은 자기 키를 감독 키로 받지 않는다). 현관 leaf는 그 ns의 front-door URI·클라이언트 용도·DNS SAN 없음·
@@ -2557,13 +2562,20 @@ function checkTestEnv(targets: Target[], charts: Record<string, Doc[]>, deployed
 //      그 ns의 이 차트 ExternalSecret은 서명 키 하나다. 실제 현관과 시험 현관 대역을 함께 켜면(감독 91), 감독의 환경 이름이 표에서 그 클러스터의
 //      이름이 아니면 거절한다. 끔이면 재료가 하나도 없다. 감독 env·볼륨의 정확한 표는 olive-supervisor-env, leaf와 승인 규칙의 짝은 olive-pki-policy가 본다.
 //
-// 표: 클러스터 → 그 클러스터의 감독 OLIVE_ENVIRONMENT와 봇 OLIVE_LINK_ENVIRONMENT가 함께 쓰는 이름. 여기 있는 것은 켤 수 있다는 뜻이고, 켜짐은
-// 값 파일(cluster.olive.frontDoor)이 정한다. 이름은 감독(ukyi-app/olive src/main/supervisor.ts LIVE_FRONT_DOOR_ENVIRONMENTS)과 봇
-// (src/olive-switch.ts OLIVE_LINK_ENVIRONMENTS)이 받는 목록 안이어야 한다(밖이면 기동을 거절한다).
-// 함정: 감독과 봇은 자기가 어느 클러스터에서 도는지 모르고 목록 안 이름이면 받는다. 운영에 다른 클러스터의 이름이 가는 것은 이 표와의 대조만 잡는다.
-// 함정: 시험 값의 목록(OLIVE_TEST_CLUSTERS)과 합치지 않는다. 합치면 시험 현관 대역과 시험 작업이 운영에도 열린다.
-export const OLIVE_FRONT_DOOR_ENVIRONMENTS: Record<string, string> = { prod: "prod", vm: OLIVE_TEST_FRONTDOOR_ENVIRONMENT };
-const FRONT_DOOR_TABLE = "tools/ci/olive.ts OLIVE_FRONT_DOOR_ENVIRONMENTS";
+// 표(FRONT_DOOR_TABLE): 클러스터 → 그 클러스터의 감독 OLIVE_ENVIRONMENT와 봇 OLIVE_LINK_ENVIRONMENT가 함께 쓰는 이름. 여기 있는 것은 켤 수 있다는
+// 뜻이고, 켜짐은 값 파일(cluster.olive.frontDoor)이 정한다. 이름을 더할 때의 승인과 짝은 그 파일 머리 주석에 있다.
+// 함정: 감독과 봇은 자기가 어느 클러스터에서 도는지 모르고, 자기 이미지의 목록에 있는 이름이면 받는다. 그래서 클러스터마다 표의 이름과 견준다.
+const FRONT_DOOR_TABLE = "platform/root/files/front-door-clusters.yaml";
+// 모양이 틀리면 던진다. 빈 표로 바꾸면 "아무 데서도 켤 수 없다"로 읽혀 원인이 가려진다.
+function frontDoorEnvironments(): Record<string, string> {
+  const doc = Bun.YAML.parse(readText(FRONT_DOOR_TABLE)) as any;
+  const table = doc?.environments;
+  const name = (v: unknown) => isString(v) && LABEL.test(v);
+  if (!isMapValue(doc) || Object.keys(doc).join() !== "environments" || !isMapValue(table) || Object.keys(table).length === 0 || !Object.entries(table).every(([c, e]) => name(c) && name(e))) {
+    throw new Error(`${FRONT_DOOR_TABLE}은 environments 하나(클러스터 이름 → 환경 이름, 둘 다 소문자·숫자·하이픈)여야 한다: ${show(doc)}`);
+  }
+  return table;
+}
 const frontDoorClusters = (table: Record<string, string>) => Object.keys(table).sort().join("·");
 const FRONT_DOOR_RULE = "olive-front-door";
 const FRONT_DOOR_ID = "front-door";
@@ -2645,64 +2657,71 @@ export function checkFrontDoorDefault(chartValues: unknown = loadValues(readText
   return [{ rule: FRONT_DOOR_RULE, where: `${OLIVE_CHART}/values.yaml`, message: `frontDoor.live 기본값은 false다(지금 ${show(v)}). root가 넘기지 않는 클러스터가 모두 실제 현관을 켠다(D-202)` }];
 }
 
-// root의 거절과 표의 대조. 값 파일은 그 클러스터의 것을 쓰고 켜기 조건(올리브·인증서 켬, 대역 끔, 공개 키 둘)만 덮어, 이름 말고 다른 이유로는 멈추지 않는다.
-//   - 표에 없는 이름(ci-unlisted)은 root가 멈추고, 그 문구에 root가 허용하는 클러스터가 모두 나온다. 그 목록이 표와 같은지를 문구 전체로 견준다.
-//   - 표의 클러스터는 렌더된다.
-export function checkFrontDoorRoot(table: Record<string, string> = OLIVE_FRONT_DOOR_ENVIRONMENTS): Violation[] {
+// root가 표의 클러스터에서만 현관을 켜게 하는지. 값 파일은 그 클러스터의 것을 쓰고 켜기 조건(올리브·인증서 켬, 대역 끔, 공개 키 둘)만 덮어,
+// 이름 말고 다른 이유로는 멈추지 않는다.
+//   - 표의 클러스터는 값 파일이 있고 렌더된다.
+//   - 표 밖 이름은 root가 FRONT_DOOR_REJECT로 거절한다. 볼 이름은 셋에서 모은다: 값 파일이 있는 클러스터, 어디에도 없는 ci-unlisted,
+//     root의 판정 템플릿에 문자열로 적힌 낱말(rootWords). 셋째가 없으면 표를 읽은 뒤 조건에 이름 하나를 덧붙여 넓힌 것이 드러나지 않는다.
+// 거절의 이유를 FRONT_DOOR_REJECT로 가르는 이유: 표 밖 이름은 뒤의 VM 격리 단언에도 걸려, 렌더가 멈춘 것만 보면 이 거절이 빠져도 통과한다.
+const FRONT_DOOR_REJECT = "front-door-cluster-not-listed";
+const ROOT_CHECK_TEMPLATES = ["templates/cluster-check.yaml", "templates/_helpers.tpl"];
+// 템플릿 동작 안의 문자열에 든 낱말. 주석과, 사람이 읽는 문구(한글이 든 문자열)는 뺀다.
+function rootWords(chart: string): string[] {
+  return ROOT_CHECK_TEMPLATES.flatMap((f) => {
+    const code = readFileSync(resolve(ROOT, chart, f), "utf8").replace(/\{\{-?\s*\/\*[\s\S]*?\*\/\s*-?\}\}/g, "");
+    const strings = [...code.matchAll(/"((?:[^"\\]|\\.)*)"|`([^`]*)`/g)].map((m) => m[1] ?? m[2]);
+    return strings.filter((s) => !/[가-힣]/.test(s)).flatMap((s) => s.match(/[a-z0-9][a-z0-9-]*/g) ?? []);
+  });
+}
+export function checkFrontDoorRoot(table: Record<string, string> = frontDoorEnvironments(), chart = "platform/root"): Violation[] {
   const out: Violation[] = [];
   const push = (where: string, message: string) => out.push({ rule: FRONT_DOOR_RULE, where, message });
-  const rootCheck = "platform/root/templates/cluster-check.yaml";
+  const rootCheck = `platform/root/${ROOT_CHECK_TEMPLATES[0]}`;
   const clusters = clusterNames();
   const dir = tempDir("olive-front-door-root");
-  const render = (name: string, valuesOf: string) => {
-    const vfile = join(dir, `${name}.json`);
+  const render = (name: string) => {
+    const vfile = join(dir, "values.json");
     writeFileSync(vfile, JSON.stringify({ cluster: { name, olive: { enabled: true, pki: { enabled: true }, test: { jobs: false, frontDoor: false }, frontDoor: true, ...LIVE_FRONT_DOOR_KEYS } } }));
     // 릴리스 이름이 root면 cluster-check의 root-<클러스터> 이름 대조를 건너뛴다. 값 파일이 없는 이름을 넣기 위해서다.
-    return helmTemplate("root", "platform/root", "argocd", [`platform/root/values-${valuesOf}.yaml`, vfile]);
+    return helmTemplate("root", chart, "argocd", [`platform/root/values-${clusters.includes(name) ? name : "vm"}.yaml`, vfile]);
   };
   const tail = (r: { ok: boolean; out: string }) => (r.ok ? "렌더됨" : r.out.trim().slice(0, 300));
-  const want = `cluster.olive.frontDoor를 켤 수 있는 클러스터는 ${frontDoorClusters(table)}뿐이다(지금 ci-unlisted)`;
-  const unlisted = render("ci-unlisted", "vm");
-  if (unlisted.ok || !unlisted.out.includes(want)) push(rootCheck, `표에 없는 클러스터의 실제 현관을 "${want}"로 거절하지 않는다(${FRONT_DOOR_TABLE}와 목록이 다르거나 거절이 빠졌다): ${tail(unlisted)}`);
+  const names = [...new Set([...clusters, "ci-unlisted", ...rootWords(chart)])].filter((n) => !Object.hasOwn(table, n));
+  const passed = names.map((n) => [n, render(n)] as const).filter(([, r]) => r.ok || !r.out.includes(FRONT_DOOR_REJECT));
+  if (passed.length > 0) push(rootCheck, `표(${FRONT_DOOR_TABLE})에 없는 클러스터 ${passed.map(([n]) => n).join("·")}의 실제 현관을 ${FRONT_DOOR_REJECT}로 거절하지 않는다: ${tail(passed[0][1])}`);
   for (const c of Object.keys(table)) {
     if (!clusters.includes(c)) {
       push(FRONT_DOOR_TABLE, `값 파일이 없는 클러스터 ${c}의 줄이 있다`);
       continue;
     }
-    const r = render(c, c);
+    const r = render(c);
     if (!r.ok) push(rootCheck, `표에 있는 클러스터 ${c}에서 실제 현관을 켠 렌더가 멈춘다: ${tail(r)}`);
   }
   return out;
 }
 
-// olive Application이 넘기는 frontDoor.live 값 가운데 꺼짐(없음·bool false)이 아닌 것.
-const liveValues = (app: Doc): unknown[] =>
-  effectiveSources(app.obj.spec)
-    .filter((x: any) => sameRepo(x?.repoURL) && x?.path === OLIVE_CHART)
-    .flatMap((s: any) => [...(s?.helm?.valueFiles ?? []).flatMap((f: unknown) => (isString(f) ? valueLayers(posix.join(OLIVE_CHART, f)) : [])), s?.helm?.valuesObject])
-    .map((l: unknown) => getPath(l, "frontDoor.live"))
-    .filter((v: unknown) => !testOff(v));
+// olive Application이 넘기는 frontDoor.live 값 가운데 꺼짐(없음·bool false)이 아닌 것. 뒤 층이 끈 값도 든다.
+const liveValues = (app: Doc): unknown[] => oliveSources(app).flatMap(passedLayers).map((l) => getPath(l, "frontDoor.live")).filter((v) => !testOff(v));
+// 배포 렌더 하나에서 클러스터 c의 실제 현관이 켜졌는지: olive Application의 최종 frontDoor.live를 Helm의 if처럼 읽는다.
+export const frontDoorLive = (docs: Doc[], c: string): boolean =>
+  argoApps(expand(docs)).some((a) => sourceOf(a.origin).cluster === c && oliveSources(a).some((s) => helmOn(lastValue(sourceLayers(s), "frontDoor.live"))));
 // 배포 렌더 하나에서 실제 현관을 켠 표 안의 클러스터.
-// 함정: 올리브 문서는 있는데 olive Application이 없는 클러스터는 켜짐을 알 수 없다. 그 원인은 olive-owner가 내므로 켬으로 두어, 재료마다 "꺼졌는데
-// 있다"를 더 내지 않는다(원인 하나에 진단 하나).
+// 함정: 올리브 문서는 있는데 olive Application이 없는 클러스터는 켜짐을 알 수 없다. 켬으로 두어, 재료마다 "꺼졌는데 있다"를 더 내지 않는다
+// (원인 하나에 진단 하나). 그 원인은 켠 root 렌더에서 olive-ignore-differences가 소유 Application 개수로 낸다.
 function frontDoorOn(docs: Doc[], table: Record<string, string>): Set<string> {
   const flat = expand(docs);
   const apps = argoApps(flat);
   return new Set(
-    Object.keys(table).filter((c) => {
-      const mine = apps.filter((a) => sourceOf(a.origin).cluster === c);
-      if (mine.some((a) => liveValues(a).length > 0)) return true;
-      return deployersOf(mine, c, OLIVE_CHART).length === 0 && flat.some((d) => sourceOf(d.origin).cluster === c && sourceOf(d.origin).path === OLIVE_CHART);
-    }),
+    Object.keys(table).filter((c) => frontDoorLive(docs, c) || (deployersOf(apps, c, OLIVE_CHART).length === 0 && flat.some((d) => sourceOf(d.origin).cluster === c && sourceOf(d.origin).path === OLIVE_CHART))),
   );
 }
 
-function checkFrontDoor(targets: Target[], charts: Record<string, Doc[]>, deployed: Record<string, Doc[]>, keySwitch: Record<string, boolean>, table: Record<string, string> = OLIVE_FRONT_DOOR_ENVIRONMENTS): Violation[] {
+function checkFrontDoor(targets: Target[], charts: Record<string, Doc[]>, deployed: Record<string, Doc[]>, keySwitch: Record<string, boolean>, table: Record<string, string> = frontDoorEnvironments()): Violation[] {
   const out: Violation[] = [];
   const push = (where: string, message: string) => out.push({ rule: FRONT_DOOR_RULE, where, message });
   const why = (c: string | undefined) =>
     c !== undefined && Object.hasOwn(table, c)
-      ? `${c}의 실제 현관은 꺼져 있다(olive Application이 frontDoor.live를 넘기지 않는다). 현관 재료와 길은 cluster.olive.frontDoor로 함께 켜고 끈다`
+      ? `${c}의 실제 현관은 꺼져 있다(olive Application의 최종 frontDoor.live가 켬이 아니다). 현관 재료와 길은 cluster.olive.frontDoor로 함께 켜고 끈다`
       : `실제 현관을 켤 수 있는 클러스터는 ${frontDoorClusters(table)}뿐이다(${FRONT_DOOR_TABLE})`;
   const seen = new Set<string>();
   // 3. 현관을 켜지 않은 클러스터의 렌더. 지금 root의 문서는 켠 root에도 있어 같은 자리는 한 번만 낸다.
@@ -2766,8 +2785,7 @@ function checkFrontDoor(targets: Target[], charts: Record<string, Doc[]>, deploy
     if (c !== undefined && !forcedOn.has(c)) continue;
     const rv = renderValues(origin, deployed);
     if (!rv) continue;
-    const on = (v: unknown) => !(v === undefined || v === null || v === false || v === 0 || v === "");
-    const live = on(rv.get("frontDoor.live"));
+    const live = helmOn(rv.get("frontDoor.live"));
     const dep = group.find((d) => d.obj.kind === "Deployment" && nsOf(d) === sup.namespace && d.obj.metadata?.name === sup.deployment);
     const ctr = (podSpec(dep?.obj ?? {})?.containers ?? []).find((x: any) => x?.name === SUPERVISOR_CONTAINER);
     const supWhere = dep ? `${id(dep)} container ${SUPERVISOR_CONTAINER}` : origin;
@@ -2775,10 +2793,9 @@ function checkFrontDoor(targets: Target[], charts: Record<string, Doc[]>, deploy
     const liveOn = live || (ctr !== undefined && envOn(envOf(ctr, "OLIVE_LIVE_FRONTDOOR")));
     const testOn = rv.get("supervisor.test.frontDoor") === true || (ctr !== undefined && envOn(envOf(ctr, TEST_ENV.frontDoor)));
     if (liveOn && testOn) push(supWhere, `실제 현관(frontDoor.live·OLIVE_LIVE_FRONTDOOR)과 시험 현관 대역(supervisor.test.frontDoor·${TEST_ENV.frontDoor})을 함께 켰다. 감독은 현관이 하나라 91로 끝난다(D-202)`);
-    // 차트 ci 렌더에는 클러스터가 없어 표의 이름 가운데 하나면 된다.
-    const environments = c === undefined ? Object.values(table) : [table[c]];
-    if (liveOn && ctr && !environments.includes(envOne("OLIVE_ENVIRONMENT") ?? "")) {
-      push(supWhere, `실제 현관을 켠 렌더의 env OLIVE_ENVIRONMENT(${envValues(envOf(ctr, "OLIVE_ENVIRONMENT"))})가 ${c ?? "표"}의 환경 이름 ${environments.map((e) => JSON.stringify(e)).join("·")}이 아니다(${FRONT_DOOR_TABLE}). 값은 platform/root/values-<클러스터>.yaml cluster.olive.registryEnvironment다`);
+    // 차트 ci 렌더에는 클러스터가 없어 표의 이름 가운데 하나면 된다. 배포 렌더의 이름은 checkFrontDoorLink가 클러스터마다 본다.
+    if (c === undefined && liveOn && ctr && !Object.values(table).includes(envOne("OLIVE_ENVIRONMENT") ?? "")) {
+      push(supWhere, `실제 현관을 켠 렌더의 env OLIVE_ENVIRONMENT(${envValues(envOf(ctr, "OLIVE_ENVIRONMENT"))})가 표의 환경 이름 ${Object.values(table).map((e) => JSON.stringify(e)).join("·")}이 아니다(${FRONT_DOOR_TABLE})`);
     }
     const mine = group.filter(isFrontDoorDoc);
     if (!live) {
@@ -2872,6 +2889,7 @@ function checkFrontDoor(targets: Target[], charts: Record<string, Doc[]>, deploy
 
 // 4의 봇 쪽(O08 F4d, D-227). 현관을 켠 클러스터의 렌더(지금 root·켠 root, 앱 렌더 포함)에서 올리브 차트가 낸 재료와 봇에 붙인 것(ApplicationSet attach,
 // bot-slot egress)이 짝인지 본다. 둘은 다른 차트·다른 Application이라 이름과 경로를 서로 참조하지 못한다(platform/root/templates/_helpers.tpl).
+//   - 감독 env OLIVE_ENVIRONMENT는 표에서 그 클러스터의 이름 하나다. 두 렌더를 모두 보는 이유: 실제 root의 렌더가 클러스터에 적용되는 값이다.
 //   - olive-link-env가 없으면 재료를 가리키는 봇 파드와 감독 egress가 없어야 한다(있으면 봇 컨테이너가 만들어지지 않거나 길만 남는다).
 //   - 있으면: OLIVE_LINK=on, OLIVE_LINK_ENVIRONMENT는 표에서 그 클러스터의 이름, 현관 ns 하나 = ConfigMap ns = 봇 env OLIVE_LINK_FRONT_DOOR_NAMESPACE = 감독 env
 //     OLIVE_FRONTDOOR_NAMESPACE = 현관 leaf URI의 ns. 재료를 가리키는 봇 워크로드는 그 ns의 하나이고, envFrom(prefix 없음)으로 받는 앱 컨테이너(init 아님)도 하나다.
@@ -2897,6 +2915,11 @@ function checkFrontDoorLink(sup: Target, deployed: Record<string, Doc[]>, keySwi
       const envCms = mine.filter((d) => d.obj.kind === "ConfigMap" && d.obj.metadata?.name === FRONT_DOOR_ENV_CM);
       const bots = mine.filter((d) => sourceOf(d.origin).path !== OLIVE_CHART && podSpec(d.obj) && podRefs(podSpec(d.obj)).some(isFrontDoorRef));
       const egress = egressToNs(mine, sup.namespace);
+      const supDep = mine.find((d) => d.obj.kind === "Deployment" && nsOf(d) === sup.namespace && d.obj.metadata?.name === sup.deployment);
+      const supCtr = (podSpec(supDep?.obj ?? {})?.containers ?? []).find((x: any) => x?.name === SUPERVISOR_CONTAINER);
+      if (supDep && supCtr && frontDoorLive(docs, c) && plainOne(envOf(supCtr, "OLIVE_ENVIRONMENT")) !== table[c]) {
+        push(`${at(supDep)} container ${SUPERVISOR_CONTAINER}`, `실제 현관을 켠 렌더의 env OLIVE_ENVIRONMENT(${envValues(envOf(supCtr, "OLIVE_ENVIRONMENT"))})가 ${c}의 환경 이름 ${JSON.stringify(table[c])}이 아니다(${FRONT_DOOR_TABLE}). 값은 platform/root/values-${c}.yaml cluster.olive.registryEnvironment다`);
+      }
       if (envCms.length === 0) {
         for (const b of bots) push(at(b), `현관 재료(${show([...new Set(podRefs(podSpec(b.obj)).filter(isFrontDoorRef))])})를 가리키는데 이 렌더에 ConfigMap ${FRONT_DOOR_ENV_CM}가 없다. 봇 컨테이너가 만들어지지 않는다`);
         for (const { np } of egress) push(at(np), `현관 env ConfigMap이 없는 렌더에 봇 → 감독 ns ${sup.namespace} egress가 있다(bot-slot oliveLink는 현관과 함께 켠다)`);
@@ -2912,8 +2935,6 @@ function checkFrontDoorLink(sup: Target, deployed: Record<string, Doc[]>, keySwi
       if (data.OLIVE_LINK !== "on") push(at(cm), `봇 env OLIVE_LINK(${show(data.OLIVE_LINK)})가 "on"이 아니다`);
       if (data.OLIVE_LINK_ENVIRONMENT !== table[c]) push(at(cm), `봇 env OLIVE_LINK_ENVIRONMENT(${show(data.OLIVE_LINK_ENVIRONMENT)})가 ${c}의 환경 이름 ${JSON.stringify(table[c])}과 다르다(${FRONT_DOOR_TABLE}, D-225)`);
       if (data.OLIVE_LINK_FRONT_DOOR_NAMESPACE !== ns) push(at(cm), `봇 env OLIVE_LINK_FRONT_DOOR_NAMESPACE(${show(data.OLIVE_LINK_FRONT_DOOR_NAMESPACE)})가 이 ConfigMap의 ns ${ns}와 다르다`);
-      const supDep = mine.find((d) => d.obj.kind === "Deployment" && nsOf(d) === sup.namespace && d.obj.metadata?.name === sup.deployment);
-      const supCtr = (podSpec(supDep?.obj ?? {})?.containers ?? []).find((x: any) => x?.name === SUPERVISOR_CONTAINER);
       const supNs = supCtr ? plainOne(envOf(supCtr, "OLIVE_FRONTDOOR_NAMESPACE")) : undefined;
       if (supNs !== ns) push(supDep ? at(supDep) : `${render}[${c}]`, `감독 env OLIVE_FRONTDOOR_NAMESPACE(${show(supNs)})가 현관 ns ${ns}와 다르다. 감독은 현관 인증서 URI의 ns를 이 값과 글자까지 대조한다`);
       const leaf = mine.find((d) => d.obj.kind === "Certificate" && d.obj.metadata?.name === FRONT_DOOR_CERT);
@@ -5709,10 +5730,21 @@ function frontDoorTests(base: OliveInput): string[] {
   compare("값 파일: 차트 기본값 live true", checkFrontDoorDefault({ frontDoor: { live: true } }), [[FD, "frontDoor.live 기본값은 false다(지금 true)"]], undefined);
   compare("값 파일: 차트 기본값 없음", checkFrontDoorDefault({}), [[FD, "frontDoor.live 기본값은 false다(지금 없음)"]], undefined);
 
-  // root의 거절과 표의 대조. 지금 어긋남은 olive targets 단계의 실제 검사가 낸다. 여기서는 표 쪽을 바꿔 갈라짐이 걸리는지 본다.
-  const drift = "표에 없는 클러스터의 실제 현관을";
-  compare("root 거절: 표에서 운영을 뺌", checkFrontDoorRoot({ vm: "vm" }), [[FD, drift]], undefined);
-  compare("root 거절: 표에 root가 모르는 클러스터", checkFrontDoorRoot({ prod: "prod", vm: "vm", "ci-extra": "ci-extra" }), [[FD, drift], [FD, "값 파일이 없는 클러스터 ci-extra의 줄이 있다"]], undefined);
+  // root의 거절. 지금 차트의 어긋남은 olive targets 단계의 실제 검사가 낸다. 여기서는 표나 차트 사본을 바꿔 갈라짐이 걸리는지 본다.
+  const notRejected = (n: string): [string, string] => [FD, `에 없는 클러스터 ${n}의 실제 현관을 ${FRONT_DOOR_REJECT}로 거절하지 않는다`];
+  compare("root 거절: root가 허용하는 운영이 표에 없음", checkFrontDoorRoot({ vm: "vm" }), [notRejected("prod")], undefined);
+  compare("root 거절: 표에 값 파일이 없는 클러스터", checkFrontDoorRoot({ ...frontDoorEnvironments(), "ci-extra": "ci-extra" }), [[FD, "값 파일이 없는 클러스터 ci-extra의 줄이 있다"]], undefined);
+  // 표는 그대로 두고 조건만 한 이름만큼 넓힌 차트 사본.
+  const widened = join(tempDir("olive-front-door-widened"), "root");
+  cpSync(join(ROOT, "platform/root"), widened, { recursive: true });
+  const gate = join(widened, ROOT_CHECK_TEMPLATES[0]);
+  const gateText = readFileSync(gate, "utf8");
+  const condition = "{{- if not (hasKey $frontDoorClusters $name) }}";
+  if (gateText.split(condition).length !== 2) bad.push(`root 거절: 조건만 넓힘: 차트에서 조건(${condition})을 하나 찾지 못했다`);
+  else {
+    writeFileSync(gate, gateText.replace(condition, () => '{{- if not (or (hasKey $frontDoorClusters $name) (eq $name "stage")) }}'));
+    compare("root 거절: 조건만 넓힘", checkFrontDoorRoot(undefined, widened), [notRejected("stage")], undefined);
+  }
 
   const off = prodFrontDoorOff(base);
   if (typeof off === "string") return [...bad, off];
@@ -5747,6 +5779,12 @@ function frontDoorTests(base: OliveInput): string[] {
     ["운영 bot-slot이 oliveLink를 받음", (i) => { prodReal(i, "Application", "bot-slot").obj.spec.source.helm.valuesObject.oliveLink = { enabled: true }; }, [[FD, "Application이 prod에 현관 켬 값 oliveLink.enabled=true"]], undefined],
     ["운영 봇 → 감독 egress", (i) => { prodReal(i, "NetworkPolicy", "bot-slot").obj.spec.egress.push({ to: [{ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "olive-control" } } }], ports: [{ protocol: "TCP", port: 8443 }] }); }, [[FD, "감독 ns olive-control로 가는 egress가 prod 렌더에 있다"]], undefined],
     ["운영 봇이 이름을 바꾼 현관 Secret을 붙임", (i) => { (podSpec(prodReal(i, "Deployment", "homelab-bot").obj).volumes ??= []).push({ name: "x", secret: { secretName: "Olive-Front-Door-tls-copy" } }); }, [[FD, '현관 재료를 가리키는 파드(["Olive-Front-Door-tls-copy"])가 prod 렌더에 있다']], undefined],
+    ["앞 층이 켜고 뒤 층이 끈 운영에 현관 ConfigMap", (i) => {
+      const helm = must((i.deployed[FORCED] ?? []).find((d) => sourceOf(d.origin).cluster === "prod" && d.obj.kind === "Application" && d.obj.metadata?.name === "olive")).obj.spec.source.helm;
+      helm.valueFiles = ["ci/front-door.yaml"];
+      helm.valuesObject.frontDoor = { live: false };
+      i.deployed[FORCED].push({ origin: "bot-slot[prod]:platform/bot-slot", ns: "app-homelab-bot", obj: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: FRONT_DOOR_FILES_CM, namespace: "app-homelab-bot" }, data: {} } });
+    }, [[FD, `현관 재료 ConfigMap/${FRONT_DOOR_FILES_CM}가 prod 렌더에 있다`], [FD, "olive Application이 prod에 frontDoor.live=true을 넘긴다"]], [FD]],
     // 켠 렌더의 짝.
     ["대역과 함께 켬", (i) => supCtr(fdSup(i)).env.push({ name: "OLIVE_TEST_JOBS", value: "on" }, { name: "OLIVE_TEST_FRONTDOOR", value: "on" }), [[FD, "시험 현관 대역(supervisor.test.frontDoor·OLIVE_TEST_FRONTDOOR)을 함께 켰다"]], [FD]],
     ["표에 없는 환경 이름", (i) => { envOf(supCtr(fdSup(i)), "OLIVE_ENVIRONMENT")[0].value = "ci-other"; }, [[FD, '실제 현관을 켠 렌더의 env OLIVE_ENVIRONMENT(["ci-other"])'], [FD, "봇 env OLIVE_LINK_ENVIRONMENT(\"vm\")가 짝 값 \"ci-other\""]], [FD]],
@@ -5813,6 +5851,13 @@ const LIVE_FRONT_DOOR_KEYS = {
 };
 // 세션·사본 검사가 렌더의 켜짐을 저장소 값 파일과 견준 위반. 값을 덧씌운 렌더는 값 파일과 달라 늘 나므로 그런 시험은 이것만 뺀다.
 const isClusterValuePair = (v: Violation) => (v.rule === SESSION_RULE || v.rule === LEDGER_COPY_RULE) && v.message.includes("클러스터 값 cluster.olive.");
+// 클러스터 c의 실제 현관을 값 파일의 글자 그대로(live, 예: 따옴표 없는 on) 켠 렌더. 나머지는 켜기 직전 값이고 cluster는 그 위에 더 얹는 클러스터 값이다.
+export function renderFrontDoorText(c: string, live: string, cluster: Record<string, unknown> = {}) {
+  const stage = frontDoorStages()[c];
+  const { frontDoor: _, ...olive } = stage.olive;
+  const text = `cluster:\n  olive:\n    frontDoor: ${live}\n`;
+  return { text, ...renderAll({ ...forcedOptions(declaringCharts(readOliveTargets())), clusterOverlay: { [c]: { cluster: { ...stage, ...cluster, olive: { ...olive, ...LIVE_FRONT_DOOR_KEYS } } } }, clusterText: { [c]: text } }) };
+}
 // 클러스터마다 현관을 켜기 직전의 값. vm은 값 파일에서 대역만 끄고, 운영은 M2 단계 칸(PROD_STAGES)이다. 운영 값 파일에 기대면 단계 PR마다 입력이 달라진다.
 const frontDoorStages = (): Record<string, Record<string, any>> => ({
   prod: { certManagerApproverPolicy: { enabled: true }, restore: { externalSecrets: true }, olive: Object.fromEntries(PROD_STAGES)["M2"] },
@@ -5821,7 +5866,8 @@ const frontDoorStages = (): Record<string, Record<string, any>> => ({
 function frontDoorLinkTests(base: OliveInput): string[] {
   const stages = frontDoorStages();
   // 표에 클러스터를 더하는 PR은 그 클러스터의 켜기 직전 값도 더한다. 빠지면 그 클러스터의 짝은 시험되지 않는다.
-  if (!same(Object.keys(stages).sort(), Object.keys(OLIVE_FRONT_DOOR_ENVIRONMENTS).sort())) return [`현관 짝 시험의 클러스터(${Object.keys(stages)})가 ${FRONT_DOOR_TABLE}(${Object.keys(OLIVE_FRONT_DOOR_ENVIRONMENTS)})와 다르다`];
+  const table = Object.keys(frontDoorEnvironments());
+  if (!same(Object.keys(stages).sort(), [...table].sort())) return [`현관 짝 시험의 클러스터(${Object.keys(stages)})가 ${FRONT_DOOR_TABLE}(${table})와 다르다`];
   return Object.entries(stages).flatMap(([c, stage]) => frontDoorLinkCases(base, c, stage));
 }
 function frontDoorLinkCases(base: OliveInput, c: string, stage: Record<string, any>): string[] {
@@ -5893,6 +5939,12 @@ function frontDoorLinkCases(base: OliveInput, c: string, stage: Record<string, a
     ["봇 env가 다른 클러스터의 환경 이름", (i) => { own(i, "ConfigMap", FRONT_DOOR_ENV_CM).obj.data.OLIVE_LINK_ENVIRONMENT = other; }, [[FD, `봇 env OLIVE_LINK_ENVIRONMENT("${other}")가 ${c}의 환경 이름 "${c}"`], [FD, `봇 env OLIVE_LINK_ENVIRONMENT("${other}")가 짝 값 "${c}"`]], undefined],
     // 감독과 봇이 서로 같아 짝 대조로는 드러나지 않는다. 감독도 봇도 표 안의 다른 이름은 받는다.
     ["감독과 봇이 함께 다른 클러스터의 환경 이름", (i) => { supEnv(i, "OLIVE_ENVIRONMENT")[0].value = other; own(i, "ConfigMap", FRONT_DOOR_ENV_CM).obj.data.OLIVE_LINK_ENVIRONMENT = other; }, [[FD, `실제 현관을 켠 렌더의 env OLIVE_ENVIRONMENT(["${other}"])가 ${c}의 환경 이름 "${c}"`], [FD, `봇 env OLIVE_LINK_ENVIRONMENT("${other}")가 ${c}의 환경 이름 "${c}"`]], [FD]],
+    // 켠 root(FORCED)는 그대로 두고 실제 root만 어긋나게 한다. 클러스터에 적용되는 것은 실제 root의 렌더다.
+    ["실제 root의 감독만 표에 없는 환경 이름", (i) => {
+      i.deployed[REAL] = structuredClone(i.deployed[FORCED]);
+      const d = must(i.deployed[REAL].find((x) => sourceOf(x.origin).cluster === c && x.obj.kind === "Deployment" && nsOf(x) === "olive-control" && x.obj.metadata?.name === "supervisor"), `${c} 실제 root의 감독`);
+      envOf(podSpec(d.obj).containers[0], "OLIVE_ENVIRONMENT")[0].value = "ci-unlisted";
+    }, [[FD, `실제 현관을 켠 렌더의 env OLIVE_ENVIRONMENT(["ci-unlisted"])가 ${c}의 환경 이름 "${c}"`]], [FD]],
     ["봇 ns가 현관 ns와 다름", (i) => { const d = bot(i); d.obj.metadata.namespace = "app-other"; d.ns = "app-other"; }, [[FD, '봇 ns "app-other"가 현관 ns app-homelab-bot와 다르다']], undefined],
     ["감독 env 현관 ns가 다름", (i) => { supEnv(i, "OLIVE_FRONTDOOR_NAMESPACE")[0].value = "app-other"; }, [[FD, '감독 env OLIVE_FRONTDOOR_NAMESPACE("app-other")가 현관 ns app-homelab-bot와 다르다']], [FD]],
     ["현관 leaf URI ns가 다름", (i) => { own(i, "Certificate", FRONT_DOOR_CERT).obj.spec.uris = ["spiffe://olive.internal/ns/app-other/front-door"]; }, [[FD, '현관 leaf(app-homelab-bot, URI ns "app-other")가 현관 ns app-homelab-bot의 것이 아니다'], [FD, "가 아니다(URI의 ns는 현관 ns"]], [FD]],

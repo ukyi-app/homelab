@@ -159,7 +159,9 @@ export type RootOverlay = { cluster?: { restore?: Record<string, unknown>; olive
 // rootText: 시험용. root 파일 경로 → 저장소 파일 대신 읽을 내용(tools/ci/olive.ts renderSelfTests가 root 파일 자체의 목록을 넣는다).
 // clusterOverlay: 시험용. 클러스터 이름 → 그 클러스터의 root에만 rootOverlay 위에 더 얹는 값(tools/ci/olive.ts 클러스터 배선 시험이
 // 한 클러스터만 켠 렌더를 만든다). rootOverlay는 모든 root에 같은 값을 얹으므로 클러스터 값의 분리를 보이지 못한다.
-export type RenderOptions = { rootOverlay?: RootOverlay; clusterOverlay?: Record<string, RootOverlay>; chartOverlay?: Record<string, unknown>; fill?: Record<string, Record<string, unknown>>; rootText?: Record<string, string> };
+// clusterText: 시험용. 클러스터 이름 → 그 root의 값 파일 바로 뒤에 글자 그대로 얹는 YAML. 덧씌우기는 JSON으로 넘어가 따옴표 없는 on처럼
+// Helm과 CI 파서가 다르게 읽는 표기를 만들지 못한다. root 렌더에만 닿고, 값 파일을 따로 읽는 검사(clusterRestore 등)에는 닿지 않는다.
+export type RenderOptions = { rootOverlay?: RootOverlay; clusterOverlay?: Record<string, RootOverlay>; chartOverlay?: Record<string, unknown>; fill?: Record<string, Record<string, unknown>>; rootText?: Record<string, string>; clusterText?: Record<string, string> };
 
 // 그 클러스터의 root에 얹을 값. Helm 값 합치기처럼 맵은 깊게, 나머지는 뒤 값이 이긴다.
 function rootOverlayFor(opts: RenderOptions, cluster: string): RootOverlay | undefined {
@@ -471,7 +473,7 @@ const cache = new Map<string, { ok: boolean; out: string }>();
 let defaultResult: RenderResult | undefined;
 
 export function renderAll(opts: RenderOptions = {}): RenderResult {
-  const plain = !opts.rootOverlay && !opts.clusterOverlay && !opts.chartOverlay && !opts.fill && !opts.rootText;
+  const plain = !opts.rootOverlay && !opts.clusterOverlay && !opts.chartOverlay && !opts.fill && !opts.rootText && !opts.clusterText;
   if (plain && defaultResult) return defaultResult;
   const res: RenderResult = { targets: [], docs: [], violations: [], skipped: [] };
   const tmp = tempDir("render");
@@ -496,7 +498,8 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
   };
 
   // Application 하나의 자기 저장소 source를 렌더한다. 렌더한 텍스트를 돌려준다(실패·외부 source면 undefined).
-  const renderSource = (app: any, cluster: string, src: any): string | undefined => {
+  // extra는 valueFiles 뒤, valuesObject 앞에 얹는 YAML이다(RenderOptions clusterText).
+  const renderSource = (app: any, cluster: string, src: any, extra?: string): string | undefined => {
     const name = app.metadata?.name;
     if (!sameRepo(src.repoURL)) {
       // 외부 Helm 차트만 렌더하지 않는다(revision은 정책이 정확한 semver로 묶는다). 외부 git source는 렌더하지 않으면
@@ -563,6 +566,11 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
         }
         files.push(join(srcDir, f));
       }
+      if (extra !== undefined) {
+        const efile = join(tmp, `${name}-${cluster}-extra.yaml`);
+        writeFileSync(efile, extra);
+        files.push(efile);
+      }
       const valuesObject = filledValuesObject(srcDir, files, helm.valuesObject, opts.fill?.[path]);
       if (valuesObject) {
         const vfile = join(tmp, `${name}-${cluster}-values.json`);
@@ -570,7 +578,7 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
         files.push(vfile);
       }
       const release = helm.releaseName ?? name;
-      const key = JSON.stringify(["helm", srcDir, ns, release, helm.valueFiles ?? [], valuesObject ?? null]);
+      const key = JSON.stringify(["helm", srcDir, ns, release, helm.valueFiles ?? [], valuesObject ?? null, extra ?? null]);
       r = cache.get(key) ?? helmTemplate(release, srcDir, ns, files);
       cache.set(key, r);
     } else if (srcDir !== path) {
@@ -623,7 +631,7 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
     clusterFiles.push(`platform/root/${want}`);
     // 덧씌우기는 valuesObject로 넘긴다. Argo CD와 같이 valueFiles 위에 합쳐진다(renderSource). root 파일 검사는 위에서 끝났다.
     const overlay = rootOverlayFor(opts, cluster);
-    const out = renderSource(roots[0], cluster, overlay ? { ...src, helm: { ...src.helm, valuesObject: overlay } } : src);
+    const out = renderSource(roots[0], cluster, overlay ? { ...src, helm: { ...src.helm, valuesObject: overlay } } : src, opts.clusterText?.[cluster]);
     if (out === undefined) continue;
     const attach = appsetAttach(parseAll(out));
     attachOf.set(cluster, attach);

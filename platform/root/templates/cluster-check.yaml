@@ -72,11 +72,9 @@
 {{- fail "cluster.olive.test.frontDoor는 jobs와 함께만 켠다. 감독은 jobs가 on이 아닌데 대역이 on이면 운영 값으로 보고 91로 끝난다" }}
 {{- end }}
 {{- /* 실제 현관(O08, D-227). _helpers.tpl homelab.frontDoorOn이 참·거짓으로만 읽어 문자열 "false"도 켬이 된다. 그래서 bool만 받는다.
-켜면 올리브 차트가 봇 ns에 현관 재료를 내고, ApplicationSet이 봇에 붙이고, bot-slot이 봇 → 감독 길을 연다. 아래 목록의 클러스터에서만 켠다.
-감독과 봇도 모르는 환경 이름을 거절하지만, 목록 밖 클러스터에 재료와 길이 생기는 것부터 여기서 막는다. 목록은 tools/ci/olive.ts
-OLIVE_FRONT_DOOR_ENVIRONMENTS의 클러스터와 같아야 한다. 이 차트는 그 표를 읽지 못해 따로 적고, 갈라지면 CI(olive-front-door)가 실패한다.
-함정: 거절 문구에 목록 전체가 나와야 한다. CI가 그 문구로 목록을 표와 견준다.
-함정: 여기 이름을 더해도 위 시험 값(olive.test)의 vm 제한은 그대로 둔다. 시험 값은 운영에서 켜지 않는다(D-98·D-109).
+켜면 올리브 차트가 봇 ns에 현관 재료를 내고, ApplicationSet이 봇에 붙이고, bot-slot이 봇 → 감독 길을 연다. files/front-door-clusters.yaml에 있는
+클러스터에서만 켠다. 감독과 봇도 모르는 환경 이름을 거절하지만, 표 밖 클러스터에 재료와 길이 생기는 것부터 여기서 막는다.
+함정: 허용할 이름을 이 템플릿에 적지 않는다. CI(olive-front-door)가 표 밖 이름으로 렌더해 거절 문구 앞의 front-door-cluster-not-listed를 찾는다.
 여기서 멈추면 root 전체가 멈춰 자식이 하나도 바뀌지 않는다. 차트의 required로 미루면 올리브만 실패하고 봇에는 붙이기 칸이 들어가 봇이 뜨지 않는다.
 같은 판정을 tools/ci/olive.ts olive-front-door가 렌더에서 따로 본다. */}}
 {{- /* 자격 판(D-282)은 글만 받는다. 따옴표 없는 1.10은 YAML 수 1.1이 되어 적은 것과 다른 판 이름으로 넘어간다. */}}
@@ -138,9 +136,12 @@ OLIVE_FRONT_DOOR_ENVIRONMENTS의 클러스터와 같아야 한다. 이 차트는
 {{- fail (printf "cluster.olive.frontDoor는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $frontDoor (kindOf $frontDoor)) }}
 {{- end }}
 {{- if $frontDoor }}
-{{- $frontDoorClusters := list "prod" "vm" }}
-{{- if not (has $name $frontDoorClusters) }}
-{{- fail (printf "cluster.olive.frontDoor를 켤 수 있는 클러스터는 %s뿐이다(지금 %s)" (join "·" (sortAlpha $frontDoorClusters)) $name) }}
+{{- $frontDoorClusters := get (.Files.Get "files/front-door-clusters.yaml" | fromYaml) "environments" }}
+{{- if not (and $frontDoorClusters (kindIs "map" $frontDoorClusters)) }}
+{{- fail "platform/root/files/front-door-clusters.yaml의 environments를 읽지 못했다(실제 현관을 켤 수 있는 클러스터의 표)" }}
+{{- end }}
+{{- if not (hasKey $frontDoorClusters $name) }}
+{{- fail (printf "front-door-cluster-not-listed: cluster.olive.frontDoor는 platform/root/files/front-door-clusters.yaml에 있는 클러스터에서만 켠다(지금 %s)" $name) }}
 {{- end }}
 {{- if not (and $oliveOn $pkiOn) }}
 {{- fail (printf "cluster.olive.frontDoor는 cluster.olive.enabled·pki.enabled가 모두 true일 때만 켠다(지금 %v, %v). 현관 인증서는 올리브 발급 기관이 낸다" $oliveOn $pkiOn) }}

@@ -38,7 +38,7 @@ supervisor:
     name: ci-account
     # 계정 판(D-111)도 가짜다. 판이 빈 모양(env 없음)은 tools/ci/olive.ts roleProfileTests가 운영 olive Application의 판 값을 비워 본다.
     revision: ci-account-rev
-  # 등록표 키 이름은 가짜다. 환경 이름은 실제 현관을 켤 수 있는 이름(tools/ci/olive.ts OLIVE_FRONT_DOOR_ENVIRONMENTS) 가운데 하나여야 한다.
+  # 등록표 키 이름은 가짜다. 환경 이름은 실제 현관을 켤 수 있는 이름(platform/root/files/front-door-clusters.yaml) 가운데 하나여야 한다.
   registry:
     key: CI_REGISTRY
     environment: vm
