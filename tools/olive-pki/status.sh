@@ -5,7 +5,7 @@
 # 부르는 법
 #   status.sh check         --cluster <이름> --expect-fp SHA256... [--git-ref REF]   Secret을 읽지 않는 검사
 #   status.sh check-secrets --cluster <이름> --expect-fp SHA256... [--git-ref REF]   Secret 단건 읽기(관리자 승인 뒤)
-#   status.sh ca-cert       --cluster <이름> [--git-ref REF]                          지금 서명하는 발급 기관의 공개 인증서를 낸다(Secret 단건 읽기, 관리자 승인 뒤)
+#   status.sh ca-cert       --cluster <이름> [--git-ref REF] [--rebuilt]              지금 서명하는 발급 기관의 공개 인증서를 낸다(Secret 단건 읽기, 관리자 승인 뒤)
 #   status.sh bundle        --bundle-file PATH --expect-fp SHA256...                 클러스터·Git 없이 파일 묶음만 본다
 #   status.sh targets       --cluster <이름> [--git-ref REF]                          클러스터 없이 렌더의 읽을 Secret과 승인 목록을 대조한다
 # --expect-fp는 openssl x509 -fingerprint -sha256 꼴의 SHA256 지문(콜론으로 나눈 32바이트)이다. 세대 전환 중처럼 여럿이면 옵션을 반복한다.
@@ -17,11 +17,16 @@
 # 있어야 한다. check의 묶음은 언제나 REF의 cluster.olive.trustBundlePem이다. 파일 묶음은 bundle 단계만 받는다. check가 파일을 받으면
 # Git과 다른 묶음을 넣어도 클러스터가 그 파일과 같기만 하면 "Git 묶음과 같다"고 보고하게 된다.
 #
-# ca-cert는 신뢰 묶음(cluster.olive.trustBundlePem)이 아직 빈 클러스터에서 그 묶음에 넣을 인증서를 얻는 명령이다. 그래서 --expect-fp를 받지
-# 않고, 승인 지문·신뢰 묶음과의 대조는 하지 않는다. 낸 지문을 관리자가 승인한 뒤의 대조는 check·check-secrets가 한다. 읽는 Secret은 서명하는
-# 발급 기관과 감독 leaf 둘뿐이다. PEM은 모든 확인이 끝난 뒤 맨 끝에 한 번 낸다.
-# 함정: ca-cert는 처음 발급할 때만 쓴다. REF 렌더에 신뢰 묶음이 있으면 클러스터에 닿기 전에 19로 거절한다. 묶음·승인 지문과 견주지 않으므로
-# 있는 묶음을 바꾸는 근거가 되면 안 된다. 이 검사는 Git 렌더만 보고, 클러스터에 묶음이 없다는 뜻은 아니다.
+# ca-cert는 신뢰 묶음(cluster.olive.trustBundlePem)에 넣을 인증서를 얻는 명령이다. 그래서 --expect-fp를 받지 않고 승인 지문과 대조하지 않는다.
+# 지금 서명하는 발급 기관의 지문을 REF의 묶음과 견주고(묶음 읽기와 지문 계산은 check와 같은 함수), 결과 줄에 어느 쪽이었는지 밝힌다.
+#   묶음이 비었거나(처음 발급) 그 지문이 묶음에 있음: PEM을 낸다.
+#   묶음이 있는데 그 지문이 없음: PEM 없이 16이다. 클러스터를 다시 만들어 Git에 옛 묶음이 남았거나, 발급 기관이 뜻밖에 바뀐 것이다.
+#     부르는 사람이 --rebuilt로 클러스터를 다시 만들었다고 밝힐 때만 PEM을 낸다.
+#   --rebuilt인데 묶음이 비었거나(클러스터에 닿기 전) 지문이 묶음에 있으면 전제가 틀린 것이라 19다.
+# 낸 지문을 관리자가 승인한 뒤의 대조는 check·check-secrets가 한다. 읽는 Secret은 서명하는 발급 기관과 감독 leaf 둘뿐이다. PEM은 모든 확인이
+# 끝난 뒤 맨 끝에 한 번 낸다.
+# 함정: 견주는 대상은 Git 렌더의 묶음이고 클러스터의 ConfigMap이 아니다. --rebuilt는 클러스터를 정말 다시 만들었는지 확인하지 않으므로,
+# 그렇게 낸 PEM은 관리자가 지문을 승인하기 전에는 묶음을 바꾸는 근거가 아니다.
 #
 # Secret 읽기(check-secrets·ca-cert만): approved_secrets(관리자가 승인한 목록, 클러스터별)와 Git 렌더 대상·실제 대상이 셋 다 같을 때만 단건 GET을
 # 한다. 대상은 렌더의 모든 세대 발급 기관 Secret(서명하지 않는 세대 포함)과 leaf Secret이다. 승인 목록을 렌더에서 바로 만들지 않는 까닭: --git-ref의 렌더와 클러스터가 함께 바뀌면 승인 밖 Secret까지 읽게 된다.
@@ -43,8 +48,8 @@
 # 종료 코드(원인별)
 #   0 통과   2 사용법   10 대상 클러스터가 아님(주소·노드)·기대 API 주소를 정할 수 없는 클러스터   11 읽기 실패(kubectl·git·helm·yq·jq·grep)
 #   12 빈 입력·없는 값   13 PEM이 깨졌거나(NUL 포함) 인증서 한 장이 아니거나, 발급 기관이 CA 인증서가 아니거나 leaf가 CA 인증서임(묶음 파일의 크기 상한 초과 포함)   14 leaf가 발급 기관 한 장으로 검증되지 않음   15 발급 기관 남은 기간 부족
-#   16 지문이 승인 목록 밖·만료   17 실제 신뢰 묶음 ConfigMap 불일치·빠짐·더함   18 개인 키 모양의 입력
-#   19 Git 렌더와 대상이 다름·ca-cert의 렌더에 신뢰 묶음이 있음
+#   16 지문이 승인 목록 밖·만료·ca-cert의 발급 기관이 Git 묶음에 없음   17 실제 신뢰 묶음 ConfigMap 불일치·빠짐·더함   18 개인 키 모양의 입력
+#   19 Git 렌더와 대상이 다름·ca-cert --rebuilt의 전제가 틀림(묶음이 비었거나 서명하는 발급 기관이 묶음에 있음)
 #   20 클러스터 설정 파일(host/clusters/<이름>.env)이 KEY="리터럴" 꼴이 아님(NUL·크기 상한 초과 포함)·필요한 키가 없거나 모양이 틀림
 #   22 발급 기관 Secret 읽기 권한 없음
 #   23 승인 목록과 렌더·실제 대상이 다름. 첫 Secret 요청 전 대조(승인 목록 = 렌더 = 실제)와 다 읽은 뒤 대조(읽은 목록 = 승인 목록) 둘 다 23이다.
@@ -171,9 +176,10 @@ mode=${1:-}
 git_ref=origin/main
 bundle_file=
 cluster=
+rebuilt=0
 expect_fps=()
-# parse_opts <허용 옵션...> -- <인자...>: 허용 목록과 글자가 같은 옵션만 받는다. 값이 비었거나 옵션 모양(-로 시작)이면,
-# 또 --expect-fp 말고 같은 옵션을 두 번 주면 거절한다(뒤 값이 앞 값을 조용히 덮지 않게).
+# parse_opts <허용 옵션...> -- <인자...>: 허용 목록과 글자가 같은 옵션만 받는다. --rebuilt 말고는 값이 하나 따른다. 값이 비었거나
+# 옵션 모양(-로 시작)이면, 또 --expect-fp 말고 같은 옵션을 두 번 주면 거절한다(뒤 값이 앞 값을 조용히 덮지 않게).
 parse_opts() {
   local -a allow=() seen=()
   while [[ $1 != -- ]]; do
@@ -183,12 +189,17 @@ parse_opts() {
   shift
   while (($# > 0)); do
     in_list "$1" "${allow[@]}" || die 2 "모르는 인자: $1"
-    (($# >= 2)) || die 2 "$1 값 없음"
-    [[ -n $2 && $2 != -* ]] || die 2 "$1 값이 비었거나 옵션 모양이다: '$2'"
     if [[ $1 != --expect-fp ]]; then
       if in_list "$1" "${seen[@]}"; then die 2 "$1를 두 번 줬다"; fi
       seen+=("$1")
     fi
+    if [[ $1 == --rebuilt ]]; then
+      rebuilt=1
+      shift
+      continue
+    fi
+    (($# >= 2)) || die 2 "$1 값 없음"
+    [[ -n $2 && $2 != -* ]] || die 2 "$1 값이 비었거나 옵션 모양이다: '$2'"
     case $1 in
       --git-ref) git_ref=$2 ;;
       --bundle-file) bundle_file=$2 ;;
@@ -216,8 +227,12 @@ case $mode in
     [[ -n $bundle_file ]] || die 2 "bundle에는 --bundle-file이 필요하다"
     ((${#expect_fps[@]} > 0)) || die 2 "bundle에는 --expect-fp가 하나 이상 필요하다"
     ;;
-  targets | ca-cert)
+  targets)
     parse_opts --cluster --git-ref -- "$@"
+    [[ -n $cluster ]] || die 2 "--cluster가 필요하다"
+    ;;
+  ca-cert)
+    parse_opts --cluster --git-ref --rebuilt -- "$@"
     [[ -n $cluster ]] || die 2 "--cluster가 필요하다"
     ;;
   *) usage ;;
@@ -448,23 +463,34 @@ load_bundle_git() {
   say "묶음 출처: $git_ref = $sha platform/root/values-$cluster.yaml cluster.olive.trustBundlePem"
 }
 
-# 조건 5: 묶음의 인증서 수, 각 만료, 각 지문이 --expect-fp(클러스터와 독립된 승인 목록) 안인지.
+# read_bundle_fps: $SCR/bundle.pem이 인증서 PEM만 든 것을 확인하고, 장마다 $SCR/bundle-NNN.pem으로 나눠 지문을 전역 bundle_fps에 같은 순서로 둔다.
+# 만료와 승인 지문은 보지 않는다(check_bundle이 본다).
 bundle_fps=()
-check_bundle() {
-  local n p f e
+read_bundle_fps() {
+  local n p f
   n=$(pem_certs "$SCR/bundle.pem") || exit $?
   split_certs "$SCR/bundle.pem" bundle
   for p in "$SCR"/bundle-*.pem; do
     f=$(fp_of "$p") || exit $?
+    bundle_fps+=("$f")
+  done
+  ((${#bundle_fps[@]} == n)) || die 13 "나눈 수(${#bundle_fps[@]})와 센 수($n)가 다르다"
+}
+
+# 조건 5: 묶음의 인증서 수, 각 만료, 각 지문이 --expect-fp(클러스터와 독립된 승인 목록) 안인지.
+check_bundle() {
+  local p f e i=0
+  read_bundle_fps
+  for p in "$SCR"/bundle-*.pem; do
+    f=${bundle_fps[i]}
+    i=$((i + 1))
     e=$(enddate_of "$p") || exit $?
     openssl x509 -in "$p" -noout -checkend 0 >/dev/null || die 16 "묶음 인증서가 만료됨: $f (만료 $e)"
     in_list "$f" "${expect_fps[@]}" || die 16 "묶음 인증서 지문이 --expect-fp 목록 밖이다: $f"
-    bundle_fps+=("$f")
     p=${p##*/}
     say "  묶음 인증서 ${p%.pem}: 지문 $f, 만료 $e"
   done
-  ((${#bundle_fps[@]} == n)) || die 13 "나눈 수(${#bundle_fps[@]})와 센 수($n)가 다르다"
-  say "조건 5 통과: 묶음 인증서 ${n}장, 모두 만료 전, 모두 --expect-fp 안"
+  say "조건 5 통과: 묶음 인증서 ${#bundle_fps[@]}장, 모두 만료 전, 모두 --expect-fp 안"
 }
 
 # render_expect: REF의 차트를 렌더해 기대 대상을 $SCR/expect.json에 둔다. 그 클러스터에서 올리브가 꺼져 있으면 빈 목록이다.
@@ -677,9 +703,15 @@ verify_leaf() {
 
 # cmd_ca_cert: 머리 주석 "ca-cert".
 cmd_ca_cert() {
-  local ca_pem bc subject end fp pem leaf_row lns lname lsec ldur
+  local ca_pem bc subject end fp pem leaf_row lns lname lsec ldur origin
   load_render
-  jq_is '(.trust | length) == 0' "$SCR/expect.json" || die 19 "ca-cert는 신뢰 묶음이 빈 클러스터에서만 돈다. $git_ref 렌더에 신뢰 묶음 ConfigMap이 있다(있는 묶음은 check-secrets로 확인한다)"
+  # 묶음은 첫 네트워크 호출 전에 읽는다. 깨진 묶음과 빈 묶음의 --rebuilt는 Secret을 읽기 전에 멈춘다.
+  load_bundle_git
+  if [[ -s $SCR/bundle.pem ]]; then
+    read_bundle_fps
+  else
+    ((!rebuilt)) || die 19 "--rebuilt를 줬지만 git ref $git_ref 렌더의 신뢰 묶음이 비었다. 처음 발급이면 --rebuilt 없이 부른다"
+  fi
   load_live
   signing_ca_cert
   match_ca_list
@@ -704,7 +736,16 @@ cmd_ca_cert() {
   say "  $subject"
   say "  만료: $end"
   say "  SHA256 지문: $fp"
-  say "결과: 통과. 아래는 이 발급 기관의 공개 인증서다"
+  if ((${#bundle_fps[@]} == 0)); then
+    origin="Git 신뢰 묶음이 비어 있어 견주지 않았다"
+  elif in_list "$fp" "${bundle_fps[@]}"; then
+    ((!rebuilt)) || die 19 "--rebuilt를 줬지만 서명하는 발급 기관($fp)이 Git 신뢰 묶음에 있다. --rebuilt 없이 부른다"
+    origin="Git 신뢰 묶음에 있는 발급 기관"
+  else
+    ((rebuilt)) || die 16 "서명하는 발급 기관의 지문이 $git_ref 렌더의 Git 신뢰 묶음에 없다: $fp. 클러스터를 다시 만들어 Git에 옛 묶음이 남았거나, 발급 기관이 뜻밖에 바뀌었다. 클러스터를 다시 만든 것이 맞을 때만 --rebuilt를 붙여 다시 부른다"
+    origin="--rebuilt: Git 묶음에 없는 발급 기관"
+  fi
+  say "결과: 통과($origin). 아래는 이 발급 기관의 공개 인증서다"
   say "$pem"
 }
 

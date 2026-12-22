@@ -280,6 +280,12 @@ run R11 2 "--cluster를 두 번 줬다" "같은 옵션 두 번" -- targets --clu
 run R13 2 "모르는 인자: --bundle-file" "check는 파일 묶음을 받지 않음(Git 묶음만)" -- check --cluster vm --bundle-file "$W/bundle.pem" --expect-fp "$CA_FP"
 run R15 2 "모르는 인자: --expect-fp" "ca-cert는 --expect-fp를 받지 않음(지문을 대조하지 않으므로 받은 척하지 않는다)" -- ca-cert --cluster vm --expect-fp "$CA_FP"
 run R14 2 "사용법" "시험용 단계(fake-key)는 없음" -- fake-key nodes
+run R16 2 "모르는 인자: --rebuilt" "check는 --rebuilt를 받지 않음" -- check --cluster vm --rebuilt --expect-fp "$CA_FP"
+run R17 2 "모르는 인자: --rebuilt" "check-secrets는 --rebuilt를 받지 않음" -- check-secrets --cluster vm --expect-fp "$CA_FP" --rebuilt
+run R18 2 "모르는 인자: --rebuilt" "targets는 --rebuilt를 받지 않음" -- targets --cluster vm --rebuilt
+run R19 2 "모르는 인자: --rebuilt" "bundle은 --rebuilt를 받지 않음" -- bundle --bundle-file "$W/bundle.pem" --expect-fp "$CA_FP" --rebuilt
+run R20 2 "--rebuilt를 두 번 줬다" "--rebuilt 두 번" -- ca-cert --cluster vm --rebuilt --rebuilt
+run R21 2 "모르는 인자: yes" "--rebuilt는 값을 받지 않음" -- ca-cert --cluster vm --rebuilt yes
 for v in PKI_STATUS_FAKE_DIR PKI_STATUS_FAKE_LOG; do
   : >"$KC_LOG"
   OUT=$(export "$v=$base" && PATH=$W/kshim:$PATH HOME=$FAKE_HOME KC_FAKE=$base bash "$ST" check-secrets "${C[@]}" --expect-fp "$CA_FP" 2>&1) && rc=0 || rc=$?
@@ -520,6 +526,7 @@ $(<"$W/ca.pem")" ]]; then pass "K0o: subject·만료·지문을 내고, 끝은 �
   printf '%s\n' "$OUT" >&2
 fi
 if [[ $(grep -c -- '-----BEGIN ' <<<"$OUT") == 1 ]]; then pass "K0p: PEM은 한 장뿐이다"; else fail "K0p: PEM이 한 장이 아니다"; fi
+if [[ $OUT == *"결과: 통과(Git 신뢰 묶음이 비어 있어 견주지 않았다)"* ]]; then pass "K0v: 묶음이 비었다고 밝힌다"; else fail "K0v: 묶음이 비었다는 줄이 없다"; fi
 run K1 19 "신뢰 묶음 ConfigMap이 없다" "같은 클러스터에서 check는 네트워크 호출 전에 거절" -- check "${M1[@]}" --expect-fp "$CA_FP"
 no_remote K1r
 run K2 10 "기대 API 주소를 저장소 값으로 정할 수 없어" "ca-cert도 운영은 거절" -- ca-cert --cluster prod --git-ref m1
@@ -568,13 +575,46 @@ sec_resp "$CA_UID" "$CA_CREATED" "$W/trailer.pem" >"$(fk "$FAKE" "$CA_SEC").out"
 run K8 0 "결과: 통과" "인증서 뒤에 다른 글자가 붙은 tls.crt" -- ca-cert "${M1[@]}"
 if [[ $OUT == *"
 $(<"$W/ca.pem")" ]]; then pass "K8o: 끝은 인증서 한 장뿐이다"; else fail "K8o: 인증서 밖의 글자가 출력에 실렸다"; fi
-# K9: 신뢰 묶음이 있는 렌더(ref test)는 클러스터에 닿기 전에 거절한다.
+# 신뢰 묶음이 있는 렌더(ref test, 묶음은 시험 발급 기관 한 장)는 서명하는 발급 기관의 지문을 묶음과 견준다. 빈 묶음은 K0이다.
+# one_pem <이름> <PEM 파일>: 출력의 PEM은 그 한 장뿐이고 출력의 끝이다.
+one_pem() {
+  if [[ $(grep -c -- '-----BEGIN ' <<<"$OUT") == 1 && $OUT == *"
+$(<"$2")" ]]; then pass "$1: 끝은 기대한 발급 기관 PEM 한 장뿐이다"; else fail "$1: PEM이 기대와 다름"; fi
+}
+# bundled_fake <폴더 이름>: ca-cert가 읽지 않아야 하는 응답(신뢰 ConfigMap·승인 규칙·요청)을 지운다.
+bundled_fake() {
+  local d
+  d=$(variant "$1")
+  rm -f -- "$(fk "$d" "$A_TRUST").out" "$(fk "$d" "$A_POL").out" "$(fk "$d" "$A_CR").out"
+  printf '%s\n' "$d"
+}
+# rebuilt_fake <폴더 이름>: 클러스터를 다시 만든 모양. 서명하는 발급 기관과 감독 leaf가 Git 묶음에 없는 발급 기관의 것이다.
+rebuilt_fake() {
+  local d
+  d=$(bundled_fake "$1")
+  sec_resp "$CA_UID" "$CA_CREATED" "$W/other.pem" >"$(fk "$d" "$CA_SEC").out"
+  sec_resp 9d8e7f60-0000-4000-8000-0000000000ff 2026-12-18T07:30:00Z "$W/leafother.pem" >"$(fk "$d" "$SUP_SEC").out"
+  printf '%s\n' "$d"
+}
 SUBJ=$SUT
-FAKE=$base
-run K9 19 "ca-cert는 신뢰 묶음이 빈 클러스터에서만 돈다" "신뢰 묶음이 있는 렌더의 ca-cert" -- ca-cert "${C[@]}"
-no_remote K9r
-no_pem K9p
+FAKE=$(bundled_fake k9)
+run K9 0 "결과: 통과(Git 신뢰 묶음에 있는 발급 기관)" "묶음에 있는 발급 기관" -- ca-cert "${C[@]}"
+one_pem K9o "$W/ca.pem"
+FAKE=$(rebuilt_fake k21)
+run K21 16 "Git 신뢰 묶음에 없다: $OTHER_FP" "묶음에 없는 발급 기관" -- ca-cert "${C[@]}"
+no_pem K21p
+if [[ $OUT == *"클러스터를 다시 만들어"* && $OUT == *"뜻밖에 바뀌었"* ]]; then pass "K21m: 원인 둘을 적는다"; else fail "K21m: 원인 둘이 메시지에 없다"; fi
+FAKE=$(rebuilt_fake k22)
+run K22 0 "결과: 통과(--rebuilt: Git 묶음에 없는 발급 기관)" "묶음에 없는 발급 기관 + --rebuilt" -- ca-cert "${C[@]}" --rebuilt
+one_pem K22o "$W/other.pem"
+FAKE=$(bundled_fake k24)
+run K24 19 "--rebuilt를 줬지만 서명하는 발급 기관($CA_FP)이 Git 신뢰 묶음에 있다" "묶음에 있는 발급 기관 + --rebuilt" -- ca-cert "${C[@]}" --rebuilt
+no_pem K24p
 SUBJ=$SUTM1
+FAKE=$(m1_fake k23)
+run K23 19 "--rebuilt를 줬지만 git ref m1 렌더의 신뢰 묶음이 비었다" "빈 묶음 + --rebuilt" -- ca-cert "${M1[@]}" --rebuilt
+no_remote K23r
+no_pem K23p
 # 발급 기관 Certificate가 렌더와 다르면 첫 Secret 요청 전에 멈춘다. ca_case <이름> <문구> <설명> <Certificate 목록을 고치는 jq 식>
 ca_case() {
   FAKE=$(m1_fake "$1")
