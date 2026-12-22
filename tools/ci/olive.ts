@@ -787,16 +787,20 @@ function renderedKeySwitch(rendered: Doc[]): Record<string, boolean> {
   }
   return out;
 }
+// 값 파일 하나의 층. valueLayers는 Helm처럼 파일 안의 문서를 먼저 합친 층 하나이고 최종 값(lastValue)에 쓴다. valueDocs는 문서마다
+// 층 하나이고 "어느 문서든 켠 적이 있는가"를 보는 데만 쓴다. 문서를 앞 파일 위에 하나씩 겹치면 최종 값이 Helm과 갈린다.
 function valueLayers(path: string): unknown[] {
-  if (!existsSync(join(ROOT, path))) return [];
-  const v = Bun.YAML.parse(readText(path));
-  return Array.isArray(v) ? v : [v];
+  return existsSync(join(ROOT, path)) ? [loadValues(readText(path))] : [];
 }
-// Application이 platform/olive를 배포하는 source와, 그 source에 Helm이 겹치는 값의 층. passedLayers는 Application이 넘기는 것(valueFiles → valuesObject),
-// sourceLayers는 그 앞에 차트 기본값을 둔 전체다.
+function valueDocs(path: string): unknown[] {
+  return existsSync(join(ROOT, path)) ? parseAll(readText(path)) : [];
+}
+// Application이 platform/olive를 배포하는 source와, 그 source가 Helm에 겹치는 값. sourceLayers는 차트 기본값 → valueFiles → valuesObject의
+// 층이고, passedLayers는 Application이 넘기는 것만 문서 단위로 편 것이다.
 const oliveSources = (app: Doc): any[] => effectiveSources(app.obj.spec).filter((s) => sameRepo(s?.repoURL) && s?.path === OLIVE_CHART);
-const passedLayers = (s: any): unknown[] => [...(s?.helm?.valueFiles ?? []).flatMap((f: unknown) => (isString(f) ? valueLayers(posix.join(OLIVE_CHART, f)) : [])), s?.helm?.valuesObject];
-const sourceLayers = (s: any): unknown[] => [...chartLayer(), ...passedLayers(s)];
+const appLayers = (s: any, read: (path: string) => unknown[]): unknown[] => [...(s?.helm?.valueFiles ?? []).flatMap((f: unknown) => (isString(f) ? read(posix.join(OLIVE_CHART, f)) : [])), s?.helm?.valuesObject];
+const passedLayers = (s: any): unknown[] => appLayers(s, valueDocs);
+const sourceLayers = (s: any): unknown[] => [...chartLayer(), ...appLayers(s, valueLayers)];
 // 차트 기본값. 여러 문서여도 층 하나로 읽는다(lastValue가 첫 층을 기본값으로 본다).
 const chartLayer = (): unknown[] => [loadValues(readText(`${OLIVE_CHART}/values.yaml`))];
 // Helm이 층을 겹친 최종 값. 첫 층은 차트 기본값이다. Helm은 넘긴 층끼리 먼저 합치고 남은 빈자리를 기본값으로 채운다.
@@ -4792,7 +4796,7 @@ function renderSelfTests(base: OliveInput): string[] {
   for (const [name, layers, vo, want] of cases) if (digest(layers, vo) !== want) bad.push(`fillEmpty(${name}): ${JSON.stringify(digest(layers, vo))}, 기대 ${JSON.stringify(want)}`);
   const c = collectChartRenders("platform/x", ["platform/x/ci/a.yaml", "platform/x/ci/empty.yaml"], (f) => ({ ok: true, out: f.endsWith("a.yaml") ? "kind: ConfigMap\n" : "" }));
   if (JSON.stringify(c.origins) !== JSON.stringify(["chart:x/ci/a.yaml", "chart:x/ci/empty.yaml"]) || c.docs.length !== 1) bad.push(`collectChartRenders가 문서 0개인 렌더의 출처를 남기지 않았다: ${JSON.stringify(c.origins)}`);
-  bad.push(...listedAppTests(), ...multiDocValuesTest(), ...hostScopeTest(), ...executorTlsPathTest(), ...policyRevisionRenderTest(), ...registryRenderTest(), ...ledgerResultPathTest(base), ...roleProfileRenderTest(), ...sessionFetchRenderTest());
+  bad.push(...listedAppTests(), ...multiDocValuesTest(), ...valueFileLayerTests(), ...hostScopeTest(), ...executorTlsPathTest(), ...policyRevisionRenderTest(), ...registryRenderTest(), ...ledgerResultPathTest(base), ...roleProfileRenderTest(), ...sessionFetchRenderTest());
   return bad;
 }
 
@@ -5102,6 +5106,33 @@ function multiDocValuesTest(): string[] {
     return [`다중 문서 값 파일: 보충값 렌더 이미지 ${JSON.stringify(filled)}가 Helm 단독 ${JSON.stringify(helmOnly)}와 다르다(기대 digest ${real})`];
   }
   return [];
+}
+
+// 값 파일 하나의 여러 문서는 Helm이 그 파일 안에서 먼저 합치고, 합친 맵을 앞 파일 위에 겹친다. 문서를 앞 파일 위에 하나씩 겹치면
+// 첫 문서의 `키: null`이 앞 파일의 값까지 지워 최종 값이 갈린다. 같은 두 문서를 파일 둘로 넘기면 앞 파일의 값이 지워진다(대조군).
+function valueFileLayerTests(): string[] {
+  const dir = tempDir("olive-value-layers");
+  let n = 0;
+  const valueFile = (text: string) => {
+    const f = join(dir, `${n++}.yaml`);
+    writeFileSync(f, text);
+    // valueFiles는 차트 폴더에서의 상대 경로다.
+    return relative(join(ROOT, OLIVE_CHART), f);
+  };
+  // [이름, 경로, 앞 파일, 뒤 문서 둘, 뒤 문서가 한 파일일 때, 파일 둘일 때]
+  const cases: [string, string, string, [string, string], unknown, unknown][] = [
+    ["감독 장부 경로", "supervisor.ledger.mountPath", "supervisor: {ledger: {mountPath: /var/lib/olive-alt}}", ["supervisor: {ledger: null}", "supervisor: {ledger: {size: 1Gi}}"], "/var/lib/olive-alt", "/var/lib/olive"],
+    ["복구 스위치", "externalSecrets.enabled", "externalSecrets: {enabled: false}", ["externalSecrets: null", "externalSecrets: {}"], false, true],
+    ["현관", "frontDoor.live", "frontDoor: {live: true}", ["frontDoor: null", "frontDoor: {namespace: app-homelab-bot}"], true, false],
+  ];
+  const bad: string[] = [];
+  for (const [name, path, first, [a, b], one, two] of cases) {
+    for (const [shape, late, want] of [["뒤 파일 하나", [`${a}\n---\n${b}\n`], one], ["뒤 파일 둘", [a, b], two]] as const) {
+      const got = lastValue(sourceLayers({ helm: { valueFiles: [first, ...late].map(valueFile) } }), path);
+      if (got !== want) bad.push(`값 파일 층(${name}, ${shape}): ${show(got)}, 기대 ${show(want)}`);
+    }
+  }
+  return bad;
 }
 
 // 호스트 매니페스트는 install.sh와 같이 바로 아래의 숨김 아닌 .yaml만 읽는다. 허용 클래스가 하위 디렉터리나 숨김 파일에만 있으면 실패다.
