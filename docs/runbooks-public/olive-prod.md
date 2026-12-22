@@ -20,7 +20,7 @@
 | 운영 모델 자격(진짜 토큰을 넣는 승인과 판 값) | 4절, 3.2 | 진짜 자격 사용 승인은 미루지 않는다(D-252). 판은 클러스터 값 `cluster.olive.accountRevision`이고, 올리브를 켠 클러스터에서 비면 olive 렌더가 멈춘다(4절 머리) | 정함: 자격은 `claude-work`의 운영 전용 새 1년 토큰(D-281, 넣기 직전 승인은 따로). 판은 클러스터별 값으로 나눴다(D-282, `platform/root/values-prod.yaml`은 빈 값). 운영 첫 판 이름은 M1 PR이 넣는다(3.2) |
 | 공개 키를 잃었을 때의 길 | 1.4, 2절 | 이 문서는 만들 때 공개 값을 저장소 밖 폴더에 남기게 한다. 그 파일을 잃었을 때 키를 지우고 새로 만들지, 개인 키에서 파이프로 다시 계산할지, Infisical에 공개 키를 함께 적어 둘지는 정하지 않았다. **잃었으면 1.6으로 어느 키까지 들어갔는지 확인하고 멈춘다.** 잃지 않은 정상적인 첫 생성(1.4)은 막지 않는다 | 결정 전 |
 | 발급 기관 키의 보관 자리, 수명, 교체 방식, 인증서 신원 규칙 | 3.2 | 차트에 적힌 값(`platform/olive/values.yaml` `pki`)은 승인되지 않은 안이다(D-58, [rotate.md](rotate.md) 3i 머리). `pki.enabled`를 켜는 순간 그 값으로 발급된다 | 결정 전. **M1 전에 관리자 결정이 필요하다** |
-| 운영 상태 확인(`tools/olive-pki/status.sh`)을 돌릴 자리와 기대 API 주소 규칙 | 3.2 | 규칙이 없는 동안 `check`·`check-secrets`는 운영을 10으로 거절한다([rotate.md](rotate.md) 3i "운영은 거절한다"). 승인 목록만 더하면 `targets`는 통과해도 이 둘은 그대로 10이다 | 결정 전. **M1 전에 관리자 결정이 필요하다** |
+| 운영 상태 확인(`tools/olive-pki/status.sh`)을 돌릴 자리와 기대 API 주소 규칙 | 3.2, 3.3 (1), 3.4 | 규칙이 없는 동안 `check`·`check-secrets`·`ca-cert`는 운영을 10으로 거절한다([rotate.md](rotate.md) 3i "운영은 거절한다"). 승인 목록만 더하면 `targets`는 통과해도 이 셋은 그대로 10이라, M2에 넣을 발급 기관 인증서도 읽지 못한다 | 결정 전. **M1 전에 관리자 결정이 필요하다** |
 
 ### 0.2 문서가 켜기 전 조건으로 둔 것
 
@@ -30,10 +30,10 @@
 - **운영 연결 금지 규칙 풀기(3.5의 M3와 함께):** 자리는 `platform/root/templates/cluster-check.yaml`의 frontDoor 클러스터 제한, 그 거절을 단언하는 `tools/ci/fixtures/root/prod-front-door.yaml`, `tools/ci/olive.ts`의 현관 규칙(`checkFrontDoor`·`checkFrontDoorLink`, 실제 현관을 켠 렌더의 환경 이름 대조 포함)과 그 시험(`frontDoorTests`·`frontDoorLinkTests`)이다. **규칙이 운영 현관을 거절하는 동안에는 시험의 운영 사례도 그 거절을 기대하므로, 규칙과 시험을 같은 PR에서 바꾼다.** 바꾼 시험은 운영에서 현관을 켠 정상 짝과 끈 정상 짝이 통과하고, 환경 이름이나 연결이 어긋난 짝이 실패하는 것을 각각 본다. 원문 볼륨 칸과 `tools/ci/volume.ts` `FRONT_RAW_CLUSTERS`는 M1이 바꾼다(3.2).
   - **함정: `tools/ci/olive.ts` `OLIVE_TEST_CLUSTERS`에 `prod`를 넣어 풀지 않는다.** 시험용 스위치를 켤 수 있는 클러스터 목록이고, CI가 `prod`를 거절한다.
   - **함정: 거절만 풀지 않는다.** `checkFrontDoorLink`가 운영의 봇과 감독 짝도 보는지 확인하고, 보지 않으면 보게 바꾼다. 보지 않으면 운영의 짝이 어긋나도 CI가 모른다.
-- **올리브 인증서(D-116):** [rotate.md](rotate.md) 3i. 발급 범위 거절 시험(VM, 2026-12-21)과 상태 확인 명령(`tools/olive-pki/status.sh`)은 끝났다. **시험 클러스터에서 확인할 것 가운데 남은 것은 발급 기관의 교체·폐기·키 유출 대응 절차다.** 시험 클러스터에서 연습한 뒤(D-284) 3i에 더하며, 그 전에는 운영에서 `pki.enabled`를 켜지 않는다. **함정: 상태 확인 명령의 `check`·`check-secrets`는 기대 주소 규칙이 없는 운영을 10으로 거절한다**(3i "상태 확인 명령"). 그 규칙과 발급 기관 수명은 0.1의 결정 전 줄이다.
+- **올리브 인증서(D-116):** [rotate.md](rotate.md) 3i. 발급 범위 거절 시험(VM, 2026-12-21)과 상태 확인 명령(`tools/olive-pki/status.sh`)은 끝났다. **시험 클러스터에서 확인할 것 가운데 남은 것은 발급 기관의 교체·폐기·키 유출 대응 절차다.** 시험 클러스터에서 연습한 뒤(D-284) 3i에 더하며, 그 전에는 운영에서 `pki.enabled`를 켜지 않는다. **함정: 상태 확인 명령의 `check`·`check-secrets`·`ca-cert`는 기대 주소 규칙이 없는 운영을 10으로 거절한다**(3i "상태 확인 명령"). 그 규칙과 발급 기관 수명은 0.1의 결정 전 줄이다.
 - **재시작 순서 점검(D-239):** 2026-12-21에 시험 클러스터에서 했다([approvals.md](../plans/2026-10-17-homelab-rebuild/approvals.md)의 2026-12-21 18:07~21:02 줄, 2·4절은 D-283으로 해당 없음). `host/versions.env`의 k3s 판이 그 점검 뒤 바뀌었으면 켜기 직전의 판으로 다시 한다([olive-restart-check.md](olive-restart-check.md)).
 - **운영용 제한 기동 명령(D-285):** 접수를 닫은 채 감독과 세션을 띄우는 CLI 명령을 운영 켜기 전에 따로 만든다. 연습에서 쓰는 자물쇠 삭제와 `kubectl scale`은 시험 클러스터 한정 예외다.
-- **운영 클러스터에서 읽어 확인할 것(M1 전):** [rotate.md](rotate.md) 3i가 가리키는 homelab #1328 본문의 "처음 켜기 전에 끝낼 것" 가운데 켤 클러스터마다 읽어 확인하는 항목이다. 어느 항목인지는 `docs/plans/2026-11-13-olive/issues/O26-conversation-pilot.md` "켜기 전에 남은 것"의 운영 `pki.enabled` 줄에 있다. **함정: Secret이 있는지는 메타데이터 전용 요청으로만 본다**(3i 조건 7·10, 명령은 6절 머리의 `secret_gone`).
+- **운영 클러스터에서 읽어 확인할 것(M1 전):** [rotate.md](rotate.md) 3i가 가리키는 homelab #1328 본문의 "처음 켜기 전에 끝낼 것" 가운데 켤 클러스터마다 읽어 확인하는 항목이다. 어느 항목인지는 `docs/plans/2026-11-13-olive/issues/O26-conversation-pilot.md` "켜기 전에 남은 것"의 운영 `pki.enabled` 줄에 있다. **함정: Secret이 있는지는 메타데이터 전용 요청으로만 본다**(3i 조건 7·10). 새 발급 기관의 이름이 비었는지는 `bash tools/secret-gone.sh --cluster prod cert-manager/olive-internal-ca-g<세대>`로 본다(6절 머리).
 - **VM 대화 한 바퀴:** 세션 파드를 붙인 대화 한 바퀴(D-254, O26 여는 조건). 남은 것은 `docs/plans/2026-11-13-olive/issues/O26-conversation-pilot.md` "켜기 전에 남은 것"에 모여 있다.
 
 ## 1. 운영 Infisical(prod)의 키 [Infisical]
@@ -156,7 +156,7 @@ EOF
 ```
 
 - **성공 모양:** 마지막 줄 `공개 값 파일: …`과 그 위의 PEM 셋·43자 하나. 이 줄이 없으면 어딘가에서 멈춘 것이다.
-- **중간에 멈췄을 때:** 블록은 0이 아닌 값으로 끝나고 공개 값 파일을 하나도 쓰지 않는다(쓰기는 네 키가 모두 들어간 뒤에만 한다). 앞쪽 키는 들어갔는데 공개 값을 파일에 쓰기 전일 수 있다. 1.6으로 어느 키가 들어갔는지 본 뒤, 넷 가운데 들어간 키가 하나도 없으면 블록을 다시 돈다. **들어간 키의 공개 값이 화면·파일에 없으면 그 키는 짝을 잃은 것이니 멈춘다.** 키를 지우고 다시 만들거나 개인 키를 다시 읽는 것은 M1 앞뒤 모두 관리자 결정(0.1 넷째 줄) 뒤에만 한다. 블록은 있는 키를 덮어쓰지 않아, 그대로 다시 돌려도 아무것도 쓰지 않고 멈춘다.
+- **중간에 멈췄을 때:** 블록은 0이 아닌 값으로 끝난다. 네 키를 모두 넣기 전에는 공개 값 파일을 쓰지 않으므로, 앞쪽 키는 들어갔는데 파일이 하나도 없을 수 있다. 파일을 쓰다가 실패했으면 일부만 남을 수 있다. 1.6으로 어느 키가 들어갔는지 본 뒤, 넷 가운데 들어간 키가 하나도 없으면 블록을 다시 돈다. **들어간 키의 공개 값이 화면·파일에 없으면 그 키는 짝을 잃은 것이니 멈춘다.** 키를 지우고 다시 만들거나, 공개 값을 되찾으려고 개인 키를 다시 읽는 것은 M1 앞뒤 모두 관리자 결정(0.1 넷째 줄) 뒤에만 한다. 블록은 있는 키를 덮어쓰지 않아, 그대로 다시 돌려도 아무것도 쓰지 않고 멈춘다.
 - `EFFECT_SIGNING_KEY=@/dev/stdin` 꼴과 PEM 공개 키 셋이 서로 다른지 보는 확인은 VM에서 dev로 돌려 통과한 블록과 같은 꼴이다(2026-12-18).
 
 ### 1.5 등록표 첫 판
@@ -193,7 +193,7 @@ EOF
 
 ### 1.6 넣은 뒤 확인: 이름과 모양만
 
-값은 찍지 않는다. 개인 키는 이름, 길이, PEM 머리인지만 낸다(`jq`가 값에서 그것만 남긴다). 목록을 읽으면 CLI가 값을 백업 폴더에 남기려 하므로 같은 잠금 아래에서 읽는다.
+화면에는 이름, 길이, PEM 머리인지만 나온다. **CLI와 `jq`는 개인 키와 토큰 값 전체를 받는다.** 어느 키가 들어갔는지만 본다. 이 값으로 공개 키를 다시 계산하는 것은 관리자 결정(0.1 넷째 줄) 전에는 하지 않는다. 목록을 읽으면 CLI가 값을 백업 폴더에 남기려 하므로 같은 잠금 아래에서 읽는다.
 
 ```bash
 bash -euo pipefail <<'EOF'
@@ -364,7 +364,7 @@ EOF
 - `tools/olive-pki/status.sh` `approved_secrets`: `prod` 목록을 더한다. 목록은 이 단계 렌더의 발급 기관 Secret과 leaf Secret이다. **관리자가 승인한 Secret 목록이므로 관리자 승인을 받고 고친다.**
   - 커밋한 뒤 `bash tools/olive-pki/status.sh targets --cluster prod --git-ref HEAD`(클러스터에 닿지 않음)가 `결과: 같음`이어야 한다. 다르면 CI 단계 `olive-pki status`가 떨어진다.
   - `tools/olive-pki/status.test.sh`의 prod `targets` 사례 설명에서 "빈 목록"이라는 말을 뺀다.
-- `tools/olive-pki/status.sh` `expected_server`: 운영의 기대 API 주소 규칙을 승인 목록과 함께 더하고 관리자 승인을 받는다([rotate.md](rotate.md) 3i "운영은 거절한다"). **규칙은 관리자 결정 전이다(0.1).** 규칙을 더하는 PR은 운영 거절을 기대하는 `tools/olive-pki/status.test.sh`의 F14 사례도 함께 바꾼다.
+- `tools/olive-pki/status.sh` `expected_server`: 운영의 기대 API 주소 규칙을 승인 목록과 함께 더하고 관리자 승인을 받는다([rotate.md](rotate.md) 3i "운영은 거절한다"). **규칙은 관리자 결정 전이다(0.1). 3.3 (1)과 3.4의 인증서 확인은 이 규칙이 들어간 뒤에만 돈다.** 규칙을 더하는 PR은 운영 거절을 기대하는 `tools/olive-pki/status.test.sh`의 F14·K2 사례도 함께 바꾼다.
 - `ledgerCopy`: **false로 둔다.** 신뢰 묶음이 빈 M1에서 켜면 olive 렌더가 `pki.trustBundlePem is required when ledgerCopy.enabled is true`로 멈춘다(`platform/olive/templates/_helpers.tpl` `olive.ledgerCopy.enabled`). 켜는 것은 M2나 그 뒤다(1.9, 3.4).
 
 병합 뒤 읽기 확인:
@@ -387,47 +387,17 @@ kubectl -n app-homelab-bot get pvc front-raw front-raw-copy
 
 ### 3.3 M1 뒤 관리자 손 [쓰기]
 
-**(1) 발급 기관 인증서 읽기 → `trustBundlePem`.** 세대 번호로 Secret 이름을 지어내지 않고, leaf의 `issuerRef` → ClusterIssuer의 `spec.ca.secretName`을 따라간다([rotate.md](rotate.md) 3i 상태 확인 조건 1). 출력에는 인증서(`tls.crt`)만 남긴다. M1이 든 main의 저장소 최상위에서, 3i의 상태 확인 명령이 도는 관리자 터미널로만 돈다.
-
-- **승인한 대상과 실제 대상이 다르면 Secret을 요청하지 않고 멈춘다.** 승인한 대상은 `tools/olive-pki/status.sh` `approved_secrets`의 `prod` 목록이고, 블록이 먼저 그 목록과 main 렌더가 같은지 본다(`targets`).
-- **함정: 개인 키는 kubectl 메모리까지 온다.** `-o jsonpath`로 `tls.crt`만 골라도 kubectl은 발급 기관과 감독 leaf의 Secret 전체를 받는다(같은 절 조건 7).
-- **함정: 실패한 kubectl의 오류 출력에 Secret 전체가 실릴 수 있다**(kuberc가 `allow-missing-template-keys`를 끄고 `tls.crt`가 없을 때). 블록의 `crt`는 누락 허용을 명시하고 오류 출력을 버린 뒤 자체 메시지로 멈춘다. Secret을 블록 밖에서 손으로 읽지 않는다.
+**(1) 발급 기관 인증서 읽기 → `trustBundlePem`.** M1이 든 main의 저장소 최상위에서, 관리자 승인을 받고 돈다. **M1 PR이 `expected_server`에 운영 주소 규칙을 더한 뒤에만 돈다(3.2). 규칙이 없으면 클러스터에 닿기 전에 10으로 멈춘다.**
 
 ```bash
-bash -euo pipefail <<'EOF'
-[ "$(kubectl config current-context)" = homelab ] || { echo "kubectl 문맥이 운영(homelab)이 아니다"; exit 1; }
-# 승인 목록의 원천은 main의 status.sh다. targets는 클러스터에 닿지 않고, 목록이 main 렌더와 다르면 실패한다
-git fetch -q origin </dev/null && git diff --quiet origin/main -- tools/olive-pki || { echo "origin/main과 같은 저장소 최상위가 아니다. Secret을 요청하지 않았다"; exit 1; }
-approved="$(bash tools/olive-pki/status.sh targets --cluster prod </dev/null | sed -n 's/^승인 목록: //p' | jq -r '.[]')" \
-  || { echo "승인 목록을 확인하지 못했다. Secret을 요청하지 않았다"; exit 1; }
-# 승인한 Secret의 인증서 한 장만 낸다. 함정: kubectl 오류 출력에는 개인 키가 실릴 수 있어 버린다
-crt() { # $1 네임스페이스/이름
-  local b pem
-  grep -qxF -e "$1" <<<"$approved" || { echo "승인 목록에 없어 요청하지 않았다: Secret $1" >&2; exit 1; }
-  b="$(kubectl -n "${1%%/*}" get secret "${1#*/}" -o jsonpath='{.data.tls\.crt}' --allow-missing-template-keys=true 2>/dev/null)" \
-    || { echo "읽지 못했다(kubectl 오류는 키를 담을 수 있어 내지 않는다). Certificate가 Ready인지 본다: Secret $1" >&2; exit 1; }
-  pem="$(printf '%s' "$b" | base64 -d 2>/dev/null)" && [ "$(grep -e '-----BEGIN ' <<<"$pem")" = '-----BEGIN CERTIFICATE-----' ] \
-    && openssl x509 <<<"$pem" 2>/dev/null || { echo "tls.crt가 비었거나 온전한 인증서 한 장이 아니다: Secret $1" >&2; exit 1; }
-}
-# M1 뒤에는 감독 leaf(olive-control)만 있다. 세션 leaf는 세션을 켜는 M2 뒤에 생기므로 3.4 확인 블록이 본다
-iss="$(kubectl -n olive-control get certificate olive-tls -o jsonpath='{.spec.issuerRef.name}')" \
-  || { echo "olive-control의 Certificate olive-tls를 읽지 못했다. 3.2 확인이 성공 모양인지 먼저 본다"; exit 1; }
-sec="$(kubectl get clusterissuer "$iss" -o jsonpath='{.spec.ca.secretName}')" \
-  || { echo "ClusterIssuer $iss를 읽지 못했다. 3.2 확인이 성공 모양인지 먼저 본다"; exit 1; }
-[ -n "$iss" ] && [ -n "$sec" ] || { echo "발급 기관을 따라가지 못했다"; exit 1; }
-ca="$(crt "cert-manager/$sec")"
-bc="$(openssl x509 -noout -ext basicConstraints <<<"$ca")"
-grep -q 'CA:TRUE' <<<"$bc" || { echo "CA 인증서가 아니다"; exit 1; }
-leaf="$(crt olive-control/olive-tls)"
-openssl verify -CAfile <(printf '%s\n' "$ca") <(printf '%s\n' "$leaf") >/dev/null || { echo "olive-control leaf가 이 발급 기관으로 검증되지 않는다"; exit 1; }
-echo "== 발급 기관 $iss / $sec"
-openssl x509 -noout -subject -enddate -fingerprint -sha256 <<<"$ca"
-echo "== trustBundlePem"
-printf '%s\n' "$ca"
-EOF
+git fetch origin && git diff --exit-code origin/main -- tools/olive-pki host/clusters \
+  && bash tools/olive-pki/status.sh ca-cert --cluster prod
 ```
 
-성공 모양: `subject`(`olive-internal-ca-g<세대>`), `notAfter`, SHA256 지문, 그리고 PEM 한 장. `== trustBundlePem`이 나오지 않았으면 블록이 0이 아닌 값으로 멈춘 것이니 M2로 가지 않는다. 이 PEM이 M2의 `trustBundlePem`이다. 지문은 M2 PR 본문에 적는다(클러스터를 다시 만들면 발급 기관이 바뀌어 묶음도 바뀐다).
+- **하는 것:** 운영 렌더, 승인 목록(`approved_secrets`), 실제 Certificate·ClusterIssuer가 모두 같을 때만 Secret 둘(지금 서명하는 발급 기관, 감독 leaf)을 읽고, 감독 leaf가 그 발급 기관으로 검증되는지 본다. 신뢰 묶음이 빈 지금도 돈다. `check`·`check-secrets`는 신뢰 묶음이 들어가는 M2 뒤에 돈다.
+- **함정: 개인 키는 kubectl 메모리까지 온다.** 출력에는 공개 인증서만 남는다([rotate.md](rotate.md) 3i 조건 7). Secret을 이 명령 밖에서 손으로 읽지 않는다. 실패한 kubectl의 오류 출력에 Secret 전체가 실릴 수 있다.
+
+성공 모양: `결과: 통과`로 시작하는 줄과 그 아래 PEM 한 장. 그 위에 `subject`(`olive-internal-ca-g<세대>`), `만료`, `SHA256 지문`이 있다. PEM이 나오지 않았으면 멈춘 것이니 M2로 가지 않는다(종료 코드의 뜻은 `status.sh` 머리의 표). 이 PEM이 M2의 `trustBundlePem`이다. **지문은 M2 PR 본문에 적는다. 관리자가 그 PR을 승인하면 승인한 지문이 되고, 3.4의 `--expect-fp`에 그 값을 넣는다.** 클러스터를 다시 만들면 발급 기관이 바뀌어 묶음과 지문도 바뀐다.
 
 **(2) 원문 폴더:** `sudo host/install.sh --cluster prod --front-raw`(`--bulk-ssd` 뒤, 운영은 `--bulk-ssd`를 이미 했다). M1에 `FRONT_RAW_HOST_DIR`이 들어간 main 체크아웃에서 돈다. 성공 모양은 종료 0과 `현관 원문 폴더 준비 완료` 줄이다. **종료 0만 보지 않는다:** `FRONT_RAW_HOST_DIR`이 비었으면 `… 비어 있다(host/clusters/prod.env). … 건너뛴다`를 찍고 폴더 없이 0으로 끝난다(`host/install.sh` `front_raw`). 그 줄이 나왔으면 원문 칸(3.2)을 넣는 PR을 M3 전에 병합하고 다시 돈다. **M3 전에 끝나 있어야 한다:** 없으면 M3 뒤 봇 파드가 마운트에서 멈춘다(`host/install.sh` 머리 주석). M1을 병합한 main에서는 이 단계를 마칠 때까지 `host/verify.sh --cluster prod`의 원문 폴더 확인(`check_front_raw`)이 실패한다.
 
@@ -460,38 +430,18 @@ kubectl get clustersecretstore infisical-olive-executor-session
 kubectl -n olive-ledger-copy get externalsecret,certificate,cronjob
 ```
 
-세션 leaf가 신뢰 묶음으로 검증되는지 본다. 세션 leaf는 M2 뒤에 생기므로 3.3 (1)이 아니라 여기서 본다. 신뢰 묶음은 M2가 Git 값에서 낸 ConfigMap `olive-trust`이고, 발급 기관 Secret은 읽지 않는다. 도는 자리, 승인 목록 대조, 함정은 3.3 (1)과 같다: **승인한 대상과 다르면 요청하지 않고, leaf 개인 키는 kubectl 메모리까지 온다.** M2가 든 main에서 돈다.
+leaf와 신뢰 묶음은 상태 확인 명령으로 본다. M2가 든 main의 저장소 최상위에서, 관리자 승인을 받고 돈다. 3.3 (1)처럼 운영 주소 규칙이 있어야 한다.
 
 ```bash
-bash -euo pipefail <<'EOF'
-[ "$(kubectl config current-context)" = homelab ] || { echo "kubectl 문맥이 운영(homelab)이 아니다"; exit 1; }
-# 승인 목록의 원천은 main의 status.sh다. targets는 클러스터에 닿지 않고, 목록이 main 렌더와 다르면 실패한다
-git fetch -q origin </dev/null && git diff --quiet origin/main -- tools/olive-pki || { echo "origin/main과 같은 저장소 최상위가 아니다. Secret을 요청하지 않았다"; exit 1; }
-approved="$(bash tools/olive-pki/status.sh targets --cluster prod </dev/null | sed -n 's/^승인 목록: //p' | jq -r '.[]')" \
-  || { echo "승인 목록을 확인하지 못했다. Secret을 요청하지 않았다"; exit 1; }
-# 승인한 Secret의 인증서 한 장만 낸다. 함정: kubectl 오류 출력에는 개인 키가 실릴 수 있어 버린다
-crt() { # $1 네임스페이스/이름
-  local b pem
-  grep -qxF -e "$1" <<<"$approved" || { echo "승인 목록에 없어 요청하지 않았다: Secret $1" >&2; exit 1; }
-  b="$(kubectl -n "${1%%/*}" get secret "${1#*/}" -o jsonpath='{.data.tls\.crt}' --allow-missing-template-keys=true 2>/dev/null)" \
-    || { echo "읽지 못했다(kubectl 오류는 키를 담을 수 있어 내지 않는다). Certificate가 Ready인지 본다: Secret $1" >&2; exit 1; }
-  pem="$(printf '%s' "$b" | base64 -d 2>/dev/null)" && [ "$(grep -e '-----BEGIN ' <<<"$pem")" = '-----BEGIN CERTIFICATE-----' ] \
-    && openssl x509 <<<"$pem" 2>/dev/null || { echo "tls.crt가 비었거나 온전한 인증서 한 장이 아니다: Secret $1" >&2; exit 1; }
-}
-# 두 ns의 leaf가 Git 신뢰 묶음으로 검증되면 M2에 넣은 PEM이 실제 발급 기관과 같다
-for ns in olive-control olive-session; do
-  ca="$(kubectl -n "$ns" get configmap olive-trust -o jsonpath='{.data.ca-bundle\.pem}')" \
-    || { echo "$ns의 ConfigMap olive-trust를 읽지 못했다(M2가 아직 동기화되지 않았다)"; exit 1; }
-  [ -n "$ca" ] || { echo "$ns의 olive-trust에 신뢰 묶음이 비었다"; exit 1; }
-  leaf="$(crt "$ns/olive-tls")"
-  openssl verify -CAfile <(printf '%s\n' "$ca") <(printf '%s\n' "$leaf") >/dev/null \
-    || { echo "$ns leaf가 신뢰 묶음으로 검증되지 않는다. M2의 trustBundlePem이 지금 발급 기관과 다르다"; exit 1; }
-  echo "$ns leaf: 신뢰 묶음으로 검증됨"
-done
-EOF
+git fetch origin && git diff --exit-code origin/main -- tools/olive-pki host/clusters \
+  && bash tools/olive-pki/status.sh check-secrets --cluster prod --expect-fp '<M2 PR 본문의 SHA256 지문>'
 ```
 
-- **성공 모양:** olive `Synced`·`Healthy`. ExternalSecret `olive-effect-signing-key`(olive-session) `SecretSynced`, Certificate `olive-tls`(olive-session) Ready와 위 블록의 `검증됨` 두 줄, Deployment `session` 0/0·파드 0개, PVC `executor-store`는 Pending(WaitForFirstConsumer라 3.6에서 세션 파드가 뜰 때 Bound). `egress-proxy` 1/1 Running, ConfigMap `olive-trust` 있음, Store Valid.
+- **지문은 승인된 M2 PR 본문에서 가져온다.** 이때 클러스터에서 다시 읽은 값을 넣으면 발급 기관이 바뀌어도 통과한다.
+- **하는 것:** 감독·세션 leaf(사본을 켰으면 사본 leaf도)가 지금 서명하는 발급 기관으로 검증되고, 그 발급 기관이 Git 신뢰 묶음에 있고, 실제 신뢰 묶음 ConfigMap이 모두 Git과 같은지 본다. 승인 규칙과 승인 사유도 본다([rotate.md](rotate.md) 3i "상태 확인 명령").
+- **함정: leaf와 함께 발급 기관 Secret도 읽는다.** 두 쪽의 개인 키가 kubectl 메모리까지 온다.
+
+- **성공 모양:** olive `Synced`·`Healthy`. ExternalSecret `olive-effect-signing-key`(olive-session) `SecretSynced`, Certificate `olive-tls`(olive-session) Ready, `check-secrets`가 0과 `결과: 통과`로 끝남(leaf마다 `검증 OK` 한 줄), Deployment `session` 0/0·파드 0개, PVC `executor-store`는 Pending(WaitForFirstConsumer라 3.6에서 세션 파드가 뜰 때 Bound). `egress-proxy` 1/1 Running, ConfigMap `olive-trust` 있음, Store Valid.
 - **실패 모양:** olive가 `ComparisonError`면 렌더가 멈춘 것이다(3.2 실패 모양의 명령): `session.enabled needs pki.enabled and pki.trustBundlePem`(신뢰 묶음이 비었다), `session.supervisorTarget needs …`(스위치 하나가 빠졌다). root 쪽이면 `cluster-check.yaml`의 세션 차례 메시지다. ExternalSecret이 Ready가 아니면 키 5와 폴더(1.1).
 - **되돌리기:** 세션 스위치 넷을 끄는 되돌림 PR(`enabled`는 켠 채라 Application이 남아 나머지를 prune한다). 신뢰 묶음은 남겨도 렌더된다. `ledgerCopy`를 켰으면 신뢰 묶음을 비우기 전에 끈다(켠 채 비우면 olive 렌더가 멈춘다). **같은 PR에서 `approved_secrets`의 `prod` 목록에서 세션 leaf를 뺀다.** 사본 leaf는 사본을 끄는 PR에서만 뺀다. 남기면 CI `olive-pki status`가 떨어지므로 커밋한 뒤 3.2의 `targets`로 대조한다. `olive-session` 네임스페이스와 세션 저장소 PVC는 `Prune=false,Delete=false`라 남는다. 확인은 6절 5번 명령과 같다.
 
@@ -518,7 +468,7 @@ kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m | grep -E 'olive_
 - **성공 모양:** Application 넷 `Synced`·`Healthy`(`appset-apps`가 붙이기 칸을 넘긴다. 봇은 아래 미확인 참고), ExternalSecret 둘 `SecretSynced`, Certificate Ready, Store Valid. 봇 1/1 Running, 로그 `olive_link` `mode: "on"`, `front_raw_ready` true, `gateway_ready`. 감독이 0이라 링크는 연결을 되풀이한다(`olive_link_closed` `ECONNREFUSED`).
 - **미확인:** 감독이 한 번도 뜨지 않은 채 링크를 켠 봇이 1/1로 버티는지는 시험 클러스터에서 보지 못했다(VM은 감독이 먼저 떠 있었다). 감독이 0으로 내려간 뒤 봇이 1/1로 `ECONNREFUSED` 재시도를 되풀이한 것은 VM 정지 때 보았다.
 - **실패 모양:** 봇이 `ContainerCreating`에서 멈춤 → 원문 폴더(3.3 (2)) 또는 olive가 wave 1에서 멈춰 `olive-link-env` ConfigMap이 없다(`platform/olive/templates/front-door.yaml` 머리 주석의 함정). 봇이 CrashLoopBackOff에 `config_invalid`·`OLIVE_LINK_*` 사유 → 링크 재료 꼴. `kubectl -n app-homelab-bot logs deploy/homelab-bot --previous`.
-- **되돌리기:** `frontDoor: false`와 공개 키 둘을 비우는 되돌림 PR(봇 파드 한 번 더 교체). **같은 PR에서 `approved_secrets`의 `prod` 목록에서 현관 leaf를 빼고** 커밋한 뒤 3.2의 `targets`로 대조한다. 신뢰 묶음, 세션, 장부 사본은 그대로 둔다. 확인은 6절 3번의 명령이고(끄지 않은 사본의 줄은 빼고), **남은 현관 원문은 지워 주는 것이 없다**(6절 3번 함정). 봇이 죽은 동안 잃는 것은 Discord 조회·관리 요청 거절·webhook 처리이고, 경보는 Telegram으로 간다. Infisical 키 3·4는 꺼진 렌더가 동기화된 뒤에만 지운다(켜진 채 지우면 `SecretSyncedError`).
+- **되돌리기:** `frontDoor: false`와 공개 키 둘을 비우는 되돌림 PR(봇 파드 한 번 더 교체). **같은 PR에서 `approved_secrets`의 `prod` 목록에서 현관 leaf를 빼고** 커밋한 뒤 3.2의 `targets`로 대조한다. 신뢰 묶음, 세션, 장부 사본은 그대로 둔다. 확인은 6절 3번의 명령이고(사본을 켜 두었으면 "사본을 껐을 때만" 줄은 뺀다. 현관 Store가 NotFound인지는 언제나 본다), **남은 현관 원문은 지워 주는 것이 없다**(6절 3번 함정). 봇이 죽은 동안 잃는 것은 Discord 조회·관리 요청 거절·webhook 처리이고, 경보는 Telegram으로 간다. Infisical 키 3·4는 꺼진 렌더가 동기화된 뒤에만 지운다(켜진 채 지우면 `SecretSyncedError`).
 
 ### 3.6 세션 파드 → 등록표 → 감독 [쓰기]
 
@@ -614,32 +564,9 @@ M1 전이면 감독 Deployment가 아직 없어 첫 줄이 NotFound로 끝난다
 
 단계마다 병합 → 아래 읽기 확인이 성공 모양 → 다음 단계다. 단계별로 사라지는 것은 운영 값에 덮어 본 `helm template`의 렌더 차이다(2026-12-18). 클러스터에서 끝까지 꺼 본 적은 없다(아래 미확인).
 
-**Secret이 지워졌는지는 `secret_gone`으로만 본다.** `kubectl get secret`은 `-o name`이어도 Secret 본문을 받을 수 있어, 지워지지 않은 모델 토큰이나 서명 키가 kubectl 메모리까지 온다. 아래 함수는 이름마다 메타데이터 전용 요청 하나를 보낸다([rotate.md](rotate.md) 3i 조건 7). 3·5·8번을 하는 터미널에 한 번 붙여 넣는다:
+**Secret이 지워졌는지는 `tools/secret-gone.sh`로만 본다.** `kubectl get secret`은 `-o name`이어도 Secret 본문을 받을 수 있어, 지워지지 않은 모델 토큰이나 서명 키가 kubectl 메모리까지 온다. 이 명령은 이름마다 메타데이터 전용 요청 하나를 보낸다([rotate.md](rotate.md) 3i 조건 7). 운영 kubeconfig를 쓰는 터미널의 저장소 최상위에서 돈다. 문맥 이름과 노드 이름이 `host/clusters/prod.env`와 다르면 Secret을 묻지 않고 10으로 멈춘다.
 
-```bash
-secret_gone() { # 네임스페이스/이름...
-  bash -euo pipefail -s -- "$@" <<'EOF'
-[ "$(kubectl config current-context)" = homelab ] || { echo "kubectl 문맥이 운영(homelab)이 아니다"; exit 1; }
-[ $# -gt 0 ] || { echo "볼 Secret(네임스페이스/이름)을 적는다"; exit 1; }
-# kubectl get은 Accept를 고르지 못한다. 프록시 너머로 curl이 메타데이터만 요청하고 본문은 버린다
-dir="$(mktemp -d)"
-kubectl proxy --unix-socket="$dir/s" </dev/null >/dev/null 2>&1 & pid=$!
-trap 'kill "$pid" 2>/dev/null || :; rm -f "$dir/s"; rmdir "$dir"' EXIT
-for _ in $(seq 50); do [ -S "$dir/s" ] && break; sleep 0.1; done
-for n in "$@"; do
-  code="$(curl -sS -m 30 -o /dev/null -w '%{http_code}' --unix-socket "$dir/s" -H 'Accept: application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1' \
-    "http://localhost/api/v1/namespaces/${n%%/*}/secrets/${n#*/}")" || { echo "$n: 읽지 못했다. 멈춘다"; exit 1; }
-  case $code in
-    404) echo "$n: 없음" ;;
-    200) echo "$n: 아직 있다. 멈춘다"; exit 1 ;;
-    *) echo "$n: 읽지 못했다(HTTP $code). 멈춘다"; exit 1 ;;
-  esac
-done
-EOF
-}
-```
-
-**적은 이름이 모두 `없음`이고 0으로 끝났을 때만 지워진 것이다.** 있거나 읽지 못했으면 다음 단계로 가지 않는다.
+**0과 `결과: 모두 없음`으로 끝났을 때만 지워진 것이다.** 하나라도 있으면 3, 읽지 못했으면 11이고, 그때는 다음 단계로 가지 않는다. 이름을 잘못 적어도 `없음`이 나오므로 출력의 이름을 아래와 대조한다.
 
 1. **정지 [쓰기]:** `homelab olive stop on --apply`(5절). **이때부터 `sandbox` 네임스페이스도 잠긴다**(5절 함정). 4번에서 풀 때까지 봇 작업자가 새로 뜨지 못하므로 1~4번을 이어서 한다.
 2. **등록표 세션 줄을 지운다 [Infisical]:** 2절 되돌리기. 세션 자리를 대상 표에서 빼는 M2 되돌림(5번)보다 먼저다([olive-session.md](olive-session.md) 6절 2~3번).
@@ -653,14 +580,16 @@ EOF
    kubectl -n argocd get application olive homelab-bot
    kubectl -n app-homelab-bot get externalsecret,certificate,configmap -o name | grep olive
    kubectl -n olive-control get externalsecret olive-v2-signing-key
-   kubectl get clustersecretstore -o name | grep -E 'front-door|ledger-copy'
-   kubectl get ns olive-ledger-copy
-   secret_gone app-homelab-bot/olive-front-door-signing-key olive-control/olive-v2-signing-key
+   kubectl get clustersecretstore infisical-olive-front-door
+   bash tools/secret-gone.sh --cluster prod app-homelab-bot/olive-front-door-signing-key olive-control/olive-v2-signing-key
    kubectl -n app-homelab-bot get pods
    kubectl -n app-homelab-bot logs deploy/homelab-bot | grep -w olive_link
+   # 이 PR에서 사본을 껐을 때만
+   kubectl get clustersecretstore infisical-olive-ledger-copy
+   kubectl get ns olive-ledger-copy
    ```
 
-   - **성공 모양:** 두 Application `Synced`, 리소스 이름을 거르는 `grep` 두 줄은 아무것도 내지 않고, ExternalSecret과 네임스페이스는 NotFound, `secret_gone`은 둘 다 `없음`. 남아 있으면 다음으로 가지 않는다.
+   - **성공 모양:** 두 Application `Synced`, 리소스 이름을 거르는 `grep olive`는 아무것도 내지 않고, ExternalSecret과 현관 Store는 NotFound, `secret-gone.sh`는 `결과: 모두 없음`. 사본을 껐으면 사본 Store와 네임스페이스도 NotFound다. 사본을 켜 두었으면 그 둘은 남아 있는 것이 맞다. 그 밖의 것이 남아 있으면 다음으로 가지 않는다.
    - **봇 교체가 끝나고 링크가 꺼졌는지도 본다:** 병합 뒤 새로 뜬 봇 파드가 1/1 Running이고 옛 파드가 없으며, 그 로그의 `olive_link`가 `mode: "off"`다. 링크가 켜진 봇이 4번의 풀기를 처리하면 원장이 풀리지 않는다.
 4. **시작 표식 지우기와 정지 풀기 [쓰기]:** 감독·세션 Deployment가 아직 replicas 0으로 있는 지금 푼다(풀기가 돌아 본 모양이다). 표식을 먼저 지운다: 표식이 남은 채 풀면 15분 뒤 `OliveDownWhileEnabled`가 운다(`platform/observability/stack/vmalert/rules/olive.yaml`: 표식이 있고 Deployment가 준비 0). CLI는 표식을 쓰기만 하고 지우지 않는다(`cli/src/core/olive.ts`).
 
@@ -678,12 +607,12 @@ EOF
 
    ```bash
    kubectl -n olive-session get deploy,externalsecret,certificate,pvc
-   secret_gone olive-session/olive-effect-signing-key
+   bash tools/secret-gone.sh --cluster prod olive-session/olive-effect-signing-key
    kubectl get ns olive-egress
    kubectl get clustersecretstore infisical-olive-executor-session
    ```
 
-   - **성공 모양:** 첫 줄에 PVC `executor-store`만 있고, `secret_gone`은 `없음`, 나머지는 NotFound(ns는 Terminating을 거쳐 없어진다).
+   - **성공 모양:** 첫 줄에 PVC `executor-store`만 있고, `secret-gone.sh`는 `결과: 모두 없음`, 나머지는 NotFound(ns는 Terminating을 거쳐 없어진다).
 6. **M1 되돌림 직전 확인(읽기):** Application이 들고 있는 자식이 M1 몫뿐인지 본다.
 
    ```bash
@@ -699,7 +628,7 @@ EOF
    - **함정: ClusterIssuer가 남은 채 approver-policy가 꺼지면 기본 승인자가 그 ClusterIssuer 요청까지 내용을 보지 않고 승인한다**(같은 주석). 8번의 ClusterIssuer 지우기를 미루지 않는다.
 8. **남은 것 지우기 [쓰기]:** 문맥을 확인한 뒤 이 차례로 한다. 값은 읽지 않고 이름으로만 확인한다.
    1. Deployment: `kubectl -n olive-control delete deploy supervisor --ignore-not-found`(실행기를 렌더했으면 `olive-diagnosis`·`olive-reader`의 `executor`도).
-   2. ExternalSecret: `kubectl -n olive-control delete externalsecret olive-signing-key olive-registry olive-account-claude-olive --ignore-not-found`(실행기를 렌더했으면 두 ns의 `olive-effect-signing-key`도). 확인: `secret_gone olive-control/olive-signing-key olive-control/olive-registry olive-control/olive-account-claude-olive`가 셋 다 `없음`이다(GC. 실행기를 렌더했으면 두 ns의 `olive-effect-signing-key`도 적는다). 남아 있으면 다음으로 가지 않는다.
+   2. ExternalSecret: `kubectl -n olive-control delete externalsecret olive-signing-key olive-registry olive-account-claude-olive --ignore-not-found`(실행기를 렌더했으면 두 ns의 `olive-effect-signing-key`도). 확인: `bash tools/secret-gone.sh --cluster prod olive-control/olive-signing-key olive-control/olive-registry olive-control/olive-account-claude-olive`가 `결과: 모두 없음`이다(GC. 실행기를 렌더했으면 두 ns의 `olive-effect-signing-key`도 적는다). 남아 있으면 다음으로 가지 않는다.
    3. **[Infisical]** 2번 확인 뒤에만 1.1 표의 키를 지운다(관리자가 콘솔에서). 모델 토큰(7)은 공급자 쪽 철회도 함께 한다(4절 6번).
    4. ClusterSecretStore: `kubectl delete clustersecretstore infisical-olive --ignore-not-found`(실행기를 렌더했으면 `infisical-olive-executor-diagnosis`·`infisical-olive-executor-reader`도).
    5. 인증서: ClusterIssuer `olive-internal-g<세대>`, leaf Certificate `olive-tls`(`olive-control` 등)와 남은 leaf Secret(`olive-control`·`olive-session`의 `olive-tls`, `app-homelab-bot/olive-front-door-tls`. 사본의 `olive-ledger-copy-tls`는 3번에서 ns째 지워졌다), CertificateRequestPolicy(`kubectl get certificaterequestpolicy -o name | grep olive-tls`), ClusterRole·ClusterRoleBinding `olive-pki-policy-use`. **발급 기관(Issuer `olive-ca-bootstrap`, Certificate·Secret `olive-internal-ca-g<세대>`)은 이 절에서 지우지 않는다**([rotate.md](rotate.md) 3i "끄는 것은 폐기가 아니다". 다시 켤 때 한 번 쓴 세대 번호를 다시 쓰지 않는다).
@@ -711,5 +640,7 @@ EOF
 **다시 켤 때 9번을 하지 않았다면 3절의 첫 설치 판정을 그대로 쓰지 않는다.** 세션 네임스페이스 NotFound(3.2), `장부를 만들었다`(3.3), PVC `executor-store` Pending(3.4)은 첫 설치에서만 맞고, 데이터가 정상으로 남아 있으면 셋 다 어긋난다. 먼저 남은 네임스페이스·PVC와 장부·저장소 ID를 확인한다. **장부를 새로 시작할지는 관리자 결정 전까지 보류한다.** 새로 시작하면 실행기 저장소도 함께 비운다([olive-ledger.md](olive-ledger.md)).
 
 세대와 판 이름은 9번을 했는지와 상관없이 바꾼다. 다시 켤 때는 `cluster.olive.pki.generations`·`activeGeneration`을 이 클러스터에서 쓴 적 없는 번호로 하고, `approved_secrets`의 발급 기관 Secret 이름도 그 세대로 맞춘다([rotate.md](rotate.md) 3i). 자격 판 이름도 새로 짓는다(4절).
+
+**함정: 8번에서 남긴 옛 발급 기관 Certificate가 있으면 다시 켠 뒤의 `check`·`check-secrets`가 19로 멈춘다.** 렌더에 없는 세대이기 때문이다. 다시 켜기 전에 [rotate.md](rotate.md) 3i의 폐기 조건(쓰는 절차 조건 3·8)과 관리자 승인을 확인하고 옛 세대를 정리한다. 19를 피하려고 옛 세대 번호를 다시 쓰거나 Secret부터 지우지 않는다. Certificate가 남은 채 Secret을 지우면 cert-manager가 같은 이름으로 새 키를 낼 수 있다.
 
 **미확인(켜 본 적 없음):** 운영·VM 어디서도 이 차례로 끝까지 꺼 보지 않았다. 링크를 끈 봇에서 4번의 풀기가 실제로 `풀림`(0)으로 끝나는지(봇 코드로는 그렇다), 6번 목록에 지우지 않는 리소스가 남는 모양, cert-manager가 Certificate를 지울 때 그 Secret을 남기는지(저장소 값에 `enableCertificateOwnerRef` 설정이 없어 기본값으로 본다), approver-policy가 남긴 Deployment·webhook·CRD를 지우는 차례는 보지 않았다.

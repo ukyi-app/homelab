@@ -5,6 +5,7 @@
 # 부르는 법
 #   status.sh check         --cluster <이름> --expect-fp SHA256... [--git-ref REF]   Secret을 읽지 않는 검사
 #   status.sh check-secrets --cluster <이름> --expect-fp SHA256... [--git-ref REF]   Secret 단건 읽기(관리자 승인 뒤)
+#   status.sh ca-cert       --cluster <이름> [--git-ref REF]                          지금 서명하는 발급 기관의 공개 인증서를 낸다(Secret 단건 읽기, 관리자 승인 뒤)
 #   status.sh bundle        --bundle-file PATH --expect-fp SHA256...                 클러스터·Git 없이 파일 묶음만 본다
 #   status.sh targets       --cluster <이름> [--git-ref REF]                          클러스터 없이 렌더의 읽을 Secret과 승인 목록을 대조한다
 # --expect-fp는 openssl x509 -fingerprint -sha256 꼴의 SHA256 지문(콜론으로 나눈 32바이트)이다. 세대 전환 중처럼 여럿이면 옵션을 반복한다.
@@ -16,7 +17,11 @@
 # 있어야 한다. check의 묶음은 언제나 REF의 cluster.olive.trustBundlePem이다. 파일 묶음은 bundle 단계만 받는다. check가 파일을 받으면
 # Git과 다른 묶음을 넣어도 클러스터가 그 파일과 같기만 하면 "Git 묶음과 같다"고 보고하게 된다.
 #
-# Secret 읽기(check-secrets만): approved_secrets(관리자가 승인한 목록, 클러스터별)와 Git 렌더 대상·실제 대상이 셋 다 같을 때만 단건 GET을
+# ca-cert는 신뢰 묶음(cluster.olive.trustBundlePem)이 아직 빈 클러스터에서 그 묶음에 넣을 인증서를 얻는 명령이다. 그래서 --expect-fp를 받지
+# 않고, 승인 지문·신뢰 묶음과의 대조는 하지 않는다. 낸 지문을 관리자가 승인한 뒤의 대조는 check·check-secrets가 한다. 읽는 Secret은 서명하는
+# 발급 기관과 감독 leaf 둘뿐이다. PEM은 모든 확인이 끝난 뒤 맨 끝에 한 번 낸다.
+#
+# Secret 읽기(check-secrets·ca-cert만): approved_secrets(관리자가 승인한 목록, 클러스터별)와 Git 렌더 대상·실제 대상이 셋 다 같을 때만 단건 GET을
 # 한다. 대상은 렌더의 모든 세대 발급 기관 Secret(서명하지 않는 세대 포함)과 leaf Secret이다. 승인 목록을 렌더에서 바로 만들지 않는 까닭: --git-ref의 렌더와 클러스터가 함께 바뀌면 승인 밖 Secret까지 읽게 된다.
 # 함정: kubectl의 -o jsonpath·-o custom-columns는 Secret 전체를 받은 뒤 칸을 고른다. tls.crt 한 칸만 내도 응답에는 tls.key가 실려
 # kubectl 메모리까지 온다. 그래서 Secret은 승인 목록의 단건 GET으로만 읽고, Secret 목록은 어떤 꼴로도 요청하지 않는다.
@@ -27,7 +32,7 @@
 # 줄만 파서로 읽는다(치환식·중복·다른 꼴의 줄은 20). kubeconfig는 host/install.sh가 쓰는 ~/.kube/<KUBE_CONTEXT>.yaml 하나, context는
 # KUBE_CONTEXT다. 첫 네트워크 호출 전에 그 kubeconfig의 API 주소가 저장소 값으로 만든 기대 주소(expected_server)와 같은지, 다른 클러스터
 # kubeconfig의 주소와 다른지 보고, 모든 호출에 --server로 기대 주소를 넘긴다. 노드 목록이 NODE_NAME 하나가 아니면 멈춘다. 기대 주소를
-# 저장소 값으로 정할 수 없는 클러스터(운영)는 check·check-secrets를 거절한다. 임의 kubeconfig는 받지 않는다.
+# 저장소 값으로 정할 수 없는 클러스터(운영)는 check·check-secrets·ca-cert를 거절한다. 임의 kubeconfig는 받지 않는다.
 # 이 스크립트는 kubectl proxy 같은 오래 도는 프로세스를 띄우지 않는다. kubectl은 호출마다 끝난다.
 #
 # 시험(status.test.sh)은 PATH 앞의 가짜 kubectl로 응답을 준다. 이 스크립트에는 가짜 응답 분기가 없고, PKI_STATUS_로 시작하는 환경 변수가
@@ -35,7 +40,7 @@
 #
 # 종료 코드(원인별)
 #   0 통과   2 사용법   10 대상 클러스터가 아님(주소·노드)·기대 API 주소를 정할 수 없는 클러스터   11 읽기 실패(kubectl·git·helm·yq·jq)
-#   12 빈 입력·없는 값   13 PEM이 깨졌거나 인증서 한 장이 아님(묶음 파일의 NUL·크기 상한 초과 포함)   14 leaf가 발급 기관 한 장으로 검증되지 않음   15 발급 기관 남은 기간 부족
+#   12 빈 입력·없는 값   13 PEM이 깨졌거나 인증서 한 장이 아니거나 CA 인증서가 아님(묶음 파일의 NUL·크기 상한 초과 포함)   14 leaf가 발급 기관 한 장으로 검증되지 않음   15 발급 기관 남은 기간 부족
 #   16 지문이 승인 목록 밖·만료   17 실제 신뢰 묶음 ConfigMap 불일치·빠짐·더함   18 개인 키 모양의 입력   19 Git 렌더와 대상이 다름
 #   20 클러스터 설정 파일(host/clusters/<이름>.env)이 KEY="리터럴" 꼴이 아님(NUL·크기 상한 초과 포함)·필요한 키가 없거나 모양이 틀림
 #   22 발급 기관 Secret 읽기 권한 없음
@@ -56,6 +61,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # ClusterIssuer는 cluster resource namespace의 Secret만 읽는다. 이 저장소는 기본값 cert-manager를 쓴다(platform/olive/templates/pki-ca.yaml 머리).
 CA_NS=cert-manager
 OLIVE_SELECTOR=app.kubernetes.io/part-of=olive
+# ca-cert가 검증에 쓰는 감독 leaf Certificate(ns/이름, platform/olive/templates/pki-leaf.yaml). 렌더에 없으면 19로 멈춘다.
+SUPERVISOR_LEAF=olive-control/olive-tls
 # 올리브 PKI 객체(ClusterIssuer, cert-manager 네임스페이스의 발급 기관 Certificate)를 고르는 규칙. 클러스터 목록과 렌더 대조가 모두 이 정의를 쓴다.
 # 라벨이 지워진 채 남은 옛 세대도 잡도록 라벨 쌍, 이름 꼴, CA Secret 이름 중 하나만 맞아도 올리브 것으로 본다.
 # 이름 꼴은 차트의 olive-internal-ca-g<세대>(pki-ca.yaml)와 olive-internal-g<세대>(_helpers.tpl)다. 렌더한 객체가 이 규칙에 맞지 않으면
@@ -73,9 +80,9 @@ def cm_group: if (. // "") == "" then "cert-manager.io" else . end;
 TRUST_KEY=ca-bundle.pem
 POLICY_REASON=policy.cert-manager.io
 
-# 관리자가 단건 GET을 승인한 Secret(ns/이름). check-secrets는 Git 렌더와 실제 대상이 이 목록과 정확히 같을 때만 읽는다.
+# 관리자가 단건 GET을 승인한 Secret(ns/이름). check-secrets와 ca-cert는 Git 렌더와 실제 대상이 이 목록과 정확히 같을 때만 읽는다.
 # 인자로 넓어지지 않게 코드에 둔다. 차트·클러스터 값이 바뀌어 렌더와 갈라지면 status.test.sh의 targets 시험이 실패한다.
-# 그때 관리자 승인을 다시 받고 이 목록을 고친다. 목록이 없는 클러스터는 check-secrets를 거절한다.
+# 그때 관리자 승인을 다시 받고 이 목록을 고친다. 목록이 없는 클러스터는 두 명령을 거절한다.
 approved_secrets() {
   case $1 in
     vm)
@@ -98,7 +105,7 @@ die() {
   exit "$code"
 }
 say() { printf '%s\n' "$*"; }
-usage() { die 2 "사용법: status.sh <check|check-secrets|bundle|targets> [옵션] (머리 주석 참고)"; }
+usage() { die 2 "사용법: status.sh <check|check-secrets|ca-cert|bundle|targets> [옵션] (머리 주석 참고)"; }
 
 leftover=$(compgen -v PKI_STATUS_ || true)
 [[ -z $leftover ]] || die 2 "시험용 환경 변수가 있다(${leftover//$'\n'/ }). 이 진입점은 가짜 응답을 받지 않는다"
@@ -111,7 +118,7 @@ in_list() {
   return 1
 }
 
-# 읽기 이름 → kubectl 인자(전역 reply). 클러스터 읽기는 이 표에 있는 것만 한다(Secret은 tls-crt 하나, check-secrets에서만).
+# 읽기 이름 → kubectl 인자(전역 reply). 클러스터 읽기는 이 표에 있는 것만 한다(Secret은 tls-crt 하나, check-secrets·ca-cert에서만).
 kc_args() {
   case $1 in
     nodes) reply=(get nodes -o 'jsonpath={.items[*].metadata.name}') ;;
@@ -206,7 +213,7 @@ case $mode in
     [[ -n $bundle_file ]] || die 2 "bundle에는 --bundle-file이 필요하다"
     ((${#expect_fps[@]} > 0)) || die 2 "bundle에는 --expect-fp가 하나 이상 필요하다"
     ;;
-  targets)
+  targets | ca-cert)
     parse_opts --cluster --git-ref -- "$@"
     [[ -n $cluster ]] || die 2 "--cluster가 필요하다"
     ;;
@@ -478,7 +485,7 @@ render_expect() {
   say "기대 대상: $git_ref = $sha 렌더(root values-$cluster.yaml → olive). leaf ${nl}개, 발급 기관 ${ni}개, 신뢰 묶음 ConfigMap ${nt}개"
 }
 
-# render_targets: 렌더에서 check-secrets가 읽을 Secret(모든 세대의 발급 기관 + leaf)을 정렬한 JSON 배열로 낸다. leaf가 없으면 [].
+# render_targets: 렌더에서 읽기를 승인받을 Secret(모든 세대의 발급 기관 + leaf)을 정렬한 JSON 배열로 낸다. leaf가 없으면 [].
 # 서명하지 않는 세대도 넣는 까닭: 교체 중 새 세대의 공개 키를 옛 세대와 비교하고(조건 10) UID를 기록하려면(조건 3) 그 세대도 읽어야 한다.
 render_targets() {
   jq -c --arg ns "$CA_NS" '
@@ -517,13 +524,23 @@ cmd_targets() {
   say "결과: 같음"
 }
 
-cmd_check() {
-  local with_secrets=$1 x
+# load_render: 도구와 클러스터 설정을 보고 REF를 렌더한다. 발급 기관이나 leaf가 없는 렌더는 19다.
+load_render() {
+  local x
   for x in openssl jq yq git helm kubectl; do command -v "$x" >/dev/null || die 11 "도구 없음: $x"; done
   git_sha
   load_cluster_env
   render_expect
-  jq_is '(.issuers | length) > 0 and (.leaves | length) > 0 and (.trust | length) > 0' "$SCR/expect.json" || die 19 "렌더에 발급 기관·leaf·신뢰 묶음이 없다(클러스터 $cluster에서 올리브 인증서가 꺼져 있다)"
+  jq_is '(.issuers | length) > 0 and (.leaves | length) > 0' "$SCR/expect.json" || die 19 "렌더에 발급 기관·leaf가 없다(클러스터 $cluster에서 올리브 인증서가 꺼져 있다)"
+}
+
+# load_live: 대상을 고정하고, 실제 발급 기관·leaf가 렌더와 같은지 본 뒤 지금 서명하는 발급 기관을 정한다(조건 1·3). 아래 전역에 둔다.
+act_iss=
+act_leaves=
+expected_leaf_count=
+issuer=
+ca_secret=
+load_live() {
   # 대상: 주소 고정, 노드 이름 대조. 첫 네트워크 호출 전에 주소를 본다.
   pin_target
   rd "$SCR/nodes.txt" nodes
@@ -533,11 +550,8 @@ cmd_check() {
   # 조건 1·3: 실제 발급 기관·leaf가 렌더와 정확히 같다. 빈 필드는 셸로 넘기기 전에 jq에서 멈춘다.
   rd "$SCR/issuers.json" issuers
   rd "$SCR/certs.json" certs
-  rd "$SCR/trust.json" trust
-  rd "$SCR/policies.json" policies
-  rd "$SCR/requests.json" requests
   # 함정: 배열 대입·for 목록·산술 비교·함수 인자 안의 $(...) 실패는 버려진다. 먼저 변수로 받아 실패를 11로 낸다.
-  local act_iss act_leaves exp_iss exp_leaves empty_fields
+  local exp_iss exp_leaves empty_fields
   # 쓰는 절차 조건 8(폐기)도 여기서 본다: 라벨이 빠진 채 남은 옛 세대 ClusterIssuer도 고르므로 렌더에 없으면 더함으로 19다.
   act_iss=$(jq -c "$OLIVE_PKI_JQ"'[.items[] | select(olive_cluster_issuer) | {name: .metadata.name, secret: (.spec.ca.secretName // "")}] | sort' "$SCR/issuers.json") || die 11 "jq 실패"
   exp_iss=$(jq -c .issuers "$SCR/expect.json") || die 11 "기대 발급 기관 jq 실패"
@@ -557,11 +571,103 @@ cmd_check() {
   local -a signing=()
   [[ -z $sig_txt ]] || mapfile -t signing <<<"$sig_txt"
   ((${#signing[@]} == 1)) || die 19 "leaf가 발급 기관 하나를 가리키지 않는다: ${signing[*]}"
-  local issuer=${signing[0]} ca_secret
+  issuer=${signing[0]}
   ca_secret=$(jq -r --arg n "$issuer" '.[] | select(.name == $n) | .secret' <<<"$act_iss") || die 11 "jq 실패"
-  local expected_leaf_count
   expected_leaf_count=$(jq length <<<"$act_leaves") || die 11 "leaf 수 확인 실패"
   say "조건 1·3 통과: leaf ${expected_leaf_count}개(Git 렌더와 같음)가 ClusterIssuer ${issuer}를 가리키고, 그 spec.ca.secretName은 $CA_NS/$ca_secret"
+}
+
+# match_approved: 첫 Secret 요청 전에 세 목록(승인 목록, Git 렌더, 실제의 발급 기관 + leaf)을 대조한다. 모두 같을 때만 전역 approved를 채워
+# 두고 돌아온다(tls_crt는 approved에 있는 것만 읽는다). 정렬만 하고 중복은 지우지 않아 이름 교체·추가·누락·중복이 모두 다름으로 잡힌다.
+approved=()
+match_approved() {
+  local fixed render_t actual_t approved_txt
+  approved_txt=$(approved_secrets "$cluster")
+  [[ -n $approved_txt ]] || die 23 "클러스터 ${cluster}에는 관리자가 승인한 Secret 목록이 없다(approved_secrets)"
+  fixed=$(approved_json) || die 11 "jq 실패"
+  render_t=$(render_targets) || die 19 "렌더에서 읽을 대상을 뽑지 못함"
+  actual_t=$(jq -c --arg ns "$CA_NS" --argjson iss "$act_iss" '[($iss[] | "\($ns)/\(.secret)"), (.[] | "\(.[0])/\(.[2])")] | sort' <<<"$act_leaves") || die 11 "jq 실패"
+  [[ $render_t == "$fixed" ]] || die 23 "Git 렌더의 읽을 대상이 승인 목록과 다르다. 렌더 $render_t, 승인 $fixed"
+  [[ $actual_t == "$fixed" ]] || die 23 "실제로 읽을 대상이 승인 목록과 다르다. 실제 $actual_t, 승인 $fixed"
+  mapfile -t approved <<<"$approved_txt"
+}
+
+# can_read_ca <secret>: 조건 7. 발급 기관 Secret get 권한. 종료 코드와 출력이 함께 맞아야 한다.
+can_read_ca() {
+  local ans rc
+  kc_args can-i "$1"
+  ans=$(kc "${reply[@]}" 2>&1) && rc=0 || rc=$?
+  if [[ $rc == 0 && $ans == yes ]]; then
+    :
+  elif [[ $rc == 1 && $ans == no* ]]; then
+    die 22 "이 주체에 $CA_NS/$1 get 권한이 없다"
+  else
+    die 11 "권한 확인 실패(rc $rc): $ans"
+  fi
+  say "조건 7 확인: 이 주체는 $CA_NS/$1 get 권한이 있다. 같은 권한으로 tls.key도 읽을 수 있는 주체다"
+}
+
+# read_ca <secret>: 발급 기관 Secret의 인증서 한 장을 $SCR/ca-<secret>.pem에 둔다. UID·생성 시각은 tls_crt의 전역에 남는다.
+read_ca() {
+  local n rc=0
+  tls_crt "$CA_NS" "$1" "$SCR/ca-$1.pem" || rc=$?
+  ((rc != 3)) || die 25 "렌더의 발급 기관 Secret $CA_NS/$1이 클러스터에 없다(단건 GET NotFound)"
+  n=$(pem_certs "$SCR/ca-$1.pem") || exit $?
+  [[ $n == 1 ]] || die 13 "발급 기관 $CA_NS/${1}의 tls.crt가 인증서 한 장이 아니다(${n}장)"
+}
+
+# verify_leaf <발급 기관 PEM> <ns> <이름> <secret> <선언 수명>: 조건 2·3. leaf Secret은 렌더와 같은 spec.secretName에서 읽고, 서명하는 발급
+# 기관 한 장만 믿고 검증한다.
+verify_leaf() {
+  local ca_file=$1 ns=$2 name=$3 sec=$4 dur=$5 n v end rc=0
+  tls_crt "$ns" "$sec" "$SCR/leaf.pem" || rc=$?
+  ((rc != 3)) || die 11 "leaf Secret $ns/$sec이 클러스터에 없다(단건 GET NotFound)"
+  n=$(pem_certs "$SCR/leaf.pem") || exit $?
+  [[ $n == 1 ]] || die 13 "leaf $ns/${sec}의 tls.crt가 인증서 한 장이 아니다(${n}장)"
+  v=$(openssl verify -no-CApath -no-CAstore -CAfile "$ca_file" "$SCR/leaf.pem" 2>&1) || die 14 "leaf $ns/${sec}이 발급 기관 $issuer 한 장으로 검증되지 않는다: $v"
+  end=$(enddate_of "$SCR/leaf.pem") || exit $?
+  say "  leaf $ns/$name (Secret $sec): 검증 OK, 선언 수명 $dur, 만료 $end"
+  rm -f -- "$SCR/leaf.pem"
+}
+
+# cmd_ca_cert: 머리 주석 "ca-cert".
+cmd_ca_cert() {
+  local ca_pem bc subject end fp pem leaf_row lns lname lsec ldur
+  load_render
+  load_live
+  match_approved
+  leaf_row=$(jq -r --arg id "$SUPERVISOR_LEAF" '.[] | select("\(.[0])/\(.[1])" == $id) | join("\u001f")' <<<"$act_leaves") || die 11 "감독 leaf jq 실패"
+  [[ -n $leaf_row ]] || die 19 "렌더에 감독 leaf $SUPERVISOR_LEAF이 없다"
+  IFS=$'\x1f' read -r lns lname lsec ldur _ <<<"$leaf_row"
+  say "읽을 Secret(승인 목록 ${#approved[@]}개 = Git 렌더 = 실제, 그 가운데 둘): $CA_NS/$ca_secret $lns/$lsec"
+  can_read_ca "$ca_secret"
+  read_ca "$ca_secret"
+  ca_pem=$SCR/ca-$ca_secret.pem
+  bc=$(openssl x509 -in "$ca_pem" -noout -ext basicConstraints 2>/dev/null) || die 13 "발급 기관 $CA_NS/${ca_secret}의 basicConstraints를 읽지 못함"
+  [[ $bc == *CA:TRUE* ]] || die 13 "발급 기관 $CA_NS/${ca_secret}의 tls.crt가 CA 인증서가 아니다"
+  verify_leaf "$ca_pem" "$lns" "$lname" "$lsec" "$ldur"
+  subject=$(openssl x509 -in "$ca_pem" -noout -subject) || die 13 "subject를 읽지 못함"
+  end=$(enddate_of "$ca_pem") || exit $?
+  fp=$(fp_of "$ca_pem") || exit $?
+  # 읽은 글자를 그대로 내지 않고 인증서로 읽어 다시 쓴다. tls.crt에 인증서 말고 다른 글자가 섞여 있어도 출력에는 인증서 한 장만 실린다.
+  pem=$(openssl x509 -in "$ca_pem") || die 13 "발급 기관 인증서를 다시 쓰지 못함"
+  say "읽은 Secret ${#read_secrets[@]}개: ${read_secrets[*]}"
+  say "발급 기관: $issuer ($CA_NS/$ca_secret)"
+  say "  $subject"
+  say "  만료: $end"
+  say "  SHA256 지문: $fp"
+  say "결과: 통과. 아래는 이 발급 기관의 공개 인증서다"
+  say "$pem"
+}
+
+cmd_check() {
+  local with_secrets=$1
+  load_render
+  jq_is '(.trust | length) > 0' "$SCR/expect.json" || die 19 "렌더에 신뢰 묶음 ConfigMap이 없다(클러스터 $cluster의 cluster.olive.trustBundlePem이 비었다. 발급 기관 인증서는 ca-cert로 읽는다)"
+  load_live
+  rd "$SCR/trust.json" trust
+  rd "$SCR/policies.json" policies
+  rd "$SCR/requests.json" requests
 
   # 조건 4(Secret 없이): 발급 기관 Certificate의 status.notAfter와 leaf 선언 수명 최댓값.
   local max_s=0 s d ca_cert ca_after ca_after_s now_s durs nd=0
@@ -694,50 +800,25 @@ cmd_check() {
   fi
 
   # ---- 여기부터 Secret 단건 읽기(관리자 승인 뒤) ----
-  # 첫 Secret 요청 전에 세 목록(승인 목록, Git 렌더의 서명 발급 기관 + leaf, 실제로 읽을 서명 발급 기관 + leaf)을 대조한다.
-  # 정렬만 하고 중복은 지우지 않아 이름 교체·추가·누락·중복이 모두 다름으로 잡힌다.
-  local fixed render_t actual_t approved_txt
-  approved=()
-  approved_txt=$(approved_secrets "$cluster")
-  [[ -n $approved_txt ]] || die 23 "클러스터 ${cluster}에는 관리자가 승인한 Secret 목록이 없다(approved_secrets)"
-  mapfile -t approved <<<"$approved_txt"
-  fixed=$(approved_json) || die 11 "jq 실패"
-  render_t=$(render_targets) || die 19 "렌더에서 읽을 대상을 뽑지 못함"
-  actual_t=$(jq -c --arg ns "$CA_NS" --argjson iss "$act_iss" '[($iss[] | "\($ns)/\(.secret)"), (.[] | "\(.[0])/\(.[2])")] | sort' <<<"$act_leaves") || die 11 "jq 실패"
-  [[ $render_t == "$fixed" ]] || die 23 "Git 렌더의 읽을 대상이 승인 목록과 다르다. 렌더 $render_t, 승인 $fixed"
-  [[ $actual_t == "$fixed" ]] || die 23 "실제로 읽을 대상이 승인 목록과 다르다. 실제 $actual_t, 승인 $fixed"
+  match_approved
   say "읽을 Secret(승인 목록 = Git 렌더 = 실제): ${#approved[@]}개: ${approved[*]}"
-  # 조건 7: 발급 기관 Secret get 권한(모든 세대). 종료 코드와 출력이 함께 맞아야 한다.
-  local ans rc gsec gname gtxt
+  # 조건 7: 발급 기관 Secret get 권한(모든 세대).
+  local gsec gname gtxt
   local -a gens=()
   gtxt=$(jq -r '.[] | "\(.secret)\u001f\(.name)"' <<<"$act_iss") || die 11 "발급 기관 목록 jq 실패"
   [[ -z $gtxt ]] || mapfile -t gens <<<"$gtxt"
   for line in "${gens[@]}"; do
-    gsec=${line%%$'\x1f'*}
-    kc_args can-i "$gsec"
-    ans=$(kc "${reply[@]}" 2>&1) && rc=0 || rc=$?
-    if [[ $rc == 0 && $ans == yes ]]; then
-      :
-    elif [[ $rc == 1 && $ans == no* ]]; then
-      die 22 "이 주체에 $CA_NS/$gsec get 권한이 없다"
-    else
-      die 11 "권한 확인 실패(rc $rc): $ans"
-    fi
-    say "조건 7 확인: 이 주체는 $CA_NS/$gsec get 권한이 있다. 같은 권한으로 tls.key도 읽을 수 있는 주체다"
+    can_read_ca "${line%%$'\x1f'*}"
   done
 
   # 쓰는 절차 조건 3·10: 세대마다 Secret의 UID·생성 시각, 인증서 지문, 공개 키(SPKI) SHA-256. 세대끼리 공개 키가 같으면
   # 새 세대가 옛 키로 만들어진 것이다(rotationPolicy Never는 같은 이름 Secret에 남은 키를 다시 쓴다). 키가 달라도 새로 만든 키라는 증거는
   # 아니다. 그 판단은 UID·생성 시각을 시작 기록과 대조하는 절차가 한다(rotate.md 3i 조건 10).
-  local n gfp gspki
+  local gfp gspki
   local -A spki_seen=()
   for line in "${gens[@]}"; do
     gsec=${line%%$'\x1f'*} gname=${line#*$'\x1f'}
-    rc=0
-    tls_crt "$CA_NS" "$gsec" "$SCR/ca-$gsec.pem" || rc=$?
-    ((rc != 3)) || die 25 "렌더의 발급 기관 Secret $CA_NS/$gsec이 클러스터에 없다(단건 GET NotFound)"
-    n=$(pem_certs "$SCR/ca-$gsec.pem") || exit $?
-    [[ $n == 1 ]] || die 13 "발급 기관 $CA_NS/${gsec}의 tls.crt가 인증서 한 장이 아니다(${n}장)"
+    read_ca "$gsec"
     gfp=$(fp_of "$SCR/ca-$gsec.pem") || exit $?
     gspki=$(spki_of "$SCR/ca-$gsec.pem") || exit $?
     say "  세대 $gname ($CA_NS/$gsec): UID $sec_uid, 생성 $sec_created, 지문 $gfp, 공개 키 SHA-256 $gspki"
@@ -756,23 +837,15 @@ cmd_check() {
   say "  발급 기관 $issuer ($CA_NS/$ca_secret): 지문 $signing_fp, 만료 $end"
   openssl x509 -in "$ca_pem" -noout -checkend "$max_s" >/dev/null || die 15 "발급 기관 인증서 남은 기간이 leaf 최대 수명 $((max_s / 3600))h보다 짧다"
 
-  # 조건 2·3: leaf Secret은 렌더와 같은 spec.secretName에서, 서명하는 발급 기관 한 장만 믿고 검증.
+  # 조건 2·3: 모든 leaf를 검증한다.
   # 칸 구분은 US(0x1f)다. 함정: 탭 같은 공백 IFS로 read하면 빈 칸이 합쳐져 뒤 칸이 당겨진다.
-  local v leaf_txt nleaf=0 lns lname lsec ldur
+  local leaf_txt nleaf=0 lns lname lsec ldur
   local -a leaf_list=()
   leaf_txt=$(jq -r '.[] | join("\u001f")' <<<"$act_leaves") || die 11 "leaf 목록 jq 실패"
   [[ -z $leaf_txt ]] || mapfile -t leaf_list <<<"$leaf_txt"
   for line in "${leaf_list[@]}"; do
     IFS=$'\x1f' read -r lns lname lsec ldur _ <<<"$line"
-    rc=0
-    tls_crt "$lns" "$lsec" "$SCR/leaf.pem" || rc=$?
-    ((rc != 3)) || die 11 "leaf Secret $lns/$lsec이 클러스터에 없다(단건 GET NotFound)"
-    n=$(pem_certs "$SCR/leaf.pem") || exit $?
-    [[ $n == 1 ]] || die 13 "leaf $lns/${lsec}의 tls.crt가 인증서 한 장이 아니다(${n}장)"
-    v=$(openssl verify -no-CApath -no-CAstore -CAfile "$ca_pem" "$SCR/leaf.pem" 2>&1) || die 14 "leaf $lns/${lsec}이 발급 기관 $issuer 한 장으로 검증되지 않는다: $v"
-    end=$(enddate_of "$SCR/leaf.pem") || exit $?
-    say "  leaf $lns/$lname (Secret $lsec): 검증 OK, 선언 수명 $ldur, 만료 $end"
-    rm -f -- "$SCR/leaf.pem"
+    verify_leaf "$ca_pem" "$lns" "$lname" "$lsec" "$ldur"
     nleaf=$((nleaf + 1))
   done
   ((nleaf == expected_leaf_count)) || die 11 "leaf 검증을 ${nleaf}번만 했다"
@@ -787,10 +860,10 @@ cmd_check() {
   say "결과: 통과 (leaf ${expected_leaf_count}개, 발급 기관 $issuer, 지문 $signing_fp)"
 }
 
-approved=()
 case $mode in
   check) cmd_check none ;;
   check-secrets) cmd_check secrets ;;
+  ca-cert) cmd_ca_cert ;;
   bundle) cmd_bundle ;;
   targets) cmd_targets ;;
 esac

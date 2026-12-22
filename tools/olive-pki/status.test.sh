@@ -182,12 +182,21 @@ yq -i '.cluster.olive.pki.generations = [1, 2]' "$TR/platform/root/values-vm.yam
 trg commit -qam gens
 trg tag gens
 trg checkout -q test
+# m1: 발급 기관과 감독 leaf만 있고 신뢰 묶음이 빈 클러스터(운영 켜기의 첫 단계). ca-cert는 이 모양에서 쓴다.
+yq -i '.cluster.olive |= (.trustBundlePem = "" | .workerExecutors = false | .session = false | .sessionBody = false | .sessionTarget = false | .sessionEgress = false
+  | .frontDoor = false | .frontDoorSigningPublicKeyPem = "" | .supervisorV2SigningPublicKeyPem = "")' "$TR/platform/root/values-vm.yaml"
+trg commit -qam m1
+trg tag m1
+trg checkout -q test
 SUT=$TR/tools/olive-pki/status.sh
 # gens 사례용 시험 대상: 세대 1 기준 승인 목록에 세대 2 발급 기관 Secret 한 줄만 더한 사본(C1 PR이 승인 목록에 더하는 줄).
 SUT2=$TR/tools/olive-pki/status-g2.sh
 pin_approved "$ST" "$SUT2" "${G1_SECRETS[@]}" cert-manager/olive-internal-ca-g2
+# m1 사례용 시험 대상: 승인 목록이 그 렌더의 둘뿐인 사본.
+SUTM1=$TR/tools/olive-pki/status-m1.sh
+pin_approved "$ST" "$SUTM1" cert-manager/olive-internal-ca-g1 olive-control/olive-tls
 # 고정한 사본이 정말 그 목록을 내는지 원본과 같은 함수로 확인한다.
-for s in "$SUT:${#G1_SECRETS[@]}" "$SUT2:$((${#G1_SECRETS[@]} + 1))"; do
+for s in "$SUT:${#G1_SECRETS[@]}" "$SUT2:$((${#G1_SECRETS[@]} + 1))" "$SUTM1:2"; do
   got=$(sed -n '/^approved_secrets() {$/,/^}$/p' "${s%:*}")
   n=$(
     eval "$got"
@@ -267,6 +276,7 @@ run R9 2 "--git-ref 값이 비었거나 옵션 모양" "--git-ref 값 자리에 
 run R10 2 "--cluster 값이 비었거나 옵션 모양" "빈 --cluster" -- targets --cluster ''
 run R11 2 "--cluster를 두 번 줬다" "같은 옵션 두 번" -- targets --cluster vm --cluster prod
 run R13 2 "모르는 인자: --bundle-file" "check는 파일 묶음을 받지 않음(Git 묶음만)" -- check --cluster vm --bundle-file "$W/bundle.pem" --expect-fp "$CA_FP"
+run R15 2 "모르는 인자: --expect-fp" "ca-cert는 --expect-fp를 받지 않음(지문을 대조하지 않으므로 받은 척하지 않는다)" -- ca-cert --cluster vm --expect-fp "$CA_FP"
 run R14 2 "사용법" "시험용 단계(fake-key)는 없음" -- fake-key nodes
 for v in PKI_STATUS_FAKE_DIR PKI_STATUS_FAKE_LOG; do
   : >"$KC_LOG"
@@ -479,6 +489,84 @@ jq --arg t "$(date -u -d '+2 days' +%Y-%m-%dT%H:%M:%SZ)" '
   | .items += [($ca | .metadata.name = "pkitest-real-ca" | .status.notAfter = $t)]' "$(fk "$base" "$A_CERTS").out" >"$(fk "$FAKE" "$A_CERTS").out"
 run N8 19 "정확히 한 건이 아니다" "같은 이름 CA Certificate가 다른 Secret을 씀, 실제 서명 Secret의 Certificate는 2일 뒤 만료" -- check "${C[@]}" --expect-fp "$CA_FP"
 
+# ---------------------------------------------------------------------- ca-cert(지금 서명하는 발급 기관의 공개 인증서)
+# 렌더·실제·승인 목록 대조, tls_crt, 인증서 한 장, leaf 검증은 check-secrets와 같은 함수다. 그 함수의 음성 사례는 위 F·N·M이 보고, 여기서는
+# ca-cert가 그 함수들을 거치는지와 ca-cert만의 출력을 본다.
+SUBJ=$SUTM1
+m1_fake() {
+  local d
+  d=$(variant "$1")
+  jq '.items |= map(select(.metadata.namespace == "cert-manager" or .metadata.namespace == "olive-control"))' "$(fk "$base" "$A_CERTS").out" >"$(fk "$d" "$A_CERTS").out"
+  # ca-cert가 읽지 않아야 하는 응답은 지운다. 요청하면 97로 실패한다.
+  rm -f -- "$(fk "$d" "$A_TRUST").out" "$(fk "$d" "$A_POL").out" "$(fk "$d" "$A_CR").out"
+  printf '%s\n' "$d"
+}
+M1=(--cluster vm --git-ref m1)
+CA_SEC=$(a_sec cert-manager olive-internal-ca-g1)
+SUP_SEC=$(a_sec olive-control olive-tls)
+FAKE=$(m1_fake k0)
+run K0 0 "결과: 통과" "신뢰 묶음이 빈 클러스터에서 ca-cert 정상" -- ca-cert "${M1[@]}"
+if [[ $(<"$KC_LOG") == "$(printf '%s\n' "$A_NODES" "$A_ISS" "$A_CERTS" "$A_CANI" "$CA_SEC" "$SUP_SEC")" ]]; then pass "K0r: 원격 호출은 노드·발급 기관·Certificate·권한과 Secret 단건 GET 둘뿐"; else
+  fail "K0r: 원격 호출이 기대와 다름"
+  cat "$KC_LOG" >&2
+fi
+ca_sub=$(openssl x509 -in "$W/ca.pem" -noout -subject)
+ca_end=$(openssl x509 -in "$W/ca.pem" -noout -enddate)
+if [[ $OUT == *"$ca_sub"* && $OUT == *"만료: ${ca_end#notAfter=}"* && $OUT == *"SHA256 지문: $CA_FP"* && $OUT == *"
+$(<"$W/ca.pem")" ]]; then pass "K0o: subject·만료·지문을 내고, 끝은 발급 기관 PEM 그대로다"; else
+  fail "K0o: 출력이 다름"
+  printf '%s\n' "$OUT" >&2
+fi
+if [[ $(grep -c -- '-----BEGIN ' <<<"$OUT") == 1 ]]; then pass "K0p: PEM은 한 장뿐이다"; else fail "K0p: PEM이 한 장이 아니다"; fi
+run K1 19 "신뢰 묶음 ConfigMap이 없다" "같은 클러스터에서 check는 네트워크 호출 전에 거절" -- check "${M1[@]}" --expect-fp "$CA_FP"
+no_remote K1r
+run K2 10 "기대 API 주소를 저장소 값으로 정할 수 없어" "ca-cert도 운영은 거절" -- ca-cert --cluster prod --git-ref m1
+no_remote K2r
+# 승인 목록이 렌더보다 넓은 사본(SUT)으로 부른다.
+SUBJ=$SUT
+run K3 23 "Git 렌더의 읽을 대상이 승인 목록과 다르다" "승인 목록이 렌더와 다르면 Secret을 묻지 않음" -- ca-cert "${M1[@]}"
+if grep -q ' get secret ' "$KC_LOG"; then fail "K3r: Secret을 요청했다"; else pass "K3r: Secret 요청 0건"; fi
+SUBJ=$SUTM1
+# no_pem <이름>: 실패한 ca-cert가 PEM을 내지 않았는지.
+no_pem() { if [[ $OUT == *'-----BEGIN '* ]]; then fail "$1: 실패했는데 PEM을 냈다"; else pass "$1: PEM을 내지 않음"; fi; }
+FAKE=$(m1_fake k4)
+sec_resp 9d8e7f60-0000-4000-8000-0000000000ff 2026-12-18T07:30:00Z "$W/leafother.pem" >"$(fk "$FAKE" "$SUP_SEC").out"
+run K4 14 "leaf olive-control/olive-tls이 발급 기관 olive-internal-g1 한 장으로 검증되지 않는다" "감독 leaf가 다른 발급 기관 서명" -- ca-cert "${M1[@]}"
+no_pem K4p
+FAKE=$(m1_fake k5)
+cp -- "$(fk "$FAKE" "$SUP_SEC").out" "$(fk "$FAKE" "$CA_SEC").out"
+run K5 13 "CA 인증서가 아니다" "발급 기관 Secret에 CA가 아닌 인증서" -- ca-cert "${M1[@]}"
+no_pem K5p
+FAKE=$(m1_fake k6)
+echo 1 >"$(fk "$FAKE" "$CA_SEC").rc"
+run K6 11 "읽기 실패: Secret cert-manager/olive-internal-ca-g1" "온전한 인증서를 낸 뒤 1로 끝난 Secret 읽기" -- ca-cert "${M1[@]}"
+no_pem K6p
+# K7: 인증서와 키 모양이 섞인 큰 tls.crt. 디스크에 쓰기 전에 거절해야 한다. 가짜 find는 스크립트가 임시 폴더를 비우기 직전의 내용을 남긴다.
+mkdir -p "$W/findshim" "$W/kept"
+printf '%s\n' '#!/usr/bin/env bash' 'if [[ "$*" == *" -mindepth 1 -delete" ]]; then cp -r -- "$1/." "$FIND_KEEP/"; fi' "exec '$(command -v find)' \"\$@\"" >"$W/findshim/find"
+chmod +x "$W/findshim/find"
+FAKE=$(m1_fake k7)
+{
+  cat "$W/ca.pem"
+  printf -- '-----BEGIN %s-----\n' 'PRIVATE KEY'
+  for i in $(seq 1500); do printf 'PKITEST-KEY-MARKER-%s-0123456789abcdef0123456789abcdef0123456789\n' "$i"; done
+  printf -- '-----END %s-----\n' 'PRIVATE KEY'
+} >"$W/mixed.pem"
+sec_resp "$CA_UID" "$CA_CREATED" "$W/mixed.pem" >"$(fk "$FAKE" "$CA_SEC").out"
+export FIND_KEEP=$W/kept
+JQSHIM=$W/findshim
+run K7 18 "Secret cert-manager/olive-internal-ca-g1의 tls.crt에 개인 키 모양의 블록이 있다" "키 모양이 섞인 큰 tls.crt" -- ca-cert "${M1[@]}"
+JQSHIM=
+if [[ -s $W/kept/expect.json ]] && ! grep -rqF PKITEST-KEY-MARKER "$W/kept" && [[ $OUT != *PKITEST-KEY-MARKER* ]]; then pass "K7r: 키 표식이 임시 폴더에도 출력에도 없음"; else fail "K7r: 키 표식이 임시 폴더나 출력에 있다(또는 임시 폴더를 보지 못함)"; fi
+rm -f -- "$W/mixed.pem" "$(fk "$FAKE" "$CA_SEC").out"
+# K8: 인증서 뒤에 다른 글자가 붙은 tls.crt. 출력은 그대로 신뢰 묶음에 들어가므로 인증서 말고는 실리지 않아야 한다.
+FAKE=$(m1_fake k8)
+{ cat "$W/ca.pem"; echo PKITEST-TRAILER; } >"$W/trailer.pem"
+sec_resp "$CA_UID" "$CA_CREATED" "$W/trailer.pem" >"$(fk "$FAKE" "$CA_SEC").out"
+run K8 0 "결과: 통과" "인증서 뒤에 다른 글자가 붙은 tls.crt" -- ca-cert "${M1[@]}"
+if [[ $OUT == *"
+$(<"$W/ca.pem")" ]]; then pass "K8o: 끝은 인증서 한 장뿐이다"; else fail "K8o: 인증서 밖의 글자가 출력에 실렸다"; fi
+SUBJ=$SUT
 
 # ---------------------------------------------------------------------- 세대·남은 발급 기관·승인 규칙·승인 사유(쓰는 절차 조건 3·8·10·11)
 # gens_fake <폴더 이름> <세대 2 인증서 이름>: ref gens(세대 [1,2])에 맞게 실제 응답에 세대 2의 ClusterIssuer·발급 기관 Certificate·
