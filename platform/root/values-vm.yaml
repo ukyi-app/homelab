@@ -117,7 +117,7 @@ cluster:
       # generations를 바꾸면 tools/olive-pki/status.sh의 approved_secrets vm 목록도 같은 PR에서 바꾼다. 렌더의 모든 세대 발급 기관
       # Secret이 그 목록에 있어야 한다(ci 단계 olive-pki status의 시험 T1, 다르면 23).
       generations: [1, 2]
-      activeGeneration: 1
+      activeGeneration: 2
     trustBundlePem: |
       -----BEGIN CERTIFICATE-----
       MIIBgzCCASigAwIBAgIUElJ341zyHvsnzK2lzXiualesiWAwCgYIKoZIzj0EAwIw
