@@ -20,14 +20,21 @@
 # ca-cert는 신뢰 묶음(cluster.olive.trustBundlePem)에 넣을 인증서를 얻는 명령이다. 그래서 --expect-fp를 받지 않고 승인 지문과 대조하지 않는다.
 # 지금 서명하는 발급 기관의 지문을 REF의 묶음과 견주고(묶음 읽기와 지문 계산은 check와 같은 함수), 결과 줄에 어느 쪽이었는지 밝힌다.
 #   묶음이 비었거나(처음 발급) 그 지문이 묶음에 있음: PEM을 낸다.
-#   묶음이 있는데 그 지문이 없음: PEM 없이 16이다. 클러스터를 다시 만들어 Git에 옛 묶음이 남았거나, 발급 기관이 뜻밖에 바뀐 것이다.
-#     부르는 사람이 --rebuilt로 클러스터를 다시 만들었다고 밝힐 때만 PEM을 낸다.
+#   묶음이 있는데 그 지문이 없음: PEM 없이 16이다. 클러스터를 다시 만들어 Git에 옛 묶음이 남았거나, 발급 기관 인증서가 같은 키로
+#     갱신됐거나, 발급 기관이 뜻밖에 바뀐 것이다. 지문은 인증서마다 달라 같은 키로 갱신해도 16이다. 클러스터를 다시 만든 것이 맞을 때만
+#     --rebuilt를 붙이면 PEM을 낸다. 같은 키 갱신에는 붙이지 않고 rotate.md 3i "쓰는 절차가 지켜야 할 조건" 7을 따른다.
+#   묶음이 빈 채로 클러스터를 다시 만든 것은 처음 발급과 같아 --rebuilt 없이 부른다.
 #   --rebuilt인데 묶음이 비었거나(클러스터에 닿기 전) 지문이 묶음에 있으면 전제가 틀린 것이라 19다.
 # 낸 지문을 관리자가 승인한 뒤의 대조는 check·check-secrets가 한다. 읽는 Secret은 서명하는 발급 기관과 감독 leaf 둘뿐이다. PEM은 모든 확인이
 # 끝난 뒤 맨 끝에 한 번 낸다.
 # 함정: 견주는 대상은 Git 렌더의 묶음이고 클러스터의 ConfigMap이 아니다. --rebuilt는 클러스터를 정말 다시 만들었는지 확인하지 않으므로,
 # 그렇게 낸 PEM은 관리자가 지문을 승인하기 전에는 묶음을 바꾸는 근거가 아니다.
 #
+# 읽은 인증서는 서명 검증과 함께 렌더의 Certificate 선언과 대조한다(check-secrets·ca-cert, 다르면 19). 서명만 보면 같은 발급 기관의 다른 leaf나
+# 다른 세대의 CA가 그 자리에 있어도 통과한다. leaf는 subject, SAN 전부, keyUsage, extendedKeyUsage가 선언과 정확히 같아야 하고(더 있어도 다름),
+# 발급 기관은 모든 세대가 CA 인증서이고 subject가 그 세대 선언의 commonName 하나여야 한다. 신뢰 묶음이나 승인 지문에 있는지는 여기서 보지
+# 않는다(교체 중에는 다음 세대가 묶음에 들기 전에 읽는다). 용도는 openssl -purpose가 아니라 확장 칸으로 본다. -purpose는 EKU 없는 인증서를
+# 모든 용도로 받고, 선언에 없는 용도가 더 있어도 가르지 못한다.
 # Secret 읽기(check-secrets·ca-cert만): approved_secrets(관리자가 승인한 목록, 클러스터별)와 Git 렌더 대상·실제 대상이 셋 다 같을 때만 단건 GET을
 # 한다. 대상은 렌더의 모든 세대 발급 기관 Secret(서명하지 않는 세대 포함)과 leaf Secret이다. 승인 목록을 렌더에서 바로 만들지 않는 까닭: --git-ref의 렌더와 클러스터가 함께 바뀌면 승인 밖 Secret까지 읽게 된다.
 # 함정: kubectl의 -o jsonpath·-o custom-columns는 Secret 전체를 받은 뒤 칸을 고른다. tls.crt 한 칸만 내도 응답에는 tls.key가 실려
@@ -49,7 +56,8 @@
 #   0 통과   2 사용법   10 대상 클러스터가 아님(주소·노드)·기대 API 주소를 정할 수 없는 클러스터   11 읽기 실패(kubectl·git·helm·yq·jq·grep)
 #   12 빈 입력·없는 값   13 PEM이 깨졌거나(NUL 포함) 인증서 한 장이 아니거나, 발급 기관이 CA 인증서가 아니거나 leaf가 CA 인증서임(묶음 파일의 크기 상한 초과 포함)   14 leaf가 발급 기관 한 장으로 검증되지 않음   15 발급 기관 남은 기간 부족
 #   16 지문이 승인 목록 밖·만료·ca-cert의 발급 기관이 Git 묶음에 없음   17 실제 신뢰 묶음 ConfigMap 불일치·빠짐·더함   18 개인 키 모양의 입력
-#   19 Git 렌더와 대상이 다름·ca-cert --rebuilt의 전제가 틀림(묶음이 비었거나 서명하는 발급 기관이 묶음에 있음)
+#   19 Git 렌더와 대상이 다름·읽은 인증서가 렌더의 선언과 다름(leaf의 subject·SAN·용도, 발급 기관의 CN)·
+#      ca-cert --rebuilt의 전제가 틀림(묶음이 비었거나 서명하는 발급 기관이 묶음에 있음)
 #   20 클러스터 설정 파일(host/clusters/<이름>.env)이 KEY="리터럴" 꼴이 아님(NUL·크기 상한 초과 포함)·필요한 키가 없거나 모양이 틀림
 #   22 발급 기관 Secret 읽기 권한 없음
 #   23 승인 목록과 렌더·실제 대상이 다름. 첫 Secret 요청 전 대조(승인 목록 = 렌더 = 실제)와 다 읽은 뒤 대조(읽은 목록 = 승인 목록) 둘 다 23이다.
@@ -517,7 +525,11 @@ render_expect() {
        leaves: ([.[] | select(.kind == "Certificate" and .spec.issuerRef.kind == "ClusterIssuer")
                  | [need(.metadata.namespace; "namespace"), .metadata.name, need(.spec.secretName; "\(.metadata.name) secretName"), need(.spec.duration; "\(.metadata.name) duration"), .spec.issuerRef.name]] | sort),
        trust: ([.[] | select(.kind == "ConfigMap" and .data[$k] != null) | "\(.metadata.namespace)/\(.metadata.name)"] | sort),
-       cacerts: [.[] | select(.kind == "Certificate" and .metadata.namespace == $cans) | select(.spec.secretName as $s | $iss | any(.secret == $s)) | {name: .metadata.name, secret: .spec.secretName}],
+       cacerts: [.[] | select(.kind == "Certificate" and .metadata.namespace == $cans) | select(.spec.secretName as $s | $iss | any(.secret == $s))
+                 | {name: .metadata.name, secret: .spec.secretName, cn: need(.spec.commonName; "Certificate \(.metadata.name) spec.commonName")}],
+       leafdecl: ([.[] | select(.kind == "Certificate" and .spec.issuerRef.kind == "ClusterIssuer")
+                   | {key: "\(.metadata.namespace)/\(.metadata.name)",
+                      value: {cn: (.spec.commonName // ""), dns: (.spec.dnsNames // []), uris: (.spec.uris // []), usages: (.spec.usages // [])}}] | from_entries),
        ca_all: ([.[] | select(.kind == "Certificate" and .metadata.namespace == $cans) | [.metadata.name, (.spec.secretName // "")]] | sort),
        policies: ([.[] | select(.kind == "CertificateRequestPolicy") | [.metadata.name, (.spec.selector.issuerRef.name // ""), (.spec.selector.issuerRef.kind // ""), (.spec.selector.issuerRef.group // "")]] | sort)}' >"$SCR/expect.json" || die 19 "렌더에서 기대 대상을 뽑지 못함"
   local nl ni nt
@@ -675,19 +687,67 @@ can_read_ca() {
   say "조건 7 확인: 이 주체는 $CA_NS/$1 get 권한이 있다. 같은 권한으로 tls.key도 읽을 수 있는 주체다"
 }
 
-# read_ca <secret>: 발급 기관 Secret의 인증서 한 장을 $SCR/ca-<secret>.pem에 둔다. UID·생성 시각은 tls_crt의 전역에 남는다.
+# subject_of <PEM>: openssl이 낸 "subject=..." 한 줄. 빈 subject는 "subject="이고, 값 안의 쉼표·제어 문자는 이스케이프돼 칸이 섞이지 않는다.
+subject_of() { openssl x509 -in "$1" -noout -subject -nameopt RFC2253 || die 13 "subject를 읽지 못함: ${1##*/}"; }
+
+# leaf_diff <PEM> <선언 JSON {cn, dns, uris, usages}>: 선언과 다른 칸 이름을 ", "로 이어 낸다. 같으면 빈 값이다.
+# 함정: SAN은 openssl의 글 출력("DNS:a, URI:b")으로 가르지 않는다. 이름 하나에 ", URI:..."가 들어 있으면 두 이름과 글자가 같아진다.
+# 그래서 SAN 확장의 DER을 asn1parse로 꺼내 (태그, 바이트) 단위로 견준다. 태그 0x82가 DNS, 0x86이 URI이고 그 밖의 태그는 모두 "더 있는 이름"이다.
+# 용도 이름은 openssl이 정해진 글자로 내므로 글 출력을 ", "로 나눠 통째로 견준다. 선언의 용도 가운데 아래 표에 없는 것은 다름으로 낸다.
+leaf_diff() {
+  local f=$1 subj asn san ku eku
+  subj=$(subject_of "$f") || exit $?
+  asn=$(openssl x509 -in "$f" -outform DER | openssl asn1parse -inform DER) || die 13 "DER을 읽지 못함: ${f##*/}"
+  # SAN 확장의 OBJECT 줄 다음에 오는 첫 OCTET STRING이 확장 값이다(사이에 critical 표시가 낄 수 있다). 확장이 둘이면 거절한다.
+  san=$(awk '/prim: OBJECT +:X509v3 Subject Alternative Name$/ { n++; want = 1; next }
+      want && /prim: OCTET STRING +\[HEX DUMP\]:/ { sub(/.*\[HEX DUMP\]:/, ""); print; want = 0 }
+      END { if (n > 1) exit 3 }' <<<"$asn") || die 13 "subjectAltName 확장을 하나로 정하지 못함: ${f##*/}"
+  ku=$(openssl x509 -in "$f" -noout -ext keyUsage 2>/dev/null) || die 13 "keyUsage를 읽지 못함: ${f##*/}"
+  eku=$(openssl x509 -in "$f" -noout -ext extendedKeyUsage 2>/dev/null) || die 13 "extendedKeyUsage를 읽지 못함: ${f##*/}"
+  jq -rn --argjson d "$2" --arg subj "$subj" --arg san "$san" --arg ku "$ku" --arg eku "$eku" '
+    def hexbytes: explode | map(if . >= 97 then . - 87 elif . >= 65 then . - 55 else . - 48 end) | [range(0; length; 2) as $i | .[$i] * 16 + .[$i + 1]];
+    def der_len($b; $p): if $b[$p] < 128 then [$b[$p], $p + 1]
+      else ($b[$p] - 128) as $k | [(reduce $b[$p + 1:$p + 1 + $k][] as $x (0; . * 256 + $x)), $p + 1 + $k] end;
+    def der_items($b; $p): if $p >= ($b | length) then []
+      else der_len($b; $p + 1) as [$n, $q] | [[$b[$p], $b[$q:$q + $n]]] + der_items($b; $q + $n) end;
+    # 첫 줄은 확장 이름이다. 확장이 없으면 값 줄이 없어 빈 목록이다.
+    def ext_values: split("\n")[1:] | map(sub("^ +"; "") | sub(" +$"; "") | split(", ")) | add // [];
+    {"digital signature": {ku: "Digital Signature"}, "server auth": {eku: "TLS Web Server Authentication"},
+     "client auth": {eku: "TLS Web Client Authentication"}} as $map
+    | ($san | hexbytes) as $b
+    | (if ($b | length) == 0 then [] elif $b[0] != 48 then error("SAN이 SEQUENCE가 아니다")
+       else der_len($b; 1) as [$n, $q] | if $q + $n != ($b | length) then error("SAN 길이가 맞지 않는다") else der_items($b; $q) end end) as $names
+    | def of_tag($t): [$names[] | select(.[0] == $t) | .[1]] | sort;
+      [ if $subj != (if $d.cn == "" then "subject=" else "subject=CN=\($d.cn)" end) then "subject" else empty end,
+        if of_tag(130) != ([$d.dns[] | explode] | sort) then "DNS 이름" else empty end,
+        if of_tag(134) != ([$d.uris[] | explode] | sort) then "URI" else empty end,
+        if any($names[]; .[0] != 130 and .[0] != 134) then "그 밖의 SAN" else empty end,
+        if any($d.usages[]; $map[.] == null) then "선언에 모르는 용도" else empty end,
+        if ($ku | ext_values | sort) != ([$d.usages[] | $map[.].ku // empty] | sort) then "keyUsage" else empty end,
+        if ($eku | ext_values | sort) != ([$d.usages[] | $map[.].eku // empty] | sort) then "extendedKeyUsage" else empty end
+      ] | join(", ")' || die 13 "인증서의 이름·용도를 대조하지 못함: ${f##*/}"
+}
+
+# read_ca <secret>: 발급 기관 Secret의 인증서 한 장을 $SCR/ca-<secret>.pem에 둔다. 모든 세대에서 CA 인증서이고 subject가 렌더의 그 세대
+# Certificate commonName인지 본다. UID·생성 시각은 tls_crt의 전역에 남는다.
 read_ca() {
-  local n rc=0
+  local n rc=0 bc cn subj
   tls_crt "$CA_NS" "$1" "$SCR/ca-$1.pem" || rc=$?
   ((rc != 3)) || die 25 "렌더의 발급 기관 Secret $CA_NS/$1이 클러스터에 없다(단건 GET NotFound)"
   n=$(pem_certs "$SCR/ca-$1.pem") || exit $?
   [[ $n == 1 ]] || die 13 "발급 기관 $CA_NS/${1}의 tls.crt가 인증서 한 장이 아니다(${n}장)"
+  bc=$(openssl x509 -in "$SCR/ca-$1.pem" -noout -ext basicConstraints 2>/dev/null) || die 13 "발급 기관 $CA_NS/${1}의 basicConstraints를 읽지 못함"
+  [[ $bc == *CA:TRUE* ]] || die 13 "발급 기관 $CA_NS/${1}의 tls.crt가 CA 인증서가 아니다"
+  cn=$(jq -r --arg s "$1" '[.cacerts[] | select(.secret == $s) | .cn] | if length == 1 then .[0] else "" end' "$SCR/expect.json") || die 11 "jq 실패"
+  [[ -n $cn ]] || die 19 "렌더에 $CA_NS/${1}을 내는 Certificate가 정확히 하나가 아니다"
+  subj=$(subject_of "$SCR/ca-$1.pem") || exit $?
+  [[ $subj == "subject=CN=$cn" ]] || die 19 "발급 기관 $CA_NS/${1}의 인증서 CN이 렌더의 선언($cn)과 다르다: ${subj#subject=}"
 }
 
 # verify_leaf <발급 기관 PEM> <ns> <이름> <secret> <선언 수명>: 조건 2·3. leaf Secret은 렌더와 같은 spec.secretName에서 읽고, 서명하는 발급
-# 기관 한 장만 믿고 검증한다.
+# 기관 한 장만 믿고 검증한 뒤, 이름과 용도를 렌더의 그 leaf 선언과 대조한다(leaf_diff).
 verify_leaf() {
-  local ca_file=$1 ns=$2 name=$3 sec=$4 dur=$5 n bc v end rc=0
+  local ca_file=$1 ns=$2 name=$3 sec=$4 dur=$5 n bc v end decl diff rc=0
   tls_crt "$ns" "$sec" "$SCR/leaf.pem" || rc=$?
   ((rc != 3)) || die 11 "leaf Secret $ns/$sec이 클러스터에 없다(단건 GET NotFound)"
   n=$(pem_certs "$SCR/leaf.pem") || exit $?
@@ -696,6 +756,10 @@ verify_leaf() {
   bc=$(openssl x509 -in "$SCR/leaf.pem" -noout -ext basicConstraints 2>/dev/null) || die 13 "leaf $ns/${sec}의 basicConstraints를 읽지 못함"
   [[ $bc != *CA:TRUE* ]] || die 13 "leaf $ns/${sec}의 tls.crt가 CA 인증서다"
   v=$(openssl verify -no-CApath -no-CAstore -CAfile "$ca_file" "$SCR/leaf.pem" 2>&1) || die 14 "leaf $ns/${sec}이 발급 기관 $issuer 한 장으로 검증되지 않는다: $v"
+  decl=$(jq -c --arg id "$ns/$name" '.leafdecl[$id] // empty' "$SCR/expect.json") || die 11 "jq 실패"
+  [[ -n $decl ]] || die 19 "렌더에 leaf $ns/$name 선언이 없다"
+  diff=$(leaf_diff "$SCR/leaf.pem" "$decl") || exit $?
+  [[ -z $diff ]] || die 19 "leaf $ns/${sec}의 인증서가 렌더의 Certificate $ns/$name 선언과 다르다: $diff"
   end=$(enddate_of "$SCR/leaf.pem") || exit $?
   say "  leaf $ns/$name (Secret $sec): 검증 OK, 선언 수명 $dur, 만료 $end"
   rm -f -- "$SCR/leaf.pem"
@@ -703,7 +767,7 @@ verify_leaf() {
 
 # cmd_ca_cert: 머리 주석 "ca-cert".
 cmd_ca_cert() {
-  local ca_pem bc subject end fp pem leaf_row lns lname lsec ldur origin
+  local ca_pem subject end fp pem leaf_row lns lname lsec ldur origin
   load_render
   # 묶음은 첫 네트워크 호출 전에 읽는다. 깨진 묶음과 빈 묶음의 --rebuilt는 Secret을 읽기 전에 멈춘다.
   load_bundle_git
@@ -723,8 +787,6 @@ cmd_ca_cert() {
   can_read_ca "$ca_secret"
   read_ca "$ca_secret"
   ca_pem=$SCR/ca-$ca_secret.pem
-  bc=$(openssl x509 -in "$ca_pem" -noout -ext basicConstraints 2>/dev/null) || die 13 "발급 기관 $CA_NS/${ca_secret}의 basicConstraints를 읽지 못함"
-  [[ $bc == *CA:TRUE* ]] || die 13 "발급 기관 $CA_NS/${ca_secret}의 tls.crt가 CA 인증서가 아니다"
   verify_leaf "$ca_pem" "$lns" "$lname" "$lsec" "$ldur"
   subject=$(openssl x509 -in "$ca_pem" -noout -subject) || die 13 "subject를 읽지 못함"
   end=$(enddate_of "$ca_pem") || exit $?
@@ -742,7 +804,7 @@ cmd_ca_cert() {
     ((!rebuilt)) || die 19 "--rebuilt를 줬지만 서명하는 발급 기관($fp)이 Git 신뢰 묶음에 있다. --rebuilt 없이 부른다"
     origin="Git 신뢰 묶음에 있는 발급 기관"
   else
-    ((rebuilt)) || die 16 "서명하는 발급 기관의 지문이 $git_ref 렌더의 Git 신뢰 묶음에 없다: $fp. 클러스터를 다시 만들어 Git에 옛 묶음이 남았거나, 발급 기관이 뜻밖에 바뀌었다. 클러스터를 다시 만든 것이 맞을 때만 --rebuilt를 붙여 다시 부른다"
+    ((rebuilt)) || die 16 "서명하는 발급 기관의 지문이 $git_ref 렌더의 Git 신뢰 묶음에 없다: $fp. 클러스터를 다시 만들어 Git에 옛 묶음이 남았거나, 발급 기관 인증서가 같은 키로 갱신됐거나, 발급 기관이 뜻밖에 바뀌었다. 클러스터를 다시 만든 것이 맞을 때만 --rebuilt를 붙여 다시 부른다. 같은 키 갱신에는 붙이지 않고 docs/runbooks-public/rotate.md 3i '쓰는 절차가 지켜야 할 조건' 7을 따른다"
     origin="--rebuilt: Git 묶음에 없는 발급 기관"
   fi
   say "결과: 통과($origin). 아래는 이 발급 기관의 공개 인증서다"
