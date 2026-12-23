@@ -115,6 +115,7 @@ approved_secrets() {
     prod)
       printf '%s\n' \
         cert-manager/olive-internal-ca-g1 \
+        app-homelab-bot/olive-front-door-tls \
         olive-control/olive-tls \
         olive-session/olive-tls
       ;;

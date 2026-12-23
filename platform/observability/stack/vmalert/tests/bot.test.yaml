@@ -1385,7 +1385,7 @@ tests:
               description: "그 파일은 기한이 지나도 지워지지 않는다. 봇 로그 front_raw_purge_failed(stage read)의 dir·reason·code를 보고 그 폴더의 파일 소유·권한과 디스크 오류를 본다. 두 폴더의 원문을 손으로 지우지 않는다."
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/vm.md
 
-  # 링크가 꺼진 봇(운영)은 front_raw 시계열을 내지 않는다. 다른 봇 지표만 있을 때 넷 모두 조용해야 한다(absent()를 쓰면 여기서 운다).
+  # 링크가 꺼진 봇은 front_raw 시계열을 내지 않는다. 다른 봇 지표만 있을 때 넷 모두 조용해야 한다(absent()를 쓰면 여기서 운다).
   - name: front-raw-store 경보는 원문 지표가 없으면 울지 않는다
     interval: 10m
     input_series:

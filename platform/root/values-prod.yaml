@@ -182,9 +182,15 @@ cluster:
     session: true
     sessionBody: true
     sessionTarget: true
-    frontDoor: false
-    frontDoorSigningPublicKeyPem: ""
-    supervisorV2SigningPublicKeyPem: ""
+    frontDoor: true
+    frontDoorSigningPublicKeyPem: |
+      -----BEGIN PUBLIC KEY-----
+      MCowBQYDK2VwAyEA1zdvQl1e1q35oCif8nHBC7pLSdEdwZfnoetBKoOEd6U=
+      -----END PUBLIC KEY-----
+    supervisorV2SigningPublicKeyPem: |
+      -----BEGIN PUBLIC KEY-----
+      MCowBQYDK2VwAyEAVe2e3C8wrIjVu5jXqTUAtOs3T0lncuobIY90YwBsYIU=
+      -----END PUBLIC KEY-----
     ledgerCopy: false
     ledgerCopyBucket: homelab-olive-ledger
 
