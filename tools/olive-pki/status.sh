@@ -45,15 +45,16 @@
 # 스크립트 자신과 같은 출처라 그보다 덜 믿을 까닭이 없고, REF는 남이 만든 커밋일 수 있다. 그 파일은 셸로 source하지 않고 KEY="리터럴"
 # 줄만 파서로 읽는다(치환식·중복·다른 꼴의 줄은 20). kubeconfig는 host/install.sh가 쓰는 ~/.kube/<KUBE_CONTEXT>.yaml 하나, context는
 # KUBE_CONTEXT다. 첫 네트워크 호출 전에 그 kubeconfig의 API 주소가 저장소 값으로 만든 기대 주소(expected_server)와 같은지, 다른 클러스터
-# kubeconfig의 주소와 다른지 보고, 모든 호출에 --server로 기대 주소를 넘긴다. 노드 목록이 NODE_NAME 하나가 아니면 멈춘다. 기대 주소를
-# 저장소 값으로 정할 수 없는 클러스터(운영)는 check·check-secrets·ca-cert를 거절한다. 임의 kubeconfig는 받지 않는다.
+# kubeconfig의 주소와 다른지 보고, 모든 호출에 --server로 기대 주소를 넘긴다. 노드 목록이 NODE_NAME 하나가 아니면 멈춘다. 운영(prod)의
+# 기대 주소는 127.0.0.1이라 check·check-secrets·ca-cert를 운영 호스트에서만 돌릴 수 있다. 기대 주소 규칙이 없는 클러스터는 이 셋을
+# 거절한다. 임의 kubeconfig는 받지 않는다.
 # 이 스크립트는 kubectl proxy 같은 오래 도는 프로세스를 띄우지 않는다. kubectl은 호출마다 끝난다.
 #
 # 시험(status.test.sh)은 PATH 앞의 가짜 kubectl로 응답을 준다. 이 스크립트에는 가짜 응답 분기가 없고, PKI_STATUS_로 시작하는 환경 변수가
 # 있으면 아무것도 하기 전에 거절한다. 남은 시험용 변수로 실제 검사를 건너뛰고 0으로 끝나는 길을 두지 않기 위해서다.
 #
 # 종료 코드(원인별)
-#   0 통과   2 사용법   10 대상 클러스터가 아님(주소·노드)·기대 API 주소를 정할 수 없는 클러스터   11 읽기 실패(kubectl·git·helm·yq·jq·grep)
+#   0 통과   2 사용법   10 대상 클러스터가 아님(주소·노드. 운영 호스트 밖에서 부른 prod 포함)·기대 API 주소 규칙이 없는 클러스터   11 읽기 실패(kubectl·git·helm·yq·jq·grep)
 #   12 빈 입력·없는 값   13 PEM이 깨졌거나(NUL 포함) 인증서 한 장이 아니거나, 발급 기관이 CA 인증서가 아니거나 leaf가 CA 인증서임(묶음 파일의 크기 상한 초과 포함)   14 leaf가 발급 기관 한 장으로 검증되지 않음   15 발급 기관 남은 기간 부족
 #   16 지문이 승인 목록 밖·만료·ca-cert의 발급 기관이 Git 묶음에 없음   17 실제 신뢰 묶음 ConfigMap 불일치·빠짐·더함   18 개인 키 모양의 입력
 #   19 Git 렌더와 대상이 다름·읽은 인증서가 렌더의 선언과 다름(leaf의 subject·SAN·용도, 발급 기관의 CN)·
@@ -419,17 +420,20 @@ load_cluster_env() {
   expected_server
 }
 
-# expected_server: 호스트 쪽 kubeconfig의 server가 저장소 값으로 정해지는 클러스터만 기대 주소를 둔다.
+# expected_server: 이 명령을 돌릴 자리의 kubeconfig server를 클러스터마다 정한다. 규칙이 없는 클러스터는 거절한다.
 #   vm: docs/runbooks-public/vm.md 3절이 호스트 쪽 사본의 server를 https://<vm.env NODE_IP>:6443으로 바꾼다.
-#   그 밖(운영): host/install.sh는 server를 127.0.0.1로 두고 운영자 기기 사본만 MagicDNS 이름으로 바꾼다. 그 이름은 저장소에 두지
-#   않으므로(D-23) 기대 주소를 정할 수 없어 거절한다. 운영을 켜는 PR이 주소 규칙을 여기에 더하고 관리자 승인을 받는다.
+#   prod: host/install.sh(write_user_kubeconfig)가 운영 호스트의 kubeconfig server를 127.0.0.1로 둔다. 관리자 기기 사본의 server는
+#     MagicDNS 이름이라 pin_target이 10으로 멈춘다. 그 이름은 저장소에 두지 않으므로(D-23) 관리자 기기용 규칙은 두지 않는다.
+#     함정: 127.0.0.1은 어느 기기에서나 자기 자신이라 주소만으로는 운영인지 모른다. 다른 클러스터의 API가 같은 주소로 닿으면
+#     load_live의 노드 이름 대조가 첫 조회에서 막는다(시험 Q2).
 expected_server() {
   case $cluster in
     vm)
       [[ $node_ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || die 20 "host/clusters/vm.env의 NODE_IP가 IPv4 모양이 아니다"
       want_server="https://$node_ip:6443"
       ;;
-    *) die 10 "클러스터 ${cluster}는 기대 API 주소를 저장소 값으로 정할 수 없어 거절한다(expected_server)" ;;
+    prod) want_server="https://127.0.0.1:6443" ;;
+    *) die 10 "클러스터 ${cluster}는 기대 API 주소 규칙이 없어 거절한다(expected_server)" ;;
   esac
 }
 
