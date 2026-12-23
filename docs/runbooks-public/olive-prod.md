@@ -26,7 +26,7 @@
 
 이 문서 밖의 PR과 확인이다. 하나라도 남았으면 3절의 해당 PR을 병합하지 않는다.
 
-- **새 olive 이미지(D-87·D-229, M3 전):** v2 후보 표시와 감독의 `vm` 이름 제한은 olive #174로, 봇 링크 스위치의 `vm` 상수는 homelab-bot #187로 풀렸다. 남은 것은 그 변경이 든 olive 이미지 digest를 `platform/olive/values.yaml` `image.digest`에 넣는 PR이다. **함정: 그 전의 감독은 운영 이름에서 실제 현관을 거절하고 뜨지 않는다. CI는 렌더 값만 보므로 이것을 잡지 못한다.**
+- **olive 이미지(D-87·D-229, 반영됨):** v2 후보 표시와 감독의 `vm` 이름 제한은 olive #174로, 봇 링크 스위치의 `vm` 상수는 homelab-bot #187로 풀렸다. 지금 고정한 olive 이미지(`platform/olive/values.yaml` `image.digest`)가 olive #174의 두 변경을 담는다. **함정: CI는 렌더 값만 보므로, 이미지를 olive #174 앞 판으로 되돌리면 운영 이름의 감독이 실제 현관을 거절하고 뜨지 않는 것을 잡지 못한다.**
 - **운영 연결 금지 규칙 풀기(3.5의 M3와 함께):** 자리는 `platform/root/templates/cluster-check.yaml`의 frontDoor 클러스터 제한, 그 거절을 단언하는 `tools/ci/fixtures/root/prod-front-door.yaml`, `tools/ci/olive.ts`의 현관 규칙(`checkFrontDoor`·`checkFrontDoorLink`, 실제 현관을 켠 렌더의 환경 이름 대조 포함)과 그 시험(`frontDoorTests`·`frontDoorLinkTests`)이다. **규칙이 운영 현관을 거절하는 동안에는 시험의 운영 사례도 그 거절을 기대하므로, 규칙과 시험을 같은 PR에서 바꾼다.** 바꾼 시험은 운영에서 현관을 켠 정상 짝과 끈 정상 짝이 통과하고, 환경 이름이나 연결이 어긋난 짝이 실패하는 것을 각각 본다. 원문 볼륨 칸과 `tools/ci/volume.ts` `FRONT_RAW_CLUSTERS`는 M1이 바꾼다(3.2).
   - **함정: `tools/ci/olive.ts` `OLIVE_TEST_CLUSTERS`에 `prod`를 넣어 풀지 않는다.** 시험용 스위치를 켤 수 있는 클러스터 목록이고, CI가 `prod`를 거절한다.
   - **함정: 거절만 풀지 않는다.** `checkFrontDoorLink`가 운영의 봇과 감독 짝도 보는지 확인하고, 보지 않으면 보게 바꾼다. 보지 않으면 운영의 짝이 어긋나도 CI가 모른다.
