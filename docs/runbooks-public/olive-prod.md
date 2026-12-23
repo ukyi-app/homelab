@@ -331,7 +331,7 @@ EOF
 값 PR은 셋이다. 차례를 바꾸면 olive 렌더가 멈춘다(운영 값에 덮어 본 `helm template`, 2026-12-18):
 
 - **M1 → M2:** `trustBundlePem`은 운영 발급 기관이 생긴 뒤에만 얻는다([rotate.md](rotate.md) 3i "클러스터별 값"). 그런데 세션 파드(`session`)를 켜면 신뢰 묶음이 빈 동안 olive 차트 렌더 전체가 멈추고(`platform/olive/templates/_helpers.tpl` `olive.session.validate`: `session.enabled needs pki.enabled and pki.trustBundlePem`), M1이 만들어야 할 발급 기관도 생기지 않는다. 그래서 M1은 세션 스위치를 모두 끈 채 발급 기관을 만들고, 관리자가 그 인증서를 읽어 M2에서 신뢰 묶음과 세션 스위치를 함께 켠다.
-- **M2 → M3:** 현관(`frontDoor`)도 신뢰 묶음이 비면 olive 렌더를 멈추고(`pki.trustBundlePem is required when frontDoor.live is true`), 0.2의 새 olive 이미지와 운영 연결 금지 규칙 풀기를 기다린다. 봇 파드를 바꾸는 PR을 세션 PR과 나눠, 세션 쪽 렌더가 멈춰도 봇은 그대로 두게 한다(olive 렌더가 멈춘 채 현관을 켜면 봇 파드가 `olive-link-env` 없이 멈춘다, 3.5 실패 모양).
+- **M2 → M3:** 현관(`frontDoor`)도 신뢰 묶음이 비면 olive 렌더를 멈추고(`pki.trustBundlePem is required when frontDoor.live is true`), 운영 연결 금지 규칙 풀기를 기다린다(0.2의 olive 이미지는 배포 값에 들어 있다). 봇 파드를 바꾸는 PR을 세션 PR과 나눠, 세션 쪽 렌더가 멈춰도 봇은 그대로 두게 한다(olive 렌더가 멈춘 채 현관을 켜면 봇 파드가 `olive-link-env` 없이 멈춘다, 3.5 실패 모양).
 
 | 단계 | 누가 | 하는 것 | 운영 변화 | 다시 뜨는 것 |
 |---|---|---|---|---|
