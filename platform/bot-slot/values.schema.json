@@ -52,7 +52,7 @@
       }
     },
     "oliveLink": {
-      "description": "봇 → 올리브 감독 현관 포트 egress(O08, D-227). root가 실제 현관이 켠 클러스터(vm)에서만 enabled: true로 넘긴다. namespace·port는 감독 ns와 컨테이너 포트다.",
+      "description": "봇 → 올리브 감독 현관 포트 egress(O08, D-227). root가 실제 현관을 켠 클러스터에서만 enabled: true로 넘긴다. namespace·port는 감독 ns와 컨테이너 포트다.",
       "type": "object",
       "additionalProperties": false,
       "required": ["enabled", "namespace", "port"],

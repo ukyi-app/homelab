@@ -293,10 +293,11 @@ executors:
 # 실제 현관(O08, D-202): 봇(현관)이 감독에 붙는 v2 연결의 차트 쪽 재료. live가 true면 이 차트가 감독 env 넷·v2 키 볼륨과 함께
 # 봇 ns(namespace)에 현관 leaf 인증서(Certificate olive-front-door)·승인 규칙, 봇이 envFrom으로 읽을 ConfigMap olive-link-env,
 # 파일 ConfigMap olive-link-files, 현관 서명 키 전용 store·ExternalSecret을 낸다(templates/front-door.yaml). 봇 Deployment에 붙이는 일은 이 차트 밖이다.
-# 기본은 false이고 root는 클러스터 값 cluster.olive.frontDoor가 켬일 때만(시험 클러스터 vm만) live·namespace·공개 키를 넘긴다(platform/root/templates/olive.yaml).
+# 기본은 false이고 root는 클러스터 값 cluster.olive.frontDoor가 켬일 때만 live·namespace·공개 키를 넘긴다(platform/root/templates/olive.yaml).
 # 여기를 true로 바꾸면 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts olive-front-door)가 기본값 false를 본다.
-# 함정: 운영에서 켜지 않는다(D-87·D-202). 감독과 봇은 클러스터 이름이 시험 클러스터(vm)가 아니면 기동을 거절하고, CI도 시험 클러스터 밖 렌더의
-#   현관 env·재료를 거절한다.
+# 켤 수 있는 클러스터와 그 클러스터의 환경 이름(supervisor.registry.environment)은 platform/root/files/front-door-clusters.yaml이 정한다.
+# 함정: 감독과 봇은 받을 환경 이름의 목록을 이미지 안에 따로 갖고, 목록 밖이면 기동을 거절한다. CI는 배포할 이미지의 목록을 보지 않으므로,
+#   클러스터를 처음 켜기 전에 그 이름을 받는 감독·봇 이미지가 먼저 배포돼 있어야 한다.
 # 함정: 시험 현관 대역(supervisor.test.frontDoor)과 함께 켜면 감독이 91로 끝나므로 렌더가 먼저 멈춘다. 대역을 쓴 장부는 실제 현관과 쓰지 않는다.
 # 함정: pki.enabled와 신뢰 묶음이 없으면 현관 인증서·신뢰 기준이 없어 렌더가 멈춘다. 공개 키 둘(아래, supervisor.v2SigningKey)도 비면 멈춘다.
 # 함정: 봇은 재료(키·인증서 파일)를 60초마다 다시 읽고 바뀌었을 때만 새 재료로 다시 붙는다(D-231). leaf 갱신(만료 240시간 전)에 재시작이

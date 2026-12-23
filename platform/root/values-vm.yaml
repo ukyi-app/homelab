@@ -93,7 +93,7 @@ cluster:
   #   띄우기를 거절하거나 결과를 실패로 바꾼다. 결과 role은 그 실행기의 역할이다.
   #   함정: 시험 전용 값이다. 운영 값에 옮겨 적지 않는다(운영은 모델 CLI가 든 역할 이미지와 실제 프로필, O11·O12).
   # workerExecutors(values-prod.yaml 주석): 위 고정 프로그램으로 작업자 실행기 둘을 렌더한다.
-  # frontDoor(values-prod.yaml 주석): 실제 현관을 켤 수 있는 유일한 클러스터이고 켠다(O08 F4d, issues/O08-front-door.md).
+  # frontDoor(values-prod.yaml 주석): 켠다(O08 F4d, issues/O08-front-door.md).
   #   공개 키 둘의 짝 개인 키는 VM Infisical(dev)의 /olive/front-door/EFFECT_SIGNING_KEY와 /olive/supervisor/V2_SIGNING_KEY다.
   #   세 공개 키(현관, 감독 v2, 위 supervisorSigningPublicKeyPem)는 서로 다른 키다(platform/olive/templates/_helpers.tpl이 같으면 멈춘다).
   #   시험 현관 대역(test.frontDoor)은 실제 현관과 함께 켤 수 없어 끈다. 대역을 쓴 장부는 실제 현관과 쓰지 않으므로 이 장부로는 대역을 다시 켜지 않는다.
