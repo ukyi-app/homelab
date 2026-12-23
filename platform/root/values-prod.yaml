@@ -154,7 +154,18 @@ cluster:
       enabled: true
       generations: [1]
       activeGeneration: 1
-    trustBundlePem: ""
+    trustBundlePem: |
+      -----BEGIN CERTIFICATE-----
+      MIIBgjCCASigAwIBAgIUR1urBBRWoyq06XnHYd8ikOpBFrEwCgYIKoZIzj0EAwIw
+      HzEdMBsGA1UEAxMUb2xpdmUtaW50ZXJuYWwtY2EtZzEwHhcNMjYxMjIzMTExMDI0
+      WhcNMzYxMjIwMTExMDI0WjAfMR0wGwYDVQQDExRvbGl2ZS1pbnRlcm5hbC1jYS1n
+      MTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABMGY2RS1wdz9FiMNptYBGaUWBhye
+      svpYtsm9ziGT9gcTxVGVl6SQnHONvj9ea+xFJQ4p1OTqMnDDlV7sRuZGRD6jQjBA
+      MA4GA1UdDwEB/wQEAwIBBjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBSWhUuU
+      M/0iuIar/0AyGWeHVujOCDAKBggqhkjOPQQDAgNIADBFAiEAvbzOstUIb5hFLqeU
+      uV5n0ge7PQVYpeLcy+B4jMo+p8ACIEiN5zeCnQcObCnCHR8h0A9RZHe7MgSMylNt
+      lHqtNdkm
+      -----END CERTIFICATE-----
     supervisorSigningPublicKeyPem: |
       -----BEGIN PUBLIC KEY-----
       MCowBQYDK2VwAyEA1TXa/bKxrSLdYFiwFAABkZziOVfkrRGtv9G/17kTWB4=
@@ -167,10 +178,10 @@ cluster:
     roleImages: {}
     roleProfiles: {}
     workerExecutors: false
-    sessionEgress: false
-    session: false
-    sessionBody: false
-    sessionTarget: false
+    sessionEgress: true
+    session: true
+    sessionBody: true
+    sessionTarget: true
     frontDoor: false
     frontDoorSigningPublicKeyPem: ""
     supervisorV2SigningPublicKeyPem: ""

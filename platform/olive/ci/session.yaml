@@ -1,6 +1,6 @@
 # 세션 파드를 켠 모양의 렌더(templates/session-deployment.yaml·networkpolicy-session.yaml). 나머지 칸은 ci/enabled.yaml과 같다.
 # 따로 두는 이유: 세션은 pki·출구 프록시를 함께 요구해, ci/enabled.yaml을 바꿔 렌더하는 자체 시험(pki 끔 등)과 섞이지 않게 한다.
-# 운영·VM 값은 꺼져 있어 이 렌더만 세션 문서를 낸다(CI olive-session-pod). 본체 이미지·경로·판은 가짜다.
+# 클러스터 값과 상관없이 세션 문서를 내는 렌더다(CI olive-session-pod). 본체 이미지·경로·판은 가짜다.
 infisical:
   projectSlug: ci-project
   environmentSlug: ci
