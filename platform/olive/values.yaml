@@ -357,8 +357,9 @@ sessionEgress:
 #     바꾸는 PR이 함께 올린다: 올리면 옛 모양으로 접수된 세션 시작의 재전송을 새 실행기가 받지 않는다.
 #   body.image: 본체 이미지(D-256, ukyi-app/olive images/body/Containerfile). 관리 설정은 그 이미지 안의 /etc/claude-code에 있다.
 #     ukyi-app/olive main 빌드의 body job이 GHCR ghcr.io/ukyi-app/olive-body에 올린 digest만 쓰고 사람 PR로만 바꾼다(image와 같은 이유).
-#     olive 이미지와 같은 olive 커밋의 빌드를 짝으로 둔다: 세션 실행기(제어)와 본체 init·MCP 연결기(본체)가 중계 폴더 경로·자격 소켓·도구 소켓의
-#     약속을 코드 상수로 나눠 가진다(ukyi-app/olive README "본체 이미지").
+#     olive 이미지(image.digest)와 다른 olive 커밋의 빌드여도 되지만, 세션 실행기(제어)와 본체 init·MCP 연결기(본체)가 코드 상수로 나눠 가진
+#     약속(중계 폴더 경로, 자격·도구 소켓, 도구 이름·봉투·오류 이름, init 인자 넷, 이미지 안 경로)이 두 커밋에서 같아야 한다(ukyi-app/olive
+#     README "본체 이미지"). 하나라도 다르면 두 digest를 같은 커밋의 빌드로 함께 바꾼다. CI는 이 맞물림을 보지 못하므로 digest를 바꾸는 PR이 대조한다.
 #     함정: 그 자리에 ConfigMap 등을 붙이면 이미지의 관리 설정이 가려진다. CI가 /etc/claude-code 마운트를 거절한다.
 #   body.initPath: 본체 PID 1(본체 init 실행 파일)의 이미지 안 절대 경로. 인자 넷(중계 폴더, 본체 폴더, Claude 실행 파일, 제어 uid)은 차트가 붙인다.
 #     기본값은 ukyi-app/olive README "본체 init의 자리"의 경로다. 이미지의 계약이라 클러스터마다 다르지 않고, 짝인 body.image.digest가 비어 있는
@@ -385,7 +386,7 @@ sessionEgress:
 # CI(olive-session-pod)가 OLIVE_TARGETS의 세션 줄 수를 그 값과 대조한다(켬이면 정확히 하나, 끔이면 0).
 session:
   enabled: false
-  profileRevision: session-3
+  profileRevision: session-4
   bodyPort: "off"
   supervisorTarget: false
   resources:
@@ -426,7 +427,7 @@ session:
   body:
     image:
       repository: ghcr.io/ukyi-app/olive-body
-      digest: sha256:3446316324f183fcf276b160d254477d532564e75f2a75f4be831ded0bfdd947
+      digest: sha256:f0d17e48852067be36f62de862200d2dff0cf06e90670f35ccec2f7aa538b2de
     initPath: /opt/olive/olive-body-init
     resources:
       requests:
