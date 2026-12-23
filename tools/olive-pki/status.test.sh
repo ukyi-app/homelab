@@ -31,17 +31,18 @@ trap 'rm -rf -- "$W"' EXIT
 
 # 준비 단계의 openssl 실패는 원문을 붙여 멈춘다(러너의 OpenSSL과 옵션이 맞지 않을 때 원인이 보이게).
 ossl() { openssl "$@" 2>"$W/ossl.err" >/dev/null || die "openssl $*: $(<"$W/ossl.err")"; }
-# 시험 발급 기관 하나: <이름> <일수>. 키는 leaf 서명에 쓰고 아래에서 지운다.
+# 시험 발급 기관 하나: <이름> <CN> <일수>. CN은 차트가 그 세대 Certificate에 선언하는 commonName이다. 키는 leaf 서명에 쓰고 아래에서 지운다.
 mk_ca() {
   ossl ecparam -name prime256v1 -genkey -noout -out "$W/$1.key"
-  ossl req -new -x509 -key "$W/$1.key" -subj "/CN=pkitest-$1" -days "$2" \
+  ossl req -new -x509 -key "$W/$1.key" -subj "/CN=$2" -days "$3" \
     -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign -out "$W/$1.pem"
 }
-# leaf 하나: <출력 이름> <서명 CA 이름> <URI>
+# leaf 하나: <출력 이름> <서명 CA 이름> <SAN> <확장 키 용도> [키 용도] [subject]. 모양은 cert-manager가 낸 leaf(fixtures/certificaterequests.json)를
+# 따른다: 빈 subject, CA:FALSE, keyUsage digitalSignature, 확장 키 용도 하나, critical SAN.
 mk_leaf() {
   ossl ecparam -name prime256v1 -genkey -noout -out "$W/$1.key"
-  ossl req -new -key "$W/$1.key" -subj / -out "$W/$1.csr"
-  printf 'subjectAltName=URI:%s\n' "$3" >"$W/$1.ext"
+  ossl req -new -key "$W/$1.key" -subj "${6:-/}" -out "$W/$1.csr"
+  printf '%s\n' 'basicConstraints=critical,CA:FALSE' "keyUsage=critical,${5:-digitalSignature}" "extendedKeyUsage=$4" "subjectAltName=critical,$3" >"$W/$1.ext"
   ossl x509 -req -in "$W/$1.csr" -CA "$W/$2.pem" -CAkey "$W/$2.key" -CAcreateserial -days 30 -extfile "$W/$1.ext" -out "$W/$1.pem"
   rm -f -- "$W/$1.key" "$W/$1.csr" "$W/$1.ext"
 }
@@ -88,11 +89,13 @@ sec_resp() { printf '%s|%s|%s' "$1" "$2" "$(b64 "$3")"; }
 CA_UID=0f6c2b1e-7d1a-4c55-9a43-5b8f0d2e9a11
 CA_CREATED=2026-12-18T07:28:19Z
 
-mk_ca ca 3650
-mk_ca other 3650
-mk_ca ca2 3650
-# 같은 키로 다시 낸 다른 세대 인증서(지문은 다르고 공개 키는 같다).
-ossl req -new -x509 -key "$W/ca.key" -subj "/CN=pkitest-ca-samekey" -days 3650 \
+G1_CN=olive-internal-ca-g1
+G2_CN=olive-internal-ca-g2
+mk_ca ca "$G1_CN" 3650
+mk_ca other "$G1_CN" 3650
+mk_ca ca2 "$G2_CN" 3650
+# 옛 키로 만든 다음 세대 인증서(지문은 다르고 공개 키는 ca와 같다).
+ossl req -new -x509 -key "$W/ca.key" -subj "/CN=$G2_CN" -days 3650 \
   -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign -out "$W/ca-samekey.pem"
 CA_FP=$(fp "$W/ca.pem")
 OTHER_FP=$(fp "$W/other.pem")
@@ -109,18 +112,52 @@ cp "$REAL/certificaterequestpolicies.json" "$(fk "$base" "$A_POL").out"
 cp "$REAL/certificaterequests.json" "$(fk "$base" "$A_CR").out"
 echo yes >"$(fk "$base" "$A_CANI").out"
 sec_resp "$CA_UID" "$CA_CREATED" "$W/ca.pem" >"$(fk "$base" "$(a_sec cert-manager olive-internal-ca-g1)").out"
-rows=$(jq -r '.items[] | select(.spec.issuerRef.kind == "ClusterIssuer") | [.metadata.namespace, .spec.secretName, .spec.uris[0]] | @tsv' "$REAL/certificates.json")
+# 칸 구분은 US(0x1f)다. DNS 이름이 없는 leaf는 그 칸이 비고, 탭 같은 공백 IFS로 read하면 빈 칸이 합쳐진다.
+rows=$(jq -r '.items[] | select(.spec.issuerRef.kind == "ClusterIssuer")
+  | [.metadata.namespace, .spec.secretName,
+     ([(.spec.dnsNames // [])[] | "DNS:" + .] + [(.spec.uris // [])[] | "URI:" + .] | join(",")),
+     (if .spec.usages | index("server auth") then "serverAuth" else "clientAuth" end)] | join("\u001f")' "$REAL/certificates.json")
 mapfile -t leaf_rows <<<"$rows"
 [[ ${#leaf_rows[@]} == 5 ]] || die "녹화한 leaf 수가 5가 아니다: ${#leaf_rows[@]}"
 i=0
+SUP_SAN=
 for row in "${leaf_rows[@]}"; do
-  IFS=$'\t' read -r ns sec uri <<<"$row"
+  IFS=$'\x1f' read -r ns sec san eku <<<"$row"
   i=$((i + 1))
-  mk_leaf "leaf$i" ca "$uri"
+  mk_leaf "leaf$i" ca "$san" "$eku"
+  # 감독·진단·세션 자리의 시험 인증서는 아래 음성 사례가 이름으로 부른다.
+  case $ns in
+    olive-control)
+      SUP_SAN=$san
+      cp "$W/leaf$i.pem" "$W/sup.pem"
+      ;;
+    olive-diagnosis) cp "$W/leaf$i.pem" "$W/diag.pem" ;;
+    olive-reader) cp "$W/leaf$i.pem" "$W/reader.pem" ;;
+    olive-session) cp "$W/leaf$i.pem" "$W/sess.pem" ;;
+  esac
   sec_resp "$(printf '9d8e7f60-0000-4000-8000-%012d' "$i")" 2026-12-18T07:30:00Z "$W/leaf$i.pem" >"$(fk "$base" "$(a_sec "$ns" "$sec")").out"
   printf '%s %s\n' "$ns" "$sec" >"$W/leaf$i.where"
 done
-mk_leaf leafother other spiffe://olive.internal/ns/olive-diagnosis/executor/diagnosis
+# 다른 발급 기관(other)과 다음 세대(ca2)가 서명한 감독 모양 leaf. 아래 뒤의 것들은 ca가 서명하고 감독 선언과 한 칸씩 다르다.
+[[ $SUP_SAN == DNS:*,URI:* ]] || die "녹화한 감독 Certificate에 DNS·URI가 없다: $SUP_SAN"
+mk_leaf leafother other "$SUP_SAN" serverAuth
+mk_leaf sup-g2 ca2 "$SUP_SAN" serverAuth
+mk_leaf sup-dns ca "$SUP_SAN,DNS:extra.olive-control.svc" serverAuth
+mk_leaf sup-uri ca "$SUP_SAN,URI:spiffe://olive.internal/ns/olive-control/extra" serverAuth
+mk_leaf sup-ip ca "$SUP_SAN,IP:192.0.2.1" serverAuth
+mk_leaf sup-cn ca "$SUP_SAN" serverAuth digitalSignature /CN=extra.olive-control.svc
+mk_leaf sup-client ca "$SUP_SAN" clientAuth
+mk_leaf sup-eku ca "$SUP_SAN" serverAuth,clientAuth
+mk_leaf sup-ku ca "$SUP_SAN" serverAuth digitalSignature,keyAgreement
+# 감독의 URI 하나만 든 DNS 이름: openssl 글 출력은 정상 감독의 SAN과 글자가 같다.
+printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature' 'extendedKeyUsage=serverAuth' 'subjectAltName=critical,@san' \
+  '[san]' "DNS.1=${SUP_SAN#DNS:}" | sed 's/,URI:/, URI:/' >"$W/sup-join.ext"
+ossl ecparam -name prime256v1 -genkey -noout -out "$W/sup-join.key"
+ossl req -new -key "$W/sup-join.key" -subj / -out "$W/sup-join.csr"
+ossl x509 -req -in "$W/sup-join.csr" -CA "$W/ca.pem" -CAkey "$W/ca.key" -CAcreateserial -days 30 -extfile "$W/sup-join.ext" -out "$W/sup-join.pem"
+rm -f -- "$W/sup-join.key" "$W/sup-join.csr" "$W/sup-join.ext"
+[[ $(openssl x509 -in "$W/sup-join.pem" -noout -ext subjectAltName) == "$(openssl x509 -in "$W/sup.pem" -noout -ext subjectAltName)" ]] ||
+  die "이어 붙인 DNS 이름의 글 출력이 정상 감독 SAN과 다르다"
 mk_expired old
 cp "$W/ca.pem" "$W/bundle.pem"
 jq --rawfile b "$W/bundle.pem" -s '{apiVersion: "v1", kind: "List", metadata: {resourceVersion: ""}, items: ([.[].items[]] | map(.data["ca-bundle.pem"] = $b))}' \
@@ -182,12 +219,21 @@ yq -i '.cluster.olive.pki.generations = [1, 2]' "$TR/platform/root/values-vm.yam
 trg commit -qam gens
 trg tag gens
 trg checkout -q test
+# m1: 발급 기관과 감독 leaf만 있고 신뢰 묶음이 빈 클러스터(운영 켜기의 첫 단계). ca-cert는 이 모양에서 쓴다.
+yq -i '.cluster.olive |= (.trustBundlePem = "" | .workerExecutors = false | .session = false | .sessionBody = false | .sessionTarget = false | .sessionEgress = false
+  | .frontDoor = false | .frontDoorSigningPublicKeyPem = "" | .supervisorV2SigningPublicKeyPem = "")' "$TR/platform/root/values-vm.yaml"
+trg commit -qam m1
+trg tag m1
+trg checkout -q test
 SUT=$TR/tools/olive-pki/status.sh
 # gens 사례용 시험 대상: 세대 1 기준 승인 목록에 세대 2 발급 기관 Secret 한 줄만 더한 사본(C1 PR이 승인 목록에 더하는 줄).
 SUT2=$TR/tools/olive-pki/status-g2.sh
 pin_approved "$ST" "$SUT2" "${G1_SECRETS[@]}" cert-manager/olive-internal-ca-g2
+# m1 사례용 시험 대상: 승인 목록이 그 렌더의 둘뿐인 사본.
+SUTM1=$TR/tools/olive-pki/status-m1.sh
+pin_approved "$ST" "$SUTM1" cert-manager/olive-internal-ca-g1 olive-control/olive-tls
 # 고정한 사본이 정말 그 목록을 내는지 원본과 같은 함수로 확인한다.
-for s in "$SUT:${#G1_SECRETS[@]}" "$SUT2:$((${#G1_SECRETS[@]} + 1))"; do
+for s in "$SUT:${#G1_SECRETS[@]}" "$SUT2:$((${#G1_SECRETS[@]} + 1))" "$SUTM1:2"; do
   got=$(sed -n '/^approved_secrets() {$/,/^}$/p' "${s%:*}")
   n=$(
     eval "$got"
@@ -226,8 +272,10 @@ vm_servers
     'exit "$rc"'
 } >"$W/kshim/kubectl"
 chmod +x "$W/kshim/kubectl"
+# 가짜가 정말 앞에 있는지 먼저 본다. 실행 권한이 없으면 셸은 뒤의 진짜 kubectl을 부른다.
+[[ $(PATH=$W/kshim:$PATH command -v kubectl) == "$W/kshim/kubectl" ]] || die "가짜 kubectl이 PATH 앞에서 불리지 않는다"
 # run <이름> <기대 코드(17|19처럼 여럿 가능)> <기대 문구(빈 값이면 보지 않음)> <설명> -- <status.sh 인자...>
-# 시험 대상은 SUBJ(기본 TR의 status.sh), 가짜 응답 폴더는 FAKE, PATH 앞 jq shim 폴더는 JQSHIM으로 준다. 사례마다 호출 기록을 비운다.
+# 시험 대상은 SUBJ(기본 TR의 status.sh), 가짜 응답 폴더는 FAKE, PATH 앞에 더할 도구 shim 폴더는 JQSHIM으로 준다. 사례마다 호출 기록을 비운다.
 OUT=
 SUBJ=$SUT
 run() {
@@ -241,7 +289,7 @@ run() {
   if [[ $rc != @($want) ]]; then
     fail "$name: $what (exit $rc, 기대 $want)"
     printf '%s\n' "$OUT" | tail -n 3 >&2
-  elif [[ -n $msg && $OUT != *"$msg"* ]]; then
+  elif [[ -n $msg && $OUT$'\n' != *"$msg"* ]]; then
     fail "$name: $what (exit $rc는 맞지만 문구 '$msg' 없음)"
     printf '%s\n' "$OUT" | tail -n 3 >&2
   else
@@ -267,7 +315,14 @@ run R9 2 "--git-ref 값이 비었거나 옵션 모양" "--git-ref 값 자리에 
 run R10 2 "--cluster 값이 비었거나 옵션 모양" "빈 --cluster" -- targets --cluster ''
 run R11 2 "--cluster를 두 번 줬다" "같은 옵션 두 번" -- targets --cluster vm --cluster prod
 run R13 2 "모르는 인자: --bundle-file" "check는 파일 묶음을 받지 않음(Git 묶음만)" -- check --cluster vm --bundle-file "$W/bundle.pem" --expect-fp "$CA_FP"
+run R15 2 "모르는 인자: --expect-fp" "ca-cert는 --expect-fp를 받지 않음(지문을 대조하지 않으므로 받은 척하지 않는다)" -- ca-cert --cluster vm --expect-fp "$CA_FP"
 run R14 2 "사용법" "시험용 단계(fake-key)는 없음" -- fake-key nodes
+run R16 2 "모르는 인자: --rebuilt" "check는 --rebuilt를 받지 않음" -- check --cluster vm --rebuilt --expect-fp "$CA_FP"
+run R17 2 "모르는 인자: --rebuilt" "check-secrets는 --rebuilt를 받지 않음" -- check-secrets --cluster vm --expect-fp "$CA_FP" --rebuilt
+run R18 2 "모르는 인자: --rebuilt" "targets는 --rebuilt를 받지 않음" -- targets --cluster vm --rebuilt
+run R19 2 "모르는 인자: --rebuilt" "bundle은 --rebuilt를 받지 않음" -- bundle --bundle-file "$W/bundle.pem" --expect-fp "$CA_FP" --rebuilt
+run R20 2 "--rebuilt를 두 번 줬다" "--rebuilt 두 번" -- ca-cert --cluster vm --rebuilt --rebuilt
+run R21 2 "모르는 인자: yes" "--rebuilt는 값을 받지 않음" -- ca-cert --cluster vm --rebuilt yes
 for v in PKI_STATUS_FAKE_DIR PKI_STATUS_FAKE_LOG; do
   : >"$KC_LOG"
   OUT=$(export "$v=$base" && PATH=$W/kshim:$PATH HOME=$FAKE_HOME KC_FAKE=$base bash "$ST" check-secrets "${C[@]}" --expect-fp "$CA_FP" 2>&1) && rc=0 || rc=$?
@@ -479,6 +534,181 @@ jq --arg t "$(date -u -d '+2 days' +%Y-%m-%dT%H:%M:%SZ)" '
   | .items += [($ca | .metadata.name = "pkitest-real-ca" | .status.notAfter = $t)]' "$(fk "$base" "$A_CERTS").out" >"$(fk "$FAKE" "$A_CERTS").out"
 run N8 19 "정확히 한 건이 아니다" "같은 이름 CA Certificate가 다른 Secret을 씀, 실제 서명 Secret의 Certificate는 2일 뒤 만료" -- check "${C[@]}" --expect-fp "$CA_FP"
 
+# ---------------------------------------------------------------------- ca-cert(지금 서명하는 발급 기관의 공개 인증서)
+# 렌더·실제·승인 목록 대조, tls_crt, 인증서 한 장, leaf 검증은 check-secrets와 같은 함수다. 그 함수의 음성 사례는 위 F·N·M이 보고, 여기서는
+# ca-cert가 그 함수들을 거치는지와 ca-cert만의 출력을 본다.
+SUBJ=$SUTM1
+m1_fake() {
+  local d
+  d=$(variant "$1")
+  jq '.items |= map(select(.metadata.namespace == "cert-manager" or .metadata.namespace == "olive-control"))' "$(fk "$base" "$A_CERTS").out" >"$(fk "$d" "$A_CERTS").out"
+  # ca-cert가 읽지 않아야 하는 응답은 지운다. 요청하면 97로 실패한다.
+  rm -f -- "$(fk "$d" "$A_TRUST").out" "$(fk "$d" "$A_POL").out" "$(fk "$d" "$A_CR").out"
+  printf '%s\n' "$d"
+}
+M1=(--cluster vm --git-ref m1)
+CA_SEC=$(a_sec cert-manager olive-internal-ca-g1)
+SUP_SEC=$(a_sec olive-control olive-tls)
+FAKE=$(m1_fake k0)
+run K0 0 "결과: 통과" "신뢰 묶음이 빈 클러스터에서 ca-cert 정상" -- ca-cert "${M1[@]}"
+if [[ $(<"$KC_LOG") == "$(printf '%s\n' "$A_NODES" "$A_ISS" "$A_CERTS" "$A_CANI" "$CA_SEC" "$SUP_SEC")" ]]; then pass "K0r: 원격 호출은 노드·발급 기관·Certificate·권한과 Secret 단건 GET 둘뿐"; else
+  fail "K0r: 원격 호출이 기대와 다름"
+  cat "$KC_LOG" >&2
+fi
+ca_sub=$(openssl x509 -in "$W/ca.pem" -noout -subject)
+ca_end=$(openssl x509 -in "$W/ca.pem" -noout -enddate)
+if [[ $OUT == *"$ca_sub"* && $OUT == *"만료: ${ca_end#notAfter=}"* && $OUT == *"SHA256 지문: $CA_FP"* && $OUT == *"
+$(<"$W/ca.pem")" ]]; then pass "K0o: subject·만료·지문을 내고, 끝은 발급 기관 PEM 그대로다"; else
+  fail "K0o: 출력이 다름"
+  printf '%s\n' "$OUT" >&2
+fi
+if [[ $(grep -c -- '-----BEGIN ' <<<"$OUT") == 1 ]]; then pass "K0p: PEM은 한 장뿐이다"; else fail "K0p: PEM이 한 장이 아니다"; fi
+if [[ $OUT == *"결과: 통과(Git 신뢰 묶음이 비어 있어 견주지 않았다)"* ]]; then pass "K0v: 묶음이 비었다고 밝힌다"; else fail "K0v: 묶음이 비었다는 줄이 없다"; fi
+run K1 19 "신뢰 묶음 ConfigMap이 없다" "같은 클러스터에서 check는 네트워크 호출 전에 거절" -- check "${M1[@]}" --expect-fp "$CA_FP"
+no_remote K1r
+run K2 10 "기대 API 주소를 저장소 값으로 정할 수 없어" "ca-cert도 운영은 거절" -- ca-cert --cluster prod --git-ref m1
+no_remote K2r
+# 승인 목록이 렌더보다 넓은 사본(SUT)으로 부른다.
+SUBJ=$SUT
+run K3 23 "Git 렌더의 읽을 대상이 승인 목록과 다르다" "승인 목록이 렌더와 다르면 Secret을 묻지 않음" -- ca-cert "${M1[@]}"
+if grep -q ' get secret ' "$KC_LOG"; then fail "K3r: Secret을 요청했다"; else pass "K3r: Secret 요청 0건"; fi
+SUBJ=$SUTM1
+# no_pem <이름>: 실패한 ca-cert가 PEM을 내지 않았는지.
+no_pem() { if [[ $OUT == *'-----BEGIN '* ]]; then fail "$1: 실패했는데 PEM을 냈다"; else pass "$1: PEM을 내지 않음"; fi; }
+FAKE=$(m1_fake k4)
+sec_resp 9d8e7f60-0000-4000-8000-0000000000ff 2026-12-18T07:30:00Z "$W/leafother.pem" >"$(fk "$FAKE" "$SUP_SEC").out"
+run K4 14 "leaf olive-control/olive-tls이 발급 기관 olive-internal-g1 한 장으로 검증되지 않는다" "감독 leaf가 다른 발급 기관 서명" -- ca-cert "${M1[@]}"
+no_pem K4p
+FAKE=$(m1_fake k5)
+cp -- "$(fk "$FAKE" "$SUP_SEC").out" "$(fk "$FAKE" "$CA_SEC").out"
+run K5 13 "CA 인증서가 아니다" "발급 기관 Secret에 CA가 아닌 인증서" -- ca-cert "${M1[@]}"
+no_pem K5p
+FAKE=$(m1_fake k6)
+echo 1 >"$(fk "$FAKE" "$CA_SEC").rc"
+run K6 11 "읽기 실패: Secret cert-manager/olive-internal-ca-g1" "온전한 인증서를 낸 뒤 1로 끝난 Secret 읽기" -- ca-cert "${M1[@]}"
+no_pem K6p
+# K7: 인증서와 키 모양이 섞인 큰 tls.crt. 디스크에 쓰기 전에 거절해야 한다. 가짜 find는 스크립트가 임시 폴더를 비우기 직전의 내용을 남긴다.
+mkdir -p "$W/findshim" "$W/kept"
+printf '%s\n' '#!/usr/bin/env bash' 'if [[ "$*" == *" -mindepth 1 -delete" ]]; then cp -r -- "$1/." "$FIND_KEEP/"; fi' "exec '$(command -v find)' \"\$@\"" >"$W/findshim/find"
+chmod +x "$W/findshim/find"
+FAKE=$(m1_fake k7)
+{
+  cat "$W/ca.pem"
+  printf -- '-----BEGIN %s-----\n' 'PRIVATE KEY'
+  for i in $(seq 1500); do printf 'PKITEST-KEY-MARKER-%s-0123456789abcdef0123456789abcdef0123456789\n' "$i"; done
+  printf -- '-----END %s-----\n' 'PRIVATE KEY'
+} >"$W/mixed.pem"
+sec_resp "$CA_UID" "$CA_CREATED" "$W/mixed.pem" >"$(fk "$FAKE" "$CA_SEC").out"
+export FIND_KEEP=$W/kept
+JQSHIM=$W/findshim
+run K7 18 "Secret cert-manager/olive-internal-ca-g1의 tls.crt에 개인 키 모양의 블록이 있다" "키 모양이 섞인 큰 tls.crt" -- ca-cert "${M1[@]}"
+JQSHIM=
+if [[ -s $W/kept/expect.json ]] && ! grep -rqF PKITEST-KEY-MARKER "$W/kept" && [[ $OUT != *PKITEST-KEY-MARKER* ]]; then pass "K7r: 키 표식이 임시 폴더에도 출력에도 없음"; else fail "K7r: 키 표식이 임시 폴더나 출력에 있다(또는 임시 폴더를 보지 못함)"; fi
+rm -f -- "$W/mixed.pem" "$(fk "$FAKE" "$CA_SEC").out"
+# K8: 인증서 뒤에 다른 글자가 붙은 tls.crt. 출력은 그대로 신뢰 묶음에 들어가므로 인증서 말고는 실리지 않아야 한다.
+FAKE=$(m1_fake k8)
+{ cat "$W/ca.pem"; echo PKITEST-TRAILER; } >"$W/trailer.pem"
+sec_resp "$CA_UID" "$CA_CREATED" "$W/trailer.pem" >"$(fk "$FAKE" "$CA_SEC").out"
+run K8 0 "결과: 통과" "인증서 뒤에 다른 글자가 붙은 tls.crt" -- ca-cert "${M1[@]}"
+if [[ $OUT == *"
+$(<"$W/ca.pem")" ]]; then pass "K8o: 끝은 인증서 한 장뿐이다"; else fail "K8o: 인증서 밖의 글자가 출력에 실렸다"; fi
+# 신뢰 묶음이 있는 렌더(ref test, 묶음은 시험 발급 기관 한 장)는 서명하는 발급 기관의 지문을 묶음과 견준다. 빈 묶음은 K0이다.
+# one_pem <이름> <PEM 파일>: 출력의 PEM은 그 한 장뿐이고 출력의 끝이다.
+one_pem() {
+  if [[ $(grep -c -- '-----BEGIN ' <<<"$OUT") == 1 && $OUT == *"
+$(<"$2")" ]]; then pass "$1: 끝은 기대한 발급 기관 PEM 한 장뿐이다"; else fail "$1: PEM이 기대와 다름"; fi
+}
+# bundled_fake <폴더 이름>: ca-cert가 읽지 않아야 하는 응답(신뢰 ConfigMap·승인 규칙·요청)을 지운다.
+bundled_fake() {
+  local d
+  d=$(variant "$1")
+  rm -f -- "$(fk "$d" "$A_TRUST").out" "$(fk "$d" "$A_POL").out" "$(fk "$d" "$A_CR").out"
+  printf '%s\n' "$d"
+}
+# rebuilt_fake <폴더 이름>: 클러스터를 다시 만든 모양. 서명하는 발급 기관과 감독 leaf가 Git 묶음에 없는 발급 기관의 것이다.
+rebuilt_fake() {
+  local d
+  d=$(bundled_fake "$1")
+  sec_resp "$CA_UID" "$CA_CREATED" "$W/other.pem" >"$(fk "$d" "$CA_SEC").out"
+  sec_resp 9d8e7f60-0000-4000-8000-0000000000ff 2026-12-18T07:30:00Z "$W/leafother.pem" >"$(fk "$d" "$SUP_SEC").out"
+  printf '%s\n' "$d"
+}
+SUBJ=$SUT
+FAKE=$(bundled_fake k9)
+run K9 0 "결과: 통과(Git 신뢰 묶음에 있는 발급 기관)" "묶음에 있는 발급 기관" -- ca-cert "${C[@]}"
+one_pem K9o "$W/ca.pem"
+FAKE=$(rebuilt_fake k21)
+run K21 16 "Git 신뢰 묶음에 없다: $OTHER_FP" "묶음에 없는 발급 기관" -- ca-cert "${C[@]}"
+no_pem K21p
+if [[ $OUT == *"클러스터를 다시 만들어"* && $OUT == *"뜻밖에 바뀌었"* ]]; then pass "K21m: 원인 둘을 적는다"; else fail "K21m: 원인 둘이 메시지에 없다"; fi
+FAKE=$(rebuilt_fake k22)
+run K22 0 "결과: 통과(--rebuilt: Git 묶음에 없는 발급 기관)" "묶음에 없는 발급 기관 + --rebuilt" -- ca-cert "${C[@]}" --rebuilt
+one_pem K22o "$W/other.pem"
+FAKE=$(bundled_fake k24)
+run K24 19 "--rebuilt를 줬지만 서명하는 발급 기관($CA_FP)이 Git 신뢰 묶음에 있다" "묶음에 있는 발급 기관 + --rebuilt" -- ca-cert "${C[@]}" --rebuilt
+no_pem K24p
+SUBJ=$SUTM1
+FAKE=$(m1_fake k23)
+run K23 19 "--rebuilt를 줬지만 git ref m1 렌더의 신뢰 묶음이 비었다" "빈 묶음 + --rebuilt" -- ca-cert "${M1[@]}" --rebuilt
+no_remote K23r
+no_pem K23p
+# 발급 기관 Certificate가 렌더와 다르면 첫 Secret 요청 전에 멈춘다. ca_case <이름> <문구> <설명> <Certificate 목록을 고치는 jq 식>
+ca_case() {
+  FAKE=$(m1_fake "$1")
+  jq "$4" "$(fk "$base" "$A_CERTS").out" | jq '.items |= map(select(.metadata.namespace == "cert-manager" or .metadata.namespace == "olive-control"))' >"$(fk "$FAKE" "$A_CERTS").out"
+  run "$1" 19 "$2" "$3" -- ca-cert "${M1[@]}"
+  if grep -q ' get secret ' "$KC_LOG"; then fail "$1r: Secret을 요청했다"; else pass "$1r: Secret 요청 0건"; fi
+  no_pem "$1p"
+}
+G1_CA='.items[] | select(.metadata.namespace == "cert-manager" and .metadata.name == "olive-internal-ca-g1")'
+ca_case K10 "정확히 한 건이 아니다" "서명하는 발급 기관 Certificate가 없음" "del($G1_CA)"
+ca_case K11 "정확히 한 건이 아니다" "서명하는 발급 기관 Certificate의 secretName이 다름" "($G1_CA | .spec.secretName) = \"pkitest-other-ca\""
+ca_case K12 '더함: olive-internal-ca-g0/olive-internal-ca-g0' "옛 세대 발급 기관 Certificate가 남음" ".items += [($G1_CA | .metadata.name = \"olive-internal-ca-g0\" | .spec.secretName = \"olive-internal-ca-g0\")]"
+# K13: 감독 leaf 자리에 발급 기관 인증서 자체. openssl verify는 통과시키므로 CA 여부로 거절해야 한다.
+FAKE=$(m1_fake k13)
+sec_resp 9d8e7f60-0000-4000-8000-0000000000ff 2026-12-18T07:30:00Z "$W/ca.pem" >"$(fk "$FAKE" "$SUP_SEC").out"
+run K13 13 "leaf olive-control/olive-tls의 tls.crt가 CA 인증서다" "감독 leaf 자리의 CA 인증서" -- ca-cert "${M1[@]}"
+no_pem K13p
+# K14·K15: PEM 머리 줄에 NUL 한 바이트. $(...)가 NUL을 버리면 온전한 인증서로 보인다.
+{ head -c 15 "$W/ca.pem"; printf '\0'; tail -c +16 "$W/ca.pem"; } >"$W/nul-ca.pem"
+FAKE=$(m1_fake k14)
+sec_resp "$CA_UID" "$CA_CREATED" "$W/nul-ca.pem" >"$(fk "$FAKE" "$CA_SEC").out"
+run K14 13 "Secret cert-manager/olive-internal-ca-g1의 tls.crt에 NUL 바이트가 있다" "발급 기관 tls.crt의 NUL" -- ca-cert "${M1[@]}"
+no_pem K14p
+read -r ns sec <"$W/leaf1.where"
+{ head -c 15 "$W/leaf1.pem"; printf '\0'; tail -c +16 "$W/leaf1.pem"; } >"$W/nul-leaf.pem"
+FAKE=$(variant k15)
+sec_resp 9d8e7f60-0000-4000-8000-0000000000ff 2026-12-18T07:30:00Z "$W/nul-leaf.pem" >"$(fk "$FAKE" "$(a_sec "$ns" "$sec")").out"
+SUBJ=$SUT
+run K15 13 "Secret $ns/${sec}의 tls.crt에 NUL 바이트가 있다" "leaf tls.crt의 NUL" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
+# K16: 감독이 아닌 leaf의 CA 인증서도 거절한다.
+FAKE=$(variant k16)
+sec_resp 9d8e7f60-0000-4000-8000-0000000000ff 2026-12-18T07:30:00Z "$W/ca.pem" >"$(fk "$FAKE" "$(a_sec "$ns" "$sec")").out"
+run K16 13 "leaf $ns/${sec}의 tls.crt가 CA 인증서다" "감독이 아닌 leaf 자리의 CA 인증서" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
+# K17~K20: grep이 결과를 낸 뒤 2로 끝남. 가짜 grep은 진짜를 돌린 뒤 인자가 GREP_BREAK 글롭에 맞을 때만 2를 낸다.
+mkdir -p "$W/grepshim"
+printf '%s\n' '#!/usr/bin/env bash' "'$(command -v grep)' \"\$@\"" 'rc=$?' '[[ "$*" != $GREP_BREAK ]] || exit 2' 'exit "$rc"' >"$W/grepshim/grep"
+chmod +x "$W/grepshim/grep"
+# grep_case <이름> <GREP_BREAK> <문구> <설명> <status.sh 인자...>
+grep_case() {
+  local name=$1 msg=$3 what=$4
+  export GREP_BREAK=$2
+  shift 4
+  JQSHIM=$W/grepshim
+  run "$name" 11 "$msg" "$what" -- "$@"
+  JQSHIM=
+  no_pem "${name}p"
+}
+FAKE=$(m1_fake k17)
+SUBJ=$SUTM1
+grep_case K17 '-c -- -----BEGIN  /*' "PEM 블록을 세지 못함" "PEM 블록 수를 낸 뒤 2로 끝난 grep" ca-cert "${M1[@]}"
+grep_case K18 '-c -- -----BEGIN CERTIFICATE----- *' "인증서 블록을 세지 못함" "인증서 블록 수를 낸 뒤 2로 끝난 grep" ca-cert "${M1[@]}"
+grep_case K19 '-q PRIVATE KEY */ca-*.pem' "개인 키 모양을 확인하지 못함" "인증서의 키 표식 검사가 2로 끝남" ca-cert "${M1[@]}"
+FAKE=$base
+SUBJ=$SUT
+grep_case K20 '-q PRIVATE KEY * /dev/null' "개인 키 모양을 확인하지 못함" "마지막 키 표식 검사가 2로 끝남" check-secrets "${C[@]}" --expect-fp "$CA_FP"
+export GREP_BREAK=
+SUBJ=$SUT
 
 # ---------------------------------------------------------------------- 세대·남은 발급 기관·승인 규칙·승인 사유(쓰는 절차 조건 3·8·10·11)
 # gens_fake <폴더 이름> <세대 2 인증서 이름>: ref gens(세대 [1,2])에 맞게 실제 응답에 세대 2의 ClusterIssuer·발급 기관 Certificate·
@@ -707,6 +937,120 @@ run G7 20 "vm.env가 크기 상한" "상한 + 1바이트 클러스터 설정(빈
 no_remote G7k
 trg checkout -q -- host/clusters/vm.env
 run T3 0 "결과: 같음" "시험 저장소의 ref test도 승인 목록과 같음" -- targets --cluster vm --git-ref test
+SUBJ=$ST
+
+# ---------------------------------------------------------------------- 렌더 선언 대조(leaf의 이름·용도, 모든 세대 발급 기관의 CA·CN)
+# 아래 인증서는 모두 같은 발급 기관이 서명해 openssl verify를 통과한다. 선언과 다른 칸만으로 거절해야 한다.
+# sup_case <이름> <PEM 이름> <다른 칸> <설명>: 감독 leaf 자리에 그 인증서를 두고 ca-cert와 check-secrets가 모두 19로 거절하는지.
+sup_case() {
+  local msg="선언과 다르다: $3"
+  SUBJ=$SUTM1
+  FAKE=$(m1_fake "$1")
+  sec_resp 9d8e7f60-0000-4000-8000-0000000000ff 2026-12-18T07:30:00Z "$W/$2.pem" >"$(fk "$FAKE" "$SUP_SEC").out"
+  run "$1" 19 "$msg" "ca-cert: $4" -- ca-cert "${M1[@]}"
+  no_pem "$1p"
+  SUBJ=$SUT
+  FAKE=$(variant "$1s")
+  sec_resp 9d8e7f60-0000-4000-8000-0000000000ff 2026-12-18T07:30:00Z "$W/$2.pem" >"$(fk "$FAKE" "$SUP_SEC").out"
+  run "$1s" 19 "$msg" "check-secrets: $4" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
+}
+# 다른 칸 목록은 줄 끝까지 단언해야 하므로(뒤에 칸이 더 붙지 않게) 문구에 개행을 붙인다. run은 출력 끝에 개행을 더해 견준다.
+NL=$'\n'
+sup_case D1 sess "DNS 이름, URI, extendedKeyUsage$NL" "감독 자리의 세션 인증서"
+sup_case D2 diag "DNS 이름, URI, extendedKeyUsage$NL" "감독 자리의 진단 인증서"
+sup_case D3 sup-dns "DNS 이름$NL" "DNS 이름이 하나 더 있음"
+sup_case D4 sup-uri "URI$NL" "URI가 하나 더 있음"
+sup_case D5 sup-ip "그 밖의 SAN$NL" "선언에 없는 종류(IP)의 SAN이 더 있음"
+sup_case D6 sup-cn "subject$NL" "subject에 CN이 더 있음"
+sup_case D7 sup-client "extendedKeyUsage$NL" "용도만 다름(서버 대신 클라이언트 인증)"
+sup_case D8 sup-eku "extendedKeyUsage$NL" "용도가 하나 더 있음"
+sup_case D9 sup-ku "keyUsage$NL" "키 용도가 하나 더 있음"
+sup_case D10 sup-join "DNS 이름, URI$NL" "DNS 이름 하나에 ', URI:'가 들어 글 출력이 정상과 같음"
+# 감독이 아닌 leaf도 대조한다. 진단 자리의 리더 인증서는 용도가 같고 URI만 다르다.
+read -r ns sec <<<"olive-diagnosis olive-tls"
+FAKE=$(variant d11)
+sec_resp 9d8e7f60-0000-4000-8000-0000000000ff 2026-12-18T07:30:00Z "$W/reader.pem" >"$(fk "$FAKE" "$(a_sec "$ns" "$sec")").out"
+run D11 19 "leaf $ns/${sec}의 인증서가 렌더의 Certificate $ns/olive-tls 선언과 다르다: URI$NL" "진단 자리의 리더 인증서(URI만 다름)" -- check-secrets "${C[@]}" --expect-fp "$CA_FP"
+if [[ $OUT == *"결과: 통과"* ]]; then fail "D11p: 거절했는데 통과 줄을 냈다"; else pass "D11p: 통과 줄 없음"; fi
+
+# 세대별 발급 기관. 승인 지문 둘을 준 채 Secret의 인증서를 바꾼다.
+SUBJ=$SUT2
+GENS=(--cluster vm --git-ref gens --expect-fp "$CA_FP" --expect-fp "$(fp "$W/ca2.pem")")
+G2_SEC=$(a_sec cert-manager olive-internal-ca-g2)
+FAKE=$(gens_fake g1 sess)
+run Y1 13 "발급 기관 cert-manager/olive-internal-ca-g2의 tls.crt가 CA 인증서가 아니다" "2세대 자리의 leaf" -- check-secrets "${GENS[@]}"
+FAKE=$(gens_fake g2 other)
+run Y2 19 "발급 기관 cert-manager/olive-internal-ca-g2의 인증서 CN이 렌더의 선언($G2_CN)과 다르다: CN=$G1_CN" "서명하지 않는 세대 자리의 1세대 CA(키는 다름)" -- check-secrets "${GENS[@]}"
+FAKE=$(gens_fake g3 ca)
+sec_resp "$CA_UID" "$CA_CREATED" "$W/ca2.pem" >"$(fk "$FAKE" "$CA_SEC").out"
+sec_resp 9d8e7f60-0000-4000-8000-0000000000ff 2026-12-18T07:30:00Z "$W/sup-g2.pem" >"$(fk "$FAKE" "$SUP_SEC").out"
+run Y3 19 "발급 기관 cert-manager/olive-internal-ca-g1의 인증서 CN이 렌더의 선언($G1_CN)과 다르다: CN=$G2_CN" "세대끼리 맞바꾼 CA(leaf는 1세대 자리의 CA가 서명)" -- check-secrets "${GENS[@]}"
+FAKE=$(m1_fake y4)
+sec_resp "$CA_UID" "$CA_CREATED" "$W/ca2.pem" >"$(fk "$FAKE" "$CA_SEC").out"
+sec_resp 9d8e7f60-0000-4000-8000-0000000000ff 2026-12-18T07:30:00Z "$W/sup-g2.pem" >"$(fk "$FAKE" "$SUP_SEC").out"
+SUBJ=$SUTM1
+run Y4 19 "발급 기관 cert-manager/olive-internal-ca-g1의 인증서 CN이 렌더의 선언($G1_CN)과 다르다: CN=$G2_CN" "ca-cert: 1세대 자리의 2세대 CA" -- ca-cert "${M1[@]}"
+no_pem Y4p
+
+# 녹화한 실제 공개 인증서: fixtures/certificaterequests.json의 leaf 다섯과 1세대 발급 기관, 시험 클러스터 2세대 발급 기관의 공개 인증서.
+# 2세대의 Certificate·ClusterIssuer·Secret UID는 녹화에 없어 gens_fake가 만든다. 녹화한 leaf는 수명이 30일이라 openssl verify의 시각을
+# 발급 직후로 고정한다(고정하지 않으면 만료일부터 14로 실패한다).
+cat >"$W/rec-g2.pem" <<'PEM'
+-----BEGIN CERTIFICATE-----
+MIIBgjCCASigAwIBAgIUO0UKeEWywl8HGePfd/uODob2d1MwCgYIKoZIzj0EAwIw
+HzEdMBsGA1UEAxMUb2xpdmUtaW50ZXJuYWwtY2EtZzIwHhcNMjYxMjIyMDIwNDAy
+WhcNMzYxMjE5MDIwNDAyWjAfMR0wGwYDVQQDExRvbGl2ZS1pbnRlcm5hbC1jYS1n
+MjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJ+n5kAO+cxyeKoqv3qgUiR7WL1B
+6m+46NBLz+BulXOw+0oJMgLAHyANurlyv+wJzQs+30raTpMSq1PilFdk0eejQjBA
+MA4GA1UdDwEB/wQEAwIBBjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBRYMwrq
+Tc9p1tFw6r0T+GHmAq90QDAKBggqhkjOPQQDAgNIADBFAiBwiT/zZnz6odHADYL3
+kIorDEfTR0UJ4Wvm7hKr5yU6NgIhAPwdsGg9mlR8Y0nLxxkT3XkNfH0+PD9e81vs
+3dp+yEjv
+-----END CERTIFICATE-----
+PEM
+# rec_cert <네임스페이스> <출력>: 녹화한 CertificateRequest의 발급 인증서.
+rec_cert() {
+  jq -er --arg ns "$1" '[.items[] | select(.metadata.namespace == $ns) | .status.certificate] | if length == 1 then .[0] else error("요청이 하나가 아니다") end' \
+    "$REAL/certificaterequests.json" | base64 -d >"$2" || die "녹화 인증서를 꺼내지 못함: $1"
+}
+rec_cert cert-manager "$W/rec-g1.pem"
+REC_FP=$(fp "$W/rec-g1.pem")
+rec_base=$(variant rec)
+sec_resp "$CA_UID" "$CA_CREATED" "$W/rec-g1.pem" >"$(fk "$rec_base" "$CA_SEC").out"
+for row in "${leaf_rows[@]}"; do
+  IFS=$'\x1f' read -r ns sec _ <<<"$row"
+  rec_cert "$ns" "$W/rec-leaf.pem"
+  sec_resp 9d8e7f60-0000-4000-8000-0000000000ff 2026-12-18T07:30:00Z "$W/rec-leaf.pem" >"$(fk "$rec_base" "$(a_sec "$ns" "$sec")").out"
+done
+jq --rawfile b "$W/rec-g1.pem" '.items |= map(.data["ca-bundle.pem"] = $b)' "$(fk "$base" "$A_TRUST").out" >"$(fk "$rec_base" "$A_TRUST").out"
+trg checkout -q -b rec test
+BUNDLE=$W/rec-g1.pem yq -i '.cluster.olive.trustBundlePem = load_str(strenv(BUNDLE))' "$TR/platform/root/values-vm.yaml"
+trg commit -qam rec
+yq -i '.cluster.olive.pki.generations = [1, 2]' "$TR/platform/root/values-vm.yaml"
+trg commit -qam rec-gens
+trg tag rec-gens
+trg checkout -q test
+mkdir -p "$W/attime"
+printf '%s\n' '#!/usr/bin/env bash' \
+  "if [[ \$1 == verify ]]; then shift; exec '$(command -v openssl)' verify -attime $(date -u -d 2026-12-20T00:00:00Z +%s) \"\$@\"; fi" \
+  "exec '$(command -v openssl)' \"\$@\"" >"$W/attime/openssl"
+chmod +x "$W/attime/openssl"
+JQSHIM=$W/attime
+SUBJ=$SUT
+FAKE=$rec_base
+run L1 0 "결과: 통과 (leaf 5개" "녹화한 실제 leaf 다섯과 1세대 발급 기관" -- check-secrets --cluster vm --git-ref rec~1 --expect-fp "$REC_FP"
+FAKE=$W/rec-gens
+cp -R -- "$(gens_fake rec-gens-src rec-g2)" "$FAKE"
+cp -- "$rec_base"/*secret* "$rec_base/$(key_of "$A_TRUST").out" "$FAKE/"
+sec_resp 3c9b8e2a-4d1f-4a6b-8e0c-7f2d1a5b9c04 2026-12-22T01:00:00Z "$W/rec-g2.pem" >"$(fk "$FAKE" "$G2_SEC").out"
+SUBJ=$SUT2
+run L2 0 "읽은 Secret 7개" "녹화한 두 세대 발급 기관(2세대는 묶음·승인 지문에 없음)" -- check-secrets --cluster vm --git-ref rec-gens --expect-fp "$REC_FP"
+SUBJ=$SUTM1
+FAKE=$(m1_fake l3)
+cp -- "$(fk "$rec_base" "$CA_SEC").out" "$(fk "$rec_base" "$SUP_SEC").out" "$FAKE/"
+run L3 0 "결과: 통과" "ca-cert: 녹화한 감독 leaf와 1세대 발급 기관" -- ca-cert "${M1[@]}"
+one_pem L3o "$W/rec-g1.pem"
+JQSHIM=
 SUBJ=$ST
 
 # ---------------------------------------------------------------------- 신호 중단

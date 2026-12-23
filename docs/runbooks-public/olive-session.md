@@ -2,7 +2,7 @@
 
 시험 클러스터(VM)에서 세션 파드(O10)를 세울 때 관리자가 손으로 하는 절차다. 서명 키를 넣고, 세운 뒤 읽기로 확인하고, 저장소 ID를 얻어 등록표에 세션 줄을 넣고, 되돌린다.
 
-- **VM 현관이 꺼진 동안은 4절 6번에서 멈춘다.** 세션 파드 띄우기, 저장소 ID, 등록표 세션 줄, 감독 켜기(1~4절 5번)와 되돌리기(6절)는 할 수 있다. 감독은 현관이 답해야 세션 시작 박자까지 가므로 세션 시작은 현관을 켠 뒤다(7절).
+- **VM 현관이 꺼져 있으면(`platform/root/values-vm.yaml`의 `cluster.olive.frontDoor`가 false) 4절 6번에서 멈춘다.** 세션 파드 띄우기, 저장소 ID, 등록표 세션 줄, 감독 켜기(1~4절 5번)와 되돌리기(6절)는 할 수 있다. 감독은 현관이 답해야 세션 시작 박자까지 가므로 세션 시작은 현관을 켠 뒤다(7절).
 - **운영 클러스터에서는 이 문서가 아니라 [olive-prod.md](olive-prod.md)다**(Infisical prod의 키, 값 PR 셋, 저장소 ID를 `exec`로 읽지 않음).
 - 3절의 `homelab olive start --only session`은 관리자 기기의 `homelab` CLI를 그 플래그가 든 판으로 다시 설치한 뒤에만 된다(설치 명령은 `cli/README.md` 머리). 옛 CLI는 `--only`를 모르는 플래그로 거절한다(64).
 - 전제: main의 `platform/root/values-vm.yaml` `cluster.olive`에서 `sessionEgress`·`session`·`sessionBody`·`sessionTarget`이 모두 true다. 켜는 차례 검사는 `platform/root/templates/cluster-check.yaml`이 본다.
@@ -101,7 +101,7 @@ olive Deployment는 Git에서 모두 replicas 0이다(D-38). 장부 초기화(`h
 
 **`executor-store`가 `Bound`이면 옛 세션 저장소가 남아 있다.** 이 PVC는 `Prune=false,Delete=false`라 세션 스위치를 꺼도 지워지지 않는다(6절 3번). 같은 클러스터에서 세션을 다시 켰다면 세션 실행기는 그 저장소와 옛 저장소 ID로 뜬다. 새로 시작하려면 3절 전에 [olive-ledger.md](olive-ledger.md) 2.3절로 보관 폴더에 옮긴다.
 
-감독 로그(`kubectl -n olive-control logs deploy/supervisor`)에는 VM 현관이 꺼진 동안 복원 1단계를 되풀이하는 줄이 남고 접수가 열리지 않는다. 고장이 아니다(4절 6번).
+감독 로그(`kubectl -n olive-control logs deploy/supervisor`)에는 VM 현관이 꺼져 있으면(`values-vm.yaml`의 `cluster.olive.frontDoor`) 복원 1단계를 되풀이하는 줄이 남고 접수가 열리지 않는다. 고장이 아니다(4절 6번).
 
 ## 3. 세션 파드를 처음 띄우기 [쓰기]
 
@@ -124,7 +124,7 @@ homelab olive start --only session --apply    # 0 켜짐, 3 준비 전(잠시 �
 - **감독은 이 일로 끝나지 않는다(종료 코드 없음).** 대상 표에 세션 자리가 있는데 등록표에 세션 줄이 없는 것은 거절 사유가 아니다. 적용은 줄마다 대조하고 줄이 없는 대상 자리는 보지 않는다(`src/supervisor/transport/registry.ts`).
 - **세션 실행기의 연결은 맞춤에서 닫힌다.** 감독이 복원 1단계를 넘기 전에는 정지 세대를 몰라 검증 전에 `unknown_generation`으로 닫고, 넘은 뒤에는 등록표에 그 실행기의 키가 없어 검증이 `unknown_sender`로 거절해 닫는다(`src/supervisor/transport/connections.ts`의 `check`·`envelope`). `"active": false`인 줄도 키를 주지 않아 같다.
 - **세션 실행기는 끝나지 않고 다시 붙기를 되풀이한다.** 제어 로그에 `감독 소켓: closed(…)`와 `감독 소켓: retry_scheduled(<ms>)`가 1초에서 두 배씩, 최대 15초 간격으로 남는다(`src/session/runtime.ts`, `src/executor/socket.ts`). 저장소는 감독에 붙기 전에 열리므로 저장소 ID는 이미 생겼다.
-- **접수는 세션 실행기와 상관없이 정해진다.** 필수 실행기는 등록표의 활성 줄뿐이라(`src/supervisor/runtime/boot.ts`의 `activeExecutors`) 세션 실행기가 붙지 않은 것으로는 접수를 닫지 않는다. 접수는 다른 활성 줄의 실행기와 현관이 정한다. VM은 현관이 꺼져 있어 복원 1단계를 되풀이하고 접수가 열리지 않는다(2절).
+- **접수는 세션 실행기와 상관없이 정해진다.** 필수 실행기는 등록표의 활성 줄뿐이라(`src/supervisor/runtime/boot.ts`의 `activeExecutors`) 세션 실행기가 붙지 않은 것으로는 접수를 닫지 않는다. 접수는 다른 활성 줄의 실행기와 현관이 정한다. VM 현관이 꺼져 있으면(`values-vm.yaml`의 `cluster.olive.frontDoor`) 감독이 복원 1단계를 되풀이해 접수가 열리지 않는다(2절).
 - **그 뒤 등록표에 세션 줄을 넣어도 떠 있는 감독은 읽지 않는다.** 감독은 등록표를 기동 때 한 번만 읽고, 감독만 다시 띄우는 CLI 명령이 없다(7절). 그래서 첫 기동은 `--only session`으로 세션 파드만 먼저 띄운다.
 
 ### 띄운 뒤 볼 것
@@ -170,7 +170,7 @@ homelab olive start --only session --apply    # 0 켜짐, 3 준비 전(잠시 �
    - 한 줄이라도 틀리면 문서 전체가 거절되고 감독은 93으로 끝난다(`bad_field`, `unknown_role`, `role_not_allowed`, `bad_public_key`, `duplicate_key`, `key_in_two_roles` 등, `src/supervisor/transport/registry.ts`).
 4. **동기화를 확인한다.** [olive-ledger.md](olive-ledger.md) 3절 3번의 강제 동기화와 `refreshTime` 확인을 그대로 한다. 바꾼 시각 뒤의 `SecretSynced`를 본 뒤에만 5번으로 간다. 옛 판으로 뜬 감독은 새 줄의 실행기를 믿지 않는다.
 5. **감독을 켠다 [쓰기]:** `homelab olive start --only supervisor`로 계획을 보고(계획에 감독만 있다) `homelab olive start --only supervisor --apply`. 플래그 없는 `homelab olive start --apply`도 이미 켠 세션 파드는 쓰지 않고 감독만 켠다. 세션 실행기는 감독이 없는 동안 1초에서 두 배씩, 최대 15초 간격으로 다시 붙기를 되풀이하므로(D-197) 감독이 뜨면 곧 붙는다.
-6. **확인:** `kubectl -n olive-control get pods`에서 감독이 Running이고 재시작이 0이다(등록표 거절이면 93으로 끝난다, 5절). 세션 실행기가 붙었는지를 따로 보이는 상태 칸은 없다. **VM 현관이 꺼진 동안은 여기까지다.** 감독은 현관이 답해야 복원 1단계를 넘고, 세션 시작 박자는 복원 5단계 뒤의 배정 박자 안에서만 돈다(올리브 README "감독 진입점", `src/supervisor/dispatch/session-loop.md` "켜지는 조건"). 그래서 `session_beat` 줄과 세션 시작은 현관을 켠 뒤에야 나온다(7절).
+6. **확인:** `kubectl -n olive-control get pods`에서 감독이 Running이고 재시작이 0이다(등록표 거절이면 93으로 끝난다, 5절). 세션 실행기가 붙었는지를 따로 보이는 상태 칸은 없다. **VM 현관이 꺼져 있으면(`values-vm.yaml`의 `cluster.olive.frontDoor`) 여기까지다.** 감독은 현관이 답해야 복원 1단계를 넘고, 세션 시작 박자는 복원 5단계 뒤의 배정 박자 안에서만 돈다(올리브 README "감독 진입점", `src/supervisor/dispatch/session-loop.md` "켜지는 조건"). 그래서 `session_beat` 줄과 세션 시작은 현관을 켠 뒤에야 나온다(7절).
 
 ## 5. 실패 때 종료 코드와 볼 곳
 
@@ -200,5 +200,5 @@ homelab olive start --only session --apply    # 0 켜짐, 3 준비 전(잠시 �
 
 | 막힌 것 | 원인 | 푸는 길 |
 |---|---|---|
-| 감독이 세션을 시작하지 않음 | VM `cluster.olive.frontDoor`·`test.frontDoor`가 false라 감독이 복원 1단계를 넘지 못하고, 세션 박자는 복원 5단계 뒤에만 돈다 | 관리자가 VM 현관 서명 키 둘을 만든 뒤 공개 키 둘과 `frontDoor: true`를 넣는 homelab PR(`values-vm.yaml` 주석의 O08 F4d) |
+| 감독이 세션을 시작하지 않음 | `values-vm.yaml`의 `cluster.olive.frontDoor`·`test.frontDoor`가 둘 다 false면 감독이 복원 1단계를 넘지 못하고, 세션 박자는 복원 5단계 뒤에만 돈다 | 관리자가 VM 현관 서명 키 둘을 만든 뒤 공개 키 둘과 `frontDoor: true`를 넣는 homelab PR(`values-vm.yaml` 주석의 O08 F4d) |
 | 떠 있는 감독이 새 등록표를 읽게 하는 길 | 감독은 등록표를 기동 때만 읽고, 감독만 다시 띄우는 CLI 명령이 없다 | 첫 기동은 4절 차례(감독 0인 동안 `--only session`)로 비켜 간다. 감독이 이미 떠 있는 클러스터에서 등록표를 바꾸는 길은 운영 전에 CLI 명령이 필요한지 정한다 |
