@@ -26,7 +26,7 @@
 
 이 문서 밖의 PR과 확인이다. 하나라도 남았으면 3절의 해당 PR을 병합하지 않는다.
 
-- **새 olive 이미지(D-87·D-229, M3 전):** v2 후보 표시와 감독의 `vm` 이름 제한은 olive #174로, 봇 링크 스위치의 `vm` 상수는 homelab-bot #187로 풀렸다. 남은 것은 그 변경이 든 olive 이미지 digest를 `platform/olive/values.yaml` `image.digest`에 넣는 PR이다. **함정: 그 전의 감독은 운영 이름에서 실제 현관을 거절하고 뜨지 않는다. CI는 렌더 값만 보므로 이것을 잡지 못한다.**
+- **olive 이미지(D-87·D-229, 반영됨):** v2 후보 표시와 감독의 `vm` 이름 제한은 olive #174로, 봇 링크 스위치의 `vm` 상수는 homelab-bot #187로 풀렸다. 지금 고정한 olive 이미지(`platform/olive/values.yaml` `image.digest`)가 olive #174의 두 변경을 담는다. **함정: CI는 렌더 값만 보므로, 이미지를 olive #174 앞 판으로 되돌리면 운영 이름의 감독이 실제 현관을 거절하고 뜨지 않는 것을 잡지 못한다.**
 - **올리브 인증서(D-116):** [rotate.md](rotate.md) 3i. 발급 범위 거절 시험(VM, 2026-12-21)과 상태 확인 명령(`tools/olive-pki/status.sh`)은 끝났다. **시험 클러스터에서 확인할 것 가운데 남은 것은 발급 기관의 교체·폐기·키 유출 대응 절차다.** 시험 클러스터에서 연습한 뒤(D-284) 3i에 더하며, 그 전에는 운영에서 `pki.enabled`를 켜지 않는다. **함정: 상태 확인 명령의 `check`·`check-secrets`·`ca-cert`는 기대 주소 규칙이 없는 운영을 10으로 거절한다**(3i "상태 확인 명령"). 그 규칙과 발급 기관 수명은 0.1의 결정 전 줄이다.
 - **재시작 순서 점검(D-239):** 2026-12-21에 시험 클러스터에서 했다([approvals.md](../plans/2026-10-17-homelab-rebuild/approvals.md)의 2026-12-21 18:07~21:02 줄, 2·4절은 D-283으로 해당 없음). `host/versions.env`의 k3s 판이 그 점검 뒤 바뀌었으면 켜기 직전의 판으로 다시 한다([olive-restart-check.md](olive-restart-check.md)).
 - **운영용 제한 기동 명령(D-285):** 접수를 닫은 채 감독과 세션을 띄우는 CLI 명령을 운영 켜기 전에 따로 만든다. 연습에서 쓰는 자물쇠 삭제와 `kubectl scale`은 시험 클러스터 한정 예외다.
@@ -328,7 +328,7 @@ EOF
 값 PR은 셋이다. 차례를 바꾸면 olive 렌더가 멈춘다(운영 값에 덮어 본 `helm template`, 2026-12-18):
 
 - **M1 → M2:** `trustBundlePem`은 운영 발급 기관이 생긴 뒤에만 얻는다([rotate.md](rotate.md) 3i "클러스터별 값"). 그런데 세션 파드(`session`)를 켜면 신뢰 묶음이 빈 동안 olive 차트 렌더 전체가 멈추고(`platform/olive/templates/_helpers.tpl` `olive.session.validate`: `session.enabled needs pki.enabled and pki.trustBundlePem`), M1이 만들어야 할 발급 기관도 생기지 않는다. 그래서 M1은 세션 스위치를 모두 끈 채 발급 기관을 만들고, 관리자가 그 인증서를 읽어 M2에서 신뢰 묶음과 세션 스위치를 함께 켠다.
-- **M2 → M3:** 현관(`frontDoor`)도 신뢰 묶음이 비면 olive 렌더를 멈추고(`pki.trustBundlePem is required when frontDoor.live is true`), 0.2의 새 olive 이미지를 기다린다. 봇 파드를 바꾸는 PR을 세션 PR과 나눠, 세션 쪽 렌더가 멈춰도 봇은 그대로 두게 한다(olive 렌더가 멈춘 채 현관을 켜면 봇 파드가 `olive-link-env` 없이 멈춘다, 3.5 실패 모양).
+- **M2 → M3:** 현관(`frontDoor`)도 신뢰 묶음이 비면 olive 렌더를 멈춘다(`pki.trustBundlePem is required when frontDoor.live is true`). 0.2의 olive 이미지는 배포 값에 들어 있다. 봇 파드를 바꾸는 PR을 세션 PR과 나눠, 세션 쪽 렌더가 멈춰도 봇은 그대로 두게 한다(olive 렌더가 멈춘 채 현관을 켜면 봇 파드가 `olive-link-env` 없이 멈춘다, 3.5 실패 모양).
 
 | 단계 | 누가 | 하는 것 | 운영 변화 | 다시 뜨는 것 |
 |---|---|---|---|---|
@@ -450,13 +450,13 @@ git fetch origin && git diff --exit-code origin/main -- tools/olive-pki host/clu
 
 ### 3.5 M3 값 PR: 현관 [PR]
 
-전제: 0.2의 새 olive 이미지가 배포 값에 들어갔고, 3.4 확인이 모두 성공 모양이며, 3.3 (2)가 끝났다.
+전제: 0.2의 olive 이미지가 배포 값에 있고, 3.4 확인이 모두 성공 모양이며, 3.3 (2)가 끝났다.
 
 칸: `frontDoor: true`, `frontDoorSigningPublicKeyPem`·`supervisorV2SigningPublicKeyPem`(1.7). `tools/olive-pki/status.sh` `approved_secrets`의 `prod` 목록에는 현관 leaf `app-homelab-bot/olive-front-door-tls`를 더한다(3.2처럼 관리자 승인을 받고 `targets`로 대조).
 
 - **이 값 PR이 운영 현관을 켠다.** `prod`는 실제 현관을 켤 수 있는 클러스터의 표(`platform/root/files/front-door-clusters.yaml`)에 있어 root 렌더와 CI가 이 값을 거절하지 않는다. 켜는 조건(`enabled`·`pki.enabled` true, `test.frontDoor` false, 공개 키 둘)은 `cluster-check.yaml`이 보고, 신뢰 묶음은 차트가 본다(M2에서 들어갔다).
 - **CI가 거절하는 것:** `cluster.olive.registryEnvironment`(3.2)가 표의 이름 `prod`와 다르면 `tools/ci/olive.ts` olive-front-door가, 원문 칸(`cluster.frontRaw`, 3.2) 없이 현관만 켜면 단계 `front raw`가 거절한다.
-- **함정: CI는 이미지를 보지 않는다.** 운영 이름 `prod`를 받는 olive 이미지가 이 PR보다 먼저 배포돼 있어야 한다(0.2의 새 olive 이미지).
+- **함정: CI는 이미지를 보지 않는다.** 운영 이름 `prod`를 받는 olive 이미지가 배포 값에 있어야 한다(0.2의 olive 이미지).
 
 - **병합하면 운영 봇 파드가 한 번 교체된다**(붙이기 칸 `olive-link-env`·파일 셋·원문 PVC 둘이 파드 템플릿을 바꾼다, Recreate). 감독 파드 템플릿(v2 서명 키)도 바뀌지만 감독은 아직 0이라 다시 뜨지 않는다.
 
