@@ -165,7 +165,7 @@ supervisor:
     jobs: false
     frontDoor: false
 
-# 올리브 내부 인증서(D-58, templates/pki-ca.yaml·pki-leaf.yaml·pki-trust.yaml). 아래 수명·보관 자리·신원 규칙은 관리자가 배포 PR에서 고르는 안이다.
+# 올리브 내부 인증서(D-58, templates/pki-ca.yaml·pki-leaf.yaml·pki-trust.yaml). 아래 수명은 관리자가 정한 값이다(D-290).
 # 켜짐과 세대 값은 클러스터마다 root가 넘긴다(platform/root/values-<클러스터>.yaml cluster.olive.pki, D-116). 아래 값은 차트만 렌더할 때(ci/*.yaml)의 기본값이다.
 # 기본이 false인 이유: root는 그 클러스터 값이 true일 때만 enabled: true를 넘긴다. 여기를 true로 바꾸면 클러스터 값이 false인 곳에서도
 # 발급 기관이 생기므로 CI(tools/ci/olive.ts의 olive-cluster-enable)가 거절한다.

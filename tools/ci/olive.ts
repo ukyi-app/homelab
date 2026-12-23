@@ -1325,7 +1325,7 @@ function checkKeySwitchWiring(keySwitch: Record<string, boolean>, offClusters: s
 // 차트 기본값 pki.enabled도 false여야 한다. root는 클러스터 값이 true일 때만 넘기므로(platform/root/templates/olive.yaml) 기본값이 true면
 // 클러스터 값이 false인 곳에서도 켜진다. 꺼 둔 클러스터의 렌더에는 그 차이가 나타나지 않아 렌더 대조만으로는 못 잡는다.
 export const OLIVE_CLUSTER_STATE: Record<string, { olive: boolean; pki: boolean }> = {
-  prod: { olive: false, pki: false },
+  prod: { olive: true, pki: true },
   vm: { olive: true, pki: true },
 };
 const OLIVE_CLUSTER_RULE = "olive-cluster-enable";
