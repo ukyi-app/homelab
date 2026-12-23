@@ -115,7 +115,8 @@ approved_secrets() {
     prod)
       printf '%s\n' \
         cert-manager/olive-internal-ca-g1 \
-        olive-control/olive-tls
+        olive-control/olive-tls \
+        olive-session/olive-tls
       ;;
   esac
 }
