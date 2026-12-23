@@ -76,12 +76,12 @@ cluster:
 
   # 승인 규칙 플러그인(templates/cert-manager-approver-policy.yaml, D-207). values.yaml의 components.certManagerApproverPolicy.enabled도
   # true일 때만 Application이 생긴다. 클러스터 값인 이유: 이 플러그인이 맡을 올리브 발급 기관(아래 olive.pki.enabled)이 켜진 클러스터에만 둔다.
-  # 운영은 올리브 발급 기관이 없어 false다. 운영에서 olive.pki.enabled를 켜는 PR이 이 값도 함께 켠다(짝은 CI tools/ci/olive.ts olive-pki-approver가 본다).
+  # olive.pki.enabled와 함께 켜고 함께 끈다(짝은 CI tools/ci/olive.ts olive-pki-approver가 본다).
   # 함정: 켜면 그 클러스터의 cert-manager 기본 승인자도 네임스페이스 Issuer만 승인하도록 좁혀진다(templates/cert-manager.yaml, 같은 helper).
   # 켜는 순간부터 ClusterIssuer 요청은 플러그인 규칙에 맞아야 서명된다.
   # 함정: 따옴표 없는 true·false만 받는다(templates/cluster-check.yaml). 문자열 "false"는 켬으로 읽힌다.
   certManagerApproverPolicy:
-    enabled: false
+    enabled: true
 
   # O10 측정 파드(templates/olive-o10m.yaml, platform/olive-o10m). values.yaml의 components.oliveO10m.enabled도 true일 때만 Application이 생긴다.
   # 클러스터 값인 이유: 재시작 순서 점검(docs/runbooks-public/olive-restart-check.md 3절, D-239)은 시험 클러스터에서만 이 파드를 켠다.
@@ -95,10 +95,11 @@ cluster:
   # 올리브(templates/olive.yaml이 platform/olive로 넘긴다). 클러스터마다 켜짐과 내부 인증서의 켜짐·세대를 따로 정한다(D-116).
   # enabled: 이 클러스터에서 켠다. values.yaml의 components.olive.enabled도 true일 때만 olive Application이 생긴다.
   #   클러스터 값인 이유: VM에서 먼저 켜고 인증서를 처음 발급한 뒤 운영을 켠다. 공용 값이면 VM을 켜는 PR이 운영도 켠다.
-  #   운영은 운영 켜기 결정과 관리자 승인 전까지 false다.
+  #   끄는 차례는 docs/runbooks-public/olive-prod.md 6절이다. enabled만 끄면 자식 리소스가 추적 없이 남는다.
   # pki.enabled: 이 클러스터에 올리브 전용 발급 기관과 인증서를 만든다(platform/olive/values.yaml pki, rotate.md 3i).
   # pki.generations·activeGeneration: 이 클러스터 발급 기관의 세대 목록과 지금 서명하는 세대. 번호는 클러스터마다 따로 센다.
   #   함정: 한 번 쓴 번호를 다시 쓰지 않는다(남은 Secret의 키가 재사용된다). 목록에서 뺀 세대의 발급 리소스는 지워진다.
+  #   generations를 바꾸면 tools/olive-pki/status.sh의 approved_secrets에서 이 클러스터 목록도 같은 PR에서 바꾼다(ci 단계 olive-pki status가 대조한다).
   # 함정: 두 enabled는 따옴표 없는 true·false만 받는다(templates/cluster-check.yaml). 문자열 "false"는 켬으로 읽힌다.
   # 함정: 켜짐(enabled, pki.enabled)을 바꾸는 PR은 tools/ci/olive.ts OLIVE_CLUSTER_STATE의 이 클러스터 줄도 함께 고친다.
   #   CI는 이 파일이 아니라 그 표와 실제 root 렌더를 대조한다. 값만 바꾸면 렌더가 표와 달라 실패한다.
@@ -107,11 +108,11 @@ cluster:
   # 지시 서명 공개 키(PEM). 넣기 전에 볼 조건은 docs/runbooks-public/rotate.md 3i다.
   # registryEnvironment: 이 클러스터 감독의 env OLIVE_ENVIRONMENT이자 Infisical 등록표 문서의 environment(platform/olive/values.yaml
   #   supervisor.registry). 클러스터 이름이라 공용 값에 두지 않는다. 비면 넘기지 않고, 켠 렌더는 차트 required로 멈춘다.
-  #   운영 이름은 운영 켜기 PR이 정한다. 함정: vm으로 두지 않는다(감독이 시험 현관 대역을 받는 이름이다, D-125).
+  #   운영 이름은 prod다(D-280). 함정: vm으로 두지 않는다(감독이 시험 현관 대역을 받는 이름이다, D-125).
   # accountRevision: 이 클러스터 계정 자격의 판(platform/olive/values.yaml supervisor.account.revision, 감독 env OLIVE_ACCOUNT_REVISION, D-282).
   #   그 클러스터 Infisical 환경의 /bot-accounts/<계정>/ 토큰을 가리키고, 토큰을 바꾸는 PR이 함께 올린다(docs/runbooks-public/olive-prod.md 4절).
   #   클러스터 값인 이유: 공용 값이면 한 클러스터의 판을 올리는 PR이 다른 클러스터의 감독도 다시 띄워 진행 중 대화가 끊긴다(D-274).
-  #   비면 넘기지 않고, 올리브를 켠 클러스터는 차트 렌더가 required로 멈춘다. 운영은 운영 자격(D-281)을 넣은 뒤 올리브를 켜는 PR(M1)이 새 이름을 넣는다.
+  #   비면 넘기지 않고, 올리브를 켠 클러스터는 차트 렌더가 required로 멈춘다. 운영 토큰은 운영 전용이다(D-281).
   #   함정: 한 번 쓴 판 이름을 다시 쓰지 않고, 다른 클러스터와 같은 이름을 쓰지 않는다(감독이 판을 자격 참조에 싣는다).
   #   같은 이름과 켠 클러스터의 빈 값은 CI(tools/ci/olive.ts olive-account-revision)가 거절한다. 글만 받는다(templates/cluster-check.yaml).
   # test: 시험 클러스터 전용 감독 길 둘(platform/olive/values.yaml supervisor.test, D-98·D-101·D-109). jobs는 시험 작업 넣기,
@@ -148,15 +149,18 @@ cluster:
   # ledgerCopyBucket: 사본 전용 버킷 이름(D-267: DB 백업 버킷과 나눈다). ledgerCopy가 false면 넘기지 않는다. 이름은 조사가 제안한 값이고 R2 계정에서
   #   비어 있는지는 확인하지 않았다. 켜는 PR이 버킷을 만든 뒤 확인한다.
   olive:
-    enabled: false
+    enabled: true
     pki:
-      enabled: false
+      enabled: true
       generations: [1]
       activeGeneration: 1
     trustBundlePem: ""
-    supervisorSigningPublicKeyPem: ""
-    registryEnvironment: ""
-    accountRevision: ""
+    supervisorSigningPublicKeyPem: |
+      -----BEGIN PUBLIC KEY-----
+      MCowBQYDK2VwAyEA1TXa/bKxrSLdYFiwFAABkZziOVfkrRGtv9G/17kTWB4=
+      -----END PUBLIC KEY-----
+    registryEnvironment: prod
+    accountRevision: "prod-1"
     test:
       jobs: false
       frontDoor: false

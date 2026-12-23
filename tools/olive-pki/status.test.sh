@@ -340,7 +340,7 @@ done
 
 # ---------------------------------------------------------------------- 승인 목록 = 렌더(클러스터 없이)
 run T1 0 "결과: 같음" "vm 승인 목록이 HEAD 렌더의 읽을 Secret과 같음" -- targets --cluster vm --git-ref HEAD
-run T2 0 "결과: 같음" "prod 승인 목록이 HEAD 렌더의 읽을 Secret과 같음(인증서가 꺼진 클러스터는 둘 다 빈 목록)" -- targets --cluster prod --git-ref HEAD
+run T2 0 "결과: 같음" "prod 승인 목록이 HEAD 렌더의 읽을 Secret과 같음" -- targets --cluster prod --git-ref HEAD
 
 # ---------------------------------------------------------------------- 묶음만
 run B0 0 "결과: 묶음 통과" "묶음 정상(시험 발급 기관 한 장)" -- bundle --bundle-file "$W/bundle.pem" --expect-fp "$CA_FP"

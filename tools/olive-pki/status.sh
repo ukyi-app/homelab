@@ -112,6 +112,11 @@ approved_secrets() {
         olive-reader/olive-tls \
         olive-session/olive-tls
       ;;
+    prod)
+      printf '%s\n' \
+        cert-manager/olive-internal-ca-g1 \
+        olive-control/olive-tls
+      ;;
   esac
 }
 
