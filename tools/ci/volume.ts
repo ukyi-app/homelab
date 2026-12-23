@@ -172,7 +172,7 @@ export function checkVolumes(input: Doc[]): Violation[] {
 // 현관 원문 보관소의 두 볼륨(D-201·D-234, platform/bot-slot/templates/front-raw.yaml, 봇 src/front-raw-store.ts).
 // 원장과 다른 점: PVC도 bot-slot이 만들고, 봇 Deployment에는 붙이기 칸(attach.claims)으로 붙고, 뒤에 정리 CronJob이 함께 붙을 수 있다.
 // 그래서 원장 규칙(게시 서버 Deployment 하나, persistence로만)에 넣지 않고 StorageClass local-front-raw로 갈라 여기서 본다.
-//   1. 켤 수 있는 클러스터: FRONT_RAW_CLUSTERS 밖 클러스터 렌더(운영)에는 원문 리소스가 하나도 없다(SC·PV·PVC·env ConfigMap·그것을 가리키는 파드·FRONT_RAW_ env).
+//   1. 켤 수 있는 클러스터: FRONT_RAW_CLUSTERS 밖 클러스터 렌더에는 원문 리소스가 하나도 없다(SC·PV·PVC·env ConfigMap·그것을 가리키는 파드·FRONT_RAW_ env).
 //   2. SC·PV·PVC: 원장과 같은 보호(Retain, no-provisioner, Prune=false,Delete=false, 노드 고정, claimRef 이름·ns만)에 더해, 역할마다 호스트 경로·PVC
 //      이름이 정해진 짝이고 두 PV는 같은 노드다. 클러스터 렌더에서 PVC는 둘이 함께 있고 각자 자기 PV를 고른다.
 //   3. 붙이는 쪽: 둘 중 하나만 붙이면 안 된다(봇은 env 둘이 다 있어야 연다). 공유 차트 앱은 Deployment 하나, replicas 0·1(보관소는 한 프로세스만
@@ -190,8 +190,8 @@ export const FRONT_RAW = [
   { role: "primary", claim: "front-raw", hostPath: "/var/lib/homelab-bot/front-raw", env: "FRONT_RAW_DIR" },
   { role: "copy", claim: "front-raw-copy", hostPath: "/mnt/bulk/homelab-bot/front-raw-copy", env: "FRONT_RAW_COPY_DIR" },
 ] as const;
-// 원문 볼륨을 둘 수 있는 클러스터(D-234: 지금은 시험 클러스터만). 운영 연결 PR이 platform/root/values-prod.yaml frontRaw와 이 표를 함께 바꾼다.
-export const FRONT_RAW_CLUSTERS = ["vm"];
+// 원문 볼륨을 둘 수 있는 클러스터(D-234). platform/root/values-<클러스터>.yaml frontRaw와 이 표를 함께 바꾼다.
+export const FRONT_RAW_CLUSTERS = ["prod", "vm"];
 // 정리 CronJob의 고정 명령(봇 src/front-raw-purge-main.ts)과 이미지. 봇 Dockerfile의 ENTRYPOINT가 비어 command가 그대로 돈다.
 export const FRONT_RAW_PURGE_COMMAND = ["node", "dist/src/front-raw-purge-main.js"];
 const FRONT_RAW_PURGE_IMAGE = /^ghcr\.io\/ukyi-app\/homelab-bot@sha256:[0-9a-f]{64}$/;
@@ -252,12 +252,12 @@ export function checkFrontRaw(input: Doc[]): Violation[] {
       return { claims, envFrom, envDirect };
     };
 
-    // 1. 켤 수 있는 클러스터 밖(운영 렌더)에는 원문 리소스 0.
+    // 1. 켤 수 있는 클러스터 밖에는 원문 리소스 0.
     if (cluster !== undefined && !FRONT_RAW_CLUSTERS.includes(cluster)) {
       for (const d of [...scs, ...rawPvs, ...rawPvcs, ...envCms]) push(d, `${cluster}에는 현관 원문 리소스를 두지 않는다(D-234: 지금은 ${FRONT_RAW_CLUSTERS.join(", ")}만, 표 tools/ci/volume.ts FRONT_RAW_CLUSTERS)`);
       for (const d of workloads) {
         const r = refsOf(podSpec(d.obj));
-        if (r.claims.length + r.envFrom.length + r.envDirect.length > 0) push(d, `${cluster}에서 현관 원문 볼륨·env를 가리킨다(D-234: 운영은 운영 연결 PR에서 붙인다)`);
+        if (r.claims.length + r.envFrom.length + r.envDirect.length > 0) push(d, `${cluster}에서 현관 원문 볼륨·env를 가리킨다(D-234, 표 tools/ci/volume.ts FRONT_RAW_CLUSTERS)`);
       }
       continue;
     }

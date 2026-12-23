@@ -841,8 +841,8 @@ else
 fi
 # shellcheck disable=SC2016
 got="$(bash -c '. "$1/host/lib.sh" && load_cluster prod && printf "%s;" "$FRONT_RAW_HOST_DIR" && load_cluster vm && printf "%s" "$FRONT_RAW_HOST_DIR"' _ "$ROOT" 2>&1)" || true
-if [ "$got" = ";/var/lib/homelab-bot/front-raw" ]; then
-  pass "저장소 값: 운영 FRONT_RAW_HOST_DIR는 빈 값(건너뜀), vm은 루트 디스크 /var/lib/homelab-bot/front-raw"
+if [ "$got" = "/var/lib/homelab-bot/front-raw;/var/lib/homelab-bot/front-raw" ]; then
+  pass "저장소 값: 운영과 vm의 FRONT_RAW_HOST_DIR는 루트 디스크 /var/lib/homelab-bot/front-raw"
 else
   fail "저장소 원문 값이 다르다: ${got}"
 fi
