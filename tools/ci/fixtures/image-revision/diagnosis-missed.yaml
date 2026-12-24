@@ -1,0 +1,20 @@
+# 진단 이미지만 바꾸고 판을 그대로 둔 PR.
+want:
+  - 'platform/olive/values.yaml: diagnosis.profileRevision이 그대로 "diagnosis-a"이다'
+before:
+  chart:
+    diagnosis:
+      profileRevision: diagnosis-a
+      image:
+        digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  vm:
+    cluster:
+      olive:
+        imageDigests:
+          olive: ""
+          body: ""
+after:
+  chart:
+    diagnosis:
+      image:
+        digest: sha256:2222222222222222222222222222222222222222222222222222222222222222

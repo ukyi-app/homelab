@@ -1,0 +1,19 @@
+# 대조군: 판만 올린다(받는 Claude Code 판이나 프로필 내용을 바꾼 PR).
+want: []
+before:
+  chart:
+    session:
+      profileRevision: session-a
+      body:
+        image:
+          digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  vm:
+    cluster:
+      olive:
+        imageDigests:
+          olive: ""
+          body: ""
+after:
+  chart:
+    session:
+      profileRevision: session-b

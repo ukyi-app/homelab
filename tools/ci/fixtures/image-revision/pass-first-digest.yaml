@@ -1,0 +1,19 @@
+# 대조군: 비어 있던 진단 이미지를 처음 채운다. 그 판으로 돈 이미지가 없다.
+want: []
+before:
+  chart:
+    diagnosis:
+      profileRevision: diagnosis-a
+      image:
+        digest: ""
+  vm:
+    cluster:
+      olive:
+        imageDigests:
+          olive: ""
+          body: ""
+after:
+  chart:
+    diagnosis:
+      image:
+        digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
