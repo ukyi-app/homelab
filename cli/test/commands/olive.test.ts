@@ -628,7 +628,12 @@ describe("status", () => {
 
 describe("start", () => {
   const SUP = TARGETS[0];
+  const DIAG = TARGETS[1];
   const SES = TARGETS[3];
+  // 진단 실행기의 start는 진단을 켜고 끄는 PR이 바꾼다. 어느 값에서도 같은 시험이 돌도록 표를 직접 읽고, startWorld의 진단은 따로 주지 않으면
+  // 이미 켜져 준비된 대상이다(쓸 것이 없다). diag(글)은 켤 수 있는 대상을 이름으로 적는 줄에서 진단 몫이고, 자리는 표의 차례(감독, 진단, 세션)다.
+  const DIAG_STARTABLE = (Bun.YAML.parse(readFileSync(join(import.meta.dir, "..", "..", "..", "platform", "olive", "targets.yaml"), "utf8")) as { targets: { id: string; start: boolean }[] }).targets.some((t) => t.id === "diagnosis" && t.start);
+  const diag = (s: string) => (DIAG_STARTABLE ? s : "");
   const MARK_ARG = `${STARTED_MARK}=${STARTED_MARK_VALUE}`;
   const annotateArgsOf = (t: (typeof TARGETS)[number]) => [PIN, "annotate", "namespaces", t.ns, MARK_ARG, "--overwrite"];
   const scaleArgsOf = (t: (typeof TARGETS)[number]) => [PIN, "-n", t.ns, "scale", "deployments.apps", t.dep, "--replicas=1"];
@@ -651,7 +656,7 @@ describe("start", () => {
   // ns·dep는 --apply의 읽기 차례(쓰기 전, 쓴 뒤)이고 plan은 첫 응답을 쓴다.
   // session: 세션 대상의 ns·dep 응답. 없으면 세션 값을 켜지 않은 클러스터(세션 네임스페이스 없음)다.
   type Side = { ns: Resp[]; dep?: Resp[]; annotate?: Resp; scale?: Resp };
-  type Start = { ns?: Resp[]; dep?: Resp[]; annotate?: Resp; scale?: Resp; locks?: Record<string, Resp[]>; extra?: Rule[]; session?: Side };
+  type Start = { ns?: Resp[]; dep?: Resp[]; annotate?: Resp; scale?: Resp; locks?: Record<string, Resp[]>; extra?: Rule[]; diagnosis?: Side; session?: Side };
   const sideRules = (t: (typeof TARGETS)[number], s: Side): Rule[] => [
     kubectlRule(nsGetOf(t), s.ns[0]),
     kubectlRule([PIN, ...nsGetOf(t)], s.ns),
@@ -666,6 +671,7 @@ describe("start", () => {
       extra: [
         ...(s.extra ?? []),
         ...sideRules(SUP, { ns: s.ns ?? [nsDoc(), nsDoc("true")], dep: s.dep ?? [dep(0), dep(1, true)], annotate: s.annotate, scale: s.scale }),
+        ...sideRules(DIAG, s.diagnosis ?? { ns: [nsDocOf(DIAG, "true")], dep: [depOf(DIAG, 1, true)] }),
         ...sideRules(SES, s.session ?? { ns: [notFound] }),
       ],
     });
@@ -682,7 +688,7 @@ describe("start", () => {
     for (const c of r.calls) expect([line(c), /--force|--grace-period|delete|\bcreate\b|--replicas=0/.test(line(c))]).toEqual([line(c), false]);
     const kubectl = r.calls.filter((c) => c.argv[0] === "kubectl" && line(c) !== CURRENT.join(" "));
     expect(kubectl.filter((c) => c.argv[1] !== PIN).map(line)).toEqual([]);
-    expect(r.json.body.split("\n").slice(0, 4)).toEqual(["켜짐: supervisor 준비된 파드 있음", `대상: 문맥 ${CTX}, 켤 대상 olive-control/supervisor, olive-session/session`, "쓴 것: 표식 olive-control, replicas 0 → 1 supervisor", SKIP_LINE]);
+    expect(r.json.body.split("\n").slice(0, 4)).toEqual([`켜짐: supervisor${diag(", diagnosis")} 준비된 파드 있음`, `대상: 문맥 ${CTX}, 켤 대상 olive-control/supervisor${diag(", olive-diagnosis/executor")}, olive-session/session`, "쓴 것: 표식 olive-control, replicas 0 → 1 supervisor", SKIP_LINE]);
     expectNoSecrets(r);
   }, 30_000);
 
@@ -808,12 +814,20 @@ describe("start", () => {
     expect(r.code).toBe(0);
     expect(writes(r)).toEqual([ANNOTATE, SCALE, SES_ANNOTATE, SES_SCALE]);
     expect(r.unmatched).toEqual([]);
-    expect(r.json.body.split("\n").slice(0, 3)).toEqual(["켜짐: supervisor, session 준비된 파드 있음", `대상: 문맥 ${CTX}, 켤 대상 olive-control/supervisor, olive-session/session`, "쓴 것: 표식 olive-control, replicas 0 → 1 supervisor, 표식 olive-session, replicas 0 → 1 session"]);
+    expect(r.json.body.split("\n").slice(0, 3)).toEqual([`켜짐: supervisor${diag(", diagnosis")}, session 준비된 파드 있음`, `대상: 문맥 ${CTX}, 켤 대상 olive-control/supervisor${diag(", olive-diagnosis/executor")}, olive-session/session`, "쓴 것: 표식 olive-control, replicas 0 → 1 supervisor, 표식 olive-session, replicas 0 → 1 session"]);
     expect(r.json.body).not.toContain("건너뜀");
     // 세션 파드가 아직 준비 전이면 3이고 그 대상을 이름으로 말한다.
     const waiting = await runCli(["olive", "start", "--apply", "--json"], startWorld({ session: sessionOn({ dep: [depOf(SES, 0), depOf(SES, 1, false)] }) }));
     expect([waiting.code, waiting.json.body.split("\n")[0]]).toEqual([3, "켜 둠(replicas 1, 표식 있음). 파드는 아직 준비 전이다(session)"]);
   }, 60_000);
+
+  test("start --apply: 꺼진 진단 실행기는 대상 표에서 start: true일 때만 켜고, 감독 다음에 쓴다", async () => {
+    const diagnosis = { ns: [nsDocOf(DIAG), nsDocOf(DIAG, "true")], dep: [depOf(DIAG, 0), depOf(DIAG, 1, true)] };
+    const r = await runCli(["olive", "start", "--apply", "--json"], startWorld({ diagnosis }));
+    expect(r.code).toBe(0);
+    expect(writes(r)).toEqual([ANNOTATE, SCALE, ...(DIAG_STARTABLE ? [kubectlArgv(annotateArgsOf(DIAG)), kubectlArgv(scaleArgsOf(DIAG))] : [])]);
+    expect(r.unmatched).toEqual([]);
+  }, 30_000);
 
   test("start plan: 세션을 켠 클러스터의 계획에 세션 줄이 있고, 끈 클러스터의 계획은 건너뜀을 말한다", async () => {
     const on = await runCli(["olive", "start", "--json"], startWorld({ session: sessionOn() }));
@@ -834,7 +848,7 @@ describe("start", () => {
     expect(r.json.body).toContain(SKIP_LINE);
     // 이미 켜 둔 감독만 있으면 쓸 것이 없다(세션 없음을 미완으로 보지 않는다).
     const same = await runCli(["olive", "start", "--json"], startWorld({ ns: [nsDoc("true")], dep: [dep(1, true)] }));
-    expect([same.code, same.json.body.split("\n")[0]]).toEqual([0, "이미 켜 둠: 쓸 것 없음. supervisor replicas 1, 준비된 파드 있음"]);
+    expect([same.code, same.json.body.split("\n")[0]]).toEqual([0, `이미 켜 둠: 쓸 것 없음. supervisor replicas 1, 준비된 파드 있음${diag(", diagnosis replicas 1, 준비된 파드 있음")}`]);
   }, 30_000);
 
   test("start --apply: 세션 네임스페이스가 있는데 Deployment가 없거나 지우는 중이면 건너뛰지 않고 아무것도 쓰지 않는다", async () => {
@@ -915,7 +929,7 @@ describe("start", () => {
 
   test("start --only: 받는 값은 대상 표의 start: true 줄이고 start: false 줄은 모두 거절한다", async () => {
     const table = oliveTargets();
-    expect(table.filter((t) => t.start).map((t) => t.id)).toEqual(["supervisor", "session"]);
+    expect(table.filter((t) => t.start).map((t) => t.id)).toEqual(["supervisor", ...(DIAG_STARTABLE ? ["diagnosis"] : []), "session"]);
     for (const t of table) {
       if (t.start) expect([t.id, pickStart(t.id)]).toEqual([t.id, t.id]);
       else expect(() => pickStart(t.id)).toThrow(`--only ${t.id}: 켤 수 있는 대상이 아니다`);
@@ -924,10 +938,10 @@ describe("start", () => {
   });
 
   test("start --only: 대상 표에 없는 이름, start: false 대상, start 밖의 동작은 클러스터를 읽기 전에 서로 다른 사용법 오류다", async () => {
-    const STARTABLE = "켤 수 있는 대상: supervisor, session";
+    const STARTABLE = `켤 수 있는 대상: supervisor${diag(", diagnosis")}, session`;
     const rows: [string[], string][] = [
       [["start", "--only", "no-such-target"], `--only: 대상 표에 없는 이름이다(${STARTABLE})`],
-      [["start", "--only", "diagnosis", "--apply"], `--only diagnosis: 켤 수 있는 대상이 아니다(대상 표에서 start: false). ${STARTABLE}`],
+      [["start", "--only", "reader", "--apply"], `--only reader: 켤 수 있는 대상이 아니다(대상 표에서 start: false). ${STARTABLE}`],
       [["start", "--only", "writer"], `--only writer: 켤 수 있는 대상이 아니다(대상 표에서 start: false). ${STARTABLE}`],
       [["status", "--only", "session"], "--only는 start에만 준다"],
       [["stop", "on", "--only", "session", "--apply"], "--only는 start에만 준다"],
