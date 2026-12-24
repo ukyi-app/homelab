@@ -93,7 +93,7 @@
   },
   "type": "object",
   "additionalProperties": false,
-  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "workerExecutors", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "observationRelay", "externalSecrets"],
+  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "workerExecutors", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "observationRelay", "diagnosis", "externalSecrets"],
   "if": {
     "required": ["pki"],
     "properties": { "pki": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } }
@@ -455,6 +455,54 @@
           }
         },
         "resources": { "$ref": "#/definitions/resources" }
+      }
+    },
+    "diagnosis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "image", "profileRevision", "resources", "fetch", "egress"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repository", "digest"],
+          "properties": {
+            "repository": { "const": "ghcr.io/ukyi-app/olive-diagnosis" },
+            "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" }
+          }
+        },
+        "profileRevision": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+        "resources": { "$ref": "#/definitions/summedResources" },
+        "fetch": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["resources", "claude"],
+          "properties": {
+            "resources": { "$ref": "#/definitions/resources" },
+            "claude": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["version", "sha256", "size"],
+              "properties": {
+                "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+                "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                "size": { "type": "integer", "minimum": 1, "maximum": 400000000 }
+              }
+            }
+          }
+        },
+        "egress": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["clusterIP", "port", "releasePort", "allowedDomains"],
+          "properties": {
+            "clusterIP": { "$ref": "#/definitions/staticClusterIP" },
+            "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+            "releasePort": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+            "allowedDomains": { "$ref": "#/properties/sessionEgress/properties/allowedDomains" }
+          }
+        }
       }
     },
     "externalSecrets": {

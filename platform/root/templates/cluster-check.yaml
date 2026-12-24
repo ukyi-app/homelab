@@ -159,6 +159,16 @@ digest 꼴은 값을 받는 차트의 values.schema.json이 본다. */}}
 {{- if and $observationRelay (not $oliveOn) }}
 {{- fail (printf "cluster.olive.observationRelay는 cluster.olive.enabled가 true일 때만 켠다(지금 %v)" $oliveOn) }}
 {{- end }}
+{{- /* templates/olive.yaml이 참·거짓으로만 읽어 문자열 "false"가 진단 역할을 켠다. 그래서 bool만 받는다.
+진단은 클러스터를 관측 중계로만 보고, 바꿀 작업자 실행기가 있어야 한다. 그 목록에 진단이 들었는지는 targets.yaml을 읽는 차트
+(platform/olive/templates/_helpers.tpl olive.diagnosis.enabled)가 본다. */}}
+{{- $diagnosis := dig "olive" "diagnosis" false $cluster }}
+{{- if not (kindIs "bool" $diagnosis) }}
+{{- fail (printf "cluster.olive.diagnosis는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $diagnosis (kindOf $diagnosis)) }}
+{{- end }}
+{{- if and $diagnosis (not (and $oliveOn $observationRelay $workerExecutors)) }}
+{{- fail (printf "cluster.olive.diagnosis는 cluster.olive.enabled·observationRelay가 true이고 workerExecutors에 진단 실행기가 있을 때만 켠다(지금 %v, %v, %v)" $oliveOn $observationRelay $workerExecutors) }}
+{{- end }}
 {{- $frontDoor := dig "olive" "frontDoor" false $cluster }}
 {{- if not (kindIs "bool" $frontDoor) }}
 {{- fail (printf "cluster.olive.frontDoor는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $frontDoor (kindOf $frontDoor)) }}

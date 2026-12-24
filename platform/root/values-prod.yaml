@@ -156,6 +156,10 @@ cluster:
   # observationRelay: 진단 작업자가 클러스터를 읽는 관측 중계(platform/olive/values.yaml observationRelay). true면 올리브 차트가 ns olive-observation에
   #   읽기 토큰을 쥔 파드 하나를, observability에 vmauth 허용을 낸다. enabled가 true일 때만 켠다(templates/cluster-check.yaml). 따옴표 없는 true·false만 받는다.
   #   켜기 전 조건: 이 클러스터의 olive 이미지가 중계 진입점을 담은 판이다(platform/olive/values.yaml observationRelay의 함정).
+  # diagnosis: 진단 역할의 실제 모양(platform/olive/values.yaml diagnosis). true면 진단 실행기가 모델이 도는 이미지·프로필로 바뀌고 전용 출구 프록시가 뜬다.
+  #   enabled·observationRelay가 true이고 workerExecutors에 diagnosis가 있을 때만 켠다. 따옴표 없는 true·false만 받는다(templates/cluster-check.yaml).
+  #   켜면 roleImages·roleProfiles의 diagnosis 칸은 쓰지 않는다. 켜기 전 조건: 차트의 diagnosis.image.digest가 채워져 있다(비면 olive 렌더가 멈춘다).
+  #   함정: 함께 켠 다른 실행기의 프로필 revision이 diagnosis.profileRevision과 다르면 CI가 거절한다(감독은 기대 revision을 하나만 쓴다).
   olive:
     enabled: true
     pki:
@@ -205,6 +209,7 @@ cluster:
     ledgerCopy: false
     ledgerCopyBucket: homelab-olive-ledger
     observationRelay: false
+    diagnosis: false
 
   # 복구 동안 이 클러스터에서만 앱과 영속 Valkey를 멈추는 값(values-vm.yaml의 같은 블록에 쓰는 법).
   # 운영은 비워 둔다. 빈 값이면 root가 ApplicationSet에 넘기지 않아 렌더가 이 블록이 없을 때와 같다.
