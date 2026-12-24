@@ -493,6 +493,36 @@ app.kubernetes.io/part-of: olive
 {{- define "olive.ledgerCopy.trustDir" -}}/run/olive/trust{{- end }}
 {{- define "olive.ledgerCopy.r2Dir" -}}/run/olive/r2{{- end }}
 
+{{/*
+관측 중계(values.yaml observationRelay, templates/observation-relay.yaml). ns·이름은 값이 아니다(CI olive-observation-relay·readonly-rbac이 같은 이름을 본다).
+라벨의 component는 targets.yaml kind와 겹치지 않는 값이라 실행 대상 라벨(olive.selectorLabels)로 고르는 정책에 섞이지 않는다.
+apiDir에는 projected 토큰과 API 서버 CA가 붙는다.
+*/}}
+{{- define "olive.observationRelay.namespace" -}}olive-observation{{- end }}
+{{- define "olive.observationRelay.name" -}}observation-relay{{- end }}
+{{- define "olive.observationRelay.clusterRole" -}}olive-observation-relay{{- end }}
+{{- define "olive.observationRelay.vmauthName" -}}olive-observation-vmauth{{- end }}
+{{- define "olive.observationRelay.apiDir" -}}/run/olive/kubernetes-api{{- end }}
+{{- define "olive.observationRelay.labels" -}}
+app.kubernetes.io/name: olive
+app.kubernetes.io/component: observation-relay
+app.kubernetes.io/part-of: olive
+{{- end }}
+
+{{/*
+진단 역할을 맡은 실행기 한 줄(targets.yaml role diagnosis). workerExecutors로 껐는지와 상관없이 표에서 읽는다. 관측 중계의 ingress가 이 줄의
+ns와 olive.selectorLabels만 받는다. 하나가 아니면 렌더를 멈춘다.
+*/}}
+{{- define "olive.diagnosisTarget" -}}
+{{- $doc := .Files.Get "targets.yaml" | fromYaml -}}
+{{- $rows := list -}}
+{{- range $doc.targets }}{{ if and (eq (toString .kind) "executor") (eq (toString .role) "diagnosis") }}{{ $rows = append $rows . }}{{ end }}{{ end -}}
+{{- if ne (len $rows) 1 -}}
+{{- fail (printf "targets.yaml: observationRelay needs exactly one executor target with role diagnosis, got %d" (len $rows)) -}}
+{{- end -}}
+{{- toYaml (first $rows) -}}
+{{- end }}
+
 {{/* 감독 인증서의 DNS SAN. 받는 값: 대상 한 줄. */}}
 {{- define "olive.pki.dnsName" -}}
 supervisor.{{ .namespace }}.svc

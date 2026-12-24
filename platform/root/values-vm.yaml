@@ -114,6 +114,7 @@ cluster:
   #   받지 않는다. 그 줄은 세션 파드를 띄우는 때 넣고, 이 넷을 끄는 PR보다 먼저 뺀다(대상 표에 세션 자리 없이 줄만 남으면 감독이 93으로 끝난다).
   # ledgerCopy·ledgerCopyBucket(values-prod.yaml 주석): 켜기 전 조건(VM 버킷·토큰, Infisical(dev) 키 셋)을 채우는 PR이 켠다.
   #   운영 버킷과 나눈다(시험 장부 사본이 운영 사본 목록에 섞이지 않게, DB 백업의 homelab-backups-vm과 같은 이유).
+  # observationRelay(values-prod.yaml 주석): 켜는 PR이 이미지 조건을 채운 뒤 켠다.
   olive:
     enabled: true
     pki:
@@ -188,6 +189,7 @@ cluster:
       -----END PUBLIC KEY-----
     ledgerCopy: false
     ledgerCopyBucket: homelab-olive-ledger-vm
+    observationRelay: false
 
   # 복구 동안 이 클러스터에서만 앱과 영속 Valkey를 멈춘다(restore.md 3절, 설계 C.6.4). 평소에는 빈 값이다.
   # apps/·data/의 values는 운영과 VM이 함께 읽어, VM 복구 PR이 거기에 suspended·running을 적으면 운영 앱도 멈춘다.

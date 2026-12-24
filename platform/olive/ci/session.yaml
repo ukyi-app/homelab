@@ -51,6 +51,11 @@ supervisor:
 # 세션 파드의 바깥 길(세션은 출구 프록시 없이 켜지지 않는다).
 sessionEgress:
   enabled: true
+observationRelay:
+  enabled: true
+  kubernetesApi:
+    endpointCIDRs:
+      - 192.0.2.10/32
 session:
   enabled: true
   profileRevision: ci-session-profile
