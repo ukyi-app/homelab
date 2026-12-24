@@ -1,0 +1,7 @@
+# expect: fail
+# cluster: vm
+# match: cluster.observability.oliveWorkerAlerts는 true 또는 false다
+# 따옴표를 붙인 "false"는 문자열이라 끄려던 덧씌움이 켜진 채 남는다.
+cluster:
+  observability:
+    oliveWorkerAlerts: "false"

@@ -1,0 +1,201 @@
+# vector.yaml의 olive_watch·olive_metrics 시험. ci에는 vector 바이너리가 없어 이 파일을 돌리지 않는다. 그 두 변환이나 vector 이미지를 바꾸는 PR은
+# 저장소 최상위에서 아래를 돌려 출력을 PR에 붙인다. 이미지는 vector.yaml(DaemonSet)의 digest를 그대로 쓴다.
+#   img="$(sed -n 's/^ *image: *//p' platform/observability/stack/vector.yaml)"
+#   podman run --rm --network none -v "$PWD/platform/observability/stack/vector:/c:ro" "$img" test /c/vector-olive.yaml /c/olive-watch.test.yaml
+# 정상·묶임·끊김의 세 줄은 olive 저장소의 시험(test/supervisor/runtime/boot-worker-watch.test.ts)이 글자로 고정한 예문과 같아야 한다.
+tests:
+  - name: 정상 줄
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: worker_watch target=diagnosis linked=1 held_s=0"
+    outputs:
+      - extract_from: olive_watch
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(keys(.), ["held", "linked", "timestamp"])
+              assert_eq!(.linked, 1)
+              assert_eq!(.held, 0)
+  - name: 묶임 줄
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: worker_watch target=diagnosis linked=1 held_s=1860"
+    outputs:
+      - extract_from: olive_watch
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(keys(.), ["held", "linked", "timestamp"])
+              assert_eq!(.linked, 1)
+              assert_eq!(.held, 1860)
+  - name: 끊김 줄
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: worker_watch target=diagnosis linked=0 held_s=0"
+    outputs:
+      - extract_from: olive_watch
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(keys(.), ["held", "linked", "timestamp"])
+              assert_eq!(.linked, 0)
+              assert_eq!(.held, 0)
+  - name: 지표의 이름과 라벨은 정해 둔 글자뿐이다
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: worker_watch target=diagnosis linked=0 held_s=1860"
+    outputs:
+      - extract_from: olive_metrics
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.name, "worker_linked")
+              assert_eq!(.namespace, "olive_supervisor")
+              assert_eq!(.kind, "absolute")
+              assert_eq!(.type, "gauge")
+              assert_eq!(.tags, {"target": "diagnosis"})
+          - type: vrl
+            source: |
+              assert_eq!(.name, "worker_held_seconds")
+              assert_eq!(.namespace, "olive_supervisor")
+              assert_eq!(.kind, "absolute")
+              assert_eq!(.type, "gauge")
+              assert!(!exists(.tags))
+  - name: 100초 묵은 줄은 받는다
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": from_unix_timestamp!(to_unix_timestamp(now()) - 100)}
+          .message = "olive supervisor: worker_watch target=diagnosis linked=1 held_s=0"
+    outputs:
+      - extract_from: olive_watch
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(keys(.), ["held", "linked", "timestamp"])
+              assert_eq!(.linked, 1)
+              assert_eq!(.held, 0)
+  - name: 밀린 줄(130초)은 버린다
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": from_unix_timestamp!(to_unix_timestamp(now()) - 130)}
+          .message = "olive supervisor: worker_watch target=diagnosis linked=1 held_s=0"
+    no_outputs_from: [olive_watch]
+  - name: 다른 네임스페이스가 같은 줄을 찍어도 버린다
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-diagnosis", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: worker_watch target=diagnosis linked=1 held_s=0"
+    no_outputs_from: [olive_watch]
+  - name: 같은 네임스페이스의 다른 컨테이너가 같은 줄을 찍어도 버린다
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "relay", "timestamp": now()}
+          .message = "olive supervisor: worker_watch target=diagnosis linked=1 held_s=0"
+    no_outputs_from: [olive_watch]
+  - name: 다른 대상의 줄은 버린다
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: worker_watch target=reader linked=1 held_s=0"
+    no_outputs_from: [olive_watch]
+  - name: 음수는 버린다
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: worker_watch target=diagnosis linked=1 held_s=-5"
+    no_outputs_from: [olive_watch]
+  - name: 칸의 값이 0과 1 밖이면 버린다
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: worker_watch target=diagnosis linked=2 held_s=0"
+    no_outputs_from: [olive_watch]
+  - name: 자릿수가 넘치면 버린다
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: worker_watch target=diagnosis linked=1 held_s=1234567890"
+    no_outputs_from: [olive_watch]
+  - name: 뒤에 다른 글이 붙으면 버린다
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: worker_watch target=diagnosis linked=1 held_s=0 reason=text"
+    no_outputs_from: [olive_watch]
+  - name: 앞에 다른 글이 붙으면 버린다
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "note olive supervisor: worker_watch target=diagnosis linked=1 held_s=0"
+    no_outputs_from: [olive_watch]
+  - name: 감독의 다른 줄은 버린다
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: worker_executors missing=diagnosis"
+    no_outputs_from: [olive_watch]
+  - name: 깨진 JSON은 버린다
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "{\"level\":\"info\",\"msg\":\"cut"
+    no_outputs_from: [olive_watch]
+  - name: 글이 없는 줄은 버린다
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+    no_outputs_from: [olive_watch]
+  - name: 글이 문자열이 아니면 버린다
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = {"nested": 1}
+    no_outputs_from: [olive_watch]
+  - name: 시각이 없는 줄은 버린다
+    inputs:
+      - insert_at: olive_watch
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor"}
+          .message = "olive supervisor: worker_watch target=diagnosis linked=1 held_s=0"
+    no_outputs_from: [olive_watch]

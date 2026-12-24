@@ -1,0 +1,5 @@
+# match: OliveWorkerDetached가 읽는 olive_supervisor_worker_linked의 라벨 target가
+# 라벨 값이 갈라지면 끊김은 조용하고 줄 없음이 거짓으로 운다.
+vector:
+  - from: "target: diagnosis"
+    to: "target: diag"

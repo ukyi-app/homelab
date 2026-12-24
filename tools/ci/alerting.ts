@@ -12,6 +12,12 @@ const AM_CONFIG = `${STACK}/alertmanager/alertmanager.yml`;
 const RUNBOOK_BASE = "https://github.com/ukyi-app/homelab/blob/main/";
 
 const OLIVE_RULE_FILE = `${RULES}/olive.yaml`;
+// olive_self 라벨을 다는 규칙 파일은 이 둘뿐이다. 검사는 두 파일을 YAML 문서 둘로 이어 함께 본다.
+const OLIVE_RULE_FILES = [OLIVE_RULE_FILE, `${RULES}/olive-worker.yaml`];
+// stack 위에서 올리브 작업자 경보를 덧씌우는 kustomization(그 파일 머리 주석)과, 그것이 stack의 vector.yaml 대신 넣는 설정.
+const OVERLAY = dirname(STACK);
+const VECTOR_BASE = `${STACK}/vector/vector.yaml`;
+const VECTOR_OLIVE = `${STACK}/vector/vector-olive.yaml`;
 const OLIVE_ALERT_FIXTURES = "tools/ci/fixtures/alerting/*.yaml";
 const OLIVE_MARKER_LABEL = "annotation_homelab_ukyi_app_olive_started";
 const OLIVE_LOCK_NAME = "olive-stop";
@@ -22,6 +28,10 @@ type Rule = { alert?: string; record?: string; expr?: string; labels?: Record<st
 type RuleFile = { groups?: { name: string; labels?: Record<string, string>; rules?: Rule[] }[] };
 type TestFile = { rule_files?: string[]; tests?: { alert_rule_test?: { alertname: string; exp_alerts?: unknown[] }[] }[] };
 type Matcher = { op: string; value: string };
+type VectorConfig = {
+  transforms: Record<string, { type?: string; metrics?: { name?: string; namespace?: string; tags?: Record<string, string> }[] }>;
+  sinks: Record<string, Record<string, unknown>>;
+};
 
 // 연산자까지 읽는다. =~가 =로 바뀌면 값은 같아 보여도 실제 파드 이름에 맞지 않아 경보가 조용해진다.
 function selectors(expr: string, metric: string): Record<string, Matcher>[] {
@@ -31,7 +41,7 @@ const val = (m?: Matcher) => m?.value ?? "";
 const is = (m: Matcher | undefined, op: string, value: string) => m?.op === op && m.value === value;
 
 // 경보의 대상과 targets.yaml이 어긋나면 정지·꺼짐을 놓치거나 정지 대상이 아닌 파드로 거짓 경보가 난다.
-export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others: { file: string; text: string }[]): Violation[] {
+export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others: { file: string; text: string }[], vectorText: string): Violation[] {
   const out: Violation[] = [];
   const bad = (message: string) => out.push({ rule: "olive-alert-targets", where: OLIVE_RULE_FILE, message });
   const same = (what: string, got: Set<string>, want: Set<string>) => {
@@ -50,8 +60,8 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
   for (const o of others) {
     for (const g of groupsOf(o.text)) {
       // vmalert는 그룹 공통 라벨을 규칙마다 합친다. 그룹에 달아도 그 경보들이 봇 receiver를 건너뛴다.
-      if (g.labels?.olive_self !== undefined) out.push({ rule: "olive-alert-targets", where: o.file, message: `규칙 그룹 ${g.name}의 공통 olive_self 라벨은 쓸 수 없다. ${OLIVE_RULE_FILE}의 경보만 단다` });
-      for (const r of g.rules ?? []) if (r.labels?.olive_self !== undefined) out.push({ rule: "olive-alert-targets", where: o.file, message: `${r.alert}의 olive_self 라벨은 ${OLIVE_RULE_FILE}의 경보만 단다` });
+      if (g.labels?.olive_self !== undefined) out.push({ rule: "olive-alert-targets", where: o.file, message: `규칙 그룹 ${g.name}의 공통 olive_self 라벨은 쓸 수 없다. ${OLIVE_RULE_FILES.join(", ")}의 경보만 단다` });
+      for (const r of g.rules ?? []) if (r.labels?.olive_self !== undefined) out.push({ rule: "olive-alert-targets", where: o.file, message: `${r.alert}의 olive_self 라벨은 ${OLIVE_RULE_FILES.join(", ")}의 경보만 단다` });
     }
   }
 
@@ -82,8 +92,42 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
   same("OliveStopEngaged의 네임스페이스", new Set(locks.flatMap((l) => val(l.namespace).split("|"))), new Set(stoppable.map((t) => t.namespace)));
   for (const l of locks) if (l.namespace?.op !== "=~") bad("OliveStopEngaged의 네임스페이스는 =~로 맞춰야 한다");
 
-  // 세 경보가 자물쇠를 같은 조건으로 봐야 한다. 하나만 넓으면 CLI가 자물쇠로 인정하지 않는 quota가 꺼짐을 가리거나 정지로 알려진다.
-  for (const name of ["OliveDownWhileEnabled", "OlivePodsUpWhileStopped", "OliveStopEngaged"]) {
+  // 작업자 경보가 보는 Deployment와 자물쇠 네임스페이스. 이름이 어긋나면 셋이 켠 클러스터에서도 조용하다.
+  const [sup, diag] = ["supervisor", "diagnosis"].map((id) => targets.find((t) => t.id === id) ?? { namespace: `(${id} 줄 없음)`, deployment: "" });
+  const SPEC = "kube_deployment_spec_replicas";
+  const READY = "kube_deployment_status_replicas_ready";
+  const workerSees: Record<string, string[]> = {
+    OliveWorkerSlotStuck: [`${SPEC} ${pair(diag)}`],
+    OliveWorkerDetached: [`${READY} ${pair(diag)}`],
+    OliveWorkerWatchMissing: [`${SPEC} ${pair(diag)}`, `${READY} ${pair(sup)}`],
+  };
+  for (const [name, want] of Object.entries(workerSees)) {
+    const e = expr(name);
+    const got = [SPEC, READY].flatMap((metric) => selectors(e, metric).map((s) => {
+      if (s.namespace?.op !== "=" || s.deployment?.op !== "=") bad(`${name}의 ${metric} 선택자는 네임스페이스와 Deployment를 =로 맞춰야 한다`);
+      return `${metric} ${val(s.namespace)}/${val(s.deployment)}`;
+    }));
+    same(`${name}가 보는 Deployment`, new Set(got), new Set(want));
+    const lock = selectors(e, "kube_resourcequota").filter((l) => is(l.resource, "=", "pods"));
+    same(`${name}의 자물쇠 네임스페이스`, new Set(lock.flatMap((l) => val(l.namespace).split("|"))), new Set([sup.namespace, diag.namespace]));
+    for (const l of lock) if (l.namespace?.op !== "=~") bad(`${name}의 자물쇠 네임스페이스는 =~로 맞춰야 한다`);
+  }
+
+  // 규칙이 읽는 지표를 vector가 그 이름과 라벨로 내야 한다. 갈라지면 묶임·끊김 경보가 조용해진다.
+  const made = new Map<string, Record<string, string>>();
+  for (const t of Object.values((parseAll(vectorText)[0] as VectorConfig).transforms)) {
+    if (t.type === "log_to_metric") for (const m of t.metrics ?? []) made.set(`${m.namespace}_${m.name}`, m.tags ?? {});
+  }
+  for (const r of rules) {
+    for (const metric of new Set([...(r.expr ?? "").matchAll(/\bolive_supervisor_[a-z_]+/g)].map((m) => m[0]))) {
+      const tags = made.get(metric);
+      if (!tags) bad(`${r.alert}가 읽는 ${metric}를 ${VECTOR_OLIVE}가 내지 않는다`);
+      else for (const s of selectors(r.expr ?? "", metric)) for (const [k, m] of Object.entries(s)) if (!is(m, "=", tags[k])) bad(`${r.alert}가 읽는 ${metric}의 라벨 ${k}가 ${VECTOR_OLIVE}와 다르다`);
+    }
+  }
+
+  // 올리브 경보는 자물쇠를 모두 같은 조건으로 봐야 한다. 하나만 넓으면 CLI가 자물쇠로 인정하지 않는 quota가 경보를 가리거나 정지로 알려진다.
+  for (const name of ["OliveDownWhileEnabled", "OlivePodsUpWhileStopped", "OliveStopEngaged", ...Object.keys(workerSees)]) {
     const e = expr(name);
     if (!selectors(e, "kube_resourcequota").some((s) => is(s.resourcequota, "=", OLIVE_LOCK_NAME) && is(s.resource, "!=", "pods") && is(s.type, "=", "hard"))) bad(`${name}의 자물쇠 판정은 pods 밖의 hard 자원이 있는 quota를 빼야 한다`);
     if (!selectors(e, "kube_resourcequota_labels").some((s) => is(s.resourcequota, "=", OLIVE_LOCK_NAME) && is(s[OLIVE_LOCK_OWNER_LABEL], "!=", OLIVE_LOCK_OWNER_VALUE))) bad(`${name}의 자물쇠 판정은 소유 라벨이 다른 quota를 빼야 한다`);
@@ -91,25 +135,40 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
   return out;
 }
 
-// 음성 fixture: 실제 규칙 파일에 replace를 얹거나 other 규칙 파일을 더하면 # match:의 위반이 나야 한다.
-function checkOliveAlertFixtures(oliveText: string, rawTargets: unknown): Violation[] {
+// vector-olive.yaml은 vector.yaml의 사본에 올리브 변환 둘과 metrics 출구의 설정을 더한 것이다. 그 밖이 다르면 덧씌운 클러스터의 로그 저장이
+// 다른 클러스터와 달라진다.
+export function checkVectorCopy(baseText: string, oliveText: string): Violation[] {
+  const base = parseAll(baseText)[0] as VectorConfig;
+  const copy = parseAll(oliveText)[0] as VectorConfig;
+  delete copy.transforms.olive_watch;
+  delete copy.transforms.olive_metrics;
+  const m = copy.sinks.metrics;
+  m.inputs = (m.inputs as string[]).filter((i) => i !== "olive_metrics");
+  delete m.flush_period_secs;
+  delete m.buffer;
+  if (Bun.deepEquals(base, copy, true)) return [];
+  return [{ rule: "vector-copy", where: VECTOR_OLIVE, message: `올리브 변환과 metrics 출구 밖이 ${VECTOR_BASE}와 다르다` }];
+}
+
+// 음성 fixture: 실제 규칙 파일에 replace를, vector-olive.yaml에 vector를 얹거나 other 규칙 파일을 더하면 # match:의 위반이 나야 한다.
+function checkOliveAlertFixtures(oliveText: string, rawTargets: unknown, vectorBase: string, vectorText: string): Violation[] {
   const out: Violation[] = [];
   const files = gitFiles(OLIVE_ALERT_FIXTURES);
   if (files.length === 0) out.push({ rule: "fixture", where: OLIVE_ALERT_FIXTURES, message: "음성 fixture가 없다" });
   for (const f of files) {
     const text = readText(f);
     const match = text.match(/^# match: (.+)$/m)?.[1].trim();
-    const doc = parseAll(text)[0] as { replace?: { from: string; to: string }[]; other?: string };
+    const doc = parseAll(text)[0] as { replace?: { from: string; to: string }[]; vector?: { from: string; to: string }[]; other?: string };
     if (!match) {
       out.push({ rule: "fixture", where: f, message: "머리 주석 # match:가 필요하다" });
       continue;
     }
-    let mutated = oliveText;
-    for (const r of doc.replace ?? []) {
-      if (!mutated.includes(r.from)) out.push({ rule: "fixture", where: f, message: `규칙 파일에 없는 문자열이다: ${r.from}` });
-      mutated = mutated.replace(r.from, () => r.to);
-    }
-    const got = checkOliveAlerts(mutated, rawTargets, doc.other ? [{ file: f, text: doc.other }] : []);
+    const mutate = (text: string, edits: { from: string; to: string }[] = []) => edits.reduce((s, r) => {
+      if (!s.includes(r.from)) out.push({ rule: "fixture", where: f, message: `원본에 없는 문자열이다: ${r.from}` });
+      return s.replace(r.from, () => r.to);
+    }, text);
+    const vector = mutate(vectorText, doc.vector);
+    const got = [...checkOliveAlerts(mutate(oliveText, doc.replace), rawTargets, doc.other ? [{ file: f, text: doc.other }] : [], vector), ...checkVectorCopy(vectorBase, vector)];
     if (!got.some((v) => v.message.includes(match))) out.push({ rule: "fixture", where: f, message: `기대한 위반이 나지 않았다(나온 것: ${got.map((v) => v.message).join(" / ") || "없음"})` });
   }
   return out;
@@ -148,12 +207,12 @@ export function checkAlerting(): Violation[] {
   if (ruleFiles.length === 0) out.push({ rule: "alert-rules", where: RULES, message: "룰 파일이 0개다(L40)" });
   if (testFiles.length === 0) out.push({ rule: "alert-rules", where: TESTS, message: "단위 시험 파일이 0개다(L40)" });
 
-  // kustomization의 vmalert-rules 목록과 rules/ 파일이 같아야 한다. 빠진 파일은 시험만 통과하고 배포되지 않는다.
-  const kust = parseAll(readText(`${STACK}/kustomization.yaml`))[0];
-  const listed: string[] = (kust.configMapGenerator ?? []).find((g: { name: string }) => g.name === "vmalert-rules")?.files ?? [];
-  const want = ruleFiles.map((f) => f.slice(STACK.length + 1)).sort();
-  if (JSON.stringify([...listed].sort()) !== JSON.stringify(want)) {
-    out.push({ rule: "alert-rules", where: `${STACK}/kustomization.yaml`, message: `vmalert-rules 목록(${listed.join(", ")})이 ${RULES}의 파일(${want.join(", ")})과 다르다` });
+  // stack과 그 덧씌움의 vmalert-rules 목록을 합치면 rules/ 파일과 같아야 한다. 빠진 파일은 시험만 통과하고 배포되지 않는다.
+  const listedIn = (dir: string): string[] =>
+    ((parseAll(readText(`${dir}/kustomization.yaml`))[0].configMapGenerator ?? []).find((g: { name: string }) => g.name === "vmalert-rules")?.files ?? []).map((f: string) => `${dir}/${f}`);
+  const listed = [STACK, OVERLAY].flatMap(listedIn).sort();
+  if (JSON.stringify(listed) !== JSON.stringify(ruleFiles)) {
+    out.push({ rule: "alert-rules", where: `${STACK}/kustomization.yaml`, message: `vmalert-rules 목록(${listed.join(", ")})이 ${RULES}의 파일(${ruleFiles.join(", ")})과 다르다` });
   }
 
   out.push(...checkKubeStateMetrics(readText(KSM_FILE)));
@@ -186,10 +245,12 @@ export function checkAlerting(): Violation[] {
   for (const [name, f] of alerts) if (!fired.has(name)) out.push({ rule: "alert-rules", where: f, message: `경보 ${name}의 발화 시험이 없다(${TESTS})` });
   for (const f of ruleFiles) if (!testedRuleFiles.has(f)) out.push({ rule: "alert-rules", where: f, message: `어느 시험의 rule_files에도 없다` });
 
-  const oliveText = readText(OLIVE_RULE_FILE);
+  const oliveText = OLIVE_RULE_FILES.map(readText).join("\n---\n");
+  const [vectorBase, vectorOlive] = [VECTOR_BASE, VECTOR_OLIVE].map(readText);
   const oliveTargets = readOliveTargets();
-  out.push(...checkOliveAlerts(oliveText, oliveTargets, ruleFiles.filter((f) => f !== OLIVE_RULE_FILE).map((f) => ({ file: f, text: readText(f) }))));
-  out.push(...checkOliveAlertFixtures(oliveText, oliveTargets));
+  out.push(...checkOliveAlerts(oliveText, oliveTargets, ruleFiles.filter((f) => !OLIVE_RULE_FILES.includes(f)).map((f) => ({ file: f, text: readText(f) })), vectorOlive));
+  out.push(...checkVectorCopy(vectorBase, vectorOlive));
+  out.push(...checkOliveAlertFixtures(oliveText, oliveTargets, vectorBase, vectorOlive));
 
   // 시험 파일의 rule_files는 그 파일 기준 상대 경로라 tests 폴더에서 돌린다.
   const vt = run(["vmalert-tool-prod", "unittest", ...testFiles.flatMap((f) => ["-files", basename(f)])], { cwd: join(ROOT, TESTS) });
@@ -217,6 +278,9 @@ export function checkAlerting(): Violation[] {
     [["alertname=OliveDownWhileEnabled", "severity=warning", "olive_self=true"], "telegram"],
     [["alertname=OlivePodsUpWhileStopped", "severity=critical", "olive_self=true"], "telegram"],
     [["alertname=OliveStopEngaged", "severity=info", "olive_self=true"], "telegram"],
+    [["alertname=OliveWorkerSlotStuck", "severity=warning", "olive_self=true"], "telegram"],
+    [["alertname=OliveWorkerDetached", "severity=warning", "olive_self=true"], "telegram"],
+    [["alertname=OliveWorkerWatchMissing", "severity=warning", "olive_self=true"], "telegram"],
     // 라벨 값이 다르면 올리브 route에 들지 않는다.
     [["alertname=OliveDownWhileEnabled", "severity=warning", "olive_self=false"], "bot,telegram"],
   ];

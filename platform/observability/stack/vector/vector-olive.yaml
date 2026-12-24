@@ -1,0 +1,76 @@
+data_dir: /var/lib/vector
+sources:
+  pods:
+    type: kubernetes_logs
+  internal:
+    type: internal_metrics
+transforms:
+  fields:
+    type: remap
+    inputs: [pods]
+    source: |
+      .namespace = .kubernetes.pod_namespace
+      .pod = .kubernetes.pod_name
+      .container = .kubernetes.container_name
+      del(.kubernetes)
+      del(.file)
+  # 올리브 감독이 1분마다 남기는 상태 줄(worker_watch)만 지표로 바꾼다. 경보는 vmalert/rules/olive-worker.yaml이다.
+  # fields의 출력을 따로 받는 갈래라 여기서 버리거나 실패한 줄도 victorialogs에는 그대로 저장된다.
+  # 다른 파드가 같은 글을 찍어도 지표가 되지 않게 네임스페이스와 컨테이너부터 본다. 줄 전체를 맞춰 다른 글이 섞인 줄은 버린다.
+  # 120초: vmsingle은 노출된 시각을 버리고 수집 시각으로 저장한다(honor_timestamps 기본 false). 밀린 줄을 내면 옛 값이 지금 값이 된다.
+  # 시험: vector/olive-watch.test.yaml(vector 바이너리가 없는 ci에서는 돌지 않는다. 돌리는 법은 그 파일 머리에 있다).
+  olive_watch:
+    type: remap
+    inputs: [fields]
+    drop_on_error: true
+    drop_on_abort: true
+    source: |
+      if .namespace != "olive-control" || .container != "supervisor" { abort }
+      at, err = to_unix_timestamp(.timestamp)
+      if err != null || to_unix_timestamp(now()) - at > 120 { abort }
+      line, err = parse_regex(.message, r'^olive supervisor: worker_watch target=diagnosis linked=(?P<linked>[01]) held_s=(?P<held>[0-9]{1,9})$')
+      if err != null { abort }
+      . = {"timestamp": .timestamp, "linked": to_int!(line.linked), "held": to_int!(line.held)}
+  # 라벨은 여기 적은 글자뿐이다. 줄에서 읽은 글을 라벨로 옮기지 않는다.
+  olive_metrics:
+    type: log_to_metric
+    inputs: [olive_watch]
+    metrics:
+      - type: gauge
+        field: linked
+        namespace: olive_supervisor
+        name: worker_linked
+        tags:
+          target: diagnosis
+      # 작업자 자리는 역할이 함께 쓰는 하나라 target을 달지 않는다.
+      - type: gauge
+        field: held
+        namespace: olive_supervisor
+        name: worker_held_seconds
+sinks:
+  victorialogs:
+    type: elasticsearch
+    inputs: [fields]
+    endpoints: ["http://victorialogs:9428/insert/elasticsearch"]
+    mode: bulk
+    api_version: v8
+    compression: gzip
+    healthcheck:
+      enabled: false
+    query:
+      _msg_field: message
+      _time_field: timestamp
+      _stream_fields: namespace,pod,container,stream
+  metrics:
+    type: prometheus_exporter
+    inputs: [internal, olive_metrics]
+    address: 0.0.0.0:9598
+    # 새 값이 이 시간 동안 없는 지표를 지운다. 지우는 일도 이 간격으로 돌아 감독의 줄이 끊기면 60~120초 뒤에 지표가 사라진다.
+    # 줄이 약 61초마다 와서 그 사이에 지표가 잠깐 빠질 수 있지만 경보 규칙의 5분 창이 잇는다. 늘리면 옛 값이 남아 OliveWorkerWatchMissing이 늦는다.
+    flush_period_secs: 60
+    # 이 출구가 밀려도 fields를 거쳐 victorialogs까지 막지 않게, 차면 새 지표를 버린다(기본값 block은 앞 단계를 세운다).
+    # 버린 값은 다음 표본이 메운다(internal은 누적값을 매초, 감독의 줄은 1분마다 다시 낸다). 10000은 internal이 매초 한꺼번에 내는 수보다 넉넉한 값이다.
+    buffer:
+      type: memory
+      max_events: 10000
+      when_full: drop_newest

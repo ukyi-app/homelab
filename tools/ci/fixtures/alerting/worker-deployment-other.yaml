@@ -1,0 +1,5 @@
+# match: OliveWorkerSlotStuck가 보는 Deployment의 kube_deployment_spec_replicas olive-reader/executor가
+# 다른 실행기의 replicas로 켜 둠을 보면 진단을 켜도 경보가 조용하다.
+replace:
+  - from: 'kube_deployment_spec_replicas{namespace="olive-diagnosis", deployment="executor"}'
+    to: 'kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"}'
