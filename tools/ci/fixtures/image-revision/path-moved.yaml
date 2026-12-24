@@ -1,0 +1,20 @@
+# 판의 자리가 비거나 옮겨져 글로 읽히지 않는다. 그대로 견주면 없음도 기준과 다른 값이라 늘 통과한다.
+want:
+  - 'platform/olive/values.yaml: session.profileRevision 값을 글로 읽지 못했다'
+before:
+  chart:
+    session:
+      profileRevision: session-a
+      body:
+        image:
+          digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  vm:
+    cluster:
+      olive:
+        imageDigests:
+          olive: ""
+          body: ""
+after:
+  chart:
+    session:
+      profileRevision: null
