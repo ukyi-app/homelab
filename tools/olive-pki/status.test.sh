@@ -220,13 +220,13 @@ trg commit -qam gens
 trg tag gens
 trg checkout -q test
 # m1: 발급 기관과 감독 leaf만 있고 신뢰 묶음이 빈 클러스터(운영 켜기의 첫 단계). ca-cert는 이 모양에서 쓴다.
-yq -i '.cluster.olive |= (.trustBundlePem = "" | .workerExecutors = false | .session = false | .sessionBody = false | .sessionTarget = false | .sessionEgress = false
+yq -i '.cluster.olive |= (.trustBundlePem = "" | .workerExecutors = false | .observationRelay = false | .diagnosis = false | .session = false | .sessionBody = false | .sessionTarget = false | .sessionEgress = false
   | .frontDoor = false | .frontDoorSigningPublicKeyPem = "" | .supervisorV2SigningPublicKeyPem = "")' "$TR/platform/root/values-vm.yaml"
 trg commit -qam m1
 trg tag m1
 trg checkout -q test
-# prodon: 운영 값에 test의 vm 올리브 값을 옮긴다(운영 렌더가 거절하는 시험용 스위치 test는 뺀다). Q 사례는 대상 고정만 보므로, 렌더가 녹화 응답과 맞기만 하면 된다.
-VMV=$TR/platform/root/values-vm.yaml yq -i 'load(strenv(VMV)) as $vm | .cluster.olive = ($vm.cluster.olive | del(.test)) | .cluster.certManagerApproverPolicy = $vm.cluster.certManagerApproverPolicy' \
+# prodon: 운영 값에 test의 vm 올리브 값을 옮긴다(운영 렌더가 거절하는 시험용 스위치 test는 빼고, 시험 클러스터 전용인 imageDigests는 비운다). Q 사례는 대상 고정만 보므로, 렌더가 녹화 응답과 맞기만 하면 된다.
+VMV=$TR/platform/root/values-vm.yaml yq -i 'load(strenv(VMV)) as $vm | .cluster.olive = ($vm.cluster.olive | del(.test) | .imageDigests = {"olive": "", "body": ""}) | .cluster.certManagerApproverPolicy = $vm.cluster.certManagerApproverPolicy' \
   "$TR/platform/root/values-prod.yaml"
 trg commit -qam prodon
 trg tag prodon

@@ -138,7 +138,7 @@ spec:
         - name: relay
           image: {{ include "olive.image" . }}
           command: ["bun", "src/main/observation-relay.ts"]
-          # 이름과 꼴의 원천은 ukyi-app/olive src/observation/settings.ts다. 하나라도 없거나 틀리면 120으로 끝난다.
+          # 이름과 꼴의 원천은 ukyi-app/olive src/observation/settings.ts다. 하나라도 없거나 틀리면 120으로 끝난다(OLIVE_OBSERVATION_LOGS_METRICS_URL은 빠져도 뜬다).
           # 함정: HTTPS_PROXY 같은 프록시 이름을 더하지 않는다. 토큰이 든 요청이 프록시로 가므로 중계가 뜨기를 거절한다.
           env:
             - name: OLIVE_OBSERVATION_PORT
@@ -154,6 +154,9 @@ spec:
               value: {{ printf "%s/token" $dir | quote }}
             - name: OLIVE_OBSERVATION_CA_FILE
               value: {{ printf "%s/ca.crt" $dir | quote }}
+            # 아래 vmauth 고정 주소 Service다. 빠지면 로그와 지표 조회만 not_configured로 조용히 닫힌다. 경로나 끝의 /를 적으면 120으로 끝난다.
+            - name: OLIVE_OBSERVATION_LOGS_METRICS_URL
+              value: {{ printf "http://%s:8427" $relay.vmauthClusterIP | quote }}
           ports:
             - name: http
               containerPort: {{ $relay.port }}

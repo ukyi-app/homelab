@@ -116,7 +116,8 @@ cluster:
   #   운영 버킷과 나눈다(시험 장부 사본이 운영 사본 목록에 섞이지 않게, DB 백업의 homelab-backups-vm과 같은 이유).
   # observationRelay(values-prod.yaml 주석): 켜는 PR이 이미지 조건을 채운 뒤 켠다.
   # diagnosis(values-prod.yaml 주석): 켜면 진단 실행기만 아래 고정 프로그램에서 실제 역할로 바뀐다. 켜는 PR이 읽기 실행기의
-  #   roleProfiles.isolated_reader.revision도 차트의 diagnosis.profileRevision과 같은 값으로 바꾼다(다르면 CI olive-role-profile이 거절한다).
+  #   roleProfiles.isolated_reader.revision도 차트의 diagnosis.profileRevision과 같은 값으로 바꾼다(다르면 olive 렌더가 멈춘다).
+  #   test.jobs도 끈다: 감독은 시험 작업과 진단을 함께 받지 않는다(templates/cluster-check.yaml). 끈 동안 고정 시험 작업을 넣는 길은 없다.
   olive:
     enabled: true
     pki:
