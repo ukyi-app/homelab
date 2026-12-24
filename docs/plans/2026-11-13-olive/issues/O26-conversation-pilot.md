@@ -113,7 +113,7 @@ D-190이 정한 목록이다. 모두 찬 뒤에 연다.
   - 진짜 자격: 시험 클러스터 진짜 자격 대화 한 번의 `claude-work` 구독 자격(D-273·D-275, 울타리는 D-198). 넣는 길은 차트 길이다(D-277): 시험 클러스터 Infisical(dev)의 `/bot-accounts/claude-olive/CLAUDE_CODE_OAUTH_TOKEN`을 그 회차 전용 토큰으로 바꾸고 `supervisor.account.revision`을 올리는 PR 하나(차트 적용 때의 영향: 시험 클러스터 감독이 떠 있으면 병합 때 감독이 다시 뜬다). **철회 전까지 토큰이 시험 클러스터의 Kubernetes Secret으로 있다.** 자격을 넣기 직전 승인(모델 호출 상한과 계정)을 따로 받고, 끝나면 사용량을 대조하고 토큰을 철회한다. 2026-12-19 회차에 넣었고(20:11:36) 21:56:15에 정지했으며, **2026-12-20 04:01:30에 철회했다**(`approvals.md`의 같은 시각 줄). 2026-12-20 둘째 회차(판 `vm-real-2`)는 20:54:21에 넣고 20:59:51에 정지를 요청했으며, **21:00:30에 철회했다**(`approvals.md`의 같은 시각 줄).
 - 아직 없는 코드:
   - 답 없이 끝난 턴을 되돌리는 것 말고 다른 일을 하는 관리 훅. 본체 관리 설정은 관리 훅만 허용하고, 지금 있는 훅은 그 되돌림에 쓰는 셋뿐이다(olive #177, olive `config/claude/managed-settings.json`).
-  - 도구 넷(`start_worker`·`worker_status`·`worker_result`·`cancel_worker`)의 감독 처리기. 지금은 `unknown_tool`로 거절된다(대화에 쓰는 `request_reply`는 이어져 있다). 잇는 일은 O11의 첫 조각이 한다.
+  - 도구 넷(`start_worker`·`worker_status`·`worker_result`·`cancel_worker`)의 감독 처리기. 운영의 이미지에는 없어 `unknown_tool`로 거절된다(대화에 쓰는 `request_reply`는 이어져 있다). 잇는 코드는 olive #195로 병합됐고 배포 전이며, 켜는 일은 O11의 첫 조각이 한다.
   - 사본에서 뜬 장부의 보류를 푸는 관리 명령(olive README "따로인 것"). 사본을 보내는 데는 들지 않고, R2 사본에서 장부를 되살릴 때 든다(`docs/runbooks-public/olive-ledger.md` 4절).
 - 켤 때 다시 볼 것: (48) 관리자 CLI 판. 판 18 장부에 맞는 최소 CLI 판은 확인하지 않았다. 세션 줄 `start: true`와 `--only`를 읽는 판은 homelab #1644 뒤의 판이다.
 - 첫 대화 뒤에 다시 볼 것. **앞의 둘은 올리브가 말없이 답을 멈추는 길이었고, 고침을 2026-12-24에 운영에 올렸다(homelab #1700). 새 이미지의 세션에서 13:02:57의 말에 답이 나간 것도 확인했다(감독·본체 로그로 봤고 Discord 화면은 직접 보지 않았다).**
