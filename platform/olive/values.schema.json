@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "definitions": {
     "staticClusterIP": {
-      "$comment": "서비스 대역의 정적 구간(앞 256개) 주소. 거부 목록은 대역 첫 주소와 남이 고정한 주소다: k3s의 kubernetes·kube-dns, platform/sandbox의 proxy.clusterIP와 modelRelay chat·task(그 스키마의 const). 이 차트 안의 두 주소끼리와 렌더 전체의 겹침은 CI tools/ci/cluster-ip.ts가 본다.",
+      "$comment": "서비스 대역의 정적 구간(앞 256개) 주소. 거부 목록은 대역 첫 주소와 남이 고정한 주소다: k3s의 kubernetes·kube-dns, platform/sandbox의 proxy.clusterIP와 modelRelay chat·task(그 스키마의 const). 이 차트 안의 주소끼리와 렌더 전체의 겹침은 CI tools/ci/cluster-ip.ts가 본다.",
       "type": "string",
       "pattern": "^10\\.43\\.0\\.([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])$",
       "not": { "enum": ["10.43.0.0", "10.43.0.1", "10.43.0.10", "10.43.0.28", "10.43.0.29", "10.43.0.30"] }
@@ -93,7 +93,7 @@
   },
   "type": "object",
   "additionalProperties": false,
-  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "workerExecutors", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "externalSecrets"],
+  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "workerExecutors", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "observationRelay", "externalSecrets"],
   "if": {
     "required": ["pki"],
     "properties": { "pki": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } }
@@ -425,6 +425,35 @@
       "properties": {
         "enabled": { "type": "boolean" },
         "bucket": { "type": "string", "pattern": "^([a-z0-9][a-z0-9-]{1,61}[a-z0-9])?$" },
+        "resources": { "$ref": "#/definitions/resources" }
+      }
+    },
+    "observationRelay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "clusterIP", "port", "vmauthClusterIP", "kubernetesApi", "resources"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "clusterIP": { "$ref": "#/definitions/staticClusterIP" },
+        "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+        "vmauthClusterIP": { "$ref": "#/definitions/staticClusterIP" },
+        "kubernetesApi": {
+          "$comment": "platform/bot-slot/values.schema.json kubernetesApi와 같은 꼴이다. 주소 하나(/32)만 받고, 파드·서비스 대역은 DNAT 뒤 목적지가 아니라 거절한다.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["endpointCIDRs"],
+          "properties": {
+            "endpointCIDRs": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}/32$",
+                "not": { "pattern": "^(0|127)\\.|^10\\.4[23]\\." }
+              }
+            }
+          }
+        },
         "resources": { "$ref": "#/definitions/resources" }
       }
     },

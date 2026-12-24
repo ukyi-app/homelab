@@ -1,0 +1,13 @@
+# expect: fail
+# cluster: vm
+# match: cluster.olive.observationRelay는 cluster.olive.enabled가 true일 때만 켠다
+# 올리브가 꺼진 클러스터에서 켜면 olive Application이 없어 아무것도 생기지 않는데 값은 켬으로 남는다.
+cluster:
+  olive:
+    enabled: false
+    # 세션 스위치는 올리브 켜짐을 요구해 이 검사보다 먼저 멈춘다. 끄고 이 검사만 남긴다.
+    sessionEgress: false
+    session: false
+    sessionBody: false
+    sessionTarget: false
+    observationRelay: true

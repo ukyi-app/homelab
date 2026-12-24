@@ -479,6 +479,32 @@ ledgerCopy:
       cpu: 500m
       memory: 512Mi
 
+# 관측 중계(templates/observation-relay.yaml, ukyi-app/olive src/observation/). 진단 작업자가 클러스터 상태와 로그·지표를 읽는 유일한 창구다.
+# ns olive-observation에 파드 하나와 그 Service·정책을, 클러스터에 읽기 전용 ClusterRole olive-observation-relay를, observability에 vmauth의
+# 고정 주소와 허용을 낸다. 부르는 쪽(진단 실행기)의 egress와 환경은 여기서 정하지 않는다.
+#   enabled: 기본 false. root는 클러스터 값 cluster.olive.observationRelay가 true일 때만 true와 endpointCIDRs를 넘긴다(platform/root/templates/olive.yaml).
+#     여기를 true로 바꾸면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts olive-observation-relay)가 기본값 false를 본다.
+#   clusterIP·port: 부르는 쪽이 쓰는 주소다. 중계는 Host 머리가 이 "주소:포트"와 글자까지 같은 요청만 받는다.
+#   vmauthClusterIP: 중계가 vmauth를 부르는 고정 주소(ns observability의 Service olive-observation-vmauth, 포트 8427). vmauth는 자격 없이 읽기 경로만 연다.
+#     두 주소의 제약과 함정은 sessionEgress.clusterIP와 같다.
+#   kubernetesApi.endpointCIDRs: API 서버의 실제 목적지(/32). 여기는 빈 자리이고 켠 렌더에서 비면 멈춘다. 이유는 platform/bot-slot/values.yaml kubernetesApi와 같다.
+#   resources: 응답을 하나씩 가려서 내주는 Bun 프로세스 하나의 [가정]이다. 실측은 시험 클러스터에서 켤 때 한다.
+# 함정: 켜기 전 조건은 image.digest가 진입점 src/main/observation-relay.ts를 담은 판인 것이다. 아니면 파드가 CrashLoopBackOff에 머문다.
+observationRelay:
+  enabled: false
+  clusterIP: 10.43.0.33
+  port: 8080
+  vmauthClusterIP: 10.43.0.34
+  kubernetesApi:
+    endpointCIDRs: []
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
 # 복구 스위치(설계 C.6.4 "클러스터 유실 + Infisical 장애"). root가 cluster.restore.externalSecrets: false일 때만 false로 넘긴다.
 # 끄면 이 차트의 ExternalSecret과 Store를 내지 않는다. 같은 이름의 Secret은 사람이 손으로 만든다(restore.md 3절 U40).
 externalSecrets:

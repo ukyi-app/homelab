@@ -83,6 +83,32 @@ function coversReader(s: any): boolean {
   return false;
 }
 
+// 관측 중계(platform/olive/templates/observation-relay.yaml)의 SA와 역할 이름. 진단 모델의 조회가 이 토큰으로 API 서버에 닿아 bot-reader보다 좁게 본다:
+// 이 ns의 SA와 이 역할은 ClusterRoleBinding 하나로 서로만 묶고, 역할의 권한은 아래 표와 정확히 같다.
+export const OBSERVATION = { ns: "olive-observation", sa: "observation-relay", role: "olive-observation-relay" };
+const OBSERVATION_VERBS = new Set(["get", "list"]);
+// 그 역할이 읽는 리소스의 전부(그룹 → 리소스). ukyi-app/olive src/observation/resources.ts의 표를 옮긴 것이고 CI는 그 저장소를 읽지 못한다.
+// 역할과 따로 적는다: 역할만 넓히는 PR이 여기서 걸린다. 저쪽보다 좁으면 중계가 그 리소스에 upstream_forbidden을 낸다.
+const OBSERVATION_RESOURCES: Record<string, string[]> = {
+  "": ["pods", "services", "events", "nodes", "namespaces", "persistentvolumes", "persistentvolumeclaims"],
+  apps: ["deployments", "replicasets", "statefulsets", "daemonsets"],
+  batch: ["jobs", "cronjobs"],
+  "networking.k8s.io": ["ingresses"],
+  "events.k8s.io": ["events"],
+  "postgresql.cnpg.io": ["clusters", "databases", "backups", "scheduledbackups"],
+  "external-secrets.io": ["externalsecrets"],
+  "argoproj.io": ["applications"],
+  "cert-manager.io": ["certificates", "certificaterequests", "issuers", "clusterissuers"],
+  "acme.cert-manager.io": ["orders", "challenges"],
+};
+// 빈 namespace의 SA 주체는 바인딩의 ns로 풀린다. SA 이름은 보지 않는다(그 ns의 default SA도 이 규칙을 받는다).
+function coversObservation(s: any, bindingNs: string | undefined): boolean {
+  if (s?.kind === "ServiceAccount") return (s.namespace || bindingNs) === OBSERVATION.ns;
+  if (s?.kind === "User") return String(s.name).startsWith(`system:serviceaccount:${OBSERVATION.ns}:`);
+  if (s?.kind === "Group") return ["system:serviceaccounts", `system:serviceaccounts:${OBSERVATION.ns}`, "system:authenticated"].includes(String(s.name));
+  return false;
+}
+
 // 목록 문서의 items를 펼친다. Argo CD v3.6.6(reposerver/repository/repository.go GenerateManifests)은 apimachinery
 // Unstructured.IsList로 목록을 고른다. kind와 상관없이 최상위 items가 배열이면 목록이다(v1 List, JobList 등 <종류>List 모두).
 // kind만 보면 JobList 안의 Job이 검사에서 빠진다. 항목은 목록과 같은 Application에서 렌더됐으므로 부모의 유효 ns(destination)를 물려받는다.
@@ -404,6 +430,30 @@ export function context(origin: string): string {
   return origin.match(/\[([a-z0-9-]+)\]/)?.[1] ?? origin;
 }
 
+// 관측 중계 역할의 권한(그룹/리소스 verb)을 표와 견준다. 읽기 밖 verb·금지 자원·와일드카드는 아래 공통 검사가 내므로 여기서 다시 내지 않는다.
+function observationRole(d: Doc, labeled: boolean): Violation[] {
+  const out: Violation[] = [];
+  const push = (message: string) => out.push({ rule: "readonly-rbac", where: id(d), message });
+  if (!labeled) push(`${OBSERVATION.role}에 라벨 ${READONLY_LABEL}이 없다`);
+  const rules: any[] = d.obj.rules ?? [];
+  const grants = (groups: string[], resources: string[], verbs: Iterable<string>) => groups.flatMap((g) => resources.flatMap((r) => [...verbs].map((v) => `${g === "" ? "core" : g}/${r} ${v}`)));
+  const want = new Set(Object.entries(OBSERVATION_RESOURCES).flatMap(([g, rs]) => grants([g], rs, OBSERVATION_VERBS)));
+  const got = new Set(rules.flatMap((r) => grants(r?.apiGroups ?? [], r?.resources ?? [], r?.verbs ?? [])));
+  // 공통 검사가 낼 것을 뺀 권한. 라벨이 없으면 공통 검사가 돌지 않지만 위 라벨 위반이 이미 막는다.
+  const plain = rules.flatMap((r) =>
+    grants(
+      (r?.apiGroups ?? []).filter((g: string) => g !== "*"),
+      (r?.resources ?? []).filter((x: string) => x !== "*" && !x.endsWith("/*") && !READONLY_FORBIDDEN_RESOURCES.has(x)),
+      (r?.verbs ?? []).filter((v: string) => OBSERVATION_VERBS.has(v)),
+    ),
+  );
+  const extra = [...new Set(plain)].filter((g) => !want.has(g));
+  const missing = [...want].filter((g) => !got.has(g));
+  if (extra.length > 0) push(`${OBSERVATION.role}에 표(tools/ci/policy.ts OBSERVATION_RESOURCES) 밖 권한이 있다: ${extra.join(", ")}`);
+  if (missing.length > 0) push(`${OBSERVATION.role}에 표(tools/ci/policy.ts OBSERVATION_RESOURCES)의 권한이 빠졌다: ${missing.join(", ")}`);
+  return out;
+}
+
 export function checkReadonlyRbac(docs: Doc[]): Violation[] {
   docs = expand(docs);
   const out: Violation[] = [];
@@ -430,12 +480,14 @@ export function checkReadonlyRbac(docs: Doc[]): Violation[] {
     if (d.obj.metadata?.name === "homelab-readonly" && !isReadonly(d)) {
       out.push({ rule: "readonly-rbac", where: id(d), message: `homelab-readonly에 라벨 ${READONLY_LABEL}이 없다` });
     }
+    const observation = d.obj.kind === "ClusterRole" && d.obj.metadata?.name === OBSERVATION.role;
+    if (observation) out.push(...observationRole(d, isReadonly(d)));
     if (!isReadonly(d)) continue;
     if (d.obj.aggregationRule) out.push({ rule: "readonly-rbac", where: id(d), message: "aggregationRule은 다른 역할의 권한을 끌어온다" });
     (d.obj.rules ?? []).forEach((rule: any, i: number) => {
       const where = `${id(d)} rules[${i}]`;
       const verbs: string[] = rule.verbs ?? [];
-      const bad = verbs.filter((v) => !READONLY_VERBS.has(v));
+      const bad = verbs.filter((v) => !(observation ? OBSERVATION_VERBS : READONLY_VERBS).has(v));
       if (bad.length) out.push({ rule: "readonly-rbac", where, message: `읽기 밖 verb: ${bad.join(", ")}` });
       if (rule.nonResourceURLs) out.push({ rule: "readonly-rbac", where, message: "nonResourceURLs를 쓰지 않는다" });
       for (const g of rule.apiGroups ?? []) if (g === "*") out.push({ rule: "readonly-rbac", where, message: "apiGroups에 *" });
@@ -456,6 +508,14 @@ export function checkReadonlyRbac(docs: Doc[]): Violation[] {
     const bindsReader = subjects.some(coversReader);
     if (bindsReader && !(target && isReadonly(target))) {
       out.push({ rule: "readonly-rbac", where: id(d), message: `bot-reader(또는 그 SA가 드는 그룹)를 같은 렌더의 읽기 전용 라벨 역할이 아닌 ${refDesc}에 묶는다` });
+    }
+    // 위 줄이 이미 낸 바인딩은 다시 내지 않는다(원인 하나에 위반 하나). 역할이 그 렌더에 있는지는 olive.ts olive-observation-relay가 본다.
+    else if (subjects.some((s) => coversObservation(s, nsOf(d))) || (ref.kind === "ClusterRole" && ref.name === OBSERVATION.role)) {
+      const s = subjects[0] ?? {};
+      const pair = k === "ClusterRoleBinding" && ref.kind === "ClusterRole" && ref.name === OBSERVATION.role && subjects.length === 1 && s.kind === "ServiceAccount" && s.name === OBSERVATION.sa && s.namespace === OBSERVATION.ns;
+      if (!pair) {
+        out.push({ rule: "readonly-rbac", where: id(d), message: `관측 중계의 SA(${OBSERVATION.ns}/${OBSERVATION.sa})와 ClusterRole/${OBSERVATION.role}은 ClusterRoleBinding 하나로 서로만 묶는다(지금 ${k}, 역할 ${refDesc}, 주체 ${JSON.stringify(subjects)})` });
+      }
     }
     if (ref.name === "homelab-readonly" && !target) {
       out.push({ rule: "readonly-rbac", where: id(d), message: `읽기 전용 역할 ${refDesc}가 같은 렌더에 없다` });

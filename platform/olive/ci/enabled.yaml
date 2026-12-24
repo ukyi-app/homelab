@@ -50,6 +50,13 @@ supervisor:
 # 세션 출구 프록시를 켠 모양(templates/session-egress.yaml). 클러스터 값과 상관없이 프록시 문서를 내는 렌더다(CI olive-session-egress).
 sessionEgress:
   enabled: true
+# 관측 중계를 켠 모양(templates/observation-relay.yaml). 두 클러스터가 끈 동안에도 CI olive-observation-relay가 이 렌더를 본다.
+# API 서버 주소는 문서용 대역(RFC 5737)의 가짜다.
+observationRelay:
+  enabled: true
+  kubernetesApi:
+    endpointCIDRs:
+      - 192.0.2.10/32
 pki:
   enabled: true
   # 모양만 맞춘 자리표시다. 실제 인증서가 아니다.
