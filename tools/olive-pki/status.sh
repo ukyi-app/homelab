@@ -105,6 +105,7 @@ approved_secrets() {
     vm)
       printf '%s\n' \
         cert-manager/olive-internal-ca-g2 \
+        cert-manager/olive-internal-ca-g3 \
         app-homelab-bot/olive-front-door-tls \
         olive-control/olive-tls \
         olive-diagnosis/olive-tls \
