@@ -1,6 +1,7 @@
-# 시험 클러스터에서만 이미지를 덮어쓰고 판을 그대로 둔 PR.
-want:
-  - 'platform/root/values-vm.yaml: session.profileRevision이 그대로 "session-a"이다'
+# 시험 클러스터에서만 이미지를 덮어쓰고 판을 그대로 둔 PR. 실패가 아니라 경고 하나다.
+want: []
+warn:
+  - 'platform/root/values-vm.yaml: session.profileRevision이 그대로 "session-a"이다. 옛 이미지로 접수된 시작의 재전송을 새 실행기가 받을 수 있다'
 before:
   chart:
     session:

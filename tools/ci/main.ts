@@ -793,6 +793,7 @@ const steps: Step[] = [
   {
     name: "image revision",
     // 올리브 본체·진단 이미지의 digest를 바꾼 PR이 프로필 판도 바꿨는지 기준 커밋과 견준다(tools/ci/image-revision.ts).
+    // 시험 클러스터만 덮어쓴 이미지는 경고로만 낸다. 까닭은 그 파일의 WARN_ONLY에 있다.
     // 로컬에서는 origin/main이 있어야 한다. 없으면 통과가 아니라 실패다.
     run: () => checkImageRevisions(),
   },

@@ -1,9 +1,9 @@
 // 이미지 digest를 바꾼 PR이 짝인 프로필 판(profileRevision)도 바꿨는지 기준 커밋과 견준다(단계 image revision).
 // 판을 그대로 두면 옛 이미지로 접수된 일을 새 이미지의 실행기가 같은 판으로 보고 받는다(platform/olive/values.yaml session·diagnosis 주석).
 // 한 트리의 값만 봐서는 빠뜨린 것이 드러나지 않아, 이 검사는 다른 단계와 달리 git 기준 커밋이 있어야 돈다.
-import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ROOT, type Violation, fmt, gitFiles, parseAll, readText, run, tempDir } from "./lib";
+import { ROOT, type Violation, gitFiles, parseAll, readText, run, tempDir, warnLine } from "./lib";
 import { helmTemplate, loadValues, mergeValues } from "./render";
 
 const CHART_VALUES = "platform/olive/values.yaml";
@@ -14,6 +14,10 @@ const PAIRS = [
   { name: "세션 본체 이미지", digest: "session.body.image.digest", revision: "session.profileRevision" },
   { name: "진단 이미지", digest: "diagnosis.image.digest", revision: "diagnosis.profileRevision" },
 ] as const;
+
+// 위반을 경고로만 알리는 클러스터 값 파일. 시험 클러스터가 운영보다 먼저 이미지를 돌려 볼 때 공용 판을 올리면 운영 세션 파드까지 다시 뜬다.
+// 여기 없는 클러스터는 실패다. 운영과 새 클러스터를 여기에 더하지 않는다.
+const WARN_ONLY = [`${ROOT_CHART}/values-vm.yaml`];
 
 type Env = Record<string, string | undefined>;
 type Values = Record<string, unknown>;
@@ -77,7 +81,7 @@ function baseTree(root: string, commit: string): string {
   return dst;
 }
 
-// root의 작업 트리를 기준 커밋과 견준다. 기준을 얻지 못하면 통과가 아니라 위반이다.
+// root의 작업 트리를 기준 커밋과 견준다. 기준을 얻지 못하면 통과가 아니라 위반이다. WARN_ONLY의 것은 돌려주지 않고 경고로 낸다.
 export function checkImageRevisions(root: string = ROOT, env: Env = process.env): Violation[] {
   const noBase = (reason: string): Violation[] => [{ rule: "image-revision-base", where: "git", message: `견줄 기준 커밋을 얻지 못해 이미지와 판을 대조하지 못했다: ${reason}` }];
   const base = baseCommit(root, env);
@@ -107,8 +111,15 @@ export function checkImageRevisions(root: string = ROOT, env: Env = process.env)
       if (where === CHART_VALUES) shared = change;
       // 공용 값의 위반이 클러스터마다 되풀이되지 않게 한다.
       else if (change === shared) continue;
+      const what = `${p.name}(${p.digest})가 기준 ${base.commit.slice(0, 8)}과 다른데 ${p.revision}이 그대로 ${JSON.stringify(revision)}이다`;
+      if (WARN_ONLY.includes(where)) {
+        // 덮어쓰기를 지운 PR에는 새 digest가 이 파일에 없다. 그때는 첫 줄에 단다.
+        const line = newDigest === "" ? 0 : readFileSync(join(root, where), "utf8").split("\n").findIndex((l) => l.includes(newDigest));
+        warnLine(where, Math.max(line, 0) + 1, `${what}. 옛 이미지로 접수된 시작의 재전송을 새 실행기가 받을 수 있다`);
+        continue;
+      }
       const note = where === CHART_VALUES ? "" : `. 판은 공용 값(${CHART_VALUES})이라 올리면 이 이미지를 쓰지 않는 클러스터의 파드도 새 판으로 다시 뜬다`;
-      out.push({ rule: "image-revision", where, message: `${p.name}(${p.digest})가 기준 ${base.commit.slice(0, 8)}과 다른데 ${p.revision}이 그대로 ${JSON.stringify(revision)}이다. 같은 PR에서 판도 올린다${note}` });
+      out.push({ rule: "image-revision", where, message: `${what}. 같은 PR에서 판도 올린다${note}` });
     }
   }
   if (root === ROOT) console.log(`기준 ${base.commit.slice(0, 8)}, 견준 값 ${[...after.keys()].filter((k) => before.has(k)).join(", ")}`);
@@ -116,7 +127,8 @@ export function checkImageRevisions(root: string = ROOT, env: Env = process.env)
 }
 
 const FIXTURES = "tools/ci/fixtures/image-revision";
-type Layer = { chart?: Values; vm?: Values };
+// 진짜 값 파일 위에 얹는 값. unlisted는 시험 클러스터 값을 베낀 가짜 새 클러스터(values-ci-unlisted.yaml)이고, 적은 fixture에만 생긴다.
+type Layer = { chart?: Values; vm?: Values; prod?: Values; unlisted?: Values };
 
 // fixture의 가짜 저장소. 사람의 git 설정(서명, 훅)이 섞이지 않게 환경을 새로 만든다.
 function fakeRepo(): { dir: string; git: (...args: string[]) => string; write: (l: Layer) => void } {
@@ -133,40 +145,65 @@ function fakeRepo(): { dir: string; git: (...args: string[]) => string; write: (
     cpSync(join(ROOT, f), join(dir, f));
   }
   // 진짜 값 파일 위에 얹어 JSON으로 다시 쓴다(YAML 파서가 그대로 읽는다).
-  const layer = (f: string, v: Values | undefined) => writeFileSync(join(dir, f), JSON.stringify(mergeValues(loadValues(readText(f)), v ?? {})));
-  return { dir, git, write: (l) => { layer(CHART_VALUES, l.chart); layer(`${ROOT_CHART}/values-vm.yaml`, l.vm); } };
+  const layer = (f: string, v: Values | undefined, to = f) => writeFileSync(join(dir, to), JSON.stringify(mergeValues(loadValues(readText(f)), v ?? {}), null, 2));
+  const values = (c: string) => `${ROOT_CHART}/values-${c}.yaml`;
+  const write = (l: Layer) => {
+    layer(CHART_VALUES, l.chart);
+    layer(values("vm"), l.vm);
+    layer(values("prod"), l.prod);
+    if (l.unlisted) layer(values("vm"), l.unlisted, values("ci-unlisted"));
+  };
+  return { dir, git, write };
 }
 
 const LOCAL: Env = {};
 const PULL: Env = { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request" };
 const PUSH: Env = { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "push" };
 
+// 검사 한 번이 돌려준 위반과 화면에 낸 경고. 경고는 warnLine이 찍은 줄에서 읽는다. 검사가 경고를 내지 않게 되면 여기서 비어 보인다.
+function observe(root: string, env: Env): { violations: Violation[]; warnings: string[] } {
+  const log = console.log;
+  const lines: string[] = [];
+  console.log = (...a: unknown[]) => void lines.push(a.join(" "));
+  try {
+    return { violations: checkImageRevisions(root, env), warnings: lines.filter((l) => /^(WARN |::warning )/.test(l)) };
+  } finally {
+    console.log = log;
+  }
+}
+
 // fixture(before를 커밋하고 after를 작업 트리에 둔 저장소)와 기준 커밋을 정하는 길의 시험.
 export function checkImageRevisionFixtures(): Violation[] {
   const out: Violation[] = [];
   const bad = (where: string, message: string) => out.push({ rule: "fixture", where, message });
-  // want는 "위치: 메시지 일부"의 목록이다. 개수까지 같아야 한다(빈 목록은 대조군).
-  const expect = (where: string, got: Violation[], want: string[]) => {
-    const lines = got.map((v) => `${v.where}: ${v.message}`);
-    const hit = (w: string, l: string) => l.startsWith(w.slice(0, w.indexOf(": ") + 2)) && l.includes(w.slice(w.indexOf(": ") + 2));
-    if (lines.length !== want.length || !want.every((w, i) => hit(w, lines[i]))) bad(where, `기대(${want.join(" / ") || "위반 없음"})와 다르다: ${got.map(fmt).join(" / ") || "위반 없음"}`);
+  // want(위반)와 warn(경고)은 "위치: 메시지 일부"의 목록이다. 개수까지 같아야 한다(둘 다 비면 대조군).
+  const expect = (where: string, root: string, env: Env, want: string[], warn: string[] = []) => {
+    const got = observe(root, env);
+    const parts = (w: string) => [w.slice(0, w.indexOf(": ")), w.slice(w.indexOf(": ") + 2)];
+    const same = (kind: string, lines: string[], wants: string[], hit: (w: string, l: string) => boolean) => {
+      if (lines.length !== wants.length || !wants.every((w, i) => hit(w, lines[i]))) bad(where, `기대한 ${kind}(${wants.join(" / ") || "없음"})와 다르다: ${lines.join(" / ") || "없음"}`);
+    };
+    same("위반", got.violations.map((v) => `${v.where}: ${v.message}`), want, (w, l) => l.startsWith(`${parts(w)[0]}: `) && l.includes(parts(w)[1]));
+    same("경고", got.warnings, warn, (w, l) => parts(w).every((x) => l.includes(x)));
   };
   const files = gitFiles(`${FIXTURES}/*.yaml`);
   let controls = 0;
   for (const f of files) {
     const c = parseAll(readText(f))[0];
-    if (!Array.isArray(c?.want) || !c.before || !c.after) {
-      bad(f, "want(위반 목록), before, after가 필요하다");
+    if (!Array.isArray(c?.want) || !Array.isArray(c.warn ?? []) || !c.before || !c.after) {
+      bad(f, "want(위반 목록), before, after가 필요하다. 경고가 나야 하면 warn(경고 목록)도 적는다");
       continue;
     }
-    if (c.want.length === 0) controls++;
+    if (c.want.length === 0 && !c.warn) controls++;
     const repo = fakeRepo();
+    // root의 단언은 시험 클러스터 밖의 덮어쓰기를 렌더에서 먼저 멈춘다. 그 단언이 없어도 이 검사가 거절하는지 보는 fixture가 뺀다.
+    if (c.withoutClusterCheck) rmSync(join(repo.dir, ROOT_CHART, "templates/cluster-check.yaml"));
     repo.write(c.before);
     repo.git("add", "-A");
     repo.git("commit", "-q", "-m", "before");
     repo.git("update-ref", "refs/remotes/origin/main", "HEAD");
     repo.write(mergeValues(c.before, c.after) as Layer);
-    expect(f, checkImageRevisions(repo.dir, LOCAL), c.want);
+    expect(f, repo.dir, LOCAL, c.want, c.warn);
   }
   if (controls === 0 || controls === files.length) bad(FIXTURES, `대조군(want: [])과 음성 fixture가 모두 있어야 한다(파일 ${files.length}, 대조군 ${controls})`);
 
@@ -195,17 +232,17 @@ export function checkImageRevisionFixtures(): Violation[] {
     src.git("clone", "-q", ...(shallow ? ["--depth=1"] : []), "--branch", branch, `file://${src.dir}`, dir);
     return dir;
   };
-  expect("Actions PR", checkImageRevisions(clone("merge"), PULL), missed);
-  expect("Actions main push", checkImageRevisions(clone("squash"), PUSH), missed);
-  expect("로컬 브랜치", checkImageRevisions(clone("pr", false), LOCAL), missed);
-  expect("Actions PR인데 병합 커밋이 아님", checkImageRevisions(clone("pr"), PULL), ["git: PR 실행의 HEAD가 병합 커밋이 아니다(부모 1개)"]);
-  expect("Actions의 모르는 이벤트", checkImageRevisions(clone("merge"), { ...PULL, GITHUB_EVENT_NAME: "workflow_dispatch" }), ["git: Actions 이벤트 workflow_dispatch에서"]);
+  expect("Actions PR", clone("merge"), PULL, missed);
+  expect("Actions main push", clone("squash"), PUSH, missed);
+  expect("로컬 브랜치", clone("pr", false), LOCAL, missed);
+  expect("Actions PR인데 병합 커밋이 아님", clone("pr"), PULL, ["git: PR 실행의 HEAD가 병합 커밋이 아니다(부모 1개)"]);
+  expect("Actions의 모르는 이벤트", clone("merge"), { ...PULL, GITHUB_EVENT_NAME: "workflow_dispatch" }, ["git: Actions 이벤트 workflow_dispatch에서"]);
   const cut = clone("merge");
   src.git("-C", cut, "remote", "set-url", "origin", join(src.dir, "none"));
-  expect("Actions에서 기준을 받지 못함", checkImageRevisions(cut, PULL), ["git: origin에서 받지 못했다"]);
+  expect("Actions에서 기준을 받지 못함", cut, PULL, ["git: origin에서 받지 못했다"]);
   const alone = clone("pr", false);
   src.git("-C", alone, "remote", "remove", "origin");
-  expect("로컬에 origin/main이 없음", checkImageRevisions(alone, LOCAL), ["git: origin/main이 없다. git fetch origin main"]);
+  expect("로컬에 origin/main이 없음", alone, LOCAL, ["git: origin/main이 없다. git fetch origin main"]);
   console.log(`image revision fixture ${files.length}개, 기준 커밋 사례 7개`);
   return out;
 }
