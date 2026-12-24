@@ -11,11 +11,12 @@
 // 4. 차트의 시험 values(platform/charts/<차트>/ci/*.yaml)로 렌더한다. 공유 차트 PR은 어느 앱에도 바로 적용되지 않으므로
 //    이것이 그 PR의 렌더 검사다(설계 C.4.5).
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, effectiveSources, gitFiles, parseAll, run, sameRepo, tempDir, toolVersion } from "./lib";
 
 export type Rendered = { origin: string; text: string };
-export type RenderResult = { targets: Rendered[]; docs: Doc[]; violations: Violation[]; skipped: string[] };
+// valueFiles: Application source의 렌더가 Helm에 넘긴 저장소 값 파일(helm.valueFiles를 푼 경로, 저장소 기준). 시험용으로 얹은 값은 들지 않는다.
+export type RenderResult = { targets: Rendered[]; docs: Doc[]; violations: Violation[]; skipped: string[]; valueFiles: string[] };
 
 // 자기 저장소 source에서 받아들이는 키. 나머지는 Argo CD 렌더를 바꾸는데 여기서 재현하지 않으므로 실패로 둔다.
 const SOURCE_KEYS = new Set(["repoURL", "targetRevision", "path", "helm", "ref"]);
@@ -159,21 +160,24 @@ export type RootOverlay = { cluster?: { restore?: Record<string, unknown>; olive
 // rootText: 시험용. root 파일 경로 → 저장소 파일 대신 읽을 내용(tools/ci/olive.ts renderSelfTests가 root 파일 자체의 목록을 넣는다).
 // clusterOverlay: 시험용. 클러스터 이름 → 그 클러스터의 root에만 rootOverlay 위에 더 얹는 값(tools/ci/olive.ts 클러스터 배선 시험이
 // 한 클러스터만 켠 렌더를 만든다). rootOverlay는 모든 root에 같은 값을 얹으므로 클러스터 값의 분리를 보이지 못한다.
-export type RenderOptions = { rootOverlay?: RootOverlay; clusterOverlay?: Record<string, RootOverlay>; chartOverlay?: Record<string, unknown>; fill?: Record<string, Record<string, unknown>>; rootText?: Record<string, string> };
+// clusterText: 시험용. 클러스터 이름 → 그 root의 값 파일 바로 뒤에 글자 그대로 얹는 YAML. 덧씌우기는 JSON으로 넘어가 따옴표 없는 on처럼
+// Helm과 CI 파서가 다르게 읽는 표기를 만들지 못한다. root 렌더에만 닿고, 값 파일을 따로 읽는 검사(clusterRestore 등)에는 닿지 않는다.
+export type RenderOptions = { rootOverlay?: RootOverlay; clusterOverlay?: Record<string, RootOverlay>; chartOverlay?: Record<string, unknown>; fill?: Record<string, Record<string, unknown>>; rootText?: Record<string, string>; clusterText?: Record<string, string> };
 
 // 그 클러스터의 root에 얹을 값. Helm 값 합치기처럼 맵은 깊게, 나머지는 뒤 값이 이긴다.
 function rootOverlayFor(opts: RenderOptions, cluster: string): RootOverlay | undefined {
   const extra = opts.clusterOverlay?.[cluster];
   if (!extra) return opts.rootOverlay;
-  const merge = (a: Record<string, unknown>, b: Record<string, unknown>): Record<string, unknown> => {
-    const out = { ...a };
-    for (const [k, v] of Object.entries(b)) out[k] = isMap(v) && isMap(out[k]) ? merge(out[k] as Record<string, unknown>, v) : v;
-    return out;
-  };
-  return merge(structuredClone(opts.rootOverlay ?? {}), structuredClone(extra)) as RootOverlay;
+  return mergeValues(structuredClone(opts.rootOverlay ?? {}), structuredClone(extra)) as RootOverlay;
 }
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+// Helm이 값의 두 층을 겹치는 규칙: 양쪽이 맵이면 깊게 합치고, 나머지는 뒤 값이 이긴다. 뒤 층의 null은 앞 층의 맵을 통째로 지운다.
+export function mergeValues(a: Record<string, unknown>, b: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...a };
+  for (const [k, v] of Object.entries(b)) out[k] = isMap(v) && isMap(out[k]) ? mergeValues(out[k] as Record<string, unknown>, v) : v;
+  return out;
+}
 const isEmptyValue = (v: unknown) => v === undefined || v === null || v === "";
 // layers: 차트 values.yaml과 valueFiles를 읽은 값(앞이 먼저). fill의 잎마다 layers와 valuesObject를 차례로 덮어 본 최종 값이 비었을 때만
 // valuesObject에 그 잎을 쓴다. valuesObject의 명시적 빈 값("", null)도 비었다고 보고 덮는다. 아무것도 채우지 않으면 base를 그대로 돌려준다.
@@ -211,13 +215,8 @@ export function fillEmpty(layers: unknown[], base: Record<string, unknown> | und
 // LoadValues·MergeMaps, pkg/cli/values/options.go). 한 번에 파싱하면 여러 문서가 배열로 와 fillEmpty가 안의 정상 값을 보지 못하고
 // 시험값으로 덮는다.
 export function loadValues(text: string): Record<string, unknown> {
-  const merge = (a: Record<string, unknown>, b: Record<string, unknown>): Record<string, unknown> => {
-    const out = { ...a };
-    for (const [k, v] of Object.entries(b)) out[k] = isMap(v) && isMap(out[k]) ? merge(out[k] as Record<string, unknown>, v) : v;
-    return out;
-  };
   let out: Record<string, unknown> = {};
-  for (const doc of parseAll(text)) if (isMap(doc)) out = merge(out, doc);
+  for (const doc of parseAll(text)) if (isMap(doc)) out = mergeValues(out, doc);
   return out;
 }
 
@@ -271,8 +270,8 @@ function esSwitchUnsupported(kind: "app" | "data", app: string, version: unknown
 export const APP_RESERVED_KEYS = ["path", "values", "tailnetPrefix", "cacheServer", "global", "externalSecrets", "attach"];
 export const APP_IMAGE_KEYS = ["repository", "digest", "revision", "hold"];
 // 올리브 실제 현관의 env 이름(봇 OLIVE_LINK*, 감독 OLIVE_LIVE_FRONTDOOR·OLIVE_FRONTDOOR_*·OLIVE_V2_SIGNING_KEY_FILE). 대소문자는 가리지 않는다.
-// 앱 values.yaml은 운영·VM 공용이라 env·secrets에 이 이름을 두면 운영 파드에 닿는다. 봇의 링크 값은 시험 클러스터에서만 붙이기 칸
-// (olive-link-env)으로 들어간다(D-227). 차트 env는 envFrom보다 이겨서, 공용 env에 같은 이름을 두면 VM에서도 붙인 값을 조용히 덮는다.
+// 앱 values.yaml은 운영·VM 공용이라 env·secrets에 이 이름을 두면 운영 파드에 닿는다. 봇의 링크 값은 실제 현관을 켠 클러스터에서만 붙이기 칸
+// (olive-link-env)으로 들어간다(D-227). 차트 env는 envFrom보다 이겨서, 공용 env에 같은 이름을 두면 켠 클러스터에서도 붙인 값을 조용히 덮는다.
 export const FRONT_DOOR_ENV_LIKE = /^(olive_link|olive_live_frontdoor$|olive_frontdoor_|olive_v2_signing_key_file$)/i;
 export function appKeysError(human: Record<string, unknown>, image: Record<string, unknown>): string | undefined {
   const badHuman = Object.keys(human).filter((k) => APP_RESERVED_KEYS.includes(k) || APP_IMAGE_KEYS.includes(k));
@@ -282,7 +281,7 @@ export function appKeysError(human: Record<string, unknown>, image: Record<strin
   const env = human.env && typeof human.env === "object" && !Array.isArray(human.env) ? Object.keys(human.env) : [];
   const secrets = Array.isArray(human.secrets) ? human.secrets.map(String) : [];
   const link = [...env, ...secrets].filter((k) => FRONT_DOOR_ENV_LIKE.test(k));
-  if (link.length > 0) return `values.yaml의 env·secrets에 올리브 현관 키를 두지 않는다: ${link.join(", ")}(운영·VM 공용 값이라 운영 파드에 닿는다. 링크 값은 시험 클러스터에서만 붙이기 칸으로 들어간다, D-227)`;
+  if (link.length > 0) return `values.yaml의 env·secrets에 올리브 현관 키를 두지 않는다: ${link.join(", ")}(운영·VM 공용 값이라 두 클러스터의 파드에 모두 닿는다. 링크 값은 실제 현관을 켠 클러스터에서만 붙이기 칸으로 들어간다, D-227)`;
   return undefined;
 }
 
@@ -471,9 +470,9 @@ const cache = new Map<string, { ok: boolean; out: string }>();
 let defaultResult: RenderResult | undefined;
 
 export function renderAll(opts: RenderOptions = {}): RenderResult {
-  const plain = !opts.rootOverlay && !opts.clusterOverlay && !opts.chartOverlay && !opts.fill && !opts.rootText;
+  const plain = !opts.rootOverlay && !opts.clusterOverlay && !opts.chartOverlay && !opts.fill && !opts.rootText && !opts.clusterText;
   if (plain && defaultResult) return defaultResult;
-  const res: RenderResult = { targets: [], docs: [], violations: [], skipped: [] };
+  const res: RenderResult = { targets: [], docs: [], violations: [], skipped: [], valueFiles: [] };
   const tmp = tempDir("render");
   const covered = new Set<string>();
 
@@ -496,7 +495,8 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
   };
 
   // Application 하나의 자기 저장소 source를 렌더한다. 렌더한 텍스트를 돌려준다(실패·외부 source면 undefined).
-  const renderSource = (app: any, cluster: string, src: any): string | undefined => {
+  // extra는 valueFiles 뒤, valuesObject 앞에 얹는 YAML이다(RenderOptions clusterText).
+  const renderSource = (app: any, cluster: string, src: any, extra?: string): string | undefined => {
     const name = app.metadata?.name;
     if (!sameRepo(src.repoURL)) {
       // 외부 Helm 차트만 렌더하지 않는다(revision은 정책이 정확한 semver로 묶는다). 외부 git source는 렌더하지 않으면
@@ -561,7 +561,16 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
           fail(where, `ref 값 파일(${f})은 렌더하지 않는다. 같은 저장소의 다른 revision 참조는 Argo CD가 거부한다`);
           return undefined;
         }
-        files.push(join(srcDir, f));
+        const file = join(srcDir, f);
+        files.push(file);
+        // 렌더가 실패해도 남긴다. 두 파서가 갈라진 값이 실패의 원인일 수 있다(단계 values yaml). 없는 파일은 렌더가 실패로 낸다.
+        const abs = resolve(ROOT, file);
+        if (existsSync(abs)) res.valueFiles.push(relative(ROOT, abs));
+      }
+      if (extra !== undefined) {
+        const efile = join(tmp, `${name}-${cluster}-extra.yaml`);
+        writeFileSync(efile, extra);
+        files.push(efile);
       }
       const valuesObject = filledValuesObject(srcDir, files, helm.valuesObject, opts.fill?.[path]);
       if (valuesObject) {
@@ -570,7 +579,7 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
         files.push(vfile);
       }
       const release = helm.releaseName ?? name;
-      const key = JSON.stringify(["helm", srcDir, ns, release, helm.valueFiles ?? [], valuesObject ?? null]);
+      const key = JSON.stringify(["helm", srcDir, ns, release, helm.valueFiles ?? [], valuesObject ?? null, extra ?? null]);
       r = cache.get(key) ?? helmTemplate(release, srcDir, ns, files);
       cache.set(key, r);
     } else if (srcDir !== path) {
@@ -623,7 +632,7 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
     clusterFiles.push(`platform/root/${want}`);
     // 덧씌우기는 valuesObject로 넘긴다. Argo CD와 같이 valueFiles 위에 합쳐진다(renderSource). root 파일 검사는 위에서 끝났다.
     const overlay = rootOverlayFor(opts, cluster);
-    const out = renderSource(roots[0], cluster, overlay ? { ...src, helm: { ...src.helm, valuesObject: overlay } } : src);
+    const out = renderSource(roots[0], cluster, overlay ? { ...src, helm: { ...src.helm, valuesObject: overlay } } : src, opts.clusterText?.[cluster]);
     if (out === undefined) continue;
     const attach = appsetAttach(parseAll(out));
     attachOf.set(cluster, attach);

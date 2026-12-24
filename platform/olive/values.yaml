@@ -14,7 +14,7 @@ infisical:
 # 작업자 실행기의 init(olive-init)도 이 이미지다. 이 이미지에 든 대리(/opt/olive/olive-agent)를 역할 컨테이너에 놓는다(D-103).
 image:
   repository: ghcr.io/ukyi-app/olive
-  digest: sha256:24bc471fa2fc833d74ce496f36d625b2f9a861f488045d46db2a82179e3dc559
+  digest: sha256:ec9ba4a91900aef81abebcf3d525affa8dd8977059503fab845ed96ca88ceaef
 
 # 작업자 실행기 역할 컨테이너의 이미지(D-103 역할별 이미지). 키는 v1 역할 이름(targets.yaml role)이다. 대상 id가 아니다.
 # 출처(누가 빌드하고 서명을 어떻게 확인하는지)는 정하지 않았다. 빈 값이면 렌더가 실패한다(templates/_helpers.tpl olive.roleImage).
@@ -165,7 +165,7 @@ supervisor:
     jobs: false
     frontDoor: false
 
-# 올리브 내부 인증서(D-58, templates/pki-ca.yaml·pki-leaf.yaml·pki-trust.yaml). 아래 수명·보관 자리·신원 규칙은 관리자가 배포 PR에서 고르는 안이다.
+# 올리브 내부 인증서(D-58, templates/pki-ca.yaml·pki-leaf.yaml·pki-trust.yaml). 아래 수명은 관리자가 정한 값이다(D-290).
 # 켜짐과 세대 값은 클러스터마다 root가 넘긴다(platform/root/values-<클러스터>.yaml cluster.olive.pki, D-116). 아래 값은 차트만 렌더할 때(ci/*.yaml)의 기본값이다.
 # 기본이 false인 이유: root는 그 클러스터 값이 true일 때만 enabled: true를 넘긴다. 여기를 true로 바꾸면 클러스터 값이 false인 곳에서도
 # 발급 기관이 생기므로 CI(tools/ci/olive.ts의 olive-cluster-enable)가 거절한다.
@@ -293,10 +293,11 @@ executors:
 # 실제 현관(O08, D-202): 봇(현관)이 감독에 붙는 v2 연결의 차트 쪽 재료. live가 true면 이 차트가 감독 env 넷·v2 키 볼륨과 함께
 # 봇 ns(namespace)에 현관 leaf 인증서(Certificate olive-front-door)·승인 규칙, 봇이 envFrom으로 읽을 ConfigMap olive-link-env,
 # 파일 ConfigMap olive-link-files, 현관 서명 키 전용 store·ExternalSecret을 낸다(templates/front-door.yaml). 봇 Deployment에 붙이는 일은 이 차트 밖이다.
-# 기본은 false이고 root는 클러스터 값 cluster.olive.frontDoor가 켬일 때만(시험 클러스터 vm만) live·namespace·공개 키를 넘긴다(platform/root/templates/olive.yaml).
+# 기본은 false이고 root는 클러스터 값 cluster.olive.frontDoor가 켬일 때만 live·namespace·공개 키를 넘긴다(platform/root/templates/olive.yaml).
 # 여기를 true로 바꾸면 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts olive-front-door)가 기본값 false를 본다.
-# 함정: 운영에서 켜지 않는다(D-87·D-202). 감독과 봇은 클러스터 이름이 시험 클러스터(vm)가 아니면 기동을 거절하고, CI도 시험 클러스터 밖 렌더의
-#   현관 env·재료를 거절한다.
+# 켤 수 있는 클러스터와 그 클러스터의 환경 이름(supervisor.registry.environment)은 platform/root/files/front-door-clusters.yaml이 정한다.
+# 함정: 감독과 봇은 받을 환경 이름의 목록을 이미지 안에 따로 갖고, 목록 밖이면 기동을 거절한다. CI는 배포할 이미지의 목록을 보지 않으므로,
+#   클러스터를 처음 켜기 전에 그 이름을 받는 감독·봇 이미지가 먼저 배포돼 있어야 한다.
 # 함정: 시험 현관 대역(supervisor.test.frontDoor)과 함께 켜면 감독이 91로 끝나므로 렌더가 먼저 멈춘다. 대역을 쓴 장부는 실제 현관과 쓰지 않는다.
 # 함정: pki.enabled와 신뢰 묶음이 없으면 현관 인증서·신뢰 기준이 없어 렌더가 멈춘다. 공개 키 둘(아래, supervisor.v2SigningKey)도 비면 멈춘다.
 # 함정: 봇은 재료(키·인증서 파일)를 60초마다 다시 읽고 바뀌었을 때만 새 재료로 다시 붙는다(D-231). leaf 갱신(만료 240시간 전)에 재시작이
@@ -356,8 +357,10 @@ sessionEgress:
 #     바꾸는 PR이 함께 올린다: 올리면 옛 모양으로 접수된 세션 시작의 재전송을 새 실행기가 받지 않는다.
 #   body.image: 본체 이미지(D-256, ukyi-app/olive images/body/Containerfile). 관리 설정은 그 이미지 안의 /etc/claude-code에 있다.
 #     ukyi-app/olive main 빌드의 body job이 GHCR ghcr.io/ukyi-app/olive-body에 올린 digest만 쓰고 사람 PR로만 바꾼다(image와 같은 이유).
-#     olive 이미지와 같은 olive 커밋의 빌드를 짝으로 둔다: 세션 실행기(제어)와 본체 init·MCP 연결기(본체)가 중계 폴더 경로·자격 소켓·도구 소켓의
-#     약속을 코드 상수로 나눠 가진다(ukyi-app/olive README "본체 이미지").
+#     olive 이미지(image.digest)와 다른 olive 커밋의 빌드여도 되지만, 세션 실행기(제어)와 본체 init·MCP 연결기(본체)가 코드 상수로 나눠 가진
+#     약속(중계 폴더 경로, 자격·도구 소켓, 도구 이름·봉투·오류 이름, init 인자 넷, 이미지 안 경로)이 두 커밋에서 같아야 한다(ukyi-app/olive
+#     README "본체 이미지"). 하나라도 다르면 두 digest를 같은 커밋의 빌드로 함께 바꾼다. CI는 이 맞물림을 보지 못하므로 digest를 바꾸는 PR이 대조한다.
+#     경로·소켓 이름의 원천은 ukyi-app/olive src/session/relay-layout.ts, 도구 이름·봉투·오류 이름의 원천은 src/session/tool-wire.ts다.
 #     함정: 그 자리에 ConfigMap 등을 붙이면 이미지의 관리 설정이 가려진다. CI가 /etc/claude-code 마운트를 거절한다.
 #   body.initPath: 본체 PID 1(본체 init 실행 파일)의 이미지 안 절대 경로. 인자 넷(중계 폴더, 본체 폴더, Claude 실행 파일, 제어 uid)은 차트가 붙인다.
 #     기본값은 ukyi-app/olive README "본체 init의 자리"의 경로다. 이미지의 계약이라 클러스터마다 다르지 않고, 짝인 body.image.digest가 비어 있는
@@ -384,7 +387,7 @@ sessionEgress:
 # CI(olive-session-pod)가 OLIVE_TARGETS의 세션 줄 수를 그 값과 대조한다(켬이면 정확히 하나, 끔이면 0).
 session:
   enabled: false
-  profileRevision: session-3
+  profileRevision: session-5
   bodyPort: "off"
   supervisorTarget: false
   resources:
@@ -413,6 +416,9 @@ session:
         cpu: 200m
         memory: 128Mi
     claude:
+      # 함정: 본체 init은 Claude의 자식인 MCP 연결기를 지켜보다가 60초 안에 찾지 못하면 Claude를 끝낸다(ukyi-app/olive README
+      # "본체 init(본체 쪽)" 9). 연결기를 다르게 띄우는 판이면 멀쩡한 세션이 60초마다 끝난다. 판을 올린 뒤 본체 로그에
+      # `MCP 연결기를 찾았다`가 있는지 본다.
       version: "2.1.348"
       url: https://downloads.claude.ai/claude-code-releases/2.1.348/linux-x64-musl/claude
       sha256: 2d9b5290f3441c2d61791f203172c5691ab391b4b588feb3d41013863ab17351
@@ -425,7 +431,7 @@ session:
   body:
     image:
       repository: ghcr.io/ukyi-app/olive-body
-      digest: sha256:3446316324f183fcf276b160d254477d532564e75f2a75f4be831ded0bfdd947
+      digest: sha256:38bf99d4169c664259e2ec19e5ba404c7c317682c01dff1e26f5f311f75badc6
     initPath: /opt/olive/olive-body-init
     resources:
       requests:

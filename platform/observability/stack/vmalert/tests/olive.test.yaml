@@ -267,7 +267,7 @@ tests:
         alertname: OlivePodsUpWhileStopped
         exp_alerts: []
 
-  # 지금 운영의 모습이다. 올리브 네임스페이스·자물쇠·표식·Deployment가 없고 다른 네임스페이스의 시계열만 있다.
+  # 올리브를 켜지 않은 클러스터의 모습이다. 올리브 네임스페이스·자물쇠·표식·Deployment가 없고 다른 네임스페이스의 시계열만 있다.
   - name: 올리브 리소스가 하나도 없으면 아무것도 울리지 않는다
     interval: 1m
     input_series:

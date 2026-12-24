@@ -279,7 +279,7 @@ MCP 서버 이름은 `olive`다. 도구는 아래 열 개뿐이다. 입력·반�
 - [확인] 수동 sync는 요청에서 옵션을 바꿀 수 있고, SSA의 field manager도 잠금이 아니다. 예외를 끈 수동 sync까지 막아 주지 않는다.
 - [확인] root에서 구성 요소를 끄면 Application만 지워지고, finalizer가 없어 Deployment가 남는다. "Git에서 끄면 꺼진다"를 정지로 쓰지 않는다.
 - [확인] 자식 Application의 health가 root에 전파된다(`platform/argocd/argocd-cm.yaml`). replicas 0이어도 Pending PVC나 실패한 ExternalSecret으로 root가 멈출 수 있다.
-- [확인] 올리브의 ResourceQuota는 둘이고 용도가 다르다. 자원 한도 `olive-limits`는 `platform/olive` 차트가 자기 대상의 네임스페이스마다 Git에 선언한 것으로, CPU·메모리 합만 묶고 파드 수는 세지 않는다. 정지 자물쇠 `olive-stop`(파드 0개)은 정지 때 CLI가 실행 네임스페이스마다 Git 밖에서 만든다. 올리브는 root에서 꺼져 있어 `olive-limits` 선언이 클러스터에 적용된 적은 없다. admission 정책은 이 저장소에 아직 없다.
+- [확인] 올리브의 ResourceQuota는 둘이고 용도가 다르다. 자원 한도 `olive-limits`는 `platform/olive` 차트가 자기 대상의 네임스페이스마다 Git에 선언한 것으로, CPU·메모리 합만 묶고 파드 수는 세지 않는다. 정지 자물쇠 `olive-stop`(파드 0개)은 정지 때 CLI가 실행 네임스페이스마다 Git 밖에서 만든다. 운영에는 `olive-control`과 `olive-session`에 `olive-limits`가 적용돼 있다(2026-12-24 확인). admission 정책은 이 저장소에 아직 없다.
 - [확인] CI는 작성 Deployment(`worker-task`)의 Git replicas로 0만 받는다(`tools/ci/policy.ts`, #1326). `platform/sandbox/values.yaml`의 주석도 Git 값은 0이고 켜고 끄기는 O13 뒤 CLI가 라이브 replicas로 한다고 적는다. 남은 CI 일은 CLI 대상 목록과의 일치 확인뿐이다(§7.3). CLI는 대상 목록을 `platform/olive/targets.yaml`에서 빌드할 때 읽는다(`cli/src/core/olive-targets.ts`). CLI의 올리브 명령은 `status`, `start`, `stop on`, `stop off`, `stop status`, `stop verify`, `ledger-init`, `release`와 시험 클러스터 전용 `test-job`이 있고(`cli/src/commands/olive*.ts`), 노드 확인은 아직 없다.
 - 자물쇠의 한계 [추론]: 한도는 새 파드의 생성만 막는다. 이미 뜬 파드는 막지 못한다. 그래서 replicas 0과 소멸 확인이 함께 있어야 한다.
 - 정지 중에도 떠 있어야 하는 것(현관, 관측 중계, 정리 작업, 프록시)은 실행 네임스페이스 밖에 두거나 한도에서 뺀다(기본값, §11). 세션 폴더의 정리 작업을 빼는 방법은 O09·O18이 정하고 시험한다 [미확인].

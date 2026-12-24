@@ -6,7 +6,7 @@
 #   가짜 kubectl은 config view만 로컬로 답하고, 그 밖의 호출은 앞 여섯 인자가 고정 꼴(--kubeconfig·--context·--server)인지 본 뒤
 #   나머지 인자 글자 그대로를 키로 응답 파일을 찾는다. 응답 파일 이름은 아래 A_* 글자에서 나와, status.sh가 요청 인자를 바꾸면 시험이 실패한다.
 #   기대 대상과 Git 묶음은 격리된 시험용 Git 저장소(TR)에서 온다: HEAD의 platform/root·platform/olive·host/clusters와 지금 작업 트리의
-#   status.sh를 담고, ref real(그대로), test(values-vm.yaml 묶음을 시험 발급 기관으로), evil·n7(아래 사례용)을 둔다.
+#   status.sh를 담고, ref real(그대로), test(values-vm.yaml 묶음을 시험 발급 기관으로), evil·n7·prodon(아래 사례용)을 둔다.
 #   시험 저장소의 vm 세대 값과 시험 대상 사본의 vm 승인 목록은 녹화 응답에 맞춰 세대 1로 고정한다(아래 G1_SECRETS). 그 밖의
 #   차트가 바뀌어 fixtures와 갈라지면 F0이 19로 실패한다.
 # 기대 종료 코드는 status.sh 머리의 종료 코드 표에서 온다. 거절 사례는 코드와 함께 그 거절만 내는 문구를 단언한다.
@@ -225,6 +225,12 @@ yq -i '.cluster.olive |= (.trustBundlePem = "" | .workerExecutors = false | .ses
 trg commit -qam m1
 trg tag m1
 trg checkout -q test
+# prodon: 운영 값에 test의 vm 올리브 값을 옮긴다(운영 렌더가 거절하는 시험용 스위치 test는 뺀다). Q 사례는 대상 고정만 보므로, 렌더가 녹화 응답과 맞기만 하면 된다.
+VMV=$TR/platform/root/values-vm.yaml yq -i 'load(strenv(VMV)) as $vm | .cluster.olive = ($vm.cluster.olive | del(.test)) | .cluster.certManagerApproverPolicy = $vm.cluster.certManagerApproverPolicy' \
+  "$TR/platform/root/values-prod.yaml"
+trg commit -qam prodon
+trg tag prodon
+trg checkout -q test
 SUT=$TR/tools/olive-pki/status.sh
 # gens 사례용 시험 대상: 세대 1 기준 승인 목록에 세대 2 발급 기관 Secret 한 줄만 더한 사본(C1 PR이 승인 목록에 더하는 줄).
 SUT2=$TR/tools/olive-pki/status-g2.sh
@@ -247,7 +253,7 @@ FAKE_HOME=$W/home
 mkdir -p "$FAKE_HOME/.kube" "$W/kshim"
 : >"$FAKE_HOME/.kube/homelab-vm.yaml"
 export KC_LOG=$W/kc.log KC_LOCAL_LOG=$W/kc-local.log KC_SERVERS=$W/kc-servers
-export KC_WANT_CFG=$FAKE_HOME/.kube/homelab-vm.yaml KC_WANT_SRV=https://192.168.122.10:6443
+export KC_WANT_CFG=$FAKE_HOME/.kube/homelab-vm.yaml KC_WANT_CTX=homelab-vm KC_WANT_SRV=https://192.168.122.10:6443
 vm_servers() { printf '%s %s\n' "$KC_WANT_CFG" "$KC_WANT_SRV" >"$KC_SERVERS"; }
 vm_servers
 {
@@ -259,7 +265,7 @@ vm_servers
     '  while (($#)); do if [[ $1 == --kubeconfig ]]; then awk -v k="$2" '"'"'$1 == k {print $2}'"'"' "$KC_SERVERS"; exit 0; fi; shift; done' \
     '  exit 1' \
     'fi' \
-    'if ! [[ $1 == --kubeconfig && $2 == "$KC_WANT_CFG" && $3 == --context && $4 == homelab-vm && $5 == --server && $6 == "$KC_WANT_SRV" ]]; then' \
+    'if ! [[ $1 == --kubeconfig && $2 == "$KC_WANT_CFG" && $3 == --context && $4 == "$KC_WANT_CTX" && $5 == --server && $6 == "$KC_WANT_SRV" ]]; then' \
     '  printf "고정 위반: %s\n" "$*" >&2; printf "VIOLATION %s\n" "$*" >>"$KC_LOG"; exit 99' \
     'fi' \
     'shift 6' \
@@ -334,7 +340,7 @@ done
 
 # ---------------------------------------------------------------------- 승인 목록 = 렌더(클러스터 없이)
 run T1 0 "결과: 같음" "vm 승인 목록이 HEAD 렌더의 읽을 Secret과 같음" -- targets --cluster vm --git-ref HEAD
-run T2 0 "결과: 같음" "prod 승인 목록이 HEAD 렌더의 읽을 Secret과 같음(인증서가 꺼진 클러스터는 둘 다 빈 목록)" -- targets --cluster prod --git-ref HEAD
+run T2 0 "결과: 같음" "prod 승인 목록이 HEAD 렌더의 읽을 Secret과 같음" -- targets --cluster prod --git-ref HEAD
 
 # ---------------------------------------------------------------------- 묶음만
 run B0 0 "결과: 묶음 통과" "묶음 정상(시험 발급 기관 한 장)" -- bundle --bundle-file "$W/bundle.pem" --expect-fp "$CA_FP"
@@ -415,9 +421,11 @@ if [[ $(<"$KC_LOG") == "$want" ]]; then pass "F0nr: check의 원격 호출은 no
 fi
 FAKE=$base
 run F13 16 "묶음 인증서 지문이 --expect-fp 목록 밖" "Git 묶음(ref real의 values-vm.yaml)이 --expect-fp(시험 발급 기관) 밖" -- check --cluster vm --git-ref real --expect-fp "$CA_FP"
-run F14 10 "기대 API 주소를 저장소 값으로 정할 수 없어" "운영은 기대 주소가 없어 렌더·kubectl 전에 거절" -- check-secrets --cluster prod --git-ref test --expect-fp "$CA_FP"
+sed 's/^KUBE_CONTEXT=.*/KUBE_CONTEXT="pkitest"/' "$TR/host/clusters/vm.env" >"$TR/host/clusters/pkitest.env"
+run F14 10 "기대 API 주소 규칙이 없어" "주소 규칙이 없는 클러스터는 렌더·kubectl 전에 거절" -- check-secrets --cluster pkitest --git-ref test --expect-fp "$CA_FP"
 no_remote F14r
 if [[ -s $KC_LOCAL_LOG ]]; then fail "F14l: kubeconfig를 읽었다"; else pass "F14l: kubeconfig도 읽지 않음"; fi
+rm -f -- "$TR/host/clusters/pkitest.env"
 FAKE=$(variant f1)
 cat "$W/ca.pem" "$W/other.pem" >"$W/two.pem"
 sec_resp "$CA_UID" "$CA_CREATED" "$W/two.pem" >"$(fk "$FAKE" "$(a_sec cert-manager olive-internal-ca-g1)").out"
@@ -566,8 +574,6 @@ if [[ $(grep -c -- '-----BEGIN ' <<<"$OUT") == 1 ]]; then pass "K0p: PEM은 한 
 if [[ $OUT == *"결과: 통과(Git 신뢰 묶음이 비어 있어 견주지 않았다)"* ]]; then pass "K0v: 묶음이 비었다고 밝힌다"; else fail "K0v: 묶음이 비었다는 줄이 없다"; fi
 run K1 19 "신뢰 묶음 ConfigMap이 없다" "같은 클러스터에서 check는 네트워크 호출 전에 거절" -- check "${M1[@]}" --expect-fp "$CA_FP"
 no_remote K1r
-run K2 10 "기대 API 주소를 저장소 값으로 정할 수 없어" "ca-cert도 운영은 거절" -- ca-cert --cluster prod --git-ref m1
-no_remote K2r
 # 승인 목록이 렌더보다 넓은 사본(SUT)으로 부른다.
 SUBJ=$SUT
 run K3 23 "Git 렌더의 읽을 대상이 승인 목록과 다르다" "승인 목록이 렌더와 다르면 Secret을 묻지 않음" -- ca-cert "${M1[@]}"
@@ -903,6 +909,32 @@ rm -f -- "$FAKE_HOME/.kube/homelab.yaml"
 printf '%s %s\n' "$KC_WANT_CFG" https://192.0.2.10:6443 >"$KC_SERVERS"
 run P3 10 "기대 주소(https://192.168.122.10:6443)와 다르다" "kubeconfig 주소가 기대 주소와 다름" -- check "${C[@]}" --expect-fp "$CA_FP"
 no_remote P3r
+vm_servers
+# Q: 운영. 기대 주소 127.0.0.1은 운영 호스트의 kubeconfig에만 있고, 그 주소에 다른 클러스터가 있으면 노드 이름이 막는다.
+Q=(--cluster prod --git-ref prodon)
+VM_CFG=$KC_WANT_CFG
+KC_WANT_CFG=$FAKE_HOME/.kube/homelab.yaml KC_WANT_CTX=homelab KC_WANT_SRV=https://127.0.0.1:6443
+: >"$KC_WANT_CFG"
+vm_servers
+FAKE=$(variant q1)
+printf '%s' homelab >"$(fk "$FAKE" "$A_NODES").out"
+run Q1 0 "대상: 클러스터 prod, context homelab, API https://127.0.0.1:6443, 노드 homelab" "운영 호스트의 kubeconfig와 노드면 통과" -- check "${Q[@]}" --expect-fp "$CA_FP"
+FAKE=$base
+run Q2 10 "노드가 homelab 하나가 아니다: vm-node" "기대 주소에 다른 클러스터의 API가 있으면 노드 이름에서 멈춤" -- check "${Q[@]}" --expect-fp "$CA_FP"
+if [[ $(<"$KC_LOG") == "$A_NODES" ]]; then pass "Q2r: 노드 조회 뒤 다른 읽기 0건"; else
+  fail "Q2r: 노드 조회 말고 다른 호출이 있다"
+  cat "$KC_LOG" >&2
+fi
+# 관리자 기기 사본의 server는 MagicDNS 이름이다(문서용 이름).
+printf '%s %s\n' "$KC_WANT_CFG" https://homelab.example.invalid:6443 >"$KC_SERVERS"
+run Q3 10 "기대 주소(https://127.0.0.1:6443)와 다르다" "관리자 기기의 kubeconfig로 부른 ca-cert는 첫 조회 전에 멈춤" -- ca-cert "${Q[@]}"
+no_remote Q3r
+printf '%s %s\n' "$KC_WANT_CFG" "$KC_WANT_SRV" "$VM_CFG" "$KC_WANT_SRV" >"$KC_SERVERS"
+run Q4 10 "다른 클러스터(vm.env)의 kubeconfig가 같은 API 주소" "시험 클러스터 kubeconfig도 127.0.0.1이면 첫 조회 전에 멈춤" -- check "${Q[@]}" --expect-fp "$CA_FP"
+no_remote Q4r
+rm -f -- "$KC_WANT_CFG"
+KC_WANT_CFG=$VM_CFG KC_WANT_CTX=homelab-vm KC_WANT_SRV=https://192.168.122.10:6443
+FAKE=$base
 vm_servers
 
 # ---------------------------------------------------------------------- 클러스터 설정은 source하지 않는다
