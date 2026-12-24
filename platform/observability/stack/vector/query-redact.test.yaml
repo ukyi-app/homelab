@@ -2,9 +2,7 @@
 # fields의 규칙이나 vector·victoria-logs·victoria-metrics·vmauth 이미지를 바꾸는 PR은 저장소 최상위에서 아래를 돌려 출력을 PR에 붙인다.
 # 뒤의 세 이미지를 바꿀 때는 새 이미지에 틀린 질의를 보내 줄의 꼴이 여기 적은 것과 같은지도 본다. 이 시험은 적어 둔 꼴만 본다.
 #   img="$(sed -n 's/^ *image: *//p' platform/observability/stack/vector.yaml)"
-#   for f in vector.yaml vector-olive.yaml; do
-#     podman run --rm --network none -v "$PWD/platform/observability/stack/vector:/c:ro" "$img" test "/c/$f" /c/query-redact.test.yaml
-#   done
+#   podman run --rm --network none -v "$PWD/platform/observability/stack/vector:/c:ro" "$img" test /c/vector.yaml /c/query-redact.test.yaml
 # 주소와 질의의 글은 지어낸 것이다. s'...'는 이스케이프를 풀지 않는 VRL 문자열이고, 탭은 따로 이어 붙인다.
 tests:
   # 지우는 줄: 틀린 질의, 실행 오류
