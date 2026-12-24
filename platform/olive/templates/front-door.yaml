@@ -2,11 +2,13 @@
 실제 현관(O08 F4, D-202)의 봇 ns 재료. frontDoor.live일 때만 낸다(templates/_helpers.tpl olive.frontDoor.enabled). 현관 leaf와 승인 규칙은
 templates/pki-leaf.yaml·pki-policy.yaml, 현관 store는 templates/clustersecretstore.yaml이 낸다. 봇 Deployment에 이것들을 붙이는 일은 이 차트 밖이다
 (envFrom olive-link-env, 파일 셋을 olive.frontDoor.tlsDir·trustDir·signingDir에 0444로).
-olive-link-env: 봇이 읽는 env(봇 저장소 src/olive-link-config.ts의 이름 그대로) 열셋. 감독과 짝이어야 하는 값(ns, DNS 이름, 포트, 정책 판,
+olive-link-env: 봇이 읽는 env(봇 저장소 src/olive-link-config.ts의 이름 그대로) 열셋과 켠 봇 스위치. 감독과 짝이어야 하는 값(ns, DNS 이름, 포트, 정책 판,
   클러스터 이름)은 감독을 렌더하는 같은 값·helper에서 나와 두 곳에 따로 적지 않는다. 짝은 CI(tools/ci/olive.ts olive-front-door)가 다시 본다.
   OLIVE_LINK는 늘 "on" 상수다: 봇은 빈 값이면 기동을 거절하므로 끈 렌더에는 이 ConfigMap 자체가 없다.
   함정: 봇 Deployment가 envFrom으로 이 ConfigMap을 가리키는데 ConfigMap이 없으면 봇 컨테이너가 만들어지지 않는다(닫히는 쪽).
   함정: 봇은 env와 파일을 기동 때 한 번 읽는다. 값이 바뀌어도 봇을 다시 띄우기 전에는 옛 값이다.
+  봇 스위치(FRONT_HISTORY·FRONT_HISTORY_REPLIES·ALERT_THREADS, 값 frontDoor.history·historyReplies·alertThreads)는 켠 것만 키를 낸다. 봇은 없는 키를
+  끔으로 읽으므로, 끈 클러스터의 ConfigMap은 스위치가 없을 때와 같다.
 olive-link-files: Git 값(pki.trustBundlePem, 감독 v2 공개 키). leaf Secret의 ca.crt를 쓰지 않는 이유는 templates/pki-trust.yaml과 같다.
 wave 1: 같은 Application의 store(wave 0) 뒤, 감독 Deployment(wave 2) 앞.
 */}}
@@ -41,6 +43,15 @@ data:
   OLIVE_LINK_TLS_KEY_FILE: {{ printf "%s/tls.key" $tlsDir | quote }}
   OLIVE_LINK_SIGNING_KEY_FILE: {{ printf "%s/%s" (include "olive.frontDoor.signingDir" .) (include "olive.effectKey.key" .) | quote }}
   OLIVE_LINK_SUPERVISOR_KEY_FILE: {{ printf "%s/supervisor-v2.pub" $trustDir | quote }}
+  {{- if .Values.frontDoor.history }}
+  FRONT_HISTORY: "on"
+  {{- end }}
+  {{- if .Values.frontDoor.historyReplies }}
+  FRONT_HISTORY_REPLIES: "on"
+  {{- end }}
+  {{- if ne .Values.frontDoor.alertThreads "off" }}
+  ALERT_THREADS: {{ .Values.frontDoor.alertThreads | quote }}
+  {{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap

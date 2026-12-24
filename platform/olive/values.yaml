@@ -309,10 +309,19 @@ executors:
 #   namespace: 현관(봇) 네임스페이스. 현관 인증서 URI(spiffe://olive.internal/ns/<ns>/front-door)와 감독 env OLIVE_FRONTDOOR_NAMESPACE가 이 값이다.
 #   signingPublicKeyPem: 현관 v2 서명 공개 키(PEM). 감독이 현관 봉투를 검증하는 기준이고 감독 ns의 olive-trust에 들어간다. 짝 개인 키는
 #     Infisical /olive/front-door/EFFECT_SIGNING_KEY다(봇 ns 하나만 쓰는 store, templates/front-door.yaml).
+#   history·historyReplies·alertThreads: 봇 스위치. 켠 것만 olive-link-env에 FRONT_HISTORY·FRONT_HISTORY_REPLIES·ALERT_THREADS로 나간다.
+#     history: 새 입력에 같은 대화의 앞말을 붙인다. historyReplies: 올리브의 답도 붙인다(history와 함께만).
+#     alertThreads: post면 경보마다 이름을 실은 글과 스레드를 만든다. 봇은 모르는 값이면 기동을 거절하므로 off·post만 받는다.
+#     기본은 모두 끔이고 root가 클러스터 값(cluster.olive.frontHistory·frontHistoryReplies·alertThreads)이 켬일 때만 넘긴다.
+#     함정: 켜거나 꺼도 봇 파드는 저절로 다시 뜨지 않는다. ConfigMap이 동기화된 뒤 봇 파드를 다시 띄워야 새 값을 읽는다.
+#     함정: 스위치를 모르는 봇 이미지는 이 키를 조용히 무시한다. 스위치가 든 봇 이미지를 먼저 배포한다.
 frontDoor:
   live: false
   namespace: ""
   signingPublicKeyPem: ""
+  history: false
+  historyReplies: false
+  alertThreads: "off"
 
 # 세션 파드 전용 출구 프록시(D-251·D-263, templates/session-egress.yaml). ns olive-egress에 Envoy 하나·Service·ConfigMap·NetworkPolicy를 낸다.
 # 꼴은 platform/sandbox의 egress 프록시(CONNECT 이름과 터널 안 TLS SNI를 둘 다 허용 목록과 맞춤)와 같다. 이미지·Envoy 설정·인터넷 443 블록이

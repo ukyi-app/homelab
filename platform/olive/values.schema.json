@@ -319,11 +319,14 @@
     "frontDoor": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["live", "namespace", "signingPublicKeyPem"],
+      "required": ["live", "namespace", "signingPublicKeyPem", "history", "historyReplies", "alertThreads"],
       "properties": {
         "live": { "type": "boolean" },
         "namespace": { "type": "string", "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?$" },
-        "signingPublicKeyPem": { "$ref": "#/definitions/publicKeyPem" }
+        "signingPublicKeyPem": { "$ref": "#/definitions/publicKeyPem" },
+        "history": { "type": "boolean" },
+        "historyReplies": { "type": "boolean" },
+        "alertThreads": { "type": "string", "enum": ["off", "post"] }
       }
     },
     "session": {

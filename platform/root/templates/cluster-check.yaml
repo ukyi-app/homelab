@@ -205,6 +205,33 @@ digest 꼴은 값을 받는 차트의 values.schema.json이 본다. */}}
 {{- fail "cluster.olive.frontDoor를 켜려면 공개 키 둘(cluster.olive.frontDoorSigningPublicKeyPem·supervisorV2SigningPublicKeyPem)이 있어야 한다. 짝 개인 키를 그 클러스터 Infisical에 먼저 둔다" }}
 {{- end }}
 {{- end }}
+{{- /* 현관 봇 스위치 셋. templates/olive.yaml이 앞의 둘을 참·거짓으로만 읽어 문자열 "false"도 켬이 된다. 그래서 bool만 받는다.
+  - 셋 다 실제 현관을 켠 클러스터에서만 켠다. 봇은 현관과 함께 붙는 ConfigMap에서 이 값을 읽어, 현관이 꺼지면 값만 켬으로 남는다.
+  - frontHistoryReplies는 frontHistory와 함께만 켠다. 봇은 답 스위치만 켜면 아무것도 붙이지 않는다.
+  - frontHistoryReplies는 시험 클러스터(vm)에서만 켠다. 켜면 올리브의 답 글이 봇의 원문 보관소에 사본으로 남는다. 관리자가 그 보관소에 올리브의 답 글을
+    두지 않기로 정했고, 앞말에 붙이는 답을 예외로 두는 것을 아직 허락하지 않았다. 허락을 받은 PR이 이 조건과 tools/ci/olive.ts의 같은 거절을 함께 푼다.
+  - alertThreads는 따옴표를 붙인 "off"나 "post"다. 따옴표 없는 off는 Helm이 거짓으로 읽는다. 봇은 그 밖의 값(diagnose 포함)이면 기동을 거절한다. */}}
+{{- $frontHistory := dig "olive" "frontHistory" false $cluster }}
+{{- if not (kindIs "bool" $frontHistory) }}
+{{- fail (printf "cluster.olive.frontHistory는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $frontHistory (kindOf $frontHistory)) }}
+{{- end }}
+{{- $frontHistoryReplies := dig "olive" "frontHistoryReplies" false $cluster }}
+{{- if not (kindIs "bool" $frontHistoryReplies) }}
+{{- fail (printf "cluster.olive.frontHistoryReplies는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $frontHistoryReplies (kindOf $frontHistoryReplies)) }}
+{{- end }}
+{{- $alertThreads := dig "olive" "alertThreads" "off" $cluster }}
+{{- if not (and (kindIs "string" $alertThreads) (has $alertThreads (list "off" "post"))) }}
+{{- fail (printf "cluster.olive.alertThreads는 따옴표를 붙인 \"off\" 또는 \"post\"다(지금 %v, %s). 봇은 그 밖의 값이면 기동을 거절한다" $alertThreads (kindOf $alertThreads)) }}
+{{- end }}
+{{- if and (or $frontHistory $frontHistoryReplies (ne $alertThreads "off")) (not $frontDoor) }}
+{{- fail (printf "cluster.olive.frontHistory·frontHistoryReplies·alertThreads는 cluster.olive.frontDoor가 true일 때만 켠다(지금 %v, %v, %v). 봇은 현관과 함께 붙는 ConfigMap에서 이 값을 읽는다" $frontHistory $frontHistoryReplies $alertThreads) }}
+{{- end }}
+{{- if and $frontHistoryReplies (not $frontHistory) }}
+{{- fail "cluster.olive.frontHistoryReplies는 cluster.olive.frontHistory가 true일 때만 켠다. 봇은 답 스위치만 켜면 아무것도 붙이지 않는다" }}
+{{- end }}
+{{- if and $frontHistoryReplies (ne $name "vm") }}
+{{- fail (printf "cluster.olive.frontHistoryReplies는 시험 클러스터 vm에서만 켠다(지금 %s). 올리브의 답 글이 봇의 원문 보관소에 사본으로 남는 것을 관리자가 허락하지 않았다" $name) }}
+{{- end }}
 {{- if ne $name "prod" }}
 {{- /* 사용자 승인(2026-11-06)이 운영뿐이다. 봇 env는 클러스터 공용이라 VM 경로를 열면 서명 환경 값도 운영(prod)과 같다. */}}
 {{- if $r08 }}
