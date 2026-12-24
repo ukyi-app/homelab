@@ -440,7 +440,7 @@ kubectl -n argocd get application bot-slot
 kubectl -n app-homelab-bot get pvc front-raw front-raw-copy
 ```
 
-성공 모양: `bot-slot` `Synced`·`Healthy`, PVC 둘 `Bound`(붙는 파드가 없어도 `volumeName`으로 묶인다. 운영에서 본 적은 없다). `bot-slot`의 옛 동기화 작업이 재시도 중이면 새 동기화가 시작되지 않는다. [apps.md](apps.md) 1.3으로 가리고, 진행 중 작업을 끝내는 것은 관리자 승인 뒤에 한다.
+성공 모양: `bot-slot` `Synced`·`Healthy`, PVC 둘 `Bound`(붙는 파드가 없어도 `volumeName`으로 묶인다. 운영에서 2026-12-23 23:51에 확인했다). `bot-slot`의 옛 동기화 작업이 재시도 중이면 새 동기화가 시작되지 않는다. [apps.md](apps.md) 1.3으로 가리고, 진행 중 작업을 끝내는 것은 관리자 승인 뒤에 한다.
 
 **(3) CLI 재설치:** 관리자 기기의 `homelab`을 지금 main으로 다시 설치한다(`cli/README.md` "설치·버전·되돌리기"). `--only`와 지금의 `targets.yaml`이 CLI에 들어간다. 옛 CLI는 `--only`를 64로 거절한다.
 
@@ -513,8 +513,8 @@ kubectl -n app-homelab-bot get pods
 kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m | grep -E 'olive_link|front_raw_ready|gateway_ready|config_invalid'
 ```
 
-- **성공 모양:** Application 넷 `Synced`·`Healthy`(`appset-apps`가 붙이기 칸을 넘긴다. 봇은 아래 미확인 참고), ExternalSecret 둘 `SecretSynced`, Certificate Ready, Store Valid. 봇 1/1 Running, 로그 `olive_link` `mode: "on"`, `front_raw_ready` true, `gateway_ready`. 감독이 0이라 링크는 연결을 되풀이한다(`olive_link_closed` `ECONNREFUSED`).
-- **미확인:** 감독이 한 번도 뜨지 않은 채 링크를 켠 봇이 1/1로 버티는지는 시험 클러스터에서 보지 못했다(VM은 감독이 먼저 떠 있었다). 감독이 0으로 내려간 뒤 봇이 1/1로 `ECONNREFUSED` 재시도를 되풀이한 것은 VM 정지 때 보았다.
+- **성공 모양:** Application 넷 `Synced`·`Healthy`(`appset-apps`가 붙이기 칸을 넘긴다), ExternalSecret 둘 `SecretSynced`, Certificate Ready, Store Valid. 봇 1/1 Running, 로그 `olive_link` `mode: "on"`, `front_raw_ready` true, `gateway_ready`. 감독이 0이라 링크는 연결을 되풀이한다(`olive_link_closed` `ECONNREFUSED`).
+- **감독이 한 번도 뜨지 않은 채 링크를 켠 봇도 1/1로 뜬다**(운영 2026-12-24: 봇 1/1 00:09:27, 감독 첫 기동 00:11:54). 감독이 0으로 내려간 뒤 봇이 1/1로 `ECONNREFUSED` 재시도를 되풀이한 것은 VM 정지 때 보았다.
 - **실패 모양:** 봇이 `ContainerCreating`에서 멈춤 → 원문 폴더(3.3 (2)) 또는 olive가 wave 1에서 멈춰 `olive-link-env` ConfigMap이 없다(`platform/olive/templates/front-door.yaml` 머리 주석의 함정). 봇이 CrashLoopBackOff에 `config_invalid`·`OLIVE_LINK_*` 사유 → 링크 재료 꼴. `kubectl -n app-homelab-bot logs deploy/homelab-bot --previous`.
 - **되돌리기:** `frontDoor: false`와 공개 키 둘을 비우는 되돌림 PR(봇 파드 한 번 더 교체). **이 PR은 서명 키 Secret 둘(`app-homelab-bot/olive-front-door-signing-key`, `olive-control/olive-v2-signing-key`)을 지운다. 병합 전에 묻는다(3절 머리).** **같은 PR에서 `approved_secrets`의 `prod` 목록에서 현관 leaf를 빼고** 커밋한 뒤 3.2의 `targets`로 대조한다. 신뢰 묶음, 세션, 장부 사본은 그대로 둔다. 확인은 6절 3번의 명령이고(사본을 켜 두었으면 "사본을 껐을 때만" 줄은 뺀다. 현관 Store가 NotFound인지는 언제나 본다), **남은 현관 원문은 지워 주는 것이 없다**(6절 3번 함정). 봇이 죽은 동안 잃는 것은 Discord 조회·관리 요청 거절·webhook 처리이고, 경보는 Telegram으로 간다. Infisical 키 3·4는 꺼진 렌더가 동기화된 뒤에만 지운다(켜진 채 지우면 `SecretSyncedError`).
 
@@ -536,12 +536,12 @@ kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m | grep -E 'olive_
 
    - **성공 모양**(VM 2026-12-18에서 본 줄): 감독 1/1 Running 재시작 0, `front_door mode=live`, 등록표 `requiredPeers=2`(현관과 세션 실행기), `restore_step` 1~5와 `step=5 intakeMayOpen=true`, 그 뒤 `session_beat`가 `session_live`로 되풀이. 봇 `olive_link_handshake agreed`. 세션 제어 로그에 `session_start` 접수.
    - **실패 모양:** 감독 93 → 등록표 거절(`bad_public_key`, `duplicate_key`, `unknown_target` 등, `kubectl -n olive-control logs deploy/supervisor --previous`). 91 → env(현관 켬과 `test.frontDoor`를 함께 켬 등). `restore_retry step=1`에서 멈춤 → 현관이 답하지 않는다(봇 링크 로그). `intakeMayOpen=false` → `closedBecause`(활성 등록표 줄의 실행기가 붙었는지). 99·100은 고장이 아니다. 종료 코드 표는 [olive-session.md](olive-session.md) 5절.
-   - **첫 idle만으로 모델 인증 성공을 판단할 수 없다.** 시험 클러스터에서 가짜 자격으로도 세션 본체의 첫 idle을 확인했다. 운영에서의 기동과 답 글 게시는 미확인이다. 진짜 자격의 확인은 3.7의 모델 답 글이다.
+   - **첫 idle만으로 모델 인증 성공을 판단할 수 없다.** 시험 클러스터에서 가짜 자격으로도 세션 본체의 첫 idle을 확인했다. 운영에서는 2026-12-24에 기동(00:11:54)과 답 글 게시(02:12:32)를 확인했다. 진짜 자격의 확인은 3.7의 모델 답 글이다.
    - **되돌리기:** `homelab olive stop on --apply`(5절). 감독만 내리는 CLI 길은 없다.
 
 ### 3.7 Discord 첫 말
 
-관리자가 운영 대화 채널에서 봇을 멘션하고 말한다. **첫 대화는 말 세 번 이하로 하고, 올리브가 받은 입력 수와 Discord 답 글 수가 맞는지 대조한다(D-294).** 사용량 화면은 모델을 부른 뒤에도 0%였던 적이 있어 참고로만 본다. 성공 모양: 봇 답 `부탁을 받았어요.`와 봇 로그 `olive_link_input_settled action=input_submit outcome=queued`. 시험 클러스터에서는 진짜 자격으로 첫 입력과 둘째 입력의 Discord 답 글 게시까지 확인했다. 운영에서는 봇의 접수와 모델 답 글 게시를 따로 확인한다. 감독이 없거나 링크가 끊겼으면 답은 `지금은 부탁을 받을 수 없어요.`다.
+관리자가 운영 대화 채널에서 봇을 멘션하고 말한다. **첫 대화는 말 세 번 이하로 하고, 올리브가 받은 입력 수와 Discord 답 글 수가 맞는지 대조한다(D-294).** 사용량 화면은 모델을 부른 뒤에도 0%였던 적이 있어 참고로만 본다. 성공 모양: 봇 답 `부탁을 받았어요.`와 봇 로그 `olive_link_input_settled action=input_submit outcome=queued`. 시험 클러스터에서는 진짜 자격으로 첫 입력과 둘째 입력의 Discord 답 글 게시까지 확인했다. 운영에서는 봇의 접수와 모델 답 글 게시를 따로 확인한다: 2026-12-24 첫 말은 접수됐지만 답 글이 없었다(O26 "결과"). 감독이 없거나 링크가 끊겼으면 답은 `지금은 부탁을 받을 수 없어요.`다.
 
 ## 4. 계정 Secret과 자격 판을 함께 바꾸기
 
@@ -618,12 +618,44 @@ EOF
 - **성공 모양:** 마지막 줄 `운영 정지 끝`. **`stop on`이 0이 아니면 뒤의 `verify`가 0이어도 정지된 것으로 보지 않는다.** `verify`는 자물쇠와 파드만 보고, 현관 정지 원장에 적지 못한 것은 보지 않는다. 3은 파드가 아직 끝나는 중이라는 뜻이다. 어느 쪽이든 블록을 다시 돌려 0을 본다.
 
 - **하는 것**(`cli/src/commands/olive-stop-write.ts`): 봇 DB의 현관 정지 원장에 걸기를 적고, `targets.yaml`에서 `stop: true`인 줄 가운데 클러스터에 실제로 있는 네임스페이스에만 자물쇠(ResourceQuota `olive-stop`, 파드 0개)를 걸고(없는 곳은 건너뛰고 계획에 "없는 네임스페이스"로 적는다. 운영은 작업자 실행기 둘을 렌더하지 않아 `olive-diagnosis`·`olive-reader`가 없다), 그 Deployment의 replicas를 0으로 쓴 뒤 상한 120초(임시값 `HOLD_ZERO_SEC`) 동안 지켜본다. 원장에 적지 못해도 자물쇠와 replicas 0은 건다.
-- **함정: 운영에서는 `sandbox` 네임스페이스 전체가 함께 잠긴다.** 정지 대상에 writer(`sandbox/worker-task`)가 있고 자물쇠는 네임스페이스 단위다(`platform/olive/targets.yaml` writer 줄 주석). 잠긴 동안 `sandbox`에는 새 파드가 뜨지 못한다: 봇의 대화·리뷰 작업자(`worker`)와 작업 레인(`worker-task`, replicas 0으로도 써짐), 모델 중계(`model-relay-chat`·`model-relay-task`)가 죽거나 다시 만들어져야 할 때 뜨지 못한다. 이미 떠 있는 파드는 자물쇠만으로는 지워지지 않는다(ResourceQuota는 새 파드만 막는다). VM에서는 자물쇠 5곳(`olive-control`·`olive-diagnosis`·`olive-reader`·`olive-session`·`sandbox`)을 걸었다(2026-12-18, 작업자 실행기를 렌더하는 클러스터). 운영에서는 그 가운데 있는 곳만이다(M2 뒤면 `olive-control`·`olive-session`·`sandbox`).
+- **함정: 운영에서는 `sandbox` 네임스페이스 전체가 함께 잠긴다.** 정지 대상에 writer(`sandbox/worker-task`)가 있고 자물쇠는 네임스페이스 단위다(`platform/olive/targets.yaml` writer 줄 주석). 잠긴 동안 `sandbox`에는 새 파드가 뜨지 못한다: 봇의 대화·리뷰 작업자(`worker`)와 작업 레인(`worker-task`, replicas 0으로도 써짐), 모델 중계(`model-relay-chat`·`model-relay-task`)가 죽거나 다시 만들어져야 할 때 뜨지 못한다. 이미 떠 있는 파드는 자물쇠만으로는 지워지지 않는다(ResourceQuota는 새 파드만 막는다). VM에서는 자물쇠 5곳(`olive-control`·`olive-diagnosis`·`olive-reader`·`olive-session`·`sandbox`)을 걸었다(2026-12-18, 작업자 실행기를 렌더하는 클러스터). 운영에서는 그 가운데 있는 곳만이다(`olive-control`·`olive-session`·`sandbox` 3곳, 2026-12-24 확인. 그때 떠 있던 모델 중계 파드 둘은 그대로 남았다).
 - **봇 쪽:** 정지 원장이 닫혔으면 대화 채널의 말에 정지 중 안내로 답한다. 링크는 감독이 0이라 `olive_link_closed` `ECONNREFUSED` 재시도를 되풀이하고 봇은 1/1 그대로다(VM에서 봄).
 - **확인(읽기):** `homelab olive stop status`, `homelab olive stop verify`(Kubernetes에서 실행 파드 소멸, 노드 확인 없음).
 - **경보:** 자물쇠가 걸린 동안은 꺼짐 경보 `OliveDownWhileEnabled`가 울지 않는다. 풀고 켜지 않은 채 15분이 지나면 운다([olive-session.md](olive-session.md) 3절).
 
 풀기: `homelab olive stop off`(계획) → `homelab olive stop off --apply`. 원장에 풀기를 적은 뒤에만 자물쇠를 지운다. 감독이 `released`를 확인하기 전이면 `release_pending`(3)으로 끝날 수 있다. **replicas는 올리지 않는다.** 이어서 `homelab olive start --apply`(감독 → 세션 파드). 감독이 새로 뜨므로 정지 전의 대화는 이어지지 않는다(D-274). 다시 켤 때 등록표는 그대로 쓴다(세션 저장소를 비우지 않았으면 저장소 ID가 같다).
+
+- **풀기와 켜기의 종료 코드 3은 실패가 아니라 대기다.** 풀기의 3은 감독이 아직 풀기를 확인하지 않은 것(`release_prepared`)이고, 켜기의 3은 파드가 준비 전인 것이다.
+- **감독은 풀기 확정을 받은 뒤 한 번 스스로 재시작한다(종료 코드 100).** 고장이 아니다. 새로 뜬 감독이 복원을 마치고 접수를 연다.
+- 정지 → 풀기 → 켜기 한 바퀴는 운영에서 2026-12-24에 확인했다([approvals.md](../plans/2026-10-17-homelab-rebuild/approvals.md)의 09:20:47 줄).
+
+### 세션 파드만 바꾸는 PR 병합하기 [PR] [쓰기]
+
+**본체 이미지(`session.body.image`)나 `session.profileRevision`처럼 세션 파드만 바꾸는 PR은 정지를 건 채 병합한다.** 그냥 병합하면 세션 파드만 새로 뜨고, 감독은 앞 실행을 살아 있다고 보고 새 세션을 열지 않는다. 다음 하루 교체(04:00 + 5분)까지, 길면 약 24시간 5분 답이 없다. 감독 파드까지 함께 바꾸는 PR에서도 이 멈춤이 생기는지는 확인하지 않았다.
+
+1. **정지 걸기:** 이 절 첫머리의 블록. `운영 정지 끝`을 본다.
+2. **병합.**
+3. **풀기 전에 확인(읽기):**
+
+   ```bash
+   kubectl -n argocd get application olive -o jsonpath='{.status.sync.status} {.status.sync.revision} {.status.operationState.phase} {.status.operationState.syncResult.revision}{"\n"}'
+   kubectl -n olive-session get deploy session -o jsonpath='{.spec.replicas}{"\n"}{.spec.template.spec.containers[*].image}{"\n"}'
+   ```
+
+   - **성공 모양:** `Synced`, revision 둘이 모두 이 PR의 병합 커밋(또는 그 뒤의 main 커밋), `Succeeded`. 세션 replicas 0이고 이미지가 새 digest다(`profileRevision`만 바꿨으면 제어 컨테이너 env `OLIVE_PROFILE_REVISION`이 새 값이다).
+   - **함정: 병합 직후의 `Synced`는 옛 커밋 기준이다.** 2026-12-24에는 약 100초 동안 그렇게 보였다. 이때 풀면 옛 본체로 세션이 열린 뒤 파드만 바뀌어 위의 멈춤이 생긴다.
+4. **풀기:** `homelab olive stop off --apply`(0 또는 3).
+5. **켜기:** `homelab olive start --apply`(0 또는 3). 3이면 잠시 뒤 다시 돌려 0을 본다.
+6. **새 세션 확인(읽기).** 감독 로그에 `session_beat` `kind=sent`(새 `session_start`), 세션 로그에 `본체의 첫 idle을 봤다`가 있어야 한다.
+
+   ```bash
+   logs="$(kubectl -n olive-control logs deploy/supervisor)"; grep -E 'session_beat.*kind=sent|intakeMayOpen|frontdoor_release_refused' <<<"$logs" | tail -20
+   logs="$(kubectl -n olive-session logs deploy/session -c control)"; grep '첫 idle' <<<"$logs"
+   ```
+
+- **실패 모양:** 감독 로그에 `frontdoor_release_refused`가 있으면 접수가 닫힌 채다. 첫 idle이 없거나 세션 파드가 되풀이해 다시 뜨면 다시 정지하고, 되돌림 PR을 같은 차례로 병합한다. **정지가 풀리지 않으면 억지로 풀지 말고 관리자에게 알린다.**
+- **걸린 시간(2026-12-24, homelab #1698):** 걸기 약 4초, 병합부터 반영 확인까지 1분 55초, 답하지 못한 시간(걸기부터 첫 idle까지) 약 3분 38초. 앞 대화의 문맥은 사라진다.
+- **이미 그냥 병합했으면** 정지 → 풀기 → 켜기를 이어서 한다. 감독이 새로 떠 새 세션을 연다.
 
 ## 6. 올리브 전체 끄기
 
