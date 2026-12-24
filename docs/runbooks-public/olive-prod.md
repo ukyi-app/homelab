@@ -808,7 +808,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 **끊김과 줄 없음**
 
 - **`OliveWorkerDetached`:** 실행기 파드는 준비됐는데 감독에 붙지 못했거나 정책이 다르다. 감독 로그의 `worker_executors` 줄(`missing`, `policyMismatch`)과 `kubectl -n olive-diagnosis logs deploy/executor -c executor`를 본다.
-- **`OliveWorkerWatchMissing`:** 감독은 떠 있는데 상태 줄이 지표가 되지 않는다. 그동안 위의 두 경보는 울지 못하므로 1번으로 직접 본다. 감독 로그에 `worker_watch` 줄이 있으면 vector나 VictoriaLogs가 밀린 것이고(120초 넘게 묵은 줄은 지표가 되지 않는다), 없으면 감독 이미지가 이 줄을 내기 전 판이거나, 등록표에 활성 진단 줄이 없거나, 감독이 복원을 마치지 못한 것이다.
+- **`OliveWorkerWatchMissing`:** 감독은 떠 있는데 상태 줄이 지표가 되지 않는다. 그동안 위의 두 경보는 울지 못하므로 1번으로 직접 본다. 감독 로그에 `worker_watch` 줄이 있으면 vector나 VictoriaLogs가 밀린 것이고(120초 넘게 묵은 줄은 지표가 되지 않는다), 없으면 감독 이미지가 이 줄을 내기 전 판이거나, 등록표에 활성 진단 줄이 없거나, 감독이 복원을 마치지 못했거나, 감독이 다시 뜬 뒤 호스트 시계가 자리를 쥔 시각보다 뒤인 것이다. 마지막 경우 감독은 자리의 나이를 몰라 줄을 내지 않는다. 호스트에서 `timedatectl`로 시각과 동기화를 보고, 시계가 맞으면 줄이 다시 나온다.
 
 ## 8. 지표나 로그 저장소가 OOM으로 다시 떴을 때
 
