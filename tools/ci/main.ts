@@ -16,7 +16,7 @@ import { checkHandSecrets } from "./hand-secrets";
 import { IMAGE_COPY_RULES, checkImageCopies, repoImageCopyFiles } from "./image-copies";
 import { checkModelHostValues, checkModelRelay, checkModelRelayFixtures } from "./model-relay";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
-import { checkOliveFixtures, checkOliveIsolation, checkOliveTargets, frontDoorLive, oliveInput, renderFrontDoorText, renderedValueFiles } from "./olive";
+import { FRONT_SWITCHES_OFF, checkOliveFixtures, checkOliveIsolation, checkOliveTargets, frontDoorLive, oliveInput, renderFrontDoorText, renderedValueFiles } from "./olive";
 import { checkAll, checkAppNames, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, imageMarkers, readTailnetPolicy, renovateDocker } from "./policy";
 import { appKeysError, helmTemplate, kubeconform, loadValues, parseRendered, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
@@ -52,7 +52,7 @@ const FRONT_DOOR_ON = {
 
 // 같은 검사의 꺼진 짝. 기본 렌더가 어느 쪽이든 꺼진 vm에서 봇에 원문이 붙지 않는지를 늘 본다.
 const FRONT_DOOR_OFF = {
-  vm: { cluster: { olive: { frontDoor: false, frontDoorSigningPublicKeyPem: "", supervisorV2SigningPublicKeyPem: "" } } },
+  vm: { cluster: { olive: { frontDoor: false, ...FRONT_SWITCHES_OFF, frontDoorSigningPublicKeyPem: "", supervisorV2SigningPublicKeyPem: "" } } },
 };
 
 // 정리 CronJob 렌더 검사. 가짜 digest다. 실제 값은 platform/root/values-vm.yaml frontRaw.purgeImage(사람 PR)다.
