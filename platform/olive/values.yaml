@@ -485,7 +485,8 @@ ledgerCopy:
 #   enabled: 기본 false. root는 클러스터 값 cluster.olive.observationRelay가 true일 때만 true와 endpointCIDRs를 넘긴다(platform/root/templates/olive.yaml).
 #     여기를 true로 바꾸면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts olive-observation-relay)가 기본값 false를 본다.
 #   clusterIP·port: 부르는 쪽이 쓰는 주소다. 중계는 Host 머리가 이 "주소:포트"와 글자까지 같은 요청만 받는다.
-#   vmauthClusterIP: 중계가 vmauth를 부르는 고정 주소(ns observability의 Service olive-observation-vmauth, 포트 8427). vmauth는 자격 없이 읽기 경로만 연다.
+#   vmauthClusterIP: 중계가 vmauth를 부르는 고정 주소(ns observability의 Service olive-observation-vmauth, 포트 8427, 중계 env
+#     OLIVE_OBSERVATION_LOGS_METRICS_URL). vmauth는 자격 없이 읽기 경로만 연다.
 #     두 주소의 제약과 함정은 sessionEgress.clusterIP와 같다.
 #   kubernetesApi.endpointCIDRs: API 서버의 실제 목적지(/32). 여기는 빈 자리이고 켠 렌더에서 비면 멈춘다. 이유는 platform/bot-slot/values.yaml kubernetesApi와 같다.
 #   resources: 응답을 하나씩 가려서 내주는 Bun 프로세스 하나의 [가정]이다. 실측은 시험 클러스터에서 켤 때 한다.

@@ -4306,6 +4306,7 @@ const OBSERVATION_ENV = [
   { name: "OLIVE_OBSERVATION_API_URL", value: "https://10.43.0.1" },
   { name: "OLIVE_OBSERVATION_TOKEN_FILE", value: `${OBSERVATION_API_DIR}/token` },
   { name: "OLIVE_OBSERVATION_CA_FILE", value: `${OBSERVATION_API_DIR}/ca.crt` },
+  { name: "OLIVE_OBSERVATION_LOGS_METRICS_URL", value: `http://${OBSERVATION_VMAUTH_IP}:${VMAUTH_PORT}` },
 ];
 // 파드 spec과 컨테이너의 칸 전부. 표에 없는 칸(hostNetwork, initContainers, envFrom 등)이 있어도 걸린다. image는 따로 보고 resources는 schema가 본다.
 const OBSERVATION_POD: Record<string, unknown> = {
@@ -4501,6 +4502,12 @@ function observationRelayTests(base: OliveInput): string[] {
     }, "파드 spec의 hostNetwork가"],
     ["프록시 환경", (i) => {
       pod(i).containers[0].env.push({ name: "HTTPS_PROXY", value: "http://10.43.0.31:8080" });
+    }, "relay 컨테이너의 env가"],
+    ["로그·지표 주소 빠짐", (i) => {
+      pod(i).containers[0].env = pod(i).containers[0].env.filter((e: any) => e.name !== "OLIVE_OBSERVATION_LOGS_METRICS_URL");
+    }, "relay 컨테이너의 env가"],
+    ["로그·지표 주소가 vmsingle", (i) => {
+      pod(i).containers[0].env.find((e: any) => e.name === "OLIVE_OBSERVATION_LOGS_METRICS_URL").value = "http://10.43.0.34:8428";
     }, "relay 컨테이너의 env가"],
     ["envFrom", (i) => {
       pod(i).containers[0].envFrom = [{ configMapRef: { name: "proxy" } }];
