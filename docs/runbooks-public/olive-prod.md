@@ -631,7 +631,38 @@ EOF
 
 ### 세션 파드만 바꾸는 PR 병합하기 [PR] [쓰기]
 
-**본체 이미지(`session.body.image`)나 `session.profileRevision`처럼 세션 파드만 바꾸는 PR은 정지를 건 채 병합한다.** 그냥 병합하면 세션 파드만 새로 뜨고, 감독은 앞 실행을 살아 있다고 보고 새 세션을 열지 않는다. 다음 하루 교체(04:00 + 5분)까지, 길면 약 24시간 5분 답이 없다. 감독 파드까지 함께 바꾸는 PR에서도 이 멈춤이 생기는지는 확인하지 않았다.
+**본체 이미지(`session.body.image`)나 `session.profileRevision`처럼 세션 파드만 바꾸는 PR은 정지 없이 병합한다.** 새 세션 실행기가 앞 세션 실행의 깨짐을 보고하고, 감독이 그 실행을 정지한 뒤 새 세션을 연다(olive #178). **앞 대화의 문맥과 그때 답하던 말의 답은 사라진다.** 대화가 없을 때 병합하고, 하루 교체 때(04:00~04:10)는 피한다. 감독 파드까지 함께 바꾸는 PR도 정지 없이 병합한다(homelab #1700이 그랬다. 그때 olive의 감독·장부 코드는 바뀌지 않았다).
+
+- **걸린 시간(2026-12-24):** 세션 파드를 한 번 지웠을 때 삭제부터 새 세션의 첫 idle까지 약 56초였다(감독 파드는 그대로였다). **56초는 파드 삭제의 값이라, 새 이미지를 받는 PR은 더 걸릴 수 있다.** 감독 파드까지 함께 바꾼 homelab #1700은 약 1분 50초였다.
+- **아직 해 보지 않은 것:** 세션 파드만 바꾸는 PR을 정지 없이 병합한 적은 없다. 근거는 위 파드 삭제다.
+
+**병합한 뒤 확인(읽기).** 병합부터 Argo CD 반영까지(#1700에서 약 1분)는 옛 파드가 그대로 답한다. 반영 뒤 5분 안에 아래 셋이 모두 보여야 한다.
+
+```bash
+kubectl -n argocd get application olive -o jsonpath='{.status.sync.status} {.status.sync.revision} {.status.operationState.phase} {.status.operationState.syncResult.revision}{"\n"}'
+logs="$(kubectl -n olive-control logs deploy/supervisor --timestamps)"; grep -E 'session_beat|intakeMayOpen|frontdoor_release_refused' <<<"$logs" | tail -20
+logs="$(kubectl -n olive-session logs deploy/session -c control --timestamps)"; grep '첫 idle' <<<"$logs"
+logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; grep 'MCP 연결기' <<<"$logs"
+```
+
+- **먼저 반영:** `Synced`, revision 둘이 모두 이 PR의 병합 커밋(또는 그 뒤의 main 커밋), `Succeeded`. **함정: 병합 직후의 `Synced`는 옛 커밋 기준이다.**
+- **감독:** 반영 뒤의 줄에 `session_beat` `kind=stopped` `stops=broken_report:stop_sent`, 이어 `kind=sent`(새 `session_start`). **반영 전의 `kind=sent`는 세지 않는다.**
+- **제어:** `본체의 첫 idle을 봤다`.
+- **본체:** `MCP 연결기를 찾았다(pid N)`.
+- **놀라지 않아도 되는 것:** 세션 컨테이너 둘의 재시작이 각각 2번. 감독 파드까지 바꾼 PR이면 감독의 스스로 재시작(코드 99) 1번.
+- **`--previous`에 기대지 않는다.** 2026-12-24 파드 삭제 때 `kubectl logs --previous`는 "not found"였고, 새 제어의 `깨짐(main_exited)으로 보고한다` 줄은 보지 못했다. 보고가 갔는지는 감독의 `broken_report` 줄로 본다.
+
+| 실패 신호 | 할 일 |
+|---|---|
+| 반영 뒤 5분이 지나도 `kind=sent`나 첫 idle이 없음 | 정지 → 풀기 → 켜기(아래 1·4·5번) |
+| 정지 한 바퀴 뒤에도 같음, 또는 감독의 코드 99 재시작이 2번 이상 | 정지한 채 되돌림 PR 병합 → 반영 확인 → 풀기 → 켜기 |
+| 본체 `MCP 연결기가 60000ms 안에 한 번도 보이지 않았다`나 종료 코드 117이 되풀이 | 바로 정지하고 되돌림 PR |
+| 세션이나 감독의 replicas가 0 | `homelab olive start --apply` |
+| 감독 로그에 `frontdoor_release_refused` | 접수가 닫힌 채다. **억지로 풀지 말고 관리자에게 알린다** |
+
+**함정: 되돌림으로 olive 이미지(`image.digest`)가 `d393155` 빌드보다 앞 판이 되면 깨짐 보고가 없다.** 그 판에서 세션 파드만 바꾸는 PR을 그냥 병합하면 감독이 앞 실행을 살아 있다고 보고 새 세션을 열지 않는다. 다음 하루 교체(04:00 + 5분)까지, 길면 약 24시간 5분 답이 없다.
+
+**새 세션이 열리지 않을 때와 옛 olive 이미지일 때는 정지한 채 병합한다.**
 
 1. **정지 걸기:** 이 절 첫머리의 블록. `운영 정지 끝`을 본다.
 2. **병합.**
@@ -643,19 +674,13 @@ EOF
    ```
 
    - **성공 모양:** `Synced`, revision 둘이 모두 이 PR의 병합 커밋(또는 그 뒤의 main 커밋), `Succeeded`. 세션 replicas 0이고 이미지가 새 digest다(`profileRevision`만 바꿨으면 제어 컨테이너 env `OLIVE_PROFILE_REVISION`이 새 값이다).
-   - **함정: 병합 직후의 `Synced`는 옛 커밋 기준이다.** 2026-12-24에는 약 100초 동안 그렇게 보였다. 이때 풀면 옛 본체로 세션이 열린 뒤 파드만 바뀌어 위의 멈춤이 생긴다.
+   - **함정: 병합 직후의 `Synced`는 옛 커밋 기준이다.** 2026-12-24에는 약 100초 동안 그렇게 보였다. 옛 olive 이미지에서 이때 풀면 옛 본체로 세션이 열린 뒤 파드만 바뀌어 위의 멈춤이 생긴다.
 4. **풀기:** `homelab olive stop off --apply`(0 또는 3).
 5. **켜기:** `homelab olive start --apply`(0 또는 3). 3이면 잠시 뒤 다시 돌려 0을 본다.
-6. **새 세션 확인(읽기).** 감독 로그에 `session_beat` `kind=sent`(새 `session_start`), 세션 로그에 `본체의 첫 idle을 봤다`가 있어야 한다.
-
-   ```bash
-   logs="$(kubectl -n olive-control logs deploy/supervisor)"; grep -E 'session_beat.*kind=sent|intakeMayOpen|frontdoor_release_refused' <<<"$logs" | tail -20
-   logs="$(kubectl -n olive-session logs deploy/session -c control)"; grep '첫 idle' <<<"$logs"
-   ```
+6. **새 세션 확인(읽기):** 위 "병합한 뒤 확인"의 명령으로 `kind=sent`와 첫 idle을 보고, 본체 이미지가 `d393155` 빌드이거나 그 뒤면 `MCP 연결기를 찾았다`도 본다(앞 판에는 이 줄이 없다).
 
 - **실패 모양:** 감독 로그에 `frontdoor_release_refused`가 있으면 접수가 닫힌 채다. 첫 idle이 없거나 세션 파드가 되풀이해 다시 뜨면 다시 정지하고, 되돌림 PR을 같은 차례로 병합한다. **정지가 풀리지 않으면 억지로 풀지 말고 관리자에게 알린다.**
-- **걸린 시간(2026-12-24, homelab #1698):** 걸기 약 4초, 병합부터 반영 확인까지 1분 55초, 답하지 못한 시간(걸기부터 첫 idle까지) 약 3분 38초. 앞 대화의 문맥은 사라진다.
-- **이미 그냥 병합했으면** 정지 → 풀기 → 켜기를 이어서 한다. 감독이 새로 떠 새 세션을 연다.
+- **걸린 시간(2026-12-24, homelab #1698, 정지한 채 병합):** 걸기 약 4초, 병합부터 반영 확인까지 1분 55초, 답하지 못한 시간(걸기부터 첫 idle까지) 약 3분 38초. 앞 대화의 문맥은 사라진다.
 
 ## 6. 올리브 전체 끄기
 
