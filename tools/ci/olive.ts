@@ -6490,6 +6490,85 @@ function workerSwitchValueTests(base: OliveInput): string[] {
   return bad;
 }
 
+// 이미지 digest 덮어쓰기(cluster.olive.imageDigests). 시험 클러스터에서만 두 이미지를 먼저 돌려 보는 칸이다.
+//   켬: 두 이미지를 쓰는 자리를 모두 켠 vm에 새 digest 둘을 넣는다. 아래 자리마다 새 이미지이고, vm의 올리브 문서는 새 digest를 옛 값으로 되돌리면
+//     덮기 전과 글자까지 같다(한 자리라도 공용 값에 남거나 digest 밖의 것이 바뀌면 걸린다). vm 밖의 문서는 그대로다.
+//   거절: 운영에서 채움, 하나만 채움, 없는 키는 root가, digest 꼴은 차트 schema가 멈춘다.
+// 이미지를 쓰는 자리를 더하는 PR은 이 목록도 고친다.
+const OVERRIDE_SEATS = {
+  olive: [
+    "olive-control/supervisor/result-dir",
+    "olive-control/supervisor/supervisor",
+    "olive-diagnosis/executor/executor",
+    "olive-diagnosis/executor/olive-init",
+    "olive-ledger-copy/ledger-copy/copy",
+    "olive-reader/executor/executor",
+    "olive-reader/executor/olive-init",
+    "olive-session/session/control",
+    "olive-session/session/olive-init",
+  ],
+  body: ["olive-session/session/body"],
+};
+function imageOverrideTests(base: OliveInput): string[] {
+  const bad: string[] = [];
+  const digests = { olive: `sha256:${"3".repeat(64)}`, body: `sha256:${"4".repeat(64)}` };
+  const allOn = { workerExecutors: true, sessionEgress: true, session: true, sessionBody: true, sessionTarget: true, ledgerCopy: true };
+  const render = (imageDigests: Record<string, string>) => renderAll({ ...forcedOptions(declaringCharts(base.targets)), clusterOverlay: { vm: { cluster: { olive: { ...allOn, imageDigests } } } } });
+  const [before, after] = [render({ olive: "", body: "" }), render(digests)];
+  const failed = [...before.violations, ...after.violations].map(fmt);
+  if (failed.length > 0) return [`vm 이미지 덮어쓰기 렌더가 실패했다: ${failed.join("; ")}`];
+  const vm = (d: Doc) => sourceOf(d.origin).cluster === "vm";
+  const seats = (image: string) =>
+    expand(after.docs)
+      .filter((d) => vm(d) && WORKLOAD_KINDS.has(d.obj.kind))
+      .flatMap((d) => [...(podSpec(d.obj)?.initContainers ?? []), ...(podSpec(d.obj)?.containers ?? [])].filter((c: any) => c?.image === image).map((c: any) => `${nsOf(d)}/${d.obj.metadata?.name}/${c.name}`))
+      .sort();
+  for (const [name, image, want] of [
+    ["olive", `ghcr.io/ukyi-app/olive@${digests.olive}`, OVERRIDE_SEATS.olive],
+    ["olive-body", `ghcr.io/ukyi-app/olive-body@${digests.body}`, OVERRIDE_SEATS.body],
+  ] as const) {
+    if (!same(seats(image), want)) bad.push(`덮은 ${name} 이미지를 쓰는 vm 자리가 ${show(seats(image))}다(기대 ${show(want)})`);
+  }
+  const old = renderValues(`olive[vm]:${OLIVE_CHART}`, { [FORCED]: before.docs })?.get;
+  const [oldOlive, oldBody] = [old?.("image.digest"), old?.("session.body.image.digest")];
+  if (!isString(oldOlive) || !isString(oldBody) || oldOlive === oldBody) return [...bad, `vm의 덮기 전 digest를 읽지 못했거나 둘이 같다(${show(oldOlive)}, ${show(oldBody)}, 이 시험의 전제)`];
+  // olive Application이 받은 값에서는 덮은 두 칸만 다르다. 나머지 문서는 새 digest를 옛 값으로 되돌려 견준다.
+  const isApp = (d: Doc) => argoApps([d]).some((a) => a.obj.metadata?.name === "olive");
+  const text = (d: Doc, restore: boolean) => {
+    const obj = structuredClone(d.obj);
+    if (vm(d) && isApp(d)) {
+      delete obj.spec.source.helm.valuesObject.image;
+      delete obj.spec.source.helm.valuesObject.session?.body;
+    }
+    const s = JSON.stringify({ origin: d.origin, ns: d.ns ?? null, obj });
+    return restore && vm(d) ? s.replaceAll(digests.olive, () => oldOlive).replaceAll(digests.body, () => oldBody) : s;
+  };
+  const [b, a] = [before.docs.map((d) => text(d, false)), after.docs.map((d) => text(d, true))];
+  const at = a.length === b.length ? a.findIndex((s, i) => s !== b[i]) : Math.min(a.length, b.length);
+  if (at >= 0) bad.push(`이미지를 덮은 렌더가 두 digest 말고도 다르다(문서 ${b.length}개 → ${a.length}개, 첫 차이 ${after.docs[at] ? `${after.docs[at].origin} ${id(after.docs[at])}` : "끝"})`);
+
+  const dir = tempDir("olive-image-override");
+  const root = (c: string, imageDigests: unknown) => {
+    const vfile = join(dir, `${c}.json`);
+    writeFileSync(vfile, JSON.stringify({ cluster: { olive: { imageDigests } } }));
+    return helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, vfile]);
+  };
+  const pair = "cluster.olive.imageDigests는 olive와 body를 함께 채우거나 함께 비운다";
+  for (const [name, c, value, want] of [
+    ["운영에서 둘 다 채움", "prod", digests, "cluster.olive.imageDigests는 시험 클러스터 vm에서만 채운다(지금 prod)"],
+    ["운영에서 하나만 채움", "prod", { olive: digests.olive, body: "" }, "cluster.olive.imageDigests는 시험 클러스터 vm에서만 채운다(지금 prod)"],
+    ["olive만 채움", "vm", { olive: digests.olive, body: "" }, pair],
+    ["본체만 채움", "vm", { olive: "", body: digests.body }, pair],
+    ["저장소 이름", "vm", { repository: "ghcr.io/ukyi-app/olive" }, "cluster.olive.imageDigests.repository는 없는 키다"],
+  ] as [string, string, unknown, string][]) {
+    const r = root(c, value);
+    if (r.ok || !r.out.includes(want)) bad.push(`${name}: root 렌더가 "${want}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 300)}`);
+  }
+  const shape = render({ olive: "sha256:abc", body: "latest" }).violations.map(fmt);
+  if (shape.length !== 1 || !["/image/digest", "/session/body/image/digest"].every((p) => shape[0].includes(`'${p}'`))) bad.push(`digest 꼴이 틀린 두 값을 차트 schema가 한 번에 막지 않았다: ${show(shape)}`);
+  return bad;
+}
+
 // 감독 허용 정책의 받는 ns를 지금 시험 클러스터 렌더에서 바꿔 본다. 정상은 위반 0건이고, 변이마다 기대한 위반이 각각 정확히 한 번씩만 나와야 한다.
 // 받을 상대는 렌더의 값에서 따로 구한다(켠 실행기·세션, 실제 현관 ns, 켠 장부 사본). 정책 자신이나 올리브 문서가 있는 ns로 정하면
 // 발급 기관(cert-manager)·출구 프록시(olive-egress) ns처럼 올리브 문서가 있는 다른 ns도 받게 된다.
@@ -6893,6 +6972,7 @@ export function checkOliveFixtures(base: OliveInput): Violation[] {
   for (const m of accountRevisionTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts accountRevisionTests", message: m });
   for (const m of workerExecutorTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts workerExecutorTests", message: m });
   for (const m of workerSwitchValueTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts workerSwitchValueTests", message: m });
+  for (const m of imageOverrideTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts imageOverrideTests", message: m });
   for (const m of supervisorPolicyTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts supervisorPolicyTests", message: m });
   for (const m of olivePkiTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts olivePkiTests", message: m });
   for (const m of testValueTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts testValueTests", message: m });

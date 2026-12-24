@@ -85,6 +85,10 @@ cluster:
   #   진짜 자격 회차(D-277)는 회차마다 새 판 이름을 쓰고, 회차 뒤 가짜 토큰으로 되돌릴 때도 그 토큰에 맞는 판으로 바꾼다.
   # test(values-prod.yaml 주석): 시험 값을 켤 수 있는 유일한 클러스터다. frontDoor는 jobs와 함께만 켠다
   #   (jobs 없이 켜면 감독이 91로 끝나 root 렌더가 먼저 멈춘다). 함정: 대역을 켠 장부를 나중에 실제 현관과 쓰지 않는다.
+  # imageDigests(values-prod.yaml 주석): 새 이미지를 운영보다 먼저 돌려 볼 때 두 digest를 함께 채운다.
+  #   함정: 그 이미지를 운영에 올린 뒤(platform/olive/values.yaml을 같은 digest로 바꾼 PR 뒤) 지운다. 남겨 두면 다음에 공용 값을 올려도
+  #   시험 클러스터만 옛 이미지로 돌아, 운영에 나갈 이미지를 시험하지 않게 된다.
+  #   함정: session.profileRevision은 공용 값이라 함께 바뀌지 않는다(platform/olive/values.yaml session 주석의 재전송 조건).
   # roleImages·roleProfiles(values-prod.yaml 주석): T1의 모델 없는 고정 프로그램(D-118). 공개 glibc 이미지 debian:trixie-slim(13.8-slim과
   #   같은 digest, 2026-11-23 빌드)의 /bin/sh가 정해진 결과 JSON 한 줄을 찍고 끝난다. digest는 다중 아키텍처 목록의 것이고 linux/amd64를 담는다.
   #   그 이미지 설정은 ENV가 PATH 하나(BUN_·LD_·NODE_CHANNEL_FD 없음), USER 없음이라 차트의 uid·gid 10002로 돈다(2026-11-26 레지스트리에서 읽음).
@@ -150,6 +154,9 @@ cluster:
     test:
       jobs: true
       frontDoor: false
+    imageDigests:
+      olive: ""
+      body: ""
     roleImages:
       diagnosis:
         repository: docker.io/library/debian

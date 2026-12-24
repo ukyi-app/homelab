@@ -6,7 +6,8 @@ infisical:
 # 감독과 실행기가 함께 쓰는 이미지 하나(D-54). 역할은 각 Deployment 템플릿의 command로 고른다(templates/supervisor-deployment.yaml, executor-deployments.yaml).
 # ukyi-app/olive main 빌드(app-build)가 GHCR에 올린 digest만 쓰고 사람 PR로만 바꾼다. 실행기는 모델 자격을 받으므로
 # apps/의 digest 자동 병합 경로에 넣지 않는다(설계 C.4.4·C.4.7, platform/sandbox worker.image와 같은 이유).
-# 빈 값이면 렌더가 실패한다(templates/_helpers.tpl olive.image). 켠 클러스터가 모두 이 값 하나를 쓴다(클러스터별 값이 아니다).
+# 빈 값이면 렌더가 실패한다(templates/_helpers.tpl olive.image). 켠 클러스터가 함께 쓰는 값이다.
+# 시험 클러스터만 digest를 덮을 수 있고(root의 cluster.olive.imageDigests, session.body.image.digest와 짝), 운영은 늘 이 값이다.
 # 이미지 계약(ukyi-app/olive README "이미지 계약"): 비root uid·gid 65532, 루트 파일시스템 읽기 전용 전제, 듣는 포트를 이미지에
 # 적지 않음, 역할을 고르지 않으면 64·아직 구현되지 않은 역할은 69로 끝남. 루트가 읽기 전용이라 쓰기는 컨테이너마다 붙인 볼륨에만
 # 한다: 감독은 /tmp와 장부 PVC, 감독 init(result-dir)은 장부 PVC 뿌리(결과 폴더 준비), 실행기 제어는 /tmp·소켓 폴더(agent-link)·저장소 PVC,

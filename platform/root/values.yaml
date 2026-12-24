@@ -81,7 +81,7 @@ components:
   # 어느 클러스터가 켜져 있는지는 켜짐 표(tools/ci/olive.ts OLIVE_CLUSTER_STATE)가 기준이고 CI가 렌더와 대조한다.
   # 함정: 이 값을 끄면 켠 클러스터 모두의 olive Application이 prune된다(리소스는 클러스터에 남는다, 위 머리 주석).
   # 클러스터를 켜는 PR 전에 그 클러스터에 모두 있어야 한다(platform/olive):
-  #   1. 이미지: platform/olive/values.yaml image.digest(ukyi-app/olive main 빌드). 비면 렌더가 실패한다.
+  #   1. 이미지: platform/olive/values.yaml image.digest(ukyi-app/olive main 빌드). 비면 렌더가 실패한다. 시험 클러스터는 cluster.olive.imageDigests로 먼저 돌려 볼 수 있다.
   #   2. 계정: 같은 파일 supervisor.account.name과 Infisical /bot-accounts/<그 이름>/CLAUDE_CODE_OAUTH_TOKEN(운영은 올리브 전용 발급,
   #      VM은 가짜 값, D-118), 그 Secret의 판 cluster.olive.accountRevision(D-111·D-282, 비면 렌더가 실패한다).
   #   3. 등록표와 정책 판: 같은 파일 supervisor.registry.key·policy.revision, 그 클러스터의 cluster.olive.registryEnvironment

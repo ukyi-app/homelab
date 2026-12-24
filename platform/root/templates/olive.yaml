@@ -12,6 +12,8 @@ pki.enabled는 true일 때만 넘긴다(bot-slot의 r08과 같다). 차트 기�
 작업자 실행기(cluster.olive.workerExecutors → workerExecutors.enabled)는 다른 스위치와 반대로 true가 아닐 때만 넘긴다. 차트 기본값이 true라
 모두 켠 클러스터의 값에는 이 칸이 없다. 값은 true(모두), false(없음), 켤 대상 id의 목록이고 목록은 그대로 넘긴다. id가 targets.yaml의 실행기인지는 차트가 본다.
 끈 실행기는 줄과 그 replicas 예외가 없고 역할 이미지·프로필이 비어도 렌더된다.
+이미지 digest 덮어쓰기(cluster.olive.imageDigests.olive·body → image.digest·session.body.image.digest)는 비지 않을 때만 넘긴다. 비면 차트의 공용
+값이다. 차트의 모든 자리가 그 두 값에서 이미지를 읽는다(tools/ci/olive.ts imageOverrideTests). vm에서만, 둘을 함께만 채운다(templates/cluster-check.yaml).
 시험 값 둘(cluster.olive.test.jobs·frontDoor → supervisor.test, D-98·D-101·D-109)도 true일 때만 넘긴다. 시험 클러스터(vm)만 켤 수 있고
 운영에서 켜면 templates/cluster-check.yaml이 렌더를 멈춘다. 차트 기본값이 false라 넘기지 않으면 꺼짐이다(tools/ci/olive.ts가 본다).
 등록표 environment(cluster.olive.registryEnvironment → supervisor.registry.environment, 감독 env OLIVE_ENVIRONMENT)도 클러스터 이름이라
@@ -39,6 +41,7 @@ appset-apps(0)·bot-slot(1)에 닿지 못한다. 필요한 앞 wave는 ESO(-8)·
 {{- $pki := $olive.pki | default dict }}
 {{- $test := $olive.test | default dict }}
 {{- $frontDoor := include "homelab.frontDoorOn" . }}
+{{- $images := $olive.imageDigests | default dict }}
 {{- $workers := $olive.workerExecutors | default false }}
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -68,6 +71,10 @@ spec:
           {{- with $olive.trustBundlePem }}
           trustBundlePem: {{ . | quote }}
           {{- end }}
+        {{- with $images.olive }}
+        image:
+          digest: {{ . | quote }}
+        {{- end }}
         {{- with $olive.roleImages }}
         roleImages:
           {{- toYaml . | nindent 10 }}
@@ -112,14 +119,21 @@ spec:
         sessionEgress:
           enabled: true
         {{- end }}
-        {{- if $olive.session }}
+        {{- if or $olive.session $images.body }}
         session:
+          {{- if $olive.session }}
           enabled: true
           {{- if $olive.sessionBody }}
           bodyPort: "on"
           {{- end }}
           {{- if $olive.sessionTarget }}
           supervisorTarget: true
+          {{- end }}
+          {{- end }}
+          {{- with $images.body }}
+          body:
+            image:
+              digest: {{ . | quote }}
           {{- end }}
         {{- end }}
         {{- if $olive.ledgerCopy }}
