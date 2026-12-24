@@ -1,0 +1,23 @@
+# 시험 클러스터에서만 이미지를 덮어쓰고 판을 그대로 둔 PR.
+want:
+  - 'platform/root/values-vm.yaml: session.profileRevision이 그대로 "session-a"이다'
+before:
+  chart:
+    session:
+      profileRevision: session-a
+      body:
+        image:
+          digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  vm:
+    cluster:
+      olive:
+        imageDigests:
+          olive: ""
+          body: ""
+after:
+  vm:
+    cluster:
+      olive:
+        imageDigests:
+          olive: sha256:3333333333333333333333333333333333333333333333333333333333333333
+          body: sha256:2222222222222222222222222222222222222222222222222222222222222222
