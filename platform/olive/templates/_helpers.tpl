@@ -991,6 +991,57 @@ true
 {{- end }}
 {{- define "olive.diagnosis.claudeDir" -}}/opt/claude{{- end }}
 
+{{/*
+감독의 진단 env 일곱(values.yaml diagnosis.limits와 profileRevision). 받는 값: root. 끔이면 빈 결과다. 감독은 일부만 있거나 아래가 어긋나면 91로
+끝난다(ukyi-app/olive src/supervisor/runtime/diagnosis-assign.ts, src/main/supervisor.ts). 그때 대화까지 멈추므로 렌더에서 먼저 멈춘다.
+  - 시험 작업(supervisor.test.jobs): 시험 배정 값과 진단 배정 값이 같은 칸을 채워 감독이 함께 받지 않는다.
+  - 대상: 감독은 대상 표에서 id diagnosis를 글자로 찾는다. 그 줄의 roles에 진단이 있는지는 olive.targets가 role로 본다.
+  - 기한: 프로그램 상한에 닿아 낸 메모가 버려지지 않게 60000ms를 남긴다.
+  - 기대 프로필: OLIVE_PROFILE_REVISIONS의 모든 칸이 진단 프로필의 revision이어야 한다. 함께 켠 다른 실행기의 revision도 같아야 한다.
+함정: 숫자는 int64로 바꿔 %d로 적는다. Helm이 값을 float64로 읽으면 quote만으로는 1e+06 같은 꼴이 나와 감독이 거절한다.
+*/}}
+{{- define "olive.diagnosis.supervisorEnv" -}}
+{{- if include "olive.diagnosis.enabled" . -}}
+{{- $l := .Values.diagnosis.limits -}}
+{{- $profile := .Values.diagnosis.profileRevision -}}
+{{- $t := include "olive.diagnosisTarget" . | fromYaml -}}
+{{- if .Values.supervisor.test.jobs -}}
+{{- fail "diagnosis.enabled cannot be combined with supervisor.test.jobs (the supervisor exits 91)" -}}
+{{- end -}}
+{{- if ne $t.id "diagnosis" -}}
+{{- fail (printf "diagnosis.enabled needs the target id diagnosis in targets.yaml, got %s (the supervisor exits 91)" $t.id) -}}
+{{- end -}}
+{{- if lt (int64 $l.assignDeadlineMs) (add (int64 $l.programMs) 60000) -}}
+{{- fail "diagnosis.limits.assignDeadlineMs must be at least diagnosis.limits.programMs + 60000 (the supervisor exits 91)" -}}
+{{- end -}}
+{{- if gt (int64 $l.outputTokens) (int64 $l.runTokens) -}}
+{{- fail "diagnosis.limits.outputTokens must not exceed diagnosis.limits.runTokens (the supervisor exits 91)" -}}
+{{- end -}}
+{{- if lt (int64 $l.requestTokens) (int64 $l.runTokens) -}}
+{{- fail "diagnosis.limits.requestTokens must not be below diagnosis.limits.runTokens (the supervisor exits 91)" -}}
+{{- end -}}
+{{- range $role, $revision := include "olive.profileRevisionsJson" . | fromJson -}}
+{{- if ne $revision $profile -}}
+{{- fail (printf "roleProfiles.%s.revision is %s but diagnosis.profileRevision is %s; every rendered executor needs the same revision (the supervisor exits 91)" $role $revision $profile) -}}
+{{- end -}}
+{{- end -}}
+- name: OLIVE_DIAGNOSIS_PROGRAM_LIMIT_MS
+  value: {{ printf "%d" (int64 $l.programMs) | quote }}
+- name: OLIVE_DIAGNOSIS_ASSIGN_DEADLINE_MS
+  value: {{ printf "%d" (int64 $l.assignDeadlineMs) | quote }}
+- name: OLIVE_DIAGNOSIS_RUN_TOKENS
+  value: {{ printf "%d" (int64 $l.runTokens) | quote }}
+- name: OLIVE_DIAGNOSIS_OUTPUT_TOKENS
+  value: {{ printf "%d" (int64 $l.outputTokens) | quote }}
+- name: OLIVE_DIAGNOSIS_QUERY_LIMIT
+  value: {{ printf "%d" (int64 $l.queries) | quote }}
+- name: OLIVE_DIAGNOSIS_REQUEST_TOKENS
+  value: {{ printf "%d" (int64 $l.requestTokens) | quote }}
+- name: OLIVE_DIAGNOSIS_BRIEF_PROFILE
+  value: {{ $profile | quote }}
+{{- end -}}
+{{- end }}
+
 {{/* 역할 컨테이너의 resources. 받는 값: root, target(실행기 한 줄). 파드와 ResourceQuota가 같은 값을 쓴다. */}}
 {{- define "olive.executorRoleResources" -}}
 {{- if and (eq .target.role "diagnosis") (include "olive.diagnosis.enabled" .root) -}}

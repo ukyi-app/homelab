@@ -1,6 +1,6 @@
 # 진단 역할을 켠 모양의 렌더(values.yaml diagnosis, templates/diagnosis-egress.yaml). 나머지 칸은 ci/enabled.yaml과 같다.
 # 따로 두는 이유: 켜면 진단 실행기의 역할 이미지·프로필·init이 바뀌어, ci/enabled.yaml을 바꿔 렌더하는 자체 시험과 섞이지 않게 한다.
-# digest와 profileRevision은 가짜다. 읽기 실행기의 가짜 프로필과 revision이 같아야 한다(다르면 CI olive-role-profile이 거절한다).
+# digest와 profileRevision은 가짜다. 읽기 실행기의 가짜 프로필과 revision이 같아야 한다(다르면 렌더가 멈춘다).
 # 받는 판과 출구는 적지 않아 values.yaml의 실제 값이 렌더된다.
 diagnosis:
   enabled: true

@@ -511,7 +511,7 @@ observationRelay:
 # 끄면 그 문서가 모두 사라지고 진단 실행기는 roleImages·roleProfiles·executors의 diagnosis 칸으로 돌아간다(templates/_helpers.tpl olive.diagnosis.enabled).
 #   enabled: 기본 false. root는 클러스터 값 cluster.olive.diagnosis가 true일 때만 true를 넘긴다(platform/root/templates/olive.yaml).
 #     여기를 true로 바꾸면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts olive-diagnosis)가 기본값 false를 본다.
-#     진단 실행기(workerExecutors)와 관측 중계가 함께 켜져 있어야 렌더된다.
+#     진단 실행기(workerExecutors)와 관측 중계가 함께 켜져 있고 시험 작업(supervisor.test.jobs)이 꺼져 있어야 렌더된다.
 #   image: ukyi-app/olive images/diagnosis/Containerfile의 빌드. digest가 비면 켠 렌더가 멈춘다. 사람 PR로만 바꾼다(위 image와 같은 이유).
 #     digest를 바꾸는 PR은 그 커밋의 역할 프로그램이 templates/_helpers.tpl olive.diagnosis.profile의 경로·인자·환경 이름과 맞는지 대조한다.
 #   profileRevision: 역할 프로필의 revision(roleProfiles 주석과 같은 뜻과 함정). 감독의 OLIVE_PROFILE_REVISIONS도 이 값에서 나온다. 이미지, 받는 판,
@@ -521,6 +521,16 @@ observationRelay:
 #     musl 배포본은 돌지 않는다. 받는 주소는 판에서 만들므로 다른 플랫폼이나 latest를 적을 자리가 없다. 값 셋(version·sha256·size)은 함께 바꾼다.
 #     판이 본체(session.fetch.claude)와 다른 이유: 진단 프로그램은 2.1.358의 출력 꼴(stream-json의 토큰 줄과 차례)에 맞춰 확인했고, 본체는 관리
 #     설정과 화면 동작을 2.1.348에서 쟀다. 한쪽 판을 다른 쪽에 맞추면 그쪽 확인을 새로 해야 한다. 따로 올린다.
+#   limits: 진단 실행 한 번의 한도. 켠 렌더의 감독만 env OLIVE_DIAGNOSIS_*로 받는다(templates/_helpers.tpl olive.diagnosis.supervisorEnv). 일곱째
+#     OLIVE_DIAGNOSIS_BRIEF_PROFILE은 위 profileRevision에서 나온다. *Ms는 밀리초, *Tokens는 토큰 수(입력, 캐시, 출력의 합. outputTokens만 출력),
+#     queries는 관측 중계에 묻는 횟수다.
+#       programMs: 진단 프로그램이 조사를 멈추고 메모를 내기까지. 관리자에게 알리는 "최대 몇 분"이다.
+#       assignDeadlineMs: 배정부터 실행의 기한까지. 넘기면 실행기가 결과를 버리므로 programMs보다 60000 이상 길어야 한다. 60000을 더 둔 것은
+#         실행기가 뜨고 결과를 보고하는 시간이 그 여유를 다 쓰지 않게 한 [가정]이다.
+#       runTokens·outputTokens: 실행 하나의 몫. requestTokens: 관리자 입력 하나에서 시작한 실행들의 합이다. runTokens와 같아 한 입력에 한 번 분량이다.
+#     함정: programMs·runTokens·outputTokens·queries는 진단 프로그램 안의 고정값(ukyi-app/olive src/diagnosis/limits.ts LIMITS)을 옮겨 적은 것이다.
+#       실행기로 보내는 칸이 없어 여기만 바꾸면 감독만 다르게 안다. 진단 이미지가 그 값을 바꿀 때 함께 바꾼다(CI olive-diagnosis가 표와 대조한다).
+#     감독이 기동 때 91로 거절하는 조합은 렌더가 먼저 멈춘다.
 #   egress: 전용 출구 프록시(templates/diagnosis-egress.yaml). port는 모델 API로 가는 터널 문, releasePort는 고정 배포본 하나를 내주는 문이다.
 #     allowedDomains는 터널 문의 이름이고 배포처 이름은 넣지 않는다: 넣으면 역할 컨테이너가 배포처에 닿는다. CI가 이 목록을 글자로 본다.
 #     clusterIP의 제약과 함정은 sessionEgress.clusterIP와 같다.
@@ -531,6 +541,13 @@ diagnosis:
     repository: ghcr.io/ukyi-app/olive-diagnosis
     digest: ""
   profileRevision: diagnosis-1
+  limits:
+    programMs: 300000
+    assignDeadlineMs: 420000
+    runTokens: 200000
+    outputTokens: 12000
+    queries: 60
+    requestTokens: 200000
   resources:
     requests:
       cpu: 10m
