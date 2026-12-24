@@ -18,9 +18,10 @@ const RULE = "cluster-ip";
 // k3s 기본 서비스 대역(host/clusters/<클러스터>.env SERVICE_CIDR)의 첫 주소는 kubernetes, 열째 주소는 k3s cluster-dns 기본값이다.
 const K3S_SERVICE_IPS: Record<string, string> = { "10.43.0.1": "default/kubernetes", "10.43.0.10": "kube-system/kube-dns" };
 // 클러스터 값 cluster.olive에서 Service를 더 낼 수 있는 스위치를 모두 켠다. 차례 조건(platform/root/templates/cluster-check.yaml)을
-// 지키는 조합이다(진단은 workerExecutors에 진단 실행기가 있어야 한다). frontDoor·test는 넣지 않는다: 클러스터 이름으로 막히는 값이고(cluster-check.yaml) Service를 내지 않는다.
+// 지키는 조합이다(진단은 workerExecutors에 진단 실행기가 있어야 한다). frontDoor는 넣지 않는다: 클러스터 이름으로 막히는 값이고(cluster-check.yaml) Service를 내지 않는다.
+// test는 끈다: 시험 작업은 진단과 함께 켤 수 없고 Service를 내지 않는다.
 // 새 스위치가 Service를 내면 여기에 더한다. 빠뜨리면 아래 덮음 대조가 그 Service를 못 찾아 실패한다(차트 ci 렌더에 있을 때).
-const OLIVE_ON = { enabled: true, pki: { enabled: true }, workerExecutors: ["diagnosis"], sessionEgress: true, session: true, sessionBody: true, sessionTarget: true, ledgerCopy: true, observationRelay: true, diagnosis: true };
+const OLIVE_ON = { enabled: true, pki: { enabled: true }, workerExecutors: ["diagnosis"], sessionEgress: true, session: true, sessionBody: true, sessionTarget: true, ledgerCopy: true, observationRelay: true, diagnosis: true, test: { jobs: false, frontDoor: false } };
 // 구성 요소 스위치(components)와 함께 켜야 Application이 나오는 클러스터 스위치(templates/olive-o10m.yaml). 빠뜨리면 그 구성 요소가 모두 켠 렌더에서도 빠진다.
 const CLUSTER_ON = { oliveO10m: { enabled: true } };
 // 세션 실행기는 trustBundlePem이 없으면 차트가 렌더를 멈춘다. 값이 빈 클러스터(올리브를 켜지 않은 클러스터)만 자리 값을 넣는다.

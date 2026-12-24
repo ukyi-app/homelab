@@ -460,7 +460,7 @@
     "diagnosis": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "image", "profileRevision", "resources", "fetch", "egress"],
+      "required": ["enabled", "image", "profileRevision", "limits", "resources", "fetch", "egress"],
       "properties": {
         "enabled": { "type": "boolean" },
         "image": {
@@ -473,6 +473,19 @@
           }
         },
         "profileRevision": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["programMs", "assignDeadlineMs", "runTokens", "outputTokens", "queries", "requestTokens"],
+          "properties": {
+            "programMs": { "type": "integer", "minimum": 1, "maximum": 999999999 },
+            "assignDeadlineMs": { "type": "integer", "minimum": 1, "maximum": 999999999 },
+            "runTokens": { "type": "integer", "minimum": 1, "maximum": 999999999 },
+            "outputTokens": { "type": "integer", "minimum": 1, "maximum": 999999999 },
+            "queries": { "type": "integer", "minimum": 1, "maximum": 999999999 },
+            "requestTokens": { "type": "integer", "minimum": 1, "maximum": 999999999 }
+          }
+        },
         "resources": { "$ref": "#/definitions/summedResources" },
         "fetch": {
           "type": "object",
