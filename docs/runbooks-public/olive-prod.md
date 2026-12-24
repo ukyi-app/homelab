@@ -770,3 +770,41 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 **함정: 8번에서 남긴 옛 발급 기관 Certificate가 있으면 다시 켠 뒤의 `check`·`check-secrets`가 19로 멈춘다.** 렌더에 없는 세대이기 때문이다. 다시 켜기 전에 [rotate.md](rotate.md) 3i의 폐기 조건(쓰는 절차 조건 3·8)과 관리자 승인을 확인하고 옛 세대를 정리한다. 19를 피하려고 옛 세대 번호를 다시 쓰거나 Secret부터 지우지 않는다. Certificate가 남은 채 Secret을 지우면 cert-manager가 같은 이름으로 새 키를 낼 수 있다.
 
 **미확인(켜 본 적 없음):** 운영·VM 어디서도 이 차례로 끝까지 꺼 보지 않았다. 링크를 끈 봇에서 4번의 풀기가 실제로 `풀림`(0)으로 끝나는지(봇 코드로는 그렇다), 6번 목록에 지우지 않는 리소스가 남는 모양, cert-manager가 Certificate를 지울 때 그 Secret을 남기는지(저장소 값에 `enableCertificateOwnerRef` 설정이 없어 기본값으로 본다), approver-policy가 남긴 Deployment·webhook·CRD를 지우는 차례는 보지 않았다.
+
+## 7. 묶인 작업자 자리 보고 풀기
+
+경보 `OliveWorkerSlotStuck`, `OliveWorkerDetached`, `OliveWorkerWatchMissing`(`platform/observability/stack/vmalert/rules/olive-worker.yaml`)이 왔을 때 본다. 작업자 자리는 하나라, 실행 하나가 쥔 채 멈추면 다음 진단이 시작되지 않는다. 대화는 이 자리를 쓰지 않는다. **결과 버리기는 되돌릴 수 없다.** 명령은 지금 셸의 kubectl 문맥으로 가므로 문맥부터 확인한다. 이 절의 명령은 시험 클러스터에서도 같다.
+
+1. **먼저 본다(읽기):** 아래는 자리를 쥔 실행마다 상태, 기다린 시간, 다음 행동을 보이고 장부에 쓰지 않는다. `--apply`를 빼면 대상 파드와 실행할 명령만 보인다.
+
+   ```bash
+   kubectl config current-context
+   homelab olive release --apply
+   ```
+
+2. **다음 행동을 따른다.** 결과를 버리는 것은 출력이 `다음: 결과를 기다리거나 결과를 버린다`인 실행(종료는 확인됐고 결과를 기다림)에만 한다. 다른 실행에 쓰면 CLI가 쓰지 않고 64로 끝난다. `기다린다`면 그대로 두고, 파드 교체나 저장소 비움이 나오면 출력의 절차를 그대로 한다.
+3. **결과를 버린다 [쓰기]:** 실행 ID는 1번 출력의 것을 그대로 쓴다.
+
+   ```bash
+   homelab olive release <실행 ID> --abandon-result <사유> --apply
+   ```
+
+   | 사유 | 뜻 |
+   |---|---|
+   | `no_answer` | 실행기가 답하지 않는다 |
+   | `not_known` | 실행기가 그 실행을 모른다고 답했다 |
+   | `unstorable` | 결과가 왔지만 감독이 보관하지 못한다 |
+
+   장부는 사유가 맞는지 확인하지 못한다. 감독 로그(`kubectl -n olive-control logs deploy/supervisor`)의 `result_check_alert` 줄(오래 기다림 `result_wait_overdue`, 결과 충돌 `digest_conflict`)과 실행기 로그를 보고 고른다.
+4. **확인:** 1번을 다시 돌려 `작업자 자리 사용 가능: 예`를 본다. 종료 코드 1에 `결과 모름`이면 장부에 적혔을 수 있으니 다시 쓰기 전에 1번부터 한다. 묶임 경보는 다음 상태 줄(약 1분) 뒤에 풀리고, Telegram의 해소 글은 더 늦게 온다.
+
+**하지 말 것**
+
+- **곧 답이 올 실행이나, 결과가 있는데 보관만 못 한 실행의 결과를 서둘러 버리지 않는다.** 그 결과를 잃는다. `unstorable`이면 디스크와 결과 폴더부터 본다.
+- **자리를 풀려고 감독 파드나 장부를 지우지 않는다.** 재시작해도 자리는 그대로이고, 감독이 새로 뜨면 진행 중 대화가 끊긴다(D-274).
+- **경보를 멈추려고 정지를 걸지 않는다.** 정지 중에는 세 경보가 조용할 뿐 자리는 풀리지 않는다. 30분 넘게 정지했다 풀면 첫 상태 줄의 나이에 정지 시간이 들어 있다. 3분 안에 풀리지 않으면 묶임이 운다.
+
+**끊김과 줄 없음**
+
+- **`OliveWorkerDetached`:** 실행기 파드는 준비됐는데 감독에 붙지 못했거나 정책이 다르다. 감독 로그의 `worker_executors` 줄(`missing`, `policyMismatch`)과 `kubectl -n olive-diagnosis logs deploy/executor -c executor`를 본다.
+- **`OliveWorkerWatchMissing`:** 감독은 떠 있는데 상태 줄이 지표가 되지 않는다. 그동안 위의 두 경보는 울지 못하므로 1번으로 직접 본다. 감독 로그에 `worker_watch` 줄이 있으면 vector나 VictoriaLogs가 밀린 것이고(120초 넘게 묵은 줄은 지표가 되지 않는다), 없으면 감독 이미지가 이 줄을 내기 전 판이거나, 등록표에 활성 진단 줄이 없거나, 감독이 복원을 마치지 못한 것이다.
