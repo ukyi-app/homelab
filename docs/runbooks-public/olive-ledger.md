@@ -99,6 +99,7 @@ kubectl -n olive-control delete pod olive-ledger-move
 **작업자 실행기를 켠 뒤부터는 장부를 초기화하거나 사본에서 되살릴 때마다 이 절도 한다.** 운영은 아직 작업자 실행기를 렌더하지 않아(D-279, `platform/root/values-prod.yaml`의 `cluster.olive.workerExecutors`) 옮길 것이 없다.
 
 - **빠뜨리면 진단이 최대 30초 겹쳐 돈다(D-298).** 감독은 작업자 실행기를 기다리지 않고 접수를 연다(olive #182가 든 이미지부터). 그 뒤에 붙은 실행기가 새 장부에 없는 실행을 쥐고 있으면 감독이 그 자리를 막지 못해 다음 진단을 함께 돌린다. 겹침은 옛 실행의 임대(최대 30초)가 끝나면 멎고, 진단은 읽기만 하므로 잃는 것은 토큰이다. 장부에 있는 실행은 지금처럼 자리를 막는다.
+- **함정: 본문을 한 번 지운 저장소는 olive `d393155` 빌드로 되돌릴 수 없다.** 결과 본문을 지우는 판(olive #190이 든 이미지)의 작업자 실행기가 받은 결과의 본문을 한 번이라도 지우면, 그 앞 판의 실행기는 그 저장소를 `store_corrupt`로 거절하고 83으로 끝난다. 앞 판으로 되돌리려면 이 절로 저장소를 옮기고 새 저장소 ID를 등록한다. 세션 실행기 저장소는 해당하지 않는다.
 - **비웠으면 다시 등록한다.** 새 저장소 ID를 등록표에 넣기 전에는 그 실행기에 일이 배정되지 않는다(D-75·D-170, 3절 2~3번).
 
 실행기마다 PVC `executor-store`의 `store` 폴더를 통째로 `<BACKUP>`로 옮긴다. `storage-id` 파일만 지우면 실행기가 "예전 장부가 남은 폴더"로 보고 접수를 열지 않는다. 폴더가 없으면 실행기가 새로 만들고 새 저장소 ID를 정한다.
@@ -216,7 +217,7 @@ kubectl -n olive-session get deploy,pods
      ```bash
      kubectl -n "$ns" exec deploy/executor -c executor -- bun -e 'console.log(require("node:fs").readFileSync("/var/lib/olive-executor/store/storage-id", "utf8").trim())'
      ```
-3. **등록표 새 판:** 그 클러스터의 Infisical 환경 `/olive/supervisor/EXECUTOR_REGISTRY`(키 이름은 `platform/olive/values.yaml`의 `supervisor.registry.key`)에서 `revision`을 1 올리고, 비운 실행기 줄의 `storage`를 2번의 새 ID로 바꾼다. 다른 칸은 그대로 둔다. 그다음 한 시간을 기다리지 않게 동기화하고, **이번 변경이 Secret에 들어갔는지 확인한 뒤에만 4번으로 간다.** 감독은 등록표를 기동 때 한 번만 읽는다(`platform/olive/values.yaml`의 `supervisor.registry` 주석). 옛 판이 든 Secret으로 뜨면 나중에 Secret이 바뀌어도 새 저장소 ID의 실행기를 믿지 않아 접수가 닫힌 채 남는다.
+3. **등록표 새 판:** 그 클러스터의 Infisical 환경 `/olive/supervisor/EXECUTOR_REGISTRY`(키 이름은 `platform/olive/values.yaml`의 `supervisor.registry.key`)에서 `revision`을 1 올리고, 비운 실행기 줄의 `storage`를 2번의 새 ID로 바꾼다. 다른 칸은 그대로 둔다. 그다음 한 시간을 기다리지 않게 동기화하고, **이번 변경이 Secret에 들어갔는지 확인한 뒤에만 4번으로 간다.** 감독은 등록표를 기동 때 한 번만 읽는다(`platform/olive/values.yaml`의 `supervisor.registry` 주석). 옛 판이 든 Secret으로 뜨면 나중에 Secret이 바뀌어도 새 저장소 ID의 실행기를 믿지 않는다. 세션 실행기면 접수가 닫힌 채 남고, 작업자 실행기면 접수는 열리지만 일이 가지 않는다(D-298).
 
    ```bash
    date -u +%Y-%m-%dT%H:%M:%SZ               # 바꾼 시각(Infisical에 저장한 직후)
