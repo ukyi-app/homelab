@@ -123,13 +123,13 @@ cluster:
   #   하나만 채우면 root 렌더(templates/cluster-check.yaml)가 멈춘다. 저장소 이름은 덮지 못한다.
   # roleImages·roleProfiles: 이 클러스터 작업자 실행기의 역할 이미지와 역할 프로필(platform/olive/values.yaml roleImages·roleProfiles,
   #   키는 v1 역할 이름). 클러스터 값인 이유: 시험 클러스터는 모델 없는 고정 프로그램(D-118)이고 운영은 모델 CLI가 든 이미지라 함께 쓸 수 없다.
-  #   비면 root가 넘기지 않고, 켠 작업자 실행기(아래 workerExecutors)의 역할이 비면 차트 렌더가 멈춘다. 운영은 역할 이미지 출처(D-103)와
-  #   프로필(O11·O12)이 정해진 뒤 workerExecutors를 켜는 PR이 함께 넣는다.
+  #   비면 root가 넘기지 않고, 켠 작업자 실행기(아래 workerExecutors)의 역할이 비면 차트 렌더가 멈춘다. 아래 diagnosis를 켠 진단은
+  #   이 칸을 쓰지 않아 운영은 비워 둔다. 읽기 실행기를 켜는 PR(O12)이 그 역할을 넣는다.
   # workerExecutors: 작업자 실행기(targets.yaml의 kind executor 줄) 가운데 무엇을 이 클러스터에 렌더할지(platform/olive/values.yaml workerExecutors).
   #   true는 모두, false는 없음, 목록([diagnosis] 등)은 적은 대상 id만이다. 없는 id나 실행기가 아닌 id는 차트 렌더가 멈추고, 빈 목록과
   #   따옴표 붙은 값은 root 렌더가 멈춘다(templates/cluster-check.yaml).
   #   끈 실행기는 네임스페이스와 리소스, 감독 OLIVE_TARGETS의 그 줄, replicas 예외를 렌더하지 않고 역할 이미지·프로필과
-  #   Infisical /olive/executors/<대상 id> 키도 요구하지 않는다(켰다가 끄면 Namespace·PVC는 Prune=false라 남는다). 운영은 O11·O12 전이라 false다.
+  #   Infisical /olive/executors/<대상 id> 키도 요구하지 않는다(켰다가 끄면 Namespace·PVC는 Prune=false라 남는다). 운영은 진단만 켠다(읽기는 O12 뒤).
   #   함정(D-279): 끄기 전에 그 클러스터의 등록표에서 작업자 실행기 줄을 먼저 뺀다. 감독은 모르는 대상의 줄이 든 등록표를 판 전체로
   #   거절한다(ukyi-app/olive test/supervisor/transport/registry.test.ts "모르는 대상" 사례).
   # frontDoor: 실제 현관(O08, D-227). 켜면 올리브 차트가 봇 ns에 현관 재료를 내고, ApplicationSet apps가 봇 앱 하나에 붙이기 칸(attach)을
@@ -199,7 +199,7 @@ cluster:
       body: ""
     roleImages: {}
     roleProfiles: {}
-    workerExecutors: false
+    workerExecutors: [diagnosis]
     sessionEgress: true
     session: true
     sessionBody: true
@@ -218,8 +218,8 @@ cluster:
       -----END PUBLIC KEY-----
     ledgerCopy: false
     ledgerCopyBucket: homelab-olive-ledger
-    observationRelay: false
-    diagnosis: false
+    observationRelay: true
+    diagnosis: true
 
   # 복구 동안 이 클러스터에서만 앱과 영속 Valkey를 멈추는 값(values-vm.yaml의 같은 블록에 쓰는 법).
   # 운영은 비워 둔다. 빈 값이면 root가 ApplicationSet에 넘기지 않아 렌더가 이 블록이 없을 때와 같다.

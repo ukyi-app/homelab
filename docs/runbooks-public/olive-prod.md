@@ -15,7 +15,7 @@
 
 | 무엇 | 걸리는 단계 | 왜 막히나 | 결정 |
 |---|---|---|---|
-| 작업자 실행기 둘(진단·읽기)을 운영에서 어떻게 둘지 | 1.8, 3.2 | 작업자 실행기를 렌더하는 클러스터에서는 차트가 `targets.yaml`의 kind executor 줄을 `start: false`여도 렌더하고, 그 렌더가 `roleImages`·`roleProfiles`를 required로 요구한다(`platform/olive/templates/executor-deployments.yaml`, `_helpers.tpl`). 렌더된 실행기 ExternalSecret(`executor-externalsecrets.yaml`)이 동기화되려면 `/olive/executors/diagnosis`·`/olive/executors/reader`의 키도 있어야 한다 | 정함(D-279): 운영에서는 렌더하지 않는다. 클러스터 값 스위치 `cluster.olive.workerExecutors`가 있고 운영은 `false`다(`platform/root/values-prod.yaml`, 1.8). 그래서 운영 값의 빈 `roleImages`·`roleProfiles`로도 렌더가 멈추지 않는다 |
+| 작업자 실행기 둘(진단·읽기)을 운영에서 어떻게 둘지 | 1.8, 3.2 | 작업자 실행기를 렌더하는 클러스터에서는 차트가 `targets.yaml`의 kind executor 줄을 `start: false`여도 렌더하고, 그 렌더가 `roleImages`·`roleProfiles`를 required로 요구한다(`platform/olive/templates/executor-deployments.yaml`, `_helpers.tpl`). 렌더된 실행기 ExternalSecret(`executor-externalsecrets.yaml`)이 동기화되려면 `/olive/executors/diagnosis`·`/olive/executors/reader`의 키도 있어야 한다 | 정함: 진단만 렌더하고 읽기 실행기는 렌더하지 않는다. 클러스터 값 `cluster.olive.workerExecutors`가 켤 실행기의 목록이다(`platform/root/values-prod.yaml`, 1.8). 진단은 `cluster.olive.diagnosis`가 이미지와 프로필을 대므로 운영 값의 빈 `roleImages`·`roleProfiles`로도 렌더가 멈추지 않는다. 올리브를 처음부터 다시 켤 때는 셋을 끈 채 시작한다(3.2) |
 | 운영 `registryEnvironment` 이름 | 1.5, 3.2 | 감독 env `OLIVE_ENVIRONMENT`와 등록표 문서의 `environment`가 같아야 한다. `vm`은 쓰지 않는다(D-125, `platform/root/values-prod.yaml` 주석) | 정함(D-280): `prod` |
 | 운영 모델 자격(진짜 토큰을 넣는 승인과 판 값) | 4절, 3.2 | 진짜 자격 사용 승인은 미루지 않는다(D-252). 판은 클러스터 값 `cluster.olive.accountRevision`이고, 올리브를 켠 클러스터에서 비면 olive 렌더가 멈춘다(4절 머리) | 정함: 자격은 `claude-work`의 운영 전용 새 1년 토큰(D-281). 판은 클러스터별 값으로 나눴다(D-282, 운영은 `platform/root/values-prod.yaml`). 운영 첫 판 이름은 `prod-1`이고 M1 PR이 넣는다(3.2). 토큰은 관리자가 M1 병합 직전에 직접 넣고, 넣는 것이 사용 승인이다(D-252) |
 | 공개 키를 잃었을 때의 길 | 1.4, 2절 | 이 문서는 만들 때 공개 값을 저장소 밖 폴더에 남기게 한다. 그 파일을 값 PR이나 등록표에 쓰기 전에 잃으면 짝 개인 키를 쓸 수 없다. 이미 Git(값 PR)이나 등록표에 들어간 공개 값은 거기서 읽으면 되므로 잃은 것이 아니다 | 정함(D-291): 새로 만든다. 개인 키에서 다시 계산하지 않고, Infisical에 공개 키를 함께 적어 두지도 않는다. **함정: 1.4 블록은 있는 키를 덮어쓰지 않아 옛 키를 먼저 지워야 하고, Infisical 키 삭제는 그때마다 관리자에게 묻는다**(1.4 "중간에 멈췄을 때") |
@@ -59,7 +59,7 @@
 | 3 | `/olive/supervisor/V2_SIGNING_KEY` | Ed25519 PKCS#8 PEM, 1과 다른 키 | `olive-control/olive-v2-signing-key`(frontDoor일 때만) | `cluster.olive.supervisorV2SigningPublicKeyPem`(SPKI PEM) | M3 전 |
 | 4 | `/olive/front-door/EFFECT_SIGNING_KEY` | Ed25519 PKCS#8 PEM, 1·3과 다른 키 | `app-homelab-bot/olive-front-door-signing-key`(frontDoor일 때만) | `cluster.olive.frontDoorSigningPublicKeyPem`(SPKI PEM) | M3 전 |
 | 5 | `/olive/executors/session/EFFECT_SIGNING_KEY` | Ed25519 PKCS#8 PEM | `olive-session/olive-effect-signing-key` | 등록표 세션 줄 `public_key`(base64url 43자) | M2 전(세션을 켜는 PR) |
-| 6 | `/olive/executors/diagnosis/EFFECT_SIGNING_KEY`, `/olive/executors/reader/EFFECT_SIGNING_KEY` | Ed25519 PKCS#8 PEM, 실행기마다 따로 | `olive-diagnosis`·`olive-reader`의 `olive-effect-signing-key` | 등록표 그 실행기 줄(43자) | **`cluster.olive.workerExecutors`를 켜는 PR 전에만**(1.8). 운영은 끔(`false`)이라 지금은 넣지 않는다 |
+| 6 | `/olive/executors/diagnosis/EFFECT_SIGNING_KEY`, `/olive/executors/reader/EFFECT_SIGNING_KEY` | Ed25519 PKCS#8 PEM, 실행기마다 따로 | `olive-diagnosis`·`olive-reader`의 `olive-effect-signing-key` | 등록표 그 실행기 줄(43자) | **`cluster.olive.workerExecutors`에 그 실행기를 넣는 PR 전에**(1.8). 운영은 진단만 켠다 |
 | 7 | `/bot-accounts/claude-olive/CLAUDE_CODE_OAUTH_TOKEN` | 올리브 전용 구독 장기 토큰(`claude setup-token`, 1년) | `olive-control/olive-account-claude-olive` | 없음(판은 4절) | M1 전(4절, 진짜 자격 승인 뒤) |
 | 8 | `/olive/ledger-copy/R2_ACCESS_KEY_ID`·`R2_SECRET_ACCESS_KEY`·`R2_ENDPOINT` | 사본 버킷 하나에만 Object Read & Write인 R2 토큰 | `olive-ledger-copy`의 사본 자격 | 없음 | `ledgerCopy`를 켜는 PR 전(첫 대화 뒤, 1.9) |
 
@@ -245,7 +245,7 @@ EOF
 
 `cluster.olive.workerExecutors`는 `true`(모두), `false`(없음), 켤 대상 id의 목록(예: `[diagnosis]`)을 받는다. **목록으로 켜면 적은 실행기의 키·역할 이미지·프로필만 준비한다.** 적지 않은 실행기의 키가 없어도 olive 동기화가 멈추지 않는다.
 
-운영은 `platform/root/values-prod.yaml` `cluster.olive.workerExecutors: false`라 작업자 실행기 둘(진단·읽기)을 렌더하지 않는다(D-279). 그래서 운영에서는 지금 이 절을 하지 않는다. 네임스페이스·리소스·감독 `OLIVE_TARGETS`의 그 줄이 없고, 역할 이미지·프로필과 이 키도 요구하지 않는다(`platform/olive/templates/_helpers.tpl` `olive.targets`). 그 값을 켜는 PR(O11·O12 뒤, 역할 이미지·프로필과 함께) 전에만 한다. 그 PR 전에는 재시작 순서 점검([olive-restart-check.md](olive-restart-check.md))의 2절·4절도 시험 클러스터에서 다시 한다(D-283). **함정: 끈 동안 등록표에 작업자 실행기 줄을 넣지 않는다.** 감독은 대상 표에 없는 줄을 모르는 대상으로 보아 판 전체를 거절하고 93으로 끝난다. 1.4 블록의 `put_key`를 켜는 실행기의 `/olive/executors/diagnosis`, `/olive/executors/reader`에 `b64u`로 한 번씩 부르고(공개 값 파일 `diagnosis.b64u`·`reader.b64u`), 세션을 포함한 43자들이 서로 다른지 본다. 등록표가 같은 키를 두 줄에 두면 `duplicate_key`·`key_in_two_roles`로 판 전체를 거절한다. 그 실행기 줄은 띄우기 전까지 `"active": false`로 둔다(활성이어도 대화 접수를 막지는 않지만, 붙지 않은 실행기에는 일이 가지 않는다, D-298).
+운영은 `platform/root/values-prod.yaml` `cluster.olive.workerExecutors: [diagnosis]`라 진단만 렌더하고 읽기 실행기는 렌더하지 않는다. 렌더하지 않는 실행기는 네임스페이스·리소스·감독 `OLIVE_TARGETS`의 그 줄이 없고, 역할 이미지·프로필과 이 키도 요구하지 않는다(`platform/olive/templates/_helpers.tpl` `olive.targets`). 이 절은 그 목록에 실행기를 더하는 PR 전에 한다. **그 PR은 `tools/olive-pki/status.sh` `approved_secrets`의 `prod` 목록에 그 실행기의 leaf도 더하고, 끄는 PR은 뺀다.** 렌더와 다르면 CI `olive-pki status`가 떨어진다. 진단의 `olive-diagnosis/olive-tls`는 관리자가 허락했고(2026-12-25), 읽기 실행기의 leaf는 넣기 전에 묻는다. 그 PR 전에는 재시작 순서 점검([olive-restart-check.md](olive-restart-check.md))의 2절·4절도 시험 클러스터에서 다시 한다(D-283). **함정: 끈 동안 등록표에 작업자 실행기 줄을 넣지 않는다.** 감독은 대상 표에 없는 줄을 모르는 대상으로 보아 판 전체를 거절하고 93으로 끝난다. 1.4 블록의 `put_key`를 켜는 실행기의 `/olive/executors/diagnosis`, `/olive/executors/reader`에 `b64u`로 한 번씩 부르고(공개 값 파일 `diagnosis.b64u`·`reader.b64u`), 세션을 포함한 43자들이 서로 다른지 본다. 등록표가 같은 키를 두 줄에 두면 `duplicate_key`·`key_in_two_roles`로 판 전체를 거절한다. 그 실행기 줄은 띄우기 전까지 `"active": false`로 둔다(활성이어도 대화 접수를 막지는 않지만, 붙지 않은 실행기에는 일이 가지 않는다, D-298).
 
 ### 1.9 장부 사본 키 셋(켤 때만)
 
@@ -358,7 +358,7 @@ EOF
 | 단계 | 누가 | 하는 것 | 운영 변화 | 다시 뜨는 것 |
 |---|---|---|---|---|
 | 3.1 | 관리자 | 1절 키(1~5, 4절의 7) | 없음(Infisical만) | 없음 |
-| 3.2 M1 | PR | 올리브·발급 기관 값과 운영 자격 판(세션 스위치와 `ledgerCopy`는 끔) | olive Application, 네임스페이스 `olive-control`(작업자 실행기 둘은 `workerExecutors: false`라 없음), 발급 기관, leaf, 장부 PVC, 감독 자리(replicas 0) | 없음 |
+| 3.2 M1 | PR | 올리브·발급 기관 값과 운영 자격 판(세션 스위치와 `ledgerCopy`는 끔) | olive Application, 네임스페이스 `olive-control`(작업자 실행기는 `workerExecutors: false`로 시작하므로 없음), 발급 기관, leaf, 장부 PVC, 감독 자리(replicas 0) | 없음 |
 | 3.3 | 관리자 | 발급 기관 인증서 읽기, `--front-raw`(M1 전에 해도 된다), CLI 재설치, 장부 초기화 | 호스트 폴더, 장부 PVC | 없음 |
 | 3.4 M2 | PR | 신뢰 묶음과 세션 스위치 넷(`ledgerCopy`는 끔) | 네임스페이스 `olive-egress`·`olive-session`, 출구 프록시 파드 1개, 세션 leaf·키·저장소 PVC, 세션 자리(replicas 0) | 없음(봇 0회, 감독 0회) |
 | 3.5 M3 | PR | 현관 켬과 공개 키 둘, 승인 목록의 현관 leaf | 현관 재료, 봇 붙이기 칸 | 봇 파드 1회, 감독 0회 |
@@ -388,7 +388,8 @@ EOF
 - `cluster.olive.registryEnvironment`: 운영 이름 `prod`(D-280, 1.5와 같은 값).
 - `cluster.olive.accountRevision`: 운영 자격의 첫 판 이름 `prod-1`(4절 4번, 키 7을 넣은 뒤). 비우면 olive 렌더가 `supervisor.account.revision is required`로 멈춘다(`platform/olive/templates/supervisor-deployment.yaml`). 한 번도 쓰지 않은 이름이고 시험 클러스터 값(`platform/root/values-vm.yaml`)과 달라야 한다. 같은 이름과 빈 값은 CI(`tools/ci/olive.ts` olive-account-revision)가 거절한다.
 - `cluster.olive.supervisorSigningPublicKeyPem`: `instruction.pem`(1.7).
-- `cluster.olive.roleImages`·`roleProfiles`: **비워 둔다.** D-279로 운영에서는 작업자 실행기를 렌더하지 않는다(0.1 첫째 줄). `cluster.olive.workerExecutors: false`(이미 값 파일에 있음)라 작업자 실행기를 렌더하지 않고, 빈 값으로도 olive 렌더가 멈추지 않는다(운영 켬 가상 값 렌더, CI `workerExecutorTests`). 감독 `OLIVE_TARGETS`는 `[]`이고 `OLIVE_PROFILE_REVISIONS`는 `{}`다(M2의 `sessionTarget`가 세션 줄을 더한다).
+- `cluster.olive.roleImages`·`roleProfiles`: **비워 둔다.** 읽기 실행기를 렌더하지 않고(0.1 첫째 줄), 진단은 이 두 칸을 쓰지 않는다.
+- `cluster.olive.workerExecutors`·`observationRelay`·`diagnosis`: **처음 켤 때는 셋 다 `false`로 둔다.** 진단은 감독과 세션이 돈 뒤 따로 PR로 켠다. 함께 켜면 진단 서명 키(1.8)가 없는 동안 olive 동기화가 멈춘다. 끄면 감독 `OLIVE_TARGETS`는 `[]`이고 `OLIVE_PROFILE_REVISIONS`는 `{}`다(M2의 `sessionTarget`가 세션 줄을 더한다).
 - **세션 스위치 넷(`sessionEgress`·`session`·`sessionBody`·`sessionTarget`)은 모두 false로 둔다.** `session`을 켜면 빈 `trustBundlePem`에서 olive 렌더 전체가 멈춰 발급 기관도 생기지 않는다(3절 머리). `sessionEgress`만은 신뢰 묶음 없이도 렌더되지만 받을 세션 파드가 없으므로 M2에서 함께 켠다(`platform/root/values-prod.yaml` `sessionEgress` 주석).
 - `cluster.frontRaw`와 `host/clusters/prod.env` `FRONT_RAW_HOST_DIR`: **이미 main에 있다(homelab #1693). M1에서 고치지 않고, M1의 예상 렌더 변화에도 세지 않는다.** 호스트 폴더와 적용 확인은 3.3 (2)다. 봇 파드에 붙는 것은 frontDoor와 함께다(M3, `platform/root/templates/_helpers.tpl` `homelab.frontDoorAttach`). **`cluster.frontRaw.purgeImage`는 넣지 않는다:** 운영 렌더에 원문 정리 CronJob이 있으면 CI(`tools/ci/main.ts`, D-234)가 거절한다. 운영에 둘지는 첫 대화 뒤에 다시 정한다(D-293).
 - `tools/olive-pki/status.sh` `approved_secrets`: `prod` 목록을 더한다. M1의 목록은 `cert-manager/olive-internal-ca-g1`과 `olive-control/olive-tls`다. **단계마다 더할 이름은 관리자가 승인했다(D-289): M2 `olive-session/olive-tls`, M3 `app-homelab-bot/olive-front-door-tls`.** 렌더가 이 밖의 Secret을 요구하면 멈추고 묻는다.
@@ -619,7 +620,7 @@ EOF
 
 - **성공 모양:** 마지막 줄 `운영 정지 끝`. **`stop on`이 0이 아니면 뒤의 `verify`가 0이어도 정지된 것으로 보지 않는다.** `verify`는 자물쇠와 파드만 보고, 현관 정지 원장에 적지 못한 것은 보지 않는다. 3은 파드가 아직 끝나는 중이라는 뜻이다. 어느 쪽이든 블록을 다시 돌려 0을 본다.
 
-- **하는 것**(`cli/src/commands/olive-stop-write.ts`): 봇 DB의 현관 정지 원장에 걸기를 적고, `targets.yaml`에서 `stop: true`인 줄 가운데 클러스터에 실제로 있는 네임스페이스에만 자물쇠(ResourceQuota `olive-stop`, 파드 0개)를 걸고(없는 곳은 건너뛰고 계획에 "없는 네임스페이스"로 적는다. 운영은 작업자 실행기 둘을 렌더하지 않아 `olive-diagnosis`·`olive-reader`가 없다), 그 Deployment의 replicas를 0으로 쓴 뒤 상한 120초(임시값 `HOLD_ZERO_SEC`) 동안 지켜본다. 원장에 적지 못해도 자물쇠와 replicas 0은 건다.
+- **하는 것**(`cli/src/commands/olive-stop-write.ts`): 봇 DB의 현관 정지 원장에 걸기를 적고, `targets.yaml`에서 `stop: true`인 줄 가운데 클러스터에 실제로 있는 네임스페이스에만 자물쇠(ResourceQuota `olive-stop`, 파드 0개)를 걸고(없는 곳은 건너뛰고 계획에 "없는 네임스페이스"로 적는다. 운영은 읽기 실행기를 렌더하지 않아 `olive-reader`가 없다), 그 Deployment의 replicas를 0으로 쓴 뒤 상한 120초(임시값 `HOLD_ZERO_SEC`) 동안 지켜본다. 원장에 적지 못해도 자물쇠와 replicas 0은 건다.
 - **함정: 운영에서는 `sandbox` 네임스페이스 전체가 함께 잠긴다.** 정지 대상에 writer(`sandbox/worker-task`)가 있고 자물쇠는 네임스페이스 단위다(`platform/olive/targets.yaml` writer 줄 주석). 잠긴 동안 `sandbox`에는 새 파드가 뜨지 못한다: 봇의 대화·리뷰 작업자(`worker`)와 작업 레인(`worker-task`, replicas 0으로도 써짐), 모델 중계(`model-relay-chat`·`model-relay-task`)가 죽거나 다시 만들어져야 할 때 뜨지 못한다. 이미 떠 있는 파드는 자물쇠만으로는 지워지지 않는다(ResourceQuota는 새 파드만 막는다). VM에서는 자물쇠 5곳(`olive-control`·`olive-diagnosis`·`olive-reader`·`olive-session`·`sandbox`)을 걸었다(2026-12-18, 작업자 실행기를 렌더하는 클러스터). 운영에서는 그 가운데 있는 곳만이다(`olive-control`·`olive-session`·`sandbox` 3곳, 2026-12-24 확인. 그때 떠 있던 모델 중계 파드 둘은 그대로 남았다).
 - **봇 쪽:** 정지 원장이 닫혔으면 대화 채널의 말에 정지 중 안내로 답한다. 링크는 감독이 0이라 `olive_link_closed` `ECONNREFUSED` 재시도를 되풀이하고 봇은 1/1 그대로다(VM에서 봄).
 - **확인(읽기):** `homelab olive stop status`, `homelab olive stop verify`(Kubernetes에서 실행 파드 소멸, 노드 확인 없음).

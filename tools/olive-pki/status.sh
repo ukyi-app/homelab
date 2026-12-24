@@ -116,6 +116,7 @@ approved_secrets() {
         cert-manager/olive-internal-ca-g1 \
         app-homelab-bot/olive-front-door-tls \
         olive-control/olive-tls \
+        olive-diagnosis/olive-tls \
         olive-session/olive-tls
       ;;
   esac

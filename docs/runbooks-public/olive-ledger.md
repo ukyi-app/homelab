@@ -96,7 +96,7 @@ kubectl -n olive-control delete pod olive-ledger-move
 
 ### 2.2 작업자 실행기 저장소: `olive-diagnosis`, `olive-reader`
 
-**작업자 실행기를 켠 뒤부터는 장부를 초기화하거나 사본에서 되살릴 때마다 이 절도 한다.** 운영은 아직 작업자 실행기를 렌더하지 않아(D-279, `platform/root/values-prod.yaml`의 `cluster.olive.workerExecutors`) 옮길 것이 없다.
+**작업자 실행기를 켠 뒤부터는 장부를 초기화하거나 사본에서 되살릴 때마다 이 절도 한다.** 운영은 진단 실행기만 렌더한다(`platform/root/values-prod.yaml`의 `cluster.olive.workerExecutors`). 렌더하지 않는 실행기의 네임스페이스는 건너뛴다.
 
 - **빠뜨리면 진단이 최대 30초 겹쳐 돈다(D-298).** 감독은 작업자 실행기를 기다리지 않고 접수를 연다(olive #182가 든 이미지부터). 그 뒤에 붙은 실행기가 새 장부에 없는 실행을 쥐고 있으면 감독이 그 자리를 막지 못해 다음 진단을 함께 돌린다. 겹침은 옛 실행의 임대(최대 30초)가 끝나면 멎고, 진단은 읽기만 하므로 잃는 것은 토큰이다. 장부에 있는 실행은 지금처럼 자리를 막는다.
 - **함정: 본문을 한 번 지운 저장소는 olive `d393155` 빌드로 되돌릴 수 없다.** 결과 본문을 지우는 판(olive #190이 든 이미지)의 작업자 실행기가 받은 결과의 본문을 한 번이라도 지우면, 그 앞 판의 실행기는 그 저장소를 `store_corrupt`로 거절하고 83으로 끝난다. 앞 판으로 되돌리려면 이 절로 저장소를 옮기고 새 저장소 ID를 등록한다. 세션 실행기 저장소는 해당하지 않는다.
@@ -210,7 +210,7 @@ kubectl -n olive-session get deploy,pods
 
    성공 모양: `olive executor: store_opened storage=<UUID>` 한 줄이고 UUID가 옛 ID와 다르다.
 
-   - **작업자 실행기는 `homelab olive start`로 띄우지 않는다.** 대상 표에서 `start: false`라 `--only diagnosis`도 실행 전에 거절된다(64). 그래서 위의 `kubectl scale`이다.
+   - **작업자 실행기는 플래그 없는 `homelab olive start`로 띄우지 않는다.** 감독까지 함께 켜져 옛 등록표를 읽는다. 읽기 실행기는 대상 표에서 `start: false`라 `--only reader`도 실행 전에 거절된다(64). 그래서 위의 `kubectl scale`이다. 진단은 `homelab olive start --only diagnosis --apply`로도 띄울 수 있다.
    - **세션 실행기 저장소를 비웠으면** 세션 파드는 `homelab olive start --only session --apply`로 띄우고 `kubectl -n olive-session logs deploy/session -c control | grep -m1 'store_opened storage='`로 읽는다([olive-session.md](olive-session.md) 4절 1~2번).
    - **함정: 로그 회전.** 오래 돈 컨테이너는 kubelet의 로그 회전으로 이 줄이 밀려나 아무것도 나오지 않을 수 있다. 저장소를 열지 못했으면 줄 없이 83으로 끝난다. 열었는데 줄이 없으면 파일을 한 줄 읽는 `kubectl exec`(D-138, 시험 클러스터 한정 예외 D-117)로 읽는다. 성공 모양: UUID 한 줄.
 
