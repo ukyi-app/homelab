@@ -2721,10 +2721,11 @@ function rootWords(chart: string): string[] {
     return strings.filter((s) => !/[가-힣]/.test(s)).flatMap((s) => s.match(/[a-z0-9][a-z0-9-]*/g) ?? []);
   });
 }
-// 클러스터 name의 실제 현관을 켠 root 렌더. 켜기 조건은 모두 채운다.
+// 클러스터 name의 실제 현관을 켠 root 렌더. 켜기 조건은 모두 채운다. imageDigests는 비운다: 시험 클러스터 이름에서만 채우는 칸이라, 값 파일이 채워
+// 두었으면 이름만 바꾼 렌더가 표의 거절보다 먼저 멈춘다.
 function renderFrontDoorRoot(name: string, chart: string): { ok: boolean; out: string } {
   const vfile = join(tempDir("olive-front-door-root"), "values.json");
-  writeFileSync(vfile, JSON.stringify({ cluster: { name, olive: { enabled: true, pki: { enabled: true }, test: { jobs: false, frontDoor: false }, frontDoor: true, ...LIVE_FRONT_DOOR_KEYS } } }));
+  writeFileSync(vfile, JSON.stringify({ cluster: { name, olive: { enabled: true, pki: { enabled: true }, test: { jobs: false, frontDoor: false }, imageDigests: { olive: "", body: "" }, frontDoor: true, ...LIVE_FRONT_DOOR_KEYS } } }));
   // 릴리스 이름이 root면 cluster-check의 root-<클러스터> 이름 대조를 건너뛴다. 값 파일이 없는 이름을 넣기 위해서다.
   return helmTemplate("root", chart, "argocd", [`platform/root/values-${clusterNames().includes(name) ? name : "vm"}.yaml`, vfile]);
 }
@@ -6390,7 +6391,7 @@ function listedSessionTest(base: OliveInput, fixtures: Fixture[]): string[] {
 
 // olive-test-values의 음성·양성 사례. 값 파일 검사는 합성 값으로 직접 부르고, 렌더 검사는 지금 입력의 문서를 고친 사본에 allChecks를 건다
 // (다른 규칙이 함께 걸리면 그것도 기대에 적는다). root 렌더(cluster-check.yaml)와 차트 렌더(fail·schema)의 멈춤은 helm으로 직접 본다.
-// 마지막으로 vm 값 파일이 켠 시험 값이 감독 env까지 닿는지, 그 값을 끈 root 렌더와의 차이가 olive Application과 감독 둘뿐이고
+// 마지막으로 vm에서 켠 시험 값이 감독 env까지 닿는지, 그 값을 끈 root 렌더와의 차이가 olive Application과 감독 둘뿐이고
 // 운영 렌더는 문서 하나까지 같은지 본다. 렌더 사례의 vm은 시험 값 둘과 대역 이름(vm)을 켠 상태에서 시작한다. 값 파일의 vm은 실제 현관과 함께
 // 켤 수 없는 대역을 꺼 두었으므로(O08 F4d), 렌더 사례는 켠 root 위에 vm 대역을 다시 켜고 실제 현관은 값 파일과 상관없이 끈 렌더로 만든다(둘을 함께 켜면 root 렌더가 멈춘다).
 function testValueTests(base: OliveInput): string[] {
@@ -6431,7 +6432,10 @@ function testValueTests(base: OliveInput): string[] {
 
   // 렌더. 켠 root(vm 대역을 다시 켬)의 문서를 고친 사본에 allChecks를 건다.
   // 운영의 실제 현관도 끈다. 켜져 있으면 운영 감독의 이름·대역을 고치는 사례가 olive-front-door에도 걸려 기대값이 값 파일에 따라 달라진다.
-  const dbl = renderAll({ ...forcedOptions(declaringCharts(base.targets)), clusterOverlay: { prod: { cluster: { olive: { frontDoor: false } } }, vm: { cluster: { olive: { frontDoor: false, test: { jobs: true, frontDoor: true } } } } } });
+  // vm의 진단은 시험 작업과 함께 켤 수 없어 끈다. 진단을 켠 값 파일은 읽기 실행기의 revision을 진단에 맞춰 두므로, 끈 렌더의 두 역할 revision도
+  // 여기서 하나로 맞춘다(다르면 모든 사례가 olive-role-profile에도 걸린다).
+  const roleProfiles = { diagnosis: { revision: "ci-profile" }, isolated_reader: { revision: "ci-profile" } };
+  const dbl = renderAll({ ...forcedOptions(declaringCharts(base.targets)), clusterOverlay: { prod: { cluster: { olive: { frontDoor: false } } }, vm: { cluster: { olive: { frontDoor: false, diagnosis: false, roleProfiles, test: { jobs: true, frontDoor: true } } } } } });
   if (dbl.violations.length > 0) return [...bad, `vm 대역을 켠 렌더가 실패했다: ${dbl.violations.map(fmt).join("; ")}`];
   const flat = flatInput({ ...base, deployed: { ...base.deployed, [FORCED]: dbl.docs }, keySwitch: renderedKeySwitch(dbl.docs) });
   const isSup = (d: Doc) => d.obj.kind === "Deployment" && nsOf(d) === "olive-control" && d.obj.metadata?.name === "supervisor";
@@ -6532,7 +6536,7 @@ function testValueTests(base: OliveInput): string[] {
       bad.push(`렌더: ${name}: 입력을 만들지 못했다(${(e as Error).message})`);
       continue;
     }
-    compare(`렌더: ${name}`, allChecks(input), want);
+    compare(`렌더: ${name}`, allChecks(input).filter((v) => !isClusterValuePair(v)), want);
   }
 
   // root 렌더와 차트 렌더의 멈춤. 값 파일 위에 덧씌운 파일로 helm을 직접 부른다.
@@ -6565,23 +6569,29 @@ function testValueTests(base: OliveInput): string[] {
     if (r.ok || !r.out.includes(helmWant[name])) bad.push(`helm: ${name}: 렌더가 ${helmWant[name]}로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 300)}`);
   }
 
-  // 배선 양성 사례. 지금 켠 root의 vm 감독은 값 파일대로 시험 작업 env가 "on"이고(대역은 끔) 이름이 vm이다. vm만 시험 값을 끈 켠 root 렌더와의
-  // 차이는 olive Application과 감독 Deployment 둘뿐이고(시험 값이 그 둘에만 닿는다), 운영 렌더는 문서 하나까지 같다.
-  const forced = base.deployed[FORCED] ?? [];
+  // 배선 양성 사례. 켠 root에서 vm의 시험 작업만 켠 렌더는 감독 env가 "on"이고(대역은 끔) 이름이 vm이다. 시험 값을 모두 끈 렌더와의
+  // 차이는 olive Application과 감독 Deployment 둘뿐이고(시험 값이 그 둘에만 닿는다), 운영 렌더는 둘 다 지금 켠 root와 문서 하나까지 같다.
+  // 진단은 시험 작업과 함께 켤 수 없어 두 렌더에서 모두 끈다. 값 파일이 어느 쪽을 켜 두었든 같은 두 렌더를 본다.
+  const opts = forcedOptions(declaringCharts(base.targets));
+  const vmTest = (jobs: boolean) => renderAll({ ...opts, clusterOverlay: { vm: { cluster: { olive: { diagnosis: false, test: { jobs, frontDoor: false } } } } } });
+  const [jobsOn, r] = [vmTest(true), vmTest(false)];
+  if (jobsOn.violations.length > 0) return [...bad, `vm 시험 작업을 켠 렌더가 실패했다: ${jobsOn.violations.map(fmt).join("; ")}`];
+  const forced = jobsOn.docs;
   const supNow = forced.find((d) => isSup(d) && sourceOf(d.origin).cluster === "vm");
   const envNow = (podSpec(supNow?.obj ?? {})?.containers?.[0]?.env ?? []).filter((e: any) => [...TEST_ENV_NAMES, "OLIVE_ENVIRONMENT"].includes(e?.name));
   const envWant = [{ name: "OLIVE_ENVIRONMENT", value: OLIVE_TEST_FRONTDOOR_ENVIRONMENT }, { name: "OLIVE_TEST_JOBS", value: "on" }];
   const byName = (l: any[]) => [...l].sort((a, b) => String(a?.name).localeCompare(String(b?.name)));
-  if (!same(byName(envNow), byName(envWant))) bad.push(`지금 켠 root의 vm 감독 env가 시험 작업 "on"(대역 끔)과 이름 ${OLIVE_TEST_FRONTDOOR_ENVIRONMENT}가 아니다: ${show(envNow)}`);
-  const opts = forcedOptions(declaringCharts(base.targets));
-  const r = renderAll({ ...opts, clusterOverlay: { vm: { cluster: { olive: { test: { jobs: false, frontDoor: false } } } } } });
+  if (!same(byName(envNow), byName(envWant))) bad.push(`vm 시험 작업을 켠 렌더의 감독 env가 시험 작업 "on"(대역 끔)과 이름 ${OLIVE_TEST_FRONTDOOR_ENVIRONMENT}가 아니다: ${show(envNow)}`);
   if (r.violations.length > 0) {
     bad.push(`vm 시험 값을 끈 렌더가 실패했다: ${r.violations.map(fmt).join("; ")}`);
     return bad;
   }
   const key = (d: Doc) => JSON.stringify(sortKeys({ origin: d.origin, ns: d.ns ?? null, obj: d.obj }));
   const ofCluster = (docs: Doc[], c: string) => docs.filter((d) => sourceOf(d.origin).cluster === c).map(key);
-  if (JSON.stringify(ofCluster(r.docs, "prod")) !== JSON.stringify(ofCluster(forced, "prod"))) bad.push("vm 시험 값을 끈 렌더: 운영 렌더가 지금 켠 root와 다르다(vm 값이 운영에 번졌다)");
+  const prodNow = JSON.stringify(ofCluster(base.deployed[FORCED] ?? [], "prod"));
+  for (const [name, docs] of [["켠", forced], ["끈", r.docs]] as const) {
+    if (JSON.stringify(ofCluster(docs, "prod")) !== prodNow) bad.push(`vm 시험 값을 ${name} 렌더: 운영 렌더가 지금 켠 root와 다르다(vm 값이 운영에 번졌다)`);
+  }
   const vmGot = ofCluster(r.docs, "vm");
   const vmWant = new Set(ofCluster(forced, "vm"));
   const changed = r.docs.filter((d) => sourceOf(d.origin).cluster === "vm" && !vmWant.has(key(d))).map((d) => `${d.obj.kind}/${d.obj.metadata?.name}`).sort();
@@ -7133,6 +7143,8 @@ const PROD_STAGE_M1 = {
   sessionTarget: false,
   ledgerCopy: false,
   frontDoor: false,
+  observationRelay: false,
+  diagnosis: false,
 };
 const PROD_STAGES: [string, Record<string, unknown>][] = [
   ["M1", PROD_STAGE_M1],
@@ -7492,11 +7504,12 @@ function supervisorPolicyTests(base: OliveInput): string[] {
     }
   }
   // 실제 렌더의 vm 값만 작업자 실행기를 끈 정상 조합(강제 렌더는 그대로 켬). 실제 렌더의 대상·예외는 실제 렌더의 Application 값으로 판정한다.
-  const r = renderAll({ ...forcedOptions(declaringCharts(base.targets)), clusterOverlay: { vm: { cluster: { olive: { workerExecutors: false } } } } });
+  // 진단은 작업자 실행기 없이 켤 수 없어 함께 끈다. 값 파일이 진단을 켜 두었으면 값 짝 위반이 나므로 뺀다.
+  const r = renderAll({ ...forcedOptions(declaringCharts(base.targets)), clusterOverlay: { vm: { cluster: { olive: { workerExecutors: false, diagnosis: false } } } } });
   if (r.violations.length > 0) bad.push(`vm 작업자 끔 렌더가 실패했다: ${r.violations.map(fmt).join("; ")}`);
   else {
     const input = flatInput({ ...structuredClone(base), deployed: { [REAL]: r.docs, [FORCED]: structuredClone(base.deployed[FORCED] ?? []) } });
-    const got = allChecks(input);
+    const got = allChecks(input).filter((v) => !isClusterValuePair(v));
     if (got.length > 0) bad.push(`vm 실제 렌더만 작업자 끔: 기대 [], 실제 ${JSON.stringify(got.map(fmt))}`);
   }
   return bad;
