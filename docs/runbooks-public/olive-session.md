@@ -6,7 +6,7 @@
 - **운영 클러스터에서는 이 문서가 아니라 [olive-prod.md](olive-prod.md)다**(Infisical prod의 키, 값 PR 셋, 저장소 ID를 `exec`로 읽지 않음).
 - 3절의 `homelab olive start --only session`은 관리자 기기의 `homelab` CLI를 그 플래그가 든 판으로 다시 설치한 뒤에만 된다(설치 명령은 `cli/README.md` 머리). 옛 CLI는 `--only`를 모르는 플래그로 거절한다(64).
 - 전제: main의 `platform/root/values-vm.yaml` `cluster.olive`에서 `sessionEgress`·`session`·`sessionBody`·`sessionTarget`이 모두 true다. 켜는 차례 검사는 `platform/root/templates/cluster-check.yaml`이 본다.
-- 근거: 올리브 명세(`docs/plans/2026-11-13-olive/spec.md`) D-63(등록표는 관리자가 Infisical에), D-73(실행기 서명 개인 키는 관리자가 만들어 전용 Secret으로), D-197(활성 등록표 줄은 감독의 필수 실행기), D-138(저장소 ID는 exec로 한 줄 읽기, 시험 클러스터 한정 예외 D-117), D-170·D-197(저장소를 비우면 새 저장소 ID로 등록표를 바꾼다). 코드의 원천은 올리브 저장소 README "세션 실행기 진입점"·"감독 진입점"과 `src/supervisor/transport/registry.ts`다.
+- 근거: 올리브 명세(`docs/plans/2026-11-13-olive/spec.md`) D-63(등록표는 관리자가 Infisical에), D-73(실행기 서명 개인 키는 관리자가 만들어 전용 Secret으로), D-197·D-298(감독의 필수 실행기는 활성 세션 줄뿐이고 작업자 실행기 줄은 아니다), D-138(저장소 ID는 exec로 한 줄 읽기, 시험 클러스터 한정 예외 D-117), D-170·D-197(저장소를 비우면 새 저장소 ID로 등록표를 바꾼다). 코드의 원천은 올리브 저장소 README "세션 실행기 진입점"·"감독 진입점"과 `src/supervisor/transport/registry.ts`다.
 
 표시: **[Infisical]** 관리자가 Infisical(dev)에 쓴다. **[쓰기]** 클러스터를 바꾼다(관리자 승인 뒤 관리자가 친다). 표시가 없으면 읽기만 한다. 명령의 `kubectl`은 VM kubeconfig를 가리킨다.
 
@@ -82,7 +82,7 @@ EOF
 `/olive/supervisor/EXECUTOR_REGISTRY`의 세션 줄은 4절에서 저장소 ID를 얻은 뒤에 넣는다. 저장소 ID는 세션 파드가 한 번 떠야 생긴다. 먼저 넣으면:
 
 - 대상 표(감독 env `OLIVE_TARGETS`)에 세션 자리가 없을 때(`sessionTarget`이 false인 렌더): 감독이 등록표 적용에서 거절하고(`unknown_target`) **93**으로 끝난다(CrashLoopBackOff). `"active": false`인 줄도 대상 표와 대조하므로 같다.
-- 대상 표에 자리가 있어도 세션 파드가 떠 있지 않으면: 활성 줄의 실행기는 감독의 필수 실행기라(D-197) 감독이 복원 2단계에서 접수를 닫은 채 돈다. 나중에 세션 실행기가 붙으면 감독이 **99**로 끝나 다시 뜬다(고장이 아니다).
+- 대상 표에 자리가 있어도 세션 파드가 떠 있지 않으면: 활성 세션 줄의 실행기는 감독의 필수 실행기라(D-197) 감독이 복원 2단계에서 접수를 닫은 채 돈다. 나중에 세션 실행기가 붙으면 감독이 **99**로 끝나 다시 뜬다(고장이 아니다).
 
 감독이 쓰는 나머지 Infisical(dev) 값(`/olive/supervisor`의 지시 서명 키와 등록표, `/bot-accounts/<supervisor.account.name>`의 가짜 토큰)은 세션과 상관없이 올리브를 켠 VM에 이미 있어야 한다(`platform/olive/templates/supervisor-externalsecrets.yaml` 머리 주석).
 
@@ -124,7 +124,7 @@ homelab olive start --only session --apply    # 0 켜짐, 3 준비 전(잠시 �
 - **감독은 이 일로 끝나지 않는다(종료 코드 없음).** 대상 표에 세션 자리가 있는데 등록표에 세션 줄이 없는 것은 거절 사유가 아니다. 적용은 줄마다 대조하고 줄이 없는 대상 자리는 보지 않는다(`src/supervisor/transport/registry.ts`).
 - **세션 실행기의 연결은 맞춤에서 닫힌다.** 감독이 복원 1단계를 넘기 전에는 정지 세대를 몰라 검증 전에 `unknown_generation`으로 닫고, 넘은 뒤에는 등록표에 그 실행기의 키가 없어 검증이 `unknown_sender`로 거절해 닫는다(`src/supervisor/transport/connections.ts`의 `check`·`envelope`). `"active": false`인 줄도 키를 주지 않아 같다.
 - **세션 실행기는 끝나지 않고 다시 붙기를 되풀이한다.** 제어 로그에 `감독 소켓: closed(…)`와 `감독 소켓: retry_scheduled(<ms>)`가 1초에서 두 배씩, 최대 15초 간격으로 남는다(`src/session/runtime.ts`, `src/executor/socket.ts`). 저장소는 감독에 붙기 전에 열리므로 저장소 ID는 이미 생겼다.
-- **접수는 세션 실행기와 상관없이 정해진다.** 필수 실행기는 등록표의 활성 줄뿐이라(`src/supervisor/runtime/boot.ts`의 `activeExecutors`) 세션 실행기가 붙지 않은 것으로는 접수를 닫지 않는다. 접수는 다른 활성 줄의 실행기와 현관이 정한다. VM 현관이 꺼져 있으면(`values-vm.yaml`의 `cluster.olive.frontDoor`) 감독이 복원 1단계를 되풀이해 접수가 열리지 않는다(2절).
+- **접수는 실행기와 상관없이 현관이 정한다.** 필수 실행기는 등록표의 활성 세션 줄뿐인데(`src/supervisor/runtime/boot.ts`의 `activeExecutors`) 그 줄이 없으므로, 세션 실행기가 붙지 않은 것으로는 접수를 닫지 않는다. 작업자 실행기의 활성 줄이 있어도 같다(D-298). **함정: 현관이 켜져 있으면 접수는 열리는데 받은 말을 넘길 세션이 없다.** 그때 감독 로그에 `session_policy_missing`이 남는다. VM 현관이 꺼져 있으면(`values-vm.yaml`의 `cluster.olive.frontDoor`) 감독이 복원 1단계를 되풀이해 접수가 열리지 않는다(2절).
 - **그 뒤 등록표에 세션 줄을 넣어도 떠 있는 감독은 읽지 않는다.** 감독은 등록표를 기동 때 한 번만 읽고, 감독만 다시 띄우는 CLI 명령이 없다(7절). 그래서 첫 기동은 `--only session`으로 세션 파드만 먼저 띄운다.
 
 ### 띄운 뒤 볼 것
@@ -166,7 +166,7 @@ homelab olive start --only session --apply    # 0 켜짐, 3 준비 전(잠시 �
 
    - **비활성 세션 줄이 이미 있으면 줄을 더하지 않는다.** 장부 초기화로 세션 저장소를 옮긴 뒤 등([olive-ledger.md](olive-ledger.md) 2.3절) 그 줄의 `storage`를 2번의 UUID로, `active`를 `true`로 바꾼다. 같은 공개 키의 줄이 둘이면 비활성 줄도 세어 `duplicate_key`로 문서 전체가 거절된다(`src/supervisor/transport/registry.ts`).
    - `target`·`instance`는 대상 id `session`이다(`targets.yaml`, 차트의 `olive.instance`). 감독은 이 칸과 저장소 ID로 실행기 이름 `executor/session/session/<저장소 ID>`를 만들어 인사와 대조한다.
-   - **활성 줄은 모두 필수 실행기다.** 이번에 띄우지 않을 작업자 실행기의 줄이 `"active": true`로 남아 있으면 그 실행기가 붙지 않아 감독이 접수를 닫은 채 돈다. 그 줄은 `false`로 둔다.
+   - **필수 실행기는 활성 세션 줄 하나다.** 작업자 실행기는 접수를 여는 필수 이웃이 아니어서(D-298, olive #182가 든 이미지부터), 그 줄이 `"active": true`인데 실행기가 붙지 않아도 접수는 열린다. 그 실행기에 일이 가지 않을 뿐이고, 감독 로그의 `worker_executors` `missing=`에 이름이 남는다. 이번에 띄우지 않을 줄은 그래도 `false`로 둔다. **함정: olive #182 앞 판으로 되돌리면 활성 작업자 줄도 필수 실행기라, 붙지 않으면 감독이 접수를 닫은 채 돈다.**
    - 한 줄이라도 틀리면 문서 전체가 거절되고 감독은 93으로 끝난다(`bad_field`, `unknown_role`, `role_not_allowed`, `bad_public_key`, `duplicate_key`, `key_in_two_roles` 등, `src/supervisor/transport/registry.ts`).
 4. **동기화를 확인한다.** [olive-ledger.md](olive-ledger.md) 3절 3번의 강제 동기화와 `refreshTime` 확인을 그대로 한다. 바꾼 시각 뒤의 `SecretSynced`를 본 뒤에만 5번으로 간다. 옛 판으로 뜬 감독은 새 줄의 실행기를 믿지 않는다.
 5. **감독을 켠다 [쓰기]:** `homelab olive start --only supervisor`로 계획을 보고(계획에 감독만 있다) `homelab olive start --only supervisor --apply`. 플래그 없는 `homelab olive start --apply`도 이미 켠 세션 파드는 쓰지 않고 감독만 켠다. 세션 실행기는 감독이 없는 동안 1초에서 두 배씩, 최대 15초 간격으로 다시 붙기를 되풀이하므로(D-197) 감독이 뜨면 곧 붙는다.
@@ -179,7 +179,7 @@ homelab olive start --only session --apply    # 0 켜짐, 3 준비 전(잠시 �
 | olive Application | `Progressing`·`Degraded`에서 멈춤, 감독 Deployment 없음 | `kubectl -n olive-session describe externalsecret olive-effect-signing-key`, `kubectl describe clustersecretstore infisical-olive-executor-session`(1.1의 폴더·키 이름) |
 | 감독 | 91 환경, 92 재료(TLS·신뢰 묶음·서명 키), **93 등록표**, 94 장부·결과 폴더, 95 서버 시작, 96·97 끝 차례 | `kubectl -n olive-control logs deploy/supervisor --previous`. 93이면 등록표 문서의 거절 이름과 `OLIVE_TARGETS`의 세션 줄(2절) |
 | 감독 | 99, 100 | 고장이 아니다. 99는 빠졌던 필수 실행기가 다시 붙음, 100은 현관의 풀기 확정 |
-| 감독 | 접수가 닫힌 채 돎 | 감독 로그의 `closedBecause`. 활성 등록표 줄의 실행기가 모두 붙어 있는지(4절 3번) |
+| 감독 | 접수가 닫힌 채 돎 | 감독 로그의 `closedBecause`. 활성 세션 줄의 실행기가 붙어 있는지(4절 3번). 작업자 실행기가 빠진 것으로는 닫히지 않는다 |
 | init `fetch` | Init:Error | `kubectl -n olive-session logs deploy/session -c fetch --previous`. curl의 코드(22 HTTP 오류, 28 시간 초과, 63 크기 상한 넘음)나 1(`size mismatch`·`sha256 mismatch`·`hc version mismatch`) |
 | 제어(`control`) | 81 환경, 82 재료(서명 키 파일 포함), 83 저장소, 84 실행기 이름, 88 TLS·감독 소켓, 89 붙은 뒤 치명, 70 세대 표식, 71 rule_missing, 72 앞 세대 폴더, 94 파드 전체 재시작(규칙 확인, `session_stop`) | `kubectl -n olive-session logs deploy/session -c control --previous`(`olive session-executor` 줄), `kubectl -n olive-session describe pod`. 94가 첫 기동 한 번이면 정상(3절) |
 | 본체(`body`) | 81 | 본체 env `HTTPS_PROXY`의 꼴(`http://<호스트>:<포트>`만, 올리브 README "본체 init(본체 쪽)") |
