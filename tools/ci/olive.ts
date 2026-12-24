@@ -3517,8 +3517,10 @@ function sessionEgressTests(base: OliveInput): string[] {
 //   - 문서: 사본 ns에는 LEDGER_COPY_DOCS만 하나씩 둔다(ExternalSecret은 복구 스위치가 끄면 없다). ns는 PSA restricted다.
 //   - 일정: CronJob이 매일 03:30 Asia/Seoul(D-269)이고 동시 실행 금지다. 값은 차트 값이 아니라 결정이라 여기 따로 적는다.
 //   - 파드: 장부 볼륨을 붙이지 않는다(D-266: 볼륨은 Secret·ConfigMap·emptyDir만, hostPath·PVC 없음). SA 토큰·호스트 네임스페이스 없음,
-//     컨테이너 하나(init 없음), 감독과 같은 olive 이미지, 사본 진입점 command, env 이름이 LEDGER_COPY_ENV와 정확히 같고 보관 일수는 14(D-204),
+//     컨테이너 하나, 감독과 같은 olive 이미지, 사본 진입점 command, env 이름이 LEDGER_COPY_ENV와 정확히 같고 보관 일수는 14(D-204),
 //     권한 상승 없음·읽기 전용 루트·capability 없음.
+//   - init: 감독 포트를 기다리는 LEDGER_COPY_WAIT 하나이고 모양 전체가 ledgerCopyWait와 같다. 표 밖의 칸(볼륨·envFrom·restartPolicy 등)도 거절하므로
+//     자격이 붙지 않는다. 이미지·자원·securityContext·감독 주소는 본 컨테이너의 것과 견준다(본 컨테이너의 값은 위 줄이 본다).
 //   - 자격: ExternalSecret은 자기 store만, 상대 키 셋만 읽는다. store는 사본 ns 하나에만 열리고 폴더는 /olive/ledger-copy다.
 //     store·ExternalSecret이 하나씩 있어야 하는 것은 복구 스위치(externalSecrets.enabled)를 켠 렌더뿐이다. 끈 렌더에서는 차트가 둘 다 내지 않고
 //     (같은 이름 Secret은 사람이 만든다, restore.md 3절 U40) 남은 것은 olive-executor-key가 낸다. 스위치 값은 ci 렌더면 그 값 파일,
@@ -3537,6 +3539,16 @@ const LEDGER_COPY_STORE = "infisical-olive-ledger-copy";
 const LEDGER_COPY_PATH = "/olive/ledger-copy";
 const LEDGER_COPY_ES = "olive-ledger-copy-r2";
 const LEDGER_COPY_COMMAND = ["bun", "src/main/ledger-copy.ts"];
+const LEDGER_COPY_WAIT = "wait-supervisor";
+const LEDGER_COPY_WAIT_FILE = `${OLIVE_CHART}/files/wait-supervisor.js`;
+const ledgerCopyWait = (copy: any): Record<string, unknown> => ({
+  name: LEDGER_COPY_WAIT,
+  image: copy?.image,
+  command: ["bun", "-e", readText(LEDGER_COPY_WAIT_FILE)],
+  env: (copy?.env ?? []).filter((e: any) => e?.name === "OLIVE_SUPERVISOR_ADDR"),
+  resources: copy?.resources,
+  securityContext: copy?.securityContext,
+});
 const LEDGER_COPY_SCHEDULE = { schedule: "30 3 * * *", timeZone: "Asia/Seoul", concurrencyPolicy: "Forbid" };
 const LEDGER_COPY_RETENTION_DAYS = "14";
 const LEDGER_COPY_R2_KEYS = ["R2_ACCESS_KEY_ID", "R2_ENDPOINT", "R2_SECRET_ACCESS_KEY"];
@@ -3636,8 +3648,15 @@ export function checkLedgerCopy(
         if (types.length !== 1 || !LEDGER_COPY_VOLUME_TYPES.has(types[0])) push(cw, `볼륨 ${v?.name}의 종류 ${types.join(",")}를 쓰지 않는다(${[...LEDGER_COPY_VOLUME_TYPES].join("·")}만). 작업은 장부 볼륨을 붙이지 않고 감독에게서 사본을 받는다(D-266)`);
       }
       const cs: any[] = spec.containers ?? [];
-      if (cs.length !== 1 || (spec.initContainers ?? []).length > 0 || (spec.ephemeralContainers ?? []).length > 0) push(cw, `컨테이너는 copy 하나다(init·임시 없음, 지금 ${show([...(spec.initContainers ?? []), ...cs].map((c: any) => c?.name))})`);
+      const inits: any[] = spec.initContainers ?? [];
+      const ctrNames = (l: any[]) => l.map((x) => x?.name);
+      if (cs.length !== 1 || (spec.ephemeralContainers ?? []).length > 0) push(cw, `컨테이너는 copy 하나다(임시 없음, 지금 ${show(ctrNames([...cs, ...(spec.ephemeralContainers ?? [])]))})`);
       const c = cs[0] ?? {};
+      if (!same(ctrNames(inits), [LEDGER_COPY_WAIT])) push(cw, `init은 ${LEDGER_COPY_WAIT} 하나다(지금 ${show(ctrNames(inits))}). 새 파드의 첫 접속은 감독 정책의 허용 집합에 들기 전이라 거부될 수 있어 본 작업 앞에서 기다린다`);
+      else {
+        const want = ledgerCopyWait(c);
+        for (const k of keysOf(inits[0], want)) if (!same(inits[0][k], want[k])) push(cw, `init ${LEDGER_COPY_WAIT}의 ${k}가 표와 다르다(지금 ${show(inits[0][k])}, 기대 ${show(want[k])}). 이 단계에는 자격·볼륨을 붙이지 않고 이미지·자원·보안 설정은 본 컨테이너와 같다`);
+      }
       const supDep = u.olive.find((d) => d.obj.kind === "Deployment" && nsOf(d) === sup?.namespace && d.obj.metadata?.name === sup?.deployment);
       const supImage = podSpec(supDep?.obj ?? {})?.containers?.find((x: any) => x?.name === SUPERVISOR_CONTAINER)?.image;
       if (!OLIVE_IMAGE.test(String(c.image)) || (supImage !== undefined && c.image !== supImage)) push(cw, `이미지 ${show(c.image)}가 감독과 같은 olive digest 이미지가 아니다(감독 ${show(supImage)})`);
@@ -3686,6 +3705,45 @@ export function checkLedgerCopy(
   return out;
 }
 
+// 렌더된 wait-supervisor 명령을 실제 포트에 돌린다. 어느 경우에도 0으로 끝나야 본 작업이 돌아 112·110을 남긴다.
+// 시각과 쉼은 앞에 붙인 가짜가 맡는다: 쉬면 시계가 그만큼 가고, opens-later면 첫 쉼에서 포트를 연다. 기대값은 60초 한도와 0.5초 쉼에서 나온다.
+// 실행 기한은 한도를 잃은 명령이 ci를 끝없이 붙들지 않게 하는 것이고 시간을 재는 단언이 아니다.
+function waitSupervisorTests(command: string[]): string[] {
+  const bad: string[] = [];
+  const fake = `
+let clock = 0;
+performance.now = () => clock;
+const listen = (port) => Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {} } });
+const first = listen(0);
+const port = first.port;
+if (process.env.MODE !== "open") first.stop(true);
+if (process.env.MODE !== "no-address") process.env.OLIVE_SUPERVISOR_ADDR = "127.0.0.1:" + port;
+Bun.sleep = async (ms) => {
+  clock += ms;
+  if (process.env.MODE === "opens-later" && clock === ms) listen(port);
+};
+`;
+  const cases: [string, string, Record<string, unknown>][] = [
+    ["열린 포트", "open", { event: "supervisor_reached", attempts: 1, ms: 0 }],
+    ["처음에 거부하다 열리는 포트", "opens-later", { event: "supervisor_reached", attempts: 2, ms: 500 }],
+    ["끝까지 닫힌 포트", "closed", { event: "supervisor_unreached", attempts: 121, ms: 60_000, last: "ECONNREFUSED" }],
+    ["주소 없음", "no-address", { event: "wait_skipped" }],
+  ];
+  for (const [name, mode, want] of cases) {
+    const r = Bun.spawnSync([process.execPath, ...command.slice(1, -1), `${fake}${command.at(-1)}`], { env: { MODE: mode }, stdout: "pipe", stderr: "pipe", timeout: 60_000 });
+    const out = r.stdout.toString().trim();
+    let got: any;
+    try {
+      got = JSON.parse(out);
+    } catch {
+      got = {};
+    }
+    if (mode === "no-address") delete got.reason;
+    if (r.exitCode !== 0 || !same(got, want)) bad.push(`wait-supervisor(${name}): 끝 코드 ${r.exitCode}, 기록 ${out}(기대 0과 ${JSON.stringify(want)}): ${r.stderr.toString().trim()}`);
+  }
+  return bad;
+}
+
 // checkLedgerCopy가 계약을 깬 렌더를 거절하는지. 켠 ci 렌더(ci/ledger-copy.yaml)의 문서를 하나씩 바꿔 본다.
 // 대조는 입력을 만든 값 파일의 클러스터 값과 렌더 때 읽은 복구 스위치로 한다. 운영·VM에서 사본이나 복구 스위치를 바꾼 PR에서도
 // 같은 결과여야 해서, 클러스터 값에 기대는 사례는 그 값을 뒤집거나 렌더를 새로 만들어 전제를 직접 세운다.
@@ -3729,6 +3787,22 @@ function ledgerCopyTests(base: OliveInput): string[] {
     ["SA 토큰 붙임", (i) => {
       pod(i).automountServiceAccountToken = true;
     }, "automountServiceAccountToken"],
+    ["init 없음", (i) => { delete pod(i).initContainers; }, "init은 wait-supervisor 하나다"],
+    ["다른 init 더함", (i) => { pod(i).initContainers.push({ ...pod(i).initContainers[0], name: "extra" }); }, "init은 wait-supervisor 하나다"],
+    ["다른 이름의 init", (i) => { pod(i).initContainers[0].name = "extra"; }, "init은 wait-supervisor 하나다"],
+    ["임시 컨테이너 더함", (i) => { pod(i).ephemeralContainers = [{ name: "debug" }]; }, "컨테이너는 copy 하나다"],
+    ["init 이미지 다름", (i) => { pod(i).initContainers[0].image = "ghcr.io/ukyi-app/olive@sha256:" + "a".repeat(64); }, "init wait-supervisor의 image가"],
+    ["init 명령 다름", (i) => { pod(i).initContainers[0].command = ["bun", "src/main/ledger-copy.ts"]; }, "init wait-supervisor의 command가"],
+    ["init에 args", (i) => { pod(i).initContainers[0].args = ["x"]; }, "init wait-supervisor의 args가"],
+    ["init에 인증서 키 볼륨", (i) => { pod(i).initContainers[0].volumeMounts = [{ name: "tls", mountPath: "/run/olive/tls", readOnly: true }]; }, "init wait-supervisor의 volumeMounts가"],
+    ["init에 R2 자격 env", (i) => {
+      pod(i).initContainers[0].env.push({ name: "R2_SECRET_ACCESS_KEY", valueFrom: { secretKeyRef: { name: LEDGER_COPY_ES, key: "R2_SECRET_ACCESS_KEY" } } });
+    }, "init wait-supervisor의 env가"],
+    ["init에 R2 자격 envFrom", (i) => { pod(i).initContainers[0].envFrom = [{ secretRef: { name: LEDGER_COPY_ES } }]; }, "init wait-supervisor의 envFrom가"],
+    ["init 주소가 본 작업과 다름", (i) => { pod(i).initContainers[0].env[0].value = "10.43.0.99:7443"; }, "init wait-supervisor의 env가"],
+    ["init 메모리 한도가 본 작업보다 큼", (i) => { pod(i).initContainers[0].resources.limits.memory = "1Gi"; }, "init wait-supervisor의 resources가"],
+    ["init 루트 쓰기", (i) => { pod(i).initContainers[0].securityContext.readOnlyRootFilesystem = false; }, "init wait-supervisor의 securityContext가"],
+    ["init이 계속 도는 사이드카", (i) => { pod(i).initContainers[0].restartPolicy = "Always"; }, "init wait-supervisor의 restartPolicy가"],
     ["절대 키", (i) => {
       pick(i, "ExternalSecret", LEDGER_COPY_NS, LEDGER_COPY_ES).obj.spec.data[0].remoteRef.key = "/olive/supervisor/INSTRUCTION_SIGNING_KEY";
     }, "상대 키"],
@@ -3773,6 +3847,8 @@ function ledgerCopyTests(base: OliveInput): string[] {
     const got = run(i);
     if (!got.some((v) => v.message.includes(match))) bad.push(`${name}: "${match}" 위반이 없다(걸린 것: ${got.map(fmt).join("; ") || "없음"})`);
   }
+  // 모양이 틀린 렌더는 위 대조가 이미 냈고 돌릴 명령이 없을 수 있다.
+  if (clean.length === 0) bad.push(...waitSupervisorTests(pod(base).initContainers[0].command));
   // 감독 env OLIVE_LEDGER_COPY_NAMESPACE가 켠 렌더에만 있는지는 olive-supervisor-env의 표가 본다.
   const supEnvOf = (i: OliveInput, origin: string) => podSpec(i.charts[OLIVE_CHART].find((d) => d.origin === origin && d.obj.kind === "Deployment" && nsOf(d) === "olive-control")!.obj).containers.find((c: any) => c.name === SUPERVISOR_CONTAINER);
   const noEnv = structuredClone(base);
@@ -7493,6 +7569,7 @@ const OVERRIDE_SEATS = {
     "olive-diagnosis/executor/executor",
     "olive-diagnosis/executor/olive-init",
     "olive-ledger-copy/ledger-copy/copy",
+    "olive-ledger-copy/ledger-copy/wait-supervisor",
     "olive-observation/observation-relay/relay",
     "olive-reader/executor/executor",
     "olive-reader/executor/olive-init",
