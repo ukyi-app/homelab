@@ -154,10 +154,16 @@ ImagePullBackOff로 Degraded가 되므로 렌더에서 막는다(모양은 value
 
 {{/*
 작업자 실행기 역할 컨테이너의 이미지(D-103 역할별 이미지). 받는 값: root, role(v1 역할 이름). olive.image와 같은 이유로 비면 렌더를 멈춘다.
-출처(누가 빌드하고 어떻게 서명을 확인하는지)는 아직 정하지 않았다. 정할 때의 조건은 values.yaml roleImages 주석에 있다.
+진단 역할은 diagnosis.enabled일 때 diagnosis.image를 쓴다. 고를 때의 조건은 values.yaml roleImages 주석에 있다.
 */}}
 {{- define "olive.roleImage" -}}
+{{- $diagnosis := "" -}}
+{{- if eq .role "diagnosis" }}{{ $diagnosis = include "olive.diagnosis.enabled" .root }}{{ end -}}
 {{- $img := index .root.Values.roleImages .role | default dict -}}
+{{- if $diagnosis -}}
+{{- $img = .root.Values.diagnosis.image -}}
+{{- $_ := required "diagnosis.image.digest is required when diagnosis.enabled is true (sha256:<64 hex> of the ukyi-app/olive diagnosis image; keep cluster.olive.diagnosis off until it is published)" $img.digest -}}
+{{- end -}}
 {{- $repo := required (printf "roleImages.%s.repository is required (role image for role %s; keep cluster.olive.enabled off for that cluster until then)" .role .role) $img.repository -}}
 {{- $digest := required (printf "roleImages.%s.digest is required (sha256:<64 hex> of the role image for role %s; keep cluster.olive.enabled off for that cluster until then)" .role .role) $img.digest -}}
 {{ $repo }}@{{ $digest }}
@@ -165,12 +171,14 @@ ImagePullBackOff로 Degraded가 되므로 렌더에서 막는다(모양은 value
 
 {{/*
 작업자 실행기의 역할 프로필 JSON(ukyi-app/olive src/executor/runtime.ts parseProfile). 받는 값: root, role(v1 역할 이름).
-칸은 정확히 일곱(argv·credentialEnv·cwd·env·program·revision·role)이고 role은 키에서 채운다. 실행기는 칸이 하나라도 빠지거나 더 있으면
-82로 끝난다. 비어서는 안 되는 칸이 비면 렌더를 멈춘다. toJson은 키를 정렬한다. ConfigMap 내용과 파드의 지문이 이 결과 하나에서 나온다.
+칸은 일곱(argv·credentialEnv·cwd·env·program·revision·role)에 진단만 stdin이 더 있다. role은 키에서 채운다. 실행기는 칸이 빠지거나 모르는 칸이
+있으면 82로 끝난다. 진단 역할은 diagnosis.enabled일 때 roleProfiles 대신 olive.diagnosis.profile을 쓴다. 비어서는 안 되는 칸이 비면 렌더를 멈춘다. toJson은 키를 정렬한다. ConfigMap 내용과 파드의 지문이 이 결과 하나에서 나온다.
 */}}
 {{- define "olive.roleProfile" -}}
 {{- $p := index .root.Values.roleProfiles .role | default dict -}}
+{{- if eq .role "diagnosis" }}{{ if include "olive.diagnosis.enabled" .root }}{{ $p = include "olive.diagnosis.profile" .root | fromYaml }}{{ end }}{{ end -}}
 {{- $out := dict "role" .role "argv" ($p.argv | default list) "env" ($p.env | default dict) -}}
+{{- with $p.stdin }}{{ $_ := set $out "stdin" . }}{{ end -}}
 {{- range $k := list "revision" "program" "cwd" "credentialEnv" -}}
 {{- $_ := set $out $k (required (printf "roleProfiles.%s.%s is required (role profile for role %s; keep cluster.olive.enabled off for that cluster until then)" $.role $k $.role) (get $p $k)) -}}
 {{- end -}}
@@ -503,6 +511,10 @@ apiDir에는 projected 토큰과 API 서버 CA가 붙는다.
 {{- define "olive.observationRelay.clusterRole" -}}olive-observation-relay{{- end }}
 {{- define "olive.observationRelay.vmauthName" -}}olive-observation-vmauth{{- end }}
 {{- define "olive.observationRelay.apiDir" -}}/run/olive/kubernetes-api{{- end }}
+{{- /* 중계가 받는 Host 머리이자 부르는 쪽(olive.diagnosis.profile)의 주소. 글자 하나라도 다르면 모든 조회가 403이라 한 곳에서 만든다. */}}
+{{- define "olive.observationRelay.authority" -}}
+{{- printf "%s:%d" .Values.observationRelay.clusterIP (int .Values.observationRelay.port) -}}
+{{- end }}
 {{- define "olive.observationRelay.labels" -}}
 app.kubernetes.io/name: olive
 app.kubernetes.io/component: observation-relay
@@ -510,15 +522,15 @@ app.kubernetes.io/part-of: olive
 {{- end }}
 
 {{/*
-진단 역할을 맡은 실행기 한 줄(targets.yaml role diagnosis). workerExecutors로 껐는지와 상관없이 표에서 읽는다. 관측 중계의 ingress가 이 줄의
-ns와 olive.selectorLabels만 받는다. 하나가 아니면 렌더를 멈춘다.
+진단 역할을 맡은 실행기 한 줄(targets.yaml role diagnosis). workerExecutors로 껐는지와 상관없이 표에서 읽는다. 관측 중계와 진단 출구 프록시의
+ingress가 이 줄의 ns와 olive.selectorLabels만 받는다. 하나가 아니면 렌더를 멈춘다.
 */}}
 {{- define "olive.diagnosisTarget" -}}
 {{- $doc := .Files.Get "targets.yaml" | fromYaml -}}
 {{- $rows := list -}}
 {{- range $doc.targets }}{{ if and (eq (toString .kind) "executor") (eq (toString .role) "diagnosis") }}{{ $rows = append $rows . }}{{ end }}{{ end -}}
 {{- if ne (len $rows) 1 -}}
-{{- fail (printf "targets.yaml: observationRelay needs exactly one executor target with role diagnosis, got %d" (len $rows)) -}}
+{{- fail (printf "targets.yaml: observationRelay and diagnosis need exactly one executor target with role diagnosis, got %d" (len $rows)) -}}
 {{- end -}}
 {{- toYaml (first $rows) -}}
 {{- end }}
@@ -722,17 +734,25 @@ docker.io/nicolaka/netshoot:v0.17@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b
 {{/*
 세션 출구 프록시의 Envoy 설정 전체(templates/session-egress.yaml의 ConfigMap과 파드 지문이 이 결과 하나를 쓴다).
 허용 이름·포트(sessionEgress)를 뺀 나머지는 platform/sandbox/templates/proxy-configmap.yaml과 같아야 한다(CI olive-session-egress).
-흐름과 각 줄의 이유는 그 파일 머리 주석이다. 허용 이름이 두 번 적히면 Envoy가 중복 domains로 설정을 거부해 uniq로 줄인다.
 */}}
 {{- define "olive.sessionEgress.envoy" -}}
-{{- $names := .Values.sessionEgress.allowedDomains | uniq }}
+{{- include "olive.egress.envoy" (dict "client" "세션" "port" .Values.sessionEgress.port "names" .Values.sessionEgress.allowedDomains) -}}
+{{- end }}
+
+{{/*
+이 차트의 두 출구 프록시(세션·진단)가 함께 쓰는 Envoy 설정. 받는 값: client(주석에 쓸 파드 이름), port, names(허용 이름),
+release(진단만: port·host·path). 터널 쪽 흐름과 각 줄의 이유는 platform/sandbox/templates/proxy-configmap.yaml 머리 주석이다.
+허용 이름이 두 번 적히면 Envoy가 중복 domains로 설정을 거부해 uniq로 줄인다.
+*/}}
+{{- define "olive.egress.envoy" -}}
+{{- $names := .names | uniq }}
 {{- $authorities := list }}
 {{- range $names }}{{ $authorities = append $authorities (printf "%s:443" .) }}{{ end -}}
 bootstrap_extensions:
   - name: envoy.bootstrap.internal_listener
     typed_config:
       "@type": type.googleapis.com/envoy.extensions.bootstrap.internal_listener.v3.InternalListener
-# 연결 수 상한이 없으면 Envoy가 시작 때 경고하고, 세션 파드 하나가 파일 기술자를 다 쓸 수 있다.
+# 연결 수 상한이 없으면 Envoy가 시작 때 경고하고, {{ .client }} 파드 하나가 파일 기술자를 다 쓸 수 있다.
 overload_manager:
   resource_monitors:
     - name: envoy.resource_monitors.global_downstream_max_connections
@@ -743,7 +763,7 @@ static_resources:
   listeners:
     - name: connect
       address:
-        socket_address: {address: 0.0.0.0, port_value: {{ .Values.sessionEgress.port }}}
+        socket_address: {address: 0.0.0.0, port_value: {{ .port }}}
       filter_chains:
         - filters:
             - name: envoy.filters.network.http_connection_manager
@@ -776,7 +796,7 @@ static_resources:
                             upgrade_configs:
                               - upgrade_type: CONNECT
                                 connect_config: {}
-                        # 평문 HTTP는 허용 이름이어도 거부한다. 세션 파드에는 HTTPS_PROXY만 있다.
+                        # 평문 HTTP는 허용 이름이어도 거부한다. {{ .client }} 파드에는 HTTPS_PROXY만 있다.
                         - match: {prefix: "/"}
                           direct_response: {status: 403}
                     - name: deny
@@ -818,6 +838,45 @@ static_resources:
                       log_format:
                         text_format_source:
                           inline_string: "tls sni=%REQUESTED_SERVER_NAME% upstream=%UPSTREAM_HOST% flags=%RESPONSE_FLAGS% sent=%BYTES_SENT% received=%BYTES_RECEIVED%\n"
+    {{- with .release }}
+    # 배포본 문. 이 이름으로 가는 터널은 열지 않고, 파일 하나를 Envoy가 스스로 TLS로 받아 평문으로 내준다. 프록시는 같은 파드의 컨테이너를
+    # 가리지 못하므로, 역할 컨테이너가 이 문을 불러도 얻는 것은 이 파일뿐이게 한다. 받는 쪽은 크기와 sha256을 다시 대조한다.
+    - name: release
+      address:
+        socket_address: {address: 0.0.0.0, port_value: {{ .port }}}
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: release
+                access_log:
+                  - name: envoy.access_loggers.stdout
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+                route_config:
+                  virtual_hosts:
+                    - name: release
+                      domains: ["*"]
+                      routes:
+                        # match.path는 질의 문자열을 보지 않는다. :path 헤더까지 맞춰야 주소에 다른 글을 실어 보내지 못한다.
+                        - match:
+                            path: {{ .path | quote }}
+                            headers:
+                              - {name: ":method", string_match: {exact: GET}}
+                              - {name: ":path", string_match: {exact: {{ .path | quote }}}}
+                          route:
+                            cluster: release
+                            host_rewrite_literal: {{ .host }}
+                            # 기본 route timeout 15s면 큰 파일 받기가 끊긴다.
+                            timeout: 0s
+                        - match: {prefix: "/"}
+                          direct_response: {status: 403}
+    {{- end }}
   clusters:
     - name: sni_gate
       load_assignment:
@@ -836,4 +895,128 @@ static_resources:
           dns_cache_config:
             name: egress
             dns_lookup_family: V4_ONLY
+    {{- with .release }}
+    - name: release
+      type: LOGICAL_DNS
+      dns_lookup_family: V4_ONLY
+      load_assignment:
+        cluster_name: release
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: {address: {{ .host }}, port_value: 443}
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: {{ .host }}
+          common_tls_context:
+            # 이 둘이 없으면 Envoy는 상대 인증서를 확인하지 않는다. 묶음은 Envoy 이미지 안의 것이다.
+            validation_context:
+              trusted_ca: {filename: /etc/ssl/certs/ca-certificates.crt}
+              match_typed_subject_alt_names:
+                - {san_type: DNS, matcher: {exact: {{ .host }}}}
+    {{- end }}
+{{- end }}
+
+{{/*
+고정 파일을 받아 크기·sha256을 대조하는 셸 함수 get(세션과 진단의 fetch init이 함께 쓴다). 받는 값: tls(curl의 프로토콜 옵션).
+init의 이미지는 olive.session.fetchImage다. 이 함수가 그 이미지의 curl·stat 옵션에 기댄다.
+*/}}
+{{- define "olive.fetch.get" -}}
+# get <경로> <url> <크기> <sha256> <받기 상한 초> <모드>. <경로>에는 크기·sha256이 맞은 파일만 남는다. 받는 중은 <경로>.part다.
+get() {
+  if [ -f "$1" ] && [ "$(stat -c %s "$1")" = "$3" ] && echo "$4  $1" | sha256sum -c - >/dev/null 2>&1; then
+    echo "$1: reuse verified file"
+    return 0
+  fi
+  rm -f "$1" "$1.part"
+  curl -fsS {{ .tls }} --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 15 --max-time "$5" --max-filesize "$3" -o "$1.part" "$2"
+  if [ "$(stat -c %s "$1.part")" != "$3" ]; then
+    echo "$1: size mismatch" >&2
+    rm -f "$1.part"
+    exit 1
+  fi
+  if ! echo "$4  $1.part" | sha256sum -c - >/dev/null; then
+    echo "$1: sha256 mismatch" >&2
+    rm -f "$1.part"
+    exit 1
+  fi
+  chmod "$6" "$1.part"
+  mv "$1.part" "$1"
+  echo "$1: fetched"
+}
+{{- end }}
+
+{{/*
+진단 역할의 실제 모양(values.yaml diagnosis). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 출구 프록시, 진단 ns의 egress, fetch init, 역할
+이미지·프로필·자원이 모두 이 결과 하나로 갈린다. 끄면 그 자리는 roleImages·roleProfiles·executors의 값으로 돌아간다. 켬인데 아래가 맞지 않으면
+렌더를 멈춘다.
+  - 진단 실행기가 workerExecutors로 켜져 있음: 꺼져 있으면 쓸 파드 없이 출구 프록시만 뜬다.
+  - observationRelay.enabled: 프로필의 OLIVE_OBSERVATION_URL이 가리킬 중계가 없으면 역할 프로그램이 아무것도 보지 못한다.
+  - 두 문의 포트가 다름: 같으면 Envoy가 뜨지 못한다.
+*/}}
+{{- define "olive.diagnosis.enabled" -}}
+{{- $d := .Values.diagnosis -}}
+{{- if $d.enabled -}}
+{{- $id := (include "olive.diagnosisTarget" . | fromYaml).id -}}
+{{- $on := false -}}
+{{- range (include "olive.targets" . | fromYaml).items }}{{ if eq .id $id }}{{ $on = true }}{{ end }}{{ end -}}
+{{- if not $on -}}
+{{- fail (printf "diagnosis.enabled needs the executor %s in workerExecutors.enabled (without it only the egress proxy would run)" $id) -}}
+{{- end -}}
+{{- if not .Values.observationRelay.enabled -}}
+{{- fail "diagnosis.enabled needs observationRelay.enabled (the diagnosis role reads the cluster only through the observation relay)" -}}
+{{- end -}}
+{{- if eq (int $d.egress.port) (int $d.egress.releasePort) -}}
+{{- fail "diagnosis.egress.port and diagnosis.egress.releasePort must differ (two listeners of one Envoy)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+진단 역할의 프로필 원본(roleProfiles.<역할>과 같은 꼴에 stdin). 받는 값: root. program·argv·cwd는 진단 이미지와 아래 마운트의 약속이라 값이 아니다
+(ukyi-app/olive images/diagnosis/Containerfile, src/main/diagnosis.ts).
+  - argv: 붙인 Claude Code와 이미지 안의 조회 도구 연결기.
+  - env의 두 주소는 중계와 출구 프록시의 값에서 만든다. 역할 프로그램은 중계 주소를 http://<IP>:<포트> 꼴로만 받는다(이름·경로·끝의 /는 거절).
+  - stdin: 그 실행의 질문을 표준 입력으로 넣는다.
+*/}}
+{{- define "olive.diagnosis.profile" -}}
+{{- $e := .Values.diagnosis.egress -}}
+{{- $env := dict "OLIVE_OBSERVATION_URL" (printf "http://%s" (include "olive.observationRelay.authority" .)) "HTTPS_PROXY" (printf "http://%s:%d" $e.clusterIP (int $e.port)) -}}
+{{- $argv := list (printf "%s/claude" (include "olive.diagnosis.claudeDir" .)) "/opt/olive/olive-diagnosis-mcp" -}}
+{{- toYaml (dict "revision" .Values.diagnosis.profileRevision "program" "/opt/olive/olive-diagnosis" "argv" $argv "cwd" "/tmp/work" "env" $env "credentialEnv" "CLAUDE_CODE_OAUTH_TOKEN" "stdin" "brief") -}}
+{{- end }}
+{{- define "olive.diagnosis.claudeDir" -}}/opt/claude{{- end }}
+
+{{/* 역할 컨테이너의 resources. 받는 값: root, target(실행기 한 줄). 파드와 ResourceQuota가 같은 값을 쓴다. */}}
+{{- define "olive.executorRoleResources" -}}
+{{- if and (eq .target.role "diagnosis") (include "olive.diagnosis.enabled" .root) -}}
+{{ toYaml .root.Values.diagnosis.resources }}
+{{- else -}}
+{{ toYaml (index .root.Values.executors .target.id).role.resources }}
+{{- end -}}
+{{- end }}
+
+{{/*
+진단 전용 출구 프록시(values.yaml diagnosis.egress, templates/diagnosis-egress.yaml)의 이름·라벨과 배포본 문. 이름은 값이 아니다. component는
+targets.yaml kind와도 세션 프록시와도 겹치지 않는다. 배포본의 경로는 판 하나에서 만들어 다른 꼴(musl, latest)을 적을 자리가 없다.
+*/}}
+{{- define "olive.diagnosisEgress.namespace" -}}olive-diagnosis-egress{{- end }}
+{{- define "olive.diagnosisEgress.name" -}}diagnosis-egress{{- end }}
+{{- define "olive.diagnosisEgress.labels" -}}
+app.kubernetes.io/name: olive
+app.kubernetes.io/component: diagnosis-egress
+{{- end }}
+{{- define "olive.diagnosisEgress.releasePath" -}}/claude-code-releases/{{ .Values.diagnosis.fetch.claude.version }}/linux-x64/claude{{- end }}
+{{- define "olive.diagnosisEgress.releaseURL" -}}
+{{- $e := .Values.diagnosis.egress -}}
+http://{{ $e.clusterIP }}:{{ $e.releasePort }}{{ include "olive.diagnosisEgress.releasePath" . }}
+{{- end }}
+{{- define "olive.diagnosisEgress.envoy" -}}
+{{- $e := .Values.diagnosis.egress -}}
+{{- $release := dict "port" $e.releasePort "host" "downloads.claude.ai" "path" (include "olive.diagnosisEgress.releasePath" .) -}}
+{{- include "olive.egress.envoy" (dict "client" "진단" "port" $e.port "names" $e.allowedDomains "release" $release) -}}
 {{- end }}

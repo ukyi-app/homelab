@@ -1,0 +1,6 @@
+# expect: fail
+# cluster: vm
+# match: cluster.olive.diagnosis는 true 또는 false다
+cluster:
+  olive:
+    diagnosis: "false"

@@ -145,7 +145,7 @@ spec:
               value: {{ $relay.port | quote }}
             # 받아들이는 Host 머리 하나. 부르는 쪽은 아래 Service의 이 주소를 글자 그대로 쓴다(이름으로 부르면 403).
             - name: OLIVE_OBSERVATION_AUTHORITY
-              value: {{ printf "%s:%d" $relay.clusterIP (int $relay.port) | quote }}
+              value: {{ include "olive.observationRelay.authority" . | quote }}
             # default/kubernetes Service의 주소(서비스 대역의 첫 주소, k3s가 서빙 인증서 SAN에 넣는다). 이름 대신 써서 DNS를 열지 않는다.
             # 443이면 포트를 적지 않는다. 적으면 중계가 origin 꼴이 아니라며 120으로 끝난다.
             - name: OLIVE_OBSERVATION_API_URL

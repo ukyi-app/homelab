@@ -5,6 +5,7 @@
 
 파드는 컨테이너 둘이다(D-100). 제어 executor(uid 65532)가 TLS·저장소·대리 소켓을 쥐고, 역할 role(uid·gid 10002, D-103)은
 대리(olive-agent)가 PID 1이라 그 아래에서 역할 프로그램을 띄운다(D-102). 둘 사이의 길은 agent-link 폴더의 경로 유닉스 소켓 하나다.
+진단 실행기는 diagnosis.enabled일 때 init fetch가 하나 더 있고, 받은 Claude Code를 역할 컨테이너에 읽기 전용으로 붙인다(values.yaml diagnosis).
 경계는 마운트와 PID 공간이다. 비밀·PVC 볼륨은 executor에만 붙이고 shareProcessNamespace를 두지 않는다. 한 파드라 네트워크 공간은
 같다: 역할 쪽에서도 감독 주소에 닿지만 mTLS 키가 executor에만 있어 감독이 받지 않는다. CI(tools/ci/olive.ts olive-executor-split)가 렌더를
 그 파일의 경계 표(SPLIT_*: 컨테이너별 명령·uid·보안 문맥·마운트·env, 볼륨 매체·상한, Secret 모드)와 그대로 대조한다. 여기 값을 바꾸면 표도 함께 고친다.
@@ -30,6 +31,8 @@ D-91(관리자 닫기)로 넘긴다.
 {{- end }}
 {{- $role := .role }}
 {{- $profile := include "olive.roleProfile" (dict "root" $ "role" $role) }}
+{{- $diagnosis := "" }}
+{{- if eq $role "diagnosis" }}{{ $diagnosis = include "olive.diagnosis.enabled" $ }}{{ end }}
 {{- /*
 역할 프로필(OLIVE_PROFILE_FILE). 내용은 values.yaml roleProfiles의 그 대상 role 칸이다(olive.roleProfile, 클러스터마다 root가 넘긴다).
 비밀이 아니다: 자격 값은 실행마다 감독이 연결로 넘기고, 이 파일에는 그 값을 넣을 환경 이름만 있다. 제어 컨테이너(executor)에만 붙인다.
@@ -95,6 +98,48 @@ spec:
             # 함정: 표식을 쓰는 olive digest에서 이 마운트가 없으면 init이 대리를 놓은 뒤 95로 끝나 파드가 뜨지 않는다.
             - name: olive-generation
               mountPath: /opt/olive-generation
+        {{- if $diagnosis }}
+        {{- $claude := $.Values.diagnosis.fetch.claude }}
+        # 고정 Claude Code(glibc linux-x64)를 진단 출구 프록시의 배포본 문에서 받아 대조한다. 파드 전체 재시작(94)에는 남은 파일을 다시 대조만 한다.
+        # 문까지는 평문 HTTP다(TLS는 프록시가 배포처와 맺는다). 바뀐 파일은 아래 sha256 대조가 거른다.
+        # uid 10001: 제어(65532)도 역할(10002)도 아닌 uid가 파일을 소유하고, 역할 컨테이너에는 읽기 전용으로만 붙는다.
+        # 이 init은 Claude를 실행하지 않는다. 판은 받는 경로와 sha256이 정한다.
+        - name: fetch
+          image: {{ include "olive.session.fetchImage" $ }}
+          command: ["/bin/sh", "-euc"]
+          args:
+            - |
+              umask 022
+              {{- include "olive.fetch.get" (dict "tls" "--proto '=http'") | nindent 14 }}
+              get /cl/claude "$CLAUDE_URL" "$CLAUDE_SIZE" "$CLAUDE_SHA256" 600 0555
+              echo "ready: claude $CLAUDE_VERSION"
+            # 셸의 $0(로그·ps에서 이 init을 알아보는 이름).
+            - olive-fetch
+          env:
+            - name: HOME
+              value: /cl
+            - name: CLAUDE_VERSION
+              value: {{ $claude.version | quote }}
+            - name: CLAUDE_URL
+              value: {{ include "olive.diagnosisEgress.releaseURL" $ | quote }}
+            - name: CLAUDE_SHA256
+              value: {{ $claude.sha256 | quote }}
+            # int64로: 큰 정수가 지수 표기로 렌더되지 않게.
+            - name: CLAUDE_SIZE
+              value: {{ $claude.size | int64 | quote }}
+          securityContext:
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml $.Values.diagnosis.fetch.resources | nindent 12 }}
+          volumeMounts:
+            - name: claude-bin
+              mountPath: /cl
+        {{- end }}
       containers:
         - name: executor
           image: {{ include "olive.image" $ }}
@@ -220,7 +265,7 @@ spec:
             capabilities:
               drop: ["ALL"]
           resources:
-            {{- toYaml $values.role.resources | nindent 12 }}
+            {{- include "olive.executorRoleResources" (dict "root" $ "target" .) | nindent 12 }}
           volumeMounts:
             - name: agent-bin
               mountPath: /opt/olive-agent
@@ -230,6 +275,12 @@ spec:
               readOnly: true
             - name: role-tmp
               mountPath: /tmp
+            {{- if $diagnosis }}
+            # init fetch가 대조한 Claude Code. 읽기 전용이라 역할 프로그램과 모델이 바꾸거나 옆에 다른 파일을 두지 못한다.
+            - name: claude-bin
+              mountPath: {{ include "olive.diagnosis.claudeDir" $ }}
+              readOnly: true
+            {{- end }}
       volumes:
         {{- if $tlsSecret }}
         # 0444: 실행기 파드에는 fsGroup이 없어 0440이면 uid 65532가 읽지 못한다. 넓어지는 것은 같은 컨테이너의 다른 uid뿐인데
@@ -283,6 +334,12 @@ spec:
         - name: role-tmp
           emptyDir:
             sizeLimit: 512Mi
+        {{- if $diagnosis }}
+        # 받은 Claude Code 하나(diagnosis.fetch.claude.size). 다시 받을 때는 옛 파일을 먼저 지운다. 디스크 매체다: Memory면 메모리 상한에 든다.
+        - name: claude-bin
+          emptyDir:
+            sizeLimit: 384Mi
+        {{- end }}
         # 대리 실행 파일(약 104MiB) 자리. 디스크 매체다: medium Memory면 그 크기가 메모리 상한에 든다.
         # 256Mi는 다시 설치할 때 옛 파일과 임시 파일이 함께 있는 동안을 덮는다.
         - name: agent-bin

@@ -3,7 +3,8 @@
 DNS(CoreDNS 53)는 열지 않는다. 실행기 파드에서는 모델 프로세스가 돌고, CoreDNS는 임의 이름을 공용 DNS에 재귀 질의하므로
 열면 이름에 실은 값이 허용 목록 밖으로 나간다(spec.md §6 불변 조건 9, platform/sandbox worker-networkpolicy.yaml과 같은 이유).
 그래서 실행기는 감독 Service의 고정 주소(values.yaml supervisor.clusterIP)로 붙는다. 이 정책의 목적지는 DNAT 뒤 주소(감독 파드)다.
-모델·관측 중계·웹으로 가는 길은 역할 프로필 티켓(O11·O12)이 역할별 프록시와 함께 연다. 지금 열지 않는다.
+진단 실행기는 diagnosis.enabled일 때만 진단 출구 프록시(templates/diagnosis-egress.yaml)의 두 문과 관측 중계로 더 나간다. NetworkPolicy는 파드 단위라
+역할 컨테이너와 init을 가르지 못한다. 역할 컨테이너가 배포처에 닿지 않게 하는 것은 그 프록시의 배포본 문이다. 읽기 실행기에는 감독 밖의 길이 없다.
 
 함정: NetworkPolicy는 노드 로컬 경로(노드 IP의 6443·10250·22)를 막지 못하고(설계 P19), kube-router가 새 파드 규칙을 수 초 늦게
 건다(B.8 E4). sandbox는 NET_ADMIN init 방화벽으로 둘을 막는다. 이 ns들은 restricted라 그 방식을 쓸 수 없다. 모델 프로세스를
@@ -50,5 +51,45 @@ spec:
       ports:
         - protocol: TCP
           port: {{ $.Values.supervisor.port }}
+{{- if and (eq .role "diagnosis") (include "olive.diagnosis.enabled" $) }}
+---
+# 진단 역할의 바깥 길. 목적지는 DNAT 뒤 주소라 Service 주소가 아니라 파드 라벨로 고른다. DNS는 열지 않는다(둘 다 고정 주소로 부른다).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: executor-to-diagnosis
+  namespace: {{ .namespace }}
+  labels:
+    {{- include "olive.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "olive.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "olive.diagnosisEgress.namespace" $ }}
+          podSelector:
+            matchLabels:
+              {{- include "olive.diagnosisEgress.labels" $ | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ $.Values.diagnosis.egress.port }}
+        - protocol: TCP
+          port: {{ $.Values.diagnosis.egress.releasePort }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "olive.observationRelay.namespace" $ }}
+          podSelector:
+            matchLabels:
+              {{- include "olive.observationRelay.labels" $ | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ $.Values.observationRelay.port }}
+{{- end }}
 {{- end }}
 {{- end }}
