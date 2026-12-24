@@ -14,7 +14,7 @@ infisical:
 # 작업자 실행기의 init(olive-init)도 이 이미지다. 이 이미지에 든 대리(/opt/olive/olive-agent)를 역할 컨테이너에 놓는다(D-103).
 image:
   repository: ghcr.io/ukyi-app/olive
-  digest: sha256:24bc471fa2fc833d74ce496f36d625b2f9a861f488045d46db2a82179e3dc559
+  digest: sha256:ec9ba4a91900aef81abebcf3d525affa8dd8977059503fab845ed96ca88ceaef
 
 # 작업자 실행기 역할 컨테이너의 이미지(D-103 역할별 이미지). 키는 v1 역할 이름(targets.yaml role)이다. 대상 id가 아니다.
 # 출처(누가 빌드하고 서명을 어떻게 확인하는지)는 정하지 않았다. 빈 값이면 렌더가 실패한다(templates/_helpers.tpl olive.roleImage).
@@ -360,6 +360,7 @@ sessionEgress:
 #     olive 이미지(image.digest)와 다른 olive 커밋의 빌드여도 되지만, 세션 실행기(제어)와 본체 init·MCP 연결기(본체)가 코드 상수로 나눠 가진
 #     약속(중계 폴더 경로, 자격·도구 소켓, 도구 이름·봉투·오류 이름, init 인자 넷, 이미지 안 경로)이 두 커밋에서 같아야 한다(ukyi-app/olive
 #     README "본체 이미지"). 하나라도 다르면 두 digest를 같은 커밋의 빌드로 함께 바꾼다. CI는 이 맞물림을 보지 못하므로 digest를 바꾸는 PR이 대조한다.
+#     경로·소켓 이름의 원천은 ukyi-app/olive src/session/relay-layout.ts, 도구 이름·봉투·오류 이름의 원천은 src/session/tool-wire.ts다.
 #     함정: 그 자리에 ConfigMap 등을 붙이면 이미지의 관리 설정이 가려진다. CI가 /etc/claude-code 마운트를 거절한다.
 #   body.initPath: 본체 PID 1(본체 init 실행 파일)의 이미지 안 절대 경로. 인자 넷(중계 폴더, 본체 폴더, Claude 실행 파일, 제어 uid)은 차트가 붙인다.
 #     기본값은 ukyi-app/olive README "본체 init의 자리"의 경로다. 이미지의 계약이라 클러스터마다 다르지 않고, 짝인 body.image.digest가 비어 있는
@@ -386,7 +387,7 @@ sessionEgress:
 # CI(olive-session-pod)가 OLIVE_TARGETS의 세션 줄 수를 그 값과 대조한다(켬이면 정확히 하나, 끔이면 0).
 session:
   enabled: false
-  profileRevision: session-4
+  profileRevision: session-5
   bodyPort: "off"
   supervisorTarget: false
   resources:
@@ -415,6 +416,9 @@ session:
         cpu: 200m
         memory: 128Mi
     claude:
+      # 함정: 본체 init은 Claude의 자식인 MCP 연결기를 지켜보다가 60초 안에 찾지 못하면 Claude를 끝낸다(ukyi-app/olive README
+      # "본체 init(본체 쪽)" 9). 연결기를 다르게 띄우는 판이면 멀쩡한 세션이 60초마다 끝난다. 판을 올린 뒤 본체 로그에
+      # `MCP 연결기를 찾았다`가 있는지 본다.
       version: "2.1.348"
       url: https://downloads.claude.ai/claude-code-releases/2.1.348/linux-x64-musl/claude
       sha256: 2d9b5290f3441c2d61791f203172c5691ab391b4b588feb3d41013863ab17351
@@ -427,7 +431,7 @@ session:
   body:
     image:
       repository: ghcr.io/ukyi-app/olive-body
-      digest: sha256:f0d17e48852067be36f62de862200d2dff0cf06e90670f35ccec2f7aa538b2de
+      digest: sha256:38bf99d4169c664259e2ec19e5ba404c7c317682c01dff1e26f5f311f75badc6
     initPath: /opt/olive/olive-body-init
     resources:
       requests:
