@@ -200,8 +200,11 @@ pki:
   trustBundlePem: ""
 
 # 작업자 실행기(targets.yaml의 kind executor 줄)를 이 클러스터에 렌더할지. 끄는 규칙은 templates/_helpers.tpl olive.targets 한 곳이다.
-# 기본값 true인 이유: root는 클러스터 값 cluster.olive.workerExecutors가 true가 아닐 때만 false를 넘긴다(platform/root/templates/olive.yaml).
-# 켠 클러스터의 Application 값이 이 칸 없이 그대로라 렌더가 바뀌지 않는다.
+#   true: 모든 실행기 줄, false: 하나도 없음, 목록([diagnosis] 등): 적은 대상 id의 줄만. 목록에는 이 차트의 실행기 줄 id만 적는다.
+#   없는 이름이나 감독·세션의 id면 렌더가 멈춘다. 빈 목록은 받지 않는다(끄는 값은 false 하나다, values.schema.json).
+#   목록으로 켜면 적지 않은 실행기의 역할 이미지·프로필과 서명 키를 요구하지 않는다.
+# 기본값 true인 이유: root는 클러스터 값 cluster.olive.workerExecutors가 true가 아닐 때만 이 칸을 넘긴다(platform/root/templates/olive.yaml).
+# 모두 켠 클러스터의 Application 값에는 이 칸이 없다.
 # 함정(D-279): 끄기 전에 그 클러스터의 등록표에서 작업자 실행기 줄을 먼저 뺀다. 감독은 자기 대상 목록에 없는 대상의 줄이 든 등록표를
 # 판 전체로 거절한다(ukyi-app/olive test/supervisor/transport/registry.test.ts "모르는 대상" 사례).
 workerExecutors:

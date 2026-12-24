@@ -95,7 +95,7 @@ mk /bot-accounts claude-olive
 EOF
 ```
 
-- 작업자 실행기를 켤 때(`cluster.olive.workerExecutors: true`, 1.8)는 `mk /olive/executors diagnosis`, `mk /olive/executors reader`를, 장부 사본을 켤 때는 `mk /olive ledger-copy`를 더한다.
+- 작업자 실행기를 켤 때(`cluster.olive.workerExecutors`, 1.8)는 켜는 실행기마다 `mk /olive/executors <대상 id>`(`diagnosis`, `reader`)를, 장부 사본을 켤 때는 `mk /olive ledger-copy`를 더한다.
 
 ### 1.4 서명 키 넷: 개인 키는 파이프로만, 공개 값만 낸다
 
@@ -243,7 +243,9 @@ EOF
 
 ### 1.8 작업자 실행기 키 둘(workerExecutors를 켤 때만)
 
-운영은 `platform/root/values-prod.yaml` `cluster.olive.workerExecutors: false`라 작업자 실행기 둘(진단·읽기)을 렌더하지 않는다(D-279). 그래서 운영에서는 지금 이 절을 하지 않는다. 네임스페이스·리소스·감독 `OLIVE_TARGETS`의 그 줄이 없고, 역할 이미지·프로필과 이 키도 요구하지 않는다(`platform/olive/templates/_helpers.tpl` `olive.targets`). 그 값을 켜는 PR(O11·O12 뒤, 역할 이미지·프로필과 함께) 전에만 한다. 그 PR 전에는 재시작 순서 점검([olive-restart-check.md](olive-restart-check.md))의 2절·4절도 시험 클러스터에서 다시 한다(D-283). **함정: 끈 동안 등록표에 작업자 실행기 줄을 넣지 않는다.** 감독은 대상 표에 없는 줄을 모르는 대상으로 보아 판 전체를 거절하고 93으로 끝난다. 1.4 블록의 `put_key`를 `/olive/executors/diagnosis`와 `/olive/executors/reader`에 `b64u`로 한 번씩 부르고(공개 값 파일 `diagnosis.b64u`·`reader.b64u`), 세 43자(세션 포함)가 서로 다른지 본다. 등록표가 같은 키를 두 줄에 두면 `duplicate_key`·`key_in_two_roles`로 판 전체를 거절한다. 그 실행기 줄은 띄우기 전까지 `"active": false`로 둔다(활성 줄은 필수 실행기, D-197).
+`cluster.olive.workerExecutors`는 `true`(모두), `false`(없음), 켤 대상 id의 목록(예: `[diagnosis]`)을 받는다. **목록으로 켜면 적은 실행기의 키·역할 이미지·프로필만 준비한다.** 적지 않은 실행기의 키가 없어도 olive 동기화가 멈추지 않는다.
+
+운영은 `platform/root/values-prod.yaml` `cluster.olive.workerExecutors: false`라 작업자 실행기 둘(진단·읽기)을 렌더하지 않는다(D-279). 그래서 운영에서는 지금 이 절을 하지 않는다. 네임스페이스·리소스·감독 `OLIVE_TARGETS`의 그 줄이 없고, 역할 이미지·프로필과 이 키도 요구하지 않는다(`platform/olive/templates/_helpers.tpl` `olive.targets`). 그 값을 켜는 PR(O11·O12 뒤, 역할 이미지·프로필과 함께) 전에만 한다. 그 PR 전에는 재시작 순서 점검([olive-restart-check.md](olive-restart-check.md))의 2절·4절도 시험 클러스터에서 다시 한다(D-283). **함정: 끈 동안 등록표에 작업자 실행기 줄을 넣지 않는다.** 감독은 대상 표에 없는 줄을 모르는 대상으로 보아 판 전체를 거절하고 93으로 끝난다. 1.4 블록의 `put_key`를 켜는 실행기의 `/olive/executors/diagnosis`, `/olive/executors/reader`에 `b64u`로 한 번씩 부르고(공개 값 파일 `diagnosis.b64u`·`reader.b64u`), 세션을 포함한 43자들이 서로 다른지 본다. 등록표가 같은 키를 두 줄에 두면 `duplicate_key`·`key_in_two_roles`로 판 전체를 거절한다. 그 실행기 줄은 띄우기 전까지 `"active": false`로 둔다(활성 줄은 필수 실행기, D-197).
 
 ### 1.9 장부 사본 키 셋(켤 때만)
 

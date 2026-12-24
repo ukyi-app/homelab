@@ -82,11 +82,12 @@
 {{- if not (kindIs "string" $accountRevision) }}
 {{- fail (printf "cluster.olive.accountRevision은 글이다(지금 %v, %s). 수로 읽히는 이름은 따옴표로 감싼다" $accountRevision (kindOf $accountRevision)) }}
 {{- end }}
-{{- /* templates/olive.yaml이 참·거짓으로만 읽어 문자열 "false"가 작업자 실행기를 켠다. 그래서 bool만 받는다.
-없으면 끔이다(root가 차트에 workerExecutors.enabled false를 넘긴다). */}}
+{{- /* 작업자 실행기는 참·거짓이나 켤 대상 id의 목록만 받는다. 없으면 끔이다(root가 차트에 workerExecutors.enabled false를 넘긴다).
+빈 목록은 templates/olive.yaml의 default가 끔으로 바꿔 차트까지 가지 않으므로 여기서 막는다. id가 실행기 대상인지는 차트
+(platform/olive/templates/_helpers.tpl olive.targets)가 targets.yaml로 본다. 이 차트는 그 파일을 읽지 못하고, 이름을 여기 옮겨 적지 않는다. */}}
 {{- $workerExecutors := dig "olive" "workerExecutors" false $cluster }}
-{{- if not (kindIs "bool" $workerExecutors) }}
-{{- fail (printf "cluster.olive.workerExecutors는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $workerExecutors (kindOf $workerExecutors)) }}
+{{- if not (or (kindIs "bool" $workerExecutors) (and (kindIs "slice" $workerExecutors) $workerExecutors)) }}
+{{- fail (printf "cluster.olive.workerExecutors는 true, false, 비지 않은 대상 id 목록 가운데 하나다(지금 %v, %s). 끄려면 따옴표 없는 false를 쓴다" $workerExecutors (kindOf $workerExecutors)) }}
 {{- end }}
 {{- /* templates/olive.yaml이 참·거짓으로만 읽어 문자열 "false"가 세션 출구 프록시를 켠다. 그래서 bool만 받는다. */}}
 {{- $sessionEgress := dig "olive" "sessionEgress" false $cluster }}

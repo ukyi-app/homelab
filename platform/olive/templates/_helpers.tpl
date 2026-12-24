@@ -2,7 +2,8 @@
 이 차트가 만드는 실행 대상(targets.yaml에서 declaredBy가 platform/olive인 줄). 결과는 {"items": [...]} YAML이고 부르는 쪽이
 fromYaml로 받는다. 모양이 틀리면 여기서 렌더를 멈춘다. CLI·CI가 같은 파일을 읽으므로 차트만 몰래 다른 모양을 받지 않게 한다.
 클러스터 값으로 끈 줄(세션은 session.enabled, 작업자 실행기는 workerExecutors.enabled)은 모양만 보고 결과에서 뺀다. 작업자 실행기 줄을
-고르는 템플릿은 모두 이 결과를 써서 그 끄는 규칙은 여기 한 곳이다. 세션 프록시용 olive.sessionTarget은 세션 줄을 표에서 직접 읽는다.
+고르는 템플릿은 모두 이 결과를 써서 그 끄는 규칙은 여기 한 곳이다. workerExecutors.enabled가 목록이면 그 id의 줄만 남기고, 이 차트의 실행기 줄이
+아닌 id가 있으면 멈춘다(무시하면 오타가 "꺼짐"으로 조용히 넘어간다). 세션 프록시용 olive.sessionTarget은 세션 줄을 표에서 직접 읽는다.
 */}}
 {{- define "olive.targets" -}}
 {{- $doc := .Files.Get "targets.yaml" | fromYaml -}}
@@ -12,6 +13,8 @@ fromYaml로 받는다. 모양이 틀리면 여기서 렌더를 멈춘다. CLI·C
 {{- $items := list -}}
 {{- $namespaces := dict -}}
 {{- $supervisors := 0 -}}
+{{- $executors := list -}}
+{{- $workersOn := $.Values.workerExecutors.enabled -}}
 {{- range $t := $doc.targets -}}
 {{- range $k := list "id" "kind" "namespace" "deployment" -}}
 {{- if not (get $t $k) -}}{{- fail (printf "targets.yaml: every target needs %s" $k) -}}{{- end -}}
@@ -46,7 +49,10 @@ env OLIVE_ROLE과 역할 이미지가 이 값을 쓴다. 실행기는 대상 id�
 {{- if not (and (kindIs "string" $t.role) $t.role (has $t.role $t.roles)) -}}
 {{- fail (printf "targets.yaml: executor %s needs role, one v1 role name from its roles (the role assigned to this executor, D-64)" $t.id) -}}
 {{- end -}}
-{{- if $.Values.workerExecutors.enabled -}}
+{{- $executors = append $executors $t.id -}}
+{{- $on := $workersOn -}}
+{{- if kindIs "slice" $workersOn -}}{{- $on = has $t.id $workersOn -}}{{- end -}}
+{{- if $on -}}
 {{- $items = append $items $t -}}
 {{- end -}}
 {{- else if eq $t.kind "session" -}}
@@ -66,6 +72,13 @@ env OLIVE_ROLE과 역할 이미지가 이 값을 쓴다. 실행기는 대상 id�
 {{- end -}}
 {{- if eq $t.kind "supervisor" -}}
 {{- $items = append $items $t -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if kindIs "slice" $workersOn -}}
+{{- range $id := $workersOn -}}
+{{- if not (has $id $executors) -}}
+{{- fail (printf "workerExecutors.enabled: %s is not the id of an executor target of platform/olive in targets.yaml (executors: %s)" $id (join ", " $executors)) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
