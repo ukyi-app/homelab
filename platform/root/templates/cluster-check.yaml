@@ -28,6 +28,11 @@
 {{- if not (kindIs "bool" $r08) }}
 {{- fail (printf "cluster.r08.enabled는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $r08 (kindOf $r08)) }}
 {{- end }}
+{{- /* templates/observability.yaml도 참·거짓으로만 읽는다. */}}
+{{- $workerAlerts := dig "observability" "oliveWorkerAlerts" false $cluster }}
+{{- if not (kindIs "bool" $workerAlerts) }}
+{{- fail (printf "cluster.observability.oliveWorkerAlerts는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $workerAlerts (kindOf $workerAlerts)) }}
+{{- end }}
 {{- /* templates/olive-o10m.yaml도 참·거짓으로만 읽어 문자열 "false"가 시험 파드를 켠다. 그래서 bool만 받는다. */}}
 {{- $o10mOn := dig "oliveO10m" "enabled" false $cluster }}
 {{- if not (kindIs "bool" $o10mOn) }}

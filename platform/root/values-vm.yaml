@@ -71,6 +71,11 @@ cluster:
   certManagerApproverPolicy:
     enabled: true
 
+  # 올리브 작업자 경보와 그 지표를 만드는 vector 변환을 관측 스택에 덧씌운다(platform/observability/kustomization.yaml 머리 주석).
+  # 이 클러스터에서 로그 양과 경보를 확인한 뒤 운영에 넣는 PR이 stack에 합치고 이 칸을 지운다.
+  observability:
+    oliveWorkerAlerts: true
+
   # O10 측정 파드(values-prod.yaml 주석). 재시작 순서 점검 3절을 이 클러스터에서 돌리는 동안만 켠다.
   oliveO10m:
     enabled: false

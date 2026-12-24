@@ -1,0 +1,5 @@
+# match: OliveWorkerSlotStuck의 자물쇠 네임스페이스에 olive-diagnosis가 빠졌다
+# 진단 네임스페이스만 잠겼을 때 정지 중인데도 운다.
+replace:
+  - from: 'kube_resourcequota{namespace=~"olive-control|olive-diagnosis", '
+    to: 'kube_resourcequota{namespace=~"olive-control", '
