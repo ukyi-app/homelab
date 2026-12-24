@@ -81,7 +81,7 @@ components:
   # 어느 클러스터가 켜져 있는지는 켜짐 표(tools/ci/olive.ts OLIVE_CLUSTER_STATE)가 기준이고 CI가 렌더와 대조한다.
   # 함정: 이 값을 끄면 켠 클러스터 모두의 olive Application이 prune된다(리소스는 클러스터에 남는다, 위 머리 주석).
   # 클러스터를 켜는 PR 전에 그 클러스터에 모두 있어야 한다(platform/olive):
-  #   1. 이미지: platform/olive/values.yaml image.digest(ukyi-app/olive main 빌드). 비면 렌더가 실패한다.
+  #   1. 이미지: platform/olive/values.yaml image.digest(ukyi-app/olive main 빌드). 비면 렌더가 실패한다. 시험 클러스터는 cluster.olive.imageDigests로 먼저 돌려 볼 수 있다.
   #   2. 계정: 같은 파일 supervisor.account.name과 Infisical /bot-accounts/<그 이름>/CLAUDE_CODE_OAUTH_TOKEN(운영은 올리브 전용 발급,
   #      VM은 가짜 값, D-118), 그 Secret의 판 cluster.olive.accountRevision(D-111·D-282, 비면 렌더가 실패한다).
   #   3. 등록표와 정책 판: 같은 파일 supervisor.registry.key·policy.revision, 그 클러스터의 cluster.olive.registryEnvironment
@@ -91,8 +91,8 @@ components:
   #   5. mTLS 인증서의 최초 발급 전제: 그 클러스터의 cluster.olive.pki.enabled와 세대 값(values-<클러스터>.yaml, docs/runbooks-public/rotate.md 3i).
   #      켜짐과 세대 값은 클러스터마다 따로 넘어가고, 켜지 않은 클러스터의 렌더가 그대로인지는 CI(tools/ci/olive.ts)가 두 root 렌더로 본다.
   #      최초 발급은 VM에서 먼저 한다(D-116). 발급 범위의 조건은 platform/olive/templates/pki-ca.yaml 머리 주석이다.
-  #   6. 역할 이미지·프로필: 그 클러스터의 cluster.olive.roleImages·roleProfiles(values-<클러스터>.yaml). 작업자 실행기를 켠 클러스터
-  #      (cluster.olive.workerExecutors: true)만 요구하고, 그때 비면 렌더가 실패한다.
+  #   6. 역할 이미지·프로필: 그 클러스터의 cluster.olive.roleImages·roleProfiles(values-<클러스터>.yaml). 켠 작업자 실행기
+  #      (cluster.olive.workerExecutors)의 역할만 요구하고, 그때 비면 렌더가 실패한다.
   #   7. 관리자 승인(approvals.md). 켜도 실행 Deployment는 replicas 0이라 파드는 관리자가 켤 때 생긴다(D-38, VM 시험은 kubectl scale, D-117).
   # 발급 뒤에 넣는 값: 클러스터별 공개 값 두 칸(values-<클러스터>.yaml cluster.olive). 발급 기관이 생겨야 얻는 값은 trustBundlePem이고, supervisorSigningPublicKeyPem은 Infisical에 둔 Ed25519 개인 키의 짝이라 발급과 무관하다. 두 값을 발급을 확인한 뒤 같은 PR로 넣고, 그 전에는 파드를 켜지 않는다.
   # 키나 폴더가 빠지면 olive만 Degraded다(맨 뒤 wave라 다른 구성 요소는 막지 않는다).

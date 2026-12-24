@@ -273,7 +273,14 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["enabled"],
-      "properties": { "enabled": { "type": "boolean" } }
+      "properties": {
+        "enabled": {
+          "anyOf": [
+            { "type": "boolean" },
+            { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
+          ]
+        }
+      }
     },
     "executors": {
       "type": "object",
