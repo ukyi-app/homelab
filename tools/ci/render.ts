@@ -13,7 +13,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, effectiveSources, gitFiles, parseAll, run, sameRepo, tempDir, toolVersion } from "./lib";
-import { UPSTREAM, UPSTREAM_UPDATE, schemaLocations, upstreamFiles } from "./upstream";
+import { UPSTREAM, UPSTREAM_UPDATE, isPinnedBase, schemaLocations, upstreamFiles } from "./upstream";
 
 export type Rendered = { origin: string; text: string };
 // valueFiles: Application source의 렌더가 Helm에 넘긴 저장소 값 파일(helm.valueFiles를 푼 경로, 저장소 기준). 시험용으로 얹은 값은 들지 않는다.
@@ -41,12 +41,15 @@ export function helmTemplate(release: string, chartDir: string, namespace: strin
   return { ok: r.code === 0, out: r.code === 0 ? r.stdout : r.stderr || r.stdout };
 }
 
-// dir의 kustomization과, resources 가운데 저장소에 파일이 없는 항목(원격 base).
+// kustomize가 주소를 받아 다른 매니페스트를 끌어오는 목록. bases는 옛 이름이지만 아직 resources처럼 읽는다.
+const BASE_KEYS = ["resources", "bases", "components"];
+
+// dir의 kustomization과, 위 목록의 항목 가운데 저장소에 파일이 없는 것(원격 base).
 export function readKustomization(dir: string): { file: string; doc: Record<string, any>; remote: string[] } {
   const file = KUSTOMIZATION_FILES.find((f) => existsSync(join(ROOT, dir, f)));
   if (!file) throw new Error(`${dir}에 kustomization이 없다`);
   const doc = Bun.YAML.parse(readFileSync(join(ROOT, dir, file), "utf8")) as Record<string, any>;
-  return { file, doc, remote: (doc.resources ?? []).filter((r: string) => !existsSync(join(ROOT, dir, r))) };
+  return { file, doc, remote: BASE_KEYS.flatMap((k) => doc[k] ?? []).filter((r: string) => !existsSync(join(ROOT, dir, r))) };
 }
 
 // 원격 base는 저장소의 묶음(upstream.ts)에서 읽는다. kustomize에 주소를 넘기면 렌더마다 바깥에서 받고, 그 요청 하나가 실패하면
@@ -55,9 +58,12 @@ export function kustomizeBuild(dir: string): { ok: boolean; out: string } {
   const { file, doc, remote } = readKustomization(dir);
   let target = dir;
   if (remote.length > 0) {
+    // 클러스터의 Argo CD는 이 주소에서 다시 받는다. 내용이 바뀔 수 있는 주소면 묶음에 있어도 ci가 검사한 것과 다른 것이 적용될 수 있다.
+    const unpinned = remote.filter((r) => !isPinnedBase(r));
+    if (unpinned.length > 0) return { ok: false, out: `저장소에 없는 base가 커밋 SHA로 고정한 주소도 아니다: ${unpinned.join(", ")} (${UPSTREAM}<소유자>/<저장소>/<40자 커밋 SHA>/<경로>만 받는다)` };
     const files = upstreamFiles();
-    const missing = remote.filter((r) => !r.startsWith(UPSTREAM) || !Object.hasOwn(files, r.slice(UPSTREAM.length)));
-    if (missing.length > 0) return { ok: false, out: `resources가 저장소에도 업스트림 묶음에도 없다: ${missing.join(", ")} (${UPSTREAM}의 파일이면 ${UPSTREAM_UPDATE}로 묶음에 더한다)` };
+    const missing = remote.filter((r) => !Object.hasOwn(files, r.slice(UPSTREAM.length)));
+    if (missing.length > 0) return { ok: false, out: `원격 base가 업스트림 묶음에 없다: ${missing.join(", ")} (${UPSTREAM_UPDATE}로 묶음에 더한다)` };
     target = tempDir("kustomize");
     for (const f of gitFiles(`${dir}/`)) {
       const dst = join(target, relative(dir, f));
@@ -66,7 +72,7 @@ export function kustomizeBuild(dir: string): { ok: boolean; out: string } {
     }
     const local = new Map(remote.map((r, i) => [r, `upstream-${i}.yaml`]));
     for (const [r, name] of local) writeFileSync(join(target, name), files[r.slice(UPSTREAM.length)]);
-    writeFileSync(join(target, file), JSON.stringify({ ...doc, resources: doc.resources.map((r: string) => local.get(r) ?? r) }));
+    writeFileSync(join(target, file), JSON.stringify({ ...doc, ...Object.fromEntries(BASE_KEYS.filter((k) => doc[k]).map((k) => [k, doc[k].map((r: string) => local.get(r) ?? r)])) }));
   }
   const r = run(["kustomize", "build", target]);
   return { ok: r.code === 0, out: r.code === 0 ? r.stdout : r.stderr || r.stdout };

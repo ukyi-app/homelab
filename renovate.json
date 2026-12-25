@@ -33,10 +33,10 @@
       "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\+k3s(?<build>\\d+)$"
     },
     {
-      "description": "Argo CD는 공식 install.yaml을 태그 URL로 받는다(platform/argocd/kustomization.yaml). kustomize 매니저는 raw URL 원격 리소스를 읽지 않는다.",
+      "description": "Argo CD는 공식 install.yaml을 커밋 SHA URL로 받고 버전은 그 줄 끝 주석에 적는다(platform/argocd/kustomization.yaml). github-releases가 새 버전 태그의 커밋을 digest로 돌려줘 SHA와 주석을 함께 올린다. 버전은 그대로인데 SHA만 바꾸는 PR이 오면 업스트림이 태그를 다른 커밋으로 옮긴 것이니 이유를 확인하기 전에는 병합하지 않는다. kustomize 매니저는 raw URL 원격 리소스를 읽지 않는다.",
       "customType": "regex",
       "managerFilePatterns": ["/^platform/argocd/kustomization\\.yaml$/"],
-      "matchStrings": ["raw\\.githubusercontent\\.com/argoproj/argo-cd/(?<currentValue>v\\d+\\.\\d+\\.\\d+)/manifests/install\\.yaml"],
+      "matchStrings": ["raw\\.githubusercontent\\.com/argoproj/argo-cd/(?<currentDigest>[0-9a-f]{40})/manifests/install\\.yaml # (?<currentValue>v\\d+\\.\\d+\\.\\d+)"],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "argoproj/argo-cd"
     },

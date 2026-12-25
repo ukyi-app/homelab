@@ -7,7 +7,7 @@ import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ROOT, fmt, gitFiles } from "./lib";
 import { KUSTOMIZATION_FILES, kubeVersion, kubeconform, readKustomization, renderAll } from "./render";
-import { SCHEMA_TEMPLATES, UPSTREAM, UPSTREAM_BUNDLE, UPSTREAM_INDEX, type UpstreamFiles, formatIndex, mapRefs, pack, resolveRef, useUpstreamFiles } from "./upstream";
+import { SCHEMA_TEMPLATES, UPSTREAM, UPSTREAM_BUNDLE, UPSTREAM_INDEX, type UpstreamFiles, formatIndex, isPinnedBase, mapRefs, pack, resolveRef, useUpstreamFiles } from "./upstream";
 
 // 없음(404)은 undefined, 받지 못함은 예외다. 섞으면 장애 때 있는 스키마를 없다고 보고 다음 자리의 것을 담는다.
 async function download(path: string): Promise<string | undefined> {
@@ -48,7 +48,7 @@ async function main(): Promise<number> {
   const files: UpstreamFiles = {};
   for (const dir of new Set(gitFiles(...KUSTOMIZATION_FILES.map((n) => `:(glob)platform/**/${n}`)).map(dirname))) {
     for (const url of readKustomization(dir).remote) {
-      if (!url.startsWith(UPSTREAM)) throw new Error(`${dir}의 원격 base는 ${UPSTREAM}의 파일만 담는다: ${url}`);
+      if (!isPinnedBase(url)) throw new Error(`${dir}의 원격 base는 ${UPSTREAM}<소유자>/<저장소>/<40자 커밋 SHA>/<경로>만 담는다: ${url}`);
       const path = url.slice(UPSTREAM.length);
       const text = await download(path);
       if (text === undefined) throw new Error(`${dir}의 원격 base가 없다: ${url}`);

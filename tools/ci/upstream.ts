@@ -9,7 +9,8 @@
 // - kubectl(.tool-versions), 아래 커밋, kustomization의 원격 주소를 바꿀 때(경로에 모두 들어 있어 옛 묶음은 맞지 않는다)
 // - 렌더에 새 kind나 새 apiVersion이 생길 때
 //
-// 함정: 원격 base는 클러스터의 Argo CD가 주소에서 직접 받는다. 업스트림이 같은 태그의 내용을 바꾸면 ci는 묶음의 옛 내용을 검사한다.
+// 함정: 원격 base는 클러스터의 Argo CD가 묶음이 아니라 주소에서 직접 받는다. 태그나 브랜치 주소면 업스트림이 그 내용을 바꿨을 때
+// ci는 묶음의 옛 내용을 검사하고 클러스터는 새 내용을 적용한다. 그래서 커밋 SHA 주소만 받는다(isPinnedBase, render.ts kustomizeBuild가 거절한다).
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -20,6 +21,12 @@ export const UPSTREAM = "https://raw.githubusercontent.com/";
 export const UPSTREAM_INDEX = "tools/ci/upstream/SHA256SUMS";
 export const UPSTREAM_BUNDLE = "tools/ci/upstream/bundle.json.zst";
 export const UPSTREAM_UPDATE = "bun tools/ci/upstream-update.ts";
+
+// 원격 base의 주소가 커밋 SHA로 고정됐는가. 파서가 고쳐 쓰는 주소(/../로 다른 ref를 가리키는 것 등)는 적힌 것과 받는 것이 달라 거절한다.
+export function isPinnedBase(url: string): boolean {
+  if (!URL.canParse(url) || new URL(url).href !== url || !url.startsWith(UPSTREAM)) return false;
+  return /^[\w.-]+\/[\w.-]+\/[0-9a-f]{40}\/[\w./-]+$/.test(url.slice(UPSTREAM.length));
+}
 
 // 커밋 SHA로 고정한다(태그·브랜치는 움직인다). 이 커밋에 .tool-versions kubectl 판의 디렉터리(v<판>-standalone-strict)가 있어야 한다.
 // kubectl을 올릴 때 이 저장소에 그 판이 생긴 뒤의 커밋으로 함께 옮긴다.
@@ -83,7 +90,8 @@ export function upstreamFiles(): UpstreamFiles {
   loaded = files;
   return files;
 }
-// 묶음을 다시 만드는 upstream-update.ts만 쓴다. 새 원격 base로 렌더해야 필요한 스키마를 알 수 있다. undefined면 저장소의 묶음을 다시 읽는다.
+// 읽을 묶음을 바꾼다. upstream-update.ts는 새 원격 base로 렌더해야 필요한 스키마를 알 수 있고, main.ts "schema fixtures"는 묶음에 든
+// 주소도 거절하는지 본다. undefined면 저장소의 묶음을 다시 읽는다.
 export function useUpstreamFiles(files: UpstreamFiles | undefined): void {
   loaded = files;
 }
@@ -158,6 +166,17 @@ export function checkUpstreamCases(): Violation[] {
     const got = kubernetesError({ [path]: text }, version);
     if (want === undefined ? got !== undefined : !got?.startsWith(want)) bad(`Kubernetes ${version}`, want ?? "통과", got ?? "통과");
   }
+  const commit = "0123456789abcdef0123456789abcdef01234567";
+  const bases: [string, boolean][] = [
+    [`https://raw.githubusercontent.com/o/r/${commit}/install.yaml`, true],
+    ["https://raw.githubusercontent.com/o/r/v1.0.0/install.yaml", false],
+    ["https://raw.githubusercontent.com/o/r/refs/heads/main/install.yaml", false],
+    [`https://raw.githubusercontent.com/o/r/${commit.slice(0, 7)}/install.yaml`, false],
+    [`https://raw.githubusercontent.com/o/r/${commit}/../main/install.yaml`, false],
+    [`https://raw.githubusercontent.com/o/r/${commit}/..%2Fmain/install.yaml`, false],
+    [`https://github.com/o/r//manifests?ref=${commit}`, false],
+  ];
+  for (const [url, want] of bases) if (isPinnedBase(url) !== want) bad(`원격 base ${url}`, want ? "통과" : "거절", want ? "거절" : "통과");
   // 모르는 주소의 $ref를 그대로 넘기면 kubeconform이 바깥에서 받는다.
   let refused = "";
   try {
@@ -166,6 +185,6 @@ export function checkUpstreamCases(): Violation[] {
     refused = (e as Error).message;
   }
   if (!refused.includes("$ref가 모르는 주소다")) bad("$ref", "모르는 주소 거절", refused || "통과");
-  console.log(`묶음 사례 ${cases.length + 3}개`);
+  console.log(`묶음 사례 ${cases.length + bases.length + 3}개`);
   return out;
 }

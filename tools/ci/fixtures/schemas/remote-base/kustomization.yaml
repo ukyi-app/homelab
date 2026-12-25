@@ -1,5 +1,5 @@
-# 묶음에 없는 판의 원격 base. 바깥에서 받지 않고 실패해야 한다(tools/ci/main.ts "schema fixtures").
+# 커밋 SHA로 고정했지만 묶음에 없는 원격 base. 바깥에서 받지 않고 실패해야 한다(tools/ci/main.ts "schema fixtures").
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - https://raw.githubusercontent.com/argoproj/argo-cd/v0.0.1/manifests/install.yaml
+  - https://raw.githubusercontent.com/argoproj/argo-cd/0000000000000000000000000000000000000000/manifests/install.yaml

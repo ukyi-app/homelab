@@ -21,7 +21,7 @@ import { FRONT_SWITCHES_OFF, checkOliveFixtures, checkOliveIsolation, checkOlive
 import { checkAll, checkAppNames, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, imageMarkers, readTailnetPolicy, renovateDocker } from "./policy";
 import { appKeysError, helmTemplate, kubeconform, kustomizeBuild, loadValues, parseRendered, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
-import { checkUpstreamCases } from "./upstream";
+import { checkUpstreamCases, useUpstreamFiles } from "./upstream";
 import { HELM_YAML_FILES, type Reader, type YamlFile, checkValuesYaml, yamlDiffs } from "./values-yaml";
 import { FRONT_RAW, FRONT_RAW_CLUSTERS, FRONT_RAW_ENV_CM, FRONT_RAW_SC, checkVolumes, claimMountErrors } from "./volume";
 import { RULES, checkActionFile, checkBunPins, checkWorkflow, checkWorkflows } from "./workflow-guard";
@@ -701,12 +701,19 @@ const steps: Step[] = [
   {
     name: "schema fixtures",
     // 위 단계의 스키마 검사가 틀린 매니페스트와 스키마 없는 kind를 거절하는지(tools/ci/fixtures/schemas/*.yaml), 저장소의 업스트림 묶음이
-    // 목록과 어긋나거나 원격 base가 묶음에 없으면 멈추는지(tools/ci/upstream.ts).
+    // 목록과 어긋나거나 원격 base가 묶음에 없거나 커밋 SHA로 고정되지 않으면 멈추는지(tools/ci/upstream.ts).
     run: () => {
       const out = checkUpstreamCases();
       const remote = "tools/ci/fixtures/schemas/remote-base";
       const built = kustomizeBuild(remote);
-      if (built.ok || !built.out.startsWith("resources가 저장소에도 업스트림 묶음에도 없다")) out.push({ rule: "fixture", where: remote, message: `묶음에 없는 원격 base를 거절하지 않았다: ${built.ok ? "통과" : built.out}` });
+      if (built.ok || !built.out.startsWith("원격 base가 업스트림 묶음에 없다")) out.push({ rule: "fixture", where: remote, message: `묶음에 없는 원격 base를 거절하지 않았다: ${built.ok ? "통과" : built.out}` });
+      const unpinned = "tools/ci/fixtures/schemas/remote-base-unpinned";
+      const configMap = (name: string) => `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ${name}\n`;
+      useUpstreamFiles({ "example/tag/v0.0.1/install.yaml": configMap("tag"), "example/branch/main/install.yaml": configMap("branch") });
+      const loose = kustomizeBuild(unpinned);
+      useUpstreamFiles(undefined);
+      const refusal = "저장소에 없는 base가 커밋 SHA로 고정한 주소도 아니다: https://raw.githubusercontent.com/example/tag/v0.0.1/install.yaml, https://raw.githubusercontent.com/example/branch/main/install.yaml ";
+      if (loose.ok || !loose.out.startsWith(refusal)) out.push({ rule: "fixture", where: unpinned, message: `커밋 SHA가 아닌 원격 base를 거절하지 않았다: ${loose.ok ? "통과" : loose.out}` });
       const files = gitFiles(":(glob)tools/ci/fixtures/schemas/*.yaml");
       const got = kubeconform(files.map((f) => ({ origin: f, text: readText(f) })));
       const expects = { pass: 0, fail: 0 };
