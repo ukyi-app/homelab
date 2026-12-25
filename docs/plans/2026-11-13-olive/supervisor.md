@@ -447,7 +447,7 @@ MCP 서버 이름은 `olive`다. 도구는 아래 열 개뿐이다. 입력·반�
 | `start` | 실행 Deployment를 켠다(정지 중이면 거절) |
 | `stop on`, `stop status`, `stop off` | 비상 정지 걸기(§7.3), 상태, 풀기(§7.6) |
 | `stop verify [--deep]` | 소멸 확인. 호스트에서 실행하면 cgroup까지, `--deep`은 sudo로 런타임 대조(§7.4) |
-| `diagnosis pause --for <시간>`, `diagnosis resume` | 자동 진단 잠시 끄기(D-28) |
+| `diagnosis pause --for <시간>`, `diagnosis resume` | 자동 진단 잠시 끄기(D-28). O16의 앞부분에서는 봇이 세므로 이 명령 대신 `homelab bot auto-diagnosis`를 쓴다(D-318, homelab #1745 초안) |
 | `incidents`, `post-merge list`, `recovery status` | 장애 색인, 병합 뒤 확인, 재시작 복원 점검 |
 | `memory status`, `memory forget <참조>` | 보관 상태, 잊기(O18) |
 | 계정 명령 | `accounts.md` §7(O17) |
