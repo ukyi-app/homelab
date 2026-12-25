@@ -1,6 +1,6 @@
 # 올리브 운영 켜기: 키, 등록표, 켜는 차례, 자격 판, 정지
 
-운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다.
+운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다. 진단이 켜진 뒤 지표나 로그 저장소가 OOM으로 다시 떴을 때 할 일은 8절이다.
 
 - **시험 클러스터(VM)에서는 이 문서를 쓰지 않는다.** VM은 [olive-session.md](olive-session.md)(Infisical dev, 세션 파드 세우기)다. 이 문서의 블록은 Infisical `prod`와 운영 kubectl 문맥만 받는다.
 - **정하지 않은 것과, 정했지만 구현 PR 전인 것은 채우지 않았다.** 0.1에서 결정 전이거나 PR 전인 줄은 그 단계에서 멈춘다. 값 PR의 정확한 diff는 그 PR의 몫이고, 여기서는 칸 이름만 가리킨다.
@@ -808,3 +808,39 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 
 - **`OliveWorkerDetached`:** 실행기 파드는 준비됐는데 감독에 붙지 못했거나 정책이 다르다. 감독 로그의 `worker_executors` 줄(`missing`, `policyMismatch`)과 `kubectl -n olive-diagnosis logs deploy/executor -c executor`를 본다.
 - **`OliveWorkerWatchMissing`:** 감독은 떠 있는데 상태 줄이 지표가 되지 않는다. 그동안 위의 두 경보는 울지 못하므로 1번으로 직접 본다. 감독 로그에 `worker_watch` 줄이 있으면 vector나 VictoriaLogs가 밀린 것이고(120초 넘게 묵은 줄은 지표가 되지 않는다), 없으면 감독 이미지가 이 줄을 내기 전 판이거나, 등록표에 활성 진단 줄이 없거나, 감독이 복원을 마치지 못한 것이다.
+
+## 8. 지표나 로그 저장소가 OOM으로 다시 떴을 때
+
+진단이 켜진 뒤 경보 `OOMKilled`의 대상이 `observability/vmsingle-0`이나 `observability/victorialogs-0`이면 본다. **올리브를 먼저 정지하고, 그때의 질의를 본 뒤에 다시 켠다.** 진단의 질의가 까닭일 수 있어서다. 관측 중계가 질의에 상한을 두지만(`docs/plans/2026-11-13-olive/diagnosis.md` 3.3) 다 막지는 못한다: 로컬 시험에서 상한 안의 지표 질의 하나가 vmsingle을 OOM으로 끝냈다(메모리 한도를 운영의 최고 사용량만큼 줄인 시험이고, 운영에서는 미확인).
+
+**무엇으로 아나.** 시간은 2026-12-25에 로컬에서 운영과 같은 이미지와 경보 규칙을 띄우고 저장소를 강제로 끝내 잰 것이다. 운영에서는 파드가 뜨는 시간이 더 든다(추론).
+
+- **한 번 죽고 곧 다시 뜨면:** `OOMKilled`가 약 1분 30초~2분 뒤 Telegram과 봇으로 온다.
+- **vmsingle이 계속 죽어 있으면 homelab의 새 경보는 하나도 나가지 않는다.** vmalert가 모든 식을 vmsingle에 묻기 때문이다. 그때는 외부 생존 감시(healthchecks.io)의 down 알림이 약 10분 뒤에 온다(계산으로 9분 30초~11분 30초). 그 글에는 까닭이 없다.
+- **VictoriaLogs가 계속 죽어 있으면:** `TargetDown`이 6분쯤 뒤에 온다.
+- **함정: "해소됨"은 나았다는 뜻이 아니다.** vmsingle이 약 4분 넘게 죽어 있으면 울리던 경보가 거짓으로 풀린다. 되풀이해 죽는 동안에도 `OOMKilled`가 풀렸다.
+- **울리지 않는 경우:** vmsingle이 11분 멈췄다가 돌아왔을 때 `OOMKilled`는 오지 않았다. 9분 남짓~11분 멈춤이면 외부 감시까지 조용할 수 있다(계산). 앞의 `OOMKilled`가 풀리기 전에 또 죽어도 새 글이 없다. 진단의 답에 지표나 로그를 "보지 못했다"가 있으면 1번으로 직접 본다.
+
+1. **저장소를 본다(읽기):** 파드마다 재시작 수, 마지막 종료 까닭, 그 시각(UTC)이 나온다. 다시 뜬 적이 없으면 뒤의 둘은 빈칸이다.
+
+   ```bash
+   kubectl config current-context
+   kubectl -n observability get pod vmsingle-0 victorialogs-0 -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[0].restartCount} {.status.containerStatuses[0].lastState.terminated.reason} {.status.containerStatuses[0].lastState.terminated.finishedAt}{"\n"}{end}'
+   ```
+
+2. **정지한다 [쓰기]:** 5절 첫머리의 블록을 돌려 `운영 정지 끝`을 본다(`sandbox`가 함께 잠기는 함정도 같은 절). vmauth와 관측 중계는 정지 대상(`platform/olive/targets.yaml`)이 아니라 아래 로그가 남는다.
+3. **그때의 질의를 본다(읽기):** 원문은 vmauth 파드의 로그에만 있다. **vmauth 파드가 바뀌면 `kubectl logs`로 볼 수 없으므로(추론) 다시 켜기 전에 본다.** 죽은 지 두 시간이 넘었으면 `--since`를 늘린다.
+
+   ```bash
+   logs="$(kubectl -n observability logs deploy/vmauth --timestamps --since=2h)"; grep 'failed: ' <<<"$logs" | tail -20
+   logs="$(kubectl -n olive-observation logs deploy/observation-relay --since=2h)"; grep -E '"status":50[0-9]' <<<"$logs" | tail -20
+   ```
+
+   - **1번의 시각과 맞는 `failed: EOF` 줄이 답하던 중에 끊긴 질의다.** `connection refused`는 대개 저장소가 이미 죽은 뒤에 온 질의다. 질의는 `requestURI`의 `query=` 뒤에 퍼센트 인코딩으로 있고, 길면 가운데가 잘린다.
+   - Grafana의 질의와 진단의 질의가 섞여 있다. 둘째 명령이 내는 중계 기록에는 질의가 없다. 그 시각(`at`)과 길(`resource`, `metrics/query` 같은 이름)이 맞는 vmauth 줄이 진단의 것이다.
+   - **두 저장소의 로그와 Grafana에서는 찾지 않는다.** 저장소는 자기를 끝낸 질의를 적지 못하고, vector가 VictoriaLogs로 모으는 줄에서는 질의가 지워진다.
+   - **함정: 질의에는 질문에서 온 글이 섞일 수 있다.** 이슈나 PR에 원문을 붙이지 않는다.
+4. **질의가 보이지 않을 때:** 중계가 5초에 먼저 끊은 질의는 vmauth에 남지 않는다. 그때 중계의 기록은 504(`upstream_timeout`)다. 진단이 돌지 않던 때라면 다른 까닭의 OOM이다. 까닭을 모르면 정지한 채 관리자에게 알린다.
+5. **다시 켠다 [쓰기]:** 질의를 봤고 1번의 재시작 수가 더 늘지 않을 때만 5절의 풀기와 켜기를 한다.
+
+**미확인:** 1번과 3번의 명령은 시험 클러스터에서 한 번 돌렸다. 1번의 출력은 맞았고, 3번은 걸리는 줄이 없어 끊긴 질의가 실제로 어떻게 보이는지는 보지 못했다. 운영에서는 돌리지 않았다. 시간을 잰 것은 강제 종료이고, 실제 OOM 때의 경보 시각은 보지 않았다. 중계의 기록과 진단의 답은 올리브 코드로만 확인했다.
