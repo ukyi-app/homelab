@@ -616,7 +616,7 @@ M1 전이면 감독 Deployment가 아직 없어 첫 줄이 NotFound로 끝난다
   | 로그인 문제 | `authentication_failed` | 토큰이 끊긴 것으로 보고 위 1~5번을 새 토큰과 새 판으로 한다. **새 토큰으로도 같으면** 계정이나 조직이 더는 활성이 아닐 수 있다. `https://claude.ai/restricted`와 계정·조직의 상태를 본다 |
   | 로그인 문제 | `oauth_org_not_allowed` | 조직의 구독 로그인이 막혔다. 조직 관리자가 Claude Code 접근을 허용한다(그 설정이 보이지 않으면 Anthropic 지원에 묻는다). 그 뒤는 아래 "고친 뒤"대로 한다. **같은 조직의 새 토큰으로는 낫지 않는다** |
   | 로그인 문제 | `cloud_credential_error` | Claude Code가 클라우드(AWS·Google Cloud) 자격을 쓰려다 얻지 못했다. 올리브는 구독 토큰만 쓰므로 본체의 환경이나 설정이 바뀌었는지 본다 |
-  | 계정 문제 | `account_on_hold` | 계정이 묶였다. `https://claude.ai/restricted`에서 까닭을 보고 이의를 낸다. **같은 계정으로 다시 로그인하거나 토큰을 바꿔도 풀리지 않는다** |
+  | 계정 문제 | `account_on_hold` | 계정이 묶였다. 계정 확인을 요구하는 오류(`verification_required`)도 이 이름으로 온다. `https://claude.ai/restricted`에서 까닭을 보고 이의를 낸다. **같은 계정으로 다시 로그인하거나 토큰을 바꿔도 풀리지 않는다** |
   | 계정 문제 | `billing_error` | 구독의 결제 상태를 본다 |
 
 - **까닭이 바뀌면** 옛 까닭의 해소와 새 까닭의 발생이 함께 온다(늦으면 5분 뒤). 옛 까닭이 고쳐졌다는 뜻이 아니라 마지막 턴의 까닭이 달라졌다는 뜻이다.
