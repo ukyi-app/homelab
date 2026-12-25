@@ -236,20 +236,16 @@ jobs:
           path: ${{ runner.temp }}/ci-tools
           key: ${{ steps.tools-cache.outputs.cache-primary-key }}
 
-      # bun run ci도 GitHub에서 익명으로 받는 것이 있다: provider(registry가 github.com 릴리스 주소를 준다)와
-      # kubeconform 스키마(raw.githubusercontent.com, tools/ci/render.ts). 도구 캐시만 두면 장애 때 여기서 멈춘다.
+      # bun run ci도 GitHub에서 익명으로 받는 것이 있다: provider(registry가 github.com 릴리스 주소를 준다). 도구 캐시만 두면 장애 때 여기서 멈춘다.
       # provider는 Terraform이 .terraform.lock.hcl 해시와 맞을 때만 캐시에서 쓴다(-lockfile=readonly, Terraform 문서
-      # provider plugin cache). 스키마는 커밋 SHA로 고정한 주소의 내용이고 검증 장치가 없어, main 범위에 쓸 수 있는
-      # 신뢰 트리거(push)와 그 PR 자신만 이 캐시를 만든다는 범위 규칙에 기댄다.
+      # provider plugin cache). kubeconform 스키마와 Argo CD install.yaml은 저장소에 있어 받지 않는다(tools/ci/upstream.ts).
       # restore-keys를 두지 않는다. provider 캐시는 옛 버전을 지우지 않아(Terraform 문서) 이어 받으면 계속 쌓인다.
       - name: Restore check downloads
         id: deps-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ${{ runner.temp }}/tf-plugins
-            ${{ runner.temp }}/kubeconform-cache
-          key: ci-deps-${{ hashFiles('infra/*/.terraform.lock.hcl', 'tools/ci/render.ts', '.tool-versions') }}
+          path: ${{ runner.temp }}/tf-plugins
+          key: ci-deps-${{ hashFiles('infra/*/.terraform.lock.hcl', '.tool-versions') }}
 
       - name: bun run ci
         # npm 패키지(실행 의존성 @clack/prompts, devDependencies typescript·@types/bun)는 bun run ci의 npm deps 단계가
@@ -257,12 +253,11 @@ jobs:
         # bun install --frozen-lockfile --ignore-scripts라 bun.lock의 무결성 해시와 다른 내용이나 설치 스크립트는 돌지 않는다.
         # npm 패키지는 캐시하지 않는다(registry.npmjs.org라 GitHub 장애와 무관, 매 실행 받고 해시로 확인).
         # provider는 Terraform registry에서 받고 .terraform.lock.hcl 해시로 확인한다(-lockfile=readonly).
-        # 두 캐시 경로는 위 Restore check downloads의 path와 같다. tools/ci가 이 환경 변수를 읽는다.
+        # 캐시 경로는 위 Restore check downloads의 path와 같다. tools/ci가 이 환경 변수를 읽는다.
         env:
           TF_PLUGIN_CACHE_DIR: ${{ runner.temp }}/tf-plugins
-          KUBECONFORM_CACHE: ${{ runner.temp }}/kubeconform-cache
         run: |
-          mkdir -p "$TF_PLUGIN_CACHE_DIR" "$KUBECONFORM_CACHE"
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
           bun run ci
 
       # bun run ci가 통과한 실행만 저장한다(if의 기본 success()). 중간에 멈춘 실행의 빈 캐시가 정확한 key를 차지하면
@@ -271,7 +266,5 @@ jobs:
         if: steps.deps-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ${{ runner.temp }}/tf-plugins
-            ${{ runner.temp }}/kubeconform-cache
+          path: ${{ runner.temp }}/tf-plugins
           key: ${{ steps.deps-cache.outputs.cache-primary-key }}

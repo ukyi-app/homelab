@@ -10,9 +10,10 @@
 // 3. 위에서 안 다룬 추적 kustomization도 모두 build한다(꺼진 구성 요소도 깨지지 않게).
 // 4. 차트의 시험 values(platform/charts/<차트>/ci/*.yaml)로 렌더한다. 공유 차트 PR은 어느 앱에도 바로 적용되지 않으므로
 //    이것이 그 PR의 렌더 검사다(설계 C.4.5).
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, effectiveSources, gitFiles, parseAll, run, sameRepo, tempDir, toolVersion } from "./lib";
+import { UPSTREAM, UPSTREAM_UPDATE, schemaLocations, upstreamFiles } from "./upstream";
 
 export type Rendered = { origin: string; text: string };
 // valueFiles: Application source의 렌더가 Helm에 넘긴 저장소 값 파일(helm.valueFiles를 푼 경로, 저장소 기준). 시험용으로 얹은 값은 들지 않는다.
@@ -22,7 +23,7 @@ export type RenderResult = { targets: Rendered[]; docs: Doc[]; violations: Viola
 const SOURCE_KEYS = new Set(["repoURL", "targetRevision", "path", "helm", "ref"]);
 const HELM_KEYS = new Set(["valuesObject", "valueFiles", "releaseName"]);
 // Kustomize가 찾는 파일 이름 셋(kustomize의 konfig.RecognizedKustomizationFileNames).
-const KUSTOMIZATION_FILES = ["kustomization.yaml", "kustomization.yml", "Kustomization"];
+export const KUSTOMIZATION_FILES = ["kustomization.yaml", "kustomization.yml", "Kustomization"];
 
 export function kubeVersion(): string {
   return toolVersion("kubectl");
@@ -40,17 +41,35 @@ export function helmTemplate(release: string, chartDir: string, namespace: strin
   return { ok: r.code === 0, out: r.code === 0 ? r.stdout : r.stderr || r.stdout };
 }
 
-// install.yaml 같은 원격 base는 네트워크가 잠깐 끊겨도 필수 검사가 빨개지지 않게 몇 번 다시 시도한다.
-function kustomizeBuild(dir: string): { ok: boolean; out: string } {
-  let last = "";
-  for (let i = 0; i < 3; i++) {
-    const r = run(["kustomize", "build", dir]);
-    if (r.code === 0) return { ok: true, out: r.stdout };
-    last = r.stderr || r.stdout;
-    if (!/(dial|timeout|TLS|EOF|connection|50[0-9])/i.test(last)) break;
-    Bun.sleepSync(2000 * (i + 1));
+// dir의 kustomization과, resources 가운데 저장소에 파일이 없는 항목(원격 base).
+export function readKustomization(dir: string): { file: string; doc: Record<string, any>; remote: string[] } {
+  const file = KUSTOMIZATION_FILES.find((f) => existsSync(join(ROOT, dir, f)));
+  if (!file) throw new Error(`${dir}에 kustomization이 없다`);
+  const doc = Bun.YAML.parse(readFileSync(join(ROOT, dir, file), "utf8")) as Record<string, any>;
+  return { file, doc, remote: (doc.resources ?? []).filter((r: string) => !existsSync(join(ROOT, dir, r))) };
+}
+
+// 원격 base는 저장소의 묶음(upstream.ts)에서 읽는다. kustomize에 주소를 넘기면 렌더마다 바깥에서 받고, 그 요청 하나가 실패하면
+// 이 렌더를 함께 쓰는 단계가 모두 실패한다. 추적 파일을 임시 폴더에 옮기고 그 주소만 파일 이름으로 바꾼 kustomization으로 build한다.
+export function kustomizeBuild(dir: string): { ok: boolean; out: string } {
+  const { file, doc, remote } = readKustomization(dir);
+  let target = dir;
+  if (remote.length > 0) {
+    const files = upstreamFiles();
+    const missing = remote.filter((r) => !r.startsWith(UPSTREAM) || !Object.hasOwn(files, r.slice(UPSTREAM.length)));
+    if (missing.length > 0) return { ok: false, out: `resources가 저장소에도 업스트림 묶음에도 없다: ${missing.join(", ")} (${UPSTREAM}의 파일이면 ${UPSTREAM_UPDATE}로 묶음에 더한다)` };
+    target = tempDir("kustomize");
+    for (const f of gitFiles(`${dir}/`)) {
+      const dst = join(target, relative(dir, f));
+      mkdirSync(dirname(dst), { recursive: true });
+      cpSync(join(ROOT, f), dst);
+    }
+    const local = new Map(remote.map((r, i) => [r, `upstream-${i}.yaml`]));
+    for (const [r, name] of local) writeFileSync(join(target, name), files[r.slice(UPSTREAM.length)]);
+    writeFileSync(join(target, file), JSON.stringify({ ...doc, resources: doc.resources.map((r: string) => local.get(r) ?? r) }));
   }
-  return { ok: false, out: last };
+  const r = run(["kustomize", "build", target]);
+  return { ok: r.code === 0, out: r.code === 0 ? r.stdout : r.stderr || r.stdout };
 }
 
 function isKustomizeDir(dir: string): boolean {
@@ -465,7 +484,7 @@ export function parseRendered(origin: string, text: string, ns?: string): { docs
 }
 
 // 렌더 결과 캐시. 같은 차트·값이면 결과가 같으므로 켠 렌더와 끈 렌더(tools/ci/switch.ts)가 함께 쓴다.
-// kustomize 원격 base(argocd install.yaml)를 두 번 받지 않는다. 기본 렌더 결과도 한 번만 만든다.
+// 기본 렌더 결과도 한 번만 만든다.
 const cache = new Map<string, { ok: boolean; out: string }>();
 let defaultResult: RenderResult | undefined;
 
@@ -837,22 +856,11 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
   return res;
 }
 
-// 렌더 결과를 파일로 써서 kubeconform에 넘긴다. 스키마는 커밋 SHA로 고정한 주소에서 받는다(태그·브랜치는 움직인다).
-// CRD 스키마가 없는 kind는 실패로 둔다. 빠뜨리면 CRD 오타가 초록으로 지나간다. 건너뛰는 kind는 없다.
-// 이 커밋에 .tool-versions kubectl 판의 디렉터리(v<판>-standalone-strict)가 있어야 한다. 없으면 모든 리소스가
-// 스키마를 못 찾아 실패한다. kubectl을 올릴 때 이 저장소에 그 판이 생긴 뒤의 커밋으로 함께 옮긴다.
-const K8S_SCHEMAS =
-  "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/8f3a9bddccbbf525cf0ec3580f752659011e1fa8/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json";
-// standalone 묶음에 없는 kind(CustomResourceDefinition)만 $ref를 쓰는 묶음에서 찾는다. 같은 커밋이다.
-const K8S_SCHEMAS_REFS =
-  "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/8f3a9bddccbbf525cf0ec3580f752659011e1fa8/{{.NormalizedKubernetesVersion}}/{{.ResourceKind}}{{.KindSuffix}}.json";
-const CRD_SCHEMAS =
-  "https://raw.githubusercontent.com/datreeio/CRDs-catalog/501527ab9c40c827144c8f45945b25a023e344ce/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json";
-
+// 렌더 결과를 파일로 써서 kubeconform에 넘긴다. 스키마는 저장소의 묶음(upstream.ts)만 읽는다. 주소를 넘기지 않으므로 바깥에서 받지 않는다.
+// 스키마가 없는 kind는 실패로 둔다. 빠뜨리면 CRD 오타가 초록으로 지나간다. 건너뛰는 kind는 없다.
 export function kubeconform(targets: Rendered[]): Violation[] {
   const dir = tempDir("kubeconform");
   targets.forEach((t, i) => writeFileSync(join(dir, `${String(i).padStart(3, "0")}.yaml`), t.text));
-  const cacheDir = process.env.KUBECONFORM_CACHE ?? tempDir("kubeconform-cache");
   const r = run([
     "kubeconform",
     "-strict",
@@ -861,15 +869,7 @@ export function kubeconform(targets: Rendered[]): Violation[] {
     "json",
     "-kubernetes-version",
     kubeVersion(),
-    "-cache",
-    cacheDir,
-
-    "-schema-location",
-    K8S_SCHEMAS,
-    "-schema-location",
-    CRD_SCHEMAS,
-    "-schema-location",
-    K8S_SCHEMAS_REFS,
+    ...schemaLocations().flatMap((l) => ["-schema-location", l]),
     dir,
   ]);
   const out: Violation[] = [];
@@ -883,7 +883,8 @@ export function kubeconform(targets: Rendered[]): Violation[] {
     if (res.status === "statusValid") continue;
     const idx = Number(String(res.filename).match(/(\d+)\.yaml$/)?.[1]);
     const origin = targets[idx]?.origin ?? res.filename;
-    out.push({ rule: "kubeconform", where: `${origin} ${res.kind}/${res.name}`, message: `${res.status}: ${res.msg}` });
+    const hint = String(res.msg).startsWith("could not find schema") ? ` (새 kind·apiVersion이면 ${UPSTREAM_UPDATE}로 묶음에 더한다)` : "";
+    out.push({ rule: "kubeconform", where: `${origin} ${res.kind}/${res.name}`, message: `${res.status}: ${res.msg}${hint}` });
   }
   const summary = report.summary ?? {};
   console.log(`kubeconform: valid ${summary.valid ?? 0}, invalid ${summary.invalid ?? 0}, errors ${summary.errors ?? 0}, skipped ${summary.skipped ?? 0}`);

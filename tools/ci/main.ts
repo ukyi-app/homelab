@@ -19,8 +19,9 @@ import { checkModelHostValues, checkModelRelay, checkModelRelayFixtures } from "
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
 import { FRONT_SWITCHES_OFF, checkOliveFixtures, checkOliveIsolation, checkOliveTargets, frontDoorLive, oliveInput, renderFrontDoorText, renderedValueFiles } from "./olive";
 import { checkAll, checkAppNames, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, imageMarkers, readTailnetPolicy, renovateDocker } from "./policy";
-import { appKeysError, helmTemplate, kubeconform, loadValues, parseRendered, pathAtRevision, renderAll } from "./render";
+import { appKeysError, helmTemplate, kubeconform, kustomizeBuild, loadValues, parseRendered, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
+import { checkUpstreamCases } from "./upstream";
 import { HELM_YAML_FILES, type Reader, type YamlFile, checkValuesYaml, yamlDiffs } from "./values-yaml";
 import { FRONT_RAW, FRONT_RAW_CLUSTERS, FRONT_RAW_ENV_CM, FRONT_RAW_SC, checkVolumes, claimMountErrors } from "./volume";
 import { RULES, checkActionFile, checkBunPins, checkWorkflow, checkWorkflows } from "./workflow-guard";
@@ -695,6 +696,38 @@ const steps: Step[] = [
       for (const s of r.skipped) console.log(`외부 차트(렌더하지 않음): ${s}`);
       // checkOliveIsolation은 전체 렌더에서 본다. 다른 차트가 올리브 ns에 워크로드를 두거나 올리브 SA를 묶어도 걸린다.
       return [...r.violations, ...checkAll(r.docs), ...checkOliveIsolation(r.docs), ...checkSecretPaths(r.docs), ...checkPgAclOrder(r.docs), ...checkVolumes(r.docs), ...kubeconform(r.targets)];
+    },
+  },
+  {
+    name: "schema fixtures",
+    // 위 단계의 스키마 검사가 틀린 매니페스트와 스키마 없는 kind를 거절하는지(tools/ci/fixtures/schemas/*.yaml), 저장소의 업스트림 묶음이
+    // 목록과 어긋나거나 원격 base가 묶음에 없으면 멈추는지(tools/ci/upstream.ts).
+    run: () => {
+      const out = checkUpstreamCases();
+      const remote = "tools/ci/fixtures/schemas/remote-base";
+      const built = kustomizeBuild(remote);
+      if (built.ok || !built.out.startsWith("resources가 저장소에도 업스트림 묶음에도 없다")) out.push({ rule: "fixture", where: remote, message: `묶음에 없는 원격 base를 거절하지 않았다: ${built.ok ? "통과" : built.out}` });
+      const files = gitFiles(":(glob)tools/ci/fixtures/schemas/*.yaml");
+      const got = kubeconform(files.map((f) => ({ origin: f, text: readText(f) })));
+      const expects = { pass: 0, fail: 0 };
+      for (const f of files) {
+        const text = readText(f);
+        const expect = header(text, "expect");
+        const match = header(text, "match");
+        if ((expect !== "pass" && expect !== "fail") || (expect === "fail") !== (match !== undefined)) {
+          out.push({ rule: "fixture", where: f, message: "머리 주석 # expect: pass 또는 # expect: fail과 # match:(기대 오류 문구 일부)가 필요하다" });
+          continue;
+        }
+        expects[expect]++;
+        const mine = got.filter((v) => v.where.startsWith(`${f} `)).map((v) => v.message);
+        const ok = match === undefined ? mine.length === 0 : mine.length === 1 && mine[0].includes(match);
+        if (!ok) out.push({ rule: "fixture", where: f, message: `기대 ${match ?? "통과"}, 결과 ${mine.join("; ") || "통과"}` });
+      }
+      // 리소스가 아닌 실패(묶음을 읽지 못함, 출력을 읽지 못함)는 어느 fixture에도 걸리지 않으므로 그대로 올린다.
+      out.push(...got.filter((v) => !files.some((f) => v.where.startsWith(`${f} `))));
+      if (expects.pass === 0 || expects.fail === 0) out.push({ rule: "fixture", where: "tools/ci/fixtures/schemas", message: "대조군이나 음성 fixture가 없다" });
+      console.log(`schema fixture ${files.length}개`);
+      return out;
     },
   },
   {
