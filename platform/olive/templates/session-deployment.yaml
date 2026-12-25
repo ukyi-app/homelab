@@ -61,6 +61,9 @@ spec:
               mountPath: /opt/olive-agent
             - name: olive-generation
               mountPath: /opt/olive-generation
+            - name: role-shm
+              mountPath: /dev/shm
+              readOnly: true
         # 고정 hc·Claude Code를 받아 크기·sha256을 대조하고, 맞는 파일만 제 이름을 갖는다. 꼴은 platform/olive-o10m templates/session.yaml의
         # fetch-hc와 같다. 파드 전체 재시작(94)에도 init부터 다시 돌지만 emptyDir은 남으므로, 그때는 남은 파일을 다시 대조만 하고 받지 않는다
         # (재시작마다 배포처에 기대지 않게). 대조가 틀리면 지우고 다시 받는다.
@@ -126,6 +129,9 @@ spec:
               mountPath: /hc
             - name: claude-bin
               mountPath: /cl
+            - name: role-shm
+              mountPath: /dev/shm
+              readOnly: true
       containers:
         - name: control
           image: {{ include "olive.image" $ }}
@@ -205,6 +211,9 @@ spec:
             - name: hc-bin
               mountPath: /opt/hc
               readOnly: true
+            - name: role-shm
+              mountPath: /dev/shm
+              readOnly: true
         # 본체. 프로브·lifecycle·ports를 두지 않는다(kubelet이 이 컨테이너 안에서 무엇도 실행하지 않게, D-74와 같은 이유).
         # 관리 설정은 이미지 안 /etc/claude-code다(D-256). 그 자리에 무엇도 붙이지 않는다.
         - name: body
@@ -249,6 +258,9 @@ spec:
             - name: claude-bin
               mountPath: /opt/claude
               readOnly: true
+            - name: role-shm
+              mountPath: /dev/shm
+              readOnly: true
       volumes:
         # 0444(십진 292)의 이유는 templates/executor-deployments.yaml과 같다(fsGroup 없음, 제어에만 붙음).
         - name: tls
@@ -285,6 +297,13 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
+        # /dev/shm을 덮는 빈 폴더. 이름과 꼴은 templates/executor-deployments.yaml과 같다(CI가 두 파드를 한 표로 본다).
+        # 함정: 붙이지 않은 컨테이너에는 런타임이 파드가 함께 쓰는 쓰기 가능한 /dev/shm을 준다(readOnlyRootFilesystem이 막지 않는다).
+        # 파드 전체 재시작(94)에도 그 내용은 남고 지우는 코드가 없어, 본체가 쓴 파일이 제어와 다음 세션에 보인다.
+        - name: role-shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
         # 소켓 파일과 실행마다의 하위 폴더만 두는 자리.
         - name: relay
           emptyDir:
