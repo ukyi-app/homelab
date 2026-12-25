@@ -219,6 +219,23 @@ transforms:
         field: refused
         namespace: olive_session
         name: model_token_refused
+  # 토큰 확인이 토큰의 상태를 알려 주고 있는가. 모름이면 0, 다른 판정이면 1이다. Claude Code의 로그 꼴이 바뀌면 확인은 모름만 내고 위 지표는 조용히 끊긴다.
+  olive_known_checks:
+    type: remap
+    inputs: [olive_auth_checks]
+    drop_on_error: true
+    drop_on_abort: true
+    source: |
+      known = if .verdict == "모름" { 0 } else { 1 }
+      . = {"timestamp": .timestamp, "known": known}
+  olive_known_metrics:
+    type: log_to_metric
+    inputs: [olive_known_checks]
+    metrics:
+      - type: gauge
+        field: known
+        namespace: olive_session
+        name: model_check_known
   # 세션 제어가 까닭을 모르는 채 멈춘 본체를 확인하고 남기는 두 줄(경보: …)을 지표로 바꾼다. 경보는 vmalert/rules/olive-session.yaml이다.
   # 줄 하나가 두 상태의 값을 모두 새로 쓴다. 본체의 턴이 정상으로 끝나면 둘 다 0이다: 모델까지 갔다 온 것이 다시 답할 수 있다는 증거다.
   # 함정: 제어의 "세션 입력 …: inserted"는 회복의 증거가 아니다. 넣지 않고 답할 수 없다는 글만 낸 말에도 같은 줄이 남는다.
@@ -276,7 +293,7 @@ sinks:
       _stream_fields: namespace,pod,container,stream
   metrics:
     type: prometheus_exporter
-    inputs: [internal, olive_metrics, olive_turn_metrics, olive_token_metrics, olive_stall_metrics]
+    inputs: [internal, olive_metrics, olive_turn_metrics, olive_token_metrics, olive_known_metrics, olive_stall_metrics]
     address: 0.0.0.0:9598
     # 새 값이 이 시간 동안 없는 지표를 지운다. 지우는 일도 이 간격으로 돌아 감독의 줄이 끊기면 60~120초 뒤에 지표가 사라진다.
     # 줄이 약 61초마다 와서 그 사이에 지표가 잠깐 빠질 수 있지만 경보 규칙의 5분 창이 잇는다. 늘리면 옛 값이 남아 OliveWorkerWatchMissing이 늦는다.

@@ -26,6 +26,9 @@ route:
         # 멈춤 하나에 글 하나다. 고친 뒤에도 정상 턴이 올 때까지 우는 경보라, 되풀이하면 이미 본 멈춤이 새 멈춤처럼 읽힌다. 위 함정이 여기에도 맞다.
         - matchers: ['alertname="OliveSessionStalled"']
           repeat_interval: 120h
+        # 급하지 않고, 고치는 길이 olive 이미지를 새로 내는 것이라 며칠 갈 수 있다. 위 함정이 여기에도 맞다.
+        - matchers: ['alertname="OliveModelCheckUnknown"']
+          repeat_interval: 120h
     # 봇(설계 C.8, T16b). 두 route는 함께 둔다. continue: true는 다음 형제 route를 계속 검사하게 할 뿐,
     # 일치한 자식이 있으면 부모 receiver(telegram)로는 보내지 않는다. Telegram 형제 route가 없으면 warning·critical이
     # 봇에만 가고, 봇이 멈추면 아무 데도 안 온다(D-10). tools/ci/alerting.ts가 route 결과를 시험한다.

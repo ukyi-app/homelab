@@ -497,3 +497,158 @@ tests:
         groupname: olive-model
         alertname: OliveModelTokenRefused
         exp_alerts: *refused
+
+  # OliveModelCheckUnknown. 아는 줄이 없을 때의 모름은 세 시간마다 한 줄이다(180분에 두 표본).
+  - name: 모름이 세 시간마다 이어지면 8시간 뒤에 울고, 다른 판정이 한 번 오면 풀린다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x960"
+      - series: 'olive_session_model_check_known{instance="homelab", job="vector", namespace="observability"}'
+        values: "1 1 _x178 0 0 _x178 0 0 _x178 0 0 _x178 0 0 _x178 1 1 _x58"
+    alert_rule_test:
+      - eval_time: 180m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+      - eval_time: 659m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+      - eval_time: 661m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: &unknown
+          - exp_labels:
+              severity: info
+              olive_self: "true"
+            exp_annotations:
+              summary: 올리브의 모델 토큰이 끊겨도 알 수 없는 상태다. 토큰 확인의 결과가 8시간 넘게 모름이다
+              description: 본체의 토큰 확인이 8시간 넘게 이어서 모름이다. 올리브가 답하지 못한다는 뜻은 아니지만, 그동안 토큰이 끊겨도 OliveModelTokenRefused는 울지 못한다. kubectl -n olive-session logs deploy/session -c body의 "모델 인증 확인" 줄을 본다. 정책과 설정이 둘 다 모름이면 Claude Code의 판이 바뀌어 로그 꼴이 달라졌을 수 있고, 403이나 5xx, 망 오류면 요청이 막힌 것이다. 할 일은 런북 4절에 있다. 정상이나 의심, 끊김이 한 번 나오면 풀린다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+      - eval_time: 899m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: *unknown
+      - eval_time: 900m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+
+  - name: 이어지는 모름 사이에 세션이 새로 떠 여섯 시간 가까이 비어도 이어서 센다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x960"
+      - series: 'olive_session_model_check_known{instance="homelab", job="vector", namespace="observability"}'
+        values: "0 0 _x355 0 0 _x598"
+    alert_rule_test:
+      - eval_time: 479m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+      - eval_time: 481m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: *unknown
+      - eval_time: 700m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: *unknown
+
+  - name: 모름 한 줄 뒤에 줄이 끊기면 울지 않는다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x1500"
+      - series: 'olive_session_model_check_known{instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 0 0 _x1488"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+      - eval_time: 420m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+      - eval_time: 500m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+      - eval_time: 1499m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+
+  - name: 한 시간마다 오는 모름 사이에 정상이 끼면 처음부터 센다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x960"
+      - series: 'olive_session_model_check_known{instance="homelab", job="vector", namespace="observability"}'
+        values: "0 0 _x58 0 0 _x58 0 0 _x58 0 0 _x58 0 0 _x58 0 0 _x58 0 0 _x58 1 1 _x58 0 0 _x58 0 0 _x58 0 0 _x58 0 0 _x58 0 0 _x58 0 0 _x58 0 0 _x58 0 0 _x58 "
+    alert_rule_test:
+      - eval_time: 419m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+      - eval_time: 500m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+      - eval_time: 900m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+
+  - name: 의심과 끊김은 아는 판정이라 울지 않는다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x700"
+      - series: 'olive_session_model_check_known{instance="homelab", job="vector", namespace="observability"}'
+        values: "1 1 _x58 1 1 _x58 1 1 _x58 1 1 _x58 1 1 _x58 1 1 _x58 1 1 _x58 1 1 _x58 1 1 _x58 1 1 _x58 1 1 _x58 "
+    alert_rule_test:
+      - eval_time: 500m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+      - eval_time: 650m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+
+  - name: 확인 줄을 내지 않는 본체 이미지에서는 조용하다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x960"
+      - series: 'olive_session_model_auth_failed{kind="login", reason="authentication_failed", instance="homelab", job="vector", namespace="observability"}'
+        values: "0 0 _x958"
+    alert_rule_test:
+      - eval_time: 500m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+      - eval_time: 959m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+
+  - name: 가짜 자격 표식이 있으면 모름이 이어져도 조용하다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true", annotation_homelab_ukyi_app_olive_model_credential="fake"}'
+        values: "1x960"
+      - series: 'olive_session_model_check_known{instance="homelab", job="vector", namespace="observability"}'
+        values: "0 0 _x178 0 0 _x178 0 0 _x178 0 0 _x178 0 0 _x178 "
+    alert_rule_test:
+      - eval_time: 500m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+      - eval_time: 899m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []

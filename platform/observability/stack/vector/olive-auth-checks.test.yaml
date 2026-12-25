@@ -244,3 +244,79 @@ tests:
           . = {"namespace": "olive-session", "container": "body"}
           .message = "olive body-init: 모델 인증 확인: 끊김(이어진 401 2차례, 정책 401, 설정 401)"
     no_outputs_from: [olive_auth_checks]
+  # 여기부터는 확인이 토큰의 상태를 알려 주는지다. 모름만 0이다.
+  - name: 아는 줄이 없는 모름은 확인이 0
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 모름(이어진 401 0차례, 정책 모름, 설정 모름)"
+    outputs:
+      - extract_from: olive_known_metrics
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!([.namespace, .name, .kind, .type], ["olive_session", "model_check_known", "absolute", "gauge"])
+              assert!(!exists(.tags))
+              assert_eq!(.gauge.value, 0.0)
+  - name: 403뿐인 모름도 확인이 0
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 모름(이어진 401 0차례, 정책 403, 설정 403)"
+    outputs:
+      - extract_from: olive_known_metrics
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!([.namespace, .name, .kind, .type], ["olive_session", "model_check_known", "absolute", "gauge"])
+              assert!(!exists(.tags))
+              assert_eq!(.gauge.value, 0.0)
+  - name: 정상은 확인이 1
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 정상(이어진 401 0차례, 정책 성공, 설정 모름)"
+    outputs:
+      - extract_from: olive_known_metrics
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!([.namespace, .name, .kind, .type], ["olive_session", "model_check_known", "absolute", "gauge"])
+              assert!(!exists(.tags))
+              assert_eq!(.gauge.value, 1.0)
+  - name: 의심은 확인이 1
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 의심(이어진 401 1차례, 정책 401, 설정 모름)"
+    outputs:
+      - extract_from: olive_known_metrics
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!([.namespace, .name, .kind, .type], ["olive_session", "model_check_known", "absolute", "gauge"])
+              assert!(!exists(.tags))
+              assert_eq!(.gauge.value, 1.0)
+  - name: 끊김은 확인이 1
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 끊김(이어진 401 2차례, 정책 401, 설정 401)"
+    outputs:
+      - extract_from: olive_known_metrics
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!([.namespace, .name, .kind, .type], ["olive_session", "model_check_known", "absolute", "gauge"])
+              assert!(!exists(.tags))
+              assert_eq!(.gauge.value, 1.0)

@@ -29,7 +29,7 @@ const OLIVE_AUTH_KINDS: Record<string, string> = {
   billing_error: "account",
 };
 // 모델 자격을 보는 경보. 자격이 가짜인 클러스터에서는 모두 빠져야 한다.
-const OLIVE_CREDENTIAL_ALERTS = ["OliveModelAuthFailed", "OliveModelTokenRefused"];
+const OLIVE_CREDENTIAL_ALERTS = ["OliveModelAuthFailed", "OliveModelTokenRefused", "OliveModelCheckUnknown"];
 // 토큰이 끊겼는지를 말해 주는 판정. 의심이나 모름을 더하면 0으로 바뀌어 울던 경보가 거짓으로 풀린다.
 const OLIVE_TOKEN_VERDICTS = ["정상", "끊김"];
 // 까닭 모를 멈춤의 종류. 경보 글은 blocked가 아니면 모두 error로 적는다.
@@ -171,6 +171,7 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
   for (const w of OLIVE_TOKEN_VERDICTS) if (!verdicts.includes(w)) bad(`olive_token_checks가 받는 판정에 ${w}이 빠졌다(${VECTOR_FILE})`);
   for (const g of verdicts) if (!OLIVE_TOKEN_VERDICTS.includes(g)) bad(`olive_token_checks가 받는 판정 ${g}은 토큰이 끊겼는지 말해 주지 않는다(${VECTOR_FILE})`);
   if ((transforms.olive_token_metrics?.inputs ?? []).join() !== "olive_token_checks") bad(`olive_token_metrics의 inputs는 olive_token_checks 하나여야 한다(${VECTOR_FILE})`);
+  if ((transforms.olive_known_checks?.inputs ?? []).join() !== "olive_auth_checks") bad(`olive_known_checks의 inputs는 olive_auth_checks 하나여야 한다(${VECTOR_FILE})`);
 
   // 멈춤을 푸는 정상 턴의 꼴은 olive_turns와 olive_stalls에 따로 있다. 갈라지면 턴이 정상으로 끝나도 멈춤 경보가 풀리지 않는다.
   const turnTail = (name: string) => /\(\?:턴의 시작을.*\$(?=')/.exec(transforms[name]?.source ?? "")?.[0];
@@ -335,6 +336,7 @@ export function checkAlerting(): Violation[] {
     [["alertname=OliveModelAuthFailed", "severity=warning", "olive_self=true"], "telegram"],
     [["alertname=OliveModelTokenRefused", "severity=warning", "olive_self=true"], "telegram"],
     [["alertname=OliveSessionStalled", "severity=warning", "olive_self=true"], "telegram"],
+    [["alertname=OliveModelCheckUnknown", "severity=info", "olive_self=true"], "telegram"],
     // 라벨 값이 다르면 올리브 route에 들지 않는다.
     [["alertname=OliveDownWhileEnabled", "severity=warning", "olive_self=false"], "bot,telegram"],
   ];
