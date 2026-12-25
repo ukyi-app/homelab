@@ -78,6 +78,16 @@ transforms:
             why = replace_with(why, r'[A-Za-z0-9_]+') -> |word| {
               if !includes(frame, word.string) && !match(word.string, r'^[0-9]{1,3}(?:ms|s)?$') && contains(args, word.string, case_sensitive: false) { "" } else { word.string }
             }
+            # 저장소는 POST가 아닌 요청의 본문으로 온 질의를 요청 주소에 옮겨 적지 않는다. 견줄 글이 없으므로, 질의를 읽는 코드가 낸 까닭은 질의를 다시 적지 않는 꼴만 남긴다.
+            # 이 목록에 없는 꼴은 질의와 상관없어도 지워진다. 따옴표 속은 위에서 이미 비워 ""로 맞춘다.
+            asked = parse_query_string(raw)
+            if match(head, r'/app/v[lm]select/') && is_nullish(asked.query) && is_nullish(asked."match[]") && !match_any(why, [
+              r'^(?:error when (?:executing query=""|exporting data) (?:for|on the time range) \([a-z0-9=, -]+\): )?(?:cannot (?:(?:evaluate|execute|fetch data for|fetch time series for|obtain values for label) ""|obtain (?:labels|tsdb stats|series count)): )*(?:cannot find metric names: failed to search metric names in indexDB "": )?(?:couldn.t start executing the request in \d|context error (?:before starting|during) |request timeout reached: \d|cannot select more than -search\.|too many points for the given start=\d|the number of matching timeseries exceeds \d)',
+              r'^the request couldn.t be executed in \d',
+              r'^(?:missing `match\[\]` arg|`query` arg cannot be empty|missing .field. query arg)$',
+            ]) {
+              why = "[reason removed: no query in the request URI]"
+            }
             # 이스케이프로 적은 글은 저장소가 풀어서 적으므로 요청의 글과 견줄 수 없다.
             if match(args, r'\\[xuU0-7]') { why = "[reason removed: escaped query]" }
             kept = (string(failed.lead) ?? "") + "?[query removed]; " + why

@@ -1116,6 +1116,203 @@ tests:
           - type: vrl
             source: |
               assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'info' + "\t" + s'VictoriaLogs/app/vlselect/main.go:308' + "\t" + s'client has canceled the pending request after 0.300 seconds: remoteAddr="192.0.2.10:40000", requestURI: "/select/logsql/query?[query removed]"')
+  # 지우는 줄: 본문으로 온 질의. 저장소는 POST의 본문만 요청 주소에 붙여 적고, PUT·PATCH의 본문과 GET의 multipart 본문은 주소에 적지 않는다.
+  - name: 주소와 POST 본문에 질의가 둘 다 있으면 둘 다 견준다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?query=*&query=%2A+%7C+offset+sinbal; cannot parse `query` arg [* | offset sinbal]: cannot parse "offset" pipe: cannot parse ' + "'" + s'offset sinbal' + "'" + s': cannot parse "sinbal" as unsigned integer: strconv.ParseUint: parsing "sinbal": invalid syntax; context: [* | offset sinbal]'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?[query removed]; cannot parse `query` arg []: cannot parse "" pipe: cannot parse ' + "'" + s' ' + "'" + s': cannot parse "" as unsigned integer: strconv.ParseUint: parsing "": invalid syntax; context: []')
+  - name: 주소에 없는 vmsingle의 질의는 까닭까지 지운다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query; error when executing query="WITH (sinbal = 1, sinbal = 2) sinbal" for (time=1798166845406, step=300000): duplicate `with` arg name for: &{sinbal [] %!s(*metricsql.NumberExpr=&{2 2})}; previous one: sinbal = 1; unparsed data: ") sinbal"'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query?[query removed]; [reason removed: no query in the request URI]')
+  - name: 주소에 없는 VictoriaLogs의 질의는 까닭까지 지운다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query; cannot parse `query` arg [* | offset sinbal]: cannot parse "offset" pipe: cannot parse ' + "'" + s'offset sinbal' + "'" + s': cannot parse "sinbal" as unsigned integer: strconv.ParseUint: parsing "sinbal": invalid syntax; context: [* | offset sinbal]'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?[query removed]; [reason removed: no query in the request URI]')
+  - name: 주소에 다른 인자만 있으면 까닭까지 지운다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query?step=60s; error when executing query="WITH (sinbal = 1, sinbal = 2) sinbal" for (time=1798166845406, step=300000): duplicate `with` arg name for: &{sinbal [] %!s(*metricsql.NumberExpr=&{2 2})}; previous one: sinbal = 1; unparsed data: ") sinbal"'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query?[query removed]; [reason removed: no query in the request URI]')
+  - name: 주소의 질의가 비어 있으면 까닭까지 지운다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query?query=; error when executing query="WITH (sinbal = 1, sinbal = 2) sinbal" for (time=1798166845406, step=300000): duplicate `with` arg name for: &{sinbal [] %!s(*metricsql.NumberExpr=&{2 2})}; previous one: sinbal = 1; unparsed data: ") sinbal"'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query?[query removed]; [reason removed: no query in the request URI]')
+  - name: 주소에 없는 시계열 고르개는 까닭까지 지운다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:231' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/series; cannot parse matches[]=sinbal{a=: StringExpr: unexpected token ""; want "string"; unparsed data: ""'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:231' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/series?[query removed]; [reason removed: no query in the request URI]')
+  # 그대로 두는 까닭: 주소에 질의가 없어도 질의를 다시 적지 않는 꼴
+  - name: 주소에 질의가 없어도 VictoriaLogs의 동시 질의 한도는 남는다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/main.go:320' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query; couldn' + "'" + s't start executing the request in 0.005 seconds, since -search.maxConcurrentRequests=8 concurrent requests are executed. Possible solutions: to reduce query load; to add more compute resources to the server; to increase -search.maxQueueDuration=10s'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/main.go:320' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?[query removed]; couldn' + "'" + s't start executing the request in 0.005 seconds, since -search.maxConcurrentRequests=8 concurrent requests are executed. Possible solutions: to reduce query load; to add more compute resources to the server; to increase -search.maxQueueDuration=10s')
+  - name: 주소에 질의가 없어도 vmsingle의 동시 질의 한도는 남는다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:157' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query; couldn' + "'" + s't start executing the request in 0.005 seconds, since -search.maxConcurrentRequests=8 concurrent requests are executed. Possible solutions: to reduce query load; to add more compute resources to the server; to increase -search.maxQueueDuration=10s'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:157' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query?[query removed]; couldn' + "'" + s't start executing the request in 0.005 seconds, since -search.maxConcurrentRequests=8 concurrent requests are executed. Possible solutions: to reduce query load; to add more compute resources to the server; to increase -search.maxQueueDuration=10s')
+  - name: 주소에 질의가 없어도 VictoriaLogs의 시간 초과는 남는다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/main.go:280' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query; the request couldn' + "'" + s't be executed in 5.001 seconds; possible solutions: to increase -search.maxQueryDuration=30s; to pass bigger value to ' + "'" + s'timeout' + "'" + s' query arg'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/main.go:280' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?[query removed]; the request couldn' + "'" + s't be executed in 5.001 seconds; possible solutions: to increase -search.maxQueryDuration=30s; to pass bigger value to ' + "'" + s'timeout' + "'" + s' query arg')
+  - name: 주소에 질의가 없어도 vmsingle의 시간 초과는 남는다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query; error when executing query="sum(sinbal{a=\"b\"})" for (time=1798166845406, step=300000): context error before starting the query processing: request timeout reached: 0.001 seconds (elapsed 0.004 seconds); the timeout can be adjusted with `-search.maxQueryDuration` command-line flag: context deadline exceeded'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query?[query removed]; error when executing query="" for (time=1798166845406, step=300000): context error before starting the query processing: request timeout reached: 0.001 seconds (elapsed 0.004 seconds); the timeout can be adjusted with `-search.maxQueryDuration` command-line flag: context deadline exceeded')
+  - name: 주소에 질의가 없어도 vmsingle의 표본 수 한도는 남는다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query; error when executing query="sum(sinbal)" for (time=1798166845406, step=300000): cannot evaluate "sinbal": cannot select more than -search.maxSamplesPerQuery=1000000000 samples; possible solutions: increase the -search.maxSamplesPerQuery; reduce time range for the query'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query?[query removed]; error when executing query="" for (time=1798166845406, step=300000): cannot evaluate "": cannot select more than -search.maxSamplesPerQuery=1000000000 samples; possible solutions: increase the -search.maxSamplesPerQuery; reduce time range for the query')
+  - name: 주소에 질의가 없어도 vmsingle이 계산하다 넘긴 시간은 남는다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:222' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query_range; error when executing query="count(sinbal{a=\"b\"})" on the time range (start=1798166000000, end=1798166845000, step=1000): request timeout reached: 0.060 seconds (elapsed 0.064 seconds); the timeout can be adjusted with `-search.maxQueryDuration` command-line flag: context deadline exceeded'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:222' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query_range?[query removed]; error when executing query="" on the time range (start=1798166000000, end=1798166845000, step=1000): request timeout reached: 0.060 seconds (elapsed 0.064 seconds); the timeout can be adjusted with `-search.maxQueryDuration` command-line flag: context deadline exceeded')
+  - name: 주소에 질의가 없어도 이름표 목록의 시간 초과는 남는다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:249' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/labels; cannot obtain labels: context error before starting the query processing: request timeout reached: 0.060 seconds (elapsed 0.064 seconds); the timeout can be adjusted with `-search.maxQueryDuration` command-line flag: context deadline exceeded'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:249' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/labels?[query removed]; cannot obtain labels: context error before starting the query processing: request timeout reached: 0.060 seconds (elapsed 0.064 seconds); the timeout can be adjusted with `-search.maxQueryDuration` command-line flag: context deadline exceeded')
+  - name: 질의를 빠뜨린 요청의 까닭은 남는다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query; `query` arg cannot be empty'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?[query removed]; `query` arg cannot be empty')
+  - name: 질의를 읽지 않는 코드의 까닭은 남는다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/lib/httpserver/httpserver.go:421' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/nope; unsupported path requested: "/api/v1/nope"'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/lib/httpserver/httpserver.go:421' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/nope?[query removed]; unsupported path requested: ""')
   # 지우는 줄: vmauth
   - name: vmauth가 VictoriaLogs에 닿지 못한 줄은 뒤쪽 주소의 인자도 지운다
     inputs:
