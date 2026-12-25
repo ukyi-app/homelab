@@ -7,24 +7,7 @@ import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ROOT, fmt, gitFiles } from "./lib";
 import { KUSTOMIZATION_FILES, kubeVersion, kubeconform, readKustomization, renderAll } from "./render";
-import { SCHEMA_TEMPLATES, UPSTREAM, UPSTREAM_BUNDLE, UPSTREAM_INDEX, type UpstreamFiles, formatIndex, isPinnedBase, mapRefs, pack, resolveRef, useUpstreamFiles } from "./upstream";
-
-// 없음(404)은 undefined, 받지 못함은 예외다. 섞으면 장애 때 있는 스키마를 없다고 보고 다음 자리의 것을 담는다.
-async function download(path: string): Promise<string | undefined> {
-  let last = "";
-  for (let i = 0; i < 5; i++) {
-    if (i > 0) await Bun.sleep(1000 * 2 ** i);
-    try {
-      const res = await fetch(`${UPSTREAM}${path}`, { signal: AbortSignal.timeout(60_000) });
-      if (res.status === 404) return undefined;
-      if (res.ok) return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await res.arrayBuffer());
-      last = `HTTP ${res.status}`;
-    } catch (e) {
-      last = (e as Error).message;
-    }
-  }
-  throw new Error(`받지 못했다: ${path}: ${last}`);
-}
+import { SCHEMA_TEMPLATES, UPSTREAM, UPSTREAM_BUNDLE, UPSTREAM_INDEX, type UpstreamFiles, download, formatIndex, isPinnedBase, mapRefs, pack, resolveRef, useUpstreamFiles } from "./upstream";
 
 // kubeconform이 -schema-location 틀을 채우는 규칙(kubeconform pkg/registry schemaPath)과 같다. 어긋나면 끝의 kubeconform 확인이 실패한다.
 function schemaPath(template: string, apiVersion: string, kind: string): string {

@@ -22,13 +22,14 @@ import { checkAll, checkAppNames, checkBotSlotLastWave, checkChartImages, checkI
 import { appKeysError, helmTemplate, kubeconform, kustomizeBuild, loadValues, parseRendered, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
 import { checkUpstreamCases, useUpstreamFiles } from "./upstream";
+import { checkUpstreamOrigin, checkUpstreamOriginCases } from "./upstream-origin";
 import { HELM_YAML_FILES, type Reader, type YamlFile, checkValuesYaml, yamlDiffs } from "./values-yaml";
 import { FRONT_RAW, FRONT_RAW_CLUSTERS, FRONT_RAW_ENV_CM, FRONT_RAW_SC, checkVolumes, claimMountErrors } from "./volume";
 import { RULES, checkActionFile, checkBunPins, checkWorkflow, checkWorkflows } from "./workflow-guard";
 import { type Facts, evaluate } from "../deploy-merge/conditions";
 
 // needsDeps: npm 패키지(node_modules)가 있어야 도는 단계. NPM_DEPS 단계가 먼저 한 번 받는다.
-type Step = { name: string; run: () => Violation[]; needsDeps?: boolean };
+type Step = { name: string; run: () => Violation[] | Promise<Violation[]>; needsDeps?: boolean };
 const NPM_DEPS = "npm deps";
 
 function tool(rule: string, cmd: string[], env?: Record<string, string | undefined>): Violation[] {
@@ -738,6 +739,15 @@ const steps: Step[] = [
     },
   },
   {
+    name: "upstream origin",
+    // 업스트림 묶음을 바꾼 실행에서만 원본을 받아 대조한다(tools/ci/upstream-origin.ts). 묶음과 목록을 함께 고친 PR은 다른 단계에 걸리지 않는다.
+    run: () => checkUpstreamOrigin(),
+  },
+  {
+    name: "upstream origin fixtures",
+    run: checkUpstreamOriginCases,
+  },
+  {
     name: "cluster ip",
     // 클러스터마다 고정 clusterIP가 겹치지 않는지(tools/ci/cluster-ip.ts). 지금 렌더와, root 구성 요소·올리브 스위치를 모두 켠 렌더를 본다.
     run: () => checkClusterIPRenders(),
@@ -1261,7 +1271,7 @@ const steps: Step[] = [
   },
 ];
 
-function main(): number {
+async function main(): Promise<number> {
   const only = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length) ?? (process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined);
   const wanted = only ? new Set(only.split(",")) : undefined;
   const depsAt = steps.findIndex((s) => s.name === NPM_DEPS);
@@ -1290,7 +1300,7 @@ function main(): number {
     let vs: Violation[];
     try {
       // 받지 못한 채 돌리면 같은 원인이 "Cannot find module"로 단계마다 흩어져 보인다.
-      vs = s.needsDeps && depsFailed ? [{ rule: "npm-deps", where: s.name, message: `${NPM_DEPS} 단계 실패로 건너뛰었다` }] : s.run();
+      vs = s.needsDeps && depsFailed ? [{ rule: "npm-deps", where: s.name, message: `${NPM_DEPS} 단계 실패로 건너뛰었다` }] : await s.run();
     } catch (e) {
       vs = [{ rule: "error", where: s.name, message: (e as Error).message }];
     }
@@ -1309,4 +1319,4 @@ function main(): number {
   return 0;
 }
 
-process.exit(main());
+process.exit(await main());

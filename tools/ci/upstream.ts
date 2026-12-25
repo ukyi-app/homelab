@@ -1,5 +1,6 @@
 // ci가 읽는 업스트림 파일: kubeconform의 Kubernetes·CRD JSON 스키마와 kustomization의 원격 base(Argo CD install.yaml).
-// 필수 검사가 바깥 연결에 기대지 않게 저장소에 묶음으로 둔다.
+// 필수 검사가 바깥 연결에 기대지 않게 저장소에 묶음으로 둔다. 묶음과 목록은 둘 다 PR의 입력이라 서로 맞는 것만으로는 원본과 같다고
+// 할 수 없다. 그래서 이것을 바꾼 실행에서만 원본을 받아 대조한다(upstream-origin.ts).
 //
 // - tools/ci/upstream/SHA256SUMS: 파일마다 업스트림 원본의 sha256(sha256sum 형식). 사람이 PR에서 보는 것은 이 목록이다.
 //   JSON으로 적지 않는다. secret·api가 든 경로 뒤에 해시가 오면 gitleaks가 키로 본다.
@@ -44,7 +45,7 @@ export const SCHEMA_TEMPLATES = [
 export type UpstreamIndex = Record<string, string>;
 export type UpstreamFiles = Record<string, string>;
 
-const sha256 = (text: string): string => new Bun.CryptoHasher("sha256").update(text).digest("hex");
+export const sha256 = (text: string): string => new Bun.CryptoHasher("sha256").update(text).digest("hex");
 
 export const formatIndex = (index: UpstreamIndex): string => Object.entries(index).map(([path, sum]) => `${sum}  ${path}\n`).join("");
 export function parseIndex(text: string): UpstreamIndex {
@@ -78,6 +79,23 @@ export function unpack(index: UpstreamIndex, bundle: Uint8Array): { files: Upstr
   }
   for (const path of Object.keys(files)) if (!Object.hasOwn(index, path)) errors.push(`목록에 없는 파일이 묶음에 있다: ${path}`);
   return errors.length > 0 ? { files: {}, errors } : { files, errors };
+}
+
+// 없음(404)은 undefined, 받지 못함은 예외다. 섞으면 장애 때 있는 스키마를 없다고 보고 다음 자리의 것을 담는다.
+export async function download(path: string): Promise<string | undefined> {
+  let last = "";
+  for (let i = 0; i < 5; i++) {
+    if (i > 0) await Bun.sleep(1000 * 2 ** i);
+    try {
+      const res = await fetch(`${UPSTREAM}${path}`, { signal: AbortSignal.timeout(60_000) });
+      if (res.status === 404) return undefined;
+      if (res.ok) return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await res.arrayBuffer());
+      last = `HTTP ${res.status}`;
+    } catch (e) {
+      last = (e as Error).message;
+    }
+  }
+  throw new Error(`받지 못했다: ${path}: ${last}`);
 }
 
 let loaded: UpstreamFiles | undefined;

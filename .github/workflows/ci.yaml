@@ -238,7 +238,7 @@ jobs:
 
       # bun run ci도 GitHub에서 익명으로 받는 것이 있다: provider(registry가 github.com 릴리스 주소를 준다). 도구 캐시만 두면 장애 때 여기서 멈춘다.
       # provider는 Terraform이 .terraform.lock.hcl 해시와 맞을 때만 캐시에서 쓴다(-lockfile=readonly, Terraform 문서
-      # provider plugin cache). kubeconform 스키마와 Argo CD install.yaml은 저장소에 있어 받지 않는다(tools/ci/upstream.ts).
+      # provider plugin cache). kubeconform 스키마와 Argo CD install.yaml은 저장소에 있어, 그 묶음을 바꾼 실행만 받는다(tools/ci/upstream-origin.ts).
       # restore-keys를 두지 않는다. provider 캐시는 옛 버전을 지우지 않아(Terraform 문서) 이어 받으면 계속 쌓인다.
       - name: Restore check downloads
         id: deps-cache
