@@ -161,8 +161,8 @@ cluster:
       jobs: false
       frontDoor: false
     imageDigests:
-      olive: ""
-      body: ""
+      olive: sha256:12bffdb396aea753ae9fd5d12bfa7050f317028a2734afb58d167a4b4fae197f
+      body: sha256:5a442a68d844927666cd7347edbfbd71e14bae52e384295e3e07f3012b564210
     roleImages:
       diagnosis:
         repository: docker.io/library/debian
@@ -180,7 +180,7 @@ cluster:
           FIXED_RESULT: '{"role":"diagnosis","outcome":"completed","summary":"T1 고정 시험 프로그램의 결과(모델 없음, D-118)","items":[],"refs":[]}'
         credentialEnv: CLAUDE_CODE_OAUTH_TOKEN
       isolated_reader:
-        revision: diagnosis-1
+        revision: diagnosis-2
         program: /bin/sh
         argv: ["-c", "printf '%s\\n' \"$FIXED_RESULT\""]
         cwd: /tmp
