@@ -4,3 +4,6 @@ kind: web
 port: 8080
 resources: { cpu: "50m", memory: "128Mi" }
 public: { host: ice-escape.ukyi.app }
+# 방을 메모리에만 둔다. RollingUpdate면 새 파드가 옛 파드와 함께 떠서 같은 방의 폰이 서로 다른 파드에 붙는다.
+# 함정: 배포마다 잠깐 끊기고 열려 있던 방이 사라진다.
+strategy: Recreate
