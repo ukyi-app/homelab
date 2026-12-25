@@ -596,6 +596,14 @@ M1 전이면 감독 Deployment가 아직 없어 첫 줄이 NotFound로 끝난다
    - **유출이면 먼저 정지한다:** `homelab olive stop on --apply`(5절) 뒤에 철회한다(`accounts.md`).
    - 새 토큰이 인증에 실패하면 2~5번을 새 토큰과 새 판 이름으로 다시 한다. 옛 판 이름으로 되돌리지 않는다. Infisical 원본만 지워서는 끝나지 않는다: Secret은 `deletionPolicy: Retain`이라 마지막 값이 남는다.
 
+**경보 `OliveModelAuthFailed`가 왔을 때**(`platform/observability/stack/vmalert/rules/olive-model.yaml`): 올리브의 마지막 턴이 모델 인증 실패로 끝났다. 말한 사람은 "부탁을 받았어요." 뒤로 아무 글도 받지 못했다.
+
+- **확인(읽기):** `kubectl -n olive-session logs deploy/session -c body`에 `StopFailure authentication_failed` 줄이 있다. 토큰이 끊긴 것이면 위 1~5번을 새 토큰과 새 판으로 한다.
+- **고친 뒤 올리브에 말을 한 번 건다.** 턴이 정상으로 끝나야 경보가 풀린다. 답을 받지 못한 말은 다시 해야 한다.
+- **함정: 해소 글이 고쳐졌다는 뜻이 아닐 수 있다.** 새 턴이 없으면 고치지 않아도 24시간 뒤에 풀린다.
+- **함정: 아무도 말을 걸지 않으면 토큰이 끊겨도 이 경보는 울지 않는다.**
+- 시험 클러스터는 판 이름이 `vm-fake-`로 시작하는 동안 울지 않는다.
+
 ## 5. 운영에서 정지 걸기·풀기
 
 `homelab olive stop on`(계획) → `homelab olive stop on --apply`. 계획 첫 줄은 `정지 계획: 현관 정지 원장에 걸기, 자물쇠 <N>곳(<네임스페이스>), replicas 0 <대상>. 아직 쓰지 않았다`다.

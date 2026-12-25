@@ -1,0 +1,186 @@
+# 모델 인증 경보의 시험. 지표는 턴 직후 1~2분만 나오므로 값 사이를 비워(_) 그 꼴을 따른다.
+# vector 지표의 이름표(instance는 노드 이름, job과 namespace는 수집 대상)는 vmsingle/scrape.yaml의 job observability가 붙이는 꼴이다.
+rule_files:
+  - ../rules/olive-model.yaml
+evaluation_interval: 1m
+tests:
+  # 10분과 11분에만 지표가 있다. 마지막 표본에서 24시간(1440분)이 지나면 창이 빈다.
+  - name: 실패 한 번이면 바로 울고 새 턴이 없으면 24시간 뒤에 풀린다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x1500"
+      - series: 'olive_session_model_auth_ok{instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 0 0 _x1488"
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: &failed
+          - exp_labels:
+              severity: warning
+              olive_self: "true"
+            exp_annotations:
+              summary: 올리브의 마지막 턴이 모델 인증 실패로 끝나 말한 사람이 답을 받지 못했다
+              description: 모델 토큰이 끊긴 것으로 보고 런북 4절대로 새 토큰과 새 판으로 바꾼다. kubectl -n olive-session logs deploy/session -c body의 StopFailure authentication_failed 줄로 확인한다. 바꾼 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+      - eval_time: 60m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: *failed
+      - eval_time: 1450m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: *failed
+      - eval_time: 1452m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: []
+
+  - name: 정상으로 끝난 턴이 오면 창과 상관없이 풀린다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x120"
+      - series: 'olive_session_model_auth_ok{instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 0 0 _x28 1 1 _x78"
+    alert_rule_test:
+      - eval_time: 39m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: *failed
+      - eval_time: 40m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: []
+      - eval_time: 100m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: []
+
+  - name: 정상 턴 뒤에 다시 실패하면 다시 운다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x120"
+      - series: 'olive_session_model_auth_ok{instance="homelab", job="vector", namespace="observability"}'
+        values: "1 1 _x28 0 0 _x88"
+    alert_rule_test:
+      - eval_time: 29m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: []
+      - eval_time: 30m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: *failed
+      - eval_time: 100m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: *failed
+
+  - name: 정상으로 끝난 턴만 있거나 턴이 없으면 조용하다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x120"
+      - series: 'olive_session_model_auth_ok{instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x108"
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: []
+      - eval_time: 100m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: []
+
+  - name: 가짜 자격 표식이 있으면 실패해도 조용하다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true", annotation_homelab_ukyi_app_olive_model_credential="fake"}'
+        values: "1x120"
+      - series: 'olive_session_model_auth_ok{instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 0 0 _x108"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: []
+      - eval_time: 100m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: []
+
+  # kube-state-metrics가 다시 뜨는 공백이다.
+  - name: 표식 지표가 9분 비어도 가짜 자격 클러스터는 조용하다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true", annotation_homelab_ukyi_app_olive_model_credential="fake"}'
+        values: "1x20 _x8 1x90"
+      - series: 'olive_session_model_auth_ok{instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 0 0 _x108"
+    alert_rule_test:
+      - eval_time: 25m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: []
+      - eval_time: 29m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: []
+
+  # 표식을 읽지 못하는 클러스터는 진짜 자격으로 본다.
+  - name: 표식 지표가 아예 없으면 운다
+    interval: 1m
+    input_series:
+      - series: 'olive_session_model_auth_ok{instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 0 0 _x108"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: *failed
+
+  - name: 다른 네임스페이스의 가짜 자격 표식은 경보를 끄지 못한다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x120"
+      - series: 'kube_namespace_annotations{namespace="olive-control", annotation_homelab_ukyi_app_olive_started="true", annotation_homelab_ukyi_app_olive_model_credential="fake"}'
+        values: "1x120"
+      - series: 'olive_session_model_auth_ok{instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 0 0 _x108"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: *failed
+
+  - name: 옛 노드 이름의 정상 값이 창에 남아도 실패하면 운다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x120"
+      - series: 'olive_session_model_auth_ok{instance="old-node", job="vector", namespace="observability"}'
+        values: "1 1 _x118"
+      - series: 'olive_session_model_auth_ok{instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 0 0 _x108"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: *failed

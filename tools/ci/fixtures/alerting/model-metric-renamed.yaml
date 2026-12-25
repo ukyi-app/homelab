@@ -1,0 +1,5 @@
+# match: OliveModelAuthFailed가 읽는 olive_session_model_auth_ok를
+# vector가 내는 이름만 바뀌면 규칙은 없는 지표를 읽어 조용하다.
+vector:
+  - from: "name: model_auth_ok"
+    to: "name: model_auth"

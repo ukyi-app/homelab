@@ -128,6 +128,34 @@ transforms:
         field: held
         namespace: olive_supervisor
         name: worker_held_seconds
+  # 올리브 본체가 턴 끝마다 남기는 줄에서 모델 인증이 됐는지만 지표로 바꾼다: 인증 실패로 끝나면 0, 정상으로 끝나면 1이다.
+  # 경보는 vmalert/rules/olive-model.yaml이다. 사용량 한도나 과부하처럼 다른 오류로 끝난 턴은 인증을 말해 주지 않아 버린다.
+  # 줄의 꼴은 olive 저장소의 src/body/mcp.ts(turnEnd)와 src/main/body-mcp.ts(podLog)가 정한다. 그쪽 글이 바뀌면 이 지표는 조용히 끊긴다.
+  # 3600초: 턴의 줄은 다시 나오지 않아 vector가 잠깐 멈춘 사이의 실패도 받는다. 줄은 적힌 차례로 읽으므로 마지막 값은 마지막 턴의 것이다.
+  # 그보다 묵은 줄은 버린다. 읽던 자리를 잃고 로그를 처음부터 다시 읽을 때 이미 고친 실패로 울지 않게 한다.
+  # 시험: vector/olive-turns.test.yaml(ci에서 돌지 않는 까닭과 돌리는 법은 그 파일 머리에 있다).
+  olive_turns:
+    type: remap
+    inputs: [fields]
+    drop_on_error: true
+    drop_on_abort: true
+    source: |
+      if .namespace != "olive-session" || .container != "body" { abort }
+      at, err = to_unix_timestamp(.timestamp)
+      if err != null || to_unix_timestamp(now()) - at > 3600 { abort }
+      line, err = parse_regex(.message, r'^olive body-mcp: (?:(?P<failed>턴이 오류로 끝났다\(StopFailure authentication_failed, )|턴을 놓아준다\()(?:턴의 시작을 보지 못해 앞의 답 호출은 모름, 본 )?답 호출 [0-9]{1,9}번(?:, 되돌린 뒤)?\)$')
+      if err != null { abort }
+      ok = 1
+      if is_string(line.failed) { ok = 0 }
+      . = {"timestamp": .timestamp, "ok": ok}
+  olive_turn_metrics:
+    type: log_to_metric
+    inputs: [olive_turns]
+    metrics:
+      - type: gauge
+        field: ok
+        namespace: olive_session
+        name: model_auth_ok
 sinks:
   victorialogs:
     type: elasticsearch
@@ -144,7 +172,7 @@ sinks:
       _stream_fields: namespace,pod,container,stream
   metrics:
     type: prometheus_exporter
-    inputs: [internal, olive_metrics]
+    inputs: [internal, olive_metrics, olive_turn_metrics]
     address: 0.0.0.0:9598
     # 새 값이 이 시간 동안 없는 지표를 지운다. 지우는 일도 이 간격으로 돌아 감독의 줄이 끊기면 60~120초 뒤에 지표가 사라진다.
     # 줄이 약 61초마다 와서 그 사이에 지표가 잠깐 빠질 수 있지만 경보 규칙의 5분 창이 잇는다. 늘리면 옛 값이 남아 OliveWorkerWatchMissing이 늦는다.

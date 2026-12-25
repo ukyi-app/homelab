@@ -4,6 +4,8 @@
 봇 자리의 시험 ns(platform/bot-slot/templates/probe.yaml)와 같은 방식이다. CreateNamespace가 아니라 PSA 라벨을 직접 단다.
 restricted: 감독·실행기는 비root, 읽기 전용 루트, capability 없음, seccomp RuntimeDefault만 쓴다(D-54).
 Prune=false,Delete=false: 장부 PVC와 Secret이 ns와 함께 지워지지 않게 한다. 이 차트에서 빠지거나 Application이 지워져도 ns는 남는다.
+가짜 자격 표식(olive-model-credential: fake): 말을 걸 때마다 인증에 실패하는 것이 정상인 클러스터를 경보 OliveModelAuthFailed에서 뺀다.
+자격 판의 이름이 vm-fake-로 시작할 때 세션 ns에만 단다. 진짜 자격에 이 이름을 붙이면 경보가 조용해진다(운영은 CI olive-account-revision이 거절한다).
 ns가 남아도 감독 Secret은 자기 ExternalSecret이 지워지면 함께 GC된다(templates/supervisor-externalsecrets.yaml 머리 주석).
 */}}
 {{- range (include "olive.targets" . | fromYaml).items }}
@@ -21,4 +23,7 @@ metadata:
     # 같은 Application 안의 ns 리소스보다 먼저.
     argocd.argoproj.io/sync-wave: "-1"
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    {{- if and (eq .kind "session") (hasPrefix "vm-fake-" $.Values.supervisor.account.revision) }}
+    homelab.ukyi.app/olive-model-credential: fake
+    {{- end }}
 {{- end }}

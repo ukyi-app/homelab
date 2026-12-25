@@ -1,0 +1,195 @@
+# vector.yaml의 olive_turns·olive_turn_metrics 시험. ci에는 vector 바이너리가 없어 이 파일을 돌리지 않는다. 그 두 변환이나 vector 이미지를 바꾸는 PR은
+# 저장소 최상위에서 아래를 돌려 출력을 PR에 붙인다. 이미지는 vector.yaml(DaemonSet)의 digest를 그대로 쓴다.
+#   img="$(sed -n 's/^ *image: *//p' platform/observability/stack/vector.yaml)"
+#   podman run --rm --network none -v "$PWD/platform/observability/stack/vector:/c:ro" "$img" test /c/vector.yaml /c/olive-turns.test.yaml
+# 줄의 글은 olive 저장소의 src/body/mcp.ts(turnEnd)가 만드는 꼴이다. 본체 이미지를 올릴 때 그 함수의 글이 바뀌었으면 여기와 vector.yaml을 함께 고친다.
+tests:
+  - name: 인증 실패로 끝난 턴은 0
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴이 오류로 끝났다(StopFailure authentication_failed, 답 호출 0번)"
+    outputs:
+      - extract_from: olive_turns
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(keys(.), ["ok", "timestamp"])
+              assert_eq!(.ok, 0)
+  - name: 시작을 보지 못한 턴의 인증 실패도 0
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴이 오류로 끝났다(StopFailure authentication_failed, 턴의 시작을 보지 못해 앞의 답 호출은 모름, 본 답 호출 0번)"
+    outputs:
+      - extract_from: olive_turns
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(keys(.), ["ok", "timestamp"])
+              assert_eq!(.ok, 0)
+  - name: 정상으로 끝난 턴은 1
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴을 놓아준다(답 호출 1번)"
+    outputs:
+      - extract_from: olive_turns
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(keys(.), ["ok", "timestamp"])
+              assert_eq!(.ok, 1)
+  - name: 되돌린 뒤 정상으로 끝난 턴도 1
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴을 놓아준다(답 호출 0번, 되돌린 뒤)"
+    outputs:
+      - extract_from: olive_turns
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(keys(.), ["ok", "timestamp"])
+              assert_eq!(.ok, 1)
+  - name: 시작을 보지 못한 정상 턴도 1
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴을 놓아준다(턴의 시작을 보지 못해 앞의 답 호출은 모름, 본 답 호출 0번)"
+    outputs:
+      - extract_from: olive_turns
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(keys(.), ["ok", "timestamp"])
+              assert_eq!(.ok, 1)
+  - name: 지표의 이름은 정해 둔 글자뿐이고 라벨이 없다
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴이 오류로 끝났다(StopFailure authentication_failed, 답 호출 0번)"
+    outputs:
+      - extract_from: olive_turn_metrics
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.name, "model_auth_ok")
+              assert_eq!(.namespace, "olive_session")
+              assert_eq!(.kind, "absolute")
+              assert_eq!(.type, "gauge")
+              assert_eq!(.gauge.value, 0.0)
+              assert!(!exists(.tags))
+  - name: 3500초 묵은 줄은 받는다
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": from_unix_timestamp!(to_unix_timestamp(now()) - 3500)}
+          .message = "olive body-mcp: 턴이 오류로 끝났다(StopFailure authentication_failed, 답 호출 0번)"
+    outputs:
+      - extract_from: olive_turns
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(keys(.), ["ok", "timestamp"])
+              assert_eq!(.ok, 0)
+  - name: 3700초 묵은 줄은 버린다
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": from_unix_timestamp!(to_unix_timestamp(now()) - 3700)}
+          .message = "olive body-mcp: 턴이 오류로 끝났다(StopFailure authentication_failed, 답 호출 0번)"
+    no_outputs_from: [olive_turns]
+  - name: 사용량 한도로 끝난 턴은 버린다
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴이 오류로 끝났다(StopFailure rate_limit, 답 호출 0번)"
+    no_outputs_from: [olive_turns]
+  - name: 모르는 이름의 오류는 버린다
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴이 오류로 끝났다(StopFailure 모르는 이름, 답 호출 0번)"
+    no_outputs_from: [olive_turns]
+  - name: 답 없이 끝나 되돌리는 줄은 버린다
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 답 호출 없이 턴이 끝나 한 번 되돌린다"
+    no_outputs_from: [olive_turns]
+  - name: 다른 네임스페이스가 같은 줄을 찍어도 버린다
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴이 오류로 끝났다(StopFailure authentication_failed, 답 호출 0번)"
+    no_outputs_from: [olive_turns]
+  - name: 같은 네임스페이스의 다른 컨테이너가 같은 줄을 찍어도 버린다
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
+          .message = "olive body-mcp: 턴이 오류로 끝났다(StopFailure authentication_failed, 답 호출 0번)"
+    no_outputs_from: [olive_turns]
+  - name: 앞에 다른 글이 붙으면 버린다
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "note olive body-mcp: 턴이 오류로 끝났다(StopFailure authentication_failed, 답 호출 0번)"
+    no_outputs_from: [olive_turns]
+  - name: 뒤에 다른 글이 붙으면 버린다
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴이 오류로 끝났다(StopFailure authentication_failed, 답 호출 0번) text"
+    no_outputs_from: [olive_turns]
+  - name: 글이 없는 줄은 버린다
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+    no_outputs_from: [olive_turns]
+  - name: 글이 문자열이 아니면 버린다
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = {"nested": 1}
+    no_outputs_from: [olive_turns]
+  - name: 시각이 없는 줄은 버린다
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body"}
+          .message = "olive body-mcp: 턴이 오류로 끝났다(StopFailure authentication_failed, 답 호출 0번)"
+    no_outputs_from: [olive_turns]

@@ -1264,7 +1264,10 @@ export function checkOliveTargets(input: OliveInput): Violation[] {
 //   두 클러스터가 같은 판 이름을 쓰지 않는다: 같은 이름이면 서로 다른 토큰이 같은 자격 참조로 실린다(한 번 쓴 이름을 다시 쓰지 않는 규칙,
 //     docs/runbooks-public/olive-prod.md 4절. 지난 이름의 재사용은 Git 이력이라 여기서 보지 않는다).
 //   지금 root 렌더(REAL)의 olive Application이 받은 supervisor.account.revision이 그 클러스터 값과 같다(root가 넘기는지).
+//   vm 밖의 클러스터는 FAKE_REVISION_PREFIX로 시작하는 판을 쓰지 않는다: 차트(templates/namespaces.yaml)가 그 이름을 가짜 자격으로 읽어
+//     경보 OliveModelAuthFailed를 끈다.
 const ACCOUNT_REVISION_RULE = "olive-account-revision";
+const FAKE_REVISION_PREFIX = "vm-fake-";
 export function checkAccountRevision(
   docs: Doc[],
   clusters: string[],
@@ -1282,6 +1285,7 @@ export function checkAccountRevision(
     if (v !== undefined && !(isString(v) && (v === "" || POLICY_REVISION.test(v)))) push(file, `cluster.olive.accountRevision(${show(v)})이 계약 v1 revision 꼴의 글이 아니다`);
     const name = isString(v) && v !== "" ? v : undefined;
     if (getPath(clusterValues[c], "cluster.olive.enabled") === true && name === undefined) push(file, `올리브를 켠 클러스터 ${c}에 자격 판 cluster.olive.accountRevision이 없다(지금 ${show(v)}). 판 없이 뜬 감독은 새 실행을 시작하지 않는다`);
+    if (c !== "vm" && name?.startsWith(FAKE_REVISION_PREFIX)) push(file, `${c}의 자격 판 ${JSON.stringify(name)}은 가짜 자격의 이름(${FAKE_REVISION_PREFIX})이다. 이 이름이면 경보 OliveModelAuthFailed가 울지 않는다`);
     if (name !== undefined) named.set(name, [...(named.get(name) ?? []), c]);
     const apps = deployersOf(argoApps(expand(docs).filter((d) => deployedDoc(d) && sourceOf(d.origin).cluster === c)), c, OLIVE_CHART);
     for (const a of apps) {
@@ -1310,6 +1314,8 @@ function accountRevisionTests(base: OliveInput): string[] {
   expectHits("켠 vm에만 판", checkAccountRevision([], clusters, chart, ok), []);
   expectHits("두 클러스터가 다른 판", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "prod-a" }, { enabled: true, accountRevision: "vm-a" })), []);
   expectHits("두 클러스터가 같은 판", checkAccountRevision([], clusters, chart, files({ enabled: false, accountRevision: "vm-a" }, { enabled: true, accountRevision: "vm-a" })), ['클러스터 prod·vm가 같은 자격 판 "vm-a"을 쓴다']);
+  expectHits("운영에 가짜 자격의 이름", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "vm-fake-9" }, { enabled: true, accountRevision: "vm-a" })), ['prod의 자격 판 "vm-fake-9"은 가짜 자격의 이름']);
+  expectHits("vm에 가짜 자격의 이름", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "prod-a" }, { enabled: true, accountRevision: "vm-fake-9" })), []);
   expectHits("켠 클러스터의 빈 판", checkAccountRevision([], clusters, chart, files({ enabled: false }, { enabled: true, accountRevision: "" })), ["올리브를 켠 클러스터 vm에 자격 판"]);
   expectHits("켠 클러스터에 판 칸 없음", checkAccountRevision([], clusters, chart, files({ enabled: false }, { enabled: true })), ["올리브를 켠 클러스터 vm에 자격 판"]);
   expectHits("운영을 켜며 판 없음", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "" }, { enabled: true, accountRevision: "vm-a" })), ["올리브를 켠 클러스터 prod에 자격 판"]);

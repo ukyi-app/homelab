@@ -1,0 +1,5 @@
+# match: OliveModelAuthFailed의 가짜 자격 선택자는
+# 표식이 없는 네임스페이스도 kube_namespace_annotations 한 줄이 나온다. 값을 맞추지 않으면 진짜 자격을 쓰는 클러스터에서도 조용하다.
+replace:
+  - from: ', annotation_homelab_ukyi_app_olive_model_credential="fake"'
+    to: ""
