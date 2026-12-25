@@ -156,7 +156,7 @@ cluster:
       MCowBQYDK2VwAyEAOb37xxEaE/guq3XZZD6/wjtn8sbyV2D5oYbaeQXZ/bI=
       -----END PUBLIC KEY-----
     registryEnvironment: vm
-    accountRevision: vm-real-4
+    accountRevision: vm-fake-3
     test:
       jobs: false
       frontDoor: false
