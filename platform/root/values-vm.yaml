@@ -130,25 +130,25 @@ cluster:
       enabled: true
       # generations를 바꾸면 tools/olive-pki/status.sh의 approved_secrets vm 목록도 같은 PR에서 바꾼다. 렌더의 모든 세대 발급 기관
       # Secret이 그 목록에 있어야 한다(ci 단계 olive-pki status의 시험 T1, 다르면 23).
-      # 함정: 목록에 없는 1은 이 클러스터에서 이미 쓴 번호라 다시 쓰지 않는다. 목록에서 빼도 cert-manager가 만든 Secret은 남고, 같은 번호의
+      # 함정: 목록에 없는 1과 2는 이 클러스터에서 이미 쓴 번호라 다시 쓰지 않는다. 목록에서 빼도 cert-manager가 만든 Secret은 남고, 같은 번호의
       # 새 세대는 그 Secret의 키를 다시 쓴다(platform/olive/templates/pki-ca.yaml).
-      generations: [2, 3]
+      generations: [3]
       activeGeneration: 3
     trustBundlePem: |
       -----BEGIN CERTIFICATE-----
-      MIIBgjCCASigAwIBAgIUO0UKeEWywl8HGePfd/uODob2d1MwCgYIKoZIzj0EAwIw
-      HzEdMBsGA1UEAxMUb2xpdmUtaW50ZXJuYWwtY2EtZzIwHhcNMjYxMjIyMDIwNDAy
-      WhcNMzYxMjE5MDIwNDAyWjAfMR0wGwYDVQQDExRvbGl2ZS1pbnRlcm5hbC1jYS1n
-      MjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJ+n5kAO+cxyeKoqv3qgUiR7WL1B
-      6m+46NBLz+BulXOw+0oJMgLAHyANurlyv+wJzQs+30raTpMSq1PilFdk0eejQjBA
-      MA4GA1UdDwEB/wQEAwIBBjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBRYMwrq
-      Tc9p1tFw6r0T+GHmAq90QDAKBggqhkjOPQQDAgNIADBFAiBwiT/zZnz6odHADYL3
-      kIorDEfTR0UJ4Wvm7hKr5yU6NgIhAPwdsGg9mlR8Y0nLxxkT3XkNfH0+PD9e81vs
-      3dp+yEjv
+      MIIBgzCCASigAwIBAgIUHNf1f4k34jU7IL15O6VccQHCyQcwCgYIKoZIzj0EAwIw
+      HzEdMBsGA1UEAxMUb2xpdmUtaW50ZXJuYWwtY2EtZzMwHhcNMjYxMjI1MDA1MTA1
+      WhcNMzYxMjIyMDA1MTA1WjAfMR0wGwYDVQQDExRvbGl2ZS1pbnRlcm5hbC1jYS1n
+      MzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABOFcwIOjzgSqIZC6cfl9EbFVrySG
+      cKgUhlDVckpAO7OVzmYRU3IqAWskOcDAagEOjFo5GeWMCcYEXNJfEgw50syjQjBA
+      MA4GA1UdDwEB/wQEAwIBBjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBSQB4Ay
+      +MWo99337HIRafccE6ptsDAKBggqhkjOPQQDAgNJADBGAiEA2nWqtTRv9a/UUecj
+      Son5nf3+r6SJTBUt85T6wx75GYkCIQCRBy5RvGwCDUijtm4r/WpjWVvEH6CTyuqB
+      VB/bGt1Fcw==
       -----END CERTIFICATE-----
     supervisorSigningPublicKeyPem: |
       -----BEGIN PUBLIC KEY-----
-      MCowBQYDK2VwAyEABoVC9JDkYQIcd7gDjE4C4FZJkuGsGP+hkC3XPwmLPPI=
+      MCowBQYDK2VwAyEAOb37xxEaE/guq3XZZD6/wjtn8sbyV2D5oYbaeQXZ/bI=
       -----END PUBLIC KEY-----
     registryEnvironment: vm
     accountRevision: vm-fake-1
@@ -197,7 +197,7 @@ cluster:
       -----END PUBLIC KEY-----
     supervisorV2SigningPublicKeyPem: |
       -----BEGIN PUBLIC KEY-----
-      MCowBQYDK2VwAyEAkBQUZgQo307UV+sIaai2CjlEmIUkTZzpmWceswBMplk=
+      MCowBQYDK2VwAyEAbkVQ5i0qODyFd86tQM6HEkKDIybN8uNWqgArIRpIn8k=
       -----END PUBLIC KEY-----
     ledgerCopy: false
     ledgerCopyBucket: homelab-olive-ledger-vm
