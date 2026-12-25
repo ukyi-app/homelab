@@ -371,8 +371,7 @@ type MountRule = { path?: string; readOnly: boolean; optional?: boolean; why?: s
 // restart가 없으면 restartPolicy·restartPolicyRules 둘 다 없어야 한다.
 // script면 args(셸 본문)가 있어야 하고, 본문과 env는 그 컨테이너의 규칙이 본다.
 type ContainerRule = { uid: number; gid: number; command: string[]; what: string; mounts: Record<string, MountRule>; env?: Record<string, string>; restart?: { policy: string; rules: unknown[] }; script?: boolean };
-// 실행기 파드(SPLIT_CONTAINERS)와 세션 파드(checkSessionPod)의 모든 컨테이너가 붙인다. 하나라도 빠지면 그 컨테이너가 쓴 파일이 실행 뒤 정리
-// (역할의 /tmp, 세션의 실행 폴더만 비운다) 밖에 남는다.
+// 파드의 모든 컨테이너가 붙인다. 하나라도 빠지면 그 컨테이너가 쓴 파일이 실행 뒤 정리(역할의 /tmp만 비운다) 밖에 남는다.
 const SHM_VOLUME = "role-shm";
 const SHM_MOUNT: Record<string, MountRule> = {
   [SHM_VOLUME]: devCoverMount("/dev/shm"),
@@ -469,26 +468,6 @@ const DIAGNOSIS_VOLUMES: Record<string, VolumeRule> = {
   ...SPLIT_VOLUMES,
   [DIAGNOSIS_CLAUDE.volume]: { type: "emptyDir", emptyDir: { sizeLimit: "384Mi" }, what: "디스크 emptyDir(sizeLimit 384Mi)", why: "메모리 매체면 받은 Claude Code가 메모리 상한에 든다" },
 };
-// 볼륨 하나가 표의 emptyDir인지. 문제 문장을 낸다(맞으면 undefined).
-function emptyDirProblem(v: any, name: string, vr: VolumeRule): string | undefined {
-  const types = Object.keys(v ?? {}).filter((x) => x !== "name");
-  if (types.length === 1 && types[0] === "emptyDir" && same(v.emptyDir ?? {}, vr.emptyDir)) return undefined;
-  return `볼륨 ${name}이 표의 ${vr.what}가 아니다(${JSON.stringify({ ...v, name: undefined })}). ${vr.why}`;
-}
-// 컨테이너 who의 마운트 가운데 볼륨 name이 표의 줄(한 번, readOnly, 고정 경로, 다른 칸 없음)과 같은지. 문제 문장 목록을 낸다(빈 목록이면 통과).
-function mountProblems(mounts: any[], who: string, name: string, mr: MountRule): string[] {
-  const ms = mounts.filter((m) => m?.name === name);
-  if (ms.length === 0) return mr.optional ? [] : [`${name}을 ${who}에 붙이지 않았다(표: ${mr.path ?? "값 파일의 경로"}, ${mr.readOnly ? "읽기 전용" : "쓰기"})${mr.why ? `. ${mr.why}` : ""}`];
-  if (ms.length > 1) return [`${name}을 ${who}에 한 번 붙이지 않았다(${ms.length}번)`];
-  const m = ms[0];
-  const out: string[] = [];
-  // 함정: 따옴표 없는 yes·on은 Bun.YAML(1.2)이 문자열로, 쿠버네티스·Argo CD(sigs.k8s.io/yaml, YAML 1.1)가 true로 읽는다. 불리언만 받는다.
-  if (m.readOnly !== undefined && typeof m.readOnly !== "boolean") out.push(`${name} 마운트의 readOnly(${show(m.readOnly)})가 불리언이 아니다(${who}. 쿠버네티스는 yes·on 같은 값을 true로 읽어 CI와 실제가 갈린다. 생략·true·false만 쓴다)`);
-  else if ((m.readOnly === true) !== mr.readOnly) out.push((mr.readOnly ? `${name}을 readOnly: true로 붙이지 않았다(${who})` : `${name}을 쓰기 가능하게 붙이지 않았다(${who})`) + (mr.why ? `. ${mr.why}` : ""));
-  if (mr.path !== undefined && m.mountPath !== mr.path) out.push(`${name}의 mountPath ${show(m.mountPath)}가 표의 고정 경로 ${mr.path}가 아니다(${who})`);
-  for (const k of Object.keys(m)) if (!["name", "mountPath", "readOnly"].includes(k)) out.push(`${name} 마운트에 ${k}(${show(m[k])})를 두지 않는다(${who}. 볼륨 폴더 전체를 붙여야 컨테이너끼리 같은 파일을 본다)`);
-  return out;
-}
 const diagnosisOn = (get: ((p: string) => unknown) | undefined, role: unknown) => role === "diagnosis" && get?.("diagnosis.enabled") === true;
 const show = (v: unknown) => (v === undefined ? "없음" : JSON.stringify(v));
 const sortKeys = (v: any): any => (Array.isArray(v) ? v.map(sortKeys) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v);
@@ -628,8 +607,7 @@ function executorPodViolations(t: Target, dep: Doc, quota: Doc, supRevision: str
     }
     const types = typeOf(name);
     if (vr.emptyDir) {
-      const problem = emptyDirProblem(v, name, vr);
-      if (problem) push(where, problem);
+      if (types.length !== 1 || types[0] !== "emptyDir" || !same(v.emptyDir ?? {}, vr.emptyDir)) push(where, `볼륨 ${name}이 표의 ${vr.what}가 아니다(${JSON.stringify({ ...v, name: undefined })}). ${vr.why}`);
     } else if (types.length !== 1 || types[0] !== vr.type) push(where, `볼륨 ${name}이 표의 ${vr.type}가 아니다(${types.join(",")})`);
     else {
       if (vr.source) {
@@ -692,7 +670,23 @@ function executorPodViolations(t: Target, dep: Doc, quota: Doc, supRevision: str
       else if (name === GENERATION_VOLUME) push(cw(c), `세대 표식 볼륨 ${name}을 ${who}에 붙이지 않는다(${INIT_CONTAINER} 쓰기·${EXECUTOR_CONTAINER} 읽기 전용이다. 역할 쪽이 표식을 바꾸면 제어가 회복을 거짓으로 닫는다, D-104)`);
       else push(cw(c), `${name}을 ${who}에 붙이지 않는다(표 밖의 볼륨이다. ${who}의 표: ${Object.keys(rule.mounts).join("·")})`);
     }
-    for (const [name, mr] of Object.entries(rule.mounts)) for (const p of mountProblems(mounts, who, name, mr)) push(cw(c), p);
+    for (const [name, mr] of Object.entries(rule.mounts)) {
+      const ms = mounts.filter((m) => m?.name === name);
+      if (ms.length === 0) {
+        if (!mr.optional) push(cw(c), `${name}을 ${who}에 붙이지 않았다(표: ${mr.path ?? "값 파일의 경로"}, ${mr.readOnly ? "읽기 전용" : "쓰기"})${mr.why ? `. ${mr.why}` : ""}`);
+        continue;
+      }
+      if (ms.length > 1) {
+        push(cw(c), `${name}을 ${who}에 한 번 붙이지 않았다(${ms.length}번)`);
+        continue;
+      }
+      const m = ms[0];
+      // 함정: 따옴표 없는 yes·on은 Bun.YAML(1.2)이 문자열로, 쿠버네티스·Argo CD(sigs.k8s.io/yaml, YAML 1.1)가 true로 읽는다. 불리언만 받는다.
+      if (m.readOnly !== undefined && typeof m.readOnly !== "boolean") push(cw(c), `${name} 마운트의 readOnly(${show(m.readOnly)})가 불리언이 아니다(${who}. 쿠버네티스는 yes·on 같은 값을 true로 읽어 CI와 실제가 갈린다. 생략·true·false만 쓴다)`);
+      else if ((m.readOnly === true) !== mr.readOnly) push(cw(c), (mr.readOnly ? `${name}을 readOnly: true로 붙이지 않았다(${who})` : `${name}을 쓰기 가능하게 붙이지 않았다(${who})`) + (mr.why ? `. ${mr.why}` : ""));
+      if (mr.path !== undefined && m.mountPath !== mr.path) push(cw(c), `${name}의 mountPath ${show(m.mountPath)}가 표의 고정 경로 ${mr.path}가 아니다(${who})`);
+      for (const k of Object.keys(m)) if (!["name", "mountPath", "readOnly"].includes(k)) push(cw(c), `${name} 마운트에 ${k}(${show(m[k])})를 두지 않는다(${who}. 볼륨 폴더 전체를 붙여야 컨테이너끼리 같은 파일을 본다)`);
+    }
     const paths: [string, string][] = mounts.filter((m) => isString(m?.mountPath)).map((m) => [String(m.name), normPath(m.mountPath)]);
     for (const [i, [a, pa]] of paths.entries()) {
       for (const [b, pb] of paths.slice(i + 1)) {
@@ -3971,7 +3965,6 @@ function ledgerCopyTests(base: OliveInput): string[] {
 //     모든 컨테이너는 권한 상승 없음·읽기 전용 루트·capability 없음이고, init의 limits는 olive-limits(제어+본체 합)를 넘지 않는다.
 //   - 볼륨 권한: 컨테이너마다 붙는 볼륨과 읽기 전용 여부가 SESSION_MOUNTS와 정확히 같다(비밀·저장소·세대 표식은 제어에만, relay는 제어 쓰기·본체 읽기,
 //     받은 실행 파일은 fetch만 쓰기이고 hc는 제어만, Claude는 본체만 읽기 전용으로 본다).
-//     role-shm은 그 표에 적지 않고, 모든 컨테이너의 마운트와 볼륨을 실행기 파드와 같은 표(SHM_MOUNT, SPLIT_VOLUMES)로 본다.
 //     어느 컨테이너도 /etc/claude-code(본체 이미지의 관리 설정 자리)나 그 위·아래에 붙이지 않는다.
 //   - egress: 세션 ns의 NetworkPolicy가 기본 거부와 egress 정책 하나이고, egress 항목이 감독 포트와 출구 프록시 포트 둘과 정확히 같다. ingress 항목은 없다.
 //   - 한도: olive-limits가 제어와 본체 limits의 합이다.
@@ -3995,7 +3988,7 @@ const SESSION_SUPERVISOR_KEY_FILE = "supervisor-signing.pub";
 const SESSION_FETCH_FILES = ["HC", "CLAUDE"];
 const SESSION_FETCH_ENV = ["HOME", "HTTPS_PROXY", ...SESSION_FETCH_FILES.flatMap((p) => ["VERSION", "URL", "SHA256", "SIZE"].map((k) => `${p}_${k}`))].sort();
 const DIGEST_IMAGE = /@sha256:[0-9a-f]{64}$/;
-// 컨테이너 → 볼륨 이름 → 읽기 전용. 템플릿을 바꾸면 이 표도 함께 고친다. 모든 컨테이너에 붙는 SHM_VOLUME은 SHM_MOUNT로 따로 본다.
+// 컨테이너 → 볼륨 이름 → 읽기 전용. 템플릿을 바꾸면 이 표도 함께 고친다.
 const SESSION_MOUNTS: Record<string, Record<string, boolean>> = {
   [INIT_CONTAINER]: { "agent-bin": false, "olive-generation": false },
   [SESSION_FETCH]: { [SESSION_HC_MOUNT.volume]: false, [SESSION_CLAUDE_MOUNT.volume]: false },
@@ -4122,17 +4115,12 @@ export function checkSessionPod(
         if (isString(m?.mountPath) && overlapsPath(m.mountPath, MANAGED_SETTINGS_DIR)) push(cw(c), `${m.mountPath}에 볼륨 ${m.name}을 붙였다. ${MANAGED_SETTINGS_DIR}는 본체 이미지 안의 관리 설정 자리라 위·아래에 아무것도 붙이지 않는다(D-256)`);
         if (m?.subPath !== undefined || m?.subPathExpr !== undefined) push(cw(c), `마운트 ${m.name}이 subPath를 쓴다`);
       }
-      for (const [name, mr] of Object.entries(SHM_MOUNT)) for (const p of mountProblems(c.volumeMounts ?? [], c.name, name, mr)) push(cw(c), p);
-      const own = (c.volumeMounts ?? []).filter((m: any) => !Object.hasOwn(SHM_MOUNT, m?.name));
-      const got = Object.fromEntries(own.map((m: any) => [m?.name, m?.readOnly === true]));
+      const got = Object.fromEntries((c.volumeMounts ?? []).map((m: any) => [m?.name, m?.readOnly === true]));
       const want = SESSION_MOUNTS[c.name] ?? {};
-      if (!same(got, want) || own.length !== Object.keys(want).length) push(cw(c), `볼륨과 읽기 전용 여부(${show(got)})가 ${show(want)}와 다르다(비밀·저장소·세대 표식은 제어에만, relay는 제어 쓰기·본체 읽기 전용)`);
+      if (!same(got, want) || (c.volumeMounts ?? []).length !== Object.keys(want).length) push(cw(c), `볼륨과 읽기 전용 여부(${show(got)})가 ${show(want)}와 다르다(비밀·저장소·세대 표식은 제어에만, relay는 제어 쓰기·본체 읽기 전용)`);
       if ((c.envFrom ?? []).length > 0) push(cw(c), "envFrom을 두지 않는다");
       if ((c.volumeDevices ?? []).length > 0) push(cw(c), "volumeDevices를 두지 않는다");
     }
-    const shmVolume = (spec.volumes ?? []).find((v: any) => v?.name === SHM_VOLUME);
-    const shmProblem = emptyDirProblem(shmVolume, SHM_VOLUME, SPLIT_VOLUMES[SHM_VOLUME]);
-    if (shmProblem) push(where, shmProblem);
     if (!same(control.command, SESSION_COMMAND)) push(cw(control), `command(${show(control.command)})가 세션 실행기 진입점 ${show(SESSION_COMMAND)}가 아니다`);
     if (control.image !== oliveImage) push(cw(control), `이미지(${control.image})가 olive 이미지(${oliveImage})가 아니다`);
     const controlUid = control.securityContext?.runAsUser ?? podSc.runAsUser;
@@ -4370,28 +4358,6 @@ function sessionPodTests(base: OliveInput): string[] {
     }
     const got = run(i);
     if (!got.some((v) => v.message.includes(match))) bad.push(`${name}: "${match}" 위반이 없다(걸린 것: ${got.map(fmt).join("; ") || "없음"})`);
-  }
-  // /dev/shm 덮개. 바꾼 자리 하나에 위반 하나만 나와야 한다.
-  const anyCtr = (i: OliveInput, n: string) => [...pod(i).initContainers, ...pod(i).containers].find((c: any) => c.name === n);
-  const shmCases: [string, (i: OliveInput) => void, string][] = [
-    ...["olive-init", "fetch", "control", "body"].flatMap((n): [string, (i: OliveInput) => void, string][] => [
-      [`${n}에 /dev/shm 덮개 없음`, (i) => { const c = anyCtr(i, n); c.volumeMounts = c.volumeMounts.filter((m: any) => m.name !== "role-shm"); }, `role-shm을 ${n}에 붙이지 않았다`],
-      [`${n}의 /dev/shm 덮개가 쓰기 가능`, (i) => { delete anyCtr(i, n).volumeMounts.find((m: any) => m.name === "role-shm").readOnly; }, `role-shm을 readOnly: true로 붙이지 않았다(${n})`],
-      [`${n}의 덮개가 다른 자리`, (i) => { anyCtr(i, n).volumeMounts.find((m: any) => m.name === "role-shm").mountPath = "/dev/shm2"; }, `role-shm의 mountPath "/dev/shm2"가 표의 고정 경로 /dev/shm가 아니다(${n})`],
-    ]),
-    ["덮개 볼륨이 디스크", (i) => { delete pod(i).volumes.find((v: any) => v.name === "role-shm").emptyDir.medium; }, "볼륨 role-shm이 표의 메모리 emptyDir(sizeLimit 1Mi)가 아니다"],
-    ["덮개 볼륨이 호스트의 /dev/shm", (i) => { const v = pod(i).volumes.find((x: any) => x.name === "role-shm"); delete v.emptyDir; v.hostPath = { path: "/dev/shm" }; }, "볼륨 role-shm이 표의 메모리 emptyDir(sizeLimit 1Mi)가 아니다"],
-  ];
-  for (const [name, mutate, match] of shmCases) {
-    const i = structuredClone(base);
-    try {
-      mutate(i);
-    } catch (e) {
-      bad.push(`${name}: 켠 ci 렌더에서 바꿀 자리를 찾지 못했다(${e})`);
-      continue;
-    }
-    const got = run(i);
-    if (got.length !== 1 || !got[0].message.includes(match)) bad.push(`${name}: "${match}" 위반 하나가 아니다(걸린 것: ${got.map(fmt).join("; ") || "없음"})`);
   }
   if (!run(base, { session: { enabled: true } }).some((v) => v.message.includes("session.enabled 기본값은 false"))) bad.push("차트 기본값 true를 거절하지 않았다");
   if (!run(base, { session: { enabled: false, bodyPort: "on" } }).some((v) => v.message.includes("session.bodyPort 기본값"))) bad.push("차트 기본값 bodyPort \"on\"을 거절하지 않았다");
