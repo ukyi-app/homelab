@@ -13,3 +13,4 @@ patch:
             - {name: agent-bin, mountPath: /opt/olive-agent}
             - {name: agent-link, mountPath: /run/olive/agent, readOnly: true}
             - {name: role-tmp, mountPath: /tmp}
+            - {name: role-shm, mountPath: /dev/shm, readOnly: true}

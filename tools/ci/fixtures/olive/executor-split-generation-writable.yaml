@@ -18,3 +18,4 @@ patch:
             - {name: agent-link, mountPath: /run/olive/agent}
             - {name: store, mountPath: /var/lib/olive-executor}
             - {name: olive-generation, mountPath: /opt/olive-generation}
+            - {name: role-shm, mountPath: /dev/shm, readOnly: true}

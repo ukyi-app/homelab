@@ -1,0 +1,15 @@
+# expect: fail
+# rule: olive-executor-split
+# match: role-shm을 role에 붙이지 않았다
+# 역할 컨테이너에서 /dev/shm을 덮는 마운트를 뺐다. 런타임이 파드가 함께 쓰는 쓰기 가능한 /dev/shm을 주어 정리 밖의 파일이 남는다.
+patch:
+  - in: chart
+    select: {kind: Deployment, namespace: olive-reader, name: executor}
+    edit:
+      spec.template.spec.containers:
+        match: {name: role}
+        set:
+          volumeMounts:
+            - {name: agent-bin, mountPath: /opt/olive-agent, readOnly: true}
+            - {name: agent-link, mountPath: /run/olive/agent, readOnly: true}
+            - {name: role-tmp, mountPath: /tmp}
