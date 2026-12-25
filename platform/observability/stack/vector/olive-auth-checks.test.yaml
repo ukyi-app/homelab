@@ -1,0 +1,246 @@
+# vector.yaml의 olive_auth_checks와 그 뒤 변환의 시험. ci에는 vector 바이너리가 없어 이 파일을 돌리지 않는다. 그 변환들이나 vector 이미지를 바꾸는 PR은
+# 저장소 최상위에서 아래를 돌려 출력을 PR에 붙인다. 이미지는 vector.yaml(DaemonSet)의 digest를 그대로 쓴다.
+#   img="$(sed -n 's/^ *image: *//p' platform/observability/stack/vector.yaml)"
+#   podman run --rm --network none -v "$PWD/platform/observability/stack/vector:/c:ro" "$img" test /c/vector.yaml /c/olive-auth-checks.test.yaml
+# 판정의 줄은 olive 저장소의 시험(test/body/auth-watch.test.ts)이 글자로 고정한 예문과 같아야 한다. 본체 이미지를 올릴 때 그 글이 바뀌었으면 여기와 vector.yaml을 함께 고친다.
+tests:
+  - name: 401이 이어서 두 차례면 1
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 끊김(이어진 401 2차례, 정책 401, 설정 401)"
+    outputs:
+      - extract_from: olive_token_checks
+        conditions:
+          - type: vrl
+            source: |
+              assert!(is_timestamp(.timestamp))
+              got = .
+              del(got.timestamp)
+              assert_eq!(got, {"verdict": "끊김", "refused": 1})
+  - name: 한 요청이 403이어도 끊김은 1
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 끊김(이어진 401 2차례, 정책 401, 설정 403)"
+    outputs:
+      - extract_from: olive_token_checks
+        conditions:
+          - type: vrl
+            source: |
+              assert!(is_timestamp(.timestamp))
+              got = .
+              del(got.timestamp)
+              assert_eq!(got, {"verdict": "끊김", "refused": 1})
+  - name: 두 요청이 모두 성공하면 0
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 정상(이어진 401 0차례, 정책 성공, 설정 성공)"
+    outputs:
+      - extract_from: olive_token_checks
+        conditions:
+          - type: vrl
+            source: |
+              assert!(is_timestamp(.timestamp))
+              got = .
+              del(got.timestamp)
+              assert_eq!(got, {"verdict": "정상", "refused": 0})
+  - name: 한 요청만 늘 401이면 토큰은 살아 있어 0
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 정상(이어진 401 0차례, 정책 성공, 설정 401)"
+    outputs:
+      - extract_from: olive_token_checks
+        conditions:
+          - type: vrl
+            source: |
+              assert!(is_timestamp(.timestamp))
+              got = .
+              del(got.timestamp)
+              assert_eq!(got, {"verdict": "정상", "refused": 0})
+  - name: 한 요청의 결과를 모르는 정상도 0
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 정상(이어진 401 0차례, 정책 성공, 설정 모름)"
+    outputs:
+      - extract_from: olive_token_checks
+        conditions:
+          - type: vrl
+            source: |
+              assert!(is_timestamp(.timestamp))
+              got = .
+              del(got.timestamp)
+              assert_eq!(got, {"verdict": "정상", "refused": 0})
+  - name: 끊김은 라벨 없는 지표 하나
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 끊김(이어진 401 2차례, 정책 401, 설정 401)"
+    outputs:
+      - extract_from: olive_token_metrics
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!([.namespace, .name, .kind, .type], ["olive_session", "model_token_refused", "absolute", "gauge"])
+              assert!(!exists(.tags))
+              assert_eq!(.gauge.value, 1.0)
+  # 아래 판정은 토큰이 끊겼는지 말해 주지 않는다. 1이면 서버의 잘못에 울고, 0이면 울던 경보가 거짓으로 풀린다.
+  - name: 401이 한 차례인 의심은 아무 값도 내지 않는다
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 의심(이어진 401 1차례, 정책 401, 설정 401)"
+    no_outputs_from: [olive_token_checks]
+  - name: 한 요청만 본 의심도 아무 값도 내지 않는다
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 의심(이어진 401 1차례, 정책 401, 설정 모름)"
+    no_outputs_from: [olive_token_checks]
+  - name: 403뿐인 모름은 아무 값도 내지 않는다
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 모름(이어진 401 0차례, 정책 403, 설정 403)"
+    no_outputs_from: [olive_token_checks]
+  - name: 5xx뿐인 모름은 아무 값도 내지 않는다
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 모름(이어진 401 0차례, 정책 5xx, 설정 5xx)"
+    no_outputs_from: [olive_token_checks]
+  - name: 망 오류뿐인 모름은 아무 값도 내지 않는다
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 모름(이어진 401 0차례, 정책 망 오류, 설정 망 오류)"
+    no_outputs_from: [olive_token_checks]
+  - name: 아는 줄이 없는 모름은 아무 값도 내지 않는다
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 모름(이어진 401 0차례, 정책 모름, 설정 모름)"
+    no_outputs_from: [olive_token_checks]
+  # 여기부터는 판정의 줄이 아니거나 믿을 수 없는 줄이다.
+  - name: 기록을 읽지 못했다는 줄은 버린다
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인의 기록을 읽지 못했다. 다시 본다"
+    no_outputs_from: [olive_auth_checks]
+  - name: 본체 init의 다른 줄은 버린다
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: Claude를 띄웠다(pid 12)"
+    no_outputs_from: [olive_auth_checks]
+  - name: 모르는 판정은 버린다
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 만료(이어진 401 2차례, 정책 401, 설정 401)"
+    no_outputs_from: [olive_auth_checks]
+  - name: 3500초 묵은 줄은 받는다
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": from_unix_timestamp!(to_unix_timestamp(now()) - 3500)}
+          .message = "olive body-init: 모델 인증 확인: 끊김(이어진 401 2차례, 정책 401, 설정 401)"
+    outputs:
+      - extract_from: olive_token_checks
+        conditions:
+          - type: vrl
+            source: |
+              assert!(is_timestamp(.timestamp))
+              got = .
+              del(got.timestamp)
+              assert_eq!(got, {"verdict": "끊김", "refused": 1})
+  - name: 3700초 묵은 줄은 버린다
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": from_unix_timestamp!(to_unix_timestamp(now()) - 3700)}
+          .message = "olive body-init: 모델 인증 확인: 끊김(이어진 401 2차례, 정책 401, 설정 401)"
+    no_outputs_from: [olive_auth_checks]
+  - name: 다른 네임스페이스가 같은 줄을 찍어도 버린다
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 끊김(이어진 401 2차례, 정책 401, 설정 401)"
+    no_outputs_from: [olive_auth_checks]
+  - name: 같은 네임스페이스의 다른 컨테이너가 같은 줄을 찍어도 버린다
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 끊김(이어진 401 2차례, 정책 401, 설정 401)"
+    no_outputs_from: [olive_auth_checks]
+  - name: 앞에 다른 글이 붙으면 버린다
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "note olive body-init: 모델 인증 확인: 끊김(이어진 401 2차례, 정책 401, 설정 401)"
+    no_outputs_from: [olive_auth_checks]
+  - name: 뒤에 다른 글이 붙으면 버린다
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 끊김(이어진 401 2차례, 정책 401, 설정 401) text"
+    no_outputs_from: [olive_auth_checks]
+  - name: 글이 없는 줄은 버린다
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+    no_outputs_from: [olive_auth_checks]
+  - name: 시각이 없는 줄은 버린다
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body"}
+          .message = "olive body-init: 모델 인증 확인: 끊김(이어진 401 2차례, 정책 401, 설정 401)"
+    no_outputs_from: [olive_auth_checks]

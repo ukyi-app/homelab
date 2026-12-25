@@ -326,3 +326,174 @@ tests:
         groupname: olive-model
         alertname: OliveModelAuthFailed
         exp_alerts: []
+
+  # OliveModelTokenRefused. 확인은 약 한 시간마다라 값도 그만큼 떨어져 온다. 의심과 모름은 값이 없다(vector/olive-auth-checks.test.yaml). 여기서는 빈 값(_)이다.
+  # 60분의 확인은 의심이라 값이 없다.
+  - name: 끊김이면 바로 울고, 끊긴 동안 이어서 울고, 정상이 오면 바로 풀린다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x300"
+      - series: 'olive_session_model_token_refused{instance="homelab", job="vector", namespace="observability"}'
+        values: "0 0 _x58 _x60 1 1 _x58 1 1 _x58 0 0 _x58"
+    alert_rule_test:
+      - eval_time: 119m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: []
+      - eval_time: 120m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: &refused
+          - exp_labels:
+              severity: warning
+              olive_self: "true"
+            exp_annotations:
+              summary: 올리브의 모델 토큰이 끊긴 것으로 보인다. 지금 말을 걸면 답을 받지 못할 수 있다
+              description: 본체가 약 한 시간마다 하는 토큰 확인이 30분 넘는 간격으로 두 번 이어서 거절(401)됐다. 런북 4절의 1~5번대로 새 토큰을 만들어 넣고 새 판 이름으로 바꾼다. kubectl -n olive-session logs deploy/session -c body의 "모델 인증 확인" 줄로 확인한다. 새 세션의 첫 확인이 정상이면 말을 걸지 않아도 풀린다. 확인이 오지 않으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글이 오면 정상 줄이 있는지 본다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+      - eval_time: 179m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: *refused
+      - eval_time: 239m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: *refused
+      - eval_time: 240m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: []
+      - eval_time: 299m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: []
+
+  - name: 끊긴 뒤 의심과 모름만 이어지면 창이 끝날 때까지 풀리지 않는다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x1500"
+      - series: 'olive_session_model_token_refused{instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x1488"
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: *refused
+      - eval_time: 400m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: *refused
+      - eval_time: 1450m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: *refused
+      - eval_time: 1452m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: []
+
+  - name: 의심과 모름뿐이면 울지 않는다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x300"
+      - series: 'olive_session_model_token_refused{instance="homelab", job="vector", namespace="observability"}'
+        values: "_x300"
+    alert_rule_test:
+      - eval_time: 60m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: []
+      - eval_time: 299m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: []
+
+  - name: 이 줄을 내지 않는 본체 이미지에서는 턴이 실패해도 조용하다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x300"
+      - series: 'olive_session_model_auth_failed{kind="login", reason="authentication_failed", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x288"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: []
+      - eval_time: 299m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: []
+
+  - name: 모델 호출의 실패는 정상인 토큰 확인을 끊김으로 만들지 않는다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x120"
+      - series: 'olive_session_model_auth_failed{kind="account", reason="billing_error", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x108"
+      - series: 'olive_session_model_token_refused{instance="homelab", job="vector", namespace="observability"}'
+        values: "0 0 _x58 0 0 _x58"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: []
+      - eval_time: 100m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: []
+
+  - name: 가짜 자격 표식이 있으면 끊김이어도 조용하다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true", annotation_homelab_ukyi_app_olive_model_credential="fake"}'
+        values: "1x120"
+      - series: 'olive_session_model_token_refused{instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x108"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: []
+      - eval_time: 100m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: []
+
+  - name: 표식 지표가 아예 없으면 끊김에 운다
+    interval: 1m
+    input_series:
+      - series: 'olive_session_model_token_refused{instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x108"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: *refused
+
+  - name: 옛 노드 이름의 정상 값이 창에 남아도 끊김이면 운다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x120"
+      - series: 'olive_session_model_token_refused{instance="old-node", job="vector", namespace="observability"}'
+        values: "0 0 _x118"
+      - series: 'olive_session_model_token_refused{instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x108"
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: olive-model
+        alertname: OliveModelTokenRefused
+        exp_alerts: *refused

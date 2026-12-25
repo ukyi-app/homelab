@@ -1,0 +1,8 @@
+# match: OliveModelTokenRefused의 가짜 자격 네임스페이스에 olive-session가 빠졌다
+# 가짜 토큰은 늘 401이라, 빼는 조건이 없으면 시험 클러스터가 켜 둔 동안 내내 운다.
+replace:
+  - from: |2
+                max(last_over_time(olive_session_model_token_refused[24h])) == 1
+                unless on () last_over_time(kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_model_credential="fake"}[10m])
+    to: |2
+                max(last_over_time(olive_session_model_token_refused[24h])) == 1
