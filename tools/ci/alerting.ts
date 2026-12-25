@@ -13,7 +13,7 @@ const RUNBOOK_BASE = "https://github.com/ukyi-app/homelab/blob/main/";
 
 const OLIVE_RULE_FILE = `${RULES}/olive.yaml`;
 // olive_self 라벨은 이 파일들의 경보만 단다. 검사는 파일들을 YAML 문서로 이어 함께 본다.
-const OLIVE_RULE_FILES = [OLIVE_RULE_FILE, `${RULES}/olive-worker.yaml`, `${RULES}/olive-model.yaml`];
+const OLIVE_RULE_FILES = [OLIVE_RULE_FILE, `${RULES}/olive-worker.yaml`, `${RULES}/olive-model.yaml`, `${RULES}/olive-session.yaml`];
 const VECTOR_FILE = `${STACK}/vector/vector.yaml`;
 const OLIVE_ALERT_FIXTURES = "tools/ci/fixtures/alerting/*.yaml";
 const OLIVE_MARKER_LABEL = "annotation_homelab_ukyi_app_olive_started";
@@ -32,6 +32,8 @@ const OLIVE_AUTH_KINDS: Record<string, string> = {
 const OLIVE_CREDENTIAL_ALERTS = ["OliveModelAuthFailed", "OliveModelTokenRefused"];
 // 토큰이 끊겼는지를 말해 주는 판정. 의심이나 모름을 더하면 0으로 바뀌어 울던 경보가 거짓으로 풀린다.
 const OLIVE_TOKEN_VERDICTS = ["정상", "끊김"];
+// 까닭 모를 멈춤의 종류. 경보 글은 blocked가 아니면 모두 error로 적는다.
+const OLIVE_STALL_STATES = ["blocked", "error"];
 const OLIVE_LOCK_NAME = "olive-stop";
 const OLIVE_LOCK_OWNER_LABEL = "label_homelab_ukyi_app_olive_stop";
 const OLIVE_LOCK_OWNER_VALUE = "lock";
@@ -169,6 +171,18 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
   for (const w of OLIVE_TOKEN_VERDICTS) if (!verdicts.includes(w)) bad(`olive_token_checks가 받는 판정에 ${w}이 빠졌다(${VECTOR_FILE})`);
   for (const g of verdicts) if (!OLIVE_TOKEN_VERDICTS.includes(g)) bad(`olive_token_checks가 받는 판정 ${g}은 토큰이 끊겼는지 말해 주지 않는다(${VECTOR_FILE})`);
   if ((transforms.olive_token_metrics?.inputs ?? []).join() !== "olive_token_checks") bad(`olive_token_metrics의 inputs는 olive_token_checks 하나여야 한다(${VECTOR_FILE})`);
+
+  // 멈춤을 푸는 정상 턴의 꼴은 olive_turns와 olive_stalls에 따로 있다. 갈라지면 턴이 정상으로 끝나도 멈춤 경보가 풀리지 않는다.
+  const turnTail = (name: string) => /\(\?:턴의 시작을.*\$(?=')/.exec(transforms[name]?.source ?? "")?.[0];
+  const [turns, stalls] = ["olive_turns", "olive_stalls"].map(turnTail);
+  if (turns === undefined || turns !== stalls) bad(`olive_stalls의 정상 턴 꼴이 olive_turns와 다르다(${VECTOR_FILE})`);
+  const stalled = (transforms.olive_stall_metrics?.metrics ?? []).filter((m) => m.name === "stalled");
+  for (const state of OLIVE_STALL_STATES) if (!stalled.some((m) => m.tags?.state === state)) bad(`stalled 지표에 state ${state}가 빠졌다(${VECTOR_FILE})`);
+  for (const m of stalled) {
+    const state = m.tags?.state ?? "";
+    if (!OLIVE_STALL_STATES.includes(state)) bad(`stalled 지표의 state ${state}는 아는 멈춤이 아니다(${VECTOR_FILE})`);
+    if (m.field !== state) bad(`stalled의 ${state} 지표가 다른 칸 ${m.field}를 읽는다(${VECTOR_FILE})`);
+  }
 
   // 올리브 경보는 자물쇠를 모두 같은 조건으로 봐야 한다. 하나만 넓으면 CLI가 자물쇠로 인정하지 않는 quota가 경보를 가리거나 정지로 알려진다.
   for (const name of ["OliveDownWhileEnabled", "OlivePodsUpWhileStopped", "OliveStopEngaged", ...Object.keys(workerSees)]) {
@@ -320,6 +334,7 @@ export function checkAlerting(): Violation[] {
     [["alertname=OliveWorkerWatchMissing", "severity=warning", "olive_self=true"], "telegram"],
     [["alertname=OliveModelAuthFailed", "severity=warning", "olive_self=true"], "telegram"],
     [["alertname=OliveModelTokenRefused", "severity=warning", "olive_self=true"], "telegram"],
+    [["alertname=OliveSessionStalled", "severity=warning", "olive_self=true"], "telegram"],
     // 라벨 값이 다르면 올리브 route에 들지 않는다.
     [["alertname=OliveDownWhileEnabled", "severity=warning", "olive_self=false"], "bot,telegram"],
   ];

@@ -1,0 +1,25 @@
+# 올리브 세션이 까닭을 모르는 채 멈춘 것의 경보. 세션 제어의 경보 줄을 vector가 바꾼 값(olive_session_stalled)을 본다.
+# state마다 시계열이 하나다. blocked는 본체가 막혀 말을 넣지 못하는 것, error는 턴의 끝을 알리는 보고 없이 오류로 멈춘 것이다.
+# 마지막 줄이 그 멈춤이면 1, 다른 멈춤이거나 턴이 정상으로 끝났으면 0이다.
+# 까닭을 아는 실패(로그인, 계정, 사용 한도, 서버 오류)는 이 줄을 내지 않는다. 그 가운데 사람이 손볼 것은 olive-model.yaml이 본다.
+# 지표를 만드는 쪽은 stack/vector의 olive_stalls·olive_stall_metrics다. 이름이나 state가 갈라지면 tools/ci/alerting.ts가 막는다.
+# 모델 자격과 상관없는 멈춤이라 가짜 자격 클러스터도 빼지 않는다.
+# olive_self 라벨의 뜻은 olive.yaml과 같다. Telegram으로만 간다.
+groups:
+  - name: olive-session
+    rules:
+      # for를 두지 않는다. 제어가 10초를 기다려 다시 확인한 뒤에만 줄을 남기고, 줄 하나가 곧 답을 받지 못했을 수 있는 사람이다.
+      # 막힌 동안에는 온 말마다 같은 줄이 또 나온다. 이미 우는 경보의 값이 그대로라 새 알림이 되지 않는다. 울리는 동안의 반복은
+      # alertmanager.yml의 이 경보 route가 줄인다.
+      # 24h: 말이 없으면 줄도 없다. 창이 짧으면 막힌 채로 해소 글이 나가고, 다음 말에 같은 멈춤이 또 운다. 하루 교체가 이 창 안에 세션을 새로 연다.
+      # 새 세션이 열린 것으로는 풀지 않는다. error는 10초 남짓이면 새로 열려, 풀면 수집 간격(30초)에 묻혀 울지 못한다.
+      # max by: 까닭과 함정은 olive-model.yaml의 max by와 같다.
+      - alert: OliveSessionStalled
+        expr: max by (state) (last_over_time(olive_session_stalled[24h])) == 1
+        labels:
+          severity: warning
+          olive_self: "true"
+        annotations:
+          summary: '{{ if eq $labels.state "blocked" }}올리브의 세션이 까닭 모르게 막혀, 말을 건 사람이 답을 받지 못하고 있을 수 있다{{ else }}올리브의 턴이 까닭 모르게 끊겨, 말을 건 사람이 답을 받지 못했을 수 있다{{ end }}'
+          description: '{{ if eq $labels.state "blocked" }}본체가 확인창 같은 것에 막혔다. 제어는 온 말을 넣지 않고 답할 수 없다는 글만 낸다. 막힘이 풀리지 않으면 하루 교체(04:00쯤)까지 이어지므로 까닭을 본 뒤 세션 파드를 새로 띄운다. kubectl -n olive-session logs deploy/session -c control의 "경보:" 줄부터 본다.{{ else }}본체가 턴의 끝을 알리지 않고 오류로 멈췄다. 제어가 새 세션을 스스로 연다(앞서 되풀이됐으면 길게는 한 시간 뒤). 새 세션이 열렸는지 보고, 멈춘 때의 줄은 컨테이너가 다시 떠 kubectl logs에 없을 수 있으니 VictoriaLogs에서 본다.{{ end }} 볼 것과 할 일은 런북 9절에 있다. 그 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.'
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md

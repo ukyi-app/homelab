@@ -1,0 +1,5 @@
+# match: olive_stalls의 정상 턴 꼴이 olive_turns와 다르다
+# 한쪽만 고치면 턴이 정상으로 끝나도 멈춤 경보가 24시간 동안 풀리지 않는다.
+vector:
+  - from: "match(.message, r'^olive body-mcp: 턴을 놓아준다\\((?:턴의 시작을 보지 못해 앞의 답 호출은 모름, 본 )?답 호출"
+    to: "match(.message, r'^olive body-mcp: 턴을 놓아준다\\((?:턴의 시작을 보지 못해 앞의 답 호출은 모름, 본 )?답"

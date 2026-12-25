@@ -1,0 +1,260 @@
+# vector.yaml의 olive_stalls·olive_stall_metrics 시험. ci에는 vector 바이너리가 없어 이 파일을 돌리지 않는다. 그 두 변환이나 vector 이미지를 바꾸는 PR은
+# 저장소 최상위에서 아래를 돌려 출력을 PR에 붙인다. 이미지는 vector.yaml(DaemonSet)의 digest를 그대로 쓴다.
+#   img="$(sed -n 's/^ *image: *//p' platform/observability/stack/vector.yaml)"
+#   podman run --rm --network none -v "$PWD/platform/observability/stack/vector:/c:ro" "$img" test /c/vector.yaml /c/olive-stalls.test.yaml
+# 경보 줄의 글은 olive 저장소 src/session/input.ts의 BLOCKED_ALERT·ERROR_ALERT와 같아야 하고, 정상 턴의 글은 olive-turns.test.yaml과 같다.
+# olive 이미지를 올릴 때 그 글이 바뀌었으면 여기와 vector.yaml을 함께 고친다.
+tests:
+  - name: 까닭 모를 blocked는 그 상태만 1
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
+          .message = "olive session-executor: 경보: 까닭을 모르는 blocked라 세션 입력을 넣지 않는다"
+    outputs:
+      - extract_from: olive_stalls
+        conditions:
+          - type: vrl
+            source: |
+              assert!(is_timestamp(.timestamp))
+              got = .
+              del(got.timestamp)
+              assert_eq!(got, {"blocked": 1, "error": 0})
+  - name: 까닭 모를 error는 그 상태만 1
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
+          .message = "olive session-executor: 경보: 턴의 끝을 알리는 보고 없이 error라 세션 입력을 넣지 않는다"
+    outputs:
+      - extract_from: olive_stalls
+        conditions:
+          - type: vrl
+            source: |
+              assert!(is_timestamp(.timestamp))
+              got = .
+              del(got.timestamp)
+              assert_eq!(got, {"blocked": 0, "error": 1})
+  - name: 정상으로 끝난 턴은 둘 다 0
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴을 놓아준다(답 호출 1번)"
+    outputs:
+      - extract_from: olive_stalls
+        conditions:
+          - type: vrl
+            source: |
+              assert!(is_timestamp(.timestamp))
+              got = .
+              del(got.timestamp)
+              assert_eq!(got, {"blocked": 0, "error": 0})
+  - name: 되돌린 뒤 정상으로 끝난 턴도 둘 다 0
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴을 놓아준다(답 호출 0번, 되돌린 뒤)"
+    outputs:
+      - extract_from: olive_stalls
+        conditions:
+          - type: vrl
+            source: |
+              assert!(is_timestamp(.timestamp))
+              got = .
+              del(got.timestamp)
+              assert_eq!(got, {"blocked": 0, "error": 0})
+  - name: 시작을 보지 못한 정상 턴도 둘 다 0
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴을 놓아준다(턴의 시작을 보지 못해 앞의 답 호출은 모름, 본 답 호출 0번)"
+    outputs:
+      - extract_from: olive_stalls
+        conditions:
+          - type: vrl
+            source: |
+              assert!(is_timestamp(.timestamp))
+              got = .
+              del(got.timestamp)
+              assert_eq!(got, {"blocked": 0, "error": 0})
+  - name: 상태마다 지표 하나이고 라벨은 정해 둔 글자뿐이다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
+          .message = "olive session-executor: 경보: 까닭을 모르는 blocked라 세션 입력을 넣지 않는다"
+    outputs:
+      - extract_from: olive_stall_metrics
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!([.namespace, .name, .kind, .type], ["olive_session", "stalled", "absolute", "gauge"])
+              assert_eq!(.tags, {"state": "blocked"})
+              assert_eq!(.gauge.value, 1.0)
+      - extract_from: olive_stall_metrics
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!([.namespace, .name, .kind, .type], ["olive_session", "stalled", "absolute", "gauge"])
+              assert_eq!(.tags, {"state": "error"})
+              assert_eq!(.gauge.value, 0.0)
+  - name: 정상 턴은 상태마다 0을 낸다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴을 놓아준다(답 호출 1번)"
+    outputs:
+      - extract_from: olive_stall_metrics
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!([.namespace, .name, .kind, .type], ["olive_session", "stalled", "absolute", "gauge"])
+              assert_eq!(.tags, {"state": "blocked"})
+              assert_eq!(.gauge.value, 0.0)
+      - extract_from: olive_stall_metrics
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!([.namespace, .name, .kind, .type], ["olive_session", "stalled", "absolute", "gauge"])
+              assert_eq!(.tags, {"state": "error"})
+              assert_eq!(.gauge.value, 0.0)
+  # 아래 줄은 다시 답할 수 있다는 증거가 아니다. 0을 내면 울던 경보가 거짓으로 풀린다.
+  - name: 넣었다는 제어의 줄은 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
+          .message = "olive session-executor: 세션 입력 0b7e6c1e-1f0a-4d53-9a53-7f1f5b8f0a11: inserted"
+    no_outputs_from: [olive_stalls]
+  - name: 새 세션의 첫 idle은 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
+          .message = "olive session-executor: 본체의 첫 idle을 봤다"
+    no_outputs_from: [olive_stalls]
+  - name: 오류로 끝난 턴은 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴이 오류로 끝났다(StopFailure rate_limit, 답 호출 0번)"
+    no_outputs_from: [olive_stalls]
+  # 까닭이 아직 확인되지 않은 멈춤이다. 잠깐 떴다 사라지는 창일 수 있다.
+  - name: 확인 전의 거절은 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
+          .message = "olive session-executor: 세션 입력 0b7e6c1e-1f0a-4d53-9a53-7f1f5b8f0a11: 본체가 받지 않았다(blocked)"
+    no_outputs_from: [olive_stalls]
+  - name: 3500초 묵은 줄은 받는다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "control", "timestamp": from_unix_timestamp!(to_unix_timestamp(now()) - 3500)}
+          .message = "olive session-executor: 경보: 까닭을 모르는 blocked라 세션 입력을 넣지 않는다"
+    outputs:
+      - extract_from: olive_stalls
+        conditions:
+          - type: vrl
+            source: |
+              assert!(is_timestamp(.timestamp))
+              got = .
+              del(got.timestamp)
+              assert_eq!(got, {"blocked": 1, "error": 0})
+  - name: 3700초 묵은 줄은 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "control", "timestamp": from_unix_timestamp!(to_unix_timestamp(now()) - 3700)}
+          .message = "olive session-executor: 경보: 까닭을 모르는 blocked라 세션 입력을 넣지 않는다"
+    no_outputs_from: [olive_stalls]
+  - name: 다른 네임스페이스가 같은 줄을 찍어도 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "control", "timestamp": now()}
+          .message = "olive session-executor: 경보: 까닭을 모르는 blocked라 세션 입력을 넣지 않는다"
+    no_outputs_from: [olive_stalls]
+  - name: 본체 컨테이너가 경보 줄을 찍어도 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive session-executor: 경보: 까닭을 모르는 blocked라 세션 입력을 넣지 않는다"
+    no_outputs_from: [olive_stalls]
+  - name: 제어 컨테이너가 정상 턴의 줄을 찍어도 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
+          .message = "olive body-mcp: 턴을 놓아준다(답 호출 1번)"
+    no_outputs_from: [olive_stalls]
+  - name: 앞에 다른 글이 붙으면 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
+          .message = "note olive session-executor: 경보: 까닭을 모르는 blocked라 세션 입력을 넣지 않는다"
+    no_outputs_from: [olive_stalls]
+  - name: 뒤에 다른 글이 붙으면 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
+          .message = "olive session-executor: 경보: 턴의 끝을 알리는 보고 없이 error라 세션 입력을 넣지 않는다 text"
+    no_outputs_from: [olive_stalls]
+  - name: 정상 턴의 뒤에 다른 글이 붙으면 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴을 놓아준다(답 호출 1번) text"
+    no_outputs_from: [olive_stalls]
+  - name: 글이 없는 줄은 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+    no_outputs_from: [olive_stalls]
+  - name: 글이 문자열이 아니면 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = {"nested": 1}
+    no_outputs_from: [olive_stalls]
+  - name: 시각이 없는 줄은 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "control"}
+          .message = "olive session-executor: 경보: 까닭을 모르는 blocked라 세션 입력을 넣지 않는다"
+    no_outputs_from: [olive_stalls]

@@ -1,0 +1,5 @@
+# match: stalled의 blocked 지표가 다른 칸 error를 읽는다
+# 다른 칸을 읽으면 막힌 세션이 스스로 새로 열린다는 글로 알려져 아무도 손보지 않는다.
+vector:
+  - from: "field: blocked"
+    to: "field: error"
