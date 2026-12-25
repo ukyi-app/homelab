@@ -101,6 +101,9 @@ spec:
             - name: role-shm
               mountPath: /dev/shm
               readOnly: true
+            - name: role-mqueue
+              mountPath: /dev/mqueue
+              readOnly: true
         {{- if $diagnosis }}
         {{- $claude := $.Values.diagnosis.fetch.claude }}
         # 고정 Claude Code(glibc linux-x64)를 진단 출구 프록시의 배포본 문에서 받아 대조한다. 파드 전체 재시작(94)에는 남은 파일을 다시 대조만 한다.
@@ -144,6 +147,9 @@ spec:
               mountPath: /cl
             - name: role-shm
               mountPath: /dev/shm
+              readOnly: true
+            - name: role-mqueue
+              mountPath: /dev/mqueue
               readOnly: true
         {{- end }}
       containers:
@@ -247,6 +253,9 @@ spec:
             - name: role-shm
               mountPath: /dev/shm
               readOnly: true
+            - name: role-mqueue
+              mountPath: /dev/mqueue
+              readOnly: true
         # 역할 컨테이너. 프로브·lifecycle·ports를 두지 않는다(D-74: kubelet이 이 컨테이너 안에서 무엇도 실행하지 않게).
         # 함정: 대리는 Bun 런타임째 컴파일한 glibc 동적 링크 파일이라 역할 이미지는 glibc 계열이어야 한다(D-107). musl 이미지면 exec부터 실패한다.
         - name: role
@@ -286,6 +295,9 @@ spec:
               mountPath: /tmp
             - name: role-shm
               mountPath: /dev/shm
+              readOnly: true
+            - name: role-mqueue
+              mountPath: /dev/mqueue
               readOnly: true
             {{- if $diagnosis }}
             # init fetch가 대조한 Claude Code. 읽기 전용이라 역할 프로그램과 모델이 바꾸거나 옆에 다른 파일을 두지 못한다.
@@ -351,6 +363,15 @@ spec:
         # 실행 뒤 비우고 확인하는 자리는 역할의 /tmp뿐이라, 거기 남은 파일은 다음 실행과 옆 컨테이너에 보인다.
         # 쓰는 컨테이너가 없어 메모리 상한에 드는 양은 없다.
         - name: role-shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        # 모든 컨테이너(init 포함)의 /dev/mqueue를 덮는 빈 폴더. 어디서도 읽기 전용으로만 붙인다. 붙이지 않은 컨테이너에는 런타임이 파드가 함께
+        # 쓰는 메시지 큐 파일 시스템을 쓰기 가능하게 주고, 거기 만든 파일의 이름은 역할의 /tmp를 비워도 남는다.
+        # 함정: mq_open 호출은 이 마운트를 거치지 않아 덮개로 막히지 않는다. 역할의 그 호출을 막는 것은 대리의 seccomp 필터다
+        # (ukyi-app/olive src/agent/seal.ts).
+        # role-shm과 볼륨을 나눈다: 같은 볼륨이면 한 자리만 쓰기 가능하게 잘못 붙여도 거기 쓴 파일이 다른 자리에도 보인다.
+        - name: role-mqueue
           emptyDir:
             medium: Memory
             sizeLimit: 1Mi

@@ -16,6 +16,7 @@ patch:
             - {name: agent-bin, mountPath: /opt/olive-agent}
             - {name: olive-generation, mountPath: /opt/olive-gen}
             - {name: role-shm, mountPath: /dev/shm, readOnly: true}
+            - {name: role-mqueue, mountPath: /dev/mqueue, readOnly: true}
   - in: chart
     select: {kind: Deployment, namespace: olive-reader, name: executor, origin: "chart:olive/ci/enabled.yaml"}
     edit:
@@ -32,3 +33,4 @@ patch:
             - {name: store, mountPath: /var/lib/olive-executor}
             - {name: olive-generation, mountPath: /opt/olive-gen, readOnly: true}
             - {name: role-shm, mountPath: /dev/shm, readOnly: true}
+            - {name: role-mqueue, mountPath: /dev/mqueue, readOnly: true}

@@ -1,0 +1,17 @@
+# expect: fail
+# rule: olive-executor-split
+# match: role-mqueue을 readOnly: true로 붙이지 않았다(role)
+# /dev/mqueue를 덮는 볼륨을 역할 컨테이너에 쓰기 가능하게 붙였다. 실행 뒤 비우지 않는 자리에 쓸 수 있다.
+patch:
+  - in: chart
+    select: {kind: Deployment, namespace: olive-reader, name: executor}
+    edit:
+      spec.template.spec.containers:
+        match: {name: role}
+        set:
+          volumeMounts:
+            - {name: agent-bin, mountPath: /opt/olive-agent, readOnly: true}
+            - {name: agent-link, mountPath: /run/olive/agent, readOnly: true}
+            - {name: role-tmp, mountPath: /tmp}
+            - {name: role-shm, mountPath: /dev/shm, readOnly: true}
+            - {name: role-mqueue, mountPath: /dev/mqueue}

@@ -15,3 +15,4 @@ patch:
             - {name: role-tmp, mountPath: /tmp}
             - {name: olive-generation, mountPath: /opt/olive-generation, readOnly: true}
             - {name: role-shm, mountPath: /dev/shm, readOnly: true}
+            - {name: role-mqueue, mountPath: /dev/mqueue, readOnly: true}

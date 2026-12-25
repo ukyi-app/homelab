@@ -14,6 +14,7 @@ patch:
             - {name: agent-bin, mountPath: /review-bin}
             - {name: olive-generation, mountPath: /opt/olive-generation}
             - {name: role-shm, mountPath: /dev/shm, readOnly: true}
+            - {name: role-mqueue, mountPath: /dev/mqueue, readOnly: true}
   - in: chart
     select: {kind: Deployment, namespace: olive-reader, name: executor}
     edit:
@@ -26,3 +27,4 @@ patch:
             - {name: agent-link, mountPath: /run/olive/agent, readOnly: true}
             - {name: role-tmp, mountPath: /tmp}
             - {name: role-shm, mountPath: /dev/shm, readOnly: true}
+            - {name: role-mqueue, mountPath: /dev/mqueue, readOnly: true}
