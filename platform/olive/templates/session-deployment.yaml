@@ -299,7 +299,7 @@ spec:
             sizeLimit: 64Mi
         # /dev/shm을 덮는 빈 폴더. 이름과 꼴은 templates/executor-deployments.yaml과 같다(CI가 두 파드를 한 표로 본다).
         # 함정: 붙이지 않은 컨테이너에는 런타임이 파드가 함께 쓰는 쓰기 가능한 /dev/shm을 준다(readOnlyRootFilesystem이 막지 않는다).
-        # 파드 전체 재시작(94)에도 그 내용은 남고 지우는 코드가 없어, 본체가 쓴 파일이 제어와 다음 세션에 보인다.
+        # 파드 전체 재시작(94)은 파드 샌드박스를 유지하고 지우는 코드도 없어, 본체가 쓴 파일이 제어와 다음 세션에 보일 수 있다.
         - name: role-shm
           emptyDir:
             medium: Memory
