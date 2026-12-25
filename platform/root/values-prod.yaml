@@ -156,10 +156,12 @@ cluster:
   #   session·sessionEgress·sessionBody가 모두 true일 때만 켠다. 차례와 렌더 멈춤은 templates/cluster-check.yaml이 본다.
   # ledgerCopy: 감독 장부의 R2 사본 정기 작업(platform/olive/values.yaml ledgerCopy, D-204·D-266~D-269). true면 올리브 차트가 ns olive-ledger-copy에
   #   매일 03:30(Asia/Seoul) CronJob과 그 인증서·자격·정책을 낸다. enabled·pki.enabled가 true일 때만 켠다(templates/cluster-check.yaml). 따옴표 없는 true·false만 받는다.
-  #   켜기 전 조건: 버킷과 그 버킷 하나에만 Object Read & Write인 R2 토큰, 그 클러스터 Infisical의 /olive/ledger-copy 키 셋(R2_ACCESS_KEY_ID·
-  #   R2_SECRET_ACCESS_KEY·R2_ENDPOINT). 그 전에는 false다. 이미지 조건은 platform/olive/values.yaml ledgerCopy의 함정.
-  # ledgerCopyBucket: 사본 전용 버킷 이름(D-267: DB 백업 버킷과 나눈다). ledgerCopy가 false면 넘기지 않는다. 이름은 조사가 제안한 값이고 R2 계정에서
-  #   비어 있는지는 확인하지 않았다. 켜는 PR이 버킷을 만든 뒤 확인한다.
+  #   켜 두는 조건: 버킷과 그 버킷 하나에만 Object Read & Write인 R2 토큰, 그 클러스터 Infisical의 /olive/ledger-copy 키 셋(R2_ACCESS_KEY_ID·
+  #   R2_SECRET_ACCESS_KEY·R2_ENDPOINT). 폴더나 키가 없으면 store나 ExternalSecret이 Ready가 되지 않아 olive 동기화가 그 wave에서 멈춘다.
+  #   이미지 조건은 platform/olive/values.yaml ledgerCopy의 함정.
+  #   함정: 켜거나 끄면 감독 env가 바뀌어 감독이 다시 뜨고 진행 중 대화가 끊긴다(D-274).
+  # ledgerCopyBucket: 사본 전용 버킷 이름(D-267: DB 백업 버킷과 나눈다). ledgerCopy가 false면 넘기지 않는다. 토큰이 이 버킷 하나에만 열려 있어,
+  #   이름을 바꾸려면 새 버킷과 새 토큰이 먼저다.
   # observationRelay: 진단 작업자가 클러스터를 읽는 관측 중계(platform/olive/values.yaml observationRelay). true면 올리브 차트가 ns olive-observation에
   #   읽기 토큰을 쥔 파드 하나를, observability에 vmauth 허용을 낸다. enabled가 true일 때만 켠다(templates/cluster-check.yaml). 따옴표 없는 true·false만 받는다.
   #   켜기 전 조건: 이 클러스터의 olive 이미지가 중계 진입점을 담은 판이다(platform/olive/values.yaml observationRelay의 함정).
@@ -216,7 +218,7 @@ cluster:
       -----BEGIN PUBLIC KEY-----
       MCowBQYDK2VwAyEAVe2e3C8wrIjVu5jXqTUAtOs3T0lncuobIY90YwBsYIU=
       -----END PUBLIC KEY-----
-    ledgerCopy: false
+    ledgerCopy: true
     ledgerCopyBucket: homelab-olive-ledger
     observationRelay: false
     diagnosis: false
