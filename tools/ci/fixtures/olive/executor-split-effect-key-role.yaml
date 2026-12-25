@@ -14,3 +14,4 @@ patch:
             - {name: agent-link, mountPath: /run/olive/agent, readOnly: true}
             - {name: role-tmp, mountPath: /tmp}
             - {name: effect-signing, mountPath: /run/olive/effect-signing, readOnly: true}
+            - {name: role-shm, mountPath: /dev/shm, readOnly: true}

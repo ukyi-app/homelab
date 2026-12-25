@@ -1,0 +1,14 @@
+# expect: fail
+# rule: olive-executor-split
+# match: role-shm을 olive-init에 붙이지 않았다
+# 대리 설치 init에서 /dev/shm을 덮는 마운트를 뺐다. 파드의 한 컨테이너만 빠져도 그 컨테이너에는 쓰기 가능한 /dev/shm이 보인다.
+patch:
+  - in: chart
+    select: {kind: Deployment, namespace: olive-reader, name: executor}
+    edit:
+      spec.template.spec.initContainers:
+        match: {name: olive-init}
+        set:
+          volumeMounts:
+            - {name: agent-bin, mountPath: /opt/olive-agent}
+            - {name: olive-generation, mountPath: /opt/olive-generation}
