@@ -2,10 +2,10 @@
 // 셸 텍스트는 이 파일의 상수이고 명령이 넘기는 것은 정규식을 거친 이름과 Secret뿐이다. 이름은 셸에 끼우지 않고 위치 인자로
 // 넘긴다(sh -c '...' sh <인자>). 비밀번호는 stdin으로만 넘기고(-a·env는 ps에 보인다, restore.md 0.3), 거부 판정은 core 고정
 // 정규식(exec signals)으로 받는다(민감 호출의 stderr 원문은 버린다).
-import type { BotAccount, BotAccountLimit, BotAdminCommand, BotAdminReport, BotMethod, BotRead, BotStopView, BotWrite, HttpWrite, KubeRead, PgWrite, ValkeyCommand, ValkeyWrite, WorkerLane } from "./command";
+import type { BotAccount, BotAccountLimit, BotAdminCommand, BotAdminReport, BotDiagnosisCommand, BotDiagnosisResult, BotDiagnosisView, BotDiagnosisWhy, BotMethod, BotRead, BotStopView, BotWrite, HttpWrite, KubeRead, PgWrite, ValkeyCommand, ValkeyWrite, WorkerLane } from "./command";
 import { ExecTimeout, why, type Exec, type Forward } from "./exec";
 import { entries, jsonParse } from "./intrinsics";
-import { APP_NAME, BOT_METHOD_KEY, BOT_WORKER_FILE, fullMatch, publicHash } from "./names";
+import { APP_NAME, BOT_METHOD_KEY, BOT_WORKER_FILE, botPauseMinutes, fullMatch, publicHash } from "./names";
 import { Secret, isSecret, revealSecret } from "./secret";
 
 const NAME = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
@@ -166,6 +166,7 @@ const BOT_RESULTS = new Set([
   "stopped", "already_stopped", "released", "not_stopped", "running_jobs", "status", "unsupported", "usage", "failed",
   "blocked", "already_blocked", "resumed", "not_releasable", "not_waiting", "emergency_stopped", "queue_full",
   "recorded", "accounts", "switched", "unknown_account", "stop_status", "stop_pending", "unreadable", "release_pending",
+  "diagnosis_status", "diagnosis_paused", "diagnosis_resumed", "diagnosis_not_paused",
 ]);
 // 봇 계정 이름(봇 src/model-accounts.ts ACCOUNT_NAME와 같다). Infisical 폴더 이름 조각이자 지표 라벨 값이 된다.
 const BOT_ACCOUNT = /^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/;
@@ -195,6 +196,10 @@ function botWords(cmd: BotAdminCommand): string[] {
     case "olive-stop":
       if (cmd.action === "status" || cmd.action === "on" || cmd.action === "off") return ["olive-stop", cmd.action];
       break;
+    case "auto-diagnosis":
+      if (cmd.action === "status" || cmd.action === "on") return ["auto-diagnosis", cmd.action];
+      if (cmd.action === "off" && botPauseMinutes(cmd.duration) !== null) return ["auto-diagnosis", "off", cmd.duration];
+      break;
   }
   throw new Error("봇 관리 명령이 아니다");
 }
@@ -217,6 +222,9 @@ function botReport(stdout: string, exit: number): BotAdminReport {
   const stop = stopPart(doc.stop);
   if (stop === null) throw fail();
   if (stop !== undefined) extra.stop = stop;
+  const diagnosis = diagnosisPart(doc.diagnosis);
+  if (diagnosis === null) throw fail();
+  if (diagnosis !== undefined) extra.diagnosis = diagnosis;
   const s = doc.state;
   if (s === undefined) return { exit, result: doc.result, state: null, ...extra };
   const flags = ["emergency", "paused", "executionPending"].every((k) => typeof s?.[k] === "boolean");
@@ -238,10 +246,31 @@ function stopPart(s: any): BotStopView | undefined | null {
   return { state: "recorded", generation: s.generation, phase: s.phase, stopped: s.stopped };
 }
 
+const DIAGNOSIS_MODES = new Set(["off", "post", "diagnose"]);
+// 동작마다 봇이 0으로 낼 수 있는 결과 이름.
+const DIAGNOSIS_RESULTS: Record<BotDiagnosisCommand["action"], BotDiagnosisResult[]> = {
+  status: ["diagnosis_status"],
+  off: ["diagnosis_paused"],
+  on: ["diagnosis_resumed", "diagnosis_not_paused"],
+};
+// 보고의 diagnosis 칸(봇 admin.ts DiagnosisView). stopPart처럼 칸이 없으면 undefined, 꼴이 다르면 null이다.
+// 꺼져 있는데 끝나는 시각이 없거나 켜져 있는데 시각이 있으면 어느 쪽도 믿을 수 없어 거부한다.
+function diagnosisPart(d: any): BotDiagnosisView | undefined | null {
+  if (d === undefined) return undefined;
+  if (d === null || typeof d !== "object" || Array.isArray(d)) return null;
+  if (entries(d).map(([k]) => k).sort().join(",") !== "mode,paused,until") return null;
+  if (!DIAGNOSIS_MODES.has(d.mode) || typeof d.paused !== "boolean" || d.paused !== (d.until !== null)) return null;
+  // 꼴만 맞고 없는 날짜(13월)는 화면의 시각으로 바꿀 수 없다.
+  if (d.until !== null && (typeof d.until !== "string" || !BOT_TIME.test(d.until) || Number.isNaN(Date.parse(d.until)))) return null;
+  return { mode: d.mode, paused: d.paused, until: d.until };
+}
+
+type BotReportParts = Pick<BotAdminReport, "accounts" | "paused" | "switch" | "stop" | "diagnosis">;
+
 // 계정 결과 칸(accounts·paused·switch)을 정해진 꼴로만 옮긴다. 모르는 칸은 버리고, 꼴이 다르면 null(출력 거부).
 // 봇 출력에는 값이 없지만, 꼴이 다른 출력(예 다른 판의 진입점)이 문자열을 실어 와도 그대로 보이지 않게 한 칸씩 본다.
-function accountParts(doc: any): Pick<BotAdminReport, "accounts" | "paused" | "switch" | "stop"> | null {
-  const out: Pick<BotAdminReport, "accounts" | "paused" | "switch" | "stop"> = {};
+function accountParts(doc: any): BotReportParts | null {
+  const out: BotReportParts = {};
   const count = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) < 1_000_000;
   const time = (v: unknown) => v === null || (typeof v === "string" && BOT_TIME.test(v));
   const word = (v: unknown) => v === null || (typeof v === "string" && BOT_WORD.test(v));
@@ -298,22 +327,29 @@ function sums(stdout: string): Map<string, string> {
 }
 
 export function botRead(k8s: KubeRead): BotRead {
-  return {
-    pod() {
-      const live = k8s.list("pod", BOT_NS, `homelab.ukyi.app/app=${BOT_APP}`).filter(
-        (p) =>
-          p?.metadata?.namespace === BOT_NS &&
-          p?.metadata?.labels?.["homelab.ukyi.app/app"] === BOT_APP &&
-          p?.metadata?.labels?.["homelab.ukyi.app/role"] === undefined &&
-          (p?.metadata?.ownerReferences ?? []).some((o: any) => o?.kind === "ReplicaSet") &&
-          p?.metadata?.deletionTimestamp === undefined &&
-          p?.status?.phase === "Running" &&
-          ready(p),
-      );
-      if (live.length !== 1) throw new Error(`${BOT_NS}에 Running·Ready인 봇 게시 서버 파드가 ${live.length}개다(하나여야 실행한다)`);
-      const name = live[0].metadata.name;
+  const pods = (): string[] => {
+    const live = k8s.list("pod", BOT_NS, `homelab.ukyi.app/app=${BOT_APP}`).filter(
+      (p) =>
+        p?.metadata?.namespace === BOT_NS &&
+        p?.metadata?.labels?.["homelab.ukyi.app/app"] === BOT_APP &&
+        p?.metadata?.labels?.["homelab.ukyi.app/role"] === undefined &&
+        (p?.metadata?.ownerReferences ?? []).some((o: any) => o?.kind === "ReplicaSet") &&
+        p?.metadata?.deletionTimestamp === undefined &&
+        p?.status?.phase === "Running" &&
+        ready(p),
+    );
+    return live.map((p) => {
+      const name = p.metadata.name;
       if (typeof name !== "string" || !NAME.test(name) || name.length > 253) throw new Error("봇 파드 이름 형식이 아니다");
       return name;
+    });
+  };
+  return {
+    pods,
+    pod() {
+      const live = pods();
+      if (live.length !== 1) throw new Error(`${BOT_NS}에 Running·Ready인 봇 게시 서버 파드가 ${live.length}개다(하나여야 실행한다)`);
+      return live[0];
     },
     argv(pod, cmd) {
       if (!NAME.test(pod) || pod.length > 253) throw new Error("봇 파드 이름 형식이 아니다");
@@ -376,6 +412,34 @@ export function botWrite(exec: Exec, k8s: KubeRead, pollMs = 2_000): BotWrite {
       }
       if (r.exit === 64) return { state: "unreached", why: "old-image", pod: at };
       return { state: "answered", exit: r.exit, result: r.result, stop: r.stop ?? null, pod: at };
+    },
+    autoDiagnosis(cmd) {
+      if (cmd.name !== "auto-diagnosis") throw new Error("자동 진단 명령이 아니다");
+      botWords(cmd);
+      const unreached = (why: BotDiagnosisWhy, reason: string) => ({ state: "unreached" as const, why, reason });
+      let pods: string[];
+      try {
+        pods = read.pods();
+      } catch (e) {
+        return unreached("no-cluster", (e as Error).message);
+      }
+      if (pods.length !== 1) return unreached(pods.length === 0 ? "no-pod" : "many-pods", `${BOT_NS}에 Running·Ready인 봇 게시 서버 파드 ${pods.length}개`);
+      let r: BotAdminReport;
+      try {
+        r = run(pods[0], cmd);
+      } catch (e) {
+        return unreached(e instanceof ExecTimeout ? "timeout" : "no-answer", (e as Error).message);
+      }
+      const reason = `결과 ${r.result}, exit ${r.exit}`;
+      // 기간은 botWords가 이미 봇과 같은 규칙으로 걸렀으므로 64는 auto-diagnosis를 모르는 봇 이미지다.
+      if (r.exit === 64 && r.result === "usage") return unreached("old-image", reason);
+      if (r.exit === 1 && r.result === "unreadable" && cmd.action === "status") return unreached("unreadable", reason);
+      if (r.exit === 1 && r.result === "failed") return unreached("failed", reason);
+      const result = DIAGNOSIS_RESULTS[cmd.action].find((x) => x === r.result);
+      const d = r.diagnosis;
+      if (r.exit !== 0 || result === undefined || d === undefined || (cmd.action !== "status" && d.paused !== (cmd.action === "off")))
+        return unreached("no-answer", `봇의 답이 명령과 맞지 않는다(${reason})`);
+      return { state: "answered", result, diagnosis: d };
     },
     waitWorkerCredentials(want, timeoutSec, method) {
       if (!Number.isInteger(timeoutSec) || timeoutSec < 1 || timeoutSec > 300) throw new Error("기다림은 1~300초다");

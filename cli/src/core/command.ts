@@ -214,7 +214,10 @@ export type BotAdminCommand =
   | { name: "release"; job: string }
   | { name: "account"; action: "record" | "use"; account: string; method: BotMethod }
   | { name: "account"; action: "list" }
-  | { name: "olive-stop"; action: "status" | "on" | "off" };
+  | { name: "olive-stop"; action: "status" | "on" | "off" }
+  | BotDiagnosisCommand;
+// 심각 경보 자동 진단의 보기·다시 켜기·잠시 끄기. duration은 30m·4h 꼴이다(names.ts botPauseMinutes).
+export type BotDiagnosisCommand = { name: "auto-diagnosis"; action: "status" | "on" } | { name: "auto-diagnosis"; action: "off"; duration: string };
 // 봇 모델 계정의 인증 방식(구독 장기 토큰, API 크레딧). 봇 DB model_accounts.method와 같은 글자다.
 export type BotMethod = "subscription" | "api";
 // 작업자 키에 쓰는 비밀 아닌 고정 값: 방식 표시(subscription·api)와 안 쓰는 방식 자격의 자리 표시값(unset).
@@ -228,7 +231,16 @@ export type BotPaused = { rate_limit: number; auth_expired: number; billing: num
 export type BotAccountSwitch = { resumed: number; waiting: number; held: "emergency_stopped" | "queue_full" | null };
 // 봇이 낸 결과 이름과 상태 값만. exit는 admin-main의 종료 코드(0 완료, 1 실패, 3 거부, 4 미지원, 64 사용법).
 // accounts·paused는 account list, switch는 account use의 결과에만 있다.
-export type BotAdminReport = { exit: number; result: string; state: BotAdminState | null; accounts?: BotAccount[]; paused?: BotPaused; switch?: BotAccountSwitch; stop?: BotStopView };
+export type BotAdminReport = { exit: number; result: string; state: BotAdminState | null; accounts?: BotAccount[]; paused?: BotPaused; switch?: BotAccountSwitch; stop?: BotStopView; diagnosis?: BotDiagnosisView };
+// 자동 진단의 지금 상태(봇 admin.ts DiagnosisView, auto-diagnosis 결과에만 있다). mode는 배포 스위치의 값이고 diagnose가 아니면
+// 꺼 두지 않아도 진단하지 않는다. until은 저절로 다시 켜지는 시각(초 단위 UTC)이고 꺼 두지 않았으면 null이다.
+export type BotDiagnosisView = { mode: "off" | "post" | "diagnose"; paused: boolean; until: string | null };
+export type BotDiagnosisResult = "diagnosis_status" | "diagnosis_paused" | "diagnosis_resumed" | "diagnosis_not_paused";
+// auto-diagnosis 한 번의 결과. unreached의 why: 봇 파드 없음, 파드 여럿, 파드 목록을 읽지 못함, 봇이 명령을 모름(64, 옛 이미지),
+// 봇이 끈 값을 읽지 못함(보기만), 봇이 실패로 답함, 시간 초과, 답을 받지 못했거나 꼴이 다름. 끄기·켜기에서 뒤의 둘은 결과 미상이다.
+// reason은 자세히 보기에만 보일 원인이다.
+export type BotDiagnosisWhy = "no-pod" | "many-pods" | "no-cluster" | "old-image" | "unreadable" | "failed" | "timeout" | "no-answer";
+export type BotDiagnosisOutcome = { state: "answered"; result: BotDiagnosisResult; diagnosis: BotDiagnosisView } | { state: "unreached"; why: BotDiagnosisWhy; reason: string };
 // 현관 정지 원장의 지금 상태(봇 admin.ts StopView, olive-stop 결과에만 있다). stopped는 released가 아닌 모든 단계다(풀기 준비 중은 아직 정지).
 export type BotStopPhase = "stop_prepared" | "stopped" | "release_prepared" | "released";
 export type BotStopView = { state: "absent" } | { state: "recorded"; generation: number; phase: BotStopPhase; stopped: boolean };
@@ -247,6 +259,8 @@ export type BotRead = {
   // 봇 게시 서버 파드 이름. ns app-homelab-bot, 라벨 homelab.ukyi.app/app=homelab-bot의 Deployment 파드(ReplicaSet 소유,
   // 마이그레이션 Job 제외)로 Running·Ready이고 지우는 중이 아닌 것이 정확히 하나여야 한다. 아니면 던진다.
   pod(): string;
+  // 같은 조건에 맞는 파드 이름 전부. 없음(빈 목록)과 여럿을 갈라 말할 때 쓴다. 목록을 읽지 못하면 던진다.
+  pods(): string[];
   // 그 파드에서 실행할 kubectl argv(plan이 그대로 보인다).
   argv(pod: string, cmd: BotAdminCommand): string[];
 };
@@ -259,6 +273,8 @@ export type BotWrite = BotRead & {
   frontStop(): BotFrontStop;
   // 현관 정지 원장에 걸기(on)·풀기(off)를 한 번 낸다. 던지지 않는다. 다시 부르지 않는다(봇의 재실행 안전에 맡기고 호출자가 판정한다).
   frontStopSet(action: "on" | "off"): BotFrontStopSet;
+  // 자동 진단 보기·끄기·켜기를 한 번 낸다. 던지지 않고 다시 부르지 않는다.
+  autoDiagnosis(cmd: BotDiagnosisCommand): BotDiagnosisOutcome;
   // 작업자 두 파드에서 그 방식의 자격 파일 sha256 앞 12자가 want와 같고 방식 표시 파일이 그 방식일 때까지 기다린다
   // (rotate.md 3e 4단계의 지문 확인). 구독은 방식 표시 파일이 없어도 된다(작업자는 없으면 구독으로 본다, sandbox 배포 전 Secret).
   // 레인마다 맞았는지를 낸다. 시간 초과면 그때까지 맞지 않은 레인이 false다. timeoutSec ≤ 300.

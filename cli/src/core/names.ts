@@ -82,6 +82,20 @@ export const BOT_WORKER_FILE: Record<BotMethod, string> = { subscription: "CLAUD
 // 안 쓰는 방식의 키는 지우지 않고 BOT_UNSET으로 둔다(ExternalSecret은 키가 Infisical에 있어야 Ready다).
 export const BOT_METHOD_KEY = "CLAUDE_AUTH_METHOD";
 export const BOT_UNSET = "unset";
+// 봇의 자동 진단을 잠시 끄는 기간(homelab bot auto-diagnosis off). 꼴과 상한은 봇 src/alert-diagnosis-pause.ts와 같다.
+// 함정: 봇은 틀린 기간과 모르는 명령에 같은 답(usage)을 낸다. 여기서 먼저 걸러야 usage를 "이 명령을 모르는 이미지"로 읽을 수 있다.
+export const BOT_PAUSE = /[1-9][0-9]{0,3}[mh]/;
+export const BOT_PAUSE_DEFAULT = "4h";
+export const BOT_PAUSE_FORMS = "30m·4h처럼 분(m)이나 시간(h), 1분~24시간";
+const BOT_PAUSE_MAX_MINUTES = 24 * 60;
+// 기간을 분으로. 꼴이 틀리거나 상한을 넘으면 null.
+export function botPauseMinutes(value: string): number | null {
+  if (!fullMatch(BOT_PAUSE, value)) return null;
+  const minutes = Number(value.slice(0, -1)) * (value.endsWith("h") ? 60 : 1);
+  return minutes <= BOT_PAUSE_MAX_MINUTES ? minutes : null;
+}
+// 봇이 내는 초 단위 UTC(…Z)를 한국 시각으로. 한국은 서머타임이 없어 +9시간이 늘 맞다.
+export const kst = (iso: string) => `${new Date(Date.parse(iso) + 9 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")} KST`;
 // 비밀이 아닌 고정 값의 sha256 앞 12자(Secret·볼륨 지문과 같은 꼴).
 export const publicHash = (value: string) => new Bun.CryptoHasher("sha256").update(value).digest("hex").slice(0, 12);
 
