@@ -609,18 +609,21 @@ M1 전이면 감독 Deployment가 아직 없어 첫 줄이 NotFound로 끝난다
 
 **경보 `OliveModelAuthFailed`가 왔을 때**(`platform/observability/stack/vmalert/rules/olive-model.yaml`): 올리브의 마지막 턴이 사람이 손봐야 낫는 까닭으로 끝났다. 말한 사람은 "부탁을 받았어요." 뒤로 아무 글도 받지 못했다. 사용량 한도나 과부하 같은 일시 오류는 이 경보를 울리지도 풀지도 않는다.
 
-- **확인(읽기):** `kubectl -n olive-session logs deploy/session -c body`의 `StopFailure` 줄에 알림 글의 괄호 속 까닭이 있다. 할 일은 까닭마다 다르다(뜻은 [Claude Code 오류 문서](https://code.claude.com/docs/en/errors)).
+- **확인(읽기):** `kubectl -n olive-session logs deploy/session -c body`의 `StopFailure` 줄에 알림 글의 괄호 속 까닭이 있다. 할 일은 까닭마다 다르다(뜻은 [Claude Code 오류 문서](https://code.claude.com/docs/en/errors)를 따랐다. `billing_error`는 2026-12-26에 그 문서에 없었다).
 
   | 알림 글 | 까닭 | 할 일 |
   |---|---|---|
-  | 로그인 문제 | `authentication_failed` | 토큰이 끊긴 것으로 보고 위 1~5번을 새 토큰과 새 판으로 한다 |
-  | 로그인 문제 | `oauth_org_not_allowed` | 조직이 구독 로그인을 막았다. 조직 설정에서 허용한 뒤 말을 걸어 본다. **같은 조직의 새 토큰으로는 낫지 않는다** |
-  | 로그인 문제 | `cloud_credential_error` | Claude Code가 클라우드(AWS·Google Cloud·Azure) 자격을 찾았다. 올리브는 구독 토큰만 쓰므로 본체의 환경이나 설정이 바뀌었는지 본다 |
-  | 계정 문제 | `account_on_hold` | 계정이 묶였다. `https://claude.ai/restricted`에서 까닭을 보고 이의를 낸다. **다시 로그인하거나 토큰을 바꿔도 풀리지 않는다** |
+  | 로그인 문제 | `authentication_failed` | 토큰이 끊긴 것으로 보고 위 1~5번을 새 토큰과 새 판으로 한다. **새 토큰으로도 같으면** 계정이나 조직이 더는 활성이 아닐 수 있다. `https://claude.ai/restricted`와 계정·조직의 상태를 본다 |
+  | 로그인 문제 | `oauth_org_not_allowed` | 조직의 구독 로그인이 막혔다. 조직 관리자가 Claude Code 접근을 허용한다(그 설정이 보이지 않으면 Anthropic 지원에 묻는다). 그 뒤는 아래 "고친 뒤"대로 한다. **같은 조직의 새 토큰으로는 낫지 않는다** |
+  | 로그인 문제 | `cloud_credential_error` | Claude Code가 클라우드(AWS·Google Cloud) 자격을 쓰려다 얻지 못했다. 올리브는 구독 토큰만 쓰므로 본체의 환경이나 설정이 바뀌었는지 본다 |
+  | 계정 문제 | `account_on_hold` | 계정이 묶였다. `https://claude.ai/restricted`에서 까닭을 보고 이의를 낸다. **같은 계정으로 다시 로그인하거나 토큰을 바꿔도 풀리지 않는다** |
   | 계정 문제 | `billing_error` | 구독의 결제 상태를 본다 |
 
 - **까닭이 바뀌면** 옛 까닭의 해소와 새 까닭의 발생이 함께 온다(늦으면 5분 뒤). 옛 까닭이 고쳐졌다는 뜻이 아니라 마지막 턴의 까닭이 달라졌다는 뜻이다.
-- **고친 뒤 올리브에 말을 한 번 건다.** 턴이 정상으로 끝나야 경보가 풀린다. 답을 받지 못한 말은 다시 해야 한다.
+- **고친 뒤 새 세션부터 열고, 그다음 말을 한 번 건다.** 실패한 세션은 다음 말을 받지 않아, 그대로 말을 걸면 고쳤어도 답이 없고 경보도 남는다.
+  - **새 판으로 바꿔 5번에서 새 세션이 열린 것을 막 봤으면** 바로 말을 건다.
+  - **판을 바꾸지 않았거나 새 판의 세션도 이미 실패했으면** 세션 파드를 새로 띄운다 [쓰기]: `kubectl -n olive-session delete pod -l app.kubernetes.io/component=session`. 제어의 `본체의 첫 idle을 봤다`를 본 다음 말을 건다. 5번의 "먼저 지우지 않는다"는 감독이 새로 떠 세션을 여는 중일 때의 말이라 여기에는 맞지 않는다.
+  - 턴이 정상으로 끝나야 경보가 풀린다. 답을 받지 못한 말은 다시 해야 한다.
 - **함정: 해소 글이 고쳐졌다는 뜻이 아닐 수 있다.** 새 턴이 없으면 고치지 않아도 24시간 뒤에 풀린다.
 - **함정: 아무도 말을 걸지 않으면 토큰이 끊겨도 이 경보는 울지 않는다.**
 - 시험 클러스터는 판 이름이 `vm-fake-`로 시작하는 동안 울지 않는다.

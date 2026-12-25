@@ -29,8 +29,8 @@ tests:
               kind: login
               reason: authentication_failed
             exp_annotations:
-              summary: 올리브의 마지막 턴이 모델 로그인 문제(authentication_failed)로 끝나 말한 사람이 답을 받지 못했다
-              description: 모델이 토큰이나 로그인 방식을 받지 않았다. authentication_failed면 새 토큰과 새 판으로 바꾸고, 다른 까닭은 토큰만 바꿔서는 낫지 않을 수 있다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              summary: 올리브의 마지막 턴이 모델 로그인 문제(authentication_failed)로 끝나 말한 사람이 답을 받지 못했을 수 있다
+              description: 모델이 토큰이나 로그인 방식을 받지 않았다. authentication_failed면 새 토큰과 새 판으로 바꾸고, 다른 까닭은 토큰만 바꿔서는 낫지 않을 수 있다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤에는 런북대로 새 세션부터 연다. 그다음 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 60m
         groupname: olive-model
@@ -224,8 +224,8 @@ tests:
               kind: login
               reason: oauth_org_not_allowed
             exp_annotations:
-              summary: 올리브의 마지막 턴이 모델 로그인 문제(oauth_org_not_allowed)로 끝나 말한 사람이 답을 받지 못했다
-              description: 모델이 토큰이나 로그인 방식을 받지 않았다. authentication_failed면 새 토큰과 새 판으로 바꾸고, 다른 까닭은 토큰만 바꿔서는 낫지 않을 수 있다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              summary: 올리브의 마지막 턴이 모델 로그인 문제(oauth_org_not_allowed)로 끝나 말한 사람이 답을 받지 못했을 수 있다
+              description: 모델이 토큰이나 로그인 방식을 받지 않았다. authentication_failed면 새 토큰과 새 판으로 바꾸고, 다른 까닭은 토큰만 바꿔서는 낫지 않을 수 있다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤에는 런북대로 새 세션부터 연다. 그다음 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 29m
         groupname: olive-model
@@ -237,8 +237,8 @@ tests:
               kind: login
               reason: oauth_org_not_allowed
             exp_annotations:
-              summary: 올리브의 마지막 턴이 모델 로그인 문제(oauth_org_not_allowed)로 끝나 말한 사람이 답을 받지 못했다
-              description: 모델이 토큰이나 로그인 방식을 받지 않았다. authentication_failed면 새 토큰과 새 판으로 바꾸고, 다른 까닭은 토큰만 바꿔서는 낫지 않을 수 있다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              summary: 올리브의 마지막 턴이 모델 로그인 문제(oauth_org_not_allowed)로 끝나 말한 사람이 답을 받지 못했을 수 있다
+              description: 모델이 토큰이나 로그인 방식을 받지 않았다. authentication_failed면 새 토큰과 새 판으로 바꾸고, 다른 까닭은 토큰만 바꿔서는 낫지 않을 수 있다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤에는 런북대로 새 세션부터 연다. 그다음 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 30m
         groupname: olive-model
@@ -250,8 +250,8 @@ tests:
               kind: login
               reason: cloud_credential_error
             exp_annotations:
-              summary: 올리브의 마지막 턴이 모델 로그인 문제(cloud_credential_error)로 끝나 말한 사람이 답을 받지 못했다
-              description: 모델이 토큰이나 로그인 방식을 받지 않았다. authentication_failed면 새 토큰과 새 판으로 바꾸고, 다른 까닭은 토큰만 바꿔서는 낫지 않을 수 있다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              summary: 올리브의 마지막 턴이 모델 로그인 문제(cloud_credential_error)로 끝나 말한 사람이 답을 받지 못했을 수 있다
+              description: 모델이 토큰이나 로그인 방식을 받지 않았다. authentication_failed면 새 토큰과 새 판으로 바꾸고, 다른 까닭은 토큰만 바꿔서는 낫지 않을 수 있다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤에는 런북대로 새 세션부터 연다. 그다음 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 39m
         groupname: olive-model
@@ -263,8 +263,8 @@ tests:
               kind: login
               reason: cloud_credential_error
             exp_annotations:
-              summary: 올리브의 마지막 턴이 모델 로그인 문제(cloud_credential_error)로 끝나 말한 사람이 답을 받지 못했다
-              description: 모델이 토큰이나 로그인 방식을 받지 않았다. authentication_failed면 새 토큰과 새 판으로 바꾸고, 다른 까닭은 토큰만 바꿔서는 낫지 않을 수 있다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              summary: 올리브의 마지막 턴이 모델 로그인 문제(cloud_credential_error)로 끝나 말한 사람이 답을 받지 못했을 수 있다
+              description: 모델이 토큰이나 로그인 방식을 받지 않았다. authentication_failed면 새 토큰과 새 판으로 바꾸고, 다른 까닭은 토큰만 바꿔서는 낫지 않을 수 있다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤에는 런북대로 새 세션부터 연다. 그다음 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 40m
         groupname: olive-model
@@ -276,8 +276,8 @@ tests:
               kind: account
               reason: account_on_hold
             exp_annotations:
-              summary: 올리브의 마지막 턴이 모델 계정 문제(account_on_hold)로 끝나 말한 사람이 답을 받지 못했다
-              description: 모델 구독 계정이 막혔거나 결제에 문제가 있다. 토큰을 바꾸기 전에 계정의 상태와 결제를 본다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              summary: 올리브의 마지막 턴이 모델 계정 문제(account_on_hold)로 끝나 말한 사람이 답을 받지 못했을 수 있다
+              description: 모델 구독 계정이 막혔거나 결제에 문제가 있다. 토큰을 바꾸기 전에 계정의 상태와 결제를 본다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤에는 런북대로 새 세션부터 연다. 그다음 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 49m
         groupname: olive-model
@@ -289,8 +289,8 @@ tests:
               kind: account
               reason: account_on_hold
             exp_annotations:
-              summary: 올리브의 마지막 턴이 모델 계정 문제(account_on_hold)로 끝나 말한 사람이 답을 받지 못했다
-              description: 모델 구독 계정이 막혔거나 결제에 문제가 있다. 토큰을 바꾸기 전에 계정의 상태와 결제를 본다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              summary: 올리브의 마지막 턴이 모델 계정 문제(account_on_hold)로 끝나 말한 사람이 답을 받지 못했을 수 있다
+              description: 모델 구독 계정이 막혔거나 결제에 문제가 있다. 토큰을 바꾸기 전에 계정의 상태와 결제를 본다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤에는 런북대로 새 세션부터 연다. 그다음 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 50m
         groupname: olive-model
@@ -302,8 +302,8 @@ tests:
               kind: account
               reason: billing_error
             exp_annotations:
-              summary: 올리브의 마지막 턴이 모델 계정 문제(billing_error)로 끝나 말한 사람이 답을 받지 못했다
-              description: 모델 구독 계정이 막혔거나 결제에 문제가 있다. 토큰을 바꾸기 전에 계정의 상태와 결제를 본다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              summary: 올리브의 마지막 턴이 모델 계정 문제(billing_error)로 끝나 말한 사람이 답을 받지 못했을 수 있다
+              description: 모델 구독 계정이 막혔거나 결제에 문제가 있다. 토큰을 바꾸기 전에 계정의 상태와 결제를 본다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤에는 런북대로 새 세션부터 연다. 그다음 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 59m
         groupname: olive-model
@@ -315,8 +315,8 @@ tests:
               kind: account
               reason: billing_error
             exp_annotations:
-              summary: 올리브의 마지막 턴이 모델 계정 문제(billing_error)로 끝나 말한 사람이 답을 받지 못했다
-              description: 모델 구독 계정이 막혔거나 결제에 문제가 있다. 토큰을 바꾸기 전에 계정의 상태와 결제를 본다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              summary: 올리브의 마지막 턴이 모델 계정 문제(billing_error)로 끝나 말한 사람이 답을 받지 못했을 수 있다
+              description: 모델 구독 계정이 막혔거나 결제에 문제가 있다. 토큰을 바꾸기 전에 계정의 상태와 결제를 본다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤에는 런북대로 새 세션부터 연다. 그다음 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 60m
         groupname: olive-model
