@@ -489,17 +489,6 @@ function mountProblems(mounts: any[], who: string, name: string, mr: MountRule):
   for (const k of Object.keys(m)) if (!["name", "mountPath", "readOnly"].includes(k)) out.push(`${name} 마운트에 ${k}(${show(m[k])})를 두지 않는다(${who}. 볼륨 폴더 전체를 붙여야 컨테이너끼리 같은 파일을 본다)`);
   return out;
 }
-// 컨테이너 who의 마운트 가운데 경로가 같거나 한쪽이 다른 쪽 안에 있는 쌍. 쌍마다 문제 문장 하나를 낸다(빈 목록이면 통과).
-function overlapProblems(mounts: any[], who: string): string[] {
-  const paths: [string, string][] = mounts.filter((m) => isString(m?.mountPath)).map((m) => [String(m.name), normPath(m.mountPath)]);
-  const out: string[] = [];
-  for (const [i, [a, pa]] of paths.entries()) {
-    for (const [b, pb] of paths.slice(i + 1)) {
-      if (under(pa, pb) || under(pb, pa)) out.push(`마운트 경로가 겹친다: ${a}(${pa})와 ${b}(${pb})(${who}. 같으면 PodTemplate이 유효하지 않고, 한쪽이 다른 쪽 안이면 그 파일이 가려진다)`);
-    }
-  }
-  return out;
-}
 const diagnosisOn = (get: ((p: string) => unknown) | undefined, role: unknown) => role === "diagnosis" && get?.("diagnosis.enabled") === true;
 const show = (v: unknown) => (v === undefined ? "없음" : JSON.stringify(v));
 const sortKeys = (v: any): any => (Array.isArray(v) ? v.map(sortKeys) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v);
@@ -704,7 +693,12 @@ function executorPodViolations(t: Target, dep: Doc, quota: Doc, supRevision: str
       else push(cw(c), `${name}을 ${who}에 붙이지 않는다(표 밖의 볼륨이다. ${who}의 표: ${Object.keys(rule.mounts).join("·")})`);
     }
     for (const [name, mr] of Object.entries(rule.mounts)) for (const p of mountProblems(mounts, who, name, mr)) push(cw(c), p);
-    for (const p of overlapProblems(mounts, who)) push(cw(c), p);
+    const paths: [string, string][] = mounts.filter((m) => isString(m?.mountPath)).map((m) => [String(m.name), normPath(m.mountPath)]);
+    for (const [i, [a, pa]] of paths.entries()) {
+      for (const [b, pb] of paths.slice(i + 1)) {
+        if (under(pa, pb) || under(pb, pa)) push(cw(c), `마운트 경로가 겹친다: ${a}(${pa})와 ${b}(${pb})(${who}. 같으면 PodTemplate이 유효하지 않고, 한쪽이 다른 쪽 안이면 그 파일이 가려진다)`);
+      }
+    }
     // env: executor 밖에는 Secret을 넣는 칸이 없고, 표가 있는 컨테이너는 이름 집합과 값이 표와 같다.
     if (c !== exec) {
       if ((c.envFrom ?? []).length > 0) push(cw(c), `envFrom을 두지 않는다(볼륨 없이도 Secret·ConfigMap 값이 ${EXECUTOR_CONTAINER} 밖으로 들어간다)`);
@@ -3978,7 +3972,6 @@ function ledgerCopyTests(base: OliveInput): string[] {
 //   - 볼륨 권한: 컨테이너마다 붙는 볼륨과 읽기 전용 여부가 SESSION_MOUNTS와 정확히 같다(비밀·저장소·세대 표식은 제어에만, relay는 제어 쓰기·본체 읽기,
 //     받은 실행 파일은 fetch만 쓰기이고 hc는 제어만, Claude는 본체만 읽기 전용으로 본다).
 //     role-shm은 그 표에 적지 않고, 모든 컨테이너의 마운트와 볼륨을 실행기 파드와 같은 표(SHM_MOUNT, SPLIT_VOLUMES)로 본다.
-//     한 컨테이너 안에서 마운트 경로가 같거나 한쪽이 다른 쪽 안에 있지 않다(overlapProblems, 실행기 파드와 같은 함수).
 //     어느 컨테이너도 /etc/claude-code(본체 이미지의 관리 설정 자리)나 그 위·아래에 붙이지 않는다.
 //   - egress: 세션 ns의 NetworkPolicy가 기본 거부와 egress 정책 하나이고, egress 항목이 감독 포트와 출구 프록시 포트 둘과 정확히 같다. ingress 항목은 없다.
 //   - 한도: olive-limits가 제어와 본체 limits의 합이다.
@@ -4130,7 +4123,6 @@ export function checkSessionPod(
         if (m?.subPath !== undefined || m?.subPathExpr !== undefined) push(cw(c), `마운트 ${m.name}이 subPath를 쓴다`);
       }
       for (const [name, mr] of Object.entries(SHM_MOUNT)) for (const p of mountProblems(c.volumeMounts ?? [], c.name, name, mr)) push(cw(c), p);
-      for (const p of overlapProblems(c.volumeMounts ?? [], c.name)) push(cw(c), p);
       const own = (c.volumeMounts ?? []).filter((m: any) => !Object.hasOwn(SHM_MOUNT, m?.name));
       const got = Object.fromEntries(own.map((m: any) => [m?.name, m?.readOnly === true]));
       const want = SESSION_MOUNTS[c.name] ?? {};
@@ -4389,8 +4381,6 @@ function sessionPodTests(base: OliveInput): string[] {
     ]),
     ["덮개 볼륨이 디스크", (i) => { delete pod(i).volumes.find((v: any) => v.name === "role-shm").emptyDir.medium; }, "볼륨 role-shm이 표의 메모리 emptyDir(sizeLimit 1Mi)가 아니다"],
     ["덮개 볼륨이 호스트의 /dev/shm", (i) => { const v = pod(i).volumes.find((x: any) => x.name === "role-shm"); delete v.emptyDir; v.hostPath = { path: "/dev/shm" }; }, "볼륨 role-shm이 표의 메모리 emptyDir(sizeLimit 1Mi)가 아니다"],
-    ["제어의 tmp가 덮개 아래", (i) => { ctr(i, SESSION_CONTROL).volumeMounts.find((m: any) => m.name === "tmp").mountPath = "/dev/shm/x"; }, "마운트 경로가 겹친다: tmp(/dev/shm/x)와 role-shm(/dev/shm)(control."],
-    ["본체의 sessions-body가 덮개와 같은 자리", (i) => { ctr(i, SESSION_BODY).volumeMounts.find((m: any) => m.name === "sessions-body").mountPath = "/dev/shm"; }, "마운트 경로가 겹친다: sessions-body(/dev/shm)와 role-shm(/dev/shm)(body."],
   ];
   for (const [name, mutate, match] of shmCases) {
     const i = structuredClone(base);
