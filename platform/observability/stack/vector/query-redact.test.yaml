@@ -1,0 +1,665 @@
+# fields 변환이 두 저장소와 vmauth의 로그에서 질의를 지우고 다른 로그는 그대로 두는지 본다. ci에는 vector 바이너리가 없어 이 파일을 돌리지 않는다.
+# fields의 규칙이나 vector·victoria-logs·victoria-metrics·vmauth 이미지를 바꾸는 PR은 저장소 최상위에서 아래를 돌려 출력을 PR에 붙인다.
+# 뒤의 세 이미지를 바꿀 때는 새 이미지에 틀린 질의를 보내 줄의 꼴이 여기 적은 것과 같은지도 본다. 이 시험은 적어 둔 꼴만 본다.
+#   img="$(sed -n 's/^ *image: *//p' platform/observability/stack/vector.yaml)"
+#   for f in vector.yaml vector-olive.yaml; do
+#     podman run --rm --network none -v "$PWD/platform/observability/stack/vector:/c:ro" "$img" test "/c/$f" /c/query-redact.test.yaml
+#   done
+# 주소와 질의의 글은 지어낸 것이다. s'...'는 이스케이프를 풀지 않는 VRL 문자열이고, 탭은 따로 이어 붙인다.
+tests:
+  # 지우는 줄: 틀린 질의, 실행 오류
+  - name: VictoriaLogs의 틀린 질의는 까닭만 남는다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?limit=5&query=%7Bnamespace%3D%22shop%22%7D+sinbal%3Ain%28&timeout=5s; cannot parse `query` arg [{namespace="shop"} sinbal:in(]: cannot parse in(): cannot parse arg: compound token cannot start with ""; put it into quotes if needed; context: [{namespace="shop"} sinbal:in(]'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?[query removed]; cannot parse `query` arg []: cannot parse in(): cannot parse arg: compound token cannot start with ""; put it into quotes if needed; context: []')
+  - name: 정규식 오류는 역따옴표 속 조각까지 지운다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?query=pod%3A~%22%5Bz-a%5Dsinbal%22; cannot parse `query` arg [pod:~"[z-a]sinbal"]: invalid regexp "pod":"[z-a]sinbal": error parsing regexp: invalid character class range: `z-a`; context: [pod:~"[z-a]sinbal"]'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?[query removed]; cannot parse `query` arg []: invalid regexp "":"": error parsing regexp: invalid character class range: `-a`; context: []')
+  - name: vmsingle의 실행 오류는 까닭과 시각 인자가 남는다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query?nocache=1&query=sum%28sinbal%7Ba%3D%22b%22%7D+%2B+group_left+jumun&step=300s; error when executing query="sum(sinbal{a=\"b\"} + group_left jumun" for (time=1798166845406, step=300000): argList: unexpected token "jumun"; want ",", ")"; unparsed data: "jumun"'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query?[query removed]; error when executing query="" for (time=1798166845406, step=300000): argList: unexpected token ""; want "", ""; unparsed data: ""')
+  - name: 까닭에 따옴표 없이 다시 나온 식도 지운다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query?query=sinbal%7Bjumun%3D%22hong%22%7D; error when executing query="sinbal{jumun=\"hong\"}" for (time=1798166845406, step=300000): not enough memory for processing sinbal{jumun="hong"}, which returns 7 data points'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query?[query removed]; error when executing query="" for (time=1798166845406, step=300000): not enough memory for processing {=""}, which returns 7 data points')
+  - name: 질의 안의 구분 글자와 짝 없는 따옴표에 속지 않는다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?query=%22sinbal%5D%3A+jumun%3B+hong%22+%22gil+x%3Ain%28; cannot parse `query` arg ["sinbal]: jumun; hong" "gil x:in(]: missing ' + "'" + s',' + "'" + s' after "gil"; context: ["sinbal]: jumun; hong" "gil]'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?[query removed]; cannot parse `query` arg []: missing ' + "'" + s',' + "'" + s' after ""; context: []')
+  - name: 한글 질의도 지운다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?query=%EC%8B%A0%EB%B0%9C+%EC%A3%BC%EB%AC%B8%28; cannot parse `query` arg [신발 주문(]: missing whitespace between 신발 and "("; context: [신발 주문(]'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?[query removed]; cannot parse `query` arg []: missing whitespace between   and ""; context: []')
+  - name: 이스케이프로 적은 질의는 까닭까지 지운다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query?query=%22%5Cx73inbal%22%29; error when executing query="\"\\x73inbal\")" for (time=1798166845406, step=300000): unparsed data left: sinbal'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query?[query removed]; [reason removed: escaped query]')
+  - name: 역슬래시가 풀려 다시 나온 이름도 지운다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query?query=sin%5Cbal%29; error when executing query="sin\\bal)" for (time=1798166845406, step=300000): unparsed data left: sinbal'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/query?[query removed]; error when executing query="" for (time=1798166845406, step=300000): unparsed data left: ')
+  - name: 질의와 상관없는 까닭은 글자 그대로 남는다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/main.go:280' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?query=sinbal; the request couldn' + "'" + s't be executed in 5.001 seconds; possible solutions: to increase -search.maxQueryDuration=30s; to pass bigger value to ' + "'" + s'timeout' + "'" + s' query arg'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/main.go:280' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?[query removed]; the request couldn' + "'" + s't be executed in 5.001 seconds; possible solutions: to increase -search.maxQueryDuration=30s; to pass bigger value to ' + "'" + s'timeout' + "'" + s' query arg')
+  - name: 주소를 잘못 적은 요청의 질의도 지운다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics@v1.152.1-0.20260924162003-018bc7808882/lib/httpserver/httpserver.go:421' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/qurey?query=sinbal; unsupported path requested: "/select/logsql/qurey"'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics@v1.152.1-0.20260924162003-018bc7808882/lib/httpserver/httpserver.go:421' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/qurey?[query removed]; unsupported path requested: ""')
+  # 지우는 줄: 요청 주소로 끝나는 줄
+  - name: VictoriaLogs의 느린 질의는 걸린 시간이 남는다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/main.go:257' + "\t" + s'slow query according to -search.logSlowQueryDuration=5s: remoteAddr="192.0.2.10:40000", totalDuration=6.120 seconds, waitDuration=0.001 seconds; requestURI: "/select/logsql/query?limit=5&query=%22sinbal%22"'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/main.go:257' + "\t" + s'slow query according to -search.logSlowQueryDuration=5s: remoteAddr="192.0.2.10:40000", totalDuration=6.120 seconds, waitDuration=0.001 seconds; requestURI: "/select/logsql/query?[query removed]"')
+  - name: vmsingle의 느린 질의는 걸린 시간이 남는다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:169' + "\t" + s'slow query according to -search.logSlowQueryDuration=5s: remoteAddr="192.0.2.10:40000", duration=6.120 seconds; requestURI: "/api/v1/query?query=count(sinbal)"'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:169' + "\t" + s'slow query according to -search.logSlowQueryDuration=5s: remoteAddr="192.0.2.10:40000", duration=6.120 seconds; requestURI: "/api/v1/query?[query removed]"')
+  - name: 끊긴 요청의 질의도 지운다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'info' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:143' + "\t" + s'client has canceled the request after 2.000 seconds: remoteAddr="192.0.2.10:40000", requestURI: "/api/v1/query?query=count(sinbal)"'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'info' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:143' + "\t" + s'client has canceled the request after 2.000 seconds: remoteAddr="192.0.2.10:40000", requestURI: "/api/v1/query?[query removed]"')
+  # 지우는 줄: 질의를 가를 수 없는 줄
+  - name: 줄바꿈이 든 질의의 첫 줄
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?query=sinbal%0Ajumun%3Ain%28; cannot parse `query` arg [sinbal'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?[query removed]; cannot parse `query` arg []')
+  - name: 줄바꿈이 든 질의의 뒷줄은 통째로 바꾼다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'jumun:in(]: cannot parse in(): cannot parse arg; context: [sinbal'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'[line removed: no log header, may be a part of a query]')
+  - name: 저장소가 가운데를 자른 긴 질의는 통째로 바꾼다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + slice!(s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?query=sinbal' + replace(replace(replace("..........", ".", ".........."), ".", ".........."), ".", "sinbal; "), 0, 5000)
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'[request and reason removed: cannot separate the query]')
+  - name: 꼴이 바뀐 요청 줄은 통째로 바꾼다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: 192.0.2.10:40000; requestURI: /api/v1/query?query=sinbal; error when executing query="sinbal"'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'[request and reason removed: cannot separate the query]')
+  # 그대로 두는 줄
+  - name: VictoriaLogs의 다른 줄
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'info' + "\t" + s'VictoriaLogs/app/victoria-logs/main.go:45' + "\t" + s'starting VictoriaLogs at "[:9428]"...'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'info' + "\t" + s'VictoriaLogs/app/victoria-logs/main.go:45' + "\t" + s'starting VictoriaLogs at "[:9428]"...')
+  - name: vmsingle의 다른 경고
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/lib/storage/storage.go:929' + "\t" + s'cannot read "/tmp/x": cannot parse `query` arg [a]; requestURI: /x?query=a'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/lib/storage/storage.go:929' + "\t" + s'cannot read "/tmp/x": cannot parse `query` arg [a]; requestURI: /x?query=a')
+  - name: 플래그를 적는 줄은 탭과 빈칸까지 그대로다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'info' + "\t" + s'VictoriaMetrics@v1.152.1-0.20260924162003-018bc7808882/lib/logger/flag.go:20' + "\t" + s'  -storageDataPath="/storage"'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'info' + "\t" + s'VictoriaMetrics@v1.152.1-0.20260924162003-018bc7808882/lib/logger/flag.go:20' + "\t" + s'  -storageDataPath="/storage"')
+  - name: 넣기 요청의 오류
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlinsert/elasticsearch/elasticsearch.go:120' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /insert/elasticsearch/_bulk?_msg_field=message; cannot decode log message #3'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlinsert/elasticsearch/elasticsearch.go:120' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /insert/elasticsearch/_bulk?_msg_field=message; cannot decode log message #3')
+  - name: vmsingle의 넣기 요청 오류
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vminsert/main.go:200' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/import?extra_label=a; cannot parse line'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vminsert/main.go:200' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /api/v1/import?extra_label=a; cannot parse line')
+  - name: Go 스택의 머리
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'goroutine 1 [running]:'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'goroutine 1 [running]:')
+  - name: Go 스택의 함수
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'github.com/VictoriaMetrics/VictoriaMetrics/lib/fs.mustMkdir({0x7fff437caf37?, 0x7?})'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'github.com/VictoriaMetrics/VictoriaMetrics/lib/fs.mustMkdir({0x7fff437caf37?, 0x7?})')
+  - name: Go 스택의 자리
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = "\t" + s'github.com/VictoriaMetrics/VictoriaLogs/app/vlstorage/main.go:150 +0x309'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, "\t" + s'github.com/VictoriaMetrics/VictoriaLogs/app/vlstorage/main.go:150 +0x309')
+  - name: 멈춘 까닭
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'panic: FATAL: cannot create directory: mkdir /storage/x: permission denied'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'panic: FATAL: cannot create directory: mkdir /storage/x: permission denied')
+  - name: 없는 플래그의 안내
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'flag provided but not defined: -retention.maxDiskSpaceUsageBytes'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'flag provided but not defined: -retention.maxDiskSpaceUsageBytes')
+  - name: 빈 줄
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = ""
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, "")
+  - name: 다른 네임스페이스의 같은 글
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "shop", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?limit=5&query=%7Bnamespace%3D%22shop%22%7D+sinbal%3Ain%28&timeout=5s; cannot parse `query` arg [{namespace="shop"} sinbal:in(]: cannot parse in(): cannot parse arg: compound token cannot start with ""; put it into quotes if needed; context: [{namespace="shop"} sinbal:in(]'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?limit=5&query=%7Bnamespace%3D%22shop%22%7D+sinbal%3Ain%28&timeout=5s; cannot parse `query` arg [{namespace="shop"} sinbal:in(]: cannot parse in(): cannot parse arg: compound token cannot start with ""; put it into quotes if needed; context: [{namespace="shop"} sinbal:in(]')
+  - name: 같은 네임스페이스의 다른 컨테이너의 같은 글
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "grafana"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?limit=5&query=%7Bnamespace%3D%22shop%22%7D+sinbal%3Ain%28&timeout=5s; cannot parse `query` arg [{namespace="shop"} sinbal:in(]: cannot parse in(): cannot parse arg: compound token cannot start with ""; put it into quotes if needed; context: [{namespace="shop"} sinbal:in(]'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?limit=5&query=%7Bnamespace%3D%22shop%22%7D+sinbal%3Ain%28&timeout=5s; cannot parse `query` arg [{namespace="shop"} sinbal:in(]: cannot parse in(): cannot parse arg: compound token cannot start with ""; put it into quotes if needed; context: [{namespace="shop"} sinbal:in(]')
+  - name: 다른 컨테이너의 머리 없는 줄
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "grafana"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'  JSON이 아닌 줄, 뒤에 빈칸  '
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'  JSON이 아닌 줄, 뒤에 빈칸  ')
+  - name: 다른 앱의 JSON 줄
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "shop", "pod_name": "store-0", "container_name": "web"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'{"level":"warn","msg":"requestURI: /x?query=a; cannot parse"}'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'{"level":"warn","msg":"requestURI: /x?query=a; cannot parse"}')
+  - name: 저장소의 아주 긴 다른 줄
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/lib/storage/storage.go:2130' + "\t" + replace(replace(replace("..........", ".", ".........."), ".", ".........."), ".", "a b; 0123456789 0123456789 ")
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/lib/storage/storage.go:2130' + "\t" + replace(replace(replace("..........", ".", ".........."), ".", ".........."), ".", "a b; 0123456789 0123456789 "))
+  - name: UTF-8이 아닌 바이트가 든 저장소의 다른 줄
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'info' + "\t" + s'VictoriaLogs/app/vlstorage/main.go:148' + "\t" + decode_base64!("/2Fi/g==")
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(encode_base64(string!(.message)), encode_base64(s'2026-01-02T03:04:05.678Z' + "\t" + s'info' + "\t" + s'VictoriaLogs/app/vlstorage/main.go:148' + "\t" + decode_base64!("/2Fi/g==")))
+  - name: 지운 줄도 시각과 이름표는 그대로다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?limit=5&query=%7Bnamespace%3D%22shop%22%7D+sinbal%3Ain%28&timeout=5s; cannot parse `query` arg [{namespace="shop"} sinbal:in(]: cannot parse in(): cannot parse arg: compound token cannot start with ""; put it into quotes if needed; context: [{namespace="shop"} sinbal:in(]'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(., {"namespace": "observability", "pod": "store-0", "container": "victorialogs", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z', "message": s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/logsql/logsql.go:1178' + "\t" + s'remoteAddr: "192.0.2.10:40000, X-Forwarded-For: 192.0.2.20"; requestURI: /select/logsql/query?[query removed]; cannot parse `query` arg []: cannot parse in(): cannot parse arg: compound token cannot start with ""; put it into quotes if needed; context: []'})
+  - name: 글이 문자열이 아니면 그대로 둔다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = {"nested": 1}
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, {"nested": 1})
+  - name: 동시 질의 한도에 걸린 VictoriaLogs의 까닭은 수까지 남는다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/main.go:320' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /select/logsql/query?allow_partial_response=0&end=2026-01-02T03%3A04%3A05.000Z&limit=101&query=%7Bnamespace%3D%22shop%22%7D+sinbal+%EC%8B%A0%EB%B0%9C&start=2026-01-02T02%3A44%3A05.000Z&timeout=5s; couldn' + "'" + s't start executing the request in 1.005 seconds, since -search.maxConcurrentRequests=8 concurrent requests are executed. Possible solutions: to reduce query load'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/main.go:320' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /select/logsql/query?[query removed]; couldn' + "'" + s't start executing the request in 1.005 seconds, since -search.maxConcurrentRequests=8 concurrent requests are executed. Possible solutions: to reduce query load')
+  - name: 동시 질의 한도에 걸린 vmsingle의 까닭은 수까지 남는다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:157' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /api/v1/query?nocache=1&query=count%28sinbal%7Ba%3D%22%EC%8B%A0%EB%B0%9C%22%7D%29&step=300s&time=2026-01-02T03%3A04%3A05.000Z&timeout=5s; couldn' + "'" + s't start executing the request in 1.000 seconds, since -search.maxConcurrentRequests=8 concurrent requests are executed. Possible solutions: to reduce query load'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:157' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /api/v1/query?[query removed]; couldn' + "'" + s't start executing the request in 1.000 seconds, since -search.maxConcurrentRequests=8 concurrent requests are executed. Possible solutions: to reduce query load')
+  - name: 시간을 넘긴 VictoriaLogs의 질의
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/main.go:280' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /select/logsql/query?allow_partial_response=0&end=2026-01-02T03%3A04%3A05.000Z&limit=101&query=%7Bnamespace%3D%22shop%22%7D+sinbal+%EC%8B%A0%EB%B0%9C&start=2026-01-02T02%3A44%3A05.000Z&timeout=5s; the request couldn' + "'" + s't be executed in 5.001 seconds; possible solutions: to increase -search.maxQueryDuration=30s; to pass bigger value to ' + "'" + s'timeout' + "'" + s' query arg'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaLogs/app/vlselect/main.go:280' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /select/logsql/query?[query removed]; the request couldn' + "'" + s't be executed in 5.001 seconds; possible solutions: to increase -search.maxQueryDuration=30s; to pass bigger value to ' + "'" + s'timeout' + "'" + s' query arg')
+  - name: 시간을 넘긴 vmsingle의 질의
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmsingle"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /api/v1/query?nocache=1&query=count%28sinbal%7Ba%3D%22%EC%8B%A0%EB%B0%9C%22%7D%29&step=300s&time=2026-01-02T03%3A04%3A05.000Z&timeout=5s; error when executing query="count(sinbal{a=\"신발\"})" for (time=1767323045000, step=300000): context error before starting the query processing: request timeout reached: 5.000 seconds (elapsed 5.004 seconds)'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmselect/main.go:213' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /api/v1/query?[query removed]; error when executing query="" for (time=1767323045000, step=300000): context error before starting the query processing: request timeout reached: 5.000 seconds (elapsed 5.004 seconds)')
+  - name: 차례를 기다리다 끊긴 VictoriaLogs의 요청
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "victorialogs"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'info' + "\t" + s'VictoriaLogs/app/vlselect/main.go:308' + "\t" + s'client has canceled the pending request after 0.300 seconds: remoteAddr="192.0.2.10:40000", requestURI: "/select/logsql/query?allow_partial_response=0&end=2026-01-02T03%3A04%3A05.000Z&limit=101&query=%7Bnamespace%3D%22shop%22%7D+sinbal+%EC%8B%A0%EB%B0%9C&start=2026-01-02T02%3A44%3A05.000Z&timeout=5s"'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'info' + "\t" + s'VictoriaLogs/app/vlselect/main.go:308' + "\t" + s'client has canceled the pending request after 0.300 seconds: remoteAddr="192.0.2.10:40000", requestURI: "/select/logsql/query?[query removed]"')
+  # 지우는 줄: vmauth
+  - name: vmauth가 VictoriaLogs에 닿지 못한 줄은 뒤쪽 주소의 인자도 지운다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmauth"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmauth/main.go:586' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /select/logsql/query?allow_partial_response=0&end=2026-01-02T03%3A04%3A05.000Z&limit=101&query=%7Bnamespace%3D%22shop%22%7D+sinbal+%EC%8B%A0%EB%B0%9C&start=2026-01-02T02%3A44%3A05.000Z&timeout=5s; request to http://victorialogs:9428/select/logsql/query?allow_partial_response=0&end=2026-01-02T03%3A04%3A05.000Z&limit=101&query=%7Bnamespace%3D%22shop%22%7D+sinbal+%EC%8B%A0%EB%B0%9C&start=2026-01-02T02%3A44%3A05.000Z&timeout=5s failed: dial tcp4 192.0.2.30:9428: connect: connection refused; try -enableTCP6 command-line flag for dialing ipv6 addresses, retrying the request at another backend'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmauth/main.go:586' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /select/logsql/query?[query removed]; request to http://victorialogs:9428/select/logsql/query?[] failed: dial tcp4 192.0.2.30:9428: connect: connection refused; try -enableTCP6 command-line flag for dialing ipv6 addresses, retrying the request at another backend')
+  - name: vmauth가 vmsingle에 닿지 못한 줄
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmauth"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmauth/main.go:586' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /api/v1/query?nocache=1&query=count%28sinbal%7Ba%3D%22%EC%8B%A0%EB%B0%9C%22%7D%29&step=300s&time=2026-01-02T03%3A04%3A05.000Z&timeout=5s; request to http://vmsingle:8428/api/v1/query?nocache=1&query=count%28sinbal%7Ba%3D%22%EC%8B%A0%EB%B0%9C%22%7D%29&step=300s&time=2026-01-02T03%3A04%3A05.000Z&timeout=5s failed: dial tcp4 192.0.2.30:8428: connect: connection refused; try -enableTCP6 command-line flag for dialing ipv6 addresses, retrying the request at another backend'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmauth/main.go:586' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /api/v1/query?[query removed]; request to http://vmsingle:8428/api/v1/query?[] failed: dial tcp4 192.0.2.30:8428: connect: connection refused; try -enableTCP6 command-line flag for dialing ipv6 addresses, retrying the request at another backend')
+  - name: vmauth의 남은 뒤쪽이 없다는 줄
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmauth"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmauth/main.go:521' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /select/logsql/query?allow_partial_response=0&end=2026-01-02T03%3A04%3A05.000Z&limit=101&query=%7Bnamespace%3D%22shop%22%7D+sinbal+%EC%8B%A0%EB%B0%9C&start=2026-01-02T02%3A44%3A05.000Z&timeout=5s; all the 1 backends for the user "unauthorized" are unavailable for proxying the request - check previous WARN logs to see the exact error for each failed backend'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmauth/main.go:521' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /select/logsql/query?[query removed]; all the 1 backends for the user "" are unavailable for proxying the request - check previous WARN logs to see the exact error for each failed backend')
+  - name: vmauth가 응답을 옮기다 끊긴 줄
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmauth"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmauth/main.go:628' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /api/v1/query?nocache=1&query=count%28sinbal%7Ba%3D%22%EC%8B%A0%EB%B0%9C%22%7D%29&step=300s&time=2026-01-02T03%3A04%3A05.000Z&timeout=5s; error when proxying response body from http://vmsingle:8428/api/v1/query?nocache=1&query=count%28sinbal%7Ba%3D%22%EC%8B%A0%EB%B0%9C%22%7D%29&step=300s&time=2026-01-02T03%3A04%3A05.000Z&timeout=5s: cannot read data from backend: unexpected EOF'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmauth/main.go:628' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /api/v1/query?[query removed]; error when proxying response body from http://vmsingle:8428/api/v1/query?[] cannot read data from backend: unexpected EOF')
+  - name: vmauth가 VictoriaLogs의 응답을 옮기다 끊긴 줄
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmauth"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmauth/main.go:628' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /select/logsql/query?allow_partial_response=0&end=2026-01-02T03%3A04%3A05.000Z&limit=101&query=%7Bnamespace%3D%22shop%22%7D+sinbal+%EC%8B%A0%EB%B0%9C&start=2026-01-02T02%3A44%3A05.000Z&timeout=5s; error when proxying response body from http://victorialogs:9428/select/logsql/query?allow_partial_response=0&end=2026-01-02T03%3A04%3A05.000Z&limit=101&query=%7Bnamespace%3D%22shop%22%7D+sinbal+%EC%8B%A0%EB%B0%9C&start=2026-01-02T02%3A44%3A05.000Z&timeout=5s: cannot read data from backend: unexpected EOF'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmauth/main.go:628' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /select/logsql/query?[query removed]; error when proxying response body from http://victorialogs:9428/select/logsql/query?[] cannot read data from backend: unexpected EOF')
+  - name: vmauth의 길에 없는 주소
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmauth"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmauth/main.go:468' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /select/logsql/tail?allow_partial_response=0&end=2026-01-02T03%3A04%3A05.000Z&limit=101&query=%7Bnamespace%3D%22shop%22%7D+sinbal+%EC%8B%A0%EB%B0%9C&start=2026-01-02T02%3A44%3A05.000Z&timeout=5s; user unauthorized missing route for "/select/logsql/tail?allow_partial_response=0&end=2026-01-02T03%3A04%3A05.000Z&limit=101&query=%7Bnamespace%3D%22shop%22%7D+sinbal+%EC%8B%A0%EB%B0%9C&start=2026-01-02T02%3A44%3A05.000Z&timeout=5s"'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmauth/main.go:468' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /select/logsql/tail?[query removed]; user unauthorized missing route for ""')
+  - name: 가운데를 자른 요청이 둘 든 vmauth의 긴 줄
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmauth"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmauth/main.go:586' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: ' + slice!(s'/select/logsql/query?query=sinbal' + replace(replace(replace("..........", ".", ".........."), ".", ".........."), ".", "sinbal+"), 0, 2499) + ".." + slice!(replace(replace(replace("..........", ".", ".........."), ".", ".........."), ".", "jumun+"), 0, 2499) + s'; request to http://victorialogs:9428' + slice!(s'/select/logsql/query?query=sinbal' + replace(replace(replace("..........", ".", ".........."), ".", ".........."), ".", "sinbal+"), 0, 2499) + ".." + slice!(replace(replace(replace("..........", ".", ".........."), ".", ".........."), ".", "jumun+"), 0, 2499) + s' failed: dial tcp4 192.0.2.30:9428: connect: connection refused; try -enableTCP6 command-line flag for dialing ipv6 addresses, retrying the request at another backend'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmauth/main.go:586' + "\t" + s'[request and reason removed: cannot separate the query]')
+  # 그대로 두는 줄: vmauth
+  - name: vmauth의 다른 줄
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmauth"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'info' + "\t" + s'VictoriaMetrics/app/vmauth/auth_config.go:951' + "\t" + s'loaded information about 0 users from -auth.config="/etc/vmauth/auth.yaml"'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'info' + "\t" + s'VictoriaMetrics/app/vmauth/auth_config.go:951' + "\t" + s'loaded information about 0 users from -auth.config="/etc/vmauth/auth.yaml"')
+  - name: vmauth의 플래그 안내
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmauth"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'vmauth authenticates and authorizes incoming requests and proxies them to VictoriaMetrics components or any other HTTP backends.'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'vmauth authenticates and authorizes incoming requests and proxies them to VictoriaMetrics components or any other HTTP backends.')
