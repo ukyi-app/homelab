@@ -623,6 +623,19 @@ tests:
           - type: vrl
             source: |
               assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmauth/main.go:468' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /select/logsql/tail?[query removed]; user unauthorized missing route for ""')
+  - name: 따옴표에 든 주소 뒤에 글이 더 있어도 인자가 남지 않는다
+    inputs:
+      - insert_at: fields
+        type: vrl
+        source: |
+          . = {"kubernetes": {"pod_namespace": "observability", "pod_name": "store-0", "container_name": "vmauth"}, "file": "/var/log/pods/x", "stream": "stderr", "timestamp": t'2026-01-02T03:04:05.700Z'}
+          .message = s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmauth/main.go:468' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /api/v1/none?nocache=1&query=count%28sinbal%7Ba%3D%22%EC%8B%A0%EB%B0%9C%22%7D%29&step=300s&time=2026-01-02T03%3A04%3A05.000Z&timeout=5s; user unauthorized missing route for "/api/v1/none?nocache=1&query=count%28sinbal%7Ba%3D%22%EC%8B%A0%EB%B0%9C%22%7D%29&step=300s&time=2026-01-02T03%3A04%3A05.000Z&timeout=5s" (host: "vmauth:8427"; path: "/api/v1/none"; args: "nocache=1&query=count%28sinbal%7Ba%3D%22%EC%8B%A0%EB%B0%9C%22%7D%29&step=300s&time=2026-01-02T03%3A04%3A05.000Z&timeout=5s"; headers:Accept: */*'
+    outputs:
+      - extract_from: fields
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, s'2026-01-02T03:04:05.678Z' + "\t" + s'warn' + "\t" + s'VictoriaMetrics/app/vmauth/main.go:468' + "\t" + s'remoteAddr: "192.0.2.10:40000"; requestURI: /api/v1/none?[query removed]; user unauthorized missing route for "" (host: ""; path: ""; args: ""; headers:Accept: */*')
   - name: 가운데를 자른 요청이 둘 든 vmauth의 긴 줄
     inputs:
       - insert_at: fields

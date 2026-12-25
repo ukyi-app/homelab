@@ -46,7 +46,7 @@ transforms:
             query = string(parse_query_string(raw).query) ?? ""
             if query != "" { why = replace(why, "[" + query + "]", "[]") }
             # vmauth는 뒤쪽 주소를 인자째로 까닭에 다시 적는다. 인코딩한 채라 푼 요청과 견줄 수 없다.
-            why = replace(why, r'\?[A-Za-z0-9_%.-]*=[^ ]*', "?[]")
+            why = replace(why, r'\?[A-Za-z0-9_%.-]*=[^ "]*', "?[]")
             why = replace(why, r'"(?:[^"\\]|\\.)*(?:"|$)', "\"\"")
             why = replace(why, r'\[[^\]]*(?:\]|$)', "[]")
             why = replace(why, r'\\.|[^ -~]+', " ")
