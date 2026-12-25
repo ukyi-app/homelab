@@ -112,7 +112,9 @@ cluster:
   # accountRevision: 이 클러스터 계정 자격의 판(platform/olive/values.yaml supervisor.account.revision, 감독 env OLIVE_ACCOUNT_REVISION, D-282).
   #   그 클러스터 Infisical 환경의 /bot-accounts/<계정>/ 토큰을 가리키고, 토큰을 바꾸는 PR이 함께 올린다(docs/runbooks-public/olive-prod.md 4절).
   #   클러스터 값인 이유: 공용 값이면 한 클러스터의 판을 올리는 PR이 다른 클러스터의 감독도 다시 띄워 진행 중 대화가 끊긴다(D-274).
-  #   비면 넘기지 않고, 올리브를 켠 클러스터는 차트 렌더가 required로 멈춘다. 운영 토큰은 운영 전용이다(D-281).
+  #   비면 넘기지 않고, 올리브를 켠 클러스터는 차트 렌더가 required로 멈춘다.
+  #   지금 판이 가리키는 토큰: 올리브 전용 구독으로 2026-12-26에 만든 운영 전용 토큰(유효 1년).
+  #   함정: 이 값을 올리면 감독만 새로 뜬다. 떠 있던 세션은 시작할 때 받은 토큰을 계속 쓰므로 세션 파드도 새로 띄운다.
   #   함정: 한 번 쓴 판 이름을 다시 쓰지 않고, 다른 클러스터와 같은 이름을 쓰지 않는다(감독이 판을 자격 참조에 싣는다).
   #   같은 이름과 켠 클러스터의 빈 값은 CI(tools/ci/olive.ts olive-account-revision)가 거절한다. 글만 받는다(templates/cluster-check.yaml).
   # test: 시험 클러스터 전용 감독 길 둘(platform/olive/values.yaml supervisor.test, D-98·D-101·D-109). jobs는 시험 작업 넣기,
@@ -192,7 +194,7 @@ cluster:
       MCowBQYDK2VwAyEA1TXa/bKxrSLdYFiwFAABkZziOVfkrRGtv9G/17kTWB4=
       -----END PUBLIC KEY-----
     registryEnvironment: prod
-    accountRevision: "prod-1"
+    accountRevision: "prod-2"
     test:
       jobs: false
       frontDoor: false
