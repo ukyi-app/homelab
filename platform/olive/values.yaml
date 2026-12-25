@@ -573,6 +573,8 @@ diagnosis:
         cpu: 200m
         memory: 128Mi
     claude:
+      # 판을 올리면 대리의 seccomp 필터를 다시 잰다(ukyi-app/olive README "판을 올리면 필터를 다시 잰다"). 막은 호출을 쓰는 판이면 진단이 거절을 받는다.
+      # 잰 판과 다르면 CI(tools/ci/olive.ts olive-diagnosis)가 멈춘다.
       version: "2.1.358"
       sha256: b4867406bbf4053e627d466a46dde08b509962e4f0cd240deefc08ed440617d5
       size: 326460080

@@ -14,3 +14,4 @@ patch:
             - {name: olive-generation, mountPath: /opt/olive-generation}
             - {name: effect-signing, mountPath: /run/olive/effect-signing, readOnly: true}
             - {name: role-shm, mountPath: /dev/shm, readOnly: true}
+            - {name: role-mqueue, mountPath: /dev/mqueue, readOnly: true}
