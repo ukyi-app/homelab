@@ -1,4 +1,6 @@
-# 모델 인증 경보의 시험. 지표는 턴 직후 1~2분만 나오므로 값 사이를 비워(_) 그 꼴을 따른다.
+# 모델 자격 경보의 시험. 지표는 턴 직후 1~2분만 나오므로 값 사이를 비워(_) 그 꼴을 따른다.
+# vector는 턴마다 까닭 다섯의 값을 함께 낸다. 까닭이 바뀌지 않는 시험은 authentication_failed 하나만 적는다.
+# 일시 오류로 끝난 턴은 지표를 내지 않는다(vector/olive-turns.test.yaml). 그래서 여기서는 빈 값(_)과 같다.
 # vector 지표의 이름표(instance는 노드 이름, job과 namespace는 수집 대상)는 vmsingle/scrape.yaml의 job observability가 붙이는 꼴이다.
 rule_files:
   - ../rules/olive-model.yaml
@@ -10,8 +12,8 @@ tests:
     input_series:
       - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
         values: "1x1500"
-      - series: 'olive_session_model_auth_ok{instance="homelab", job="vector", namespace="observability"}'
-        values: "_x10 0 0 _x1488"
+      - series: 'olive_session_model_auth_failed{kind="login", reason="authentication_failed", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x1488"
     alert_rule_test:
       - eval_time: 9m
         groupname: olive-model
@@ -24,9 +26,11 @@ tests:
           - exp_labels:
               severity: warning
               olive_self: "true"
+              kind: login
+              reason: authentication_failed
             exp_annotations:
-              summary: 올리브의 마지막 턴이 모델 인증 실패로 끝나 말한 사람이 답을 받지 못했다
-              description: 모델 토큰이 끊긴 것으로 보고 런북 4절대로 새 토큰과 새 판으로 바꾼다. kubectl -n olive-session logs deploy/session -c body의 StopFailure authentication_failed 줄로 확인한다. 바꾼 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              summary: 올리브의 마지막 턴이 모델 로그인 문제(authentication_failed)로 끝나 말한 사람이 답을 받지 못했다
+              description: 모델이 토큰이나 로그인 방식을 받지 않았다. authentication_failed면 새 토큰과 새 판으로 바꾸고, 다른 까닭은 토큰만 바꿔서는 낫지 않을 수 있다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 60m
         groupname: olive-model
@@ -46,8 +50,8 @@ tests:
     input_series:
       - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
         values: "1x120"
-      - series: 'olive_session_model_auth_ok{instance="homelab", job="vector", namespace="observability"}'
-        values: "_x10 0 0 _x28 1 1 _x78"
+      - series: 'olive_session_model_auth_failed{kind="login", reason="authentication_failed", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x28 0 0 _x78"
     alert_rule_test:
       - eval_time: 39m
         groupname: olive-model
@@ -67,8 +71,8 @@ tests:
     input_series:
       - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
         values: "1x120"
-      - series: 'olive_session_model_auth_ok{instance="homelab", job="vector", namespace="observability"}'
-        values: "1 1 _x28 0 0 _x88"
+      - series: 'olive_session_model_auth_failed{kind="login", reason="authentication_failed", instance="homelab", job="vector", namespace="observability"}'
+        values: "0 0 _x28 1 1 _x88"
     alert_rule_test:
       - eval_time: 29m
         groupname: olive-model
@@ -88,8 +92,8 @@ tests:
     input_series:
       - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
         values: "1x120"
-      - series: 'olive_session_model_auth_ok{instance="homelab", job="vector", namespace="observability"}'
-        values: "_x10 1 1 _x108"
+      - series: 'olive_session_model_auth_failed{kind="login", reason="authentication_failed", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 0 0 _x108"
     alert_rule_test:
       - eval_time: 5m
         groupname: olive-model
@@ -109,8 +113,8 @@ tests:
     input_series:
       - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true", annotation_homelab_ukyi_app_olive_model_credential="fake"}'
         values: "1x120"
-      - series: 'olive_session_model_auth_ok{instance="homelab", job="vector", namespace="observability"}'
-        values: "_x10 0 0 _x108"
+      - series: 'olive_session_model_auth_failed{kind="login", reason="authentication_failed", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x108"
     alert_rule_test:
       - eval_time: 10m
         groupname: olive-model
@@ -127,8 +131,8 @@ tests:
     input_series:
       - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true", annotation_homelab_ukyi_app_olive_model_credential="fake"}'
         values: "1x20 _x8 1x90"
-      - series: 'olive_session_model_auth_ok{instance="homelab", job="vector", namespace="observability"}'
-        values: "_x10 0 0 _x108"
+      - series: 'olive_session_model_auth_failed{kind="login", reason="authentication_failed", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x108"
     alert_rule_test:
       - eval_time: 25m
         groupname: olive-model
@@ -147,8 +151,8 @@ tests:
   - name: 표식 지표가 아예 없으면 운다
     interval: 1m
     input_series:
-      - series: 'olive_session_model_auth_ok{instance="homelab", job="vector", namespace="observability"}'
-        values: "_x10 0 0 _x108"
+      - series: 'olive_session_model_auth_failed{kind="login", reason="authentication_failed", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x108"
     alert_rule_test:
       - eval_time: 10m
         groupname: olive-model
@@ -162,8 +166,8 @@ tests:
         values: "1x120"
       - series: 'kube_namespace_annotations{namespace="olive-control", annotation_homelab_ukyi_app_olive_started="true", annotation_homelab_ukyi_app_olive_model_credential="fake"}'
         values: "1x120"
-      - series: 'olive_session_model_auth_ok{instance="homelab", job="vector", namespace="observability"}'
-        values: "_x10 0 0 _x108"
+      - series: 'olive_session_model_auth_failed{kind="login", reason="authentication_failed", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x108"
     alert_rule_test:
       - eval_time: 10m
         groupname: olive-model
@@ -175,12 +179,150 @@ tests:
     input_series:
       - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
         values: "1x120"
-      - series: 'olive_session_model_auth_ok{instance="old-node", job="vector", namespace="observability"}'
-        values: "1 1 _x118"
-      - series: 'olive_session_model_auth_ok{instance="homelab", job="vector", namespace="observability"}'
-        values: "_x10 0 0 _x108"
+      - series: 'olive_session_model_auth_failed{kind="login", reason="authentication_failed", instance="old-node", job="vector", namespace="observability"}'
+        values: "0 0 _x118"
+      - series: 'olive_session_model_auth_failed{kind="login", reason="authentication_failed", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x108"
     alert_rule_test:
       - eval_time: 10m
         groupname: olive-model
         alertname: OliveModelAuthFailed
         exp_alerts: *failed
+
+  # 턴이 10분마다 하나씩, 까닭을 바꿔 가며 실패하다가 60분 무렵 정상으로 끝난다.
+  - name: 까닭마다 글이 다르고, 까닭이 바뀌거나 나으면 옛 까닭의 경보는 남지 않는다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x120"
+      - series: 'olive_session_model_auth_failed{kind="login", reason="authentication_failed", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x8 0 0 _x8 0 0 _x8 0 0 _x8 0 0 _x8 0 0 _x50"
+      - series: 'olive_session_model_auth_failed{kind="login", reason="oauth_org_not_allowed", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 0 0 _x8 1 1 _x8 0 0 _x8 0 0 _x8 0 0 _x8 0 0 _x50"
+      - series: 'olive_session_model_auth_failed{kind="login", reason="cloud_credential_error", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 0 0 _x8 0 0 _x8 1 1 _x8 0 0 _x8 0 0 _x8 0 0 _x50"
+      - series: 'olive_session_model_auth_failed{kind="account", reason="account_on_hold", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 0 0 _x8 0 0 _x8 0 0 _x8 1 1 _x8 0 0 _x8 0 0 _x50"
+      - series: 'olive_session_model_auth_failed{kind="account", reason="billing_error", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 0 0 _x8 0 0 _x8 0 0 _x8 0 0 _x8 1 1 _x8 0 0 _x50"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: *failed
+      - eval_time: 19m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: *failed
+      - eval_time: 20m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              olive_self: "true"
+              kind: login
+              reason: oauth_org_not_allowed
+            exp_annotations:
+              summary: 올리브의 마지막 턴이 모델 로그인 문제(oauth_org_not_allowed)로 끝나 말한 사람이 답을 받지 못했다
+              description: 모델이 토큰이나 로그인 방식을 받지 않았다. authentication_failed면 새 토큰과 새 판으로 바꾸고, 다른 까닭은 토큰만 바꿔서는 낫지 않을 수 있다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+      - eval_time: 29m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              olive_self: "true"
+              kind: login
+              reason: oauth_org_not_allowed
+            exp_annotations:
+              summary: 올리브의 마지막 턴이 모델 로그인 문제(oauth_org_not_allowed)로 끝나 말한 사람이 답을 받지 못했다
+              description: 모델이 토큰이나 로그인 방식을 받지 않았다. authentication_failed면 새 토큰과 새 판으로 바꾸고, 다른 까닭은 토큰만 바꿔서는 낫지 않을 수 있다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+      - eval_time: 30m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              olive_self: "true"
+              kind: login
+              reason: cloud_credential_error
+            exp_annotations:
+              summary: 올리브의 마지막 턴이 모델 로그인 문제(cloud_credential_error)로 끝나 말한 사람이 답을 받지 못했다
+              description: 모델이 토큰이나 로그인 방식을 받지 않았다. authentication_failed면 새 토큰과 새 판으로 바꾸고, 다른 까닭은 토큰만 바꿔서는 낫지 않을 수 있다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+      - eval_time: 39m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              olive_self: "true"
+              kind: login
+              reason: cloud_credential_error
+            exp_annotations:
+              summary: 올리브의 마지막 턴이 모델 로그인 문제(cloud_credential_error)로 끝나 말한 사람이 답을 받지 못했다
+              description: 모델이 토큰이나 로그인 방식을 받지 않았다. authentication_failed면 새 토큰과 새 판으로 바꾸고, 다른 까닭은 토큰만 바꿔서는 낫지 않을 수 있다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+      - eval_time: 40m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              olive_self: "true"
+              kind: account
+              reason: account_on_hold
+            exp_annotations:
+              summary: 올리브의 마지막 턴이 모델 계정 문제(account_on_hold)로 끝나 말한 사람이 답을 받지 못했다
+              description: 모델 구독 계정이 막혔거나 결제에 문제가 있다. 토큰을 바꾸기 전에 계정의 상태와 결제를 본다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+      - eval_time: 49m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              olive_self: "true"
+              kind: account
+              reason: account_on_hold
+            exp_annotations:
+              summary: 올리브의 마지막 턴이 모델 계정 문제(account_on_hold)로 끝나 말한 사람이 답을 받지 못했다
+              description: 모델 구독 계정이 막혔거나 결제에 문제가 있다. 토큰을 바꾸기 전에 계정의 상태와 결제를 본다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+      - eval_time: 50m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              olive_self: "true"
+              kind: account
+              reason: billing_error
+            exp_annotations:
+              summary: 올리브의 마지막 턴이 모델 계정 문제(billing_error)로 끝나 말한 사람이 답을 받지 못했다
+              description: 모델 구독 계정이 막혔거나 결제에 문제가 있다. 토큰을 바꾸기 전에 계정의 상태와 결제를 본다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+      - eval_time: 59m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              olive_self: "true"
+              kind: account
+              reason: billing_error
+            exp_annotations:
+              summary: 올리브의 마지막 턴이 모델 계정 문제(billing_error)로 끝나 말한 사람이 답을 받지 못했다
+              description: 모델 구독 계정이 막혔거나 결제에 문제가 있다. 토큰을 바꾸기 전에 계정의 상태와 결제를 본다. 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+      - eval_time: 60m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: []
+      - eval_time: 100m
+        groupname: olive-model
+        alertname: OliveModelAuthFailed
+        exp_alerts: []

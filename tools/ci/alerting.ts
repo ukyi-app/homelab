@@ -21,6 +21,14 @@ const OLIVE_MARKER_LABEL = "annotation_homelab_ukyi_app_olive_started";
 const OLIVE_FAKE_MARK = "homelab.ukyi.app/olive-model-credential";
 const OLIVE_FAKE_LABEL = `annotation_${OLIVE_FAKE_MARK.replace(/[^A-Za-z0-9]/g, "_")}`;
 const OLIVE_NAMESPACES_FILE = "platform/olive/templates/namespaces.yaml";
+// 사람이 손봐야 낫는 StopFailure의 이름과 경보 글이 가르는 종류. 저절로 낫는 오류(rate_limit, overloaded 등)를 더하면 일시 오류가 경보를 울리고 푼다.
+const OLIVE_AUTH_KINDS: Record<string, string> = {
+  authentication_failed: "login",
+  oauth_org_not_allowed: "login",
+  cloud_credential_error: "login",
+  account_on_hold: "account",
+  billing_error: "account",
+};
 const OLIVE_LOCK_NAME = "olive-stop";
 const OLIVE_LOCK_OWNER_LABEL = "label_homelab_ukyi_app_olive_stop";
 const OLIVE_LOCK_OWNER_VALUE = "lock";
@@ -29,7 +37,7 @@ type Rule = { alert?: string; record?: string; expr?: string; labels?: Record<st
 type RuleFile = { groups?: { name: string; labels?: Record<string, string>; rules?: Rule[] }[] };
 type TestFile = { rule_files?: string[]; tests?: { alert_rule_test?: { alertname: string; exp_alerts?: unknown[] }[] }[] };
 type Matcher = { op: string; value: string };
-type VectorConfig = { transforms: Record<string, { type?: string; metrics?: { name?: string; namespace?: string; tags?: Record<string, string> }[] }> };
+type VectorConfig = { transforms: Record<string, { type?: string; source?: string; metrics?: { field?: string; name?: string; namespace?: string; tags?: Record<string, string> }[] }> };
 
 // 연산자까지 읽는다. =~가 =로 바뀌면 값은 같아 보여도 실제 파드 이름에 맞지 않아 경보가 조용해진다.
 function selectors(expr: string, metric: string): Record<string, Matcher>[] {
@@ -118,7 +126,8 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
 
   // 규칙이 읽는 지표를 vector가 그 이름과 라벨로 내야 한다. 갈라지면 묶임·끊김 경보가 조용해진다.
   const made = new Map<string, Record<string, string>>();
-  for (const t of Object.values((parseAll(vectorText)[0] as VectorConfig).transforms)) {
+  const transforms = (parseAll(vectorText)[0] as VectorConfig).transforms;
+  for (const t of Object.values(transforms)) {
     if (t.type === "log_to_metric") for (const m of t.metrics ?? []) made.set(`${m.namespace}_${m.name}`, m.tags ?? {});
   }
   for (const r of rules) {
@@ -127,6 +136,20 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
       if (!tags) bad(`${r.alert}가 읽는 ${metric}를 ${VECTOR_FILE}가 내지 않는다`);
       else for (const s of selectors(r.expr ?? "", metric)) for (const [k, m] of Object.entries(s)) if (!is(m, "=", tags[k])) bad(`${r.alert}가 읽는 ${metric}의 라벨 ${k}가 ${VECTOR_FILE}와 다르다`);
     }
+  }
+
+  // ci는 vector를 돌리지 못해 까닭의 목록을 여기서 글자로 대조한다. 줄에서 받는 이름과 지표를 내는 이름이 다르면 그 까닭은 울지 않거나 풀리지 않는다.
+  const reasons = (what: string, got: string[]) => {
+    for (const w of Object.keys(OLIVE_AUTH_KINDS)) if (!got.includes(w)) bad(`${what}에 ${w}가 빠졌다(${VECTOR_FILE})`);
+    for (const g of got) if (!Object.hasOwn(OLIVE_AUTH_KINDS, g)) bad(`${what}의 ${g}는 사람이 손봐야 낫는 까닭이 아니다(${VECTOR_FILE})`);
+  };
+  reasons("olive_turns가 줄에서 받는 까닭", /\(\?P<reason>([^)]*)\)/.exec(transforms.olive_turns?.source ?? "")?.[1].split("|") ?? []);
+  const auth = (transforms.olive_turn_metrics?.metrics ?? []).filter((m) => m.name === "model_auth_failed");
+  reasons("model_auth_failed 지표의 까닭", auth.map((m) => m.tags?.reason ?? ""));
+  for (const m of auth) {
+    const reason = m.tags?.reason ?? "";
+    if (m.field !== reason) bad(`model_auth_failed의 ${reason} 지표가 다른 칸 ${m.field}를 읽는다(${VECTOR_FILE})`);
+    if (m.tags?.kind !== OLIVE_AUTH_KINDS[reason]) bad(`model_auth_failed의 ${reason} 지표는 kind가 ${OLIVE_AUTH_KINDS[reason]}여야 한다(${VECTOR_FILE})`);
   }
 
   // 올리브 경보는 자물쇠를 모두 같은 조건으로 봐야 한다. 하나만 넓으면 CLI가 자물쇠로 인정하지 않는 quota가 경보를 가리거나 정지로 알려진다.

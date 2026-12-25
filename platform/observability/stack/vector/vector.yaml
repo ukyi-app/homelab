@@ -128,8 +128,9 @@ transforms:
         field: held
         namespace: olive_supervisor
         name: worker_held_seconds
-  # 올리브 본체가 턴 끝마다 남기는 줄에서 모델 인증이 됐는지만 지표로 바꾼다: 인증 실패로 끝나면 0, 정상으로 끝나면 1이다.
-  # 경보는 vmalert/rules/olive-model.yaml이다. 사용량 한도나 과부하처럼 다른 오류로 끝난 턴은 인증을 말해 주지 않아 버린다.
+  # 올리브 본체가 턴 끝마다 남기는 줄에서, 사람이 손봐야 낫는 까닭으로 끝났는지만 지표로 바꾼다. 경보는 vmalert/rules/olive-model.yaml이다.
+  # 턴 하나가 까닭의 값을 모두 새로 쓴다: 그 까닭만 1이고 나머지는 0, 정상으로 끝나면 모두 0이다. 1인 것만 내면 까닭이 바뀌거나 나은 뒤에도 옛 까닭이 남는다.
+  # 사용량 한도나 과부하처럼 저절로 낫는 오류로 끝난 턴은 로그인도 계정도 말해 주지 않아 버린다. 받으면 모두 0이 되어 울던 경보가 거짓으로 풀린다.
   # 줄의 꼴은 olive 저장소의 src/body/mcp.ts(turnEnd)와 src/main/body-mcp.ts(podLog)가 정한다. 그쪽 글이 바뀌면 이 지표는 조용히 끊긴다.
   # 3600초: 턴의 줄은 다시 나오지 않아 vector가 잠깐 멈춘 사이의 실패도 받는다. 줄은 적힌 차례로 읽으므로 마지막 값은 마지막 턴의 것이다.
   # 그보다 묵은 줄은 버린다. 읽던 자리를 잃고 로그를 처음부터 다시 읽을 때 이미 고친 실패로 울지 않게 한다.
@@ -143,19 +144,50 @@ transforms:
       if .namespace != "olive-session" || .container != "body" { abort }
       at, err = to_unix_timestamp(.timestamp)
       if err != null || to_unix_timestamp(now()) - at > 3600 { abort }
-      line, err = parse_regex(.message, r'^olive body-mcp: (?:(?P<failed>턴이 오류로 끝났다\(StopFailure authentication_failed, )|턴을 놓아준다\()(?:턴의 시작을 보지 못해 앞의 답 호출은 모름, 본 )?답 호출 [0-9]{1,9}번(?:, 되돌린 뒤)?\)$')
+      line, err = parse_regex(.message, r'^olive body-mcp: (?:턴이 오류로 끝났다\(StopFailure (?P<reason>authentication_failed|oauth_org_not_allowed|cloud_credential_error|account_on_hold|billing_error), |턴을 놓아준다\()(?:턴의 시작을 보지 못해 앞의 답 호출은 모름, 본 )?답 호출 [0-9]{1,9}번(?:, 되돌린 뒤)?\)$')
       if err != null { abort }
-      ok = 1
-      if is_string(line.failed) { ok = 0 }
-      . = {"timestamp": .timestamp, "ok": ok}
+      . = {"timestamp": .timestamp, "authentication_failed": 0, "oauth_org_not_allowed": 0, "cloud_credential_error": 0, "account_on_hold": 0, "billing_error": 0}
+      if is_string(line.reason) { . = set!(., [line.reason], 1) }
+  # 라벨은 여기 적은 글자뿐이다. 까닭의 목록과 kind는 tools/ci/alerting.ts가 대조한다.
   olive_turn_metrics:
     type: log_to_metric
     inputs: [olive_turns]
     metrics:
       - type: gauge
-        field: ok
+        field: authentication_failed
         namespace: olive_session
-        name: model_auth_ok
+        name: model_auth_failed
+        tags:
+          kind: login
+          reason: authentication_failed
+      - type: gauge
+        field: oauth_org_not_allowed
+        namespace: olive_session
+        name: model_auth_failed
+        tags:
+          kind: login
+          reason: oauth_org_not_allowed
+      - type: gauge
+        field: cloud_credential_error
+        namespace: olive_session
+        name: model_auth_failed
+        tags:
+          kind: login
+          reason: cloud_credential_error
+      - type: gauge
+        field: account_on_hold
+        namespace: olive_session
+        name: model_auth_failed
+        tags:
+          kind: account
+          reason: account_on_hold
+      - type: gauge
+        field: billing_error
+        namespace: olive_session
+        name: model_auth_failed
+        tags:
+          kind: account
+          reason: billing_error
 sinks:
   victorialogs:
     type: elasticsearch
