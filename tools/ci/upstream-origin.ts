@@ -2,8 +2,7 @@
 // 묶음, 목록, 원격 base의 주소, 스키마 커밋이 기준 커밋과 모두 같으면 아무것도 받지 않는다. 그 내용은 기준에 들어갈 때 이미 대조했다.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { baseCommit } from "./image-revision";
-import { ROOT, type Violation, mustRun, tempDir } from "./lib";
+import { ROOT, type Violation, baseCommit, mustRun, tempDir } from "./lib";
 import { KUSTOMIZATION_FILES } from "./render";
 import { UPSTREAM, UPSTREAM_BUNDLE, UPSTREAM_INDEX, UPSTREAM_UPDATE, type UpstreamFiles, download, formatIndex, isPinnedBase, pack, parseIndex, sha256, unpack } from "./upstream";
 

@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { type Env, REPO_URL, ROOT, type Violation, baseCommit, effectiveSources, fakeGit, fmt, gitFiles, parseAll, readText, sameRepo, tempDir, treeAt } from "./lib";
 import { expand } from "./policy";
 import { mergeValues, parseRendered, renderLocalSource } from "./render";
+import { useUpstreamFiles } from "./upstream";
 
 const ROOT_CHART = "platform/root";
 const RULE = "app-path";
@@ -74,6 +75,15 @@ const FIRST = ["PersistentVolumeClaim", "PersistentVolume"];
 const rank = (r: Resource) => (FIRST.includes(r.kind) ? FIRST.indexOf(r.kind) : FIRST.length);
 const SHOWN = 10;
 
+// 기준 트리의 리소스. 원격 base는 새 머리의 규칙과 묶음으로 읽으므로, 주소가 커밋 SHA가 아니거나 묶음에 없으면 실패다.
+function renderBase(before: string, apps: App[], tmp: string): Map<string, Resource> {
+  try {
+    return render(before, apps, tmp).resources;
+  } catch (e) {
+    throw new Error(`기준 트리를 렌더하지 못해 사라질 리소스를 알 수 없다: ${(e as Error).message}. 원격 base의 주소를 바꾸는 PR이면 그 변경만 먼저 병합하고 나머지는 다음 PR로 나눈다`);
+  }
+}
+
 // 기준 트리와 새 트리 사이에서 사라졌다가 다시 만들어질 리소스를 Application마다 하나의 위반으로 낸다. 렌더하지 못하면 던진다.
 export function lostBetween(before: string, after: string): { violations: Violation[]; summary: string } {
   const tmp = tempDir("app-path");
@@ -84,12 +94,13 @@ export function lostBetween(before: string, after: string): { violations: Violat
   if (nested.length > 0) throw new Error(`root 바로 아래가 아닌 Application(${nested.map((r) => `${r.name}, 만든 곳 ${r.owner}`).join("; ")})은 이 검사가 따라가지 않는다. tools/ci/app-path.ts definitions를 넓힌다`);
   const between = render(after, oldApps, tmp, true);
   const missing = [...final.resources.keys()].filter((k) => !between.resources.has(k));
-  // 기준 렌더는 끝 모습에만 있는 리소스가 있을 때만 한다. 없으면 사라질 것도 없다.
-  const base = missing.length > 0 ? render(before, oldApps, tmp).resources : new Map<string, Resource>();
+  // 기준 렌더는 끝 모습에만 있는 리소스가 있을 때만, 리소스를 지울 수 있는 Application만 한다. 나머지는 사라질 것이 없고,
+  // 원격 base의 옛 주소는 새 머리의 업스트림 묶음에 없어 렌더하지 못할 수 있다.
+  const base = missing.length > 0 ? renderBase(before, oldApps.filter((a) => !between.held.has(where(a))), tmp) : new Map<string, Resource>();
   const lost = new Map<string, [Resource, Resource][]>();
   for (const k of missing) {
     const old = base.get(k);
-    if (!old || between.held.has(old.owner) || keptByAnnotation(old.obj)) continue;
+    if (!old || keptByAnnotation(old.obj)) continue;
     lost.set(old.owner, [...(lost.get(old.owner) ?? []), [old, final.resources.get(k)!]]);
   }
   const violations = [...lost].map(([owner, pairs]): Violation => {
@@ -175,6 +186,7 @@ function writeLayer(dir: string, l: Layer): void {
   for (const [f, c] of Object.entries(l.files ?? {})) if (c !== null) put(f, typeof c === "string" ? c : JSON.stringify(c));
 }
 
+// upstream(경로 → 매니페스트)은 그 fixture가 읽을 업스트림 묶음이다. 저장소의 묶음을 쓰면 Argo CD를 올릴 때마다 fixture의 주소도 바꿔야 한다.
 // fixture마다 before를 커밋하고 before 위에 after를 얹은 것을 작업 트리에 둔 저장소에서 검사를 돌린다.
 export function checkAppPathFixtures(): Violation[] {
   const out: Violation[] = [];
@@ -196,8 +208,10 @@ export function checkAppPathFixtures(): Violation[] {
     git("commit", "-q", "-m", "before");
     git("update-ref", "refs/remotes/origin/main", "HEAD");
     writeLayer(dir, mergeValues(c.before, c.after) as Layer);
-    // want의 한 줄은 [위치, 메시지 조각...]이다. 개수와 순서까지 같아야 한다.
+    useUpstreamFiles(Object.fromEntries(Object.entries(c.upstream ?? {}).map(([p, m]) => [p, JSON.stringify(m)])));
     const got = checkAppPaths(dir, {});
+    useUpstreamFiles(undefined);
+    // want의 한 줄은 [위치, 메시지 조각...]이다. 개수와 순서까지 같아야 한다.
     const same = got.length === c.want.length && (c.want as string[][]).every(([w, ...parts], i) => got[i].where === w && parts.every((p) => got[i].message.includes(p)));
     if (!same) bad(f, `기대한 위반(${JSON.stringify(c.want)})과 다르다: ${got.map(fmt).join(" / ") || "없음"}`);
   }

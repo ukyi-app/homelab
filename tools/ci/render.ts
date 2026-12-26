@@ -44,16 +44,17 @@ export function helmTemplate(release: string, chartDir: string, namespace: strin
 // kustomize가 주소를 받아 다른 매니페스트를 끌어오는 목록. bases는 옛 이름이지만 아직 resources처럼 읽는다.
 const BASE_KEYS = ["resources", "bases", "components"];
 
-// dir의 kustomization과, 위 목록의 항목 가운데 저장소에 파일이 없는 것(원격 base).
+// dir의 kustomization과, 위 목록의 항목 가운데 그 트리에 파일이 없는 것(원격 base). dir은 저장소 기준 경로거나 꺼낸 트리의 절대 경로다.
 export function readKustomization(dir: string): { file: string; doc: Record<string, any>; remote: string[] } {
-  const file = KUSTOMIZATION_FILES.find((f) => existsSync(join(ROOT, dir, f)));
+  const abs = resolve(ROOT, dir);
+  const file = KUSTOMIZATION_FILES.find((f) => existsSync(join(abs, f)));
   if (!file) throw new Error(`${dir}에 kustomization이 없다`);
-  const doc = Bun.YAML.parse(readFileSync(join(ROOT, dir, file), "utf8")) as Record<string, any>;
-  return { file, doc, remote: BASE_KEYS.flatMap((k) => doc[k] ?? []).filter((r: string) => !existsSync(join(ROOT, dir, r))) };
+  const doc = Bun.YAML.parse(readFileSync(join(abs, file), "utf8")) as Record<string, any>;
+  return { file, doc, remote: BASE_KEYS.flatMap((k) => doc[k] ?? []).filter((r: string) => !existsSync(join(abs, r))) };
 }
 
 // 원격 base는 저장소의 묶음(upstream.ts)에서 읽는다. kustomize에 주소를 넘기면 렌더마다 바깥에서 받고, 그 요청 하나가 실패하면
-// 이 렌더를 함께 쓰는 단계가 모두 실패한다. 추적 파일을 임시 폴더에 옮기고 그 주소만 파일 이름으로 바꾼 kustomization으로 build한다.
+// 이 렌더를 함께 쓰는 단계가 모두 실패한다. 폴더의 파일을 임시 폴더에 옮기고 그 주소만 파일 이름으로 바꾼 kustomization으로 build한다.
 export function kustomizeBuild(dir: string): { ok: boolean; out: string } {
   const { file, doc, remote } = readKustomization(dir);
   let target = dir;
@@ -65,10 +66,10 @@ export function kustomizeBuild(dir: string): { ok: boolean; out: string } {
     const missing = remote.filter((r) => !Object.hasOwn(files, r.slice(UPSTREAM.length)));
     if (missing.length > 0) return { ok: false, out: `원격 base가 업스트림 묶음에 없다: ${missing.join(", ")} (${UPSTREAM_UPDATE}로 묶음에 더한다)` };
     target = tempDir("kustomize");
-    for (const f of gitFiles(`${dir}/`)) {
-      const dst = join(target, relative(dir, f));
+    for (const f of filesUnder(dir)) {
+      const dst = join(target, relative(resolve(ROOT, dir), f));
       mkdirSync(dirname(dst), { recursive: true });
-      cpSync(join(ROOT, f), dst);
+      cpSync(f, dst);
     }
     const local = new Map(remote.map((r, i) => [r, `upstream-${i}.yaml`]));
     for (const [r, name] of local) writeFileSync(join(target, name), files[r.slice(UPSTREAM.length)]);
@@ -83,12 +84,10 @@ function isKustomizeDir(dir: string): boolean {
 }
 
 // 차트 트리 전체에서 Helm이 템플릿으로 읽는 파일: 루트와 의존 차트(charts/<dep>/...)의 templates/ 아래 전부.
-// 묶음 의존 차트(charts/*.tgz)는 풀어서 같은 규칙으로 본다. 작업 트리면 추적 파일만, 태그 트리면 꺼낸 파일 전부.
+// 묶음 의존 차트(charts/*.tgz)는 풀어서 같은 규칙으로 본다.
 function templateFiles(dir: string, tmp: string): string[] {
-  const abs = dir.startsWith("/") ? dir : join(ROOT, dir);
-  const files = dir.startsWith("/")
-    ? walkFiles(abs)
-    : gitFiles(`${dir}/`).map((f) => join(ROOT, f));
+  const abs = resolve(ROOT, dir);
+  const files = filesUnder(dir);
   const out = files.filter((f) => /(^|\/)templates\//.test(relative(abs, f)));
   for (const tgz of files.filter((f) => /(^|\/)charts\/[^/]+\.tgz$/.test(relative(abs, f)))) {
     const dst = join(tmp, "deps", relative(ROOT, tgz).replaceAll("/", "_"));
@@ -98,6 +97,11 @@ function templateFiles(dir: string, tmp: string): string[] {
     out.push(...templateFiles(dst, tmp));
   }
   return [...new Set(out)];
+}
+
+// dir 아래 파일의 절대 경로. 작업 트리(저장소 기준 경로)면 추적 파일만, 꺼낸 트리(절대 경로)면 전부다.
+function filesUnder(dir: string): string[] {
+  return dir.startsWith("/") ? walkFiles(dir) : gitFiles(`${dir}/`).map((f) => join(ROOT, f));
 }
 
 function walkFiles(d: string): string[] {
@@ -138,7 +142,7 @@ export function pathAtRevision(tag: string, path: string, tmp: string): string {
   return out;
 }
 
-// dir이 절대 경로면 꺼낸 트리라 추적 파일을 따로 고르지 않는다(templateFiles와 같다).
+// dir이 절대 경로면 꺼낸 트리라 추적 파일을 따로 고르지 않는다(filesUnder와 같다).
 function plainDir(dir: string): SourceRender {
   // Argo CD directory 소스의 기본값(recurse 없음)과 같이 바로 아래 .yaml·.yml·.json. JSON은 YAML로도 읽힌다.
   const files = dir.startsWith("/")
