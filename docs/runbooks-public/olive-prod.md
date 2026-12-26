@@ -1,8 +1,8 @@
 # 올리브 운영 켜기: 키, 등록표, 켜는 차례, 자격 판, 정지
 
-운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다. 진단이 켜진 뒤 지표나 로그 저장소가 OOM으로 다시 떴을 때 할 일은 8절, 세션이 까닭 모르게 멈췄다는 경보가 왔을 때 할 일은 9절이다.
+운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다. 진단이 켜진 뒤 지표나 로그 저장소가 OOM으로 다시 떴을 때 할 일은 8절이고, 현관 봇의 스위치(입력의 판, 앞 대화)를 켜고 끄는 순서는 9절, 세션이 까닭 모르게 멈췄다는 경보가 왔을 때 할 일은 10절이다.
 
-- **시험 클러스터(VM)에서는 이 문서를 쓰지 않는다.** VM은 [olive-session.md](olive-session.md)(Infisical dev, 세션 파드 세우기)다. 이 문서의 블록은 Infisical `prod`와 운영 kubectl 문맥만 받는다.
+- **시험 클러스터(VM)에서는 9절 말고는 이 문서를 쓰지 않는다.** VM은 [olive-session.md](olive-session.md)(Infisical dev, 세션 파드 세우기)다. 9절을 뺀 이 문서의 블록은 Infisical `prod`와 운영 kubectl 문맥만 받는다.
 - **정하지 않은 것과, 정했지만 구현 PR 전인 것은 채우지 않았다.** 0.1에서 결정 전이거나 PR 전인 줄은 그 단계에서 멈춘다. 값 PR의 정확한 diff는 그 PR의 몫이고, 여기서는 칸 이름만 가리킨다.
 - **감독이 다시 뜨면 진행 중 대화가 끊긴다(D-274).** 감독 이미지를 바꾸는 배포, 감독 env를 바꾸는 값 PR(4절의 자격 판 포함), D-197의 스스로 재시작이 모두 그렇다. 세션을 끝내고 새로 띄우며 대화 문맥은 잃는다.
 - 근거: 올리브 명세(`docs/plans/2026-11-13-olive/spec.md`) D-63(등록표는 관리자가 Infisical에), D-73(실행기 서명 키), D-87·D-202·D-229(v2 후보 표시와 운영 연결), D-111(자격 판), D-116(클러스터별 인증서), D-197(필수 실행기), D-200(v2 서명 키), D-234(원문 볼륨), D-252(진짜 자격 사용 승인), D-274(감독 재시작과 대화), D-279~D-282(작업자 실행기 렌더, 운영 등록 이름, 운영 모델 자격, 클러스터별 자격 판), D-287~D-294(켠 뒤로 미룬 것, 상태 확인 자리, 지문 승인, 발급 기관 수명, 공개 키 분실, 장부 사본, 원문 정리 작업, 첫 대화). 키를 읽는 쪽은 `platform/olive/templates/`의 ExternalSecret이다.
@@ -519,7 +519,7 @@ kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m | grep -E 'olive_
 - **성공 모양:** Application 넷 `Synced`·`Healthy`(`appset-apps`가 붙이기 칸을 넘긴다), ExternalSecret 둘 `SecretSynced`, Certificate Ready, Store Valid. 봇 1/1 Running, 로그 `olive_link` `mode: "on"`, `front_raw_ready` true, `gateway_ready`. 감독이 0이라 링크는 연결을 되풀이한다(`olive_link_closed` `ECONNREFUSED`).
 - **감독이 한 번도 뜨지 않은 채 링크를 켠 봇도 1/1로 뜬다**(운영 2026-12-24: 봇 1/1 00:09:27, 감독 첫 기동 00:11:54). 감독이 0으로 내려간 뒤 봇이 1/1로 `ECONNREFUSED` 재시도를 되풀이한 것은 VM 정지 때 보았다.
 - **실패 모양:** 봇이 `ContainerCreating`에서 멈춤 → 원문 폴더(3.3 (2)) 또는 olive가 wave 1에서 멈춰 `olive-link-env` ConfigMap이 없다(`platform/olive/templates/front-door.yaml` 머리 주석의 함정). 봇이 CrashLoopBackOff에 `config_invalid`·`OLIVE_LINK_*` 사유 → 링크 재료 꼴. `kubectl -n app-homelab-bot logs deploy/homelab-bot --previous`.
-- **되돌리기:** `frontDoor: false`와 공개 키 둘을 비우는 되돌림 PR(봇 파드 한 번 더 교체). **이 PR은 서명 키 Secret 둘(`app-homelab-bot/olive-front-door-signing-key`, `olive-control/olive-v2-signing-key`)을 지운다. 병합 전에 묻는다(3절 머리).** **같은 PR에서 `approved_secrets`의 `prod` 목록에서 현관 leaf를 빼고** 커밋한 뒤 3.2의 `targets`로 대조한다. 신뢰 묶음, 세션, 장부 사본은 그대로 둔다. 확인은 6절 3번의 명령이고(사본을 켜 두었으면 "사본을 껐을 때만" 줄은 뺀다. 현관 Store가 NotFound인지는 언제나 본다), **남은 현관 원문은 지워 주는 것이 없다**(6절 3번 함정). 봇이 죽은 동안 잃는 것은 Discord 조회·관리 요청 거절·webhook 처리이고, 경보는 Telegram으로 간다. Infisical 키 3·4는 꺼진 렌더가 동기화된 뒤에만 지운다(켜진 채 지우면 `SecretSyncedError`).
+- **되돌리기:** `frontDoor: false`와 공개 키 둘을 비우는 되돌림 PR(봇 파드 한 번 더 교체). 봇 스위치(9절)도 같은 PR에서 모두 끈다: `frontHistory: false`, `frontInputVersion: 1`. `frontHistoryReplies`나 `alertThreads`를 켰으면 그것도 `false`와 `"off"`로 둔다. **하나라도 켠 채면 root 렌더가 멈춘다**(`cluster-check.yaml`). **이 PR은 서명 키 Secret 둘(`app-homelab-bot/olive-front-door-signing-key`, `olive-control/olive-v2-signing-key`)을 지운다. 병합 전에 묻는다(3절 머리).** **같은 PR에서 `approved_secrets`의 `prod` 목록에서 현관 leaf를 빼고** 커밋한 뒤 3.2의 `targets`로 대조한다. 신뢰 묶음, 세션, 장부 사본은 그대로 둔다. 확인은 6절 3번의 명령이고(사본을 켜 두었으면 "사본을 껐을 때만" 줄은 뺀다. 현관 Store가 NotFound인지는 언제나 본다), **남은 현관 원문은 지워 주는 것이 없다**(6절 3번 함정). 봇이 죽은 동안 잃는 것은 Discord 조회·관리 요청 거절·webhook 처리이고, 경보는 Telegram으로 간다. Infisical 키 3·4는 꺼진 렌더가 동기화된 뒤에만 지운다(켜진 채 지우면 `SecretSyncedError`).
 
 ### 3.6 세션 파드 → 등록표 → 감독 [쓰기]
 
@@ -768,7 +768,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 
 1. **정지 [쓰기]:** `homelab olive stop on --apply`(5절). **이때부터 `sandbox` 네임스페이스도 잠긴다**(5절 함정). 4번에서 풀 때까지 봇 작업자가 새로 뜨지 못하므로 1~4번을 이어서 한다.
 2. **등록표의 세션 줄과 진단 줄을 지운다 [Infisical]:** 2절 되돌리기. 두 자리를 대상 표에서 빼는 M2 되돌림(5번)보다 먼저다([olive-session.md](olive-session.md) 6절 2~3번).
-3. **M3 되돌림 [PR]:** `frontDoor: false`와 공개 키 둘을 비운다(봇 파드 1회 교체). 장부 사본을 켰으면 `ledgerCopy: false`도 이 PR에 넣는다. 사본을 켠 채 신뢰 묶음을 비우면 olive 렌더가 멈추고(`pki.trustBundlePem is required when ledgerCopy.enabled is true`), 켠 채 `enabled`를 끄면 root 렌더가 멈춘다(`cluster-check.yaml` ledgerCopy 검사).
+3. **M3 되돌림 [PR]:** `frontDoor: false`와 공개 키 둘을 비운다(봇 파드 1회 교체). 봇 스위치(9절)도 같은 PR에서 모두 끈다: `frontHistory: false`, `frontInputVersion: 1`. `frontHistoryReplies`나 `alertThreads`를 켰으면 그것도 `false`와 `"off"`로 둔다. **하나라도 켠 채면 root 렌더가 멈춘다**(`cluster-check.yaml`). 장부 사본을 켰으면 `ledgerCopy: false`도 이 PR에 넣는다. 사본을 켠 채 신뢰 묶음을 비우면 olive 렌더가 멈추고(`pki.trustBundlePem is required when ledgerCopy.enabled is true`), 켠 채 `enabled`를 끄면 root 렌더가 멈춘다(`cluster-check.yaml` ledgerCopy 검사).
    - `tools/olive-pki/status.sh` `approved_secrets`의 `prod` 목록에서 현관 leaf를 함께 뺀다(장부 사본을 이 PR에서 끄면 사본 leaf도). 남기면 CI `olive-pki status`가 떨어지므로 커밋한 뒤 3.2의 `targets`로 대조한다.
    - **함정: 이 PR 뒤에는 남은 현관 원문을 지워 주는 것이 없다.** 운영에는 만료 원문을 지우는 봇 밖 CronJob이 렌더되지 않고(`cluster.frontRaw.purgeImage` 없음), 봇 파드에서는 원문 볼륨이 떨어진다. 기한(D-201)이 지나도 호스트 두 폴더에 남는다.
    - 사라지는 것: ExternalSecret `app-homelab-bot/olive-front-door-signing-key`·`olive-control/olive-v2-signing-key`, Certificate `app-homelab-bot/olive-front-door`, ConfigMap `olive-link-env`·`olive-link-files`, ClusterSecretStore `infisical-olive-front-door`, CertificateRequestPolicy `olive-tls-front-door`. 사본을 껐으면 ns `olive-ledger-copy`째(CronJob, ExternalSecret `olive-ledger-copy-r2`, Certificate, Store `infisical-olive-ledger-copy`, 규칙 `olive-tls-ledger-copy`).
@@ -918,7 +918,104 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 
 **미확인:** 1번과 3번의 명령은 시험 클러스터에서 한 번 돌렸다. 1번의 출력은 맞았고, 3번은 걸리는 줄이 없어 끊긴 질의가 실제로 어떻게 보이는지는 보지 못했다. 운영에서는 돌리지 않았다. 시간을 잰 것은 강제 종료이고, 실제 OOM 때의 경보 시각은 보지 않았다. 중계의 기록과 진단의 답은 올리브 코드로만 확인했다.
 
-## 9. 세션이 까닭 모르게 멈췄을 때
+## 9. 현관 봇 스위치 켜고 끄기: 입력의 판과 앞 대화
+
+`cluster.olive.frontInputVersion`(입력의 판)과 `cluster.olive.frontHistory`(앞 대화 붙이기)를 바꿀 때 본다. **켤 때는 이미지가 먼저, 끌 때는 스위치가 먼저다.** 순서를 어기면 대화가 길어야 168시간 멈추거나, "취소"가 다른 부탁을 거둔다. 값의 뜻은 `platform/root/values-prod.yaml`의 주석에 있다. 시험 클러스터에서도 순서는 같고 kubectl 문맥만 다르다. 이 절에서 "대화"는 채널 하나나 스레드 하나다.
+
+| 스위치 | 켜기 전에 떠 있어야 하는 이미지 | 끈 뒤에도 남는 것 |
+|---|---|---|
+| `frontInputVersion: 2` | 이 스위치가 든 봇, 판 2를 받는 감독(`image.digest`)과 본체(`session.body.image.digest`) **둘 다** | 이미 저장한 판 2 입력. 판을 1로 바꿔도 판 2 그대로 나간다 |
+| `frontHistory: true` | 이 스위치가 든 봇, 앞 대화 기록을 읽는 본체 | 앞말이 붙은 입력. 받은 때가 과거로 당겨져 있다 |
+
+**켜기**
+
+1. 위 표의 이미지가 **실제로 떠 있는 파드**에 있는지 본다(읽기). Deployment만 보면 파드가 0개여도 새 digest가 나온다. **CI는 이미지가 판 2를 받는지 보지 않는다.** 감독이 모르는 판의 입력은 버려지지 않고 대기열 맨 앞에 남아, 취소하거나 만료될 때까지 뒤 입력까지 막는다.
+
+   ```bash
+   kubectl config current-context
+   for ns in app-homelab-bot olive-control olive-session; do
+     kubectl -n "$ns" get pods -o jsonpath='{range .items[*]}{.metadata.name} ready=[{.status.containerStatuses[*].ready}]{range .spec.containers[*]} {.name}={.image}{end}{"\n"}{end}'
+   done
+   ```
+
+   - **성공 모양:** 봇, 감독, 세션 파드가 모두 `ready`에 `true`뿐이고 digest가 Git과 같다. 봇은 `apps/homelab-bot/image.yaml`, 감독과 세션의 `control`은 `platform/olive/values.yaml`의 `image.digest`, 세션의 `body`는 `session.body.image.digest`다. 시험 클러스터는 `cluster.olive.imageDigests`를 채웠으면 그 값이다.
+   - **감독이나 세션 파드가 0개면** 아직 확인한 것이 아니다. 올리브를 정지한 클러스터가 그렇다. 그 파드가 처음 뜬 뒤, 확인 말을 보내기 전에 같은 명령으로 다시 본다. 감독과 인사하지 않은 봇은 새 입력을 저장하지 않으므로, 정지한 동안 판 2 입력이 쌓이지는 않는다.
+2. 값을 바꾸는 PR을 병합한다 [PR]. 바뀌는 것은 Application `olive`와 ConfigMap `olive-link-env`뿐이고, 봇은 아직 옛 값으로 돈다.
+3. ConfigMap에 새 값이 들어간 것을 본 **뒤에** 봇 파드를 다시 띄운다 [쓰기]. 먼저 띄우면 옛 값을 읽는다. 봇이 다시 뜨는 동안 Discord 응답이 끊긴다.
+
+   ```bash
+   kubectl config current-context
+   kubectl -n app-homelab-bot get configmap olive-link-env -o jsonpath='판=[{.data.FRONT_INPUT_VERSION}] 앞말=[{.data.FRONT_HISTORY}]{"\n"}'
+   ```
+
+   ```bash
+   kubectl -n app-homelab-bot rollout restart deploy/homelab-bot
+   kubectl -n app-homelab-bot rollout status deploy/homelab-bot --timeout=5m
+   ```
+
+4. 봇 로그를 본다(읽기). **아래 줄이 모두 있기 전에는 확인 말을 보내지 않는다.** 봇 파드가 Ready여도 Discord와 원문 보관소는 아직 준비되지 않았을 수 있고, 그때 보낸 말은 접수되지 않는다.
+
+   ```bash
+   logs="$(kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m)"; grep -E 'front_input_version|front_history_mode|gateway_ready|front_raw_ready|olive_link_handshake|config_invalid' <<<"$logs"
+   ```
+
+   - 켠 스위치마다 한 줄: `front_input_version`(`version` 2), `front_history_mode`(`mode` on).
+   - `gateway_ready`: Discord에 연결됐다.
+   - `front_raw_ready`의 마지막 줄이 `ready: true`: 원문 보관소가 준비됐다.
+   - `olive_link_handshake`의 `result`가 `agreed`: 감독과 인사를 마쳤다. 올리브를 정지한 클러스터에서는 나오지 않는다. 그때는 여기서 멈추고, 올리브를 켠 뒤 이 줄부터 이어서 본다.
+
+5. 대화 채널에서 **봇을 멘션해** 확인 말을 하나 보낸다. 멘션이 없으면 봇이 무시한다. 다른 데서 쓰지 않은 낱말을 하나 넣는다(6번에서 묻는다). 예: `확인하는 말이야. 이번 확인 낱말은 파란 주전자야. 짧게 답해 줘.` **접수 안내는 답이 아니다.** 봇의 글을 이렇게 가른다.
+
+   | 봇의 글 | 뜻 | 할 일 |
+   |---|---|---|
+   | `부탁을 받았어요.` | **접수 안내.** 봇이 입력을 저장했다. 감독은 그 뒤에 원문을 검사하므로 판 2가 통했다는 뜻이 아니다 | 답을 기다린다 |
+   | 확인 말에 맞는 글 | **모델의 답.** 판 2 입력이 감독과 본체를 지났다 | 6번으로 간다 |
+   | `지금은 답하지 못했어요.`나 `지금은 답할 수 없어요.`로 시작 | **실패 안내.** 모델의 답이 아니다 | 글에 적힌 까닭을 본다. 판 2가 통했다고 보지 않는다 |
+   | `지금은 부탁을 받을 수 없어요.`나 `올리브가 정지 중이라 …` | **접수되지 않았다** | **취소하지 않는다.** 4번의 줄을 다시 본다 |
+   | 아무 글도 없음 | **접수가 불명확하다** | **더 보내지 않고 취소도 하지 않는다.** 끄기 1번을 한다 |
+
+   접수 안내 뒤에 답이 없으면 감독 로그를 본다. `source_rejected`는 감독이 원문을 거절했다는 뜻이다. 그 줄에는 어느 입력인지가 없다.
+
+   ```bash
+   logs="$(kubectl -n olive-control logs deploy/supervisor --since=10m)"; grep -w session_input <<<"$logs" | tail -20
+   ```
+
+   - **취소는 두 가지가 모두 맞을 때만 한다: 확인 말에 답장으로 달린 `부탁을 받았어요.`를 봤고, 확인 말을 보낸 순간부터 지금까지 같은 대화에 다른 부탁을 보내지 않았다.** 그 대화에서 봇을 멘션해 `취소`라고 하고 끄기 1번을 한다.
+   - **함정: "취소"는 그 대화에서 접수된 마지막 부탁을 거둔다.** 확인 말이 접수되지 않았으면 그 앞의 실제 부탁이, 접수 안내가 늦게 온 사이에 다른 부탁을 했으면 그 부탁이 거둬진다.
+   - 둘 중 하나라도 아니거나 불확실하면 `source_rejected`가 보여도 취소하지 않고 끄기 1번만 한다. 막힌 말은 만료될 때까지(길어야 168시간) 남는다.
+
+6. 앞 대화를 켰으면 **세션이 실제로 바뀐 것을 본 뒤** 둘째 확인 말을 보낸다. 첫 확인 말로는 알 수 없다: 같은 세션이면 올리브가 원래 기억한다. 세션은 매일 04:00(Asia/Seoul)이 지나면 바뀌지만, **시각이 지난 것은 바뀌었다는 증거가 아니다.**
+
+   ```bash
+   logs="$(kubectl -n olive-control logs deploy/supervisor --timestamps)"; grep -E 'session_beat.*kind=(stopped|sent)' <<<"$logs" | tail -5
+   logs="$(kubectl -n olive-session logs deploy/session -c control --timestamps)"; grep '첫 idle' <<<"$logs" | tail -1
+   ```
+
+   - **바뀐 모양:** 첫 확인 말보다 늦은 시각에 감독의 `kind=stopped`와 `kind=sent`, 제어의 `본체의 첫 idle을 봤다`가 있다.
+   - 그 뒤 **같은 채널의 첫 부탁으로** 봇을 멘션해 묻는다: `지난번 확인 낱말이 뭐였지?` 낱말을 이 말에 적지 않는다. 첫 확인 말에서 5일(120시간)이 지나기 전에 한다.
+   - **성공 모양:** 답에 그 낱말이 있고, 봇 로그의 `front_history`가 `result` `attached`, `pairs` 1 이상이다. 둘 다여야 한다.
+
+   ```bash
+   logs="$(kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m)"; grep -w front_history <<<"$logs"
+   ```
+
+   | `front_history` | 뜻 |
+   |---|---|
+   | 줄이 없음, `pairs` 0 | 붙일 수 있는 앞말이 없었다. 취소했거나 지운 말, 비밀로 보이는 말은 세지 않는다 |
+   | `continued` | 같은 세션이 이어진다고 보고 붙이지 않았다. 이어받기를 확인한 것이 아니다 |
+   | `unread`, `reason` `empty_page` | Discord에서 **읽을 것이 0건**이었다. 봇에 지난 메시지를 읽을 권한(Read Message History)이 없어도, 그 앞의 글이 모두 지워졌어도 나온다. 권한은 Discord에서 따로 본다. 새 말은 `(앞 대화를 읽지 못함)` 한 줄이 붙어 그대로 간다 |
+
+**끄기와 되돌리기**
+
+1. **먼저 스위치만 끈다 [PR].** `frontInputVersion: 1`, `frontHistory: false`로 되돌리고 켜기 3번처럼 봇 파드를 다시 띄운다. **값만 내리면 떠 있는 봇은 계속 판 2 입력을 만든다.** 4번의 두 줄(`front_input_version`, `front_history_mode`)이 이제 없어야 한다. 이미지는 그대로 둔다. 스위치 탓의 문제는 대개 여기서 끝난다.
+2. **올리브를 판 2를 모르는 이미지로 되돌리려면** 끄기 전에 받은 입력이 모두 처리, 취소, 만료된 뒤에 한다. 남은 판 2 입력만 골라 보여 주는 명령은 없다. 확실한 길은 1번에서 봇이 다시 뜬 때부터 168시간을 기다리는 것이다. 세션이 한 번 바뀐 것은 근거가 아니다: 처리하지 않은 입력은 새 세션으로 넘어간다.
+3. **봇을 앞 대화 스위치가 없던 이미지로 되돌리려면** 역시 1번 뒤 168시간(7일)을 기다린다. 옛 봇은 "취소"의 대상을 받은 때의 차례로 고르는데, 앞말이 붙은 입력은 그때가 당겨져 있어 마지막 부탁이 아니라 그 앞의 부탁을 거둘 수 있다. 기다릴 수 없으면 **각 채널과 스레드에서 새 부탁이 접수되기(`부탁을 받았어요.`) 전에는 "취소"를 쓰지 않는다.** `살아 있어?` 같은 조회는 부탁으로 접수되지 않아 취소의 대상을 바꾸지 못한다.
+
+**함정: 1번을 건너뛰고 올리브부터 되돌리지 않는다.** 봇이 판 2 입력을 계속 만들어 새 말까지 모두 막힌다.
+
+**미확인:** 이 절의 켜기와 되돌리기는 운영에서도 시험 클러스터에서도 해 보지 않았고, 명령도 클러스터에서 돌리지 않았다. 봇과 올리브의 코드로 확인한 순서다. 접수 안내 뒤 답까지 얼마나 걸리는지는 재지 않았다.
+
+## 10. 세션이 까닭 모르게 멈췄을 때
 
 **경보 `OliveSessionStalled`가 왔을 때**(`platform/observability/stack/vmalert/rules/olive-session.yaml`): 본체가 멈췄는데 턴의 끝을 알리는 보고가 없어 제어가 까닭을 모른다. 말한 사람은 답을 받지 못했거나, 답할 수 없다는 글만 받았을 수 있다. 까닭을 아는 실패는 이 경보를 울리지 않는다(로그인과 계정은 4절의 `OliveModelAuthFailed`).
 
@@ -945,6 +1042,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 - **함정: 본체의 `턴을 놓아준다`는 나았다는 증거가 아니다.** 제어가 멈춤으로 보고 세션을 닫은 뒤에 와서 버린 늦은 성공에도 남는다. 경보도 이 줄로는 풀리지 않는다.
 - **함정: 제어의 `세션 입력 …: inserted`는 넣었다는 증거가 아니다.** 넣지 않고 답할 수 없다는 글만 낸 말에도 같은 줄이 남는다.
 - **함정: 해소 글이 고쳐졌다는 뜻이 아닐 수 있다.** 새 줄이 없으면 고치지 않아도 24시간 뒤에 풀린다.
+- **함정: 멈춤을 푸는 줄이 없는 옛 올리브 이미지로 되돌리면** 정상 턴에도 경보가 풀리지 않는다. 마지막 `경보:` 줄에서 24시간이 지나야 풀린다. 되돌린 이미지의 제어 로그에 `정상으로 끝난 턴의 보고를 받아들였다`가 있는지 먼저 본다.
 - **같은 멈춤은 한 번만 알린다.** 풀리지 않은 채 또 멈춰도 새 글이 없다. 종류가 바뀌면(끝을 알리지 않은 채 멈춘 뒤 새 세션이 막히면) 새 글이 온다. 같은 종류는 정상 턴 뒤 해소가 전달된 다음 다시 막히면 새 글이 온다. 정상 턴 뒤 몇 분 안에 다시 막히면 새 글이 없을 수 있다.
 
 **남는 한계:** 로그 수집기(vector)가 줄을 잃으면 `OliveSessionStalled`가 늦거나 오지 않는다. 수집기는 한 시간 넘게 늦게 읽은 `경보:` 줄을 버리고, 줄을 읽은 뒤 지표가 수집되기 전에 다시 떠도 그 값은 사라진다.

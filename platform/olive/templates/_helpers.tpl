@@ -4,7 +4,8 @@ fromYaml로 받는다. 모양이 틀리면 여기서 렌더를 멈춘다. CLI·C
 클러스터 값으로 끈 줄(세션은 session.enabled, 작업자 실행기는 workerExecutors.enabled)은 모양만 보고 결과에서 뺀다. 작업자 실행기 줄을
 고르는 템플릿은 모두 이 결과를 써서 그 끄는 규칙은 여기 한 곳이다. workerExecutors.enabled가 목록이면 그 id의 줄만 남기고, 이 차트의 실행기 줄이
 아닌 id가 있으면 멈춘다(무시하면 오타가 "꺼짐"으로 조용히 넘어간다). 역할 code_author의 실행기는 workerExecutors가 아니라 author.enabled로만 켠다:
-모두 켬(true)인 클러스터에서 따라 켜지지 않게 한다. 그 줄은 targets.yaml에 없으면 author-target.yaml에서 읽는다. 세션 프록시용 olive.sessionTarget은 세션 줄을 표에서 직접 읽는다.
+모두 켬(true)인 클러스터에서 따라 켜지지 않게 한다. 역할 pr_review의 실행기도 같은 까닭으로 reviewer.enabled로만 켠다. 두 줄은 targets.yaml에 없으면
+author-target.yaml, reviewer-target.yaml에서 읽는다. 세션 프록시용 olive.sessionTarget은 세션 줄을 표에서 직접 읽는다.
 */}}
 {{- define "olive.targets" -}}
 {{- $doc := .Files.Get "targets.yaml" | fromYaml -}}
@@ -17,13 +18,14 @@ fromYaml로 받는다. 모양이 틀리면 여기서 렌더를 멈춘다. CLI·C
 {{- $executors := list -}}
 {{- $workersOn := $.Values.workerExecutors.enabled -}}
 {{- $rows := $doc.targets -}}
-{{- if $.Values.author.enabled -}}
-{{- $rows = list -}}
-{{- range $doc.targets }}{{ $rows = append $rows . }}{{ end -}}
-{{- $author := include "olive.authorTarget" $ | fromYaml -}}
+{{- $switched := dict "code_author" $.Values.author.enabled "pr_review" $.Values.reviewer.enabled -}}
+{{- range $s := list (dict "role" "code_author" "row" "olive.authorTarget") (dict "role" "pr_review" "row" "olive.reviewerTarget") -}}
+{{- if get $switched $s.role -}}
+{{- $row := include $s.row $ | fromYaml -}}
 {{- $listed := false -}}
-{{- range $doc.targets }}{{ if eq (toString .id) (toString $author.id) }}{{ $listed = true }}{{ end }}{{ end -}}
-{{- if not $listed }}{{ $rows = append $rows $author }}{{ end -}}
+{{- range $doc.targets }}{{ if eq (toString .id) (toString $row.id) }}{{ $listed = true }}{{ end }}{{ end -}}
+{{- if not $listed }}{{ $rows = append $rows $row }}{{ end -}}
+{{- end -}}
 {{- end -}}
 {{- range $t := $rows -}}
 {{- range $k := list "id" "kind" "namespace" "deployment" -}}
@@ -60,8 +62,8 @@ env OLIVE_ROLE과 역할 이미지가 이 값을 쓴다. 실행기는 대상 id�
 {{- fail (printf "targets.yaml: executor %s needs role, one v1 role name from its roles (the role assigned to this executor, D-64)" $t.id) -}}
 {{- end -}}
 {{- $on := $workersOn -}}
-{{- if eq $t.role "code_author" -}}
-{{- $on = $.Values.author.enabled -}}
+{{- if hasKey $switched $t.role -}}
+{{- $on = get $switched $t.role -}}
 {{- else -}}
 {{- $executors = append $executors $t.id -}}
 {{- if kindIs "slice" $workersOn -}}{{- $on = has $t.id $workersOn -}}{{- end -}}
@@ -168,7 +170,7 @@ ImagePullBackOff로 Degraded가 되므로 렌더에서 막는다(모양은 value
 
 {{/*
 작업자 실행기 역할 컨테이너의 이미지(D-103 역할별 이미지). 받는 값: root, role(v1 역할 이름). olive.image와 같은 이유로 비면 렌더를 멈춘다.
-진단 역할은 diagnosis.enabled일 때 diagnosis.image를, 작성 역할은 author.image를 쓴다. 고를 때의 조건은 values.yaml roleImages 주석에 있다.
+진단 역할은 diagnosis.enabled일 때 diagnosis.image를, 작성 역할은 author.image를, 리뷰 역할은 reviewer.image를 쓴다. 고를 때의 조건은 values.yaml roleImages 주석에 있다.
 */}}
 {{- define "olive.roleImage" -}}
 {{- $diagnosis := "" -}}
@@ -180,6 +182,9 @@ ImagePullBackOff로 Degraded가 되므로 렌더에서 막는다(모양은 value
 {{- else if eq .role "code_author" -}}
 {{- $img = .root.Values.author.image -}}
 {{- $_ := required "author.image.digest is required when author.enabled is true (sha256:<64 hex> of the ukyi-app/olive author image; keep cluster.olive.author off until it is published)" $img.digest -}}
+{{- else if eq .role "pr_review" -}}
+{{- $img = .root.Values.reviewer.image -}}
+{{- $_ := required "reviewer.image.digest is required when reviewer.enabled is true (sha256:<64 hex> of the ukyi-app/olive reviewer image; keep cluster.olive.reviewer off until it is published)" $img.digest -}}
 {{- end -}}
 {{- $repo := required (printf "roleImages.%s.repository is required (role image for role %s; keep cluster.olive.enabled off for that cluster until then)" .role .role) $img.repository -}}
 {{- $digest := required (printf "roleImages.%s.digest is required (sha256:<64 hex> of the role image for role %s; keep cluster.olive.enabled off for that cluster until then)" .role .role) $img.digest -}}
@@ -188,16 +193,18 @@ ImagePullBackOff로 Degraded가 되므로 렌더에서 막는다(모양은 value
 
 {{/*
 작업자 실행기의 역할 프로필 JSON(ukyi-app/olive src/executor/runtime.ts parseProfile). 받는 값: root, role(v1 역할 이름).
-칸은 일곱(argv·credentialEnv·cwd·env·program·revision·role)에 진단은 stdin이, 작성은 stdin과 artifact가 더 있다. role은 키에서 채운다. 실행기는 칸이 빠지거나 모르는 칸이
-있으면 82로 끝난다. 진단 역할은 diagnosis.enabled일 때 roleProfiles 대신 olive.diagnosis.profile을, 작성 역할은 늘 olive.author.profile을 쓴다. 비어서는 안 되는 칸이 비면 렌더를 멈춘다. toJson은 키를 정렬한다. ConfigMap 내용과 파드의 지문이 이 결과 하나에서 나온다.
+칸은 일곱(argv·credentialEnv·cwd·env·program·revision·role)에 진단은 stdin이, 작성은 stdin과 artifact가, 리뷰는 stdin과 inputFile이 더 있다. role은 키에서 채운다. 실행기는 칸이 빠지거나 모르는 칸이
+있으면 82로 끝난다. 진단 역할은 diagnosis.enabled일 때 roleProfiles 대신 olive.diagnosis.profile을, 작성·리뷰 역할은 늘 olive.author.profile·olive.reviewer.profile을 쓴다. 비어서는 안 되는 칸이 비면 렌더를 멈춘다. toJson은 키를 정렬한다. ConfigMap 내용과 파드의 지문이 이 결과 하나에서 나온다.
 */}}
 {{- define "olive.roleProfile" -}}
 {{- $p := index .root.Values.roleProfiles .role | default dict -}}
 {{- if eq .role "diagnosis" }}{{ if include "olive.diagnosis.enabled" .root }}{{ $p = include "olive.diagnosis.profile" .root | fromYaml }}{{ end }}{{ end -}}
 {{- if eq .role "code_author" }}{{ $p = include "olive.author.profile" .root | fromYaml }}{{ end -}}
+{{- if eq .role "pr_review" }}{{ $p = include "olive.reviewer.profile" .root | fromYaml }}{{ end -}}
 {{- $out := dict "role" .role "argv" ($p.argv | default list) "env" ($p.env | default dict) -}}
 {{- with $p.stdin }}{{ $_ := set $out "stdin" . }}{{ end -}}
 {{- with $p.artifact }}{{ $_ := set $out "artifact" . }}{{ end -}}
+{{- with $p.inputFile }}{{ $_ := set $out "inputFile" . }}{{ end -}}
 {{- range $k := list "revision" "program" "cwd" "credentialEnv" -}}
 {{- $_ := set $out $k (required (printf "roleProfiles.%s.%s is required (role profile for role %s; keep cluster.olive.enabled off for that cluster until then)" $.role $k $.role) (get $p $k)) -}}
 {{- end -}}
@@ -393,13 +400,13 @@ spiffe://olive.internal/ns/{{ .namespace }}/executor/{{ .id }}
   - namespace는 올리브 대상 ns가 아니다: 같으면 현관 규칙과 대상 규칙이 같은 ns를 함께 골라 승인이 갈린다.
   - 공개 키 둘과 v2 키 이름: 감독 v2 키는 지시 서명 키와 다른 새 키다(감독은 같은지 보지 않는다). 봇은 감독 키 자리에 자기 공개 키가
     오면 기동을 거절하므로 현관 키와 감독 v2 키가 같아도 멈춘다.
-봇 스위치(history·historyReplies·alertThreads)는 현관이 켬일 때만 켠다: 끈 렌더에는 스위치를 실을 ConfigMap이 없어 값만 켬으로 남는다.
+봇 스위치(history·historyReplies·alertThreads·inputVersion)는 현관이 켬일 때만 켠다: 끈 렌더에는 스위치를 실을 ConfigMap이 없어 값만 켬으로 남는다.
 historyReplies는 history와 함께만 켠다: 봇은 답 스위치만 켜면 아무것도 붙이지 않는다.
 */}}
 {{- define "olive.frontDoor.enabled" -}}
 {{- $fd := .Values.frontDoor -}}
-{{- if and (not $fd.live) (or $fd.history $fd.historyReplies (ne $fd.alertThreads "off")) -}}
-{{- fail "frontDoor.history, historyReplies and alertThreads need frontDoor.live (the bot reads them from the olive-link-env ConfigMap)" -}}
+{{- if and (not $fd.live) (or $fd.history $fd.historyReplies (ne $fd.alertThreads "off") (ne (int $fd.inputVersion) 1)) -}}
+{{- fail "frontDoor.history, historyReplies, alertThreads and inputVersion 2 need frontDoor.live (the bot reads them from the olive-link-env ConfigMap)" -}}
 {{- end -}}
 {{- if and $fd.historyReplies (not $fd.history) -}}
 {{- fail "frontDoor.historyReplies needs frontDoor.history (the bot attaches nothing when only the replies switch is on)" -}}
@@ -1077,11 +1084,16 @@ true
 
 {{/*
 코드 작성 실행기(values.yaml author). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 실행기 줄은 olive.targets가 같은 값으로 켜고 끈다.
-두 문의 포트가 같으면 Envoy가 뜨지 못해 멈춘다. 나머지 빈 값은 그 값을 쓰는 자리의 required가 멈춘다.
+켬인데 아래가 맞지 않으면 렌더를 멈춘다. 나머지 빈 값은 그 값을 쓰는 자리의 required가 멈춘다.
+  - diagnosis.enabled: 감독은 진단이 이은 작업자 도구 위에만 작성을 더하고, 진단 없이 작성의 env를 받으면 91로 끝난다.
+  - 두 문의 포트가 다름: 같으면 Envoy가 뜨지 못한다.
 */}}
 {{- define "olive.author.enabled" -}}
 {{- $a := .Values.author -}}
 {{- if $a.enabled -}}
+{{- if not .Values.diagnosis.enabled -}}
+{{- fail "author.enabled needs diagnosis.enabled (the supervisor adds code changes only on top of the diagnosis tools and exits 91 without them)" -}}
+{{- end -}}
 {{- if eq (int $a.egress.port) (int $a.egress.releasePort) -}}
 {{- fail "author.egress.port and author.egress.releasePort must differ (two listeners of one Envoy)" -}}
 {{- end -}}
@@ -1089,20 +1101,99 @@ true
 {{- end -}}
 {{- end }}
 
-{{/* 작성 실행기 한 줄(role code_author). targets.yaml에 있으면 그 줄, 없으면 author-target.yaml의 줄이다. 하나가 아니면 렌더를 멈춘다. */}}
-{{- define "olive.authorTarget" -}}
+{{/*
+감독의 작성 env 둘(values.yaml author.limits). 받는 값: root. 끔이면 빈 결과다. 감독은 하나만 있거나 아래가 어긋나면 91로 끝난다
+(ukyi-app/olive src/supervisor/runtime/author-assign.ts, src/main/supervisor.ts). 그때 대화까지 멈추므로 렌더에서 먼저 멈춘다.
+  - 대상: 감독은 대상 표에서 id author를 글자로 찾는다. 그 줄의 roles에 작성이 있는지는 olive.targets가 role로 본다.
+  - 기한: 작성 프로그램의 단계 상한을 더한 40분보다 길어야 한다. 꼴(1~9자리 양의 정수)은 values.schema.json이 본다.
+  - 진단이 켜져 있음은 olive.author.enabled가, 작성의 기대 프로필이 진단과 같음은 olive.diagnosis.supervisorEnv가 본다.
+함정: 숫자는 olive.diagnosis.supervisorEnv와 같은 이유로 int64와 %d로 적는다.
+*/}}
+{{- define "olive.author.supervisorEnv" -}}
+{{- if include "olive.author.enabled" . -}}
+{{- $l := .Values.author.limits -}}
+{{- $t := include "olive.authorTarget" . | fromYaml -}}
+{{- if ne (toString $t.id) "author" -}}
+{{- fail (printf "author.enabled needs the target id author, got %s (the supervisor exits 91)" (toString $t.id)) -}}
+{{- end -}}
+{{- $deadline := required "author.limits.assignDeadlineMs is required when author.enabled is true (milliseconds from assignment to the run deadline)" $l.assignDeadlineMs -}}
+{{- $tokens := required "author.limits.runTokens is required when author.enabled is true (token budget of one author run; an administrator decides it)" $l.runTokens -}}
+{{- if le (int64 $deadline) 2400000 -}}
+{{- fail "author.limits.assignDeadlineMs must be greater than 2400000 (the step limits of the author program; the supervisor exits 91)" -}}
+{{- end -}}
+- name: OLIVE_AUTHOR_ASSIGN_DEADLINE_MS
+  value: {{ printf "%d" (int64 $deadline) | quote }}
+- name: OLIVE_AUTHOR_RUN_TOKENS
+  value: {{ printf "%d" (int64 $tokens) | quote }}
+{{- end -}}
+{{- end }}
+
+{{/*
+본체 init의 다섯째 인자(values.yaml author.bodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독이 작성을 받지 않는데 본체만 켜면
+변경을 맡길 수 있다고 말하고 늘 거절당하므로 멈춘다. 세션 파드가 없으면 이 값을 받을 곳이 없다. 감독 템플릿도 이 검사를 부른다: 세션을 끈
+렌더에는 세션 템플릿의 본문이 돌지 않는다.
+*/}}
+{{- define "olive.author.bodyTools" -}}
+{{- if .Values.author.bodyTools -}}
+{{- if not .Values.author.enabled -}}
+{{- fail "author.bodyTools needs author.enabled (a body that offers code changes is always refused by a supervisor without them)" -}}
+{{- end -}}
+{{- if not .Values.session.enabled -}}
+{{- fail "author.bodyTools needs session.enabled (it is an argument of the body init in the session pod)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+스위치 하나로 켜는 실행기 한 줄. 받는 값: root, id(values의 칸 이름), role. targets.yaml에 있으면 그 줄, 없으면 <id>-target.yaml의 줄이다. 하나가 아니면 렌더를 멈춘다.
+*/}}
+{{- define "olive.switchedTarget" -}}
+{{- $role := .role -}}
+{{- $file := printf "%s-target.yaml" .id -}}
 {{- $rows := list -}}
-{{- range (.Files.Get "targets.yaml" | fromYaml).targets }}{{ if and (eq (toString .kind) "executor") (eq (toString .role) "code_author") }}{{ $rows = append $rows . }}{{ end }}{{ end -}}
+{{- range (.root.Files.Get "targets.yaml" | fromYaml).targets }}{{ if and (eq (toString .kind) "executor") (eq (toString .role) $role) }}{{ $rows = append $rows . }}{{ end }}{{ end -}}
 {{- if not $rows -}}
-{{- with (.Files.Get "author-target.yaml" | fromYaml).target }}{{ $rows = append $rows . }}{{ end -}}
+{{- with (.root.Files.Get $file | fromYaml).target }}{{ $rows = append $rows . }}{{ end -}}
 {{- end -}}
 {{- if ne (len $rows) 1 -}}
-{{- fail (printf "author.enabled needs exactly one executor target with role code_author in targets.yaml or author-target.yaml, got %d" (len $rows)) -}}
+{{- fail (printf "%s.enabled needs exactly one executor target with role %s in targets.yaml or %s, got %d" .id $role $file (len $rows)) -}}
 {{- end -}}
-{{- if ne (toString (first $rows).role) "code_author" -}}
-{{- fail "author-target.yaml: role must be code_author" -}}
+{{- if ne (toString (first $rows).role) $role -}}
+{{- fail (printf "%s: role must be %s" $file $role) -}}
 {{- end -}}
 {{- toYaml (first $rows) -}}
+{{- end }}
+{{- define "olive.authorTarget" -}}{{ include "olive.switchedTarget" (dict "root" . "id" "author" "role" "code_author") }}{{- end }}
+{{- define "olive.reviewerTarget" -}}{{ include "olive.switchedTarget" (dict "root" . "id" "reviewer" "role" "pr_review") }}{{- end }}
+
+{{/*
+리뷰 실행기(values.yaml reviewer). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 작성이 꺼져 있으면 렌더를 멈춘다: 이 역할이 볼 변경 묶음은 작성만 내고,
+원본을 받는 길도 작성의 출구 프록시다. 작성 없이 켜면 배정될 일이 없는 파드와 자격을 쥔 중계만 뜬다.
+*/}}
+{{- define "olive.reviewer.enabled" -}}
+{{- if .Values.reviewer.enabled -}}
+{{- if not .Values.author.enabled -}}
+{{- fail "reviewer.enabled needs author.enabled (it reviews only the change bundles of the author executor and leaves through its egress proxy)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+리뷰 역할의 프로필 원본. 받는 값: root. 경로와 인자는 리뷰 이미지와의 약속이라 값이 아니다(ukyi-app/olive src/reviewer/role.md).
+  - argv: 이미지에 든 Codex와 작업 폴더. 작업 폴더는 메모리 볼륨인 /tmp 아래여야 한다. 아니면 역할 프로그램이 시작하지 않는다.
+  - env: NO_PROXY는 두지 않는다. 있으면 역할 프로그램이 시작하지 않는다.
+  - revision: 작성(olive.author.profile)과 같은 이유로 비면 진단의 판이다.
+  - credentialEnv: 중계는 그 값을 버리고 자기 자격을 넣는다. 감독은 이 역할에 가짜를 보내야 한다. 함정: 역할을 가르지 않는 감독은 Claude 구독의 진짜
+    토큰을 이 이름으로 보낸다. 매니페스트에는 보이지 않아 CI가 잡지 못한다.
+  - inputFile: 볼 변경 묶음을 역할의 /tmp에 파일로 놓는다. 함정: 이 칸을 모르는 앞 판 실행기는 82로 끝난다. 켜는 PR의 image.digest가 읽는 판이어야 한다.
+*/}}
+{{- define "olive.reviewer.profile" -}}
+{{- $r := .Values.reviewer -}}
+{{- $e := .Values.author.egress -}}
+{{- $env := dict "OLIVE_REVIEWER_AUTH" "subscription" "OLIVE_MODEL_RELAY_URL" (printf "http://%s:%d" $r.relay.clusterIP (int $r.relay.port)) "HTTPS_PROXY" (printf "http://%s:%d" $e.clusterIP (int $e.port)) -}}
+{{- toYaml (dict "revision" ($r.profileRevision | default .Values.diagnosis.profileRevision) "program" "/opt/olive/olive-reviewer" "argv" (list "/opt/codex/codex" "/tmp/review") "cwd" "/tmp" "env" $env "credentialEnv" "OLIVE_REVIEWER_TOKEN" "stdin" "brief" "inputFile" "bundle") -}}
 {{- end }}
 
 {{/*
@@ -1118,9 +1209,7 @@ true
 */}}
 {{- define "olive.author.profile" -}}
 {{- $a := .Values.author -}}
-{{- $revision := $a.profileRevision -}}
-{{- if and (not $revision) .Values.diagnosis.enabled }}{{ $revision = .Values.diagnosis.profileRevision }}{{ end -}}
-{{- $revision = required "author.profileRevision is required when author.enabled is true and diagnosis.enabled is false" $revision -}}
+{{- $revision := $a.profileRevision | default .Values.diagnosis.profileRevision -}}
 {{- $env := dict "OLIVE_AUTHOR_AUTH" "subscription" "OLIVE_MODEL_RELAY_URL" (printf "http://%s:%d" $a.relay.clusterIP (int $a.relay.port)) "HTTPS_PROXY" (printf "http://%s:%d" $a.egress.clusterIP (int $a.egress.port)) -}}
 {{- $argv := list (printf "%s/claude" (include "olive.author.claudeDir" .)) (include "olive.author.workDir" .) (include "olive.agentLinkDir" .) -}}
 {{- toYaml (dict "revision" $revision "program" "/opt/olive/olive-author" "argv" $argv "cwd" "/tmp" "env" $env "credentialEnv" "CLAUDE_CODE_OAUTH_TOKEN" "stdin" "brief" "artifact" "bytes") -}}
@@ -1129,7 +1218,8 @@ true
 {{- define "olive.author.workDir" -}}/work{{- end }}
 
 {{/*
-작성 실행기의 출구 프록시와 모델 중계(templates/author-egress.yaml, author-relay.yaml)의 이름·라벨. 이름은 값이 아니다. 중계의 store 폴더는 계정 하나다.
+작성 실행기의 출구 프록시(templates/author-egress.yaml)의 이름·라벨과, 작성·리뷰 역할의 모델 중계(templates/model-relays.yaml)의 이름·라벨. 이름은 값이 아니다.
+olive.modelRelay.*가 받는 값은 실행기 id다. path만 id와 relay(값의 relay 칸)를 받고, 결과는 계정 하나의 폴더다.
 */}}
 {{- define "olive.authorEgress.namespace" -}}olive-author-egress{{- end }}
 {{- define "olive.authorEgress.name" -}}author-egress{{- end }}
@@ -1147,16 +1237,16 @@ http://{{ $e.clusterIP }}:{{ $e.releasePort }}{{ include "olive.authorEgress.rel
 {{- $release := dict "port" $e.releasePort "host" "downloads.claude.ai" "path" (include "olive.authorEgress.releasePath" .) -}}
 {{- include "olive.egress.envoy" (dict "client" "작성" "port" $e.port "names" $e.allowedDomains "release" $release) -}}
 {{- end }}
-{{- define "olive.authorRelay.namespace" -}}olive-author-relay{{- end }}
-{{- define "olive.authorRelay.name" -}}author-relay{{- end }}
-{{- define "olive.authorRelay.labels" -}}
+{{- define "olive.modelRelay.namespace" -}}olive-{{ . }}-relay{{- end }}
+{{- define "olive.modelRelay.name" -}}{{ . }}-relay{{- end }}
+{{- define "olive.modelRelay.labels" -}}
 app.kubernetes.io/name: olive
-app.kubernetes.io/component: author-relay
+app.kubernetes.io/component: {{ . }}-relay
 {{- end }}
-{{- define "olive.authorRelay.secret" -}}author-relay-credential{{- end }}
-{{- define "olive.authorRelay.store" -}}infisical-olive-author-relay{{- end }}
-{{- define "olive.authorRelay.path" -}}
-/bot-accounts/{{ required "author.relay.account is required when author.enabled is true (account alias under Infisical /bot-accounts/<name> whose subscription token the relay holds)" .Values.author.relay.account }}
+{{- define "olive.modelRelay.secret" -}}{{ . }}-relay-credential{{- end }}
+{{- define "olive.modelRelay.store" -}}infisical-olive-{{ . }}-relay{{- end }}
+{{- define "olive.modelRelay.path" -}}
+/bot-accounts/{{ required (printf "%s.relay.account is required when %s.enabled is true (account alias under Infisical /bot-accounts/<name> whose subscription token the relay holds)" .id .id) .relay.account }}
 {{- end }}
 
 {{/*

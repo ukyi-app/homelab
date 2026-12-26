@@ -1,0 +1,10 @@
+[Unit]
+Description=disk usage by folder group every 6 hours
+
+[Timer]
+OnBootSec=30min
+OnUnitActiveSec=6h
+AccuracySec=5min
+
+[Install]
+WantedBy=timers.target
