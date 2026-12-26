@@ -16,7 +16,6 @@ groups:
       # 수집이 끊기면 표식 시계열도 함께 사라져 조용하다. 그 경우는 TargetDown·TargetMissing이 본다.
       # kube-state-metrics가 다시 뜨는 공백에는 식이 비어 for를 처음부터 센다. 늦게 울 뿐 거짓으로 울지 않는다.
       # 세션 대상(olive-session)은 세션 값을 켠 클러스터에만 네임스페이스가 있다. 없는 클러스터에서는 표식 시계열이 없어 조용하다.
-      # 진단 대상(olive-diagnosis)의 표식은 진단을 끈 뒤에도 네임스페이스와 함께 남는다(Prune=false). 끄는 PR이 진단 괄호를 함께 빼지 않으면 계속 운다.
       # and·unless가 or보다 먼저 묶이므로 대상별 괄호를 or로 이은 뒤 바깥 괄호에 자물쇠 조건을 건다.
       - alert: OliveDownWhileEnabled
         expr: |
@@ -29,11 +28,6 @@ groups:
             (
               max by (namespace) (kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"})
               unless on (namespace) (max by (namespace) (kube_deployment_status_replicas_ready{namespace="olive-session", deployment="session"}) > 0)
-            )
-            or
-            (
-              max by (namespace) (kube_namespace_annotations{namespace="olive-diagnosis", annotation_homelab_ukyi_app_olive_started="true"})
-              unless on (namespace) (max by (namespace) (kube_deployment_status_replicas_ready{namespace="olive-diagnosis", deployment="executor"}) > 0)
             )
           )
           unless on (namespace) (
