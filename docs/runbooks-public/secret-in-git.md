@@ -61,7 +61,7 @@ paths() { git -C scrub log "$@" -m --text --no-renames --format= --name-only -G"
 refs() { git -C scrub for-each-ref --format='%(objectname)%09%(refname)' refs/heads refs/tags | sort; }
 live() { git ls-remote --heads --tags --refs "$url" | sort; }
 git clone --mirror "$url" scrub && refs > before.txt   # --mirror가 없으면 닿은 PR을 세지 못한다
-scan scrub; echo "-- 모든 기록"; paths --all; echo "-- 브랜치와 태그"; paths --branches --tags
+scan scrub; echo "-- 값이 든 메시지"; git -C scrub log --all --format=%B%n%an%n%ae | grep -acE "$P"; echo "-- 모든 기록"; paths --all; echo "-- 브랜치와 태그"; paths --branches --tags
 echo "-- 막힌 브랜치"; grep -E 'refs/heads/(deploy/|bot/|(app-chart|data-chart|app-build)-v)' before.txt; echo "-- 바뀐 ref"; diff before.txt <(live)
 ```
 
@@ -72,6 +72,7 @@ echo "-- 막힌 브랜치"; grep -E 'refs/heads/(deploy/|bot/|(app-chart|data-ch
 | 여러 줄에 걸친 값이거나(PEM 키 따위) 꼴이 값을 찾지 못한다 | 여러 줄인지는 직접 본다. `paths`는 한 줄씩 찾아 나머지를 놓친다. 못 찾으면 `scan`의 앞 수가 0이다 |
 | 값이 든 파일이 여럿이거나 이름이 바뀌었다 | "모든 기록"이 두 줄 이상이다. 옛 이름도 한 줄로 나온다. 비어 있으면 메시지, 파일 이름, 작성자에만 있는 것이다 |
 | 꼴이 다른 글자도 잡는다 | "꼴이 규칙 밖"이 나오거나 `scan`의 "서로 다른 값"이 1가지가 아니다. `scan`은 지우는 도구와 같은 규칙(Python 정규식, 줄이 아니라 전체)으로 센다. 그대로 돌리면 멀쩡한 기록까지 `REMOVED`로 바뀌고 되돌릴 근거도 사라진다. 꼴을 좁혀 다시 센다 |
+| 커밋 메시지나 작성자에 값이 있다 | "값이 든 메시지"가 0이 아니다. 아래 명령은 파일만 고친다. 메시지까지 고치면 정상 글이 바뀌어도 트리 대조가 잡지 못한다 |
 | PR에만 있다 | "모든 기록"에는 있고 "브랜치와 태그"에는 없다. 다시 써도 지워지지 않으니 5절 1번을 한다 |
 | 관리자도 못 바꾸는 브랜치가 있다 | "막힌 브랜치"에 나온다. 규칙은 `infra/github/rulesets.tf`에 있다 |
 | 복제한 뒤 ref가 바뀌었다 | "바뀐 ref"에 나온다. 올리기 직전에 다시 본다 |
@@ -80,12 +81,12 @@ echo "-- 막힌 브랜치"; grep -E 'refs/heads/(deploy/|bot/|(app-chart|data-ch
 
 ```bash
 git -C want add -u && git -C want diff --cached --stat && tree=$(git -C want write-tree)
-(cd scrub && git-filter-repo --sensitive-data-removal --replace-text ../pattern.txt --replace-message ../pattern.txt)
+(cd scrub && git-filter-repo --sensitive-data-removal --replace-text ../pattern.txt)
 [ "$(git -C scrub rev-parse 'HEAD^{tree}')" = "$tree" ] && echo "트리 같음" || echo "트리 다름: 멈춘다"
 scan scrub; echo "-- 닿은 PR 수"; grep -c '^refs/pull/.*/head$' scrub/filter-repo/changed-refs
 ```
 
-**트리가 다르거나 `scan`의 앞 수가 0이 아니면 push하지 않고 관리자와 정한다.** `scan`은 파일, 메시지, 파일 이름, 작성자를 전체 기록에서 보고 값은 출력하지 않는다(압축 파일 안은 못 본다). 이진 파일, 파일 이름, 작성자에 든 값은 이 명령이 바꾸지 못한다. 출력의 "First Changed Commit"과 PR 수는 5절에서 쓴다.
+**트리가 다르거나 `scan`의 앞 수가 0이 아니면 push하지 않고 관리자와 정한다.** `scan`은 파일, 메시지, 파일 이름, 작성자를 전체 기록에서 보고 값은 출력하지 않는다(압축 파일 안은 못 본다). 이진 파일, 메시지, 파일 이름, 작성자에 든 값은 이 명령이 바꾸지 못한다. 출력의 "First Changed Commit"과 PR 수는 5절에서 쓴다.
 
 올리는 동안만 막는 규칙을 끈다. **끄기 전에 임시 규칙 둘을 먼저 켠다.** 그냥 끄면 쓰기 권한이 있는 App이 그 사이에 main이나 태그를 옮길 수 있고, Argo CD는 main을 그대로 적용한다. 임시 규칙은 모든 브랜치와 태그를 저장소 관리자만 바꾸게 한다.
 
