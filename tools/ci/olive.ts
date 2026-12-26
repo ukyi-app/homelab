@@ -11,7 +11,7 @@ import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import { type Doc, type Violation, ROOT, effectiveSources, fmt, gitFiles, parseAll, podObjectRefs, readText, sameRepo, tempDir } from "./lib";
 import { authorRevision } from "./image-revision";
 import { AUTHOR_ALLOW, OBSERVATION, WORKLOAD_KINDS, checkOliveAuthorPod, checkReadonlyRbac, context, expand, id, podSpec } from "./policy";
-import { type RenderOptions, clusterRestore, fillEmpty, filledValuesObject, helmTemplate, listShapeErrors, listedArgoApps, loadValues, mergeValues, parseRendered, renderAll } from "./render";
+import { type RenderOptions, type RootOverlay, clusterRestore, fillEmpty, filledValuesObject, helmTemplate, listShapeErrors, listedArgoApps, loadValues, mergeValues, parseRendered, renderAll } from "./render";
 import { FRONT_RAW_ENV_CM } from "./volume";
 
 export const OLIVE_TARGETS_FILE = "platform/olive/targets.yaml";
@@ -5341,6 +5341,86 @@ function authorTests(base: OliveInput): string[] {
   // root 배선: 클러스터 값 하나로 켜지고, 줄을 targets.yaml로 옮기지 않으면 막힌다.
   const fill = renderFill() as Record<string, any>;
   fill[OLIVE_CHART].author.relay.image.digest = String(sandboxBotImage()).split("@")[1];
+  // 진단이 꺼진 렌더에만 쓴다. 진단을 켠 클러스터에 이 판을 채우면 진단의 판과 달라 차트가 멈춘다.
+  const aloneFill = structuredClone(fill);
+  aloneFill[OLIVE_CHART].author.profileRevision = "ci-author-alone";
+  // 다른 시험은 작성을 끈 바탕(authorOffBase)에서 돈다. 켠 렌더에서만 드러나는 짝을 여기서 하나씩 깬다.
+  const inAuthor = (d: Doc, kind: string) => d.obj.kind === kind && nsOf(d) === "olive-author";
+  const supervisorEnv = (docs: Doc[], own: (d: Doc) => boolean, name: string) =>
+    envOf((podSpec(docs.find((d) => own(d) && d.obj.kind === "Deployment" && nsOf(d) === "olive-control" && d.obj.metadata?.name === "supervisor")?.obj)?.containers ?? []).find((x: any) => x?.name === SUPERVISOR_CONTAINER), name)[0];
+  const rootCases: [string, (docs: Doc[], own: (d: Doc) => boolean, c: string) => boolean, [string, string][]][] = [
+    [
+      "중계의 구독 토큰 ExternalSecret을 작성 ns에 복사",
+      (docs, own) => {
+        const es = structuredClone(docs.find((d) => own(d) && d.obj.kind === "ExternalSecret" && d.obj.metadata?.name === AUTHOR_RELAY_SECRET));
+        if (!es) return false;
+        es.obj.metadata.namespace = "olive-author";
+        docs.push(es);
+        return true;
+      },
+      [["olive-executor-key", `실행기 ns olive-author의 ExternalSecret(target "${AUTHOR_RELAY_SECRET}")은 허용 목록 밖이다`]],
+    ],
+    [
+      "효과 서명 키 ExternalSecret 빠짐",
+      (docs, own) => {
+        const at = docs.findIndex((d) => own(d) && inAuthor(d, "ExternalSecret"));
+        if (at >= 0) docs.splice(at, 1);
+        return at >= 0;
+      },
+      [["olive-executor-key", "대상 author의 ns olive-author에 효과 서명 키 ExternalSecret"]],
+    ],
+    [
+      "다른 차트의 store가 작성 ns에 열림",
+      (docs, _own, c) => docs.push({ origin: `external-secrets-stores[${c}]:platform/external-secrets`, obj: { ...structuredClone(EXTRA_STORE), spec: { ...structuredClone(EXTRA_STORE.spec), conditions: [{ namespaces: ["olive-author"] }] } } }) > 0,
+      [["olive-executor-key", "store ci-extra가 실행기 ns olive-author에 열려 있다"]],
+    ],
+    [
+      "감독 허용 정책에서 작성 ns 빠짐",
+      (docs, own) => {
+        const np = docs.find((d) => own(d) && d.obj.kind === "NetworkPolicy" && d.obj.metadata?.name === SUPERVISOR_ALLOW);
+        const v = np?.obj.spec?.ingress?.[0]?.from?.[0]?.namespaceSelector?.matchExpressions?.[0]?.values;
+        if (!Array.isArray(v) || !v.includes("olive-author")) return false;
+        v.splice(v.indexOf("olive-author"), 1);
+        return true;
+      },
+      [["olive-isolation", "받아야 할 ns olive-author 수신이 없다"]],
+    ],
+    [
+      "olive Application에 작성 실행기의 replicas 예외가 없음",
+      (docs, _own, c) => {
+        const app = argoApps(docs).find((a) => sourceOf(a.origin).cluster === c && a.obj.metadata?.name === "olive");
+        const list = app?.obj.spec?.ignoreDifferences;
+        const at = Array.isArray(list) ? list.findIndex((e: any) => e?.namespace === "olive-author") : -1;
+        if (at >= 0) list.splice(at, 1);
+        return at >= 0;
+      },
+      [["olive-ignore-differences", "대상 author(Deployment olive-author/executor)의 /spec/replicas 예외가 없다"]],
+    ],
+    [
+      "감독의 기대 프로필에 작성 역할이 없음",
+      (docs, own) => {
+        const e = supervisorEnv(docs, own, "OLIVE_PROFILE_REVISIONS");
+        const { code_author, ...rest } = JSON.parse(e?.value ?? "{}");
+        if (code_author === undefined) return false;
+        e.value = JSON.stringify(rest);
+        return true;
+      },
+      [[ROLE_PROFILE_RULE, "OLIVE_PROFILE_REVISIONS의 역할("]],
+    ],
+    [
+      "감독의 대상 표에 작성 실행기가 없음",
+      (docs, own) => {
+        const e = supervisorEnv(docs, own, "OLIVE_TARGETS");
+        const rows = JSON.parse(e?.value ?? "[]");
+        const rest = rows.filter((r: any) => r?.target !== "author");
+        if (rest.length === rows.length) return false;
+        e.value = JSON.stringify(rest);
+        return true;
+      },
+      [["olive-supervisor-env", "OLIVE_TARGETS"]],
+    ],
+  ];
+  bad.push(...imageOverrideTests(base, true).map((m) => `작성 실행기까지 켠 vm: ${m}`));
   for (const c of clusterNames()) {
     const olive = { author: true };
     const clusterOverlay = { [c]: { cluster: { olive } } };
@@ -5353,12 +5433,33 @@ function authorTests(base: OliveInput): string[] {
       bad.push(`${label}가 실패했다: ${r.violations.map(fmt).join("; ")}`);
       continue;
     }
-    const deployed = { [REAL]: r.docs, [FORCED]: r.docs };
     const on = (x: string) => (x === c ? true : base.author[x]);
-    const others = oliveChecks({ ...base, deployed, keySwitch: renderedKeySwitch(r.docs) }).filter((v) => v.rule !== AUTHOR_RULE);
-    const moved = checkAuthor(targets, base.charts, deployed, undefined, on, targets);
-    if (others.length + moved.length > 0) bad.push(`${label}가 걸렸다: ${[...others, ...moved].map(fmt).join("; ")}`);
-    const unmoved = checkAuthor(targets, base.charts, deployed, undefined, on, targets.filter((x) => !isAuthor(x)));
+    // 올리브 검사 전체. 정지 대상은 줄을 targets.yaml로 옮긴 뒤의 것으로 본다. forced만 고치면 위반은 한 번씩 난다.
+    const checked = (docs: Doc[], forced = docs) => {
+      const deployed = { [REAL]: docs, [FORCED]: forced };
+      return [...oliveChecks({ ...base, deployed, keySwitch: renderedKeySwitch(forced) }).filter((v) => v.rule !== AUTHOR_RULE), ...checkAuthor(targets, base.charts, deployed, undefined, on, targets)];
+    };
+    const got = checked(r.docs);
+    if (got.length > 0) bad.push(`${label}가 걸렸다: ${got.map(fmt).join("; ")}`);
+    for (const [name, mutate, want] of rootCases) {
+      const docs = structuredClone(r.docs);
+      if (!mutate(docs, (d) => sourceOf(d.origin).cluster === c && sourceOf(d.origin).path === OLIVE_CHART, c)) {
+        bad.push(`${label} ${name}: 렌더에 변이할 문서가 없다(이 시험의 전제)`);
+        continue;
+      }
+      const hits = checked(r.docs, docs);
+      if (hits.length !== want.length || !want.every(([rule, m]) => hits.filter((v) => v.rule === rule && v.message.includes(m)).length === 1)) bad.push(`${label} ${name}: 기대 ${JSON.stringify(want)}, 실제 ${JSON.stringify(hits.map(fmt))}`);
+    }
+    // 작성을 켠 채 다른 스위치를 끄는 PR. 다른 스위치의 클러스터 값 짝은 값 파일과 달라 뺀다.
+    for (const [name, cluster, filled] of [
+      ["진단과 작업자 실행기를 끄고 작성만 켬", { olive: { ...olive, diagnosis: false, workerExecutors: false, observationRelay: false } }, aloneFill],
+      ["복구 스위치를 끔", { olive, restore: { externalSecrets: false } }, fill],
+    ] as [string, NonNullable<RootOverlay["cluster"]>, typeof fill][]) {
+      const v = renderAll({ ...authorOffOptions(base), clusterOverlay: { [c]: { cluster } }, fill: filled });
+      const hits = v.violations.length > 0 ? v.violations : checked(v.docs).filter((x) => x.rule === AUTHOR_RULE || !isClusterValuePair(x));
+      if (hits.length > 0) bad.push(`${label} ${name}: 위반이 없어야 한다: ${hits.map(fmt).join("; ")}`);
+    }
+    const unmoved = checkAuthor(targets, base.charts, { [REAL]: r.docs, [FORCED]: r.docs }, undefined, on, targets.filter((x) => !isAuthor(x)));
     if (unmoved.length === 0 || !unmoved.every((v) => v.message.includes("정지 명령과 경보가 이 파드를 모른다"))) bad.push(`${label}: 정지 대상에 없는 것을 거절하지 않았다(${unmoved.map(fmt).join("; ") || "통과"})`);
   }
   return bad;
@@ -8110,13 +8211,16 @@ const OVERRIDE_SEATS = {
   ],
   body: ["olive-session/session/body"],
   diagnosis: ["olive-diagnosis/executor/role"],
+  // 작성 실행기를 켰을 때만 olive에 더해지는 자리.
+  author: ["olive-author/executor/executor", "olive-author/executor/olive-init"],
 };
-function imageOverrideTests(base: OliveInput): string[] {
+// author: 작성 실행기까지 켠 vm에서 본다. 거절은 그 실행기와 상관없어 끈 쪽에서만 본다.
+function imageOverrideTests(base: OliveInput, author = false): string[] {
   const bad: string[] = [];
   const digests = { olive: `sha256:${"3".repeat(64)}`, body: `sha256:${"4".repeat(64)}`, diagnosis: `sha256:${"5".repeat(64)}` };
   const revisions = { session: "ci-session-override", diagnosis: "ci-diagnosis-override" };
   const shared = loadValues(readFileSync(resolve(ROOT, OLIVE_CHART, "values.yaml"), "utf8")) as any;
-  const allOn = { workerExecutors: true, sessionEgress: true, session: true, sessionBody: true, sessionTarget: true, ledgerCopy: true, observationRelay: true, diagnosis: true };
+  const allOn = { workerExecutors: true, sessionEgress: true, session: true, sessionBody: true, sessionTarget: true, ledgerCopy: true, observationRelay: true, diagnosis: true, author };
   // 읽기 칸의 판은 이 클러스터가 쓰는 진단 판과 같아야 렌더된다.
   const render = (imageDigests: Record<string, string>, profileRevisions: Record<string, string>) =>
     renderAll({
@@ -8133,7 +8237,7 @@ function imageOverrideTests(base: OliveInput): string[] {
       .flatMap((d) => [...(podSpec(d.obj)?.initContainers ?? []), ...(podSpec(d.obj)?.containers ?? [])].filter((c: any) => c?.image === image).map((c: any) => `${nsOf(d)}/${d.obj.metadata?.name}/${c.name}`))
       .sort();
   for (const [name, image, want] of [
-    ["olive", `ghcr.io/ukyi-app/olive@${digests.olive}`, OVERRIDE_SEATS.olive],
+    ["olive", `ghcr.io/ukyi-app/olive@${digests.olive}`, [...OVERRIDE_SEATS.olive, ...(author ? OVERRIDE_SEATS.author : [])].sort()],
     ["olive-body", `ghcr.io/ukyi-app/olive-body@${digests.body}`, OVERRIDE_SEATS.body],
     ["olive-diagnosis", `ghcr.io/ukyi-app/olive-diagnosis@${digests.diagnosis}`, OVERRIDE_SEATS.diagnosis],
   ] as const) {
@@ -8175,6 +8279,7 @@ function imageOverrideTests(base: OliveInput): string[] {
   const [b, a] = [before.docs.map((d) => text(d, false)), after.docs.map((d) => text(d, true))];
   const at = a.length === b.length ? a.findIndex((s, i) => s !== b[i]) : Math.min(a.length, b.length);
   if (at >= 0) bad.push(`이미지와 판을 덮은 렌더가 그 값 말고도 다르다(문서 ${b.length}개 → ${a.length}개, 첫 차이 ${after.docs[at] ? `${after.docs[at].origin} ${id(after.docs[at])}` : "끝"})`);
+  if (author) return bad;
 
   const dir = tempDir("olive-image-override");
   const root = (c: string, imageDigests: object, profileRevisions: object) => {
