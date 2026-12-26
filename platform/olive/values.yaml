@@ -672,15 +672,42 @@ diagnosis:
 #     함정(등록표의 차례): 켤 때는 감독이 이 실행기가 든 대상 표(OLIVE_TARGETS)를 읽고 실행기의 저장소 ID가 나온 뒤에 등록표에 행을 넣고, 감독을 다시
 #     띄워 읽힌다. 먼저 넣으면 감독이 다시 뜰 때 모르는 대상(unknown_target)이라 등록표 전체를 거절하고 93으로 끝난다. 끌 때는 행을 먼저 지운다.
 #     "active": false로 남긴 행도 거절된다.
-#     켜는 차례: 1, 2, 4는 PR 하나씩이고 3은 클러스터에서 하는 일이다. 끌 때는 거꾸로다.
-#       1. 이미지: image.digest(감독과 실행기), session.body.image.digest, 아래 author.image.digest를 작성 배정이 든 olive 커밋의 빌드로 올린다. 함정: 작성을
-#          모르는 감독은 env를 읽지 않아 작성이 조용히 꺼져 있고, 다섯째 인자를 모르는 본체는 81로 끝난다.
-#       2. 감독과 실행기: author-target.yaml의 줄을 targets.yaml로 옮기고, limits.runTokens와 relay의 image.digest·account를 채우고, 클러스터 값
-#          cluster.olive.author를 true로 바꾼다. diagnosis가 꺼져 있으면 멈춘다. authorBodyTools는 false로 둔다.
-#       3. 등록표: 위 함정의 차례대로 행을 넣고 감독을 다시 띄운다. 감독 기록 author_tools가 linked=true면 배정할 실행기가 있다.
+#     켜는 차례: 작성 이미지와 실행기 → 감독의 OLIVE_AUTHOR_* → 기록 author_tools의 linked가 true인지 확인 → 본체 init의 다섯째 인자 author.
+#     이 차트는 실행기와 감독의 env를 enabled 하나로 함께 켜므로 아래 넷이 된다. 1, 2, 4는 PR 하나씩이고 3은 클러스터에서 하는 일이다. 앞 단계가
+#     클러스터에 반영된 뒤 다음으로 간다. 네 단계 모두 감독이나 세션 파드가 다시 떠 진행 중 대화가 끊긴다.
+#       1. 이미지: image.digest(감독과 실행기), session.body.image.digest, 아래 author.image.digest를 작성 배정이 든 olive 커밋의 빌드로 올리고
+#          session.profileRevision도 올린다(CI image revision). 함정: 작성을 모르는 감독은 env를 읽지 않아 작성이 조용히 꺼져 있고, 다섯째 인자를
+#          모르는 본체는 81로 끝난다.
+#       2. 감독과 실행기. 병합 전에 Infisical에 이 실행기의 서명 키(templates/executor-externalsecrets.yaml 머리 주석)와 중계의 토큰(아래
+#          relay.account)을 넣는다. 없으면 olive Application이 그 ExternalSecret에서 멈춘다. 한 PR에서 함께 바꾸는 것:
+#          - author-target.yaml의 줄을 targets.yaml의 session 줄 바로 뒤로 옮기고 start를 true로 바꾼 뒤 그 파일을 지운다. 함정: session 줄보다
+#            앞이면 감독이 받는 대상의 차례가 CI의 표(tools/ci/olive.ts supervisorTable)와 달라 막힌다. start가 false면 3에서 homelab olive start가
+#            이 실행기를 켜지 않는다.
+#          - 경보 규칙과 그 시험(platform/observability/stack/vmalert의 rules/olive.yaml, tests/olive.test.yaml), CLI 시험의 대상 목록과
+#            정지 대상 수(cli/test/commands/olive.test.ts)를 새 줄에 맞춘다. 병합 뒤 관리자 CLI를 다시 설치한다.
+#          - 새 인증서 Secret olive-author/olive-tls를 tools/olive-pki/status.sh approved_secrets의 켜는 클러스터 줄에 더한다. 관리자가 승인하는
+#            읽기 목록이라 렌더에서 저절로 따라오지 않고, 빠지면 CI olive-pki status가 막는다.
+#          - limits.runTokens와 relay의 image.digest·account를 채우고 클러스터 값 cluster.olive.author를 true로 바꾼다. authorBodyTools는 false로 둔다.
+#       3. 등록표: homelab olive start --only author --apply로 실행기를 먼저 띄우고, 실행기 기록 store_opened의 storage에서 저장소 ID를 읽어 위 함정의
+#          차례대로 행을 넣고 감독을 다시 띄운다. 감독 기록 author_tools의 linked=true를 확인한다. 함정: linked는 등록 확인이다(실제 현관, 세션
+#          정책, 활성 진단·작성 실행기가 모두 있음). 실행기가 붙었다는 뜻이 아니므로, 4 전에 감독 기록 worker_executors의 마지막 줄에서
+#          missing과 policyMismatch에 executor/code_author/로 시작하는 이름이 없는지도 본다.
 #       4. 본체: 클러스터 값 cluster.olive.authorBodyTools를 true로 바꾸고 session.profileRevision을 올린다.
-#     2와 4를 한 PR에 넣지 않는다: 3이 끝날 때까지 본체는 변경을 맡길 수 있다고 말하고 늘 거절당한다. 네 단계 모두 감독이나 세션 파드가 다시 떠
-#     진행 중 대화가 끊긴다.
+#     2와 4를 한 PR에 넣지 않는다: 3이 끝날 때까지 본체는 변경을 맡길 수 있다고 말하고 늘 거절당한다.
+#     시험 클러스터만 켤 때: 1의 olive·본체 digest와 1·4의 세션 판을 공용 값 대신 그 클러스터의 cluster.olive.imageDigests와
+#       profileRevisions.session에 적는다. 공용 값을 바꾸면 켜지 않은 클러스터의 감독과 세션도 다시 뜬다. author 아래의 값은 켠 클러스터에만 렌더된다.
+#       함정: start가 true인데 네임스페이스가 없는 클러스터에서는 플래그 없는 homelab olive start가 아무것도 켜지 않고 멈춘다
+#       (cli/src/commands/olive-start.ts). 그 클러스터에서는 --only로 대상을 하나씩 켠다.
+#     끄는 차례: 본체 init의 author 인자 → 관리 명령 holds로 남은 작성 실행이 없는지 확인 → 등록표의 작성 줄 → 감독의 OLIVE_AUTHOR_*와 작성 실행기.
+#     이 차트는 env만 먼저 뺄 수 없다(실행기와 함께 사라진다). 그래서 등록표의 줄을 지워 감독이 작성을 배정하지 않게 한 뒤 둘을 함께 끈다.
+#       1. authorBodyTools를 false로 바꾸고 세션 판을 올린다.
+#       2. holds(homelab olive release --apply --verbose)의 runs에 executor/code_author/로 시작하는 executorId가 없는지 확인한다. truncated가 false일
+#          때만(목록이 잘렸다는 줄이 없을 때만) 믿는다.
+#       3. 등록표에서 행을 지우고 감독을 다시 띄운다. 이때부터 감독은 작성을 배정하지 않고, 시작하지 않은 작성은 스스로 닫는다. 2를 한 번 더 본다.
+#       4. author를 false로 바꾼다. env와 실행기가 함께 사라진다. 모든 클러스터에서 끄면 targets.yaml의 줄, 경보 규칙, CLI 시험도 2의 앞 상태로
+#          되돌린다. approved_secrets의 줄은 클러스터마다 끌 때 뺀다. 함정: 규칙을 두면 남은 네임스페이스의 "켠 적 있음" 표식 때문에 꺼짐 경보(OliveDownWhileEnabled)가 계속 운다.
+#       함정: 시작한 작성이 남은 채 실행기를 내리거나 행을 지우면 그 실행의 끝을 확인하지 못해 진단도 배정되지 않고, 관리자가 자리를 풀어야 한다.
+#     자체 리뷰(아래 reviewer)는 작성의 4까지 끝난 뒤에 켜고, 작성을 끄기 전에 먼저 끈다.
 #   image: ukyi-app/olive images/author/Containerfile의 빌드. digest가 비면 켠 렌더가 멈춘다. 사람 PR로만 바꾼다(위 image와 같은 이유).
 #   bodyTools: 본체에게 변경을 맡기는 도구와 지시를 준다(본체 init의 다섯째 인자 author). 기본 false. root는 클러스터 값
 #     cluster.olive.authorBodyTools가 true일 때만 true를 넘긴다. enabled나 session.enabled가 꺼져 있으면 렌더가 멈춘다.
@@ -689,8 +716,9 @@ diagnosis:
 #       아니면 멈춘다. 작업자 자리가 하나라 이 시간까지 진단도 기다린다.
 #     runTokens: 실행 하나의 토큰 예산. 관리자가 정한다. 감독은 장부에 적고 관리자 입력 하나의 예산 합 한도에 더한다. 함정: 도는 동안의 사용량은
 #       감독이 막지 않는다.
-#   profileRevision: 역할 프로필의 revision. 비면 진단의 판(diagnosis.profileRevision)을 쓴다. 감독은 기대 revision을 하나만 써서 진단과 다른 값을
-#     적으면 렌더가 멈춘다. 함정: 작성 이미지의 digest를 바꾸면 이 판도 올린다(CI image revision).
+#   profileRevision: 역할 프로필의 revision. 비워 둔다: 비면 진단의 판(diagnosis.profileRevision)을 쓴다. 감독은 기대 revision을 하나만 써서 진단과
+#     다른 값을 적으면 렌더가 멈추고, 같은 값을 적어도 시험 클러스터에서 진단의 판만 덮는 순간 갈라진다. 함정: 이미 도는 작성 이미지의 digest를
+#     바꾸면 진단의 판을 올린다(CI image revision). 함께 켠 다른 작업자의 판(클러스터 값 roleProfiles)도 같은 값으로 맞춘다.
 #   fetch.claude: init이 받는 고정 Claude Code. 값 셋(version·sha256·size)은 함께 바꾼다. 진단(diagnosis.fetch.claude)과 따로 두는 이유: 작성은
 #     이 판의 내장 샌드박스가 대리의 필터와 노드 프로필 안에서 도는 것까지 쟀다. 진단만 올린 판이 여기까지 따라오면 그 측정이 비게 된다.
 #   egress: 전용 출구 프록시. allowedDomains는 터널 문의 이름이다. 원본을 받는 이름 하나이고 CI가 글자로 본다. 모델 API와 배포처는 넣지 않는다
@@ -740,7 +768,11 @@ author:
 #   enabled: 기본 false. root는 클러스터 값 cluster.olive.reviewer가 true일 때만 true를 넘긴다(platform/root/templates/olive.yaml).
 #     여기를 true로 바꾸면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts olive-reviewer)가 기본값 false를 본다.
 #     author.enabled가 꺼져 있으면 렌더가 멈춘다(templates/_helpers.tpl olive.reviewer.enabled). 켤 때는 작성 다음에, 끌 때는 작성보다 먼저 한다.
-#     등록표의 차례는 위 author의 함정과 같다.
+#     켜는 차례: 작성의 4까지 끝난 뒤 위 author의 1~3과 같은 차례다. 다른 것만 적는다. 1의 이미지에 reviewer.image.digest를 더한다. 2에서 옮기는 줄은
+#       reviewer-target.yaml이고 자리는 targets.yaml의 author 줄 바로 뒤다. 넣을 비밀은 이 실행기의 서명 키와 아래 relay.account의 토큰이고, 승인 목록에 더할 줄은 olive-reviewer/olive-tls다. 3에서 띄우는
+#       대상은 reviewer이고 worker_executors에서 볼 이름은 executor/pr_review/로 시작한다. 본체의 스위치(4)는 없다.
+#     끄는 차례: holds의 runs에 executor/pr_review/로 시작하는 executorId가 없는지 확인 → 등록표의 행을 지우고 감독을 다시 띄움 → reviewer를 false로.
+#       그다음에 작성을 끈다.
 #   image: ukyi-app/olive images/reviewer/Containerfile의 빌드. Codex가 들어 있다. digest가 비면 켠 렌더가 멈춘다. 사람 PR로만 바꾼다(위 image와 같은 이유).
 #   profileRevision: author.profileRevision과 같다. 비면 진단의 판이고, 진단과 다른 값이면 렌더가 멈춘다.
 #   relay: 이 역할 전용 모델 중계(templates/model-relays.yaml). clusterIP의 제약과 함정은 sessionEgress.clusterIP와 같다.
