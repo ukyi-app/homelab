@@ -1,10 +1,10 @@
 // 렌더 결과 정책 검사(설계 C.4.6 "렌더 결과 정책"). 입력은 render.ts의 Doc 목록이고, 위반 목록을 돌려준다.
 // 규칙마다 "대상 0건이면 실패"는 main.ts가 아니라 여기서 센다(L40). 앱이 없는 저장소처럼 대상이 0일 수 있는 규칙은
 // 세지 않는다.
-import { type Doc, type Violation, MODEL_RELAY_LANES, effectiveSources, gitFiles, modelRelayOf, modelRelayWorkerLane, podObjectRefs, readText, sameRepo } from "./lib";
+import { type Doc, type Violation, MODEL_RELAY_LANES, SYNC_OPTIONS, effectiveSources, gitFiles, modelRelayOf, modelRelayWorkerLane, podObjectRefs, protectedRes, readText, sameRepo } from "./lib";
 
 // 렌더에 나오는 상류 매니페스트의 예외. Argo CD는 공식 install.yaml을 그대로 쓴다(설계 C.3.3).
-// 이미지는 URL의 버전 태그로 고정되고(digest 아님), 자원 상한이 없고, 빈 Secret 둘을 낸다. 값은 저장소에 없다.
+// 이미지는 install.yaml에 적힌 태그로 받고(digest 아님), 자원 상한이 없고, 빈 Secret 둘을 낸다. 값은 저장소에 없다.
 // 예외는 platform/argocd 렌더 안의 알려진 상류 리소스와 상류 이미지에만 건다. 같은 kustomization에 로컬 워크로드를
 // 더하거나 patch로 이미지를 바꾸면 예외가 적용되지 않는다.
 const UPSTREAM_ARGOCD_ORIGIN = /:platform\/argocd$/;
@@ -1029,9 +1029,19 @@ export function checkAppNames(docs: Doc[]): Violation[] {
   return out;
 }
 
+// ApplicationSet이 정리되거나 지워지면 만든 Application이 ownerReference로 함께 지워지고, 그 resources-finalizer가 워크로드까지 지운다.
+export function checkAppsetGuard(docs: Doc[]): Violation[] {
+  const sets = expand(docs).filter((d) => d.obj.kind === "ApplicationSet" && d.obj.apiVersion?.startsWith("argoproj.io/"));
+  if (sets.length === 0) return [{ rule: "appset-guard", where: "render", message: "검사한 ApplicationSet이 0개다" }];
+  return sets
+    .filter((d) => !protectedRes(d))
+    .map((d) => ({ rule: "appset-guard", where: id(d), message: `metadata의 ${SYNC_OPTIONS}에 Prune=false,Delete=false가 없다. 정리(prune)나 삭제가 만든 Application과 그 워크로드를 모두 지운다` }));
+}
+
 export function checkAll(docs: Doc[]): Violation[] {
   return [
     ...checkAppNames(docs),
+    ...checkAppsetGuard(docs),
     ...checkChartImages(docs),
     ...checkNoSecrets(docs),
     ...checkWorkloads(docs),

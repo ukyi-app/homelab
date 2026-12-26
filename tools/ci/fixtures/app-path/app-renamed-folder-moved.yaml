@@ -1,0 +1,14 @@
+# Application 이름을 바꾸면서 폴더도 옮긴 PR. 같은 리소스가 새 이름 아래 남으므로 뜻한 삭제가 아니다.
+want:
+  - ["web[vm]", "platform/web(새 머리에 없다)", "ConfigMap demo/settings", "먼저 Application의 path만 바꾸고"]
+before:
+  apps:
+    vm: { web: { paths: [platform/web] } }
+  files:
+    platform/web/settings.yaml: { apiVersion: v1, kind: ConfigMap, metadata: { name: settings } }
+after:
+  apps:
+    vm: { web: null, site: { paths: [platform/site] } }
+  files:
+    platform/web/settings.yaml: null
+    platform/site/settings.yaml: { apiVersion: v1, kind: ConfigMap, metadata: { name: settings } }

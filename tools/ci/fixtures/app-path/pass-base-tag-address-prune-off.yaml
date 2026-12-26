@@ -1,0 +1,15 @@
+# 대조군: 기준의 원격 base가 태그 주소지만 그 Application은 자동 prune을 켜지 않아 지울 것이 없다. 새 Application이 있어 기준 트리를 렌더하는 PR이다.
+want: []
+upstream:
+  example/base/1111111111111111111111111111111111111111/install.yaml: { apiVersion: v1, kind: ConfigMap, metadata: { name: remote } }
+before:
+  apps:
+    vm: { deployer: { paths: [platform/deployer], prune: false } }
+  files:
+    platform/deployer/kustomization.yaml: { resources: ["https://raw.githubusercontent.com/example/base/v1.0.0/install.yaml"] }
+after:
+  apps:
+    vm: { other: { paths: [platform/other] } }
+  files:
+    platform/deployer/kustomization.yaml: { resources: ["https://raw.githubusercontent.com/example/base/1111111111111111111111111111111111111111/install.yaml"] }
+    platform/other/settings.yaml: { apiVersion: v1, kind: ConfigMap, metadata: { name: other } }

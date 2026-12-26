@@ -157,6 +157,9 @@ spec:
             # 아래 vmauth 고정 주소 Service다. 빠지면 로그와 지표 조회만 not_configured로 조용히 닫힌다. 경로나 끝의 /를 적으면 120으로 끝난다.
             - name: OLIVE_OBSERVATION_LOGS_METRICS_URL
               value: {{ printf "http://%s:8427" $relay.vmauthClusterIP | quote }}
+            # on 한 낱말일 때만 로그 원문과 메시지를 내준다. 빠지거나 다른 값이면 중계가 스스로 글을 뺀다.
+            - name: OLIVE_OBSERVATION_FREE_TEXT
+              value: {{ ternary "on" "off" $relay.freeText | quote }}
           ports:
             - name: http
               containerPort: {{ $relay.port }}

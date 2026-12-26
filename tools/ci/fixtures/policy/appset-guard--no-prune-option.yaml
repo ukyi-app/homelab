@@ -1,0 +1,21 @@
+# check: appset-guard
+# expect: fail
+# rule: appset-guard
+# match: Application과 그 워크로드를 모두 지운다
+# origin: appset-apps[prod]:platform/appsets/apps
+# Prune=false가 빠졌다. template의 주석은 만들어진 Application에 붙어 ApplicationSet을 지키지 않는다.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: apps
+  namespace: argocd
+  annotations: {argocd.argoproj.io/sync-options: "Delete=false"}
+spec:
+  goTemplate: true
+  generators: []
+  template:
+    metadata:
+      name: "{{ .values.app }}"
+      annotations: {argocd.argoproj.io/sync-options: "Prune=false,Delete=false"}
+    spec:
+      project: apps
