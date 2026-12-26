@@ -32,7 +32,7 @@ const OLIVE_AUTH_KINDS: Record<string, string> = {
 const OLIVE_CREDENTIAL_ALERTS = ["OliveModelAuthFailed", "OliveModelTokenRefused", "OliveModelCheckUnknown"];
 // 토큰이 끊겼는지를 말해 주는 판정. 의심이나 모름을 더하면 0으로 바뀌어 울던 경보가 거짓으로 풀린다.
 const OLIVE_TOKEN_VERDICTS = ["정상", "끊김"];
-// 까닭 모를 멈춤의 종류. 경보 글은 blocked가 아니면 모두 error로 적는다.
+// 까닭 모를 멈춤의 종류. 경보 글은 blocked가 아니면 모두 세션이 새로 열린다고 적는다.
 const OLIVE_STALL_STATES = ["blocked", "error"];
 const OLIVE_LOCK_NAME = "olive-stop";
 const OLIVE_LOCK_OWNER_LABEL = "label_homelab_ukyi_app_olive_stop";

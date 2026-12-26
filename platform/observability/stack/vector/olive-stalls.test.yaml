@@ -2,7 +2,7 @@
 # 저장소 최상위에서 아래를 돌려 출력을 PR에 붙인다. 이미지는 vector.yaml(DaemonSet)의 digest를 그대로 쓴다.
 #   img="$(sed -n 's/^ *image: *//p' platform/observability/stack/vector.yaml)"
 #   podman run --rm --network none -v "$PWD/platform/observability/stack/vector:/c:ro" "$img" test /c/vector.yaml /c/olive-stalls.test.yaml
-# 경보 줄의 글은 olive 저장소 src/session/input.ts의 BLOCKED_ALERT·ERROR_ALERT와 같아야 하고, 정상 턴의 글은 olive-turns.test.yaml과 같다.
+# 경보 줄의 글은 olive 저장소 src/session/input.ts의 BLOCKED_ALERT·ERROR_ALERT·SILENT_ALERT와 같아야 하고, 정상 턴의 글은 olive-turns.test.yaml과 같다.
 # olive 이미지를 올릴 때 그 글이 바뀌었으면 여기와 vector.yaml을 함께 고친다.
 tests:
   - name: 까닭 모를 blocked는 그 상태만 1
@@ -28,6 +28,22 @@ tests:
         source: |
           . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
           .message = "olive session-executor: 경보: 턴의 끝을 알리는 보고 없이 error라 세션 입력을 넣지 않는다"
+    outputs:
+      - extract_from: olive_stalls
+        conditions:
+          - type: vrl
+            source: |
+              assert!(is_timestamp(.timestamp))
+              got = .
+              del(got.timestamp)
+              assert_eq!(got, {"blocked": 0, "error": 1})
+  - name: 끝났다는 보고 없이 쉬는 상태도 error만 1
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
+          .message = "olive session-executor: 경보: 턴의 끝을 알리는 보고 없이 쉬는 상태라 세션 입력을 넣지 않는다"
     outputs:
       - extract_from: olive_stalls
         conditions:
@@ -145,6 +161,15 @@ tests:
         source: |
           . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
           .message = "olive session-executor: 본체의 첫 idle을 봤다"
+    no_outputs_from: [olive_stalls]
+  # 제어에 끝을 알리지 않는 턴이라, 제어가 곧 쉬는 상태로 보고 세션을 새로 열 수 있다.
+  - name: 끝을 알리지 않고 놓아준 턴은 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴을 놓아준다(턴의 시작을 보지 못해 앞의 답 호출은 모름, 본 답 호출 1번, 끝은 알리지 않는다)"
     no_outputs_from: [olive_stalls]
   - name: 오류로 끝난 턴은 버린다
     inputs:
