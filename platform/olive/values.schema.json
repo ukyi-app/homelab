@@ -93,7 +93,7 @@
   },
   "type": "object",
   "additionalProperties": false,
-  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "workerExecutors", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "observationRelay", "diagnosis", "externalSecrets"],
+  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "workerExecutors", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "observationRelay", "diagnosis", "author", "externalSecrets"],
   "if": {
     "required": ["pki"],
     "properties": { "pki": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } }
@@ -519,6 +519,46 @@
             "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
             "releasePort": { "type": "integer", "minimum": 1024, "maximum": 65535 },
             "allowedDomains": { "$ref": "#/properties/sessionEgress/properties/allowedDomains" }
+          }
+        }
+      }
+    },
+    "author": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "image", "profileRevision", "fetch", "egress", "relay"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repository", "digest"],
+          "properties": {
+            "repository": { "const": "ghcr.io/ukyi-app/olive-author" },
+            "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" }
+          }
+        },
+        "profileRevision": { "type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9._-]{0,63})?$" },
+        "fetch": { "$ref": "#/properties/diagnosis/properties/fetch" },
+        "egress": { "$ref": "#/properties/diagnosis/properties/egress" },
+        "relay": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["image", "clusterIP", "port", "account", "model"],
+          "properties": {
+            "image": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["repository", "digest"],
+              "properties": {
+                "repository": { "const": "ghcr.io/ukyi-app/homelab-bot" },
+                "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" }
+              }
+            },
+            "clusterIP": { "$ref": "#/definitions/staticClusterIP" },
+            "port": { "$comment": "중계 코드가 여는 포트로 고정이다(ukyi-app/homelab-bot src/http.ts PORTS.modelRelay).", "const": 8083 },
+            "account": { "type": "string", "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?$" },
+            "model": { "type": "string", "pattern": "^claude-[a-z0-9-]+$" }
           }
         }
       }
