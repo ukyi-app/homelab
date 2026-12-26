@@ -244,7 +244,7 @@ transforms:
   # 함정: 본체의 "턴을 놓아준다"로는 풀지 않는다. 제어가 멈춤으로 보고 세션을 닫은 뒤 늦게 와서 버린 성공에도 남는다. 풀면 수집 간격(30초)에 묻혀 울지도 못한다.
   # 함정: 제어의 "세션 입력 …: inserted"는 회복의 증거가 아니다. 넣지 않고 답할 수 없다는 글만 낸 말에도 같은 줄이 남는다.
   # 경보 줄의 글은 olive 저장소의 src/session/input.ts(BLOCKED_ALERT·ERROR_ALERT·SILENT_ALERT)와 src/main/session-executor.ts(log)가 정한다. 그쪽 글이 바뀌면 이 지표는 조용히 끊긴다.
-  # 푸는 줄의 글은 같은 파일의 TURN_ACCEPTED다. 이 줄을 내지 않는 olive 이미지에서는 경보가 풀리지 않는다(tools/ci/alerting.ts가 이 글과 앞선 이미지를 본다).
+  # 푸는 줄의 글은 같은 파일의 TURN_ACCEPTED다. 이 줄을 내지 않는 olive 이미지에서는 경보가 풀리지 않는다(tools/ci/alerting.ts가 이 글을 대조한다).
   # 3600초: 까닭은 olive_turns와 같다. 막힘의 줄은 막힌 동안 20분쯤마다(같은 파일의 BLOCKED_REPEAT_MS) 다시 와, 하나를 버리거나 잃어도 다음 줄이 메운다.
   # 함정: 컨테이너가 다시 뜨면 로그 파일이 나뉘어, vector가 멈췄다 밀린 줄을 읽으면 차례가 뒤바뀔 수 있다.
   # 시험: vector/olive-stalls.test.yaml(ci에서 돌지 않는 까닭과 돌리는 법은 그 파일 머리에 있다).

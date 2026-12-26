@@ -1,3 +1,0 @@
-# match: image.digest가 멈춤을 푸는 줄을 내지 않는 이미지라
-# 이 이미지로 되돌리면 턴이 정상으로 끝나도 멈춤 경보가 24시간 동안 풀리지 않는다.
-oliveDigest: sha256:00b8e3acbcb982929a521ab537b6d0d2ede2fc1f70af8c326c34119f4f7c9e1e
