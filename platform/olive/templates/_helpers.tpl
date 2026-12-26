@@ -1111,7 +1111,9 @@ true
   - argv: 붙인 Claude Code, 작업 볼륨, 대리의 링크 폴더.
   - env: 주소 둘은 중계와 출구 프록시의 값에서 만든다. NO_PROXY는 두지 않는다: 중계 하나만 직접 부르고 나머지는 모두 프록시를 지난다.
   - revision: 비면 진단의 판이다. 감독은 기대 판을 하나만 쓰고, 시험 클러스터는 진단의 판을 따로 덮는다.
-  - credentialEnv: 감독이 실행마다 주는 값의 이름이다. 중계는 그 값을 버리고 자기 자격을 넣는다.
+  - credentialEnv: 감독이 실행마다 주는 값의 이름이다. 중계는 그 값을 버리고 자기 자격을 넣으므로 감독은 이 역할에 가짜 값을 보내야 한다.
+    함정: 역할을 가르지 않는 감독은 진단과 같은 진짜 구독 토큰을 보내, 도구가 도는 컨테이너의 환경에 남긴다. 매니페스트에는 보이지 않아 CI가 잡지
+    못한다. 켜는 PR의 image.digest는 이 역할에 가짜 값을 보내는 판이어야 한다(ukyi-app/olive src/supervisor/dispatch/credential-send.ts).
   - artifact: 변경 묶음을 감독으로 나른다. 함정: 이 칸을 모르는 앞 판 실행기는 82로 끝난다. 켜는 PR의 image.digest가 이 칸을 읽는 판이어야 한다.
 */}}
 {{- define "olive.author.profile" -}}
