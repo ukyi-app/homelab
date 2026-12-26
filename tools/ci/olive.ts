@@ -2809,6 +2809,8 @@ export function checkFrontDoorDefault(chartValues: unknown = loadValues(readText
 // 한계: 이름마다 릴리스 이름 root로 한 번씩만 렌더한다. 릴리스 이름 같은 다른 입력에 따라 허용하거나, 허용할 이름을 두 템플릿의 글자가 아닌 곳에서
 // 가져오는 조건은 보지 못한다. 그런 템플릿은 PR 검토가 막는다.
 const FRONT_DOOR_REJECT = "front-door-cluster-not-listed";
+// 시험 클러스터 전용 덮어쓰기(cluster.olive.imageDigests·profileRevisions)를 모두 비운 값.
+const NO_OVERRIDE = { imageDigests: { olive: "", body: "", diagnosis: "" }, profileRevisions: { session: "", diagnosis: "" } };
 // 표에서 그 클러스터의 행이 이름이 아닐 때 root가 내는 거절.
 const FRONT_DOOR_ROW_REJECT = "front-door-table-row";
 const ROOT_CHECK_TEMPLATES = ["templates/cluster-check.yaml", "templates/_helpers.tpl"];
@@ -2820,11 +2822,11 @@ function rootWords(chart: string): string[] {
     return strings.filter((s) => !/[가-힣]/.test(s)).flatMap((s) => s.match(/[a-z0-9][a-z0-9-]*/g) ?? []);
   });
 }
-// 클러스터 name의 실제 현관을 켠 root 렌더. 켜기 조건은 모두 채운다. imageDigests는 비운다: 시험 클러스터 이름에서만 채우는 칸이라, 값 파일이 채워
-// 두었으면 이름만 바꾼 렌더가 표의 거절보다 먼저 멈춘다.
+// 클러스터 name의 실제 현관을 켠 root 렌더. 켜기 조건은 모두 채운다. imageDigests와 profileRevisions는 비운다: 시험 클러스터 이름에서만 채우는 칸이라,
+// 값 파일이 채워 두었으면 이름만 바꾼 렌더가 표의 거절보다 먼저 멈춘다.
 function renderFrontDoorRoot(name: string, chart: string): { ok: boolean; out: string } {
   const vfile = join(tempDir("olive-front-door-root"), "values.json");
-  writeFileSync(vfile, JSON.stringify({ cluster: { name, olive: { enabled: true, pki: { enabled: true }, test: { jobs: false, frontDoor: false }, imageDigests: { olive: "", body: "" }, frontDoor: true, ...LIVE_FRONT_DOOR_KEYS } } }));
+  writeFileSync(vfile, JSON.stringify({ cluster: { name, olive: { enabled: true, pki: { enabled: true }, test: { jobs: false, frontDoor: false }, ...NO_OVERRIDE, frontDoor: true, ...LIVE_FRONT_DOOR_KEYS } } }));
   // 릴리스 이름이 root면 cluster-check의 root-<클러스터> 이름 대조를 건너뛴다. 값 파일이 없는 이름을 넣기 위해서다.
   return helmTemplate("root", chart, "argocd", [`platform/root/values-${clusterNames().includes(name) ? name : "vm"}.yaml`, vfile]);
 }
@@ -7690,10 +7692,10 @@ function workerSwitchValueTests(base: OliveInput): string[] {
   return bad;
 }
 
-// 이미지 digest 덮어쓰기(cluster.olive.imageDigests). 시험 클러스터에서만 두 이미지를 먼저 돌려 보는 칸이다.
-//   켬: 두 이미지를 쓰는 자리를 모두 켠 vm에 새 digest 둘을 넣는다. 아래 자리마다 새 이미지이고, vm의 올리브 문서는 새 digest를 옛 값으로 되돌리면
-//     덮기 전과 글자까지 같다(한 자리라도 공용 값에 남거나 digest 밖의 것이 바뀌면 걸린다). vm 밖의 문서는 그대로다.
-//   거절: 운영에서 채움, 하나만 채움, 없는 키는 root가, digest 꼴은 차트 schema가 멈춘다.
+// 이미지 digest와 판 덮어쓰기(cluster.olive.imageDigests·profileRevisions). 시험 클러스터에서만 새 이미지를 먼저 돌려 보는 칸이다.
+//   켬: 이미지를 쓰는 자리를 모두 켠 vm에 새 digest와 새 판을 넣는다. 아래 자리마다 새 이미지이고, vm의 올리브 문서는 새 값을 옛 값으로 되돌리면
+//     덮기 전과 글자까지 같다(한 자리라도 공용 값에 남거나 다른 것이 바뀌면 걸린다). vm 밖의 문서는 그대로다.
+//   거절: 운영에서 채움, 짝이 어긋남, 없는 키는 root가, digest와 판의 꼴은 차트 schema가 멈춘다.
 // 이미지를 쓰는 자리를 더하는 PR은 이 목록도 고친다.
 const OVERRIDE_SEATS = {
   olive: [
@@ -7710,13 +7712,21 @@ const OVERRIDE_SEATS = {
     "olive-session/session/olive-init",
   ],
   body: ["olive-session/session/body"],
+  diagnosis: ["olive-diagnosis/executor/role"],
 };
 function imageOverrideTests(base: OliveInput): string[] {
   const bad: string[] = [];
-  const digests = { olive: `sha256:${"3".repeat(64)}`, body: `sha256:${"4".repeat(64)}` };
-  const allOn = { workerExecutors: true, sessionEgress: true, session: true, sessionBody: true, sessionTarget: true, ledgerCopy: true, observationRelay: true };
-  const render = (imageDigests: Record<string, string>) => renderAll({ ...forcedOptions(declaringCharts(base.targets)), clusterOverlay: { vm: { cluster: { olive: { ...allOn, imageDigests } } } } });
-  const [before, after] = [render({ olive: "", body: "" }), render(digests)];
+  const digests = { olive: `sha256:${"3".repeat(64)}`, body: `sha256:${"4".repeat(64)}`, diagnosis: `sha256:${"5".repeat(64)}` };
+  const revisions = { session: "ci-session-override", diagnosis: "ci-diagnosis-override" };
+  const shared = loadValues(readFileSync(resolve(ROOT, OLIVE_CHART, "values.yaml"), "utf8")) as any;
+  const allOn = { workerExecutors: true, sessionEgress: true, session: true, sessionBody: true, sessionTarget: true, ledgerCopy: true, observationRelay: true, diagnosis: true };
+  // 읽기 칸의 판은 이 클러스터가 쓰는 진단 판과 같아야 렌더된다.
+  const render = (imageDigests: Record<string, string>, profileRevisions: Record<string, string>) =>
+    renderAll({
+      ...forcedOptions(declaringCharts(base.targets)),
+      clusterOverlay: { vm: { cluster: { olive: { ...allOn, imageDigests, profileRevisions, roleProfiles: { isolated_reader: { revision: profileRevisions.diagnosis || shared.diagnosis.profileRevision } } } } } },
+    });
+  const [before, after] = [render(NO_OVERRIDE.imageDigests, NO_OVERRIDE.profileRevisions), render(digests, revisions)];
   const failed = [...before.violations, ...after.violations].map(fmt);
   if (failed.length > 0) return [`vm 이미지 덮어쓰기 렌더가 실패했다: ${failed.join("; ")}`];
   const vm = (d: Doc) => sourceOf(d.origin).cluster === "vm";
@@ -7728,46 +7738,74 @@ function imageOverrideTests(base: OliveInput): string[] {
   for (const [name, image, want] of [
     ["olive", `ghcr.io/ukyi-app/olive@${digests.olive}`, OVERRIDE_SEATS.olive],
     ["olive-body", `ghcr.io/ukyi-app/olive-body@${digests.body}`, OVERRIDE_SEATS.body],
+    ["olive-diagnosis", `ghcr.io/ukyi-app/olive-diagnosis@${digests.diagnosis}`, OVERRIDE_SEATS.diagnosis],
   ] as const) {
     if (!same(seats(image), want)) bad.push(`덮은 ${name} 이미지를 쓰는 vm 자리가 ${show(seats(image))}다(기대 ${show(want)})`);
   }
   const old = renderValues(`olive[vm]:${OLIVE_CHART}`, { [FORCED]: before.docs })?.get;
-  const [oldOlive, oldBody] = [old?.("image.digest"), old?.("session.body.image.digest")];
-  if (!isString(oldOlive) || !isString(oldBody) || oldOlive === oldBody) return [...bad, `vm의 덮기 전 digest를 읽지 못했거나 둘이 같다(${show(oldOlive)}, ${show(oldBody)}, 이 시험의 전제)`];
-  // olive Application이 받은 값에서는 덮은 두 칸만 다르다. 나머지 문서는 새 digest를 옛 값으로 되돌려 견준다.
+  // 새 값 → 덮기 전 값.
+  const restores = [
+    [digests.olive, old?.("image.digest")],
+    [digests.body, old?.("session.body.image.digest")],
+    [digests.diagnosis, old?.("diagnosis.image.digest")],
+    [revisions.session, old?.("session.profileRevision")],
+    [revisions.diagnosis, old?.("diagnosis.profileRevision")],
+  ] as [string, string][];
+  // 아래 비교는 되돌린 값이 같은지만 봐서, 넘기지 않은 값은 여기서만 드러난다.
+  const now = renderValues(`olive[vm]:${OLIVE_CHART}`, { [FORCED]: after.docs })?.get;
+  for (const [path, want] of [["image.digest", digests.olive], ["session.body.image.digest", digests.body], ["diagnosis.image.digest", digests.diagnosis], ["session.profileRevision", revisions.session], ["diagnosis.profileRevision", revisions.diagnosis]] as const) {
+    if (now?.(path) !== want) bad.push(`덮은 vm의 차트 값 ${path}가 ${show(now?.(path))}다(기대 ${want})`);
+  }
+  const olds = restores.map(([, v]) => v);
+  if (!olds.every(isString) || new Set(olds).size !== olds.length) return [...bad, `vm의 덮기 전 digest나 판을 읽지 못했거나 같은 것이 있다(${show(olds)}, 이 시험의 전제)`];
+  // olive Application이 받은 값에서는 덮은 칸만 다르다. 나머지 문서는 새 값을 옛 값으로 되돌려 견준다.
   const isApp = (d: Doc) => argoApps([d]).some((a) => a.obj.metadata?.name === "olive");
   const text = (d: Doc, restore: boolean) => {
     const obj = structuredClone(d.obj);
     if (vm(d) && isApp(d)) {
-      delete obj.spec.source.helm.valuesObject.image;
-      delete obj.spec.source.helm.valuesObject.session?.body;
+      const values = obj.spec.source.helm.valuesObject;
+      delete values.image;
+      delete values.session?.body;
+      delete values.session?.profileRevision;
+      delete values.diagnosis?.image;
+      delete values.diagnosis?.profileRevision;
     }
+    // 프로필 ConfigMap의 해시라 판과 함께 바뀐다. 내용은 그 ConfigMap 문서가 견준다.
+    if (vm(d)) delete obj.spec?.template?.metadata?.annotations?.["checksum/role-profile"];
     const s = JSON.stringify({ origin: d.origin, ns: d.ns ?? null, obj });
-    return restore && vm(d) ? s.replaceAll(digests.olive, () => oldOlive).replaceAll(digests.body, () => oldBody) : s;
+    return restore && vm(d) ? restores.reduce((t, [now, was]) => t.replaceAll(now, () => was), s) : s;
   };
   const [b, a] = [before.docs.map((d) => text(d, false)), after.docs.map((d) => text(d, true))];
   const at = a.length === b.length ? a.findIndex((s, i) => s !== b[i]) : Math.min(a.length, b.length);
-  if (at >= 0) bad.push(`이미지를 덮은 렌더가 두 digest 말고도 다르다(문서 ${b.length}개 → ${a.length}개, 첫 차이 ${after.docs[at] ? `${after.docs[at].origin} ${id(after.docs[at])}` : "끝"})`);
+  if (at >= 0) bad.push(`이미지와 판을 덮은 렌더가 그 값 말고도 다르다(문서 ${b.length}개 → ${a.length}개, 첫 차이 ${after.docs[at] ? `${after.docs[at].origin} ${id(after.docs[at])}` : "끝"})`);
 
   const dir = tempDir("olive-image-override");
-  const root = (c: string, imageDigests: unknown) => {
+  const root = (c: string, imageDigests: object, profileRevisions: object) => {
     const vfile = join(dir, `${c}.json`);
-    writeFileSync(vfile, JSON.stringify({ cluster: { olive: { imageDigests } } }));
+    writeFileSync(vfile, JSON.stringify({ cluster: { olive: { imageDigests: { ...NO_OVERRIDE.imageDigests, ...imageDigests }, profileRevisions: { ...NO_OVERRIDE.profileRevisions, ...profileRevisions } } } }));
     return helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, vfile]);
   };
   const pair = "cluster.olive.imageDigests는 olive와 body를 함께 채우거나 함께 비운다";
-  for (const [name, c, value, want] of [
-    ["운영에서 둘 다 채움", "prod", digests, "cluster.olive.imageDigests는 시험 클러스터 vm에서만 채운다(지금 prod)"],
-    ["운영에서 하나만 채움", "prod", { olive: digests.olive, body: "" }, "cluster.olive.imageDigests는 시험 클러스터 vm에서만 채운다(지금 prod)"],
-    ["olive만 채움", "vm", { olive: digests.olive, body: "" }, pair],
-    ["본체만 채움", "vm", { olive: "", body: digests.body }, pair],
-    ["저장소 이름", "vm", { repository: "ghcr.io/ukyi-app/olive" }, "cluster.olive.imageDigests.repository는 없는 키다"],
-  ] as [string, string, unknown, string][]) {
-    const r = root(c, value);
+  const vmOnly = "cluster.olive.imageDigests는 시험 클러스터 vm에서만 채운다(지금 prod)";
+  const diagnosisPair = "cluster.olive.imageDigests.diagnosis와 profileRevisions.diagnosis는 함께 채우거나 함께 비운다";
+  for (const [name, c, value, revision, want] of [
+    ["운영에서 셋 다 채움", "prod", digests, {}, vmOnly],
+    ["운영에서 하나만 채움", "prod", { olive: digests.olive }, {}, vmOnly],
+    ["운영에서 진단만 채움", "prod", { diagnosis: digests.diagnosis }, {}, vmOnly],
+    ["운영에서 판만 채움", "prod", {}, { diagnosis: revisions.diagnosis }, "cluster.olive.profileRevisions는 시험 클러스터 vm에서만 채운다(지금 prod)"],
+    ["olive만 채움", "vm", { olive: digests.olive }, {}, pair],
+    ["본체만 채움", "vm", { body: digests.body }, {}, pair],
+    ["진단 이미지만 채움", "vm", { diagnosis: digests.diagnosis }, {}, diagnosisPair],
+    ["진단 판만 채움", "vm", {}, { diagnosis: revisions.diagnosis }, diagnosisPair],
+    ["세션 판만 채움", "vm", {}, { session: revisions.session }, "cluster.olive.profileRevisions.session은 imageDigests의 olive·body와 함께만 채운다"],
+    ["저장소 이름", "vm", { repository: "ghcr.io/ukyi-app/olive" }, {}, "cluster.olive.imageDigests.repository는 없는 키다"],
+    ["모르는 판", "vm", {}, { reader: "x" }, "cluster.olive.profileRevisions.reader는 없는 키다"],
+  ] as [string, string, object, object, string][]) {
+    const r = root(c, value, revision);
     if (r.ok || !r.out.includes(want)) bad.push(`${name}: root 렌더가 "${want}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 300)}`);
   }
-  const shape = render({ olive: "sha256:abc", body: "latest" }).violations.map(fmt);
-  if (shape.length !== 1 || !["/image/digest", "/session/body/image/digest"].every((p) => shape[0].includes(`'${p}'`))) bad.push(`digest 꼴이 틀린 두 값을 차트 schema가 한 번에 막지 않았다: ${show(shape)}`);
+  const shape = render({ olive: "sha256:abc", body: "latest", diagnosis: "latest" }, { session: "a b", diagnosis: "a b" }).violations.map(fmt);
+  if (shape.length !== 1 || !["/image/digest", "/session/body/image/digest", "/diagnosis/image/digest", "/session/profileRevision", "/diagnosis/profileRevision"].every((p) => shape[0].includes(`'${p}'`))) bad.push(`digest와 판의 꼴이 틀린 값을 차트 schema가 한 번에 막지 않았다: ${show(shape)}`);
   return bad;
 }
 
