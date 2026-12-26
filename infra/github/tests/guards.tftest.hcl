@@ -19,6 +19,7 @@ variables {
   homelab_deploy_app_id = 1000001
   homelab_merge_app_id  = 1000002
   homelab_writer_app_id = 1000003
+  renovate_app_id       = 1000004
 }
 
 mock_provider "github" {}
@@ -50,23 +51,64 @@ override_data {
 
 override_data {
   target = data.github_rest_api.rulesets_homelab
-  values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"bot-branches\"}]" }
+  values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"bot-branches\"},{\"name\":\"writer-fence\"}]" }
 }
 
 override_data {
   target = data.github_rest_api.rulesets_app
-  values = { code = 200, body = "[{\"name\":\"app-main\"}]" }
+  values = { code = 200, body = "[{\"name\":\"app-main\"},{\"name\":\"writer-fence\"}]" }
 }
 
 # 인스턴스 override가 같은 자원의 전체 override보다 우선한다. writer 설치 저장소만 이름이 둘이다.
 override_data {
   target = data.github_rest_api.rulesets_app["homelab-smoke"]
-  values = { code = 200, body = "[{\"name\":\"app-main\"},{\"name\":\"bot-branches\"}]" }
+  values = { code = 200, body = "[{\"name\":\"app-main\"},{\"name\":\"bot-branches\"},{\"name\":\"writer-fence\"}]" }
+}
+
+override_data {
+  target = data.github_rest_api.rulesets_app["homelab-bot"]
+  values = { code = 200, body = "[{\"name\":\"app-main\"},{\"name\":\"main-checks\"},{\"name\":\"writer-fence\"}]" }
+}
+
+override_data {
+  target = data.github_rest_api.rulesets_private
+  values = { code = 200, body = "[{\"name\":\"writer-fence\"}]" }
 }
 
 override_data {
   target = data.github_rest_api.bypass_bot_branches
   values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":1000003,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+}
+
+# 기본은 관리자뿐이다. 브랜치를 쓰는 App이 있는 저장소만 인스턴스로 덮는다.
+override_data {
+  target = data.github_rest_api.bypass_writer_fence
+  values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"always\"}]}" }
+}
+
+override_data {
+  target = data.github_rest_api.bypass_writer_fence["homelab"]
+  values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"always\"},{\"actor_id\":1000001,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"},{\"actor_id\":1000002,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"},{\"actor_id\":1000004,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+}
+
+override_data {
+  target = data.github_rest_api.bypass_writer_fence["homelab-app-template"]
+  values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"always\"},{\"actor_id\":1000004,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+}
+
+override_data {
+  target = data.github_rest_api.bypass_writer_fence["homelab-probe"]
+  values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"always\"},{\"actor_id\":1000004,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+}
+
+override_data {
+  target = data.github_rest_api.bypass_writer_fence["homelab-smoke"]
+  values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"always\"},{\"actor_id\":1000004,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+}
+
+override_data {
+  target = data.github_rest_api.bypass_bot_main_checks
+  values = { code = 200, body = "{\"bypass_actors\":[]}" }
 }
 
 override_data {
@@ -142,6 +184,17 @@ override_data {
 override_data {
   target = data.github_rest_api.public_repos
   values = { code = 200, body = jsonencode(concat([for n in concat(["homelab", "homelab-app-template"], jsondecode(file("app-repos.json"))) : { name = n, archived = false }], [{ name = "old", archived = true }])) }
+}
+
+# 보관된 것은 이름 집합에서 빠지고 개수에는 든다.
+override_data {
+  target = data.github_rest_api.private_repos
+  values = { code = 200, body = "[{\"name\":\"homelab-bot-ops\",\"archived\":false},{\"name\":\"old-private\",\"archived\":true}]" }
+}
+
+override_data {
+  target = data.github_rest_api.org_private_count
+  values = { code = 200, body = "{\"owned_private_repos\":2}" }
 }
 
 override_data {
@@ -359,7 +412,7 @@ run "g3_extra_ruleset" {
   state_key = "g3_extra_ruleset"
   override_data {
     target = data.github_rest_api.rulesets_homelab
-    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"bot-branches\"},{\"name\":\"probe\"}]" }
+    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"bot-branches\"},{\"name\":\"probe\"},{\"name\":\"writer-fence\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_homelab]
 }
@@ -370,7 +423,7 @@ run "g3_duplicate_name" {
   state_key = "g3_duplicate_name"
   override_data {
     target = data.github_rest_api.rulesets_homelab
-    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"bot-branches\"}]" }
+    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"bot-branches\"},{\"name\":\"writer-fence\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_homelab]
 }
@@ -380,7 +433,7 @@ run "g3_homelab_without_bot_branches" {
   command = plan
   override_data {
     target = data.github_rest_api.rulesets_homelab
-    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"}]" }
+    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"writer-fence\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_homelab]
 }
@@ -389,7 +442,7 @@ run "g3_homelab_duplicate_bot_branches" {
   command = plan
   override_data {
     target = data.github_rest_api.rulesets_homelab
-    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"bot-branches\"},{\"name\":\"bot-branches\"}]" }
+    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"bot-branches\"},{\"name\":\"bot-branches\"},{\"name\":\"writer-fence\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_homelab]
 }
@@ -399,7 +452,7 @@ run "g3_homelab_any_order" {
   command = plan
   override_data {
     target = data.github_rest_api.rulesets_homelab
-    values = { code = 200, body = "[{\"name\":\"bot-branches\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"deploy-branches\"},{\"name\":\"main-review\"},{\"name\":\"main-checks\"},{\"name\":\"main-interim\"}]" }
+    values = { code = 200, body = "[{\"name\":\"bot-branches\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"deploy-branches\"},{\"name\":\"main-review\"},{\"name\":\"main-checks\"},{\"name\":\"main-interim\"},{\"name\":\"writer-fence\"}]" }
   }
 }
 
@@ -416,7 +469,7 @@ run "g3_homelab_waits_for_bot_branches_change" {
   }
   override_data {
     target = data.github_rest_api.rulesets_homelab
-    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"}]" }
+    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"writer-fence\"}]" }
   }
 }
 
@@ -424,7 +477,7 @@ run "g3_app_extra" {
   command = plan
   override_data {
     target = data.github_rest_api.rulesets_app["files"]
-    values = { code = 200, body = "[{\"name\":\"app-main\"},{\"name\":\"other\"}]" }
+    values = { code = 200, body = "[{\"name\":\"app-main\"},{\"name\":\"other\"},{\"name\":\"writer-fence\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_app]
 }
@@ -434,7 +487,7 @@ run "g3_writer_repo_without_bot_branches" {
   command = plan
   override_data {
     target = data.github_rest_api.rulesets_app["homelab-smoke"]
-    values = { code = 200, body = "[{\"name\":\"app-main\"}]" }
+    values = { code = 200, body = "[{\"name\":\"app-main\"},{\"name\":\"writer-fence\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_app]
 }
@@ -443,7 +496,7 @@ run "g3_writer_repo_without_app_main" {
   command = plan
   override_data {
     target = data.github_rest_api.rulesets_app["homelab-smoke"]
-    values = { code = 200, body = "[{\"name\":\"bot-branches\"}]" }
+    values = { code = 200, body = "[{\"name\":\"bot-branches\"},{\"name\":\"writer-fence\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_app]
 }
@@ -452,7 +505,7 @@ run "g3_writer_repo_extra" {
   command = plan
   override_data {
     target = data.github_rest_api.rulesets_app["homelab-smoke"]
-    values = { code = 200, body = "[{\"name\":\"app-main\"},{\"name\":\"bot-branches\"},{\"name\":\"other\"}]" }
+    values = { code = 200, body = "[{\"name\":\"app-main\"},{\"name\":\"bot-branches\"},{\"name\":\"other\"},{\"name\":\"writer-fence\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_app]
 }
@@ -461,7 +514,7 @@ run "g3_writer_repo_duplicate" {
   command = plan
   override_data {
     target = data.github_rest_api.rulesets_app["homelab-smoke"]
-    values = { code = 200, body = "[{\"name\":\"app-main\"},{\"name\":\"bot-branches\"},{\"name\":\"bot-branches\"}]" }
+    values = { code = 200, body = "[{\"name\":\"app-main\"},{\"name\":\"bot-branches\"},{\"name\":\"bot-branches\"},{\"name\":\"writer-fence\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_app]
 }
@@ -471,7 +524,7 @@ run "g3_writer_repo_any_order" {
   command = plan
   override_data {
     target = data.github_rest_api.rulesets_app["homelab-smoke"]
-    values = { code = 200, body = "[{\"name\":\"bot-branches\"},{\"name\":\"app-main\"}]" }
+    values = { code = 200, body = "[{\"name\":\"bot-branches\"},{\"name\":\"app-main\"},{\"name\":\"writer-fence\"}]" }
   }
 }
 
@@ -480,7 +533,7 @@ run "g3_other_app_has_bot_branches" {
   command = plan
   override_data {
     target = data.github_rest_api.rulesets_app["files"]
-    values = { code = 200, body = "[{\"name\":\"app-main\"},{\"name\":\"bot-branches\"}]" }
+    values = { code = 200, body = "[{\"name\":\"app-main\"},{\"name\":\"bot-branches\"},{\"name\":\"writer-fence\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_app]
 }
@@ -489,7 +542,7 @@ run "g3_template_has_bot_branches" {
   command = plan
   override_data {
     target = data.github_rest_api.rulesets_app["homelab-app-template"]
-    values = { code = 200, body = "[{\"name\":\"app-main\"},{\"name\":\"bot-branches\"}]" }
+    values = { code = 200, body = "[{\"name\":\"app-main\"},{\"name\":\"bot-branches\"},{\"name\":\"writer-fence\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_app]
 }
@@ -507,7 +560,102 @@ run "g3_waits_for_bot_branches_change" {
   }
   override_data {
     target = data.github_rest_api.rulesets_app["homelab-smoke"]
+    values = { code = 200, body = "[{\"name\":\"app-main\"},{\"name\":\"writer-fence\"}]" }
+  }
+}
+
+run "g3_blocked_repo_without_fence" {
+  # 막는 저장소에서 F가 빠졌다. 쓰기 App을 모든 저장소로 설치하면 올리브가 자기 코드의 브랜치를 쓴다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.rulesets_app["olive"]
     values = { code = 200, body = "[{\"name\":\"app-main\"}]" }
+  }
+  expect_failures = [data.github_rest_api.rulesets_app]
+}
+
+run "g3_target_repo_without_fence" {
+  # 대상 저장소에서 F가 빠졌다. 쓰기 App이 bot/ 밖의 브랜치를 쓴다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.rulesets_app["files"]
+    values = { code = 200, body = "[{\"name\":\"app-main\"}]" }
+  }
+  expect_failures = [data.github_rest_api.rulesets_app]
+}
+
+run "g3_homelab_without_fence" {
+  command = plan
+  override_data {
+    target = data.github_rest_api.rulesets_homelab
+    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"bot-branches\"}]" }
+  }
+  expect_failures = [data.github_rest_api.rulesets_homelab]
+}
+
+run "g3_bot_without_checks" {
+  command = plan
+  override_data {
+    target = data.github_rest_api.rulesets_app["homelab-bot"]
+    values = { code = 200, body = "[{\"name\":\"app-main\"},{\"name\":\"writer-fence\"}]" }
+  }
+  expect_failures = [data.github_rest_api.rulesets_app]
+}
+
+run "g3_private_without_fence" {
+  command = plan
+  override_data {
+    target = data.github_rest_api.rulesets_private["homelab-bot-ops"]
+    values = { code = 200, body = "[]" }
+  }
+  expect_failures = [data.github_rest_api.rulesets_private]
+}
+
+run "g3_private_plan_rejects_rulesets" {
+  # 요금제가 내려가면 비공개 저장소의 ruleset 조회가 403이다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.rulesets_private["homelab-bot-ops"]
+    values = { code = 403, body = "{\"message\":\"Upgrade to GitHub Pro or make this repository public to enable this feature.\"}" }
+  }
+  expect_failures = [data.github_rest_api.rulesets_private]
+}
+
+run "g3_waits_for_writer_fence_change" {
+  # F만 바뀌어도 guard 3은 apply 뒤로 미뤄진다. depends_on에서 F가 빠지면 F가 없는 응답을 plan 때 읽어 이 run이 실패한다.
+  # 첫 apply가 이 경우다. F가 없는 응답을 plan에서 읽어 멈추면 F를 만들 수 없다.
+  # Renovate App ID는 F만 쓴다. guard 4는 이 변경과 상관없이 통과하도록 바뀐 ID로 응답을 맞춘다.
+  command = plan
+  variables {
+    renovate_app_id = 1000009
+  }
+  override_data {
+    target = data.github_rest_api.bypass_writer_fence["homelab"]
+    values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"always\"},{\"actor_id\":1000001,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"},{\"actor_id\":1000002,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"},{\"actor_id\":1000009,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+  }
+  override_data {
+    target = data.github_rest_api.bypass_writer_fence["homelab-app-template"]
+    values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"always\"},{\"actor_id\":1000009,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+  }
+  override_data {
+    target = data.github_rest_api.bypass_writer_fence["homelab-probe"]
+    values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"always\"},{\"actor_id\":1000009,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+  }
+  override_data {
+    target = data.github_rest_api.bypass_writer_fence["homelab-smoke"]
+    values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"always\"},{\"actor_id\":1000009,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+  }
+  override_data {
+    target = data.github_rest_api.rulesets_homelab
+    values = { code = 200, body = "[{\"name\":\"main-interim\"},{\"name\":\"main-checks\"},{\"name\":\"main-review\"},{\"name\":\"deploy-branches\"},{\"name\":\"release-tags-lock\"},{\"name\":\"release-tags-create\"},{\"name\":\"release-name-branches\"},{\"name\":\"bot-branches\"}]" }
+  }
+  override_data {
+    target = data.github_rest_api.rulesets_app["files"]
+    values = { code = 200, body = "[{\"name\":\"app-main\"}]" }
+  }
+  override_data {
+    target = data.github_rest_api.rulesets_private["homelab-bot-ops"]
+    values = { code = 200, body = "[]" }
   }
 }
 
@@ -750,6 +898,95 @@ run "g4_writer_bypass_copied_to_deploy_branches" {
   expect_failures = [data.github_rest_api.bypass_homelab]
 }
 
+run "g4_fence_writer_in_blocked_repo" {
+  # writer가 F를 지나가면 울타리가 없는 것과 같다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.bypass_writer_fence["homelab-bot"]
+    values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"always\"},{\"actor_id\":1000003,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+  }
+  expect_failures = [data.github_rest_api.bypass_writer_fence]
+}
+
+run "g4_fence_writer_in_target_repo" {
+  command = plan
+  override_data {
+    target = data.github_rest_api.bypass_writer_fence["homelab"]
+    values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"always\"},{\"actor_id\":1000001,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"},{\"actor_id\":1000002,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"},{\"actor_id\":1000004,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"},{\"actor_id\":1000003,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+  }
+  expect_failures = [data.github_rest_api.bypass_writer_fence]
+}
+
+run "g4_fence_private_writer" {
+  command = plan
+  override_data {
+    target = data.github_rest_api.bypass_writer_fence["homelab-bot-ops"]
+    values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"always\"},{\"actor_id\":1000003,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+  }
+  expect_failures = [data.github_rest_api.bypass_writer_fence]
+}
+
+run "g4_fence_without_admin" {
+  # 관리자가 빠지면 관리자의 브랜치 push와 병합이 막힌다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.bypass_writer_fence["olive"]
+    values = { code = 200, body = "{\"bypass_actors\":[]}" }
+  }
+  expect_failures = [data.github_rest_api.bypass_writer_fence]
+}
+
+run "g4_fence_without_deploy_app" {
+  # 배포 App이 빠지면 배포 PR의 브랜치를 만들지 못한다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.bypass_writer_fence["homelab"]
+    values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"always\"},{\"actor_id\":1000002,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"},{\"actor_id\":1000004,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+  }
+  expect_failures = [data.github_rest_api.bypass_writer_fence]
+}
+
+run "g4_fence_merge_app_pull_request_mode" {
+  # 모드가 다르면 병합 App의 병합은 되고 병합 뒤 브랜치 삭제가 막힌다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.bypass_writer_fence["homelab"]
+    values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"always\"},{\"actor_id\":1000001,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"},{\"actor_id\":1000002,\"actor_type\":\"Integration\",\"bypass_mode\":\"pull_request\"},{\"actor_id\":1000004,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+  }
+  expect_failures = [data.github_rest_api.bypass_writer_fence]
+}
+
+run "g4_fence_no_bypass_field" {
+  # 쓰기 권한 없는 토큰에는 bypass_actors가 없다
+  command = plan
+  override_data {
+    target = data.github_rest_api.bypass_writer_fence["files"]
+    values = { code = 200, body = "{\"name\":\"writer-fence\"}" }
+  }
+  expect_failures = [data.github_rest_api.bypass_writer_fence]
+}
+
+run "g4_fence_after_apply" {
+  # 빈 state에서는 F 생성이 예정돼 있어 guard 4가 apply 뒤에 평가된다.
+  command   = apply
+  state_key = "fence"
+  override_data {
+    target = data.github_rest_api.bypass_writer_fence["olive"]
+    values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"always\"},{\"actor_id\":1000003,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+  }
+  expect_failures = [data.github_rest_api.bypass_writer_fence]
+}
+
+run "g4_bot_checks_admin_bypass" {
+  # 관리자 bypass가 생기면 빌드가 실패한 봇 PR을 다시 병합할 수 있다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.bypass_bot_main_checks
+    values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"pull_request\"}]}" }
+  }
+  expect_failures = [data.github_rest_api.bypass_bot_main_checks]
+}
+
 run "g5_no_codeowners" {
   command = plan
   override_data {
@@ -814,6 +1051,49 @@ run "g8_listed_missing" {
     values = { code = 200, body = jsonencode([for n in concat(["homelab", "homelab-app-template"], jsondecode(file("app-repos.json"))) : { name = n, archived = false } if n != jsondecode(file("app-repos.json"))[0]]) }
   }
   expect_failures = [data.github_rest_api.public_repos]
+}
+
+run "g8_unlisted_private" {
+  # 목록에 적지 않은 새 private 저장소. 개수는 맞춰 이름 검사만 걸리게 한다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.private_repos
+    values = { code = 200, body = "[{\"name\":\"homelab-bot-ops\",\"archived\":false},{\"name\":\"unlisted\",\"archived\":false}]" }
+  }
+  expect_failures = [data.github_rest_api.private_repos]
+}
+
+run "g8_private_missing" {
+  command = plan
+  override_data {
+    target = data.github_rest_api.private_repos
+    values = { code = 200, body = "[]" }
+  }
+  override_data {
+    target = data.github_rest_api.org_private_count
+    values = { code = 200, body = "{\"owned_private_repos\":0}" }
+  }
+  expect_failures = [data.github_rest_api.private_repos]
+}
+
+run "g8_private_hidden_from_token" {
+  # 토큰이 새 private 저장소를 못 보면 이름 목록은 그대로다. org가 센 개수만 하나 많다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.org_private_count
+    values = { code = 200, body = "{\"owned_private_repos\":3}" }
+  }
+  expect_failures = [data.github_rest_api.org_private_count]
+}
+
+run "g8_private_count_missing" {
+  # org 소유자가 아닌 토큰에는 개수 칸이 없다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.org_private_count
+    values = { code = 200, body = "{\"login\":\"ukyi-app\"}" }
+  }
+  expect_failures = [data.github_rest_api.org_private_count]
 }
 
 run "g9_policy_extra" {
@@ -955,6 +1235,70 @@ run "bot_branches_shape" {
   }
 }
 
+run "writer_fence_shape" {
+  # guard 4는 bypass만 본다. 대상·규칙과 저장소별 통과 목록은 선언을 글자로 적은 기대와 맞춘다.
+  command = plan
+  assert {
+    condition     = length(setsubtract(concat(["homelab", "homelab-app-template", "homelab-bot-ops"], jsondecode(file("app-repos.json"))), keys(github_repository_ruleset.writer_fence))) == 0
+    error_message = "writer-fence가 없는 저장소가 있다."
+  }
+  assert {
+    condition     = alltrue([for r in github_repository_ruleset.writer_fence : r.name == "writer-fence" && r.target == "branch" && r.enforcement == "active"])
+    error_message = "writer-fence의 이름·대상 종류·enforcement가 다르다."
+  }
+  assert {
+    condition     = alltrue([for r in github_repository_ruleset.writer_fence : r.rules[0].creation == true && r.rules[0].update == true && r.rules[0].deletion == true])
+    error_message = "writer-fence에 생성·갱신·삭제 제한 중 빠진 것이 있다."
+  }
+  assert {
+    condition     = alltrue([for r in github_repository_ruleset.writer_fence : jsonencode(r.conditions[0].ref_name[0].include) == jsonencode(["~ALL"])])
+    error_message = "writer-fence의 대상이 모든 브랜치가 아니다."
+  }
+  assert {
+    condition     = jsonencode(sort([for k, r in github_repository_ruleset.writer_fence : k if length(r.conditions[0].ref_name[0].exclude) == 0])) == jsonencode(["homelab-app-template", "homelab-bot", "homelab-bot-ops", "olive"])
+    error_message = "bot/까지 막는 저장소가 homelab-app-template·homelab-bot·homelab-bot-ops·olive 넷이 아니다."
+  }
+  assert {
+    condition     = alltrue([for r in github_repository_ruleset.writer_fence : contains([jsonencode([]), jsonencode(["refs/heads/bot/**", "refs/heads/bot/**/*"])], jsonencode(r.conditions[0].ref_name[0].exclude))])
+    error_message = "writer-fence가 비워 두는 곳이 bot/**와 bot/**/* 둘이 아니다."
+  }
+  assert {
+    condition = jsonencode({
+      for k, r in github_repository_ruleset.writer_fence : k => [for a in r.bypass_actors : "${a.actor_type}:${a.actor_id}:${a.bypass_mode}"] if length(r.bypass_actors) > 1
+      }) == jsonencode({
+      "homelab"              = ["RepositoryRole:5:always", "Integration:1000001:always", "Integration:1000002:always", "Integration:1000004:always"]
+      "homelab-app-template" = ["RepositoryRole:5:always", "Integration:1000004:always"]
+      "homelab-probe"        = ["RepositoryRole:5:always", "Integration:1000004:always"]
+      "homelab-smoke"        = ["RepositoryRole:5:always", "Integration:1000004:always"]
+    })
+    error_message = "writer-fence를 지나가는 App이 homelab(배포·병합·Renovate)과 Renovate 설치 저장소의 기대와 다르다."
+  }
+  assert {
+    condition     = alltrue([for r in github_repository_ruleset.writer_fence : "${r.bypass_actors[0].actor_type}:${r.bypass_actors[0].actor_id}:${r.bypass_actors[0].bypass_mode}" == "RepositoryRole:5:always"])
+    error_message = "writer-fence에 관리자 통과가 없는 저장소가 있다."
+  }
+  assert {
+    condition     = !anytrue(flatten([for r in github_repository_ruleset.writer_fence : [for a in r.bypass_actors : a.actor_type == "Integration" && a.actor_id == var.homelab_writer_app_id]]))
+    error_message = "writer-fence에 writer App bypass가 있다. 울타리가 풀린다."
+  }
+}
+
+run "bot_main_checks_shape" {
+  command = plan
+  assert {
+    condition     = github_repository_ruleset.bot_main_checks.repository == "homelab-bot" && github_repository_ruleset.bot_main_checks.enforcement == "active" && jsonencode(github_repository_ruleset.bot_main_checks.conditions[0].ref_name[0].include) == jsonencode(["refs/heads/main"])
+    error_message = "봇 저장소 main의 필수 검사 ruleset이 homelab-bot main에 active로 걸려 있지 않다."
+  }
+  assert {
+    condition     = jsonencode([for c in github_repository_ruleset.bot_main_checks.rules[0].required_status_checks[0].required_check : "${c.context}:${c.integration_id}"]) == jsonencode(["build / test:15368"])
+    error_message = "봇 저장소의 필수 검사가 GitHub Actions의 build / test 하나가 아니다."
+  }
+  assert {
+    condition     = length(github_repository_ruleset.bot_main_checks.bypass_actors) == 0
+    error_message = "봇 저장소의 필수 검사에 bypass가 있다."
+  }
+}
+
 run "writer_bypass_only_in_bot_branches" {
   # guard 4는 실제 응답을 표와 비교하므로 표가 틀리면 복사된 bypass를 통과시킨다. 표와 선언을 직접 확인한다.
   command = plan
@@ -987,8 +1331,8 @@ run "writer_repos_allowlist" {
     error_message = "homelab·homelab-smoke가 E 허용 목록에 없다."
   }
   assert {
-    condition     = !contains(local.writer_allowed_repos, "homelab-app-template")
-    error_message = "템플릿에는 writer를 설치하지 않는다(D-24)."
+    condition     = length(setintersection(local.writer_allowed_repos, ["homelab-app-template", "homelab-bot", "homelab-bot-ops", "olive"])) == 0
+    error_message = "writer가 쓰면 안 되는 저장소에 E를 둘 수 있다."
   }
   assert {
     condition     = !contains(local.writer_allowed_repos, "homelab-typo")

@@ -35,3 +35,14 @@ variable "homelab_writer_app_id" {
     error_message = "homelab_writer_app_id가 0이다. App ukyi-writer를 만든 뒤 variables.tf의 default에 숫자로 적는다."
   }
 }
+
+variable "renovate_app_id" {
+  description = "호스팅형 Renovate App(Mend)의 ID(ruleset F bypass)"
+  type        = number
+  default     = 2740
+
+  validation {
+    condition     = var.renovate_app_id > 0
+    error_message = "renovate_app_id가 0이다. Renovate App의 ID를 variables.tf의 default에 숫자로 적는다."
+  }
+}

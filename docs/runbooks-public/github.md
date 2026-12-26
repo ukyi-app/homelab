@@ -66,15 +66,17 @@ gh api repos/ukyi-app/homelab/rules/branches/main --jq '[.[] | .type] | sort'   
 - **Application이 보는 폴더를 지우거나 옮길 때는 PR 둘로 나눈다:** 먼저 Application의 path만 바꾸고 옛 폴더는 그대로 둔다. 클러스터의 그 Application이 새 path로 Synced인 것을 본 뒤 다음 PR에서 옛 폴더를 지운다. 한 PR로 묶으면 root가 path를 바꾸기 전에 그 Application이 옛 path로 새 커밋을 읽을 수 있다. 그러면 비어 보이는 폴더 때문에 Deployment, Service, ExternalSecret(그것이 만든 Secret까지) 같은 리소스를 지웠다가 다시 만들어, 그동안 앱이 내려간다. PV·PVC는 보호 주석(`Prune=false`)이 있어 남는다(ci의 `tools/ci/volume.ts` 검사가 주석을 본다). ci 단계 `app path`가 이런 PR을 막는다. 앞 PR이 반영되기 전에 다음 PR을 병합하는 것은 ci가 보지 못한다.
 - 보호를 바꿀 때: HCL PR(CI의 fmt·validate·mock 시험) → 검토 → 관리자 bypass 병합(`gh pr merge <n> --squash --admin --match-head-commit <검토한 SHA>`) → `tools/tf-github.sh plan`으로 diff 확인 → 예상과 같으면 `apply`, 다르면 고치는 PR.
 - 월 1회와 콘솔에서 무언가를 바꾼 뒤 `tools/tf-github.sh verify`.
-- 월 1회 bypass 기록을 PR 작성자와 대조한다. 기본값 `day`로 부르면 놓친다.
+- 월 1회 bypass 기록을 PR 작성자와 대조한다. 기본값 `day`로 부르면 놓친다. `ref`를 main으로 좁히는 이유: `writer-fence`가 모든 브랜치에 걸려 관리자와 App의 평소 브랜치 push도 bypass로 남는다.
 
   ```bash
   # --paginate: per_page 상한이 100이라 한 달 기록이 100건을 넘으면 첫 페이지만 나온다.
-  gh api --paginate 'repos/ukyi-app/homelab/rulesets/rule-suites?time_period=month&per_page=100' \
+  gh api --paginate 'repos/ukyi-app/homelab/rulesets/rule-suites?ref=refs/heads/main&time_period=month&per_page=100' \
     --jq '.[] | select(.result == "bypass") | [.pushed_at, .actor_name, .ref, .after_sha[0:12]] | @tsv'
   ```
 
-- 새 앱: `homelab github verify`가 exit 0인지 본다 → `infra/github/app-repos.json` PR 병합 → 저장소 생성(템플릿에서 `gh repo create --public --template`) → `app-main`을 뺀 하드닝(PR 생성 `pull_request_creation_policy=collaborators_only` 포함) → (fine-grained PAT를 쓰면) PAT의 Repository access 선택 저장소에 새 저장소를 더하고, org가 fine-grained PAT 승인을 요구하면 org 설정의 Personal access tokens 대기 요청을 승인한다 → `tools/tf-github.sh apply`가 `app-main`을 만든다. PAT에 새 저장소가 없으면 그 저장소의 ruleset 생성과 guard 조회가 403·404로 멈춘다(선택 저장소로 제한된 토큰). 병합 전의 verify는 래퍼가 실제로 쓸 토큰의 범위와 state 키 조회를 확인하는 단계다. `homelab doctor`는 로그인 여부만 보므로 이것을 대신하지 못한다. 목록 밖 public 저장소가 있는 동안 guard 8이 모든 plan을 멈춘다. 반대로 목록 PR 병합 뒤 저장소를 만들고 하드닝(PR 생성 정책 포함)을 마치기 전까지는 plan·verify가 guard 2·8 등으로 exit 1인 것이 정상이고, apply도 plan에서 멈춰 아무것도 바꾸지 않는다. 하드닝을 마쳐 `app-main` 생성만 남으면 plan·verify는 exit 2(변경 있음)이고, apply 뒤에는 exit 0이다(2026-11-17 `olive` 등록에서 확인). 템플릿에서 저장소를 만들면 push 이벤트가 나서 공용 빌드가 바로 돈다. `apps/<앱>/image.yaml`이 없어도 템플릿의 예제 서버 이미지가 `ghcr.io/ukyi-app/<앱>` 공개 패키지로 올라가고, 배포 PR은 생기지 않는다(2026-11-17 `olive`: 생성 10초 뒤 test·push·deploy-pr 모두 success). 이 사이에는 다른 `infra/github` 변경도 apply할 수 없으니 저장소 생성과 하드닝을 바로 잇는다. 이 틈은 owner 로컬의 plan·verify 이야기다. 목록 PR의 필수 `ci`는 자격 없는 mock 시험이라 실제 org를 읽지 않고, guard 8 시험의 정상 응답을 `app-repos.json`에서 만들어 목록만 고친 PR도 통과한다. 그 `ci`가 guard 8로 실패하면 저장소가 아직 없어서가 아니다. `guards.tftest.hcl`의 응답이 목록을 따르는지부터 본다(T13 #923은 손으로 적은 목록이었다. `bun run ci`가 목록에 없는 이름 하나를 더한 사본으로도 시험을 돈다).
+- 새 앱: `homelab github verify`가 exit 0인지 본다 → `infra/github/app-repos.json` PR 병합 → 저장소 생성(템플릿에서 `gh repo create --public --template`) → ruleset(`app-main`, `writer-fence`)을 뺀 하드닝(PR 생성 `pull_request_creation_policy=collaborators_only` 포함) → (fine-grained PAT를 쓰면) PAT의 Repository access 선택 저장소에 새 저장소를 더하고, org가 fine-grained PAT 승인을 요구하면 org 설정의 Personal access tokens 대기 요청을 승인한다 → `tools/tf-github.sh apply`가 `app-main`과 `writer-fence`를 만든다. PAT에 새 저장소가 없으면 그 저장소의 ruleset 생성과 guard 조회가 403·404로 멈춘다(선택 저장소로 제한된 토큰). 병합 전의 verify는 래퍼가 실제로 쓸 토큰의 범위와 state 키 조회를 확인하는 단계다. `homelab doctor`는 로그인 여부만 보므로 이것을 대신하지 못한다. 목록 밖 public 저장소가 있는 동안 guard 8이 모든 plan을 멈춘다. 반대로 목록 PR 병합 뒤 저장소를 만들고 하드닝(PR 생성 정책 포함)을 마치기 전까지는 plan·verify가 guard 2·8 등으로 exit 1인 것이 정상이고, apply도 plan에서 멈춰 아무것도 바꾸지 않는다. 하드닝을 마쳐 이 두 ruleset 생성만 남으면 plan·verify는 exit 2(변경 있음)이고, apply 뒤에는 exit 0이다(2026-11-17 `olive` 등록에서 확인). 템플릿에서 저장소를 만들면 push 이벤트가 나서 공용 빌드가 바로 돈다. `apps/<앱>/image.yaml`이 없어도 템플릿의 예제 서버 이미지가 `ghcr.io/ukyi-app/<앱>` 공개 패키지로 올라가고, 배포 PR은 생기지 않는다(2026-11-17 `olive`: 생성 10초 뒤 test·push·deploy-pr 모두 success). 이 사이에는 다른 `infra/github` 변경도 apply할 수 없으니 저장소 생성과 하드닝을 바로 잇는다. 이 틈은 owner 로컬의 plan·verify 이야기다. 목록 PR의 필수 `ci`는 자격 없는 mock 시험이라 실제 org를 읽지 않고, guard 8 시험의 정상 응답을 `app-repos.json`에서 만들어 목록만 고친 PR도 통과한다. 그 `ci`가 guard 8로 실패하면 저장소가 아직 없어서가 아니다. `guards.tftest.hcl`의 응답이 목록을 따르는지부터 본다(T13 #923은 손으로 적은 목록이었다. `bun run ci`가 목록에 없는 이름 하나를 더한 사본으로도 시험을 돈다).
+- 새 private 저장소: `infra/github/locals.tf`의 `private_repos`에 더하는 PR 병합 → 저장소 생성 → `apply`가 `writer-fence`를 만든다. 목록에 없는 private 저장소가 있거나 토큰이 못 보는 private 저장소가 있으면 guard 8이 모든 plan을 멈춘다. 올리브의 쓰기 App이 쓰면 안 되는 저장소면 같은 PR에서 `writer_blocked_repos`에도 더한다. 빠뜨리면 `bot/` 브랜치가 열리는데 이것은 guard가 알 수 없다.
+- Renovate를 새 저장소에 설치할 때: GitHub에서 설치한 뒤 바로 `renovate_repos`에 더하는 PR을 병합하고 apply한다. 그 사이에는 `writer-fence`가 Renovate의 브랜치 만들기를 막아 PR이 오지 않는다. 설치를 뺄 때는 목록에서 먼저 뺀다.
 - ruleset은 지우지 말고 `disabled`로만 끈다. 정답은 git의 HCL이다.
 - **외부인 입력 제한(U38 대책, 2026-10-22):** org interaction limit `collaborators_only`는 최대 6개월이라 만료(다음 2027-04-22) 전에 다시 건다. org limit이라 org의 모든 public 저장소와 새 저장소에 걸린다. GitHub는 만료를 미리 알려 주지 않아 verify guard 2가 알린다: limit이 `collaborators_only`가 아니거나 만료까지 45일 이하면 `guard 2: org interaction limit ...`으로 verify·plan·apply가 멈춘다(이번 만료 기준 2027-03-08부터). 월 1회 verify가 며칠 밀려도 만료 전에 한 번은 걸리게 45일로 뒀다. 멈추면 사람이 아래 "다시 걸기"를 실행하고 `tools/tf-github.sh verify`가 exit 0인지 본다. 조회 권한은 classic 토큰의 `admin:org`(래퍼가 이미 요구), fine-grained PAT이면 org Administration read다.
 
@@ -123,3 +125,62 @@ curl -s -o /dev/null -w '%{http_code}\n' 'https://ghcr.io/token?scope=repository
 ```
 
 private이면 첫 push 뒤 패키지 설정 화면에서 Public으로 바꾼다. 되돌릴 수 없다(public 패키지는 다시 private이 안 된다). 바꾼 것을 approvals.md에 남긴다. 상속이 확인되면 이 절은 확인 명령만 남긴다.
+
+## 7. 쓰기 App 울타리(`writer-fence`)와 봇 필수 검사 적용
+
+`ukyi-writer` 설치를 넓히기 **전에** 끝낸다. 울타리 없는 저장소에 설치하면 `bot/` 밖 브랜치까지 열린다. `writer-fence`는 모두 막고 적힌 신원만 지나가게 하는 규칙이라, 목록(`infra/github/locals.tf`의 `writer_fence_actors`)에서 빠진 신원은 apply 직후부터 브랜치를 쓰지 못한다.
+
+**1. 병합 전 확인.** 하나라도 다르면 HCL을 고친 뒤 병합한다.
+
+```bash
+tools/tf-github.sh verify; echo "verify exit $?"   # 0. 다른 차이와 섞지 않는다
+# 보관되지 않은 것이 private_repos와 같아야 한다
+gh api --paginate 'orgs/ukyi-app/repos?type=private&per_page=100' --jq '.[] | [.name, .archived] | @tsv'
+# 위 줄 수(보관 포함)와 같아야 한다. 값이 비면 org 소유자 토큰이 아니다
+gh api orgs/ukyi-app --jq .owned_private_repos
+# 봇 저장소 main의 검사 이름에 "build / test"가 있고 출처가 15368이어야 한다. 없으면 봇 PR이 모두 멈춘다
+gh api repos/ukyi-app/homelab-bot/commits/main/check-runs --jq '.check_runs[] | [.name, .app.id] | @tsv'
+# App마다 설치 범위. 아래 표에 없는 contents write App이 있으면 그 App의 브랜치 쓰기가 막힌다
+gh api orgs/ukyi-app/installations --jq '.installations[] | [.app_slug, .app_id, .repository_selection, .permissions.contents] | @tsv'
+```
+
+Renovate는 고른 저장소 목록을 API로 읽지 못한다. org 설정의 GitHub Apps → Renovate → Configure 화면에서 고른 저장소가 `renovate_repos`와 같은지 눈으로 대조한다. 설치되지 않은 저장소의 통과 목록에 App을 넣으면 GitHub이 ruleset 만들기를 422로 거절하는 것으로 보인다.
+
+**2. 적용.** 병합만으로는 GitHub이 바뀌지 않는다.
+
+```bash
+tools/tf-github.sh plan    # 생성만: writer_fence 저장소마다 하나씩, bot_main_checks 하나. 변경·삭제가 있으면 멈춘다
+tools/tf-github.sh apply   # plan을 다시 보이고 yes를 받는다. 끝에 verify를 돈다
+```
+
+도중에 실패하면 만들어진 ruleset은 남는다. 원인을 고친 뒤 `plan`부터 다시 하면 나머지만 만든다.
+
+**3. 막혔을 때 되돌리기.** 막힌 저장소의 `writer-fence`만 끈다. main 보호(`main-review`, `app-main`)는 그대로다. 쓰기 App의 설치를 이미 넓혔으면 끄기 전에 그 저장소를 설치에서 뺀다.
+
+```bash
+repo=homelab name=writer-fence   # 봇 필수 검사면 repo=homelab-bot name=main-checks
+id=$(gh api "repos/ukyi-app/$repo/rulesets?includes_parents=false&per_page=100" --jq ".[] | select(.name == \"$name\") | .id")
+gh api -X PUT "repos/ukyi-app/$repo/rulesets/$id" -f enforcement=disabled --jq '[.name, .enforcement] | @tsv'
+```
+
+그다음 통과 목록을 고친 HCL을 병합하고 apply한다. apply가 HCL대로 다시 `active`로 만든다. 고치기 전에 apply하면 막힌 규칙이 그대로 다시 켜진다.
+
+**4. 적용 뒤 확인.** 브랜치를 만들고 지우는 확인은 관리자가 한다. 이름은 새로 지은 시험 브랜치만 쓴다.
+
+| 신원 | 확인 | 기대 |
+|---|---|---|
+| 관리자 | homelab과 막는 저장소 하나에서 시험 브랜치를 push하고 지운다. 다음 PR을 평소처럼 병합한다 | 된다 |
+| 배포 App, 병합 App | 다음 앱 이미지 배포에서 `deploy/<앱>` PR이 열리고 `deploy-merge`가 병합한다 | 된다 |
+| Renovate | Dependency Dashboard에서 PR 하나를 다시 만들게 한다 | `renovate/` 브랜치가 생긴다 |
+| 쓰기 App, 대상 저장소(`homelab-smoke`) | `bot/` 브랜치 만들기, `bot/` 밖 브랜치 만들기 | 앞은 되고 뒤는 거절 |
+| 쓰기 App, 막는 저장소 | 설치를 넓힌 직후 저장소마다 `bot/` 브랜치 만들기 | 거절 |
+
+적용 범위는 만들지 않고도 볼 수 있다. 막는 저장소는 두 이름 모두, 대상 저장소는 뒤 이름에만 `creation`·`deletion`·`update`가 나와야 한다. `homelab`과 `homelab-smoke`는 앞 이름에도 `bot-branches`의 규칙이 나온다.
+
+```bash
+for b in bot%2Fcheck%2Fx check-x; do
+  gh api "repos/ukyi-app/<저장소>/rules/branches/$b" --jq '[.[] | [.type, .ruleset_id]]'
+done
+```
+
+**달라지는 것.** 병합된 PR의 브랜치 자동 삭제가 `deletion` 규칙에 막힐 수 있다. 첫 병합 뒤 브랜치가 남는지 보고, 남으면 관리자가 지운다. main이 아닌 브랜치로 병합하는 쌓은 PR도 `update`에 걸려 `gh pr merge`에 `--admin`이 필요할 수 있다.

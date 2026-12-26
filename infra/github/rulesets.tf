@@ -1,4 +1,4 @@
-# homelab ruleset 일곱(설계 C.4.7 서버 쪽 장치)과 E. 일곱은 지우지 않고 enforcement를 disabled로만 끈다. 정답은 이 HCL이다.
+# homelab과 앱·비공개 저장소의 ruleset(설계 C.4.7 서버 쪽 장치). 지우지 않고 enforcement를 disabled로만 끈다. 정답은 이 HCL이다.
 # 콘솔·gh api로 바꾸면 다음 verify가 차이(exit 2)나 guard 오류(exit 1)로 보인다.
 
 # 임시 ruleset(E1, gh api로 만듦). E5 1단계에서 active 그대로 import하고, ruleset B가 main에 걸린 것을 확인한 뒤
@@ -287,8 +287,7 @@ resource "github_repository_ruleset" "app_main" {
 # E. 설치 저장소의 bot/ 아래 브랜치는 ukyi-writer App만 만들고 바꾸고 지운다(D-24). 다른 신원이 열린 봇 PR의 브랜치를
 # 덮거나 지우지 못하게 삭제까지 막는다. 함정: repository rule은 병합 뒤 브랜치 자동 삭제도 막을 수 있어(GitHub 문서),
 # 병합된 bot/ 브랜치가 남으면 지우는 것도 writer 몫이다.
-# E는 writer를 bot/ 안에 가두지 않는다. bypass는 이 ruleset에만 걸려 writer는 ruleset 밖 브랜치를 그대로 만들 수 있다.
-# 그것은 게시 서버의 ref 제한과 main·deploy·태그 ruleset이 막는다. 이 bypass를 다른 ruleset에 복사하지 않는다(guard 4).
+# E는 writer를 bot/ 안에 가두지 않는다. 그것은 F가 한다. 이 bypass를 다른 ruleset에 복사하지 않는다(guard 4).
 # prevent_destroy를 두지 않는다. 설치를 거두면 인스턴스를 지워야 하고, 그 delete plan은 래퍼가 --allow-destroy 없이 멈춘다.
 resource "github_repository_ruleset" "bot_branches" {
   for_each = local.writer_repos
@@ -300,9 +299,7 @@ resource "github_repository_ruleset" "bot_branches" {
 
   conditions {
     ref_name {
-      # deploy-branches와 같은 함정이다. 끝의 `**`는 FNM_PATHNAME에서 `*`처럼 한 단계만 맞아 `bot/x/y`에 걸리지 않는다.
-      # 적용 범위는 GET /repos/ukyi-app/<저장소>/rules/branches/<이름을 URL 인코딩>으로 이름마다 확인한다.
-      include = ["refs/heads/bot/**", "refs/heads/bot/**/*"]
+      include = local.bot_refs
       exclude = []
     }
   }
@@ -324,7 +321,88 @@ resource "github_repository_ruleset" "bot_branches" {
     # 아예 돌지 않는다. 그래서 만들기 전에 plan에서 멈춘다.
     precondition {
       condition     = contains(local.writer_allowed_repos, each.key)
-      error_message = "writer_repos의 저장소가 homelab도 app-repos.json의 앱 저장소도 아니다. 오타이거나 writer를 설치하지 않는 저장소(템플릿)다. 설치 범위를 넓히려면 별도 승인(D-24)을 받는다."
+      error_message = "writer_repos의 저장소가 homelab도 app-repos.json의 앱 저장소도 아니거나 writer_blocked_repos에 있다. 오타이거나 writer가 쓰면 안 되는 저장소다. 설치 범위를 넓히려면 별도 승인(D-24)을 받는다."
     }
+  }
+}
+
+# F. ukyi-writer App의 울타리. 대상 저장소에서는 bot/ 밖의, 막는 저장소(writer_blocked_repos)에서는 모든 브랜치의 생성·갱신·삭제를
+# 막는다. ruleset에는 "이 App만 막기"가 없어 모두 막고 지나갈 신원을 적는다(locals.tf writer_fence_actors).
+# 설치 범위와 상관없이 org의 저장소 전부에 먼저 건다. 설치를 넓히는 순간 울타리 없는 저장소가 없게 하려는 것이다.
+# F가 막는 것은 브랜치 쓰기뿐이다. 이미 있는 두 브랜치 사이의 PR 만들기와 읽기는 막지 못해 현관 writer의 코드가 거절한다.
+# 함정: writer의 생성이 막히면 응답이 규칙을 말하지 않는 일반 문구(422 Reference update failed)다. 갱신·삭제는 규칙 위반이라고 온다.
+# 함정: 병합 뒤 브랜치 자동 삭제가 deletion 규칙에 막힐 수 있다(GitHub 문서). 막히면 병합된 브랜치가 남고, 지나가는 신원이 지운다.
+# prevent_destroy를 두지 않는 이유는 app-main과 같다. 앱을 목록에서 빼면 인스턴스를 지워야 한다.
+resource "github_repository_ruleset" "writer_fence" {
+  for_each = local.writer_fence_repos
+
+  repository  = each.key
+  name        = "writer-fence"
+  target      = "branch"
+  enforcement = "active"
+
+  conditions {
+    ref_name {
+      include = ["~ALL"]
+      exclude = contains(local.writer_blocked_repos, each.key) ? [] : local.bot_refs
+    }
+  }
+
+  dynamic "bypass_actors" {
+    for_each = local.writer_fence_actors[each.key]
+    content {
+      actor_id    = bypass_actors.value.id
+      actor_type  = bypass_actors.value.type
+      bypass_mode = "always"
+    }
+  }
+
+  rules {
+    creation = true
+    update   = true
+    deletion = true
+  }
+
+  lifecycle {
+    precondition {
+      condition     = length(setsubtract(local.writer_blocked_repos, local.writer_fence_repos)) == 0
+      error_message = "writer_blocked_repos에 app-repos.json에도 private_repos에도 없는 이름이 있다. 오타면 진짜 저장소의 bot/이 쓰기 App에 열린다."
+    }
+    precondition {
+      condition     = length(setsubtract(local.renovate_repos, local.writer_fence_repos)) == 0
+      error_message = "renovate_repos에 app-repos.json에도 private_repos에도 없는 이름이 있다. 오타면 진짜 저장소에서 Renovate의 브랜치 쓰기가 막힌다."
+    }
+  }
+}
+
+# 봇 저장소 main의 필수 검사. homelab의 main-checks와 같은 이유로 bypass가 없고 app-main과 나눈다. app-main에 넣으면 관리자 bypass가
+# 검사까지 건너뛴다. 검사 이름은 봇 저장소 build.yaml의 job build와 공용 app-build의 job test를 이은 것이다. 둘 중 하나의 이름이
+# 바뀌면 봇 저장소의 모든 PR이 오지 않는 검사를 기다린다. build / push와 build / deploy-pr은 PR에서 건너뛰므로 요구하지 않는다.
+resource "github_repository_ruleset" "bot_main_checks" {
+  repository  = local.bot_repo
+  name        = "main-checks"
+  target      = "branch"
+  enforcement = "active"
+
+  conditions {
+    ref_name {
+      include = ["refs/heads/main"]
+      exclude = []
+    }
+  }
+
+  rules {
+    required_status_checks {
+      strict_required_status_checks_policy = false
+      do_not_enforce_on_create             = false
+      required_check {
+        context        = "build / test"
+        integration_id = local.github_actions_app
+      }
+    }
+  }
+
+  lifecycle {
+    prevent_destroy = true
   }
 }
