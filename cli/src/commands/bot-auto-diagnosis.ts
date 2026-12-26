@@ -72,6 +72,15 @@ function failure(why: BotDiagnosisWhy, cmd: BotDiagnosisCommand): { message: str
   }
 }
 
+// 끝나는 시각 앞뒤에서는 봇이 꺼져 있다고 답했어도 지금도 그런지 모른다. 상태를 답하지 못했으므로 성공으로 끝내지 않는다.
+function ending(mode: BotDiagnosisView["mode"], until: string): { message: string; next: string } {
+  const near = `잠시 끄기가 끝나는 시각(${kstSeconds(until)}) 앞뒤 1분 안이라`;
+  return {
+    message: mode === "diagnose" ? `${near} 자동 진단이 이미 다시 켜졌을 수 있다` : `${near} 이미 끝났을 수 있다. ${NOT_USED}`,
+    next: `1분 뒤 다시 본다: ${SELF} status --apply`,
+  };
+}
+
 export default defineCommand({
   path: ["bot", "auto-diagnosis"],
   summary: "봇의 자동 진단 보기·잠시 끄기·다시 켜기",
@@ -92,10 +101,8 @@ export default defineCommand({
   async run(ctx, input) {
     const cmd = commandOf(input.args.action as string, input.args.duration);
     // 원인(파드, 결과 이름, 종료 코드)은 터미널 요약에서 빼고 --verbose·--json·파이프에만 싣는다.
-    const fail = ({ why, reason }: BotDiagnosisUnreached) => {
-      const f = failure(why, cmd);
-      return new CliError(ctx.summary ? f.message : `${f.message} [${reason}]`, f.next);
-    };
+    const error = (f: { message: string; next: string }, reason: string) => new CliError(ctx.summary ? f.message : `${f.message} [${reason}]`, f.next);
+    const fail = ({ why, reason }: BotDiagnosisUnreached) => error(failure(why, cmd), reason);
     // 실행 기록에 남는 파드. 실행도 이 파드에만 한다.
     let chosen = "";
     let seen: string | null = null;
@@ -113,6 +120,7 @@ export default defineCommand({
       async apply(w) {
         const r = w.bot.autoDiagnosis(cmd, chosen);
         if (r.state === "unreached") throw fail(r);
+        if (r.state === "ending") throw error(ending(r.mode, r.until), `until=${r.until}, exit 0`);
         const d = r.diagnosis;
         seen = `결과 ${r.result} (mode=${d.mode}, paused=${d.paused}, until=${d.until ?? "none"})`;
         if (d.paused) next = `${d.mode === "diagnose" ? "지금 다시 켜려면" : "잠시 끄기를 지금 풀려면"}: ${SELF} on --apply`;

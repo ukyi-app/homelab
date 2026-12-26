@@ -463,12 +463,21 @@ export function botWrite(exec: Exec, k8s: KubeRead, pollMs = 2_000): BotWrite {
       const until = answer.diagnosis.until;
       if (until !== null) {
         const end = Date.parse(until);
-        // 봇도 끝나는 시각이 지금보다 뒤일 때만 꺼진 것으로 본다(같은 때면 켜진 것이다).
-        if (end <= after) return unreached("expired", `until=${until}, exit 0`);
+        // 봇은 자기 시계로 끝나는 시각이 지금보다 뒤일 때만 꺼진 것으로 본다(같은 때면 켜진 것이다).
         if (cmd.action === "off") {
+          // 시계 차이를 봐주지 않는다: 1분 끄기의 지난 답은 기간 검사를 통과할 수 있어 여기서만 걸린다.
+          if (end <= after) return unreached("expired", `until=${until}, exit 0`);
           const length = botPauseMinutes(cmd.duration)! * 60_000;
-          // 봇은 끝나는 시각의 1초 아래를 버린다.
-          if (end < before + length - 1_000 - DIAGNOSIS_CLOCK_SKEW_MS || end > after + length + DIAGNOSIS_CLOCK_SKEW_MS) return unreached("wrong-until", `until=${until}, exit 0`);
+          // 봇은 끝나는 시각의 1초 아래를 버리므로 가장 이른 때도 같은 방식으로 버린다.
+          const earliest = Math.floor((before + length - DIAGNOSIS_CLOCK_SKEW_MS) / 1_000) * 1_000;
+          if (end < earliest || end > after + length + DIAGNOSIS_CLOCK_SKEW_MS) return unreached("wrong-until", `until=${until}, exit 0`);
+          // 끄기는 초 아래를 버린 만큼 짧아져 요청보다 1초 가까이 일찍 끝날 수 있다. 답이 그만큼 걸렸으면 그사이 다시 켜졌을 수 있다.
+          // 끝나는 시각이 받은 때보다 시계 차이 허용 폭 넘게 뒤면 봇의 시계가 가장 빨라도 아직 꺼져 있다.
+          if (after - before >= length - 1_000 && end <= after + DIAGNOSIS_CLOCK_SKEW_MS) return unreached("timeout", `until=${until}, exit 0`);
+        } else {
+          if (end <= after - DIAGNOSIS_CLOCK_SKEW_MS) return unreached("expired", `until=${until}, exit 0`);
+          // 이 폭 안에서는 봇의 시계로 이미 끝났는지 아직인지 이 기기의 시계로 가를 수 없다.
+          if (end <= after + DIAGNOSIS_CLOCK_SKEW_MS) return { state: "ending", mode: answer.diagnosis.mode, until };
         }
       }
       return { state: "answered", ...answer };

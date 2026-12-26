@@ -242,7 +242,11 @@ export type BotDiagnosisResult = "diagnosis_status" | "diagnosis_paused" | "diag
 // reason은 자세히 보기에만 보일 원인이다. 단계, 종류, 종료 코드와 검사한 값만 있고 외부 오류의 원문은 없다.
 export type BotDiagnosisWhy = "no-pod" | "many-pods" | "no-cluster" | "pod-changed" | "old-image" | "unreadable" | "failed" | "timeout" | "no-answer" | "expired" | "wrong-until";
 export type BotDiagnosisUnreached = { state: "unreached"; why: BotDiagnosisWhy; reason: string };
-export type BotDiagnosisOutcome = { state: "answered"; result: BotDiagnosisResult; diagnosis: BotDiagnosisView } | BotDiagnosisUnreached;
+// ending은 보기에서만 나온다: 봇은 꺼져 있다고 답했지만 끝나는 시각이 두 시계의 허용 차이 안이라 이미 다시 켜졌을 수 있다.
+export type BotDiagnosisOutcome =
+  | { state: "answered"; result: BotDiagnosisResult; diagnosis: BotDiagnosisView }
+  | { state: "ending"; mode: BotDiagnosisView["mode"]; until: string }
+  | BotDiagnosisUnreached;
 // 현관 정지 원장의 지금 상태(봇 admin.ts StopView, olive-stop 결과에만 있다). stopped는 released가 아닌 모든 단계다(풀기 준비 중은 아직 정지).
 export type BotStopPhase = "stop_prepared" | "stopped" | "release_prepared" | "released";
 export type BotStopView = { state: "absent" } | { state: "recorded"; generation: number; phase: BotStopPhase; stopped: boolean };
