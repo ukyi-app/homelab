@@ -2059,6 +2059,7 @@ function clusterWiringTests(base: OliveInput): string[] {
     ["diagnosis", { cluster: { olive: { diagnosis: "false" } } }],
     ["sessionBody", { cluster: { olive: { sessionBody: "false" } } }],
     ["sessionTarget", { cluster: { olive: { sessionTarget: "false" } } }],
+    ["authorBodyTools", { cluster: { olive: { authorBodyTools: "false" } } }],
   ] as const) {
     const vfile = join(dir, `${path}.json`);
     writeFileSync(vfile, JSON.stringify(overlay));
@@ -4252,7 +4253,9 @@ export function checkSessionPod(
     const mountAt = (c: any, v: string) => (c?.volumeMounts ?? []).filter((m: any) => m?.name === v).map((m: any) => m?.mountPath);
     if (!same(mountAt(control, SESSION_HC_MOUNT.volume), [SESSION_HC_MOUNT.dir])) push(cw(control), `${SESSION_HC_MOUNT.volume}이 ${SESSION_HC_MOUNT.dir}에 붙지 않았다(${show(mountAt(control, SESSION_HC_MOUNT.volume))})`);
     if (!same(mountAt(body, SESSION_CLAUDE_MOUNT.volume), [SESSION_CLAUDE_MOUNT.dir])) push(cw(body), `${SESSION_CLAUDE_MOUNT.volume}이 ${SESSION_CLAUDE_MOUNT.dir}에 붙지 않았다(${show(mountAt(body, SESSION_CLAUDE_MOUNT.volume))})`);
-    if (!Array.isArray(body.command) || body.command.length !== 5 || body.command[3] !== SESSION_CLAUDE_MOUNT.bin) push(cw(body), `본체 command(${show(body.command)})의 Claude 실행 파일이 fetch가 대조한 ${SESSION_CLAUDE_MOUNT.bin}가 아니다(본체 init 인자 넷의 셋째)`);
+    const bodyTools = get("author.bodyTools") === true;
+    const wantBodyCommand = [get("session.body.initPath"), "/run/olive/relay", "/b", SESSION_CLAUDE_MOUNT.bin, String(SESSION_CONTROL_UID), ...(bodyTools ? ["author"] : [])];
+    if (!same(body.command, wantBodyCommand)) push(cw(body), `본체 command(${show(body.command)})가 ${show(wantBodyCommand)}와 다르다. 셋째 인자는 fetch가 대조한 Claude 실행 파일이고, 다섯째 author는 본체의 변경 도구(author.bodyTools)를 켠 렌더에만 있다`);
     if (body.args !== undefined) push(cw(body), `본체 args(${show(body.args)})를 두지 않는다. 본체 init의 인자는 command가 다 준다`);
     // 감독 공개 키: 제어의 OLIVE_TRUST_DIR에 붙은 ConfigMap 볼륨을 따라가 그 폴더의 supervisor-signing.pub이 값 supervisor.signingKey.publicKeyPem인지 본다.
     const supKey = get?.("supervisor.signingKey.publicKeyPem");
@@ -5359,6 +5362,8 @@ function authorTests(base: OliveInput): string[] {
     ["deadline-short", { author: { limits: { assignDeadlineMs: 2400000 } } }, "author.limits.assignDeadlineMs must be greater than 2400000"],
     ["tokens-zero", { author: { limits: { runTokens: 0 } } }, "/author/limits/runTokens"],
     ["tokens-ten-digits", { author: { limits: { runTokens: 1000000000 } } }, "/author/limits/runTokens"],
+    ["body-no-author", { author: { enabled: false, bodyTools: true } }, "author.bodyTools needs author.enabled"],
+    ["body-no-session", { author: { bodyTools: true } }, "author.bodyTools needs session.enabled"],
     ["other-revision", { author: { profileRevision: "other-1" } }, "roleProfiles.code_author.revision is other-1 but diagnosis.profileRevision is ci-profile"],
     ["no-relay-digest", { author: { relay: { image: { digest: "" } } } }, "author.relay.image.digest is required when author.enabled is true"],
     ["no-account", { author: { relay: { account: "" } } }, "author.relay.account is required when author.enabled is true"],
@@ -5397,6 +5402,7 @@ function authorTests(base: OliveInput): string[] {
     (podSpec(docs.find((d) => own(d) && d.obj.kind === "Deployment" && nsOf(d) === ns && d.obj.metadata?.name === name)?.obj)?.containers ?? []).find((x: any) => x?.name === container);
   const supervisorOf = (docs: Doc[], own: (d: Doc) => boolean) => containerOf(docs, own, "olive-control", "supervisor", SUPERVISOR_CONTAINER);
   const supervisorEnv = (docs: Doc[], own: (d: Doc) => boolean, name: string) => envOf(supervisorOf(docs, own), name)[0];
+  const bodyCommand = (docs: Doc[], own: (d: Doc) => boolean) => containerOf(docs, own, "olive-session", "session", SESSION_BODY)?.command;
   const rootCases: [string, (docs: Doc[], own: (d: Doc) => boolean, c: string) => boolean, [string, string][]][] = [
     [
       "중계의 구독 토큰 ExternalSecret을 작성 ns에 복사",
@@ -5478,6 +5484,14 @@ function authorTests(base: OliveInput): string[] {
       },
       [["olive-supervisor-env", '빠짐 ["OLIVE_AUTHOR_RUN_TOKENS"]']],
     ],
+    [
+      "본체의 변경 도구를 끈 렌더의 본체에 다섯째 인자",
+      (docs, own) => {
+        const command = bodyCommand(docs, own);
+        return Array.isArray(command) && command.push("author") > 0;
+      },
+      [[SESSION_RULE, "본체 command("]],
+    ],
   ];
   bad.push(...imageOverrideTests(base, true).map((m) => `작성 실행기까지 켠 vm: ${m}`));
   for (const c of clusterNames()) {
@@ -5510,17 +5524,24 @@ function authorTests(base: OliveInput): string[] {
       const hits = checked(r.docs, docs);
       if (hits.length !== want.length || !want.every(([rule, m]) => hits.filter((v) => v.rule === rule && v.message.includes(m)).length === 1)) bad.push(`${label} ${name}: 기대 ${JSON.stringify(want)}, 실제 ${JSON.stringify(hits.map(fmt))}`);
     }
+    const own = (d: Doc) => sourceOf(d.origin).cluster === c && sourceOf(d.origin).path === OLIVE_CHART;
+    const command = ["/opt/olive/olive-body-init", "/run/olive/relay", "/b", "/opt/claude/claude", "65532"];
     // 작성을 켠 채 다른 스위치를 바꾸는 PR. 다른 스위치의 클러스터 값 짝은 값 파일과 달라 뺀다.
-    for (const [name, cluster] of [
-      ["작업자 실행기는 진단만 켬", { olive: { ...olive, workerExecutors: ["diagnosis"] } }],
-      ["복구 스위치를 끔", { olive, restore: { externalSecrets: false } }],
-    ] as [string, NonNullable<RootOverlay["cluster"]>][]) {
+    const session = { sessionEgress: true, session: true };
+    for (const [name, cluster, wantCommand] of [
+      ["작업자 실행기는 진단만 켬", { olive: { ...olive, ...session, workerExecutors: ["diagnosis"] } }, command],
+      ["복구 스위치를 끔", { olive: { ...olive, ...session }, restore: { externalSecrets: false } }, command],
+      ["본체의 변경 도구까지 켬", { olive: { ...olive, ...session, authorBodyTools: true } }, [...command, "author"]],
+    ] as [string, NonNullable<RootOverlay["cluster"]>, string[]][]) {
       const v = renderAll({ ...authorOffOptions(base), clusterOverlay: { [c]: { cluster } }, fill });
       const hits = v.violations.length > 0 ? v.violations : checked(v.docs).filter((x) => x.rule === AUTHOR_RULE || !isClusterValuePair(x));
       if (hits.length > 0) bad.push(`${label} ${name}: 위반이 없어야 한다: ${hits.map(fmt).join("; ")}`);
+      else if (!same(bodyCommand(v.docs, own), wantCommand)) bad.push(`${label} ${name}: 본체 command가 ${show(bodyCommand(v.docs, own))}다(기대 ${show(wantCommand)})`);
     }
     for (const [name, over, match] of [
       ["no-diagnosis", { ...olive, diagnosis: false }, "cluster.olive.author는 cluster.olive.diagnosis가 true일 때만 켠다"],
+      ["body-no-author", { author: false, authorBodyTools: true }, "cluster.olive.authorBodyTools는 cluster.olive.author·session이 모두 true일 때만 켠다"],
+      ["body-no-session", { ...olive, session: false, sessionBody: false, sessionTarget: false, authorBodyTools: true }, "cluster.olive.authorBodyTools는 cluster.olive.author·session이 모두 true일 때만 켠다"],
     ] as const) {
       const f = join(dir, `root-${c}-${name}.json`);
       writeFileSync(f, JSON.stringify({ cluster: { olive: over } }));

@@ -1121,6 +1121,23 @@ true
 {{- end -}}
 {{- end }}
 
+{{/*
+본체 init의 다섯째 인자(values.yaml author.bodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독이 작성을 받지 않는데 본체만 켜면
+변경을 맡길 수 있다고 말하고 늘 거절당하므로 멈춘다. 세션 파드가 없으면 이 값을 받을 곳이 없다. 감독 템플릿도 이 검사를 부른다: 세션을 끈
+렌더에는 세션 템플릿의 본문이 돌지 않는다.
+*/}}
+{{- define "olive.author.bodyTools" -}}
+{{- if .Values.author.bodyTools -}}
+{{- if not .Values.author.enabled -}}
+{{- fail "author.bodyTools needs author.enabled (a body that offers code changes is always refused by a supervisor without them)" -}}
+{{- end -}}
+{{- if not .Values.session.enabled -}}
+{{- fail "author.bodyTools needs session.enabled (it is an argument of the body init in the session pod)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
 {{/* 작성 실행기 한 줄(role code_author). targets.yaml에 있으면 그 줄, 없으면 author-target.yaml의 줄이다. 하나가 아니면 렌더를 멈춘다. */}}
 {{- define "olive.authorTarget" -}}
 {{- $rows := list -}}
