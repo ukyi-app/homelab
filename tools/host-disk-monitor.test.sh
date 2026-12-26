@@ -382,7 +382,7 @@ done <<<"$inner"
 is "안쪽 시험의 수" "$(grep -c '^ok   ' <<<"$inner" || true)" 13
 
 # --------------------------------------------------------------------------- 가짜 명령
-# 상태는 STUB_STATE 아래 파일이다. enabled·active: systemctl 답, start_fail: 있으면 start 실패, prom: start가 결과 파일로 복사할 내용.
+# 상태는 STUB_STATE 아래 파일이다. enabled·active: 타이머에 대한 systemctl 답, service: 서비스의 is-failed 답, start_fail: 있으면 start 실패, prom: start가 결과 파일로 복사할 내용.
 STUB="$TMP/stub"
 mkdir -p "$STUB"
 cat >"$STUB/systemctl" <<'EOF'
@@ -391,6 +391,7 @@ echo "systemctl $*" >>"$STUB_LOG"
 case "$1" in
   is-enabled) cat "$STUB_STATE/enabled"; [ "$(cat "$STUB_STATE/enabled")" = enabled ] ;;
   is-active) cat "$STUB_STATE/active"; [ "$(cat "$STUB_STATE/active")" = active ] ;;
+  is-failed) [ "$2" = homelab-disk-monitor.service ] || exit 9; cat "$STUB_STATE/service"; [ "$(cat "$STUB_STATE/service")" = failed ] ;;
   daemon-reload | enable) ;;
   start)
     [ ! -e "$STUB_STATE/start_fail" ] || exit 1
@@ -418,6 +419,7 @@ new_case() {
   : >"$d/log"
   echo enabled >"$d/state/enabled"
   echo active >"$d/state/active"
+  echo inactive >"$d/state/service"
   prom 1 0 >"$d/state/prom"
   printf '%s' "$d"
 }
@@ -543,6 +545,15 @@ echo disabled >"$D/state/enabled"
 run_verify "$D"
 expect "verify: 타이머가 꺼져 있으면 실패" "$D" rc:1 "out:enabled·active가 아니다(disabled"
 
+# 타이머도 결과 파일도 멀쩡해 보이는 채로 마지막 실행만 실패한 경우다.
+D="$(installed v-service)"
+echo failed >"$D/state/service"
+run_verify "$D"
+expect "verify: 마지막 실행이 실패했으면 실패" "$D" rc:1 "out:homelab-disk-monitor.service의 마지막 실행이 실패했다" "out:결과가 최근 것이고 실패가 없다"
+: >"$D/state/service"
+run_verify "$D"
+expect "verify: 서비스 상태를 못 읽으면 통과가 아니다" "$D" rc:1 "out:homelab-disk-monitor.service의 상태를 읽지 못했다"
+
 D="$(installed v-drift)"
 printf '# 손으로 고침\n' >>"$D/lib/collect.py"
 run_verify "$D"
@@ -557,6 +568,11 @@ D="$(installed v-nobytes)"
 grep -v '^homelab_disk_group_bytes' "$D/state/prom" >"$D/data/out/disk_usage.prom"
 run_verify "$D"
 expect "verify: 잰 묶음이 하나도 없으면 실패" "$D" rc:1 "out:크기를 잰 묶음이 하나도 없다"
+
+D="$(installed v-nosuccess)"
+grep -v '^homelab_disk_group_success' "$D/state/prom" >"$D/data/out/disk_usage.prom"
+run_verify "$D"
+expect "verify: 성공 여부를 적은 줄이 없으면 실패" "$D" rc:1 "out:성공 여부를 적은 줄이 없다" "!out:크기를 잰 묶음이 하나도 없다"
 
 # 결과 파일은 수집기 계정이 쓴다. 그 계정이 쓴 글자가 root로 도는 install·verify의 터미널을 조작하면 안 된다.
 D="$(installed v-ctrl)"

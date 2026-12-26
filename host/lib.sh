@@ -117,7 +117,7 @@ EGRESS_UNIT="/etc/systemd/system/${EGRESS_UNIT_NAME}"
   DISK_MONITOR_TIMER=homelab-disk-monitor.timer
   DISK_MONITOR_FILE_OWNER=0:0
   DISK_MONITOR_PYTHON=/usr/bin/python3
-  # 타이머 6시간의 두 배와 한 번 재는 시간. 넘으면 타이머가 멈춘 것이다.
+  # 타이머 6시간의 두 배와 한 번 재는 시간. 넘으면 타이머가 멈췄거나 두 번 잇달아 결과를 쓰지 못한 것이다.
   DISK_MONITOR_MAX_AGE=46800
 }
 # 하드웨어 감시(install.sh --watchdog). 모듈 이름과 초는 host/watchdog/의 두 파일에도 글자로 있고 install.sh가 대조한다.
@@ -450,6 +450,8 @@ disk_monitor_output_problems() {
   fi
   textfile_age_problem "$DISK_MONITOR_PROM" homelab_disk_collect_timestamp_seconds "$DISK_MONITOR_MAX_AGE" "$DISK_MONITOR_SERVICE" "$DISK_MONITOR_TIMER"
   grep -q '^homelab_disk_group_bytes{' "$DISK_MONITOR_PROM" || printf '크기를 잰 묶음이 하나도 없다. journalctl -u %s\n' "$DISK_MONITOR_SERVICE"
+  # 아래는 0인 줄만 찾는다. 성공 여부를 적은 줄이 아예 없으면 실패도 없는 것으로 보인다.
+  grep -q '^homelab_disk_group_success{' "$DISK_MONITOR_PROM" || printf '성공 여부를 적은 줄이 없다. journalctl -u %s\n' "$DISK_MONITOR_SERVICE"
   # 수집기 계정이 쓴 글자를 운영자 터미널에 그대로 내지 않는다.
   failed="$(sed -n 's/^homelab_disk_group_success{name="\([^"]*\)"} 0$/\1/p' "$DISK_MONITOR_PROM" \
     | LC_ALL=C sed '/^[a-z0-9-]\{1,63\}$/!s/.*/(이름 형식 밖)/')"

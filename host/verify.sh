@@ -10,7 +10,7 @@
 #               파일 소유·모드, 표식 형식. BULK_SSD_LABEL이 빈 클러스터는 건너뜀), 현관 원문 폴더(두 폴더 소유·모드, 서로 다른
 #               장치, 표식 역할·형식. FRONT_RAW_HOST_DIR가 빈 클러스터는 건너뜀), 샌드박스 프로필(containerd 판,
 #               호스트 조건, 깔린 파일 소유·모드·해시, AppArmor enforce 적재), 작업 레인 볼륨(유닛, 마운트 원본·ext4·rw·크기,
-#               이미지 크기·할당·UUID, data 소유·모드), 폴더 묶음 크기 수집(유닛·수집기 파일, 타이머, 마지막 결과), 하드웨어 감시(유닛·설정 파일, enabled, 장치 드라이버·켜짐·시간.
+#               이미지 크기·할당·UUID, data 소유·모드), 폴더 묶음 크기 수집(유닛·수집기 파일, 타이머, 마지막 실행과 결과), 하드웨어 감시(유닛·설정 파일, enabled, 장치 드라이버·켜짐·시간.
 #               HW_WATCHDOG=false인 클러스터는 건너뜀), kubeconfig 권한.
 #   --identity  정체성만 본다. 파괴 명령(삭제, 복구, 제거) 앞에서 대상 클러스터를 확인할 때 쓴다.
 #
@@ -351,7 +351,7 @@ check_tls_monitor() {
 
 # 폴더 묶음 크기 수집(install.sh --disk-monitor). 결과 파일은 누구나 읽어 sudo가 필요 없다.
 check_disk_monitor() {
-  local src dest en act p
+  local src dest en act run p
   while IFS=$'\t' read -r src dest _; do
     if cmp -s "$src" "$dest"; then
       ok "${dest}가 Git과 같다"
@@ -366,6 +366,13 @@ check_disk_monitor() {
   else
     bad "${DISK_MONITOR_TIMER}가 enabled·active가 아니다(${en:-없음}, ${act:-없음})"
   fi
+  # 실행이 실패해도 타이머는 active이고 앞 실행의 결과 파일이 남는다.
+  run="$(systemctl is-failed "$DISK_MONITOR_SERVICE" 2>/dev/null || true)"
+  case "$run" in
+    failed) bad "${DISK_MONITOR_SERVICE}의 마지막 실행이 실패했다. journalctl -u ${DISK_MONITOR_SERVICE}" ;;
+    "") bad "${DISK_MONITOR_SERVICE}의 상태를 읽지 못했다" ;;
+    *) ok "${DISK_MONITOR_SERVICE}가 실패 상태가 아니다(${run})" ;;
+  esac
   p="$(disk_monitor_output_problems)"
   if [ -z "$p" ]; then
     ok "폴더 묶음 크기 결과가 최근 것이고 실패가 없다"
