@@ -149,16 +149,21 @@ const WRITE_UNKNOWN_DETAILS: readonly string[] = ["closed", "too_long", "malform
 // 진입점의 사유 낱말(olive protocol.ts의 REFUSED_REASONS·UNKNOWN_REASONS, client.ts의 AskOutcome). malformed는 두 갈래에 있어
 // 낱말만으로는 거절인지 답을 받지 못한 것인지 모른다. 그래서 갈래는 stderr 줄의 머리로 가른다.
 const REASON_WORDS: Record<OliveAdminReason["kind"], readonly string[]> = {
-  refused: ["malformed", "unknown_command", "busy", "disabled", "not_alive", "stopped", "intake_closed", "owner_inactive", "limit", "late", "conflict", "invariant_violation", "ledger_refused", "pod_started_later", "state_changed",
-    "account_unknown", "account_not_registered", "account_disabled", "method_not_allowed", "credits_disabled", "not_in_order", "method_locked", "account_waiting", "clock_behind", "duration_out_of_range", "unlock_subscription_only"],
+  refused: ["malformed", "unknown_command", "busy", "disabled", "not_alive", "stopped", "intake_closed", "owner_inactive", "limit", "late", "conflict", "invariant_violation", "ledger_refused", "pod_started_later", "state_changed"],
   unreached: ["no_socket", "not_listening", "connect_failed"],
   "no-reply": ["timeout", "closed", "too_long", "malformed", "write_failed", "clock"],
   unknown: ["restore_not_done", "ledger_unreadable", "stop_unrecorded", "clock_unavailable", "out_of_range", "read_threw", "random_unavailable", "write_unknown"],
 };
+// 계정 명령만 받는 거절 낱말. 다른 명령의 답에 오면 사유로 읽지 않는다: 자리 풀기는 읽은 거절을 "적힌 것 없음"으로 단정하므로, 그 명령이 낼 수
+// 없는 낱말까지 읽으면 적혔을 수 있는 쓰기를 적히지 않았다고 말하게 된다.
+const ACCOUNT_REFUSALS: readonly string[] = [
+  "account_unknown", "account_not_registered", "account_disabled", "method_not_allowed", "credits_disabled", "not_in_order", "method_locked", "account_waiting", "clock_behind", "duration_out_of_range", "unlock_subscription_only",
+];
 // 진입점(olive client.ts exitFor)이 0이 아닐 때 stderr에 쓰는 한 줄. 문구가 바뀌면 사유는 null이 되고 종료 코드만으로 말한다.
 // 자리 풀기와 계정은 낱말 뒤에 :<detail>이 붙을 수 있다(ledger_refused:<장부의 거절 이름>, write_unknown:<까닭>).
 const REFUSED_LINE = /^olive admin: 감독이 요청을 거절했다\(([a-z_]+)(?::([a-z_]+))?\)$/;
-const UNKNOWN_LINE = /^olive admin: (?:상태|시험 작업|자리 목록|자리 풀기|계정) 모름: ([^()]*)\(([a-z_]+)(?::([a-z_]+))?\)$/;
+const UNKNOWN_LINE = /^olive admin: (?:상태|시험 작업|자리 목록|자리 풀기) 모름: ([^()]*)\(([a-z_]+)(?::([a-z_]+))?\)$/;
+const ACCOUNT_UNKNOWN_LINE = /^olive admin: 계정 모름: ([^()]*)\(([a-z_]+)(?::([a-z_]+))?\)$/;
 const UNREACHED_HEAD = "감독에 닿지 못했다";
 const NO_REPLY_HEAD = "감독의 답을 받지 못했다";
 // 진입점의 종료 코드: 0 완료, 1 실패, 3 복원 전(모름), 64 사용법. 3은 restore_not_done만 낸다.
@@ -318,13 +323,14 @@ function remoteCode(r: ExecResult): number | null {
 
 // 사유는 stderr가 진입점의 한 줄과 kubectl의 끝 줄, 꼭 두 줄일 때만 읽는다. 앞에 다른 줄이 있거나 잘렸으면 null이다.
 // 낱말은 그 갈래의 닫힌 목록에 있고 코드와 맞아야 한다(3은 restore_not_done뿐, 나머지는 1).
-function reasonOf(r: ExecResult, code: number): OliveAdminReason | null {
+// account: 계정 명령의 답인가. 주어와 거절 낱말의 목록이 그에 따라 갈린다.
+function reasonOf(r: ExecResult, code: number, account: boolean): OliveAdminReason | null {
   const lines = r.stderr.split("\n");
   if (lines.length !== 2 || lines[1] !== `command terminated with exit code ${code}`) return null;
   const line = lines[0] as string;
   let reason: OliveAdminReason | null = null;
   const refused = REFUSED_LINE.exec(line);
-  const unknown = UNKNOWN_LINE.exec(line);
+  const unknown = (account ? ACCOUNT_UNKNOWN_LINE : UNKNOWN_LINE).exec(line);
   let detail: string | undefined;
   if (refused) {
     reason = { kind: "refused", word: refused[1] as string };
@@ -335,7 +341,8 @@ function reasonOf(r: ExecResult, code: number): OliveAdminReason | null {
     reason = { kind, word: unknown[2] as string };
     detail = unknown[3];
   }
-  if (reason === null || !REASON_WORDS[reason.kind].includes(reason.word)) return null;
+  if (reason === null) return null;
+  if (!REASON_WORDS[reason.kind].includes(reason.word) && !(account && reason.kind === "refused" && ACCOUNT_REFUSALS.includes(reason.word))) return null;
   // detail은 두 자리에서만 닫힌 목록의 값으로 받는다. 그 밖에 붙은 detail은 모르는 꼴이다.
   if (detail !== undefined) {
     const known = (reason.kind === "refused" && reason.word === "ledger_refused" && OLIVE_LEDGER_REFUSALS.includes(detail)) || (reason.kind === "unknown" && reason.word === "write_unknown" && WRITE_UNKNOWN_DETAILS.includes(detail));
@@ -346,7 +353,7 @@ function reasonOf(r: ExecResult, code: number): OliveAdminReason | null {
   return wants === code ? reason : null;
 }
 
-const exitOf = (pod: string, r: ExecResult, code: number): OliveAdminExit => ({ state: "exit", pod, code, reason: reasonOf(r, code) });
+const exitOf = (pod: string, r: ExecResult, code: number, account = false): OliveAdminExit => ({ state: "exit", pod, code, reason: reasonOf(r, code, account) });
 
 const MEMBER = /[ \t\r]*("(?:[^"\\]|\\.)*")[ \t\r]*:[ \t\r]*(?:"(?:[^"\\]|\\.)*"|true|false|0|[1-9][0-9]*)[ \t\r]*([,}])/y;
 
@@ -892,7 +899,7 @@ export function oliveAdminWrite(exec: Exec, readExec: Exec, alive: () => void): 
       const r = exec(adminArgv(target.pod, args), { timeoutMs: EXEC_TIMEOUT_MS });
       if (timedOut(r)) return { state: "unknown", pod: target.pod };
       const code = remoteCode(r);
-      if (code !== null) return exitOf(target.pod, r, code);
+      if (code !== null) return exitOf(target.pod, r, code, true);
       const answered = r.code === 0 ? accountAnswer(call, target.pod, r.stdout) : null;
       return answered ?? { state: "unknown", pod: target.pod };
     },
