@@ -15,7 +15,7 @@ infisical:
 # 작업자 실행기의 init(olive-init)도 이 이미지다. 이 이미지에 든 대리(/opt/olive/olive-agent)를 역할 컨테이너에 놓는다(D-103).
 image:
   repository: ghcr.io/ukyi-app/olive
-  digest: sha256:d2dbdb8113b93f76e9f25465226af0dc06fa859c10cc42c6edeea3305e740f2b
+  digest: sha256:00b8e3acbcb982929a521ab537b6d0d2ede2fc1f70af8c326c34119f4f7c9e1e
 
 # 작업자 실행기 역할 컨테이너의 이미지(D-103 역할별 이미지). 키는 v1 역할 이름(targets.yaml role)이다. 대상 id가 아니다.
 # 출처(누가 빌드하고 서명을 어떻게 확인하는지)는 정하지 않았다. 빈 값이면 렌더가 실패한다(templates/_helpers.tpl olive.roleImage).
@@ -371,7 +371,7 @@ sessionEgress:
 #   body.image: 본체 이미지(D-256, ukyi-app/olive images/body/Containerfile). 관리 설정은 그 이미지 안의 /etc/claude-code에 있다.
 #     ukyi-app/olive main 빌드의 body job이 GHCR ghcr.io/ukyi-app/olive-body에 올린 digest만 쓰고 사람 PR로만 바꾼다(image와 같은 이유).
 #     olive 이미지(image.digest)와 다른 olive 커밋의 빌드여도 되지만, 세션 실행기(제어)와 본체 init·MCP 연결기(본체)가 코드 상수로 나눠 가진
-#     약속(중계 폴더 경로, 자격·도구 소켓, 도구 이름·봉투·오류 이름, init 인자 넷, 이미지 안 경로)이 두 커밋에서 같아야 한다(ukyi-app/olive
+#     약속(중계 폴더 경로, 자격·도구 소켓, 도구 이름·봉투·오류 이름, 턴 보고, init 인자 넷, 이미지 안 경로)이 두 커밋에서 같아야 한다(ukyi-app/olive
 #     README "본체 이미지"). 하나라도 다르면 두 digest를 같은 커밋의 빌드로 함께 바꾼다. CI는 이 맞물림을 보지 못하므로 digest를 바꾸는 PR이 대조한다.
 #     경로·소켓 이름의 원천은 ukyi-app/olive src/session/relay-layout.ts, 도구 이름·봉투·오류 이름의 원천은 src/session/tool-wire.ts다.
 #     함정: 그 자리에 ConfigMap 등을 붙이면 이미지의 관리 설정이 가려진다. CI가 /etc/claude-code 마운트를 거절한다.
@@ -400,7 +400,7 @@ sessionEgress:
 # CI(olive-session-pod)가 OLIVE_TARGETS의 세션 줄 수를 그 값과 대조한다(켬이면 정확히 하나, 끔이면 0).
 session:
   enabled: false
-  profileRevision: session-8
+  profileRevision: session-9
   bodyPort: "off"
   supervisorTarget: false
   resources:
@@ -444,7 +444,7 @@ session:
   body:
     image:
       repository: ghcr.io/ukyi-app/olive-body
-      digest: sha256:5a442a68d844927666cd7347edbfbd71e14bae52e384295e3e07f3012b564210
+      digest: sha256:b0791da93a3f13310c9c21a6dafb1e6c1f179ed28fd9878166468faa15c44940
     initPath: /opt/olive/olive-body-init
     resources:
       requests:
@@ -552,8 +552,8 @@ diagnosis:
   enabled: false
   image:
     repository: ghcr.io/ukyi-app/olive-diagnosis
-    digest: sha256:671e0a1c39a389790b4d75e169920010f6b2e80c7fd1f2e5285375b7e8027b98
-  profileRevision: diagnosis-3
+    digest: sha256:8c59ee89b51774eac22c5e60602e8fdd1ce4adeab8dc6c2fd2b63cdc70184c5f
+  profileRevision: diagnosis-4
   limits:
     programMs: 300000
     assignDeadlineMs: 420000
