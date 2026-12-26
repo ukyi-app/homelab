@@ -1,0 +1,22 @@
+# 대조군: 작성 판을 비워 둔 채 진단의 판을 올린다. 진단을 끈 클러스터에는 작성 판이 없어 견줄 것이 없다.
+want: []
+before:
+  chart:
+    diagnosis:
+      profileRevision: diagnosis-a
+    author:
+      profileRevision: ""
+      image:
+        digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  prod:
+    cluster:
+      olive:
+        diagnosis: false
+        workerExecutors: false
+after:
+  chart:
+    diagnosis:
+      profileRevision: diagnosis-b
+    author:
+      image:
+        digest: sha256:2222222222222222222222222222222222222222222222222222222222222222

@@ -9,13 +9,30 @@ import { helmTemplate, loadValues, mergeValues } from "./render";
 const CHART_VALUES = "platform/olive/values.yaml";
 const ROOT_CHART = "platform/root";
 
-// 함께 바뀌어야 하는 차트 값의 짝.
-const PAIRS = [
-  { name: "세션 본체 이미지", digest: "session.body.image.digest", revision: "session.profileRevision" },
-  { name: "진단 이미지", digest: "diagnosis.image.digest", revision: "diagnosis.profileRevision" },
-  // 작성 실행기는 자기 판이 비면 진단의 판을 쓴다(platform/olive/values.yaml author.profileRevision).
-  { name: "작성 이미지", digest: "author.image.digest", revision: "diagnosis.profileRevision" },
-] as const;
+// 함께 바뀌어야 하는 차트 값의 짝. revision은 그 이미지가 실제로 쓰는 판이고, 그 값으로는 판이 정해지지 않으면 undefined다. reads는 revision이 읽는 칸이다.
+type Revision = { path: string; value: string };
+type Pair = { name: string; digest: string; reads: Record<string, "string" | "boolean">; revision: (v: Values, where: string) => Revision | undefined };
+const own = (path: string): Pick<Pair, "reads" | "revision"> => ({ reads: { [path]: "string" }, revision: (v) => ({ path, value: text(at(v, path)) }) });
+const PAIRS: Pair[] = [
+  { name: "세션 본체 이미지", digest: "session.body.image.digest", ...own("session.profileRevision") },
+  { name: "진단 이미지", digest: "diagnosis.image.digest", ...own("diagnosis.profileRevision") },
+  {
+    name: "작성 이미지",
+    digest: "author.image.digest",
+    reads: { "author.profileRevision": "string", "diagnosis.profileRevision": "string", "diagnosis.enabled": "boolean" },
+    // 차트 공용 값에는 진단의 켬이 없다(클러스터 값이 켠다). 그 값 그대로 보면 판이 늘 비어, 진단을 켠 것으로 보고 견준다.
+    revision: (v, where) => authorRevision(where === CHART_VALUES ? mergeValues(v, { diagnosis: { enabled: true } }) : v),
+  },
+];
+
+// 작성 실행기의 판. 차트 helper olive.author.profile과 같은 차례다(tools/ci/olive.ts authorTests가 렌더된 프로필과 견준다). undefined면 차트가 렌더를 멈춘다.
+export function authorRevision(v: Values): Revision | undefined {
+  const pick = (path: string) => ({ path, value: text(at(v, path)) });
+  const mine = pick("author.profileRevision");
+  if (mine.value !== "") return mine;
+  const shared = pick("diagnosis.profileRevision");
+  return at(v, "diagnosis.enabled") === true && shared.value !== "" ? shared : undefined;
+}
 
 // 위반을 경고로만 알리는 클러스터 값 파일. 시험 클러스터만의 판은 cluster.olive.profileRevisions로 올린다. 빠뜨려도 닿는 것은 그 클러스터의
 // 재전송뿐이라 막지 않는다. 여기 없는 클러스터는 실패다. 운영과 새 클러스터를 여기에 더하지 않는다.
@@ -56,22 +73,23 @@ export function checkImageRevisions(root: string = ROOT, env: Env = process.env)
   const out: Violation[] = [];
   for (const p of PAIRS) {
     // 칸의 자리가 옮겨지면 두 값이 모두 없음으로 읽혀 늘 통과한다.
-    for (const path of [p.digest, p.revision]) {
-      if (typeof at(after.get(CHART_VALUES), path) !== "string") out.push({ rule: "image-revision", where: CHART_VALUES, message: `${path} 값을 글로 읽지 못했다. 자리를 옮겼으면 tools/ci/image-revision.ts의 짝도 고친다` });
+    for (const [path, type] of Object.entries({ [p.digest]: "string", ...p.reads })) {
+      if (typeof at(after.get(CHART_VALUES), path) !== type) out.push({ rule: "image-revision", where: CHART_VALUES, message: `${path} 값을 ${type === "string" ? "글로" : "참·거짓으로"} 읽지 못했다. 자리를 옮겼으면 tools/ci/image-revision.ts의 짝도 고친다` });
     }
     let shared: string | undefined;
     for (const [where, a] of after) {
       const b = before.get(where);
       if (!b) continue;
       const [oldDigest, newDigest] = [text(at(b, p.digest)), text(at(a, p.digest))];
-      const revision = text(at(a, p.revision));
+      const revision = p.revision(a, where);
       // 기준이 빈 값이면 그 판으로 돈 이미지가 없다. 빈 값으로 되돌리는 쪽은 본다: 놓치면 비웠다가 다른 이미지로 채우는 두 PR이 같은 판을 쓴다.
-      if (oldDigest === "" || oldDigest === newDigest || revision !== text(at(b, p.revision))) continue;
+      // 판이 정해지지 않는 값도 렌더되지 않아 그 판으로 도는 이미지가 없다.
+      if (oldDigest === "" || oldDigest === newDigest || !revision || revision.value !== p.revision(b, where)?.value) continue;
       const change = `${oldDigest} ${newDigest}`;
       if (where === CHART_VALUES) shared = change;
       // 공용 값의 위반이 클러스터마다 되풀이되지 않게 한다.
       else if (change === shared) continue;
-      const what = `${p.name}(${p.digest})가 기준 ${base.commit.slice(0, 8)}과 다른데 ${p.revision}이 그대로 ${JSON.stringify(revision)}이다`;
+      const what = `${p.name}(${p.digest})가 기준 ${base.commit.slice(0, 8)}과 다른데 ${revision.path}이 그대로 ${JSON.stringify(revision.value)}이다`;
       if (WARN_ONLY.includes(where)) {
         // 덮어쓰기를 지운 PR에는 새 digest가 이 파일에 없다. 그때는 첫 줄에 단다.
         const line = newDigest === "" ? 0 : readFileSync(join(root, where), "utf8").split("\n").findIndex((l) => l.includes(newDigest));
