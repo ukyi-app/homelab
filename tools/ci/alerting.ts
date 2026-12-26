@@ -36,6 +36,10 @@ const OLIVE_TOKEN_VERDICTS = ["정상", "끊김"];
 const OLIVE_STALL_STATES = ["blocked", "error"];
 // 멈춤을 푸는 하나뿐인 줄. 글은 olive 저장소의 src/session/input.ts(TURN_ACCEPTED)와 src/main/session-executor.ts(log)가 정한다.
 const OLIVE_TURN_ACCEPTED = "olive session-executor: 정상으로 끝난 턴의 보고를 받아들였다";
+// 위 줄을 내지 않는 제어 이미지. 새 이미지보다 vector.yaml이 먼저 들어가거나 이 이미지로 되돌리면 멈춤 경보가 정상 턴에도 풀리지 않는다.
+// 함정: digest로는 앞뒤를 알 수 없어, 여기 적지 않은 옛 이미지는 걸리지 않는다.
+const OLIVE_IMAGES_WITHOUT_ACCEPTED = ["sha256:00b8e3acbcb982929a521ab537b6d0d2ede2fc1f70af8c326c34119f4f7c9e1e"];
+const OLIVE_VALUES_FILE = "platform/olive/values.yaml";
 const OLIVE_LOCK_NAME = "olive-stop";
 const OLIVE_LOCK_OWNER_LABEL = "label_homelab_ukyi_app_olive_stop";
 const OLIVE_LOCK_OWNER_VALUE = "lock";
@@ -54,7 +58,7 @@ const val = (m?: Matcher) => m?.value ?? "";
 const is = (m: Matcher | undefined, op: string, value: string) => m?.op === op && m.value === value;
 
 // 경보의 대상과 targets.yaml이 어긋나면 정지·꺼짐을 놓치거나 정지 대상이 아닌 파드로 거짓 경보가 난다.
-export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others: { file: string; text: string }[], vectorText: string): Violation[] {
+export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others: { file: string; text: string }[], vectorText: string, oliveDigest: unknown): Violation[] {
   const out: Violation[] = [];
   const bad = (message: string) => out.push({ rule: "olive-alert-targets", where: OLIVE_RULE_FILE, message });
   const same = (what: string, got: Set<string>, want: Set<string>) => {
@@ -183,6 +187,9 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
   // 멈춤을 푸는 갈래. 글이 다르면 경보가 풀리지 않고, 본체의 "턴을 놓아준다"를 함께 받으면 제어가 버린 늦은 성공이 멈춤을 지운다.
   const clears = [...(transforms.olive_stalls?.source ?? "").matchAll(/\bif (.+) \{\n\s*\. = \{"timestamp": \.timestamp, "blocked": 0, "error": 0\}/g)].map((m) => m[1]);
   if (clears.length !== 1 || clears[0] !== `.container == "control" && .message == "${OLIVE_TURN_ACCEPTED}"`) bad(`olive_stalls가 멈춤을 푸는 조건은 제어의 "${OLIVE_TURN_ACCEPTED}" 하나여야 한다(${VECTOR_FILE})`);
+  const badImage = (message: string) => out.push({ rule: "olive-alert-targets", where: OLIVE_VALUES_FILE, message });
+  if (typeof oliveDigest !== "string" || oliveDigest === "") badImage("image.digest를 읽지 못해 멈춤을 푸는 줄을 내는 이미지인지 보지 못했다");
+  else if (OLIVE_IMAGES_WITHOUT_ACCEPTED.includes(oliveDigest)) badImage(`image.digest가 멈춤을 푸는 줄을 내지 않는 이미지라 OliveSessionStalled가 풀리지 않는다. 그 줄을 내는 이미지를 먼저 올린다. 이 이미지로 되돌리는 PR이면 ${VECTOR_FILE}의 푸는 조건과 이 검사도 함께 되돌린다`);
   const stalled = (transforms.olive_stall_metrics?.metrics ?? []).filter((m) => m.name === "stalled");
   for (const state of OLIVE_STALL_STATES) if (!stalled.some((m) => m.tags?.state === state)) bad(`stalled 지표에 state ${state}가 빠졌다(${VECTOR_FILE})`);
   for (const m of stalled) {
@@ -200,15 +207,15 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
   return out;
 }
 
-// 음성 fixture: 실제 규칙 파일에 replace를, vector.yaml에 vector를 얹거나 other 규칙 파일을 더하면 # match:의 위반이 나야 한다.
-function checkOliveAlertFixtures(oliveText: string, rawTargets: unknown, vectorText: string): Violation[] {
+// 음성 fixture: 실제 규칙 파일에 replace를, vector.yaml에 vector를 얹거나 other 규칙 파일을 더하거나 올리브 이미지를 oliveDigest로 바꾸면 # match:의 위반이 나야 한다.
+function checkOliveAlertFixtures(oliveText: string, rawTargets: unknown, vectorText: string, oliveDigest: unknown): Violation[] {
   const out: Violation[] = [];
   const files = gitFiles(OLIVE_ALERT_FIXTURES);
   if (files.length === 0) out.push({ rule: "fixture", where: OLIVE_ALERT_FIXTURES, message: "음성 fixture가 없다" });
   for (const f of files) {
     const text = readText(f);
     const match = text.match(/^# match: (.+)$/m)?.[1].trim();
-    const doc = parseAll(text)[0] as { replace?: { from: string; to: string }[]; vector?: { from: string; to: string }[]; other?: string };
+    const doc = parseAll(text)[0] as { replace?: { from: string; to: string }[]; vector?: { from: string; to: string }[]; other?: string; oliveDigest?: string };
     if (!match) {
       out.push({ rule: "fixture", where: f, message: "머리 주석 # match:가 필요하다" });
       continue;
@@ -217,7 +224,7 @@ function checkOliveAlertFixtures(oliveText: string, rawTargets: unknown, vectorT
       if (!s.includes(r.from)) out.push({ rule: "fixture", where: f, message: `원본에 없는 문자열이다: ${r.from}` });
       return s.replace(r.from, () => r.to);
     }, text);
-    const got = checkOliveAlerts(mutate(oliveText, doc.replace), rawTargets, doc.other ? [{ file: f, text: doc.other }] : [], mutate(vectorText, doc.vector));
+    const got = checkOliveAlerts(mutate(oliveText, doc.replace), rawTargets, doc.other ? [{ file: f, text: doc.other }] : [], mutate(vectorText, doc.vector), doc.oliveDigest ?? oliveDigest);
     if (!got.some((v) => v.message.includes(match))) out.push({ rule: "fixture", where: f, message: `기대한 위반이 나지 않았다(나온 것: ${got.map((v) => v.message).join(" / ") || "없음"})` });
   }
   return out;
@@ -307,8 +314,9 @@ export function checkAlerting(): Violation[] {
   const oliveText = OLIVE_RULE_FILES.map(readText).join("\n---\n");
   const vectorText = readText(VECTOR_FILE);
   const oliveTargets = readOliveTargets();
-  out.push(...checkOliveAlerts(oliveText, oliveTargets, ruleFiles.filter((f) => !OLIVE_RULE_FILES.includes(f)).map((f) => ({ file: f, text: readText(f) })), vectorText));
-  out.push(...checkOliveAlertFixtures(oliveText, oliveTargets, vectorText));
+  const oliveDigest: unknown = parseAll(readText(OLIVE_VALUES_FILE))[0]?.image?.digest;
+  out.push(...checkOliveAlerts(oliveText, oliveTargets, ruleFiles.filter((f) => !OLIVE_RULE_FILES.includes(f)).map((f) => ({ file: f, text: readText(f) })), vectorText, oliveDigest));
+  out.push(...checkOliveAlertFixtures(oliveText, oliveTargets, vectorText, oliveDigest));
 
   // 시험 파일의 rule_files는 그 파일 기준 상대 경로라 tests 폴더에서 돌린다.
   const vt = run(["vmalert-tool-prod", "unittest", ...testFiles.flatMap((f) => ["-files", basename(f)])], { cwd: join(ROOT, TESTS) });
