@@ -201,6 +201,16 @@ digest와 판의 꼴은 값을 받는 차트의 values.schema.json이 본다. */
 {{- if and $author (not (and $oliveOn (dig "olive" "pki" "enabled" false $cluster))) }}
 {{- fail (printf "cluster.olive.author는 cluster.olive.enabled와 pki.enabled가 true일 때만 켠다(지금 %v, %v)" $oliveOn (dig "olive" "pki" "enabled" false $cluster)) }}
 {{- end }}
+{{- if and $author (not $diagnosis) }}
+{{- fail "cluster.olive.author는 cluster.olive.diagnosis가 true일 때만 켠다. 감독은 진단 없이 작성의 환경을 받으면 91로 끝난다" }}
+{{- end }}
+{{- $authorBodyTools := dig "olive" "authorBodyTools" false $cluster }}
+{{- if not (kindIs "bool" $authorBodyTools) }}
+{{- fail (printf "cluster.olive.authorBodyTools는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $authorBodyTools (kindOf $authorBodyTools)) }}
+{{- end }}
+{{- if and $authorBodyTools (not (and $author $session)) }}
+{{- fail (printf "cluster.olive.authorBodyTools는 cluster.olive.author·session이 모두 true일 때만 켠다(지금 %v, %v). 본체만 켜면 변경을 맡길 수 있다고 말하고 늘 거절당한다" $author $session) }}
+{{- end }}
 {{- $frontDoor := dig "olive" "frontDoor" false $cluster }}
 {{- if not (kindIs "bool" $frontDoor) }}
 {{- fail (printf "cluster.olive.frontDoor는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $frontDoor (kindOf $frontDoor)) }}
