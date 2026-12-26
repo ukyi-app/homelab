@@ -2,7 +2,7 @@
 // 경로 꼴은 여기 고정이고 명령은 UID만 넘긴다. 읽지 못한 것은 unreadable·unknown으로 내고 "없음"으로 바꾸지 않는다.
 // 런타임 목록(--deep)은 두지 않는다: k3s 런처는 crictl을 부르기 전에 내장 도구를 풀고 데이터 디렉터리·CNI 링크를
 // 바꿀 수 있어(v1.36.6+k3s1 cmd/k3s/main.go extract) sudo 호출이 읽기가 아니다. /usr/local/bin/crictl도 같은 런처다.
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import type { NodeHost, NodeRead, PodCgroup } from "./command";
 import type { Exec } from "./exec";
 import { isArray, jsonParse } from "./intrinsics";
@@ -25,13 +25,19 @@ function stat(path: string): Stat {
   }
 }
 
-// k3s(systemd cgroup 드라이버)의 파드 cgroup 꼴. QoS 등급마다 하나다(Guaranteed는 등급 slice가 없다).
+// k3s(systemd cgroup 드라이버)의 파드 cgroup 자리. QoS 등급마다 하나다(Guaranteed는 등급 slice가 없다).
+const QOS = [
+  { slice: null, pod: "kubepods-pod" },
+  { slice: "kubepods-burstable.slice", pod: "kubepods-burstable-pod" },
+  { slice: "kubepods-besteffort.slice", pod: "kubepods-besteffort-pod" },
+];
+const qosDir = (root: string, slice: string | null) => (slice === null ? `${root}/kubepods.slice` : `${root}/kubepods.slice/${slice}`);
 // UID의 -는 _로 바뀐다(O25 노드 관측: kubepods-burstable-pod<UID의 -를 _로>.slice).
+const podSlice = (prefix: string, uid: string) => `${prefix}${uid.replaceAll("-", "_")}.slice`;
+
 export function podCgroupDirs(root: string, uid: string): string[] {
   if (typeof uid !== "string" || !POD_UID.test(uid)) throw new Error("파드 UID는 소문자 UUID 꼴만");
-  const u = uid.replaceAll("-", "_");
-  const base = `${root}/kubepods.slice`;
-  return [`${base}/kubepods-pod${u}.slice`, `${base}/kubepods-burstable.slice/kubepods-burstable-pod${u}.slice`, `${base}/kubepods-besteffort.slice/kubepods-besteffort-pod${u}.slice`];
+  return QOS.map((q) => `${qosDir(root, q.slice)}/${podSlice(q.pod, uid)}`);
 }
 
 export function nodeRead(exec: Exec, paths: NodePaths = NODE_PATHS): NodeRead {
@@ -64,7 +70,28 @@ export function nodeRead(exec: Exec, paths: NodePaths = NODE_PATHS): NodeRead {
       if (typeof name !== "string" || !name) return { state: "unknown", reason: "Node 이름을 읽지 못했다" };
       // 노드인데 파드 cgroup 뿌리가 없으면 cgroup 꼴이 다른 것이다(드라이버 변경 등). 노드 확인을 할 수 없다.
       if (stat(`${paths.cgroup}/kubepods.slice`) !== "dir") return { state: "unknown", reason: "kubepods.slice가 없다(cgroup 꼴이 다르다)" };
-      return { state: "node", node: name };
+      return { state: "node", node: name, nodes: items.length };
+    },
+    podUids(): string[] | "unreadable" {
+      const uids = new Set<string>();
+      for (const q of QOS) {
+        let names: string[];
+        try {
+          names = readdirSync(qosDir(paths.cgroup, q.slice));
+        } catch (e) {
+          // 등급 slice가 없으면 그 등급의 파드가 없는 것이다. 뿌리가 없으면 cgroup 꼴이 다른 것이라 모름이다.
+          if (q.slice !== null && (e as NodeJS.ErrnoException).code === "ENOENT") continue;
+          return "unreadable";
+        }
+        for (const name of names) {
+          if (!/\.(slice|scope)$/.test(name) || (q.slice === null && QOS.some((x) => x.slice === name))) continue;
+          const uid = name.slice(q.pod.length, -".slice".length).replaceAll("_", "-");
+          // 모르는 꼴의 하위 cgroup을 건너뛰면 남은 파드를 놓친다.
+          if (!POD_UID.test(uid) || name !== podSlice(q.pod, uid)) return "unreadable";
+          uids.add(uid);
+        }
+      }
+      return [...uids];
     },
     podCgroup(uid): PodCgroup {
       const dirs = podCgroupDirs(paths.cgroup, uid);
