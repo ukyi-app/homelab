@@ -33,10 +33,10 @@
       "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\+k3s(?<build>\\d+)$"
     },
     {
-      "description": "Argo CD는 공식 install.yaml을 태그 URL로 받는다(platform/argocd/kustomization.yaml). kustomize 매니저는 raw URL 원격 리소스를 읽지 않는다.",
+      "description": "Argo CD는 공식 install.yaml을 커밋 SHA URL로 받고 버전은 그 줄 끝 주석에 적는다(platform/argocd/kustomization.yaml). github-releases가 새 버전 태그의 커밋을 digest로 돌려줘 SHA와 주석을 함께 올린다. 버전은 그대로인데 SHA만 바꾸는 PR이 오면 업스트림이 태그를 다른 커밋으로 옮긴 것이니 이유를 확인하기 전에는 병합하지 않는다. kustomize 매니저는 raw URL 원격 리소스를 읽지 않는다.",
       "customType": "regex",
       "managerFilePatterns": ["/^platform/argocd/kustomization\\.yaml$/"],
-      "matchStrings": ["raw\\.githubusercontent\\.com/argoproj/argo-cd/(?<currentValue>v\\d+\\.\\d+\\.\\d+)/manifests/install\\.yaml"],
+      "matchStrings": ["raw\\.githubusercontent\\.com/argoproj/argo-cd/(?<currentDigest>[0-9a-f]{40})/manifests/install\\.yaml # (?<currentValue>v\\d+\\.\\d+\\.\\d+)"],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "argoproj/argo-cd"
     },
@@ -161,6 +161,11 @@
       "matchDepNames": ["k3s-io/k3s", "kubectl"],
       "groupName": "k3s",
       "separateMultipleMinor": true
+    },
+    {
+      "description": "ci가 읽는 업스트림 묶음(tools/ci/upstream/)에는 kubectl 버전의 kubeconform 스키마와 Argo CD install.yaml이 들어 있다. Renovate는 묶음을 못 만들어 PR의 ci가 묶음에 없다는 오류로 실패한다. 그 실패를 신호로 사람이 같은 PR에 묶음 커밋을 더한다.",
+      "matchDepNames": ["kubectl", "argoproj/argo-cd"],
+      "prBodyNotes": ["bun tools/ci/upstream-update.ts를 돌려 tools/ci/upstream/을 새 버전으로 다시 만드는 커밋을 이 PR에 더한다. 안 하면 ci가 실패한다. 스키마가 없는 kind라고 멈추면 tools/ci/upstream.ts의 스키마 커밋을 그 스키마가 있는 커밋으로 먼저 옮긴다."]
     },
     {
       "description": "k3s·kubectl의 minor·major 갱신은 Dependency Dashboard에서 체크해야 PR이 열린다. 새 Kubernetes minor는 클러스터 구성 요소(특히 cert-manager)의 지원 표가 그 minor를 덮은 뒤에 옮긴다(host/versions.env 주석). 되돌릴 수 없는 변경이라(Kubernetes는 minor를 내리지 못한다) 사람이 지원 범위를 확인하고 체크한다. 같은 minor 안의 patch는 이 규칙에 걸리지 않아 평소대로 열린다.",

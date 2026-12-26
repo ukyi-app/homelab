@@ -1,0 +1,13 @@
+# check: volume
+# expect: pass
+# origin: data:smoke[prod]
+# 폐기 PR(purge: true)이 보호 주석을 뺀 영속 Valkey PVC. 막으면 앱 데이터를 폐기할 수 없다.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: valkey-data
+  namespace: app-smoke
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-retain
+  resources: {requests: {storage: 1Gi}}

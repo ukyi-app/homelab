@@ -1,0 +1,18 @@
+# expect: fail
+# rule: olive-fake-mark
+# match: 이 클러스터의 자격은 가짜가 아니므로 표식이 없어야 한다
+# count: 1
+# 차트가 표식을 붙이는 조건이 넓어져 운영의 세션 네임스페이스에 붙은 모양이다. 경보 OliveModelAuthFailed가 운영에서 늘 조용해진다.
+# 대조군 O10은 세션 네임스페이스를 다른 차트에 두므로, 있던 것을 지우고 olive 차트의 출처로 새로 더한다.
+patch:
+  - {in: render, render: root+켬, select: {kind: Namespace, name: olive-session, origin: "olive[prod]:platform/olive"}, drop: true}
+  - in: render
+    render: root+켬
+    origin: "olive[prod]:platform/olive"
+    add:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: olive-session
+        labels: {pod-security.kubernetes.io/enforce: restricted}
+        annotations: {homelab.ukyi.app/olive-model-credential: fake}

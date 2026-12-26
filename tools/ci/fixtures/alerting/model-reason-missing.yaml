@@ -1,0 +1,12 @@
+# match: model_auth_failed 지표의 까닭에 billing_error가 빠졌다
+# 줄에서는 받는데 지표로 내지 않는 까닭은 경보가 울지 않는다.
+vector:
+  - from: |2
+            - type: gauge
+              field: billing_error
+              namespace: olive_session
+              name: model_auth_failed
+              tags:
+                kind: account
+                reason: billing_error
+    to: ""

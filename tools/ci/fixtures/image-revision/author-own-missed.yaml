@@ -1,0 +1,24 @@
+# 진단을 끈 운영이 쓰는 작성 판은 그대로 두고, 작성이 쓰지 않는 진단의 판만 올린 PR.
+want:
+  - 'platform/olive/values.yaml: author.profileRevision이 그대로 "author-a"이다'
+before:
+  chart:
+    diagnosis:
+      profileRevision: diagnosis-a
+    author:
+      profileRevision: author-a
+      image:
+        digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  prod:
+    cluster:
+      olive:
+        author: true
+        diagnosis: false
+        workerExecutors: false
+after:
+  chart:
+    diagnosis:
+      profileRevision: diagnosis-b
+    author:
+      image:
+        digest: sha256:2222222222222222222222222222222222222222222222222222222222222222

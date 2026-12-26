@@ -54,6 +54,7 @@ groups:
           runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
 
       # 위 두 경보는 지표가 없으면 조용하다. 그 침묵이 정상으로 보이지 않게 줄이 없는 것 자체를 본다. 줄을 낼 줄 모르는 옛 감독 이미지도 여기서 운다.
+      # 감독이 다시 뜬 뒤 벽시계가 자리를 쥔 시각보다 뒤여도 줄이 없다. 나이를 몰라서다(olive 저장소의 test/supervisor/runtime/boot-worker-watch.test.ts가 고정한다).
       # for 10m: 5분 창이 빈 뒤 10분이다. 감독의 계획된 재시작과 복원(몇 분)에는 울지 않고, 감독이 준비되지 않은 동안은 세지 않는다.
       - alert: OliveWorkerWatchMissing
         expr: |
@@ -73,5 +74,5 @@ groups:
           olive_self: "true"
         annotations:
           summary: "감독은 떠 있는데 진단 작업자의 상태 줄이 15분 넘게 들어오지 않는다"
-          description: "그동안 자리 묶임·끊김 경보가 울지 못한다. kubectl -n olive-control logs deploy/supervisor --since=10m에 worker_watch 줄이 있으면 vector·VictoriaLogs를, 없으면 감독 이미지의 판, 등록표의 진단 줄, 복원 상태를 본다. 묶인 자리는 homelab olive release --apply로 직접 보고 homelab olive release 실행ID --abandon-result 사유 --apply로 푼다(런북 7절)."
+          description: "그동안 자리 묶임·끊김 경보가 울지 못한다. kubectl -n olive-control logs deploy/supervisor --since=10m에 worker_watch 줄이 있으면 vector·VictoriaLogs를, 없으면 감독 이미지의 판, 등록표의 진단 줄, 복원 상태, 호스트 시계(자리를 쥔 시각보다 뒤면 감독이 줄을 내지 않는다)를 본다. 묶인 자리는 homelab olive release --apply로 직접 보고 homelab olive release 실행ID --abandon-result 사유 --apply로 푼다(런북 7절)."
           runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md

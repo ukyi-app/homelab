@@ -1,0 +1,17 @@
+# 폴더를 통째로 옮긴 PR. 두 클러스터 모두 걸린다.
+want:
+  - ["web[prod]", "platform/web(새 머리에 없다)", "ConfigMap demo/settings"]
+  - ["web[vm]", "platform/web(새 머리에 없다)", "ConfigMap demo/settings"]
+before:
+  apps:
+    prod: { web: { paths: [platform/web] } }
+    vm: { web: { paths: [platform/web] } }
+  files:
+    platform/web/settings.yaml: { apiVersion: v1, kind: ConfigMap, metadata: { name: settings } }
+after:
+  apps:
+    prod: { web: { paths: [platform/site] } }
+    vm: { web: { paths: [platform/site] } }
+  files:
+    platform/web/settings.yaml: null
+    platform/site/settings.yaml: { apiVersion: v1, kind: ConfigMap, metadata: { name: settings } }

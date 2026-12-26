@@ -1,0 +1,14 @@
+# 대조군: 새 Application을 더하고, 있던 Application은 새 values로 PVC를 처음 켠다. 옛 정의로는 나오지 않지만 기준에도 없어 지워질 것이 없다.
+want: []
+before:
+  apps:
+    vm: { web: { paths: [platform/web], values: { store: false } } }
+  files:
+    platform/web/Chart.yaml: { apiVersion: v2, name: web, version: 0.0.0 }
+    platform/web/templates/settings.yaml: '{ apiVersion: v1, kind: ConfigMap, metadata: { name: settings } }'
+    platform/web/templates/data.yaml: '{{ if .Values.store }}{ apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }{{ end }}'
+after:
+  apps:
+    vm: { web: { paths: [platform/web], values: { store: true } }, other: { paths: [platform/other] } }
+  files:
+    platform/other/settings.yaml: { apiVersion: v1, kind: ConfigMap, metadata: { name: other } }

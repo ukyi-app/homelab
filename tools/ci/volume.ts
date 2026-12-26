@@ -3,21 +3,20 @@
 // 공유 차트 Job에 PVC가 없는지, 앱 ns에 직접 hostPath가 없는지 본다.
 // 현관 원문 볼륨(D-201·D-234)은 원장과 StorageClass로 갈라 따로 본다(checkFrontRaw).
 // 렌더 맥락(클러스터)마다 따로 잇는다. 운영과 VM은 같은 이름의 리소스를 따로 갖는다(policy.ts context).
-import { type Doc, type Violation } from "./lib";
+import { type Doc, type Violation, SYNC_OPTIONS, protectedRes } from "./lib";
 import { WORKLOAD_KINDS, context, expand, id, podSpec } from "./policy";
 
 const SC = "local-ledger";
 const CLAIM = "deletion-ledger";
 // 원장 계약 v1의 호스트 경로. platform/bot-slot/values.schema.json의 deletionLedger.path와 같다.
 const HOST_PATH = "/mnt/bulk/homelab-bot/deletion-ledger";
-const SYNC_OPTIONS = "argocd.argoproj.io/sync-options";
 
 const nsOf = (d: Doc): string | undefined => d.obj.metadata?.namespace ?? d.ns;
 const clusterOf = (origin: string): string | undefined => origin.match(/\[([a-z0-9-]+)\]/)?.[1];
-const protectedRes = (d: Doc): boolean => {
-  const opts = String(d.obj.metadata?.annotations?.[SYNC_OPTIONS] ?? "").split(",").map((s) => s.trim());
-  return opts.includes("Prune=false") && opts.includes("Delete=false");
-};
+
+// 영속 Valkey의 PVC는 폐기 PR(purge: true)이 보호 주석을 일부러 뺀다(platform/charts/app-data/templates/_helpers.tpl data.protect). 렌더에는
+// purge 값이 남지 않아 앱 데이터 렌더와 폐기 시험 values에서 이 이름만 뺀다. 평소 주석은 같은 차트의 다른 시험 values(ci/persistent.yaml) 렌더가 본다.
+const purgeable = (d: Doc): boolean => d.obj.metadata?.name === "valkey-data" && (d.origin.startsWith("data:") || d.origin === "chart:charts/app-data/ci/purge.yaml");
 
 // Kubernetes 수량(Ki·Mi·Gi·Ti만). 모르는 단위는 NaN이라 비교가 실패로 드러난다.
 function bytes(q: unknown): number {
@@ -42,6 +41,12 @@ export function checkVolumes(input: Doc[]): Violation[] {
     const pvcs = ds.filter((d) => d.obj.kind === "PersistentVolumeClaim");
     const ledgerPvs = pvs.filter((d) => d.obj.spec?.storageClassName === SC);
     const ledgerPvcs = pvcs.filter((d) => d.obj.spec?.storageClassName === SC);
+
+    // 모든 PV·PVC: Git에서 빼지 않아도 Application이 매니페스트를 잠깐 비게 읽으면(path를 옮기는 병합) prune이 지운다. PV가 Retain이어도 새 PVC는
+    // 빈 볼륨에 묶이고, 정적 PV면 옛 uid를 쥔 채 Released라 새 PVC가 Pending이다.
+    for (const d of [...pvs, ...pvcs]) {
+      if (!protectedRes(d) && !purgeable(d)) push(d, `${SYNC_OPTIONS}에 Prune=false,Delete=false가 없다. 정리(prune)나 Application 삭제가 이 볼륨을 지운다`);
+    }
 
     // StorageClass: 동적 생성 없음, 소비자 대기, Retain, 확장 불가, Argo CD가 지우지 않음.
     for (const d of scs) {
@@ -72,7 +77,6 @@ export function checkVolumes(input: Doc[]): Violation[] {
       const refKeys = Object.keys(ref).sort().join(",");
       if (refKeys !== "name,namespace") push(d, `claimRef는 name·namespace만 적는다(지금 ${refKeys || "없음"}). uid를 고정하면 재구축 때 새 PVC에 묶이지 않는다`);
       if (ref.name !== CLAIM) push(d, `claimRef.name이 ${CLAIM}이 아니다(${ref.name})`);
-      if (!protectedRes(d)) push(d, `${SYNC_OPTIONS}에 Prune=false,Delete=false가 없다`);
       if (scs.length === 0) push(d, `같은 렌더 맥락에 StorageClass ${SC}가 없다`);
     }
 
@@ -82,7 +86,6 @@ export function checkVolumes(input: Doc[]): Violation[] {
       if (d.obj.metadata?.name !== CLAIM) push(d, `${SC} PVC 이름은 ${CLAIM}이다`);
       if (JSON.stringify(s.accessModes) !== JSON.stringify(["ReadWriteOnce"])) push(d, `accessModes는 [ReadWriteOnce]다(${JSON.stringify(s.accessModes)})`);
       if (typeof s.volumeName !== "string" || s.volumeName === "") push(d, "volumeName으로 원장 PV를 정확히 고른다(다른 PV에 묶이지 않게)");
-      if (!protectedRes(d)) push(d, `${SYNC_OPTIONS}에 Prune=false,Delete=false가 없다. 원장은 앱·데이터 Application 삭제에도 남아야 한다`);
       const cluster = clusterOf(d.origin);
       if (cluster === undefined) continue; // 차트 시험 values 렌더에는 PV가 없다
       const pv = pvs.find((p) => p.obj.metadata?.name === s.volumeName);

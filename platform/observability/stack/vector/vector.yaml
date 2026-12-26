@@ -95,6 +95,99 @@ transforms:
           .message = head + kept
         }
       }
+  # 올리브 감독이 1분마다 남기는 상태 줄(worker_watch)만 지표로 바꾼다. 경보는 vmalert/rules/olive-worker.yaml이다.
+  # fields의 출력을 따로 받는 갈래라 여기서 버리거나 실패한 줄도 victorialogs에는 그대로 저장된다.
+  # 다른 파드가 같은 글을 찍어도 지표가 되지 않게 네임스페이스와 컨테이너부터 본다. 줄 전체를 맞춰 다른 글이 섞인 줄은 버린다.
+  # 120초: vmsingle은 노출된 시각을 버리고 수집 시각으로 저장한다(honor_timestamps 기본 false). 밀린 줄을 내면 옛 값이 지금 값이 된다.
+  # 시험: vector/olive-watch.test.yaml(vector 바이너리가 없는 ci에서는 돌지 않는다. 돌리는 법은 그 파일 머리에 있다).
+  olive_watch:
+    type: remap
+    inputs: [fields]
+    drop_on_error: true
+    drop_on_abort: true
+    source: |
+      if .namespace != "olive-control" || .container != "supervisor" { abort }
+      at, err = to_unix_timestamp(.timestamp)
+      if err != null || to_unix_timestamp(now()) - at > 120 { abort }
+      line, err = parse_regex(.message, r'^olive supervisor: worker_watch target=diagnosis linked=(?P<linked>[01]) held_s=(?P<held>[0-9]{1,9})$')
+      if err != null { abort }
+      . = {"timestamp": .timestamp, "linked": to_int!(line.linked), "held": to_int!(line.held)}
+  # 라벨은 여기 적은 글자뿐이다. 줄에서 읽은 글을 라벨로 옮기지 않는다.
+  olive_metrics:
+    type: log_to_metric
+    inputs: [olive_watch]
+    metrics:
+      - type: gauge
+        field: linked
+        namespace: olive_supervisor
+        name: worker_linked
+        tags:
+          target: diagnosis
+      # 작업자 자리는 역할이 함께 쓰는 하나라 target을 달지 않는다.
+      - type: gauge
+        field: held
+        namespace: olive_supervisor
+        name: worker_held_seconds
+  # 올리브 본체가 턴 끝마다 남기는 줄에서, 사람이 손봐야 낫는 까닭으로 끝났는지만 지표로 바꾼다. 경보는 vmalert/rules/olive-model.yaml이다.
+  # 턴 하나가 까닭의 값을 모두 새로 쓴다: 그 까닭만 1이고 나머지는 0, 정상으로 끝나면 모두 0이다. 1인 것만 내면 까닭이 바뀌거나 나은 뒤에도 옛 까닭이 남는다.
+  # 사용량 한도나 과부하처럼 저절로 낫는 오류로 끝난 턴은 로그인도 계정도 말해 주지 않아 버린다. 받으면 모두 0이 되어 울던 경보가 거짓으로 풀린다.
+  # 줄의 꼴은 olive 저장소의 src/body/mcp.ts(turnEnd)와 src/main/body-mcp.ts(podLog)가 정한다. 그쪽 글이 바뀌면 이 지표는 조용히 끊긴다.
+  # 3600초: 턴의 줄은 다시 나오지 않아 vector가 잠깐 멈춘 사이의 실패도 받는다. 줄은 적힌 차례로 읽으므로 마지막 값은 마지막 턴의 것이다.
+  # 그보다 묵은 줄은 버린다. 읽던 자리를 잃고 로그를 처음부터 다시 읽을 때 이미 고친 실패로 울지 않게 한다.
+  # 시험: vector/olive-turns.test.yaml(ci에서 돌지 않는 까닭과 돌리는 법은 그 파일 머리에 있다).
+  olive_turns:
+    type: remap
+    inputs: [fields]
+    drop_on_error: true
+    drop_on_abort: true
+    source: |
+      if .namespace != "olive-session" || .container != "body" { abort }
+      at, err = to_unix_timestamp(.timestamp)
+      if err != null || to_unix_timestamp(now()) - at > 3600 { abort }
+      line, err = parse_regex(.message, r'^olive body-mcp: (?:턴이 오류로 끝났다\(StopFailure (?P<reason>authentication_failed|oauth_org_not_allowed|cloud_credential_error|account_on_hold|billing_error), |턴을 놓아준다\()(?:턴의 시작을 보지 못해 앞의 답 호출은 모름, 본 )?답 호출 [0-9]{1,9}번(?:, 되돌린 뒤)?\)$')
+      if err != null { abort }
+      . = {"timestamp": .timestamp, "authentication_failed": 0, "oauth_org_not_allowed": 0, "cloud_credential_error": 0, "account_on_hold": 0, "billing_error": 0}
+      if is_string(line.reason) { . = set!(., [line.reason], 1) }
+  # 라벨은 여기 적은 글자뿐이다. 까닭의 목록과 kind는 tools/ci/alerting.ts가 대조한다.
+  olive_turn_metrics:
+    type: log_to_metric
+    inputs: [olive_turns]
+    metrics:
+      - type: gauge
+        field: authentication_failed
+        namespace: olive_session
+        name: model_auth_failed
+        tags:
+          kind: login
+          reason: authentication_failed
+      - type: gauge
+        field: oauth_org_not_allowed
+        namespace: olive_session
+        name: model_auth_failed
+        tags:
+          kind: login
+          reason: oauth_org_not_allowed
+      - type: gauge
+        field: cloud_credential_error
+        namespace: olive_session
+        name: model_auth_failed
+        tags:
+          kind: login
+          reason: cloud_credential_error
+      - type: gauge
+        field: account_on_hold
+        namespace: olive_session
+        name: model_auth_failed
+        tags:
+          kind: account
+          reason: account_on_hold
+      - type: gauge
+        field: billing_error
+        namespace: olive_session
+        name: model_auth_failed
+        tags:
+          kind: account
+          reason: billing_error
 sinks:
   victorialogs:
     type: elasticsearch
@@ -111,5 +204,15 @@ sinks:
       _stream_fields: namespace,pod,container,stream
   metrics:
     type: prometheus_exporter
-    inputs: [internal]
+    inputs: [internal, olive_metrics, olive_turn_metrics]
     address: 0.0.0.0:9598
+    # 새 값이 이 시간 동안 없는 지표를 지운다. 지우는 일도 이 간격으로 돌아 감독의 줄이 끊기면 60~120초 뒤에 지표가 사라진다.
+    # 줄이 약 61초마다 와서 그 사이에 지표가 잠깐 빠질 수 있지만 경보 규칙의 5분 창이 잇는다. 늘리면 옛 값이 남아 OliveWorkerWatchMissing이 늦는다.
+    flush_period_secs: 60
+    # 이 출구가 밀려도 fields를 거쳐 victorialogs까지 막지 않게, 차면 새 지표를 버린다(기본값 block은 앞 단계를 세운다).
+    # 버린 값은 다음 표본이 메운다(internal은 누적값을 매초, 감독의 줄은 1분마다 다시 낸다). 올리브 턴의 값은 예외다: 턴마다 한 번뿐이라
+    # 버려지면 다음 턴까지 메워지지 않고, 그 턴의 실패는 울지 않는다. 10000은 internal이 매초 한꺼번에 내는 수보다 넉넉한 값이다.
+    buffer:
+      type: memory
+      max_events: 10000
+      when_full: drop_newest

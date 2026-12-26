@@ -957,6 +957,7 @@ describe("start", () => {
     const root = join(import.meta.dir, "..", "..", "..", "platform", "observability", "stack");
     const label = `annotation_${STARTED_MARK.replace(/[^A-Za-z0-9]/g, "_")}`;
     expect(readFileSync(join(root, "vmalert", "rules", "olive.yaml"), "utf8")).toContain(`${label}="${STARTED_MARK_VALUE}"`);
-    expect(readFileSync(join(root, "kube-state-metrics.yaml"), "utf8")).toContain(`--metric-annotations-allowlist=namespaces=[${STARTED_MARK}]`);
+    const allowed = /--metric-annotations-allowlist=namespaces=\[([^\]]*)\]/.exec(readFileSync(join(root, "kube-state-metrics.yaml"), "utf8"))?.[1]?.split(",");
+    expect(allowed).toContain(STARTED_MARK);
   });
 });

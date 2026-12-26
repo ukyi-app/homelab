@@ -225,8 +225,8 @@ yq -i '.cluster.olive |= (.trustBundlePem = "" | .workerExecutors = false | .obs
 trg commit -qam m1
 trg tag m1
 trg checkout -q test
-# prodon: 운영 값에 test의 vm 올리브 값을 옮긴다(운영 렌더가 거절하는 시험용 스위치 test는 빼고, 시험 클러스터 전용인 imageDigests는 비운다). Q 사례는 대상 고정만 보므로, 렌더가 녹화 응답과 맞기만 하면 된다.
-VMV=$TR/platform/root/values-vm.yaml yq -i 'load(strenv(VMV)) as $vm | .cluster.olive = ($vm.cluster.olive | del(.test) | .imageDigests = {"olive": "", "body": ""}) | .cluster.certManagerApproverPolicy = $vm.cluster.certManagerApproverPolicy' \
+# prodon: 운영 값에 test의 vm 올리브 값을 옮긴다(운영 렌더가 거절하는 시험용 스위치 test는 빼고, 시험 클러스터 전용인 imageDigests·profileRevisions는 비우고, 읽기 칸의 판은 그래서 쓰게 되는 공용 진단 판에 맞춘다). Q 사례는 대상 고정만 보므로, 렌더가 녹화 응답과 맞기만 하면 된다.
+VMV=$TR/platform/root/values-vm.yaml REV=$(yq -e '.diagnosis.profileRevision' "$TR/platform/olive/values.yaml") yq -i 'load(strenv(VMV)) as $vm | .cluster.olive = ($vm.cluster.olive | del(.test) | .imageDigests = {"olive": "", "body": "", "diagnosis": ""} | .profileRevisions = {"session": "", "diagnosis": ""} | .roleProfiles.isolated_reader.revision = strenv(REV)) | .cluster.certManagerApproverPolicy = $vm.cluster.certManagerApproverPolicy' \
   "$TR/platform/root/values-prod.yaml"
 trg commit -qam prodon
 trg tag prodon

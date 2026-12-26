@@ -1,6 +1,6 @@
 # 올리브 운영 켜기: 키, 등록표, 켜는 차례, 자격 판, 정지
 
-운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다.
+운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다. 진단이 켜진 뒤 지표나 로그 저장소가 OOM으로 다시 떴을 때 할 일은 8절이다.
 
 - **시험 클러스터(VM)에서는 이 문서를 쓰지 않는다.** VM은 [olive-session.md](olive-session.md)(Infisical dev, 세션 파드 세우기)다. 이 문서의 블록은 Infisical `prod`와 운영 kubectl 문맥만 받는다.
 - **정하지 않은 것과, 정했지만 구현 PR 전인 것은 채우지 않았다.** 0.1에서 결정 전이거나 PR 전인 줄은 그 단계에서 멈춘다. 값 PR의 정확한 diff는 그 PR의 몫이고, 여기서는 칸 이름만 가리킨다.
@@ -15,7 +15,7 @@
 
 | 무엇 | 걸리는 단계 | 왜 막히나 | 결정 |
 |---|---|---|---|
-| 작업자 실행기 둘(진단·읽기)을 운영에서 어떻게 둘지 | 1.8, 3.2 | 작업자 실행기를 렌더하는 클러스터에서는 차트가 `targets.yaml`의 kind executor 줄을 `start: false`여도 렌더하고, 그 렌더가 `roleImages`·`roleProfiles`를 required로 요구한다(`platform/olive/templates/executor-deployments.yaml`, `_helpers.tpl`). 렌더된 실행기 ExternalSecret(`executor-externalsecrets.yaml`)이 동기화되려면 `/olive/executors/diagnosis`·`/olive/executors/reader`의 키도 있어야 한다 | 정함(D-279): 운영에서는 렌더하지 않는다. 클러스터 값 스위치 `cluster.olive.workerExecutors`가 있고 운영은 `false`다(`platform/root/values-prod.yaml`, 1.8). 그래서 운영 값의 빈 `roleImages`·`roleProfiles`로도 렌더가 멈추지 않는다 |
+| 작업자 실행기 둘(진단·읽기)을 운영에서 어떻게 둘지 | 1.8, 3.2 | 작업자 실행기를 렌더하는 클러스터에서는 차트가 `targets.yaml`의 kind executor 줄을 `start: false`여도 렌더하고, 그 렌더가 `roleImages`·`roleProfiles`를 required로 요구한다(`platform/olive/templates/executor-deployments.yaml`, `_helpers.tpl`). 렌더된 실행기 ExternalSecret(`executor-externalsecrets.yaml`)이 동기화되려면 `/olive/executors/diagnosis`·`/olive/executors/reader`의 키도 있어야 한다 | 정함: 진단만 렌더하고 읽기 실행기는 렌더하지 않는다. 클러스터 값 `cluster.olive.workerExecutors`가 켤 실행기의 목록이다(`platform/root/values-prod.yaml`, 1.8). 진단은 `cluster.olive.diagnosis`가 이미지와 프로필을 대므로 운영 값의 빈 `roleImages`·`roleProfiles`로도 렌더가 멈추지 않는다. 올리브를 처음부터 다시 켤 때는 셋을 끈 채 시작한다(3.2) |
 | 운영 `registryEnvironment` 이름 | 1.5, 3.2 | 감독 env `OLIVE_ENVIRONMENT`와 등록표 문서의 `environment`가 같아야 한다. `vm`은 쓰지 않는다(D-125, `platform/root/values-prod.yaml` 주석) | 정함(D-280): `prod` |
 | 운영 모델 자격(진짜 토큰을 넣는 승인과 판 값) | 4절, 3.2 | 진짜 자격 사용 승인은 미루지 않는다(D-252). 판은 클러스터 값 `cluster.olive.accountRevision`이고, 올리브를 켠 클러스터에서 비면 olive 렌더가 멈춘다(4절 머리) | 정함: 자격은 `claude-work`의 운영 전용 새 1년 토큰(D-281). 판은 클러스터별 값으로 나눴다(D-282, 운영은 `platform/root/values-prod.yaml`). 운영 첫 판 이름은 `prod-1`이고 M1 PR이 넣는다(3.2). 토큰은 관리자가 M1 병합 직전에 직접 넣고, 넣는 것이 사용 승인이다(D-252) |
 | 공개 키를 잃었을 때의 길 | 1.4, 2절 | 이 문서는 만들 때 공개 값을 저장소 밖 폴더에 남기게 한다. 그 파일을 값 PR이나 등록표에 쓰기 전에 잃으면 짝 개인 키를 쓸 수 없다. 이미 Git(값 PR)이나 등록표에 들어간 공개 값은 거기서 읽으면 되므로 잃은 것이 아니다 | 정함(D-291): 새로 만든다. 개인 키에서 다시 계산하지 않고, Infisical에 공개 키를 함께 적어 두지도 않는다. **함정: 1.4 블록은 있는 키를 덮어쓰지 않아 옛 키를 먼저 지워야 하고, Infisical 키 삭제는 그때마다 관리자에게 묻는다**(1.4 "중간에 멈췄을 때") |
@@ -41,7 +41,7 @@
 | 발급 기관의 교체·폐기·키 유출 대응 절차(D-284 연습 뒤 [rotate.md](rotate.md) 3i에 싣는다) | 키가 새면 연습해 보지 않은 방법으로 대응한다 | **정지: `homelab olive stop on --apply`(5절).** 정지는 샌 키를 무효로 만들지 않는다. 할 수 있는 것과 없는 것은 [rotate.md](rotate.md) 3i "그때까지 키가 새면"에 있다 |
 | 접수를 닫은 채 감독과 세션을 띄우는 CLI 명령(D-285) | 정지한 뒤 연결만 먼저 확인할 길이 없다. 자물쇠 삭제와 `kubectl scale`은 시험 클러스터 한정 예외라 운영에서 쓰지 않는다 | 정지한 채로 둔다. 키가 샜으면 풀지 않는다 |
 | 끝까지 돌려 본 전체 끄기 절차 | 6절은 어느 클러스터에서도 끝까지 돌려 본 적이 없다 | 급하면 정지까지만 한다. 6절은 단계마다 확인하며 한다 |
-| 장부의 R2 사본(D-292, 첫 대화 뒤에 켠다) | 켤 때까지 **운영 디스크를 잃으면 감독 장부를 잃는다** | 없다. 켜는 길은 1.9와 3.4에 있다 |
+| 장부를 R2 사본에서 되살리는 길(D-314. 사본은 첫 대화 뒤에 켰다) | **운영 디스크를 잃으면 앞의 실행 이력과 예산이 이어지지 않는다.** 사본은 기록 보관용이다 | 새 장부로 시작하고 실행 세대를 맞춘다([olive-ledger.md](olive-ledger.md) 1~3절). 시험으로만 확인했고 클러스터에서 연습하지 않았다 |
 | 봇 밖에서 원문을 지우는 작업(D-293) | 봇이 멈춘 동안 7일 기한(D-201)이 지난 원문이 남는다 | 봇이 돌아오면 봇이 지운다 |
 
 - **k3s와 cert-manager의 판은 첫 대화 뒤에 올린다(D-287).** 먼저 올리면 재시작 순서 점검(0.2)이나 발급 범위 거절 시험을 새 판으로 다시 해야 켤 수 있다.
@@ -59,7 +59,7 @@
 | 3 | `/olive/supervisor/V2_SIGNING_KEY` | Ed25519 PKCS#8 PEM, 1과 다른 키 | `olive-control/olive-v2-signing-key`(frontDoor일 때만) | `cluster.olive.supervisorV2SigningPublicKeyPem`(SPKI PEM) | M3 전 |
 | 4 | `/olive/front-door/EFFECT_SIGNING_KEY` | Ed25519 PKCS#8 PEM, 1·3과 다른 키 | `app-homelab-bot/olive-front-door-signing-key`(frontDoor일 때만) | `cluster.olive.frontDoorSigningPublicKeyPem`(SPKI PEM) | M3 전 |
 | 5 | `/olive/executors/session/EFFECT_SIGNING_KEY` | Ed25519 PKCS#8 PEM | `olive-session/olive-effect-signing-key` | 등록표 세션 줄 `public_key`(base64url 43자) | M2 전(세션을 켜는 PR) |
-| 6 | `/olive/executors/diagnosis/EFFECT_SIGNING_KEY`, `/olive/executors/reader/EFFECT_SIGNING_KEY` | Ed25519 PKCS#8 PEM, 실행기마다 따로 | `olive-diagnosis`·`olive-reader`의 `olive-effect-signing-key` | 등록표 그 실행기 줄(43자) | **`cluster.olive.workerExecutors`를 켜는 PR 전에만**(1.8). 운영은 끔(`false`)이라 지금은 넣지 않는다 |
+| 6 | `/olive/executors/diagnosis/EFFECT_SIGNING_KEY`, `/olive/executors/reader/EFFECT_SIGNING_KEY` | Ed25519 PKCS#8 PEM, 실행기마다 따로 | `olive-diagnosis`·`olive-reader`의 `olive-effect-signing-key` | 등록표 그 실행기 줄(43자) | **`cluster.olive.workerExecutors`에 그 실행기를 넣는 PR 전에**(1.8). 운영은 진단만 켠다 |
 | 7 | `/bot-accounts/claude-olive/CLAUDE_CODE_OAUTH_TOKEN` | 올리브 전용 구독 장기 토큰(`claude setup-token`, 1년) | `olive-control/olive-account-claude-olive` | 없음(판은 4절) | M1 전(4절, 진짜 자격 승인 뒤) |
 | 8 | `/olive/ledger-copy/R2_ACCESS_KEY_ID`·`R2_SECRET_ACCESS_KEY`·`R2_ENDPOINT` | 사본 버킷 하나에만 Object Read & Write인 R2 토큰 | `olive-ledger-copy`의 사본 자격 | 없음 | `ledgerCopy`를 켜는 PR 전(첫 대화 뒤, 1.9) |
 
@@ -245,11 +245,11 @@ EOF
 
 `cluster.olive.workerExecutors`는 `true`(모두), `false`(없음), 켤 대상 id의 목록(예: `[diagnosis]`)을 받는다. **목록으로 켜면 적은 실행기의 키·역할 이미지·프로필만 준비한다.** 적지 않은 실행기의 키가 없어도 olive 동기화가 멈추지 않는다.
 
-운영은 `platform/root/values-prod.yaml` `cluster.olive.workerExecutors: false`라 작업자 실행기 둘(진단·읽기)을 렌더하지 않는다(D-279). 그래서 운영에서는 지금 이 절을 하지 않는다. 네임스페이스·리소스·감독 `OLIVE_TARGETS`의 그 줄이 없고, 역할 이미지·프로필과 이 키도 요구하지 않는다(`platform/olive/templates/_helpers.tpl` `olive.targets`). 그 값을 켜는 PR(O11·O12 뒤, 역할 이미지·프로필과 함께) 전에만 한다. 그 PR 전에는 재시작 순서 점검([olive-restart-check.md](olive-restart-check.md))의 2절·4절도 시험 클러스터에서 다시 한다(D-283). **함정: 끈 동안 등록표에 작업자 실행기 줄을 넣지 않는다.** 감독은 대상 표에 없는 줄을 모르는 대상으로 보아 판 전체를 거절하고 93으로 끝난다. 1.4 블록의 `put_key`를 켜는 실행기의 `/olive/executors/diagnosis`, `/olive/executors/reader`에 `b64u`로 한 번씩 부르고(공개 값 파일 `diagnosis.b64u`·`reader.b64u`), 세션을 포함한 43자들이 서로 다른지 본다. 등록표가 같은 키를 두 줄에 두면 `duplicate_key`·`key_in_two_roles`로 판 전체를 거절한다. 그 실행기 줄은 띄우기 전까지 `"active": false`로 둔다(활성이어도 대화 접수를 막지는 않지만, 붙지 않은 실행기에는 일이 가지 않는다, D-298).
+운영은 `platform/root/values-prod.yaml` `cluster.olive.workerExecutors: [diagnosis]`라 진단만 렌더하고 읽기 실행기는 렌더하지 않는다. 렌더하지 않는 실행기는 네임스페이스·리소스·감독 `OLIVE_TARGETS`의 그 줄이 없고, 역할 이미지·프로필과 이 키도 요구하지 않는다(`platform/olive/templates/_helpers.tpl` `olive.targets`). 이 절은 그 목록에 실행기를 더하는 PR 전에 한다. **그 PR은 `tools/olive-pki/status.sh` `approved_secrets`의 `prod` 목록에 그 실행기의 leaf도 더하고, 끄는 PR은 뺀다.** 렌더와 다르면 CI `olive-pki status`가 떨어진다. 진단의 `olive-diagnosis/olive-tls`는 관리자가 허락했고(2026-12-25), 읽기 실행기의 leaf는 넣기 전에 묻는다. 그 PR 전에는 재시작 순서 점검([olive-restart-check.md](olive-restart-check.md))의 2절·4절도 시험 클러스터에서 다시 한다(D-283). **함정: 끈 동안 등록표에 작업자 실행기 줄을 넣지 않는다.** 감독은 대상 표에 없는 줄을 모르는 대상으로 보아 판 전체를 거절하고 93으로 끝난다. 1.4 블록의 `put_key`를 켜는 실행기의 `/olive/executors/diagnosis`, `/olive/executors/reader`에 `b64u`로 한 번씩 부르고(공개 값 파일 `diagnosis.b64u`·`reader.b64u`), 세션을 포함한 43자들이 서로 다른지 본다. 등록표가 같은 키를 두 줄에 두면 `duplicate_key`·`key_in_two_roles`로 판 전체를 거절한다. 그 실행기 줄은 띄우기 전까지 `"active": false`로 둔다(활성이어도 대화 접수를 막지는 않지만, 붙지 않은 실행기에는 일이 가지 않는다, D-298).
 
 ### 1.9 장부 사본 키 셋(켤 때만)
 
-**`ledgerCopy`는 첫 대화 뒤 따로 PR로 켠다(D-292).** 그때까지는 이 절의 버킷·토큰·키를 준비하지 않아도 된다. 차트가 신뢰 묶음을 요구해(`platform/olive/templates/_helpers.tpl` `olive.ledgerCopy.enabled`) 신뢰 묶음이 빈 M1에서 켜면 olive 렌더 전체가 `pki.trustBundlePem is required when ledgerCopy.enabled is true`로 멈추고 발급 기관도 생기지 않는다. 키는 켜는 PR 전에만 넣는다. 조건은 `platform/root/values-prod.yaml` `ledgerCopy` 주석(버킷과 그 버킷 하나에만 Object Read & Write인 R2 토큰, 키 셋)이다. 값은 위 블록들처럼 `read -rs`로 받아 `이름=@/dev/stdin`으로 넣는다. 켜기 전에 넣지 않으면 그 CronJob이 매일 실패한다.
+**`ledgerCopy`는 첫 대화 뒤 따로 PR로 켠다(D-292. 운영은 2026-12-25에 homelab #1722로 켰다).** 그때까지는 이 절의 버킷·토큰·키를 준비하지 않아도 된다. 차트가 신뢰 묶음을 요구해(`platform/olive/templates/_helpers.tpl` `olive.ledgerCopy.enabled`) 신뢰 묶음이 빈 M1에서 켜면 olive 렌더 전체가 `pki.trustBundlePem is required when ledgerCopy.enabled is true`로 멈추고 발급 기관도 생기지 않는다. 키는 켜는 PR 전에만 넣는다. 조건은 `platform/root/values-prod.yaml` `ledgerCopy` 주석(버킷과 그 버킷 하나에만 Object Read & Write인 R2 토큰, 키 셋)이다. 값은 위 블록들처럼 `read -rs`로 받아 `이름=@/dev/stdin`으로 넣는다. 켜기 전에 넣지 않으면 그 CronJob이 매일 실패한다.
 
 ## 2. 등록표 세션 줄 [Infisical]
 
@@ -358,7 +358,7 @@ EOF
 | 단계 | 누가 | 하는 것 | 운영 변화 | 다시 뜨는 것 |
 |---|---|---|---|---|
 | 3.1 | 관리자 | 1절 키(1~5, 4절의 7) | 없음(Infisical만) | 없음 |
-| 3.2 M1 | PR | 올리브·발급 기관 값과 운영 자격 판(세션 스위치와 `ledgerCopy`는 끔) | olive Application, 네임스페이스 `olive-control`(작업자 실행기 둘은 `workerExecutors: false`라 없음), 발급 기관, leaf, 장부 PVC, 감독 자리(replicas 0) | 없음 |
+| 3.2 M1 | PR | 올리브·발급 기관 값과 운영 자격 판(세션 스위치와 `ledgerCopy`는 끔) | olive Application, 네임스페이스 `olive-control`(작업자 실행기는 `workerExecutors: false`로 시작하므로 없음), 발급 기관, leaf, 장부 PVC, 감독 자리(replicas 0) | 없음 |
 | 3.3 | 관리자 | 발급 기관 인증서 읽기, `--front-raw`(M1 전에 해도 된다), CLI 재설치, 장부 초기화 | 호스트 폴더, 장부 PVC | 없음 |
 | 3.4 M2 | PR | 신뢰 묶음과 세션 스위치 넷(`ledgerCopy`는 끔) | 네임스페이스 `olive-egress`·`olive-session`, 출구 프록시 파드 1개, 세션 leaf·키·저장소 PVC, 세션 자리(replicas 0) | 없음(봇 0회, 감독 0회) |
 | 3.5 M3 | PR | 현관 켬과 공개 키 둘, 승인 목록의 현관 leaf | 현관 재료, 봇 붙이기 칸 | 봇 파드 1회, 감독 0회 |
@@ -388,7 +388,8 @@ EOF
 - `cluster.olive.registryEnvironment`: 운영 이름 `prod`(D-280, 1.5와 같은 값).
 - `cluster.olive.accountRevision`: 운영 자격의 첫 판 이름 `prod-1`(4절 4번, 키 7을 넣은 뒤). 비우면 olive 렌더가 `supervisor.account.revision is required`로 멈춘다(`platform/olive/templates/supervisor-deployment.yaml`). 한 번도 쓰지 않은 이름이고 시험 클러스터 값(`platform/root/values-vm.yaml`)과 달라야 한다. 같은 이름과 빈 값은 CI(`tools/ci/olive.ts` olive-account-revision)가 거절한다.
 - `cluster.olive.supervisorSigningPublicKeyPem`: `instruction.pem`(1.7).
-- `cluster.olive.roleImages`·`roleProfiles`: **비워 둔다.** D-279로 운영에서는 작업자 실행기를 렌더하지 않는다(0.1 첫째 줄). `cluster.olive.workerExecutors: false`(이미 값 파일에 있음)라 작업자 실행기를 렌더하지 않고, 빈 값으로도 olive 렌더가 멈추지 않는다(운영 켬 가상 값 렌더, CI `workerExecutorTests`). 감독 `OLIVE_TARGETS`는 `[]`이고 `OLIVE_PROFILE_REVISIONS`는 `{}`다(M2의 `sessionTarget`가 세션 줄을 더한다).
+- `cluster.olive.roleImages`·`roleProfiles`: **비워 둔다.** 읽기 실행기를 렌더하지 않고(0.1 첫째 줄), 진단은 이 두 칸을 쓰지 않는다.
+- `cluster.olive.workerExecutors`·`observationRelay`·`diagnosis`: **처음 켤 때는 셋 다 `false`로 둔다.** 진단은 감독과 세션이 돈 뒤 따로 PR로 켠다. 함께 켜면 진단 서명 키(1.8)가 없는 동안 olive 동기화가 멈춘다. 끄면 감독 `OLIVE_TARGETS`는 `[]`이고 `OLIVE_PROFILE_REVISIONS`는 `{}`다(M2의 `sessionTarget`가 세션 줄을 더한다).
 - **세션 스위치 넷(`sessionEgress`·`session`·`sessionBody`·`sessionTarget`)은 모두 false로 둔다.** `session`을 켜면 빈 `trustBundlePem`에서 olive 렌더 전체가 멈춰 발급 기관도 생기지 않는다(3절 머리). `sessionEgress`만은 신뢰 묶음 없이도 렌더되지만 받을 세션 파드가 없으므로 M2에서 함께 켠다(`platform/root/values-prod.yaml` `sessionEgress` 주석).
 - `cluster.frontRaw`와 `host/clusters/prod.env` `FRONT_RAW_HOST_DIR`: **이미 main에 있다(homelab #1693). M1에서 고치지 않고, M1의 예상 렌더 변화에도 세지 않는다.** 호스트 폴더와 적용 확인은 3.3 (2)다. 봇 파드에 붙는 것은 frontDoor와 함께다(M3, `platform/root/templates/_helpers.tpl` `homelab.frontDoorAttach`). **`cluster.frontRaw.purgeImage`는 넣지 않는다:** 운영 렌더에 원문 정리 CronJob이 있으면 CI(`tools/ci/main.ts`, D-234)가 거절한다. 운영에 둘지는 첫 대화 뒤에 다시 정한다(D-293).
 - `tools/olive-pki/status.sh` `approved_secrets`: `prod` 목록을 더한다. M1의 목록은 `cert-manager/olive-internal-ca-g1`과 `olive-control/olive-tls`다. **단계마다 더할 이름은 관리자가 승인했다(D-289): M2 `olive-session/olive-tls`, M3 `app-homelab-bot/olive-front-door-tls`.** 렌더가 이 밖의 Secret을 요구하면 멈추고 묻는다.
@@ -591,10 +592,43 @@ logs="$(kubectl -n olive-control logs deploy/supervisor)"; grep -E 'assign_input
 ```
 
 M1 전이면 감독 Deployment가 아직 없어 첫 줄이 NotFound로 끝난다. 그때는 이 확인을 3.2 확인 뒤에 한다. 성공 모양: 첫 줄이 새 판 이름, 감독 파드가 병합 뒤 새로 떠 Running, `assign_inputs` 줄의 `accountRevision`이 `true`(판 값이 있다는 뜻이고 판 이름은 로그에 없다). 감독이 0이면 env만 보고, 파드 확인은 3.6 5번이다.
+
+**이어서 새 세션이 열렸는지 본다(읽기).** 판만 바꾸는 PR은 감독 파드만 바꾼다. 새로 뜬 감독은 앞 세션의 끝을 확인하지 못해 그 실행을 `unknown_running`으로 두고, 정지시킨 뒤 새 세션을 연다(olive `src/ledger/restore.ts`의 `step3`, `src/supervisor/dispatch/session-loop.ts`의 `stopCause`). 명령은 5절 "병합한 뒤 확인"의 것이고, **감독이 새로 뜬 뒤의 줄만 센다.** 이 순서로 나온다:
+
+1. 감독: `session_beat` `kind=stopped` `stops=unknown_running:stop_sent`
+2. 감독: `session_beat` `kind=sent`(새 `session_start`)
+3. 제어: `본체의 첫 idle을 봤다`
+4. 본체: `MCP 연결기를 찾았다(pid N)`
+
+- **걸린 시간:** 운영에서 2026-12-25에 정지(09:41:31)부터 새 세션(09:41:44)까지 13초였다. 세션 파드를 바꾸지 않은 PR이었다.
+- **감독이 새로 뜬 뒤 5분 안에 새 세션이 열리지 않을 때만 세션 파드를 새로 띄운다 [쓰기]:** `kubectl -n olive-session delete pod -l app.kubernetes.io/component=session`. Deployment가 새 파드를 만들고, 그 뒤 2~4번 줄을 다시 본다. 그래도 열리지 않으면 5절 "병합한 뒤 확인"의 실패 신호 표를 따른다.
+- **함정: 먼저 지우지 않는다.** 감독이 스스로 여는 중에 지우면 막 열린 세션이 다시 끊긴다.
 6. **철회와 되돌리기:**
    - 옛 토큰은 새 판이 확인된 뒤 관리자가 공급자 쪽에서 철회한다(이 저장소 밖, 방법은 `accounts.md` "삭제(B-17)"). 철회가 관리자의 다른 로그인에 미치는 범위는 미확인이다.
    - **유출이면 먼저 정지한다:** `homelab olive stop on --apply`(5절) 뒤에 철회한다(`accounts.md`).
    - 새 토큰이 인증에 실패하면 2~5번을 새 토큰과 새 판 이름으로 다시 한다. 옛 판 이름으로 되돌리지 않는다. Infisical 원본만 지워서는 끝나지 않는다: Secret은 `deletionPolicy: Retain`이라 마지막 값이 남는다.
+
+**경보 `OliveModelAuthFailed`가 왔을 때**(`platform/observability/stack/vmalert/rules/olive-model.yaml`): 올리브의 마지막 턴이 사람이 손봐야 낫는 까닭으로 끝났다. 말한 사람은 "부탁을 받았어요." 뒤로 답 대신 `지금은 답하지 못했어요.`로 시작하는 글을 받았다(로그인 문제와 계정 문제는 `관리자 확인이 필요해요`까지). 사용량 한도나 과부하 같은 일시 오류는 이 경보를 울리지도 풀지도 않는다.
+
+- **확인(읽기):** `kubectl -n olive-session logs deploy/session -c body`의 `StopFailure` 줄에 알림 글의 괄호 속 까닭이 있다. 할 일은 까닭마다 다르다(뜻은 [Claude Code 오류 문서](https://code.claude.com/docs/en/errors)를 따랐다. `billing_error`는 2026-12-26에 그 문서에 없었다).
+
+  | 알림 글 | 까닭 | 할 일 |
+  |---|---|---|
+  | 로그인 문제 | `authentication_failed` | 토큰이 끊긴 것으로 보고 위 1~5번을 새 토큰과 새 판으로 한다. **새 토큰으로도 같으면** 계정이나 조직이 더는 활성이 아닐 수 있다. `https://claude.ai/restricted`와 계정·조직의 상태를 본다 |
+  | 로그인 문제 | `oauth_org_not_allowed` | 조직의 구독 로그인이 막혔다. 조직 관리자가 Claude Code 접근을 허용한다(그 설정이 보이지 않으면 Anthropic 지원에 묻는다). 그 뒤는 아래 "고친 뒤"대로 한다. **같은 조직의 새 토큰으로는 낫지 않는다** |
+  | 로그인 문제 | `cloud_credential_error` | Claude Code가 클라우드(AWS·Google Cloud) 자격을 쓰려다 얻지 못했다. 올리브는 구독 토큰만 쓰므로 본체의 환경이나 설정이 바뀌었는지 본다 |
+  | 계정 문제 | `account_on_hold` | 계정이 묶였다. `https://claude.ai/restricted`에서 까닭을 보고 이의를 낸다. **같은 계정으로 다시 로그인하거나 토큰을 바꿔도 풀리지 않는다** |
+  | 계정 문제 | `billing_error` | 구독의 결제 상태를 본다 |
+
+- **까닭이 바뀌면** 옛 까닭의 해소와 새 까닭의 발생이 함께 온다(늦으면 5분 뒤). 옛 까닭이 고쳐졌다는 뜻이 아니라 마지막 턴의 까닭이 달라졌다는 뜻이다.
+- **실패한 세션은 이어 쓰지 않고 스스로 새로 연다.** 처음 실패하면 바로 열고, 실패가 이어지면 다음 새 세션까지의 간격이 길어진다(길게는 한 시간). **간격이 남은 동안 건 말은 고쳤어도 `지금은 답할 수 없어요.`로 끝나고 처리되지 않는다.** 간격은 제어 로그의 `실패한 턴 뒤 새 세션을 열기까지 N초 기다린다`에 있고, 세션 파드를 새로 띄우면 기다리지 않는다.
+- **고친 뒤 새 세션이 열린 것을 보고, 그다음 말을 한 번 건다.**
+  - **새 판으로 바꿔 5번에서 새 세션이 열린 것을 막 봤으면** 바로 말을 건다.
+  - **판을 바꾸지 않았거나 새 판의 세션도 이미 실패했고, 위의 기다린다는 줄 뒤에 `본체의 첫 idle을 봤다`가 없으면** 세션 파드를 새로 띄운다 [쓰기]: `kubectl -n olive-session delete pod -l app.kubernetes.io/component=session`. 제어의 `본체의 첫 idle을 봤다`를 본 다음 말을 건다. 5번의 "먼저 지우지 않는다"는 감독이 새로 떠 세션을 여는 중일 때의 말이라 여기에는 맞지 않는다.
+  - 턴이 정상으로 끝나야 경보가 풀린다. 답을 받지 못한 말은 다시 해야 한다.
+- **함정: 해소 글이 고쳐졌다는 뜻이 아닐 수 있다.** 새 턴이 없으면 고치지 않아도 24시간 뒤에 풀린다.
+- **함정: 아무도 말을 걸지 않으면 토큰이 끊겨도 이 경보는 울지 않는다.**
+- 시험 클러스터는 판 이름이 `vm-fake-`로 시작하는 동안 울지 않는다.
 
 ## 5. 운영에서 정지 걸기·풀기
 
@@ -619,13 +653,13 @@ EOF
 
 - **성공 모양:** 마지막 줄 `운영 정지 끝`. **`stop on`이 0이 아니면 뒤의 `verify`가 0이어도 정지된 것으로 보지 않는다.** `verify`는 자물쇠와 파드만 보고, 현관 정지 원장에 적지 못한 것은 보지 않는다. 3은 파드가 아직 끝나는 중이라는 뜻이다. 어느 쪽이든 블록을 다시 돌려 0을 본다.
 
-- **하는 것**(`cli/src/commands/olive-stop-write.ts`): 봇 DB의 현관 정지 원장에 걸기를 적고, `targets.yaml`에서 `stop: true`인 줄 가운데 클러스터에 실제로 있는 네임스페이스에만 자물쇠(ResourceQuota `olive-stop`, 파드 0개)를 걸고(없는 곳은 건너뛰고 계획에 "없는 네임스페이스"로 적는다. 운영은 작업자 실행기 둘을 렌더하지 않아 `olive-diagnosis`·`olive-reader`가 없다), 그 Deployment의 replicas를 0으로 쓴 뒤 상한 120초(임시값 `HOLD_ZERO_SEC`) 동안 지켜본다. 원장에 적지 못해도 자물쇠와 replicas 0은 건다.
-- **함정: 운영에서는 `sandbox` 네임스페이스 전체가 함께 잠긴다.** 정지 대상에 writer(`sandbox/worker-task`)가 있고 자물쇠는 네임스페이스 단위다(`platform/olive/targets.yaml` writer 줄 주석). 잠긴 동안 `sandbox`에는 새 파드가 뜨지 못한다: 봇의 대화·리뷰 작업자(`worker`)와 작업 레인(`worker-task`, replicas 0으로도 써짐), 모델 중계(`model-relay-chat`·`model-relay-task`)가 죽거나 다시 만들어져야 할 때 뜨지 못한다. 이미 떠 있는 파드는 자물쇠만으로는 지워지지 않는다(ResourceQuota는 새 파드만 막는다). VM에서는 자물쇠 5곳(`olive-control`·`olive-diagnosis`·`olive-reader`·`olive-session`·`sandbox`)을 걸었다(2026-12-18, 작업자 실행기를 렌더하는 클러스터). 운영에서는 그 가운데 있는 곳만이다(`olive-control`·`olive-session`·`sandbox` 3곳, 2026-12-24 확인. 그때 떠 있던 모델 중계 파드 둘은 그대로 남았다).
+- **하는 것**(`cli/src/commands/olive-stop-write.ts`): 봇 DB의 현관 정지 원장에 걸기를 적고, `targets.yaml`에서 `stop: true`인 줄 가운데 클러스터에 실제로 있는 네임스페이스에만 자물쇠(ResourceQuota `olive-stop`, 파드 0개)를 걸고(없는 곳은 건너뛰고 계획에 "없는 네임스페이스"로 적는다. 운영은 읽기 실행기를 렌더하지 않아 `olive-reader`가 없다), 그 Deployment의 replicas를 0으로 쓴 뒤 상한 120초(임시값 `HOLD_ZERO_SEC`) 동안 지켜본다. 원장에 적지 못해도 자물쇠와 replicas 0은 건다.
+- **함정: 운영에서는 `sandbox` 네임스페이스 전체가 함께 잠긴다.** 정지 대상에 writer(`sandbox/worker-task`)가 있고 자물쇠는 네임스페이스 단위다(`platform/olive/targets.yaml` writer 줄 주석). 잠긴 동안 `sandbox`에는 새 파드가 뜨지 못한다: 봇의 대화·리뷰 작업자(`worker`)와 작업 레인(`worker-task`, replicas 0으로도 써짐), 모델 중계(`model-relay-chat`·`model-relay-task`)가 죽거나 다시 만들어져야 할 때 뜨지 못한다. 이미 떠 있는 파드는 자물쇠만으로는 지워지지 않는다(ResourceQuota는 새 파드만 막는다). VM에서는 자물쇠 5곳(`olive-control`·`olive-diagnosis`·`olive-reader`·`olive-session`·`sandbox`)을 걸었다(2026-12-18, 작업자 실행기를 렌더하는 클러스터). 운영에서는 그 가운데 있는 곳만이다. 진단을 렌더하면 `olive-control`·`olive-diagnosis`·`olive-session`·`sandbox` 4곳이다. 진단이 없던 2026-12-24에는 `olive-diagnosis`를 뺀 3곳이었고, 그때 떠 있던 모델 중계 파드 둘은 그대로 남았다.
 - **봇 쪽:** 정지 원장이 닫혔으면 대화 채널의 말에 정지 중 안내로 답한다. 링크는 감독이 0이라 `olive_link_closed` `ECONNREFUSED` 재시도를 되풀이하고 봇은 1/1 그대로다(VM에서 봄).
 - **확인(읽기):** `homelab olive stop status`, `homelab olive stop verify`(Kubernetes에서 실행 파드 소멸, 노드 확인 없음).
 - **경보:** 자물쇠가 걸린 동안은 꺼짐 경보 `OliveDownWhileEnabled`가 울지 않는다. 풀고 켜지 않은 채 15분이 지나면 운다([olive-session.md](olive-session.md) 3절).
 
-풀기: `homelab olive stop off`(계획) → `homelab olive stop off --apply`. 원장에 풀기를 적은 뒤에만 자물쇠를 지운다. 감독이 `released`를 확인하기 전이면 `release_pending`(3)으로 끝날 수 있다. **replicas는 올리지 않는다.** 이어서 `homelab olive start --apply`(감독 → 세션 파드). 감독이 새로 뜨므로 정지 전의 대화는 이어지지 않는다(D-274). 다시 켤 때 등록표는 그대로 쓴다(세션 저장소를 비우지 않았으면 저장소 ID가 같다).
+풀기: `homelab olive stop off`(계획) → `homelab olive stop off --apply`. 원장에 풀기를 적은 뒤에만 자물쇠를 지운다. 감독이 `released`를 확인하기 전이면 `release_pending`(3)으로 끝날 수 있다. **replicas는 올리지 않는다.** 이어서 `homelab olive start --apply`(감독 → 진단 실행기 → 세션 파드). 감독이 새로 뜨므로 정지 전의 대화는 이어지지 않는다(D-274). 다시 켤 때 등록표는 그대로 쓴다(세션 저장소를 비우지 않았으면 저장소 ID가 같다).
 
 - **풀기와 켜기의 종료 코드 3은 실패가 아니라 대기다.** 풀기의 3은 감독이 아직 풀기를 확인하지 않은 것(`release_prepared`)이고, 켜기의 3은 파드가 준비 전인 것이다.
 - **감독은 풀기 확정을 받은 뒤 한 번 스스로 재시작한다(종료 코드 100).** 고장이 아니다. 새로 뜬 감독이 복원을 마치고 접수를 연다.
@@ -633,9 +667,9 @@ EOF
 
 ### 세션 파드만 바꾸는 PR 병합하기 [PR] [쓰기]
 
-**본체 이미지(`session.body.image`)나 `session.profileRevision`처럼 세션 파드만 바꾸는 PR은 정지 없이 병합한다.** 새 세션 실행기가 앞 세션 실행의 깨짐을 보고하고, 감독이 그 실행을 정지한 뒤 새 세션을 연다(olive #178). **앞 대화의 문맥과 그때 답하던 말의 답은 사라진다.** 대화가 없을 때 병합하고, 하루 교체 때(04:00~04:10)는 피한다. 감독 파드까지 함께 바꾸는 PR도 정지 없이 병합한다(homelab #1700이 그랬다. 그때 olive의 감독·장부 코드는 바뀌지 않았다).
+**본체 이미지(`session.body.image`)나 `session.profileRevision`처럼 세션 파드만 바꾸는 PR은 정지 없이 병합한다.** 새 세션 실행기가 앞 세션 실행의 깨짐을 보고하고, 감독이 그 실행을 정지한 뒤 새 세션을 연다(olive #178). **앞 대화의 문맥과 그때 답하던 말의 답은 사라진다.** 대화가 없을 때 병합하고(진단을 켰으면 도는 진단도 없을 때), 하루 교체 때(04:00~04:10)는 피한다. 감독 파드까지 함께 바꾸는 PR도 정지 없이 병합한다(homelab #1700이 그랬다. 그때 olive의 감독·장부 코드는 바뀌지 않았다).
 
-- **걸린 시간(2026-12-24):** 세션 파드를 한 번 지웠을 때 삭제부터 새 세션의 첫 idle까지 약 56초였다(감독 파드는 그대로였다). **56초는 파드 삭제의 값이라, 새 이미지를 받는 PR은 더 걸릴 수 있다.** 감독 파드까지 함께 바꾼 homelab #1700은 약 1분 50초였다.
+- **걸린 시간(2026-12-24):** 세션 파드를 한 번 지웠을 때 삭제부터 새 세션의 첫 idle까지 약 56초였다(감독 파드는 그대로였다). **56초는 파드 삭제의 값이라, 새 이미지를 받는 PR은 더 걸릴 수 있다.** 감독 파드까지 함께 바꾼 homelab #1700은 약 1분 50초였고, #1719(2026-12-25)는 병합부터 접수가 다시 열릴 때까지 약 2분 40초(실제 끊김 약 1분 40초)였다. #1730(2026-12-26)은 병합부터 본체의 첫 idle까지 약 3분 13초(새 파드부터 약 1분 27초)였다.
 - **아직 해 보지 않은 것:** 세션 파드만 바꾸는 PR을 정지 없이 병합한 적은 없다. 근거는 위 파드 삭제다.
 
 **병합한 뒤 확인(읽기).** 병합부터 Argo CD 반영까지(#1700에서 약 1분)는 옛 파드가 그대로 답한다. 반영 뒤 5분 안에 아래 셋이 모두 보여야 한다.
@@ -648,19 +682,23 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 ```
 
 - **먼저 반영:** `Synced`, revision 둘이 모두 이 PR의 병합 커밋(또는 그 뒤의 main 커밋), `Succeeded`. **함정: 병합 직후의 `Synced`는 옛 커밋 기준이다.**
-- **감독:** 반영 뒤의 줄에 `session_beat` `kind=stopped` `stops=broken_report:stop_sent`, 이어 `kind=sent`(새 `session_start`). **반영 전의 `kind=sent`는 세지 않는다.**
+- **감독:** 반영 뒤의 줄에 `session_beat` `kind=stopped` `stops=broken_report:stop_sent`, 이어 `kind=sent`(새 `session_start`). **감독 파드까지 바꾸는 PR이면 `stops=unknown_running:stop_sent`가 보통이다**(까닭은 4절 5번). **반영 전의 `kind=sent`는 세지 않는다.**
 - **제어:** `본체의 첫 idle을 봤다`.
 - **본체:** `MCP 연결기를 찾았다(pid N)`.
-- **놀라지 않아도 되는 것:** 세션 컨테이너 둘의 재시작이 각각 2번. 감독 파드까지 바꾼 PR이면 감독의 스스로 재시작(코드 99) 1번.
-- **`--previous`에 기대지 않는다.** 2026-12-24 파드 삭제 때 `kubectl logs --previous`는 "not found"였고, 새 제어의 `깨짐(main_exited)으로 보고한다` 줄은 보지 못했다. 보고가 갔는지는 감독의 `broken_report` 줄로 본다.
+- **놀라지 않아도 되는 것:** 세션 컨테이너 둘의 재시작이 각각 2번. 감독 파드까지 바꾼 PR이면 감독의 스스로 재시작(코드 99) 1번. 감독 로그의 `clock_unsettled`는 정리마다 한 줄씩(네 줄) 나올 수 있다: 감독이 뜰 때 장부의 마지막 기록이 한 시간보다 오래됐다는 뜻이고, 한 시간 동안 지우기를 미룬다. 대화가 한 시간 넘게 없던 때의 배포에서는 늘 나온다. **감독이 두 번째로 뜬 뒤에도 나오면 노드의 시계부터 본다.**
+- **함정: 셋이 모두 정상이어도 모델 인증은 확인되지 않는다.** 2026-12-26 #1730 뒤에 첫 idle까지 정상이었지만 확인 말에는 답이 없었다(모델 인증 실패). 확인 말을 하나 보내 답이 오는 것까지 본다. `지금은 답하지 못했어요.`나 `지금은 답할 수 없어요.`로 시작하는 글은 답이 아니라 실패다.
+- **`--previous`에 기대지 않는다.** 2026-12-24 파드 삭제 때 `kubectl logs --previous`는 "not found"였고, 새 제어의 `깨짐(main_exited)으로 보고한다` 줄은 보지 못했다. 보고가 갔는지는 감독의 `broken_report` 줄로 본다(감독 파드까지 바꾼 PR이면 이 줄이 없어도 정상이다).
 
 | 실패 신호 | 할 일 |
 |---|---|
 | 반영 뒤 5분이 지나도 `kind=sent`나 첫 idle이 없음 | 정지 → 풀기 → 켜기(아래 1·4·5번) |
 | 정지 한 바퀴 뒤에도 같음, 또는 감독의 코드 99 재시작이 2번 이상 | 정지한 채 되돌림 PR 병합 → 반영 확인 → 풀기 → 켜기 |
 | 본체 `MCP 연결기가 60000ms 안에 한 번도 보이지 않았다`나 종료 코드 117이 되풀이 | 바로 정지하고 되돌림 PR |
+| 감독 로그에 `result_dir_unwritable`(코드 96)이나 `result_dir:unwritable`(코드 94) | 감독이 결과 폴더에 쓰지 못해 스스로 끝났다. 그동안 대화 전체가 멈춘다. 장부 볼륨이 찼는지부터 본다. 차지 않았으면 감독 파드를 새로 만든다: 컨테이너만 다시 뜨면 폴더의 권한이 다시 맞춰지지 않는다 |
 | 세션이나 감독의 replicas가 0 | `homelab olive start --apply` |
 | 감독 로그에 `frontdoor_release_refused` | 접수가 닫힌 채다. **억지로 풀지 말고 관리자에게 알린다** |
+
+**함정: olive 이미지(`image.digest`)와 본체 이미지(`session.body.image`)는 함께 올리고 함께 되돌린다.** 본체는 턴의 시작과 끝을 세션 실행기(olive 이미지)에 알리고, 세션 실행기는 그 보고로 다음 말을 넣을지 정한다. 보고를 내지 않는 옛 본체와 새 olive면 답한 말마다 약 30초 뒤에 세션을 새로 열고, 그 간격이 한 시간까지 는다. 새 본체와 보고를 모르는 옛 olive면 오류로 끝난 턴 뒤의 말이 모두 밀려 아무 글도 나가지 않는다.
 
 **함정: 되돌림으로 olive 이미지(`image.digest`)가 `d393155` 빌드보다 앞 판이 되면 깨짐 보고가 없다.** 그 판에서 세션 파드만 바꾸는 PR을 그냥 병합하면 감독이 앞 실행을 살아 있다고 보고 새 세션을 열지 않는다. 다음 하루 교체(04:00 + 5분)까지, 길면 약 24시간 5분 답이 없다.
 
@@ -695,7 +733,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 **0과 `결과: 모두 없음`으로 끝났을 때만 지워진 것이다.** 하나라도 있으면 3, 읽지 못했으면 11이고, 그때는 다음 단계로 가지 않는다. 이름을 잘못 적어도 `없음`이 나오므로 출력의 이름을 아래와 대조한다.
 
 1. **정지 [쓰기]:** `homelab olive stop on --apply`(5절). **이때부터 `sandbox` 네임스페이스도 잠긴다**(5절 함정). 4번에서 풀 때까지 봇 작업자가 새로 뜨지 못하므로 1~4번을 이어서 한다.
-2. **등록표 세션 줄을 지운다 [Infisical]:** 2절 되돌리기. 세션 자리를 대상 표에서 빼는 M2 되돌림(5번)보다 먼저다([olive-session.md](olive-session.md) 6절 2~3번).
+2. **등록표의 세션 줄과 진단 줄을 지운다 [Infisical]:** 2절 되돌리기. 두 자리를 대상 표에서 빼는 M2 되돌림(5번)보다 먼저다([olive-session.md](olive-session.md) 6절 2~3번).
 3. **M3 되돌림 [PR]:** `frontDoor: false`와 공개 키 둘을 비운다(봇 파드 1회 교체). 장부 사본을 켰으면 `ledgerCopy: false`도 이 PR에 넣는다. 사본을 켠 채 신뢰 묶음을 비우면 olive 렌더가 멈추고(`pki.trustBundlePem is required when ledgerCopy.enabled is true`), 켠 채 `enabled`를 끄면 root 렌더가 멈춘다(`cluster-check.yaml` ledgerCopy 검사).
    - `tools/olive-pki/status.sh` `approved_secrets`의 `prod` 목록에서 현관 leaf를 함께 뺀다(장부 사본을 이 PR에서 끄면 사본 leaf도). 남기면 CI `olive-pki status`가 떨어지므로 커밋한 뒤 3.2의 `targets`로 대조한다.
    - **함정: 이 PR 뒤에는 남은 현관 원문을 지워 주는 것이 없다.** 운영에는 만료 원문을 지우는 봇 밖 CronJob이 렌더되지 않고(`cluster.frontRaw.purgeImage` 없음), 봇 파드에서는 원문 볼륨이 떨어진다. 기한(D-201)이 지나도 호스트 두 폴더에 남는다.
@@ -717,10 +755,10 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 
    - **성공 모양:** 두 Application `Synced`, 리소스 이름을 거르는 `grep olive`는 아무것도 내지 않고, ExternalSecret과 현관 Store는 NotFound, `secret-gone.sh`는 `결과: 모두 없음`. 사본을 껐으면 사본 Store와 네임스페이스도 NotFound다. 사본을 켜 두었으면 그 둘은 남아 있는 것이 맞다. 그 밖의 것이 남아 있으면 다음으로 가지 않는다.
    - **봇 교체가 끝나고 링크가 꺼졌는지도 본다:** 병합 뒤 새로 뜬 봇 파드가 1/1 Running이고 옛 파드가 없으며, 그 로그의 `olive_link`가 `mode: "off"`다. 링크가 켜진 봇이 4번의 풀기를 처리하면 원장이 풀리지 않는다.
-4. **시작 표식 지우기와 정지 풀기 [쓰기]:** 감독·세션 Deployment가 아직 replicas 0으로 있는 지금 푼다(풀기가 돌아 본 모양이다). 표식을 먼저 지운다: 표식이 남은 채 풀면 15분 뒤 `OliveDownWhileEnabled`가 운다(`platform/observability/stack/vmalert/rules/olive.yaml`: 표식이 있고 Deployment가 준비 0). CLI는 표식을 쓰기만 하고 지우지 않는다(`cli/src/core/olive.ts`).
+4. **시작 표식 지우기와 정지 풀기 [쓰기]:** 감독·진단·세션 Deployment가 아직 replicas 0으로 있는 지금 푼다(풀기가 돌아 본 모양이다). 표식을 먼저 지운다: 표식이 남은 채 풀면 15분 뒤 `OliveDownWhileEnabled`가 운다(`platform/observability/stack/vmalert/rules/olive.yaml`: 표식이 있고 Deployment가 준비 0). CLI는 표식을 쓰기만 하고 지우지 않는다(`cli/src/core/olive.ts`).
 
    ```bash
-   kubectl annotate namespace olive-control olive-session homelab.ukyi.app/olive-started-
+   kubectl annotate namespace olive-control olive-diagnosis olive-session homelab.ukyi.app/olive-started-
    homelab olive stop off
    homelab olive stop off --apply
    homelab olive stop status
@@ -729,24 +767,25 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
    - **성공 모양:** 풀기가 `풀림`(0)으로 끝나고 출력에 `접수(현관): 원장 풀림`이 있으며, `stop status`에 자물쇠가 없고 대상 replicas가 모두 0이다. 이 넷이 다 맞을 때만 5번으로 간다.
    - **실패 모양: `현관 풀기 대기`(3)면 5번으로 가지 않는다.** 링크가 켜진 봇이 풀기를 받아 원장이 감독의 확인을 기다리는 것인데, 감독은 0이고 다시 켜지 않으므로 그대로 두면 끝나지 않는다. 자물쇠는 이미 지워졌다. 3번의 봇 교체와 링크 꺼짐을 확인한 뒤 `homelab olive stop off --apply`를 다시 해 0을 본다. 그래도 0이 아니면 멈춘다.
    - **`homelab olive start`는 하지 않는다.** Git 값은 0이고 replicas를 올리는 길은 CLI `start`뿐이라 파드는 0으로 남는다.
-5. **M2 되돌림 [PR]:** 세션 스위치 넷을 끄고 `trustBundlePem`을 비운다. `approved_secrets`의 `prod` 목록에서 세션 leaf도 뺀다(남기면 CI `olive-pki status`가 떨어진다. 사본 leaf는 사본을 끈 3번에서 이미 뺐다). 커밋한 뒤 3.2의 `targets`로 대조한다. 사라지는 것: ns `olive-egress`째(출구 프록시 Deployment·Service·ConfigMap·정책), `olive-session`의 Deployment `session`·ExternalSecret `olive-effect-signing-key`·Certificate `olive-tls`·ResourceQuota·SA·정책, Store `infisical-olive-executor-session`, 규칙 `olive-tls-session`, ConfigMap `olive-trust`(`olive-control`·`olive-session`. 작업자 실행기를 렌더하는 클러스터면 `olive-diagnosis`·`olive-reader`에도 있다). 남는 것: ns `olive-session`과 PVC `executor-store`(`Prune=false,Delete=false`).
+5. **M2 되돌림 [PR]:** 세션 스위치 넷을 끄고 `trustBundlePem`을 비운다. **진단도 이 PR에서 끈다:** `workerExecutors`·`observationRelay`·`diagnosis`를 `false`로, `platform/olive/targets.yaml` 진단 줄의 `start`를 `false`로 돌리고 경보 `OliveDownWhileEnabled`의 진단 괄호와 그 시험을 뺀다. 켠 채 7번에서 `enabled`를 끄면 root 렌더가 멈춘다(`cluster-check.yaml` observationRelay 검사). `approved_secrets`의 `prod` 목록에서 세션 leaf와 진단 leaf도 뺀다(남기면 CI `olive-pki status`가 떨어진다. 사본 leaf는 사본을 끈 3번에서 이미 뺐다). 커밋한 뒤 3.2의 `targets`로 대조한다. 사라지는 것: ns `olive-egress`째(출구 프록시 Deployment·Service·ConfigMap·정책), `olive-session`의 Deployment `session`·ExternalSecret `olive-effect-signing-key`·Certificate `olive-tls`·ResourceQuota·SA·정책, Store `infisical-olive-executor-session`, 규칙 `olive-tls-session`, ConfigMap `olive-trust`(`olive-control`·`olive-session`. 작업자 실행기를 렌더하는 클러스터면 `olive-diagnosis`·`olive-reader`에도 있다). 진단 쪽에서는 ns `olive-diagnosis-egress`·`olive-observation`째, `olive-diagnosis`의 Deployment `executor`와 나머지, Store `infisical-olive-executor-diagnosis`, 규칙 `olive-tls-diagnosis`, ClusterRole·ClusterRoleBinding `olive-observation-relay`, `observability`의 Service·NetworkPolicy `olive-observation-vmauth`가 사라진다. 남는 것: ns `olive-session`·`olive-diagnosis`와 그 PVC `executor-store`(`Prune=false,Delete=false`).
 
    ```bash
    kubectl -n olive-session get deploy,externalsecret,certificate,pvc
-   bash tools/secret-gone.sh --cluster prod olive-session/olive-effect-signing-key
-   kubectl get ns olive-egress
-   kubectl get clustersecretstore infisical-olive-executor-session
+   kubectl -n olive-diagnosis get deploy,externalsecret,certificate,pvc
+   bash tools/secret-gone.sh --cluster prod olive-session/olive-effect-signing-key olive-diagnosis/olive-effect-signing-key
+   kubectl get ns olive-egress olive-diagnosis-egress olive-observation
+   kubectl get clustersecretstore infisical-olive-executor-session infisical-olive-executor-diagnosis
    ```
 
-   - **성공 모양:** 첫 줄에 PVC `executor-store`만 있고, `secret-gone.sh`는 `결과: 모두 없음`, 나머지는 NotFound(ns는 Terminating을 거쳐 없어진다).
+   - **성공 모양:** 첫 두 줄에 PVC `executor-store`만 있고, `secret-gone.sh`는 `결과: 모두 없음`, 나머지는 NotFound(ns는 Terminating을 거쳐 없어진다).
 6. **M1 되돌림 직전 확인(읽기):** Application이 들고 있는 자식이 M1 몫뿐인지 본다.
 
    ```bash
    kubectl -n argocd get application olive -o jsonpath='{range .status.resources[*]}{.kind} {.namespace}/{.name}{"\n"}{end}' \
-     | grep -E 'olive-session|olive-egress|olive-ledger-copy|app-homelab-bot|front-door|ledger-copy|executor-session|olive-trust'
+     | grep -E 'olive-session|olive-egress|olive-diagnosis|olive-observation|olive-tls-diagnosis|executor-diagnosis|olive-ledger-copy|app-homelab-bot|front-door|ledger-copy|executor-session|olive-trust'
    ```
 
-   - **성공 모양:** 아무 줄도 없거나 `Namespace /olive-session`·`PersistentVolumeClaim olive-session/executor-store` 두 줄뿐(지우지 않는 리소스라 목록에 남을 수 있다). 다른 줄이 있으면 3·5번의 prune이 끝나지 않은 것이니 M1 되돌림을 병합하지 않는다.
+   - **성공 모양:** 아무 줄도 없거나 `olive-session`·`olive-diagnosis`의 Namespace와 PersistentVolumeClaim `executor-store` 네 줄뿐(지우지 않는 리소스라 목록에 남을 수 있다). 다른 줄이 있으면 3·5번의 prune이 끝나지 않은 것이니 M1 되돌림을 병합하지 않는다.
 7. **M1 되돌림 [PR]:** 3.2의 칸을 되돌린다(`enabled`·`pki.enabled`·`certManagerApproverPolicy.enabled` false와 `OLIVE_CLUSTER_STATE` prod 줄, 공개 키·`registryEnvironment`·`accountRevision`을 비움, `approved_secrets`의 `prod` 목록에 남은 발급 기관 Secret과 감독 leaf). root 렌더에서 사라지는 것은 Application `olive`·`cert-manager-approver-policy` 둘이고, cert-manager 기본 승인자 범위가 원래대로 돌아간다. 확인: `kubectl -n argocd get application olive cert-manager-approver-policy`가 둘 다 NotFound.
    - **남는 것(추적 없음):** M1 렌더의 olive 자식 전부: ns `olive-control`과 그 안의 Deployment·ExternalSecret·Certificate·PVC·NetworkPolicy·ResourceQuota·SA·Service, ClusterSecretStore `infisical-olive`, ClusterIssuer `olive-internal-g<세대>`, Issuer `cert-manager/olive-ca-bootstrap`, Certificate `cert-manager/olive-internal-ca-g<세대>`, CertificateRequestPolicy, ClusterRole·ClusterRoleBinding `olive-pki-policy-use`. approver-policy 쪽은 Deployment·webhook·CRD가 남는다(`platform/root/templates/cert-manager-approver-policy.yaml` 머리 주석).
    - **원문 칸은 이 PR에서 건드리지 않는다**(homelab #1693의 몫). `frontRaw`·`FRONT_RAW_HOST_DIR`이 남으므로 PV·PVC·StorageClass `local-front-raw`와 ConfigMap `front-raw-env`가 모두 그대로다. #1693까지 따로 되돌리면 ConfigMap만 지워지고 나머지는 `Prune=false,Delete=false`라 남는다(`platform/bot-slot/templates/front-raw.yaml`).
@@ -757,7 +796,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
    2. ExternalSecret: `kubectl -n olive-control delete externalsecret olive-signing-key olive-registry olive-account-claude-olive --ignore-not-found`(실행기를 렌더했으면 두 ns의 `olive-effect-signing-key`도). 확인: `bash tools/secret-gone.sh --cluster prod olive-control/olive-signing-key olive-control/olive-registry olive-control/olive-account-claude-olive`가 `결과: 모두 없음`이다(GC. 실행기를 렌더했으면 두 ns의 `olive-effect-signing-key`도 적는다). 남아 있으면 다음으로 가지 않는다.
    3. **[Infisical]** 2번 확인 뒤에만 1.1 표의 키를 지운다(관리자가 콘솔에서). 모델 토큰(7)은 공급자 쪽 철회도 함께 한다(4절 6번).
    4. ClusterSecretStore: `kubectl delete clustersecretstore infisical-olive --ignore-not-found`(실행기를 렌더했으면 `infisical-olive-executor-diagnosis`·`infisical-olive-executor-reader`도).
-   5. 인증서: ClusterIssuer `olive-internal-g<세대>`, leaf Certificate `olive-tls`(`olive-control` 등)와 남은 leaf Secret(`olive-control`·`olive-session`의 `olive-tls`, `app-homelab-bot/olive-front-door-tls`. 사본의 `olive-ledger-copy-tls`는 3번에서 ns째 지워졌다), CertificateRequestPolicy(`kubectl get certificaterequestpolicy -o name | grep olive-tls`), ClusterRole·ClusterRoleBinding `olive-pki-policy-use`. **발급 기관(Issuer `olive-ca-bootstrap`, Certificate·Secret `olive-internal-ca-g<세대>`)은 이 절에서 지우지 않는다**([rotate.md](rotate.md) 3i "끄는 것은 폐기가 아니다". 다시 켤 때 한 번 쓴 세대 번호를 다시 쓰지 않는다).
+   5. 인증서: ClusterIssuer `olive-internal-g<세대>`, leaf Certificate `olive-tls`(`olive-control` 등)와 남은 leaf Secret(`olive-control`·`olive-diagnosis`·`olive-session`의 `olive-tls`, `app-homelab-bot/olive-front-door-tls`. 사본의 `olive-ledger-copy-tls`는 3번에서 ns째 지워졌다), CertificateRequestPolicy(`kubectl get certificaterequestpolicy -o name | grep olive-tls`), ClusterRole·ClusterRoleBinding `olive-pki-policy-use`. **발급 기관(Issuer `olive-ca-bootstrap`, Certificate·Secret `olive-internal-ca-g<세대>`)은 이 절에서 지우지 않는다**([rotate.md](rotate.md) 3i "끄는 것은 폐기가 아니다". 다시 켤 때 한 번 쓴 세대 번호를 다시 쓰지 않는다).
    6. 나머지 `olive-control`(등)의 NetworkPolicy·ResourceQuota `olive-limits`·SA·Service·ConfigMap. 확인: `kubectl -n olive-control get all,externalsecret,certificate,networkpolicy,resourcequota,configmap,serviceaccount`에 PVC 말고 올리브 것이 없다.
 9. **데이터 [쓰기, 되돌릴 수 없음]:** 감독 장부 PVC `olive-control/ledger`, 세션 저장소 PVC `olive-session/executor-store`(실행기를 렌더했으면 그 둘), 그 네임스페이스는 다시 켤 생각이 없을 때만 지운다. 지우기 전에 장부·저장소를 [olive-ledger.md](olive-ledger.md)로 보관한다. 남겨 두면 다시 켤 때 옛 장부와 옛 저장소 ID로 뜬다(장부는 한 방향으로 이관되어 옛 이미지로 되돌리면 `too_new`(94)이고 되돌리려면 장부 초기화다).
 
@@ -807,4 +846,40 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 **끊김과 줄 없음**
 
 - **`OliveWorkerDetached`:** 실행기 파드는 준비됐는데 감독에 붙지 못했거나 정책이 다르다. 감독 로그의 `worker_executors` 줄(`missing`, `policyMismatch`)과 `kubectl -n olive-diagnosis logs deploy/executor -c executor`를 본다.
-- **`OliveWorkerWatchMissing`:** 감독은 떠 있는데 상태 줄이 지표가 되지 않는다. 그동안 위의 두 경보는 울지 못하므로 1번으로 직접 본다. 감독 로그에 `worker_watch` 줄이 있으면 vector나 VictoriaLogs가 밀린 것이고(120초 넘게 묵은 줄은 지표가 되지 않는다), 없으면 감독 이미지가 이 줄을 내기 전 판이거나, 등록표에 활성 진단 줄이 없거나, 감독이 복원을 마치지 못한 것이다.
+- **`OliveWorkerWatchMissing`:** 감독은 떠 있는데 상태 줄이 지표가 되지 않는다. 그동안 위의 두 경보는 울지 못하므로 1번으로 직접 본다. 감독 로그에 `worker_watch` 줄이 있으면 vector나 VictoriaLogs가 밀린 것이고(120초 넘게 묵은 줄은 지표가 되지 않는다), 없으면 감독 이미지가 이 줄을 내기 전 판이거나, 등록표에 활성 진단 줄이 없거나, 감독이 복원을 마치지 못했거나, 감독이 다시 뜬 뒤 호스트 시계가 자리를 쥔 시각보다 뒤인 것이다. 마지막 경우 감독은 자리의 나이를 몰라 줄을 내지 않는다. 호스트에서 `timedatectl`로 시각과 동기화를 보고, 시계가 맞으면 줄이 다시 나온다.
+
+## 8. 지표나 로그 저장소가 OOM으로 다시 떴을 때
+
+진단이 켜진 뒤 경보 `OOMKilled`의 대상이 `observability/vmsingle-0`이나 `observability/victorialogs-0`이면 본다. **올리브를 먼저 정지하고, 그때의 질의를 본 뒤에 다시 켠다.** 진단의 질의가 까닭일 수 있어서다. 관측 중계가 질의에 상한을 두지만(`docs/plans/2026-11-13-olive/diagnosis.md` 3.3) 다 막지는 못한다: 로컬 시험에서 상한 안의 지표 질의 하나가 vmsingle을 OOM으로 끝냈다(메모리 한도를 운영의 최고 사용량만큼 줄인 시험이고, 운영에서는 미확인).
+
+**무엇으로 아나.** 시간은 2026-12-25에 로컬에서 운영과 같은 이미지와 경보 규칙을 띄우고 저장소를 강제로 끝내 잰 것이다. 운영에서는 파드가 뜨는 시간이 더 든다(추론).
+
+- **한 번 죽고 곧 다시 뜨면:** `OOMKilled`가 약 1분 30초~2분 뒤 Telegram과 봇으로 온다.
+- **vmsingle이 계속 죽어 있으면 homelab의 새 경보는 하나도 나가지 않는다.** vmalert가 모든 식을 vmsingle에 묻기 때문이다. 그때는 외부 생존 감시(healthchecks.io)의 down 알림이 약 10분 뒤에 온다(계산으로 9분 30초~11분 30초). 그 글에는 까닭이 없다.
+- **VictoriaLogs가 계속 죽어 있으면:** `TargetDown`이 6분쯤 뒤에 온다.
+- **함정: "해소됨"은 나았다는 뜻이 아니다.** vmsingle이 약 4분 넘게 죽어 있으면 울리던 경보가 거짓으로 풀린다. 되풀이해 죽는 동안에도 `OOMKilled`가 풀렸다.
+- **울리지 않는 경우:** vmsingle이 11분 멈췄다가 돌아왔을 때 `OOMKilled`는 오지 않았다. 9분 남짓~11분 멈춤이면 외부 감시까지 조용할 수 있다(계산). 앞의 `OOMKilled`가 풀리기 전에 또 죽어도 새 글이 없다. 진단의 답에 지표나 로그를 "보지 못했다"가 있으면 1번으로 직접 본다.
+
+1. **저장소를 본다(읽기):** 파드마다 재시작 수, 마지막 종료 까닭, 그 시각(UTC)이 나온다. 다시 뜬 적이 없으면 뒤의 둘은 빈칸이다.
+
+   ```bash
+   kubectl config current-context
+   kubectl -n observability get pod vmsingle-0 victorialogs-0 -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[0].restartCount} {.status.containerStatuses[0].lastState.terminated.reason} {.status.containerStatuses[0].lastState.terminated.finishedAt}{"\n"}{end}'
+   ```
+
+2. **정지한다 [쓰기]:** 5절 첫머리의 블록을 돌려 `운영 정지 끝`을 본다(`sandbox`가 함께 잠기는 함정도 같은 절). vmauth와 관측 중계는 정지 대상(`platform/olive/targets.yaml`)이 아니라 아래 로그가 남는다.
+3. **그때의 질의를 본다(읽기):** 원문은 vmauth 파드의 로그에만 있다. **vmauth 파드가 바뀌면 `kubectl logs`로 볼 수 없으므로(추론) 다시 켜기 전에 본다.** 죽은 지 두 시간이 넘었으면 `--since`를 늘린다.
+
+   ```bash
+   logs="$(kubectl -n observability logs deploy/vmauth --timestamps --since=2h)"; grep 'failed: ' <<<"$logs" | tail -20
+   logs="$(kubectl -n olive-observation logs deploy/observation-relay --since=2h)"; grep -E '"status":50[0-9]' <<<"$logs" | tail -20
+   ```
+
+   - **1번의 시각과 맞는 `failed: EOF` 줄이 답하던 중에 끊긴 질의다.** `connection refused`는 대개 저장소가 이미 죽은 뒤에 온 질의다. 질의는 `requestURI`의 `query=` 뒤에 퍼센트 인코딩으로 있고, 길면 가운데가 잘린다.
+   - Grafana의 질의와 진단의 질의가 섞여 있다. 둘째 명령이 내는 중계 기록에는 질의가 없다. 그 시각(`at`)과 길(`resource`, `metrics/query` 같은 이름)이 맞는 vmauth 줄이 진단의 것이다.
+   - **두 저장소의 로그와 Grafana에서는 찾지 않는다.** 저장소는 자기를 끝낸 질의를 적지 못하고, vector가 VictoriaLogs로 모으는 줄에서는 질의가 지워진다.
+   - **함정: 질의에는 질문에서 온 글이 섞일 수 있다.** 이슈나 PR에 원문을 붙이지 않는다.
+4. **질의가 보이지 않을 때:** 중계가 5초에 먼저 끊은 질의는 vmauth에 남지 않는다. 그때 중계의 기록은 504(`upstream_timeout`)다. 진단이 돌지 않던 때라면 다른 까닭의 OOM이다. 까닭을 모르면 정지한 채 관리자에게 알린다.
+5. **다시 켠다 [쓰기]:** 질의를 봤고 1번의 재시작 수가 더 늘지 않을 때만 5절의 풀기와 켜기를 한다. **그 켜기는 진단 실행기도 다시 띄운다.** 3번에서 찾은 질의가 진단의 것이면 진단을 빼고 켠다: `homelab olive start --only supervisor --apply` 다음에 `homelab olive start --only session --apply`. 대화는 되고 진단은 배정되지 않는다. 15분 뒤 `OliveDownWhileEnabled`가 `olive-diagnosis`로 우는데, 진단을 다시 켜거나 끄는 PR이 들어갈 때까지 계속된다.
+
+**미확인:** 1번과 3번의 명령은 시험 클러스터에서 한 번 돌렸다. 1번의 출력은 맞았고, 3번은 걸리는 줄이 없어 끊긴 질의가 실제로 어떻게 보이는지는 보지 못했다. 운영에서는 돌리지 않았다. 시간을 잰 것은 강제 종료이고, 실제 OOM 때의 경보 시각은 보지 않았다. 중계의 기록과 진단의 답은 올리브 코드로만 확인했다.

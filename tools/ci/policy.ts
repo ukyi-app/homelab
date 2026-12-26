@@ -1,10 +1,10 @@
 // 렌더 결과 정책 검사(설계 C.4.6 "렌더 결과 정책"). 입력은 render.ts의 Doc 목록이고, 위반 목록을 돌려준다.
 // 규칙마다 "대상 0건이면 실패"는 main.ts가 아니라 여기서 센다(L40). 앱이 없는 저장소처럼 대상이 0일 수 있는 규칙은
 // 세지 않는다.
-import { type Doc, type Violation, MODEL_RELAY_LANES, effectiveSources, gitFiles, modelRelayOf, modelRelayWorkerLane, podObjectRefs, readText, sameRepo } from "./lib";
+import { type Doc, type Violation, MODEL_RELAY_LANES, SYNC_OPTIONS, effectiveSources, gitFiles, modelRelayOf, modelRelayWorkerLane, podObjectRefs, protectedRes, readText, sameRepo } from "./lib";
 
 // 렌더에 나오는 상류 매니페스트의 예외. Argo CD는 공식 install.yaml을 그대로 쓴다(설계 C.3.3).
-// 이미지는 URL의 버전 태그로 고정되고(digest 아님), 자원 상한이 없고, 빈 Secret 둘을 낸다. 값은 저장소에 없다.
+// 이미지는 install.yaml에 적힌 태그로 받고(digest 아님), 자원 상한이 없고, 빈 Secret 둘을 낸다. 값은 저장소에 없다.
 // 예외는 platform/argocd 렌더 안의 알려진 상류 리소스와 상류 이미지에만 건다. 같은 kustomization에 로컬 워크로드를
 // 더하거나 patch로 이미지를 바꾸면 예외가 적용되지 않는다.
 const UPSTREAM_ARGOCD_ORIGIN = /:platform\/argocd$/;
@@ -658,12 +658,20 @@ function checkSandboxTaskVolume(d: Doc): Violation[] {
   return out;
 }
 
-// 조합이 worker-task의 worker 컨테이너에만 있는지. 모든 ns의 워크로드에 적용한다.
+// 올리브 코드 작성 실행기(platform/olive/author-target.yaml). 작업 레인 밖에서 같은 조합을 쓰는 파드는 이것 하나이고, 그 안에서도 역할 컨테이너만이다.
+const AUTHOR_NS = "olive-author";
+const AUTHOR_DEPLOYMENT = "executor";
+const AUTHOR_ROLE = "role";
+const isAuthorPod = (d: Doc) => d.obj.kind === "Deployment" && (d.obj.metadata?.namespace ?? d.ns) === AUTHOR_NS && d.obj.metadata?.name === AUTHOR_DEPLOYMENT;
+
+// 조합이 worker-task의 worker 컨테이너와 작성 실행기의 역할 컨테이너에만 있는지. 모든 ns의 워크로드에 적용한다.
+// 작성 실행기에 조합이 빠짐없이 있는지는 checkOliveAuthorPod가 본다.
 function checkSandboxTaskScope(d: Doc, isTask: boolean, spec: any, inSandbox: boolean): Violation[] {
   const out: Violation[] = [];
   const where = id(d);
   const push = (w: string, message: string) => out.push({ rule: "sandbox", where: w, message });
-  if (spec.hostUsers === false && !isTask) push(where, `hostUsers: false는 ${SANDBOX_TASK}에만 쓴다`);
+  const isAuthor = isAuthorPod(d);
+  if (spec.hostUsers === false && !isTask && !isAuthor) push(where, `hostUsers: false는 ${SANDBOX_TASK}에만 쓴다`);
   if (spec.shareProcessNamespace === true && !isTask) push(where, `shareProcessNamespace: true는 ${SANDBOX_TASK}에만 쓴다`);
   const podSc = spec.securityContext ?? {};
   // 파드 수준 값은 NET_ADMIN을 든 init 방화벽까지 받는다.
@@ -674,7 +682,7 @@ function checkSandboxTaskScope(d: Doc, isTask: boolean, spec: any, inSandbox: bo
   }
   const others: any[] = [...(spec.initContainers ?? []), ...(spec.ephemeralContainers ?? [])];
   for (const c of [...others, ...(spec.containers ?? [])]) {
-    const allowed = isTask && !others.includes(c) && c.name === SANDBOX_TASK_CONTAINER;
+    const allowed = !others.includes(c) && ((isTask && c.name === SANDBOX_TASK_CONTAINER) || (isAuthor && c.name === AUTHOR_ROLE));
     const sc = c.securityContext ?? {};
     const cw = `${where} container ${c.name}`;
     if (sc.procMount !== undefined && sc.procMount !== "Default" && !allowed) push(cw, `procMount: ${sc.procMount}는 ${SANDBOX_TASK}의 ${SANDBOX_TASK_CONTAINER} 컨테이너만 쓴다`);
@@ -796,6 +804,70 @@ const scriptLines = (args: unknown): string[] =>
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l !== "" && !l.startsWith("#"));
+// 작성 실행기의 init 방화벽이 여는 주소(templates/_helpers.tpl olive.author.firewall의 ALLOW): 감독, 출구 프록시의 터널 문과 배포본 문, 모델 중계.
+// 이 주소가 렌더된 Service와 같은지는 olive.ts checkAuthor가 본다.
+export const AUTHOR_ALLOW = "10.43.0.32:8443 10.43.0.36:3128 10.43.0.36:3129 10.43.0.37:8083";
+const AUTHOR_FIREWALL_SCRIPT = SANDBOX_FIREWALL_SCRIPT.flatMap((l) =>
+  l.includes("$PROXY_IP") ? ["for a in $ALLOW; do", 'iptables -A OUTPUT -d "${a%:*}/32" -p tcp --dport "${a#*:}" -m conntrack --ctstate NEW -j ACCEPT', "done"] : [l],
+);
+// 작성 실행기 파드의 격리 조합(platform/olive values.yaml author). ns olive-author의 PSA enforce가 privileged라 API 서버가 거르지 않는 몫을 여기서 묶는다.
+// 하나라도 빠지면 모델이 고친 코드를 가두는 경계가 달라진다. 볼륨·마운트·env의 전체 표는 olive.ts olive-executor-split이 본다.
+export function checkOliveAuthorPod(docs: Doc[]): Violation[] {
+  const out: Violation[] = [];
+  for (const d of expand(docs)) {
+    if (!WORKLOAD_KINDS.has(d.obj.kind) || (d.obj.metadata?.namespace ?? d.ns) !== AUTHOR_NS) continue;
+    const where = id(d);
+    const bad = (message: string, w = where) => out.push({ rule: "olive-author-pod", where: w, message });
+    if (!isAuthorPod(d)) {
+      bad(`ns ${AUTHOR_NS}에는 Deployment ${AUTHOR_DEPLOYMENT} 하나만 둔다(이 ns는 PSA가 privileged다)`);
+      continue;
+    }
+    const spec = podSpec(d.obj) ?? {};
+    const podSc = spec.securityContext ?? {};
+    if (d.obj.spec?.replicas !== 0) bad(`replicas(${JSON.stringify(d.obj.spec?.replicas)})가 0이 아니다. 켜고 끄기는 관리자 CLI다`);
+    if (spec.hostUsers !== false) bad("hostUsers: false가 아니다");
+    if (spec.shareProcessNamespace) bad("shareProcessNamespace를 켜지 않는다(제어의 프로세스가 역할 쪽에 보인다)");
+    if (spec.automountServiceAccountToken !== false) bad("automountServiceAccountToken: false가 아니다");
+    if (spec.enableServiceLinks !== false) bad("enableServiceLinks: false가 아니다");
+    for (const f of ["hostNetwork", "hostPID", "hostIPC"]) if (spec[f]) bad(`${f}를 쓰지 않는다`);
+    if (podSc.seccompProfile?.type !== "RuntimeDefault") bad("파드 seccomp가 RuntimeDefault가 아니다(init과 제어가 받는 값이다)");
+    if (podSc.runAsNonRoot !== true) bad("파드 runAsNonRoot: true가 아니다");
+    const volumes = new Map<unknown, any>((spec.volumes ?? []).map((v: any) => [v?.name, v]));
+    for (const v of volumes.values()) if (v?.projected !== undefined || v?.hostPath !== undefined) bad(`볼륨 ${v.name}: projected·hostPath를 쓰지 않는다(서비스 계정 토큰, 노드 경로)`);
+    const inits: any[] = spec.initContainers ?? [];
+    const mains: any[] = spec.containers ?? [];
+    if (inits[0]?.name !== SANDBOX_FIREWALL || inits.filter((c) => c?.name === SANDBOX_FIREWALL).length !== 1) bad(`첫 init이 ${SANDBOX_FIREWALL} 하나가 아니다(출력 차단 전에 다른 컨테이너가 돈다)`);
+    if (mains.filter((c) => c?.name === AUTHOR_ROLE).length !== 1) bad(`역할 컨테이너 ${AUTHOR_ROLE}이 하나가 아니다`);
+    for (const c of [...inits, ...mains, ...(spec.ephemeralContainers ?? [])]) {
+      const cw = `${where} container ${c?.name}`;
+      const sc = c?.securityContext ?? {};
+      const firewall = inits.includes(c) && c.name === SANDBOX_FIREWALL;
+      if (sc.privileged) bad("privileged를 쓰지 않는다", cw);
+      if (sc.allowPrivilegeEscalation !== false) bad("allowPrivilegeEscalation: false가 아니다", cw);
+      if (sc.readOnlyRootFilesystem !== true) bad("readOnlyRootFilesystem: true가 아니다", cw);
+      if (JSON.stringify(sc.capabilities?.drop) !== '["ALL"]') bad('capabilities.drop이 ["ALL"]이 아니다', cw);
+      if (JSON.stringify(sc.capabilities?.add ?? []) !== (firewall ? '["NET_ADMIN"]' : "[]")) bad(`capabilities.add(${JSON.stringify(sc.capabilities?.add ?? [])})가 ${firewall ? "NET_ADMIN 하나가" : "비어 있지"} 않다(NET_ADMIN은 ${SANDBOX_FIREWALL}만)`, cw);
+      if (firewall) {
+        const env: any[] = c.env ?? [];
+        if (c.image !== SANDBOX_FIREWALL_IMAGE || JSON.stringify(c.command) !== JSON.stringify(SANDBOX_FIREWALL_COMMAND) || JSON.stringify(scriptLines(c.args)) !== JSON.stringify(AUTHOR_FIREWALL_SCRIPT)) bad("방화벽 이미지·명령·규칙이 고정본(tools/ci/policy.ts AUTHOR_FIREWALL_SCRIPT)과 다르다", cw);
+        if (env.length !== 1 || env[0]?.name !== "ALLOW" || env[0]?.value !== AUTHOR_ALLOW || c.envFrom !== undefined) bad(`방화벽이 여는 주소가 ${AUTHOR_ALLOW}가 아니다`, cw);
+      } else if ((sc.runAsUser ?? podSc.runAsUser) === 0 || sc.runAsNonRoot === false) bad(`root로 돌지 않는다(${SANDBOX_FIREWALL}만)`, cw);
+      if (c?.name !== AUTHOR_ROLE || !mains.includes(c)) continue;
+      if (sc.procMount !== "Unmasked") bad("역할 컨테이너가 procMount: Unmasked가 아니다(bwrap이 /proc을 붙이지 못한다)", cw);
+      if (sc.seccompProfile?.type !== "Localhost" || sc.seccompProfile?.localhostProfile !== SANDBOX_TASK_SECCOMP) bad(`역할 컨테이너의 seccomp가 Localhost ${SANDBOX_TASK_SECCOMP}가 아니다`, cw);
+      if (sc.appArmorProfile?.type !== "Localhost" || sc.appArmorProfile?.localhostProfile !== SANDBOX_TASK_APPARMOR) bad(`역할 컨테이너의 AppArmor가 Localhost ${SANDBOX_TASK_APPARMOR}가 아니다`, cw);
+      if (sc.runAsUser !== 10002 || sc.runAsGroup !== 10002) bad("역할 컨테이너의 uid·gid가 10002가 아니다", cw);
+      for (const e of c.env ?? []) {
+        if (/^no_proxy$/i.test(String(e?.name))) bad(`역할 컨테이너에 ${e.name}를 두지 않는다(그 주소가 프록시를 건너뛴다)`, cw);
+        if (e?.valueFrom !== undefined) bad(`역할 컨테이너의 env ${e.name}에 valueFrom을 두지 않는다(자격이 들어올 자리다)`, cw);
+      }
+      if (c.envFrom !== undefined) bad("역할 컨테이너에 envFrom을 두지 않는다(자격이 들어올 자리다)", cw);
+      for (const m of c.volumeMounts ?? []) if (volumes.get(m?.name)?.secret !== undefined) bad(`역할 컨테이너에 Secret 볼륨 ${m.name}을 붙이지 않는다`, cw);
+    }
+  }
+  return out;
+}
+
 export function checkSandbox(docs: Doc[]): Violation[] {
   docs = expand(docs);
   const out: Violation[] = [];
@@ -1029,9 +1101,19 @@ export function checkAppNames(docs: Doc[]): Violation[] {
   return out;
 }
 
+// ApplicationSet이 정리되거나 지워지면 만든 Application이 ownerReference로 함께 지워지고, 그 resources-finalizer가 워크로드까지 지운다.
+export function checkAppsetGuard(docs: Doc[]): Violation[] {
+  const sets = expand(docs).filter((d) => d.obj.kind === "ApplicationSet" && d.obj.apiVersion?.startsWith("argoproj.io/"));
+  if (sets.length === 0) return [{ rule: "appset-guard", where: "render", message: "검사한 ApplicationSet이 0개다" }];
+  return sets
+    .filter((d) => !protectedRes(d))
+    .map((d) => ({ rule: "appset-guard", where: id(d), message: `metadata의 ${SYNC_OPTIONS}에 Prune=false,Delete=false가 없다. 정리(prune)나 삭제가 만든 Application과 그 워크로드를 모두 지운다` }));
+}
+
 export function checkAll(docs: Doc[]): Violation[] {
   return [
     ...checkAppNames(docs),
+    ...checkAppsetGuard(docs),
     ...checkChartImages(docs),
     ...checkNoSecrets(docs),
     ...checkWorkloads(docs),
@@ -1039,6 +1121,7 @@ export function checkAll(docs: Doc[]): Violation[] {
     ...checkReadonlyRbac(docs),
     ...checkIngress(docs),
     ...checkSandbox(docs),
+    ...checkOliveAuthorPod(docs),
     ...checkTailnetTags(docs),
     ...checkBotSlotLastWave(docs),
   ];
