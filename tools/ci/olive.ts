@@ -5423,7 +5423,8 @@ function authorTests(base: OliveInput): string[] {
   bad.push(...imageOverrideTests(base, true).map((m) => `작성 실행기까지 켠 vm: ${m}`));
   for (const c of clusterNames()) {
     const olive = { author: true };
-    const clusterOverlay = { [c]: { cluster: { olive } } };
+    // restore.externalSecrets를 적는다: 값 파일이 복구 중(false)이어도 rootCases가 깨는 ExternalSecret이 렌더에 있어야 한다. 끈 렌더는 아래에서 따로 본다.
+    const clusterOverlay = { [c]: { cluster: { olive, restore: { externalSecrets: true } } } };
     const label = `${c}에서 작성 실행기를 켠 root 렌더`;
     const text = renderAll({ ...AUTHOR_OFF_REAL, clusterOverlay: { [c]: { cluster: { olive: { author: "false" } } } } });
     if (!text.violations.some((v) => v.message.includes("cluster.olive.author는 true 또는 false다"))) bad.push(`${c}의 문자열 "false"를 거절하지 않았다`);
