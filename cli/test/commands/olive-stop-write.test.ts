@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { BotFrontStop, BotFrontStopSet, BotStopView, HoldZero, RunPod, StopLockState, WriteCtx } from "../../src/core/command";
+import type { BotFrontStop, BotFrontStopSet, BotStopView, HoldZero, NodeRead, RunPod, StopLockState, WriteCtx } from "../../src/core/command";
 import type { ExecResult } from "../../src/core/exec";
 import { oliveTargets } from "../../src/core/names";
 import { botWrite } from "../../src/core/podops";
@@ -33,6 +33,11 @@ type World = {
   raiseAfterUnlock?: string[];
   // 끝에 다시 읽는 현관 원장. 없으면 ledgerFront의 지금 상태, 그것도 없으면 읽지 못함이다.
   frontRead?: () => BotFrontStop;
+  // 전체 파드 목록과 노드 읽기. 없으면 이 기계는 노드가 아니다.
+  allPods?: unknown[];
+  node?: NodeRead;
+  // 0을 쓰면 파드가 사라지는 세계.
+  podsLeaveOnZero?: boolean;
   log: string[];
 };
 
@@ -93,7 +98,10 @@ function ctx(w: World): WriteCtx {
         if (!s.exists || r === undefined || r === null) return null;
         return { kind: "Deployment", metadata: { name, namespace: ns }, spec: { replicas: r, selector: { matchLabels: { app: name } } } };
       },
+      list: () => w.allPods ?? [],
     },
+    // 노드 판정의 갈래는 olive-stop-node.test.ts가 본다.
+    node: w.node ?? { host: () => ({ state: "not-node" }), podUids: () => "unreadable", podCgroup: () => "unreadable" },
     olive: {
       stopLock: (ns: string) => space(ns).lock,
       runPods: (ns: string) => Array.from({ length: space(ns).pods }, (_, i) => pod(ns, i)),
@@ -131,7 +139,10 @@ function ctx(w: World): WriteCtx {
       holdZero(o: { targets: { ns: string; deployment: string }[]; apps: string[]; timeoutSec: number }): HoldZero {
         w.log.push(`hold ${o.apps.join(",")}`);
         if (w.deployUnread) return { result: "unconfirmed", targets: o.targets.map((t) => ({ ...t, last: "unread", rezeroed: 0, writeFailed: 0 })), syncing: [], unreadApps: [], missingApps: [] };
-        for (const t of o.targets) space(t.ns).replicas[t.deployment] = 0;
+        for (const t of o.targets) {
+          space(t.ns).replicas[t.deployment] = 0;
+          if (w.podsLeaveOnZero) space(t.ns).pods = 0;
+        }
         raise(w.raiseAfterHold);
         return { result: w.holdResult ?? "zero", targets: o.targets.map((t) => ({ ...t, last: 0, rezeroed: 1, writeFailed: 0 })), syncing: [], unreadApps: [], missingApps: [] };
       },
@@ -271,6 +282,28 @@ describe("stop on", () => {
     expect(on(w).status).toBe("done");
     expect(w.log.filter((l) => l.startsWith("lock "))).toEqual(["lock sandbox"]);
     expect(w.log).toContain("hold sandbox");
+  });
+
+  test("노드에서 돌리면 파드가 사라진 뒤 cgroup까지 보고, 내리기 전에 본 UID가 남았으면 올리브 파드라고 말한다. 둘 다 0이다", () => {
+    const mine = pod("x", 0).uid;
+    const OTHER = "11111111-1111-4111-8111-111111111111";
+    const run = (cgroup: "absent" | "populated") => {
+      const node: NodeRead = { host: () => ({ state: "node", node: "n", nodes: 1 }), podUids: () => [mine, OTHER], podCgroup: (u) => (u === mine ? cgroup : "populated") };
+      return on({ spaces: freshSpaces({ pods: 1 }), front: ledgerFront(), podsLeaveOnZero: true, node, allPods: [{ metadata: { namespace: "kube-system", uid: OTHER, labels: {} } }], log: [] });
+    };
+    const gone = run("absent");
+    expect([gone.status, gone.label]).toEqual(["done", "정지 완료(노드 확인)"]);
+    expect(gone.headline).toStartWith("정지 완료(노드 확인): 현관 원장 정지, 자물쇠 5/5곳 걸림");
+    const left = run("populated");
+    expect([left.status, left.label]).toEqual(["done", "정지됨(노드 미확인)"]);
+    expect(left.headline).toEndWith("노드에 프로세스가 남은 파드 1개");
+    expect(left.lines).toContain(`노드: n에 프로세스가 남아 있다. 올리브 파드 UID ${mine}`);
+  });
+
+  test("Kubernetes에서 정지를 확인하지 못했으면 노드를 읽지 않는다", () => {
+    const node: NodeRead = { host: () => { throw new Error("노드를 읽었다"); }, podUids: () => [], podCgroup: () => "absent" };
+    const o = on({ spaces: freshSpaces({ pods: 1 }), front: ledgerFront(), node, log: [] });
+    expect([o.status, o.lines.includes("노드: 보지 않음(Kubernetes에서 정지를 확인한 뒤에만 본다)")]).toEqual(["waiting", true]);
   });
 
   test("plan은 아무것도 쓰거나 현관에 exec하지 않는다", () => {
