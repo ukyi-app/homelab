@@ -354,12 +354,15 @@ describe("w.bot.autoDiagnosis", () => {
       answered(minute, "diagnosis_paused", "2026-12-24T12:31:00Z", "2026-12-24T12:30:00.600Z", "2026-12-24T12:30:59.900Z"),
       // 59초가 안 걸렸으면 언제 껐든 아직 끝나지 않았다.
       answered(minute, "diagnosis_paused", "2026-12-24T12:31:00Z", "2026-12-24T12:30:00.600Z", "2026-12-24T12:30:59.599Z"),
+      // 59초 넘게 걸렸어도 받은 때부터 60초 넘게 남았으면 봇의 시계가 60초 빨라도 아직 꺼져 있다. 꼭 60초 남았으면 그때 다시 켜진다.
+      answered(minute, "diagnosis_paused", "2026-12-24T12:32:01Z", "2026-12-24T12:30:00.600Z", "2026-12-24T12:30:59.900Z"),
+      answered(minute, "diagnosis_paused", "2026-12-24T12:32:00Z", "2026-12-24T12:30:00.700Z", "2026-12-24T12:31:00Z"),
       answered(off, "diagnosis_paused", "2026-12-24T16:28:59Z"),
       answered(off, "diagnosis_paused", "2026-12-24T16:29:00Z"),
       answered(off, "diagnosis_paused", "2026-12-24T16:31:40Z"),
       answered(off, "diagnosis_paused", "2026-12-24T16:31:41Z"),
     ];
-    expect(got).toEqual(["expired", "ending", "ending", "answered", "expired", "answered", "timeout", "answered", "wrong-until", "answered", "answered", "wrong-until"]);
+    expect(got).toEqual(["expired", "ending", "ending", "answered", "expired", "answered", "timeout", "answered", "answered", "timeout", "wrong-until", "answered", "answered", "wrong-until"]);
   });
 
   test("계획 뒤에 봇이 사라지거나 둘이 되면 까닭을 갈라 내고 실행하지 않는다", () => {

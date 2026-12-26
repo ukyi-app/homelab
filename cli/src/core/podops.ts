@@ -472,8 +472,8 @@ export function botWrite(exec: Exec, k8s: KubeRead, pollMs = 2_000): BotWrite {
           const earliest = Math.floor((before + length - DIAGNOSIS_CLOCK_SKEW_MS) / 1_000) * 1_000;
           if (end < earliest || end > after + length + DIAGNOSIS_CLOCK_SKEW_MS) return unreached("wrong-until", `until=${until}, exit 0`);
           // 끄기는 초 아래를 버린 만큼 짧아져 요청보다 1초 가까이 일찍 끝날 수 있다. 답이 그만큼 걸렸으면 그사이 다시 켜졌을 수 있다.
-          // 걸린 시간은 이 기기의 시계만으로 재므로 두 시계의 차이와 상관없다.
-          if (after - before >= length - 1_000) return unreached("timeout", `until=${until}, exit 0`);
+          // 끝나는 시각이 받은 때보다 시계 차이 허용 폭 넘게 뒤면 봇의 시계가 가장 빨라도 아직 꺼져 있다.
+          if (after - before >= length - 1_000 && end <= after + DIAGNOSIS_CLOCK_SKEW_MS) return unreached("timeout", `until=${until}, exit 0`);
         } else {
           if (end <= after - DIAGNOSIS_CLOCK_SKEW_MS) return unreached("expired", `until=${until}, exit 0`);
           // 이 폭 안에서는 봇의 시계로 이미 끝났는지 아직인지 이 기기의 시계로 가를 수 없다.
