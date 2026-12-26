@@ -1,4 +1,4 @@
-# 세션 멈춤 경보의 시험. vector는 제어의 경보 줄이나 정상으로 끝난 턴마다 두 state의 값을 함께 내고, 1~2분 뒤 지운다. 그래서 값 사이를 비운다(_).
+# 세션 멈춤 경보의 시험. vector는 제어의 경보 줄이나 제어가 받아들인 정상 끝마다 두 state의 값을 함께 내고, 1~2분 뒤 지운다. 그래서 값 사이를 비운다(_).
 # vector 지표의 이름표(instance는 노드 이름, job과 namespace는 수집 대상)는 vmsingle/scrape.yaml의 job observability가 붙이는 꼴이다.
 rule_files:
   - ../rules/olive-session.yaml
@@ -26,7 +26,7 @@ tests:
               state: blocked
             exp_annotations:
               summary: 올리브의 세션이 까닭 모르게 막혀, 말을 건 사람이 답을 받지 못하고 있을 수 있다
-              description: 본체가 확인창 같은 것에 막혔다. 제어는 온 말을 넣지 않고 답할 수 없다는 글만 낸다. 막힘이 풀리지 않으면 하루 교체(04:00쯤)까지 이어지므로 까닭을 본 뒤 세션 파드를 새로 띄운다. kubectl -n olive-session logs deploy/session -c control의 "경보:" 줄부터 본다. 볼 것과 할 일은 런북 9절에 있다. 그 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              description: 본체가 확인창 같은 것에 막혔다. 제어는 온 말을 넣지 않고 답할 수 없다는 글만 낸다. 막힘이 풀리지 않으면 하루 교체(04:00쯤)까지 이어지므로 까닭을 본 뒤 세션 파드를 새로 띄운다. kubectl -n olive-session logs deploy/session -c control의 "경보:" 줄부터 본다. 볼 것과 할 일은 런북 9절에 있다. 그 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 그러지 않아도 마지막 경보 줄에서 24시간이 지나면 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 25m
         groupname: olive-session
@@ -68,7 +68,7 @@ tests:
               state: error
             exp_annotations:
               summary: 올리브의 세션이 턴의 끝을 알리지 않은 채 멈춰, 말을 건 사람이 답을 받지 못했을 수 있다
-              description: 본체가 턴의 끝을 알리지 않은 채 오류이거나 쉬는 상태로 있었다. 제어가 새 세션을 스스로 연다(앞서 되풀이됐으면 길게는 한 시간 뒤). 새 세션이 열렸는지 보고, 멈춘 때의 줄은 컨테이너가 다시 떠 kubectl logs에 없을 수 있으니 VictoriaLogs에서 본다. 볼 것과 할 일은 런북 9절에 있다. 그 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              description: 본체가 턴의 끝을 알리지 않은 채 오류이거나 쉬는 상태로 있었다. 제어가 새 세션을 스스로 연다(앞서 되풀이됐으면 길게는 한 시간 뒤). 새 세션이 열렸는지 보고, 멈춘 때의 줄은 컨테이너가 다시 떠 kubectl logs에 없을 수 있으니 VictoriaLogs에서 본다. 볼 것과 할 일은 런북 9절에 있다. 그 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 그러지 않아도 마지막 경보 줄에서 24시간이 지나면 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 1450m
         groupname: olive-session

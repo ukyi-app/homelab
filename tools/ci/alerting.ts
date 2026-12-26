@@ -34,6 +34,8 @@ const OLIVE_CREDENTIAL_ALERTS = ["OliveModelAuthFailed", "OliveModelTokenRefused
 const OLIVE_TOKEN_VERDICTS = ["정상", "끊김"];
 // 까닭 모를 멈춤의 종류. 경보 글은 blocked가 아니면 모두 세션이 새로 열린다고 적는다.
 const OLIVE_STALL_STATES = ["blocked", "error"];
+// 멈춤을 푸는 하나뿐인 줄. 글은 olive 저장소의 src/session/input.ts(TURN_ACCEPTED)와 src/main/session-executor.ts(log)가 정한다.
+const OLIVE_TURN_ACCEPTED = "olive session-executor: 정상으로 끝난 턴의 보고를 받아들였다";
 const OLIVE_LOCK_NAME = "olive-stop";
 const OLIVE_LOCK_OWNER_LABEL = "label_homelab_ukyi_app_olive_stop";
 const OLIVE_LOCK_OWNER_VALUE = "lock";
@@ -178,10 +180,9 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
   if ((transforms.olive_token_metrics?.inputs ?? []).join() !== "olive_token_checks") bad(`olive_token_metrics의 inputs는 olive_token_checks 하나여야 한다(${VECTOR_FILE})`);
   if ((transforms.olive_known_checks?.inputs ?? []).join() !== "olive_auth_checks") bad(`olive_known_checks의 inputs는 olive_auth_checks 하나여야 한다(${VECTOR_FILE})`);
 
-  // 멈춤을 푸는 정상 턴의 꼴은 olive_turns와 olive_stalls에 따로 있다. 갈라지면 턴이 정상으로 끝나도 멈춤 경보가 풀리지 않는다.
-  const turnTail = (name: string) => /\(\?:턴의 시작을.*\$(?=')/.exec(transforms[name]?.source ?? "")?.[0];
-  const [turns, stalls] = ["olive_turns", "olive_stalls"].map(turnTail);
-  if (turns === undefined || turns !== stalls) bad(`olive_stalls의 정상 턴 꼴이 olive_turns와 다르다(${VECTOR_FILE})`);
+  // 멈춤을 푸는 갈래. 글이 다르면 경보가 풀리지 않고, 본체의 "턴을 놓아준다"를 함께 받으면 제어가 버린 늦은 성공이 멈춤을 지운다.
+  const clears = [...(transforms.olive_stalls?.source ?? "").matchAll(/\bif (.+) \{\n\s*\. = \{"timestamp": \.timestamp, "blocked": 0, "error": 0\}/g)].map((m) => m[1]);
+  if (clears.length !== 1 || clears[0] !== `.container == "control" && .message == "${OLIVE_TURN_ACCEPTED}"`) bad(`olive_stalls가 멈춤을 푸는 조건은 제어의 "${OLIVE_TURN_ACCEPTED}" 하나여야 한다(${VECTOR_FILE})`);
   const stalled = (transforms.olive_stall_metrics?.metrics ?? []).filter((m) => m.name === "stalled");
   for (const state of OLIVE_STALL_STATES) if (!stalled.some((m) => m.tags?.state === state)) bad(`stalled 지표에 state ${state}가 빠졌다(${VECTOR_FILE})`);
   for (const m of stalled) {

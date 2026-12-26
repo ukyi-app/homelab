@@ -2,7 +2,7 @@
 # 저장소 최상위에서 아래를 돌려 출력을 PR에 붙인다. 이미지는 vector.yaml(DaemonSet)의 digest를 그대로 쓴다.
 #   img="$(sed -n 's/^ *image: *//p' platform/observability/stack/vector.yaml)"
 #   podman run --rm --network none -v "$PWD/platform/observability/stack/vector:/c:ro" "$img" test /c/vector.yaml /c/olive-stalls.test.yaml
-# 경보 줄의 글은 olive 저장소 src/session/input.ts의 BLOCKED_ALERT·ERROR_ALERT·SILENT_ALERT와 같아야 하고, 정상 턴의 글은 olive-turns.test.yaml과 같다.
+# 경보 줄의 글은 olive 저장소 src/session/input.ts의 BLOCKED_ALERT·ERROR_ALERT·SILENT_ALERT와, 푸는 줄의 글은 TURN_ACCEPTED와 같아야 한다.
 # olive 이미지를 올릴 때 그 글이 바뀌었으면 여기와 vector.yaml을 함께 고친다.
 tests:
   - name: 까닭 모를 blocked는 그 상태만 1
@@ -53,46 +53,13 @@ tests:
               got = .
               del(got.timestamp)
               assert_eq!(got, {"blocked": 0, "error": 1})
-  # 글은 운영의 본체가 남긴 줄 그대로다.
-  - name: 정상으로 끝난 턴은 둘 다 0
+  - name: 제어가 정상 끝을 받아들이면 둘 다 0
     inputs:
       - insert_at: olive_stalls
         type: vrl
         source: |
-          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
-          .message = "olive body-mcp: 턴을 놓아준다(답 호출 1번)"
-    outputs:
-      - extract_from: olive_stalls
-        conditions:
-          - type: vrl
-            source: |
-              assert!(is_timestamp(.timestamp))
-              got = .
-              del(got.timestamp)
-              assert_eq!(got, {"blocked": 0, "error": 0})
-  - name: 되돌린 뒤 정상으로 끝난 턴도 둘 다 0
-    inputs:
-      - insert_at: olive_stalls
-        type: vrl
-        source: |
-          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
-          .message = "olive body-mcp: 턴을 놓아준다(답 호출 0번, 되돌린 뒤)"
-    outputs:
-      - extract_from: olive_stalls
-        conditions:
-          - type: vrl
-            source: |
-              assert!(is_timestamp(.timestamp))
-              got = .
-              del(got.timestamp)
-              assert_eq!(got, {"blocked": 0, "error": 0})
-  - name: 시작을 보지 못한 정상 턴도 둘 다 0
-    inputs:
-      - insert_at: olive_stalls
-        type: vrl
-        source: |
-          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
-          .message = "olive body-mcp: 턴을 놓아준다(턴의 시작을 보지 못해 앞의 답 호출은 모름, 본 답 호출 0번)"
+          . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
+          .message = "olive session-executor: 정상으로 끝난 턴의 보고를 받아들였다"
     outputs:
       - extract_from: olive_stalls
         conditions:
@@ -124,13 +91,13 @@ tests:
               assert_eq!([.namespace, .name, .kind, .type], ["olive_session", "stalled", "absolute", "gauge"])
               assert_eq!(.tags, {"state": "error"})
               assert_eq!(.gauge.value, 0.0)
-  - name: 정상 턴은 상태마다 0을 낸다
+  - name: 받아들인 정상 끝은 상태마다 0을 낸다
     inputs:
       - insert_at: olive_stalls
         type: vrl
         source: |
-          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
-          .message = "olive body-mcp: 턴을 놓아준다(답 호출 1번)"
+          . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
+          .message = "olive session-executor: 정상으로 끝난 턴의 보고를 받아들였다"
     outputs:
       - extract_from: olive_stall_metrics
         conditions:
@@ -147,6 +114,55 @@ tests:
               assert_eq!(.tags, {"state": "error"})
               assert_eq!(.gauge.value, 0.0)
   # 아래 줄은 다시 답할 수 있다는 증거가 아니다. 0을 내면 울던 경보가 거짓으로 풀린다.
+  # 본체는 보고를 보내기 전에 이 줄을 남긴다. 제어가 멈춤으로 보고 세션을 닫은 뒤에 와서 버린 성공에도 같은 줄이 있다.
+  - name: 제어가 버린 늦은 성공일 수 있는 본체의 줄은 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴을 놓아준다(답 호출 1번)"
+    no_outputs_from: [olive_stalls]
+  - name: 되돌린 뒤 놓아준 본체의 줄도 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴을 놓아준다(답 호출 0번, 되돌린 뒤)"
+    no_outputs_from: [olive_stalls]
+  - name: 시작을 보지 못하고 놓아준 본체의 줄도 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴을 놓아준다(턴의 시작을 보지 못해 앞의 답 호출은 모름, 본 답 호출 0번)"
+    no_outputs_from: [olive_stalls]
+  - name: 본체가 제어의 정상 끝 줄을 찍어도 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive session-executor: 정상으로 끝난 턴의 보고를 받아들였다"
+    no_outputs_from: [olive_stalls]
+  - name: 정상 끝의 줄 뒤에 다른 글이 붙으면 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
+          .message = "olive session-executor: 정상으로 끝난 턴의 보고를 받아들였다(1번)"
+    no_outputs_from: [olive_stalls]
+  - name: 지금 말의 것이 아닌 턴의 보고를 버렸다는 줄은 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
+          .message = "olive session-executor: 지금 말의 것이 아닌 턴의 보고를 버린다"
+    no_outputs_from: [olive_stalls]
   - name: 넣었다는 제어의 줄은 버린다
     inputs:
       - insert_at: olive_stalls
