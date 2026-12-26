@@ -56,13 +56,21 @@ shape:
   - { at: [alerts, 2, severity], set: page, match: "허용값(critical, warning, info, none, unknown)" }
   - { at: [version], set: 2, match: 허용값(1) }
 
-# compare: 지도에서 하나를 지우거나 한 번 더 넣으면 저장소와의 대조가 match가 든 오류만 낸다.
+# compare: 지도의 한 자리를 바꾸거나 지우거나 한 번 더 넣으면 저장소와의 대조가 match가 든 오류만 낸다. 괄호 안은 어긋난 클러스터다.
 compare:
-  - { at: [alerts, 2], remove: true, match: 배포되는 경보 WebDown가 지도에 없다 }
-  - { at: [alerts, 3], set: { alert: Ghost }, match: 지도의 경보 Ghost가 배포되지 않는다 }
-  - { at: [applications, 1], remove: true, match: ["렌더한 db[prod]:platform/db이 지도에 없다", "렌더한 db[vm]:platform/db이 지도에 없다"] }
-  - { at: [applications, 7], remove: true, match: ["렌더한 app:shop[prod]이 지도에 없다", "렌더한 app:shop[vm]이 지도에 없다"] }
-  - { at: [applications, 4], copy: true, match: prod의 Application operator이 지도에 두 번 있다 }
+  - { at: [alerts, 2], remove: true, match: "빠진 경보: WebDown(prod, vm)" }
+  - { at: [alerts, 3], set: { alert: Ghost, severity: info }, match: "배포되지 않는 경보: Ghost(prod, vm)" }
+  - { at: [alerts, 2, severity], set: info, match: "심각도가 배포되는 규칙과 다른 경보: WebDown(prod, vm)" }
+  # 외부 차트만 쓰는 Application은 렌더 대상에 없다. 선언에서 센다.
+  - { at: [applications, 4], remove: true, match: "빠진 Application: operator(prod)" }
+  - { at: [applications, 7], remove: true, match: "빠진 Application: shop(prod, vm)" }
+  - { at: [applications, 7, application], set: ghost, match: ["빠진 Application: shop(prod, vm)", "저장소에 없는 Application: ghost(prod, vm)"] }
+  - { at: [applications, 12], set: { application: ghost, clusters: [vm], valueFiles: [] }, match: "저장소에 없는 Application: ghost(vm)" }
+  - { at: [applications, 11, clusters, 1], set: prod, match: "빠진 Application: web(vm)" }
+  - { at: [applications, 4], copy: true, match: "두 번 있는 Application: operator(prod)" }
+  - { at: [applications, 6, valueFiles, 0], set: platform/root/values-prod.yaml, match: "값 파일이 저장소와 다른 Application: root-vm(vm)" }
+  - { at: [applications, 11, sources, 0, path], set: platform/db, match: "source가 저장소와 다른 Application: web(prod, vm)" }
+  - { at: [applications, 7, kind], set: platform, match: "kind가 저장소와 다른 Application: shop(prod, vm)" }
 
 # inputs: origin의 렌더에서 from을 to로 바꾼 저장소. throws면 그 글로 실패하고(hide는 그 글에 실리면 안 되는 값), alert면 그 경보의 앱이 want다.
 inputs:
