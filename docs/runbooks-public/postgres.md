@@ -7,10 +7,12 @@
 ## 언제 쓰나
 
 - **`CNPGClusterNotHealthy`(critical):** Postgres에 붙은 인스턴스가 없는 상태가 5분 이어졌다. `cluster` 가 `pg-restore-` 로 시작하면 복원이나 복원 시험이 잠깐 띄운 클러스터라 앱이 쓰는 DB가 아니다([restore.md](restore.md) 2절, 2.2절).
-- **`TargetMissing`(job `cnpg`, warning):** 인스턴스 파드가 통째로 사라지면 위 경보는 지표가 없어 울리지 않고 이것만 10분 뒤에 온다. **warning이어도 DB가 멈춘 것으로 보고 시작한다.**
-- **`WALArchiveFailing`, `PGBackupStale`(critical), `PGBackupMetricsMissing`(warning):** DB는 살아 있고 백업이 막혔거나 볼 수 없다.
+- **`TargetMissing`(job `cnpg`, warning):** 인스턴스 파드가 통째로 사라지면 위 경보는 지표가 없어 울리지 않는다. 이것은 `cnpg` 의 수집 대상이 하나도 없는 채 10분이 지나야 온다. **warning이어도 DB가 멈춘 것으로 보고 시작한다.** 복원용 임시 클러스터가 떠 있는 동안에는 운영 `pg` 가 사라져도 둘 다 울리지 않는다. 복원 중이면 경보가 없어도 아래에서 `pg` 를 직접 본다.
+- **`WALArchiveFailing`, `PGBackupStale`(critical), `PGBackupMetricsMissing`(warning):** 백업이 막혔거나 볼 수 없다. **이 경보만으로는 DB가 살아 있는지 알 수 없다.** 차례로 WAL 보관의 실패가 마지막 성공보다 뒤인 채 10분, 마지막 전체 백업에서 26시간, 접속은 되는데 지표가 없는 채 30분이다. WAL이 풀려도 전체 백업의 경보는 새 백업이 끝나야 꺼진다.
 
 ## 먼저 볼 것
+
+로그에는 SQL과 데이터, R2 주소가 섞일 수 있다. 관리자의 터미널에서만 읽고, 공개 기록에는 오류의 종류와 응답 코드만 옮긴다.
 
 ```sh
 export KUBECONFIG=~/.kube/homelab.yaml
@@ -32,7 +34,6 @@ kubectl -n database logs -l cnpg.io/cluster=pg -c plugin-barman-cloud --since=1h
 kubectl -n database get externalsecret r2-backup
 ```
 
-로그에는 SQL과 데이터, R2 주소가 섞일 수 있다. 공개 기록에는 오류의 종류와 응답 코드만 옮긴다.
 
 ## 흔한 까닭과 가르는 법
 
@@ -40,7 +41,7 @@ kubectl -n database get externalsecret r2-backup
 - **메모리를 넘었다.** 마지막 종료 사유가 `OOMKilled` 다. `postgres` 인지 `plugin-barman-cloud` 인지 본다. 뒤의 것이면 매일 03:00 백업 때일 수 있다.
 - **디스크가 찼다.** 데이터와 WAL의 PVC는 나뉘어 있어도 같은 루트 디스크를 쓰고, **PVC에 적힌 크기는 상한이 아니다.** WAL만 크게 늘었으면 아카이브가 막혔는지 본다.
 - **AppArmor가 시그널을 막았다.** 앱이 `too many clients` 를 받고 연결이 모두 `authentication` 에서 멈춘다. 커널이 바뀐 재부팅 뒤에 의심한다. [kernel-pin.md](kernel-pin.md) "확인"의 건수가 0이 아니면 이것이고, 파드를 다시 띄우는 것만으로는 풀리지 않는다.
-- **R2 자격이나 바깥 네트워크다.** 전체 백업과 WAL이 같은 때부터 실패한다. ExternalSecret이 `SecretSynced` 여도 값이 맞다는 뜻은 아니다. 마지막 성공이 마지막 실패보다 뒤면 이미 풀린 것이다.
+- **R2 자격이나 바깥 네트워크다.** 전체 백업과 WAL이 같은 때부터 실패한다. ExternalSecret이 `SecretSynced` 여도 값이 맞다는 뜻은 아니다. WAL의 마지막 성공이 마지막 실패보다 뒤면 WAL은 풀린 것이다. 전체 백업은 따로 본다.
 - **`Setting up primary` 에 머물고 `Expected empty archive` 가 보인다.** 클러스터를 다시 만들면서 이미 쓴 `serverName` 을 준 것이다.
 
 ## 고치기
@@ -49,7 +50,8 @@ kubectl -n database get externalsecret r2-backup
 - **디스크:** [disk.md](disk.md) 3절. WAL이 늘었으면 아카이브부터 푼다.
 - **R2 키:** [rotate.md](rotate.md) 3h절.
 - **백업 하나 더 만들기, 한 앱의 DB 되돌리기:** [restore.md](restore.md) 2절. 삭제 원장이 있는 앱은 2.1절을 함께 따른다.
-- **클러스터나 볼륨을 잃었을 때, `serverName`:** [restore.md](restore.md) 3절.
+- **호스트째 잃어 빈 호스트에서 다시 세울 때, `serverName`:** [restore.md](restore.md) 3절.
+- **k3s는 살아 있는데 DB 볼륨만 잃었을 때:** 정해 둔 절차가 없다. **멈추고 관리자에게 묻는다.** 3절의 복구 PR을 병합해도 이미 초기화한 Cluster는 다시 복구되지 않고, 함께 넣는 정지 때문에 다른 앱이 멈춘다.
 - **메모리, 파라미터:** `platform/cnpg/cluster/` 를 고치는 PR. 파드가 다시 뜰 수 있으니 DB가 끊기는 것을 PR에 적는다.
 
 ## 하지 말 것

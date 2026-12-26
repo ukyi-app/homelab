@@ -8,7 +8,7 @@
 
 - **`CloudflaredTunnelDown`(critical):** 최근 2분 동안 에지 연결이 0이거나 그 지표가 없는 상태가 3분 이어졌다.
 - 함께 올 수 있는 경보: `KubePodCrashLooping`, `KubePodNotReady`, `OOMKilled`(네임스페이스 `cloudflared`), `ExternalSecretNotReady`(`cloudflared/cloudflared-tunnel`).
-- **이 경보 없이 공개 주소만 안 되면 여기가 아니다.** 터널은 붙어 있으니 Traefik과 앱을 본다. `404` 는 Traefik까지 닿았고 앱의 Ingress나 Ready 파드가 없다는 뜻이다. `TargetDown`·`TargetMissing`(job `traefik`)이 함께 울리는지도 본다.
+- **공개 주소가 안 되면 경보가 없어도 아래 두 지표부터 본다.** 연결이 끊긴 뒤 경보까지 5분쯤 걸린다. 연결이 1 이상이면 터널은 붙어 있으니 Traefik과 앱을 본다. 서명 없는 `POST https://hooks.ukyi.app/github` 의 `404` 는 Traefik까지 닿았고 봇의 Ingress나 Ready 파드가 없다는 뜻이다([bootstrap.md](bootstrap.md) 1.1절의 표). 모르는 주소의 `404` 는 Cloudflare 쪽 마지막 규칙일 수도 있다. `TargetDown`·`TargetMissing`(job `traefik`)이 함께 울리는지도 본다.
 
 ## 먼저 볼 것
 
@@ -37,7 +37,7 @@ kubectl -n cloudflared get externalsecret cloudflared-tunnel
 journalctl -k -g homelab-egress --since '-30min'             # 호스트에서. 노드 규칙이 막은 연결
 ```
 
-차단 기록은 분당 줄 수에 상한이 있고 NetworkPolicy가 막은 것은 나오지 않는다. 비어 있어도 막히지 않았다는 뜻은 아니다. 로그에는 계정과 터널을 가리키는 값이 섞일 수 있다. 공개 기록에는 오류의 종류만 옮긴다.
+차단 기록은 분당 줄 수에 상한이 있고 NetworkPolicy가 막은 것은 나오지 않는다. 비어 있어도 막히지 않았다는 뜻은 아니다. 로그에는 계정과 터널을 가리키는 값이 섞일 수 있으니 관리자의 터미널에서만 읽는다. 공개 기록에는 오류의 종류만 옮긴다.
 
 ## 흔한 까닭과 가르는 법
 

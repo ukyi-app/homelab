@@ -29,7 +29,7 @@ kubectl -n cert-manager logs deploy/cert-manager --since=1h --tail=200
 **남은 날의 뜻은 인증서마다 다르다.** 백업 플러그인의 인증서(`cnpg-system`)는 만료 15일 전에, 올리브의 인증서(`olive-tls` 등)는 10일 전에 갱신을 시작한다. 7일 남았으면 앞의 것은 8일째, 뒤의 것은 3일째 실패한 것이다. 올리브의 발급 기관(`olive-internal-ca-g<세대>`)은 1년 전에 시작한다.
 
 - **여럿이 함께 Ready가 아니다.** cert-manager 파드가 멈췄는지 먼저 본다.
-- **올리브 인증서만 그렇고 요청에 승인도 거절도 없다.** 승인은 `cert-manager` 네임스페이스의 승인 규칙 플러그인만 한다. 플러그인 파드가 멈췄거나 맞는 규칙이 없다.
+- **올리브 인증서만 그렇고 요청에 승인도 거절도 없다.** 요청의 `issuerRef` 를 본다. `ClusterIssuer` 면 승인은 `cert-manager` 네임스페이스의 승인 규칙 플러그인만 한다: 플러그인 파드가 멈췄거나 맞는 규칙이 없다. `Issuer`(발급 기관 자신의 인증서)면 cert-manager의 기본 승인자가 한다. 막 생긴 요청이면 아직 처리 전일 수 있다.
 - **요청이 거절됐다(`Denied`).** 규칙은 있는데 내용이 다르다. 올리브의 인증서 선언이나 세대를 막 바꿨는지 본다.
 - **Issuer나 ClusterIssuer가 Ready가 아니다.** 인증서가 아니라 발급 기관의 문제다. 올리브의 발급 기관이면 [rotate.md](rotate.md) 3i절로 간다.
 - **`cnpg-system` 의 인증서다.** 백업 플러그인이 쓴다. `WALArchiveFailing` 이 함께 오는지 본다([postgres.md](postgres.md)).
@@ -38,10 +38,11 @@ kubectl -n cert-manager logs deploy/cert-manager --since=1h --tail=200
 
 ## tailnet 인증서
 
-경보의 `tls_host` 가 프록시 파드 이름 `ts-<tls_host>-…` 의 가운데다. 뒤의 세 줄은 호스트에서 본다.
+경보의 `tls_host` 는 Ingress의 TLS 호스트다. 프록시 파드 이름 `ts-<Ingress 이름>-…` 과 다를 수 있으니 파드의 `tailscale.com/parent-resource` 라벨로 짝을 찾는다. `TailnetTLSCollectorFailing` 에는 `tls_host` 가 없다. 그때는 프록시가 아니라 타이머부터 본다. 뒤의 세 줄은 호스트에서 본다.
 
 ```sh
-kubectl -n tailscale get pods
+export KUBECONFIG=~/.kube/homelab.yaml; kubectl config current-context   # homelab이 아니면 멈춘다
+kubectl -n tailscale get pods -L tailscale.com/parent-resource
 kubectl -n tailscale logs <파드> --since=24h | grep -iE 'cert|acme'
 systemctl status homelab-tls-monitor.timer homelab-tls-monitor.service --no-pager
 journalctl -u homelab-tls-monitor --since '-1h' --no-pager     # 대상마다 실패의 종류
@@ -58,7 +59,7 @@ ls -l /var/lib/homelab-tls-monitor/tailnet_tls.prom            # 5분마다 새�
 
 ## 고치기
 
-- **프록시 다시 띄우기(갱신을 다시 시도한다):** [bootstrap.md](bootstrap.md) 1.1절 "적용 뒤 확인"에서 **Tailscale 프록시 한 줄만** 그 파드 이름으로 바꿔 쓴다. 블록을 통째로 돌리면 cloudflared까지 다시 뜬다.
+- **프록시 다시 띄우기(갱신을 다시 시도한다):** 그 프록시의 로그에서 갱신 실패를 보고, Ingress와 파드의 짝과 kubectl 문맥(`homelab`)을 확인한 뒤에만 한다. [bootstrap.md](bootstrap.md) 1.1절 "적용 뒤 확인"에서 **Tailscale 프록시 한 줄만** 그 파드 이름으로 바꿔 쓴다. 블록을 통째로 돌리면 cloudflared까지 다시 뜬다.
 - **타이머 다시 깔기:** [bootstrap.md](bootstrap.md) 1절의 `--tls-monitor`. 관리자가 sudo로 한다.
 - **cert-manager, 승인 규칙, 인증서 선언:** `platform/root/templates/` 와 `platform/olive/` 를 고치는 PR.
 
