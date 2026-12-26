@@ -1,29 +1,43 @@
 # repo.yaml의 저장소와 지도로 도는 사례. 읽는 쪽은 tools/ci/olive-map.ts다.
 # applications: 경보 식과 그 경보의 앱. "? <까닭>"은 모름이다.
 applications:
-  # 지표 접두: 등록된 앱의 이름, 수집 job의 이름
-  - { expr: 'shop_queue_depth > 0', want: shop }
-  - { expr: 'web_agent_up == 0', want: web }
-  - { expr: 'max by (kind) (shop_a{kind="x"}) and on (kind) (max by (kind) (shop_b{kind="x"}) > 0)', want: shop }
-  # honor_labels인 job의 지표는 다른 자원의 상태다.
-  - { expr: 'operator_app_info{health="bad"} == 1', want: "? no_evidence" }
-  # 워크로드 이름은 네임스페이스보다 좁다. app-shop에는 shop과 slot이 함께 있다.
+  # 이름이 정확히 같은 워크로드·Job·PVC. 네임스페이스보다 좁아서 app-shop을 함께 쓰는 shop과 slot을 가른다.
   - { expr: 'absent(kube_deployment_status_replicas_available{namespace="app-shop", deployment="shop"})', want: shop }
   - { expr: 'time() - kube_cronjob_created{namespace="app-shop", cronjob="sweep"} > 3 * 3600', want: slot }
+  - { expr: 'max by (pod) (kube_statefulset_replicas{namespace="web", statefulset="web"}) and on (pod) (max by (pod) (kube_pod_info{namespace="web"}) > 0)', want: web }
+  - { expr: 'kube_job_failed{namespace="database", job_name="acl-shop", condition="true"} > 0', want: shop-data }
+  - { expr: 'kubelet_volume_stats_available_bytes{namespace="web", persistentvolumeclaim="data-web-6"} < 1', want: web }
+  - { expr: 'kubelet_volume_stats_available_bytes{namespace="app-shop", persistentvolumeclaim="raw"} < 1', want: slot }
+  # 앱 하나만 쓰는 네임스페이스. 수집 job이 무엇이든 네임스페이스 라벨이 대상이다.
+  - { expr: 'kube_pod_status_phase{job="kube-state-metrics", namespace="web", phase="Pending"} == 1', want: web }
+  # 여러 앱이 쓰는 네임스페이스. 끝나면 사라지는 Job만 둔 앱도 센다.
   - { expr: 'kube_pod_info{namespace="app-shop"} > 0', want: "? ambiguous" }
-  - { expr: 'absent(up{job="web-agent"} == 1)', want: web }
-  # ns database에는 데이터 차트의 Job도 있지만 끝나면 사라지므로 주인으로 치지 않는다.
-  - { expr: 'pg_collector_up < 1', want: db }
+  - { expr: 'kube_pod_info{namespace="database"} > 0', want: "? ambiguous" }
+  # 이름을 적었는데 렌더에 없으면 네임스페이스로 물러서지 않는다. 앞의 둘은 없는 이름, 셋째는 만든 이를 모르는 PVC다.
+  - { expr: 'kube_statefulset_replicas{namespace="web", statefulset="gone"} == 0', want: "? no_evidence" }
+  - { expr: 'kube_job_failed{namespace="web", job_name="by-hand"} > 0', want: "? no_evidence" }
+  - { expr: 'kubelet_volume_stats_available_bytes{namespace="web", persistentvolumeclaim="made-elsewhere"} < 1', want: "? no_evidence" }
+  # 네임스페이스 없이 이름만 있으면 다른 네임스페이스의 같은 이름과 가르지 못한다.
+  - { expr: 'kube_deployment_status_replicas_available{deployment="shop"} < 1', want: "? no_evidence" }
+  # Namespace만 선언한 앱은 주인이 아니다. 저장소가 만들지 않는 네임스페이스는 리소스를 둔 앱이 하나여도 정하지 않는다.
+  - { expr: 'kube_pod_info{namespace="spare"} > 0', want: "? no_evidence" }
+  - { expr: 'kube_pod_info{namespace="kube-system"} > 0', want: "? no_evidence" }
+  # 한 클러스터에만 있는 대상.
+  - { expr: 'absent(kube_deployment_status_replicas_available{namespace="app-shop", deployment="probe"})', want: "? no_evidence" }
+  - { expr: 'kube_pod_info{namespace="operator"} > 0', want: "? no_evidence" }
+  # 지표 이름과 수집 job은 앱 이름과 같아도 근거가 아니다.
+  - { expr: 'shop_queue_depth > 0', want: "? no_evidence" }
+  - { expr: 'absent(up{job="web"} == 1)', want: "? no_evidence" }
   # 제외 조건에만 적힌 앱은 주인이 아니다.
-  - { expr: 'kube_job_failed{condition="true"} > 0 unless on (job_name) kube_job_owner{namespace="app-shop"}', want: "? no_evidence" }
-  - { expr: 'shop_queue_depth > 0 and web_agent_up == 1', want: "? ambiguous" }
+  - { expr: 'kube_job_failed{condition="true"} > 0 unless on (job_name) kube_job_owner{namespace="web"}', want: "? no_evidence" }
+  - { expr: 'kube_pod_info{namespace="web"} > 0 and kube_deployment_created{namespace="app-shop", deployment="shop"} > 0', want: "? ambiguous" }
   # =가 아닌 맞추기와 중괄호 안 or는 근거가 아니다.
   - { expr: 'kube_pod_info{namespace!="web"}', want: "? no_evidence" }
   - { expr: 'kube_pod_info{namespace=~"web"}', want: "? no_evidence" }
   - { expr: '{namespace="web" or namespace="database"}', want: "? no_evidence" }
   - { expr: 'vector(1)', want: "? no_evidence" }
 
-# shape: at의 자리를 set으로 바꾸면 match가 든 오류 하나로 거절한다. 오류 글에 set의 값이 실리면 실패다.
+# shape: at의 자리를 set으로 바꾸면 match가 든 오류만 내며 거절한다. 오류 글에 set의 값이 실리면 실패다.
 shape:
   - { at: [applications, 0, namespaces, 0], set: 203.0.113.7, match: 점 없는 자원 이름 }
   - { at: [applications, 0, clusters, 0], set: host.internal.example, match: 점 없는 자원 이름 }
@@ -31,15 +45,33 @@ shape:
   - { at: [applications, 0, ingressHost], set: web.internal.example, match: 허용하지 않은 칸이다(ingressHost) }
   - { at: [alerts, 0, summary], set: free text, match: 허용하지 않은 칸이다(summary) }
   - { at: [alerts, 2, runbook], set: docs/not-tracked.md, match: 추적된 경로가 아니다 }
+  # 추적된 파일이어도 이름에 이메일, 호스트 이름(뒤에 확장자가 붙은 tailnet 이름 포함), IPv4, IPv6가 들면 싣지 않는다.
+  - { at: [alerts, 2, runbook], set: docs/runbooks-public/someone@example.invalid.md, tracked: true, match: 허용한 글자 꼴이 아니다 }
+  - { at: [applications, 0, definition], set: platform/root/templates/host.tail-example.ts.net.yaml, tracked: true, match: 허용한 글자 꼴이 아니다 }
+  - { at: [alerts, 2, ruleFile], set: rules/203.0.113.7.yaml, tracked: true, match: 허용한 글자 꼴이 아니다 }
+  - { at: [applications, 0, sources, 0, path], set: "platform/2001:db8::7", tracked: true, match: 허용한 글자 꼴이 아니다 }
+  - { at: [alerts, 2, runbook], set: docs/runbooks-public/plain-name.md, tracked: true, match: [] }
   - { at: [alerts, 2, application, application], set: gone, match: 지도에 없는 Application }
   - { at: [alerts, 1, application], set: null, match: state가 허용값 }
   - { at: [alerts, 2, severity], set: page, match: "허용값(critical, warning, info, none, unknown)" }
   - { at: [version], set: 2, match: 허용값(1) }
 
-# compare: 지도에서 하나를 지우거나 한 번 더 넣으면 저장소와의 대조가 match가 든 오류 하나를 낸다.
+# compare: 지도에서 하나를 지우거나 한 번 더 넣으면 저장소와의 대조가 match가 든 오류만 낸다.
 compare:
   - { at: [alerts, 2], remove: true, match: 배포되는 경보 WebDown가 지도에 없다 }
   - { at: [alerts, 3], set: { alert: Ghost }, match: 지도의 경보 Ghost가 배포되지 않는다 }
-  - { at: [applications, 1], remove: true, match: "렌더한 db[prod]:platform/db이 지도에 없다" }
-  - { at: [applications, 6], remove: true, match: "렌더한 app:shop[prod]이 지도에 없다" }
-  - { at: [applications, 3], copy: true, match: prod의 Application operator이 지도에 두 번 있다 }
+  - { at: [applications, 1], remove: true, match: ["렌더한 db[prod]:platform/db이 지도에 없다", "렌더한 db[vm]:platform/db이 지도에 없다"] }
+  - { at: [applications, 7], remove: true, match: ["렌더한 app:shop[prod]이 지도에 없다", "렌더한 app:shop[vm]이 지도에 없다"] }
+  - { at: [applications, 4], copy: true, match: prod의 Application operator이 지도에 두 번 있다 }
+
+# inputs: origin의 렌더에서 from을 to로 바꾼 저장소. throws면 그 글로 실패하고(hide는 그 글에 실리면 안 되는 값), alert면 그 경보의 앱이 want다.
+inputs:
+  - { origin: "root-prod[prod]:platform/root", from: "[./extra.yaml]", to: "[./gone.yaml]", throws: "Application web이 helm.valueFiles로 넘기는 파일 1개가 저장소에 추적된 파일이 아니다", hide: gone.yaml }
+  - { origin: "root-prod[prod]:platform/root", from: "[./extra.yaml]", to: "[../web/extra.yaml, ../../../outside.yaml]", throws: "파일 1개가 저장소에 추적된", hide: outside }
+  - origin: "root-prod[prod]:platform/root"
+    from: "name: web, namespace: argocd }\nspec: { source: { path: platform/web, targetRevision: main, helm: { valueFiles: [./extra.yaml] }"
+    to: "name: web.internal.example, namespace: argocd }\nspec: { source: { path: platform/web, targetRevision: main, helm: { valueFiles: [./gone.yaml] }"
+    throws: "Application (이름의 꼴이 아님)이 helm.valueFiles로 넘기는"
+    hide: web.internal.example
+  # olive_self 라벨이 있어도 olive가 없는 클러스터가 있으면 정하지 않는다.
+  - { origin: "root-vm[vm]:platform/root", from: "name: olive,", to: "name: other,", alert: OliveDown, want: "? no_evidence" }

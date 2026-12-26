@@ -1,6 +1,6 @@
 // 올리브의 지도(tools/olive-map/generate.ts)가 저장소에서 만들어지고, 허용한 칸만 담고, 저장소와 같은지.
 // 지도는 커밋하지 않으므로 맞출 사본이 없다. 대신 만든 지도를 생성기가 읽지 않은 쪽(렌더된 vmalert ConfigMap, 렌더 대상 목록)과 견준다.
-import { type MapInput, type OliveMap, attribute, buildMap, evidence, mapText, repoInput, shapeErrors } from "../olive-map/generate";
+import { type MapInput, type OliveMap, attribute, buildMap, clustersOf, evidence, mapText, repoInput, shapeErrors } from "../olive-map/generate";
 import { type Violation, parseAll, readText } from "./lib";
 import { parseRendered } from "./render";
 
@@ -45,7 +45,9 @@ export function checkOliveMap(): Violation[] {
   return bad("tools/olive-map/generate.ts", out);
 }
 
-type Edit = { at: (string | number)[]; set?: unknown; remove?: true; copy?: true; match: string };
+// tracked: set의 경로를 추적된 파일로 친다. 그래야 추적 여부가 아니라 글자의 꼴로 거절하는지 보인다.
+type Edit = { at: (string | number)[]; set?: unknown; remove?: true; copy?: true; tracked?: true; match: string | string[] };
+type InputEdit = { origin: string; from: string; to: string; throws?: string; hide?: string; alert?: string; want?: string };
 
 // at이 가리키는 자리를 바꾸거나 지우거나 한 번 더 넣은 사본.
 function edited(map: OliveMap, e: Edit): OliveMap {
@@ -58,12 +60,17 @@ function edited(map: OliveMap, e: Edit): OliveMap {
   return copy;
 }
 
-// repo.yaml은 작은 가짜 저장소와 그 지도의 기대값, cases.yaml은 그 저장소에서 경보의 앱을 정하는 사례와 지도를 하나씩 망가뜨린 사례다.
+// repo.yaml은 작은 가짜 저장소와 그 지도의 기대값, cases.yaml은 그 저장소에서 경보의 앱을 정하는 사례, 지도를 하나씩 망가뜨린 사례, 입력을 바꾼 사례다.
 export function checkOliveMapFixtures(): Violation[] {
   const repo = parseAll(readText(`${FIXTURES}/repo.yaml`))[0];
-  const cases = parseAll(readText(`${FIXTURES}/cases.yaml`))[0] as { applications: { expr: string; want: string }[]; shape: Edit[]; compare: Edit[] };
+  const cases = parseAll(readText(`${FIXTURES}/cases.yaml`))[0] as { applications: { expr: string; want: string }[]; shape: Edit[]; compare: Edit[]; inputs: InputEdit[] };
   const out: string[] = [];
-  const input: MapInput = { targets: repo.targets, docs: repo.targets.flatMap((t: any) => parseRendered(t.origin, t.text, t.ns).docs), rules: repo.rules, scrape: repo.scrape, files: repo.files };
+  const inputOf = (targets: any[]): MapInput => {
+    const parsed = targets.map((t) => parseRendered(t.origin, t.text, t.ns));
+    for (const v of parsed.flatMap((p) => p.violations)) out.push(`렌더가 받지 않는 입력이다: ${v.where}: ${v.message}`);
+    return { targets, docs: parsed.flatMap((p) => p.docs), rules: repo.rules, files: repo.files };
+  };
+  const input = inputOf(repo.targets);
   const map = buildMap(input);
   const [got, want] = [mapText(map), `${JSON.stringify(repo.want, null, 2)}\n`].map((t) => t.split("\n"));
   const i = got.findIndex((l, n) => l !== want[n]);
@@ -73,19 +80,37 @@ export function checkOliveMapFixtures(): Violation[] {
     if (mapText(map).includes(s)) out.push(`지도에 ${s}가 실렸다`);
   }
   for (const e of [...shapeErrors(map, input.files), ...compareErrors(map, input)]) out.push(`대조군이 걸렸다: ${e}`);
-  const find = evidence(map.applications, input.scrape);
+  const refText = (ref: OliveMap["alerts"][number]["application"]) => (ref.state === "known" ? ref.application : `? ${ref.reason}`);
+  const found = clustersOf(input).map(evidence);
   for (const c of cases.applications) {
-    const ref = attribute(c.expr, find);
-    const is = ref.state === "known" ? ref.application : `? ${ref.reason}`;
+    const is = refText(attribute(c.expr, found));
     if (is !== c.want) out.push(`${c.expr}: ${is}(기대 ${c.want})`);
   }
-  for (const [name, list, check] of [["shape", cases.shape, (m: OliveMap) => shapeErrors(m, input.files)], ["compare", cases.compare, (m: OliveMap) => compareErrors(m, input)]] as const) {
+  for (const [name, list, check] of [["shape", cases.shape, (m: OliveMap, e: Edit) => shapeErrors(m, e.tracked ? [...input.files, e.set as string] : input.files)], ["compare", cases.compare, (m: OliveMap) => compareErrors(m, input)]] as const) {
     for (const e of list) {
-      const errors = check(edited(map, e));
-      if (errors.length !== 1 || !errors[0].includes(e.match)) out.push(`${name} ${e.at.join(".")}: "${e.match}" 하나만 걸려야 한다(걸린 것: ${errors.join(" / ") || "없음"})`);
-      if (typeof e.set === "string" && errors.some((x) => x.includes(e.set as string))) out.push(`${name} ${e.at.join(".")}: 오류 글에 걸린 값이 실렸다`);
+      const errors = check(edited(map, e), e);
+      const match = [e.match].flat();
+      if (errors.length !== match.length || !match.every((m) => errors.some((x) => x.includes(m)))) out.push(`${name} ${e.at.join(".")}: "${match.join(" / ")}"만 걸려야 한다(걸린 것: ${errors.join(" / ") || "없음"})`);
+      // 대조의 오류 글은 꼴을 통과한 지도의 이름을 적는다.
+      if (name === "shape" && typeof e.set === "string" && errors.some((x) => x.includes(e.set as string))) out.push(`${name} ${e.at.join(".")}: 오류 글에 걸린 값이 실렸다`);
     }
   }
-  console.log(`경보의 앱 사례 ${cases.applications.length}건, 망가뜨린 지도 ${cases.shape.length + cases.compare.length}건`);
+  for (const e of cases.inputs) {
+    const at = `inputs ${e.origin} ${e.to}`;
+    if (repo.targets.filter((t: any) => t.origin === e.origin && t.text.includes(e.from)).length !== 1) {
+      out.push(`${at}: 바꿀 글이 입력에 없다`);
+      continue;
+    }
+    let got: string;
+    try {
+      const changed = buildMap(inputOf(repo.targets.map((t: any) => (t.origin === e.origin ? { ...t, text: t.text.replace(e.from, () => e.to) } : t))));
+      got = e.alert ? refText(changed.alerts.find((a) => a.alert === e.alert)!.application) : "지도가 나왔다";
+    } catch (x) {
+      got = (x as Error).message;
+    }
+    if (e.throws ? !got.includes(e.throws) : got !== e.want) out.push(`${at}: ${got}(기대 ${e.throws ?? e.want})`);
+    if (e.hide && got.includes(e.hide)) out.push(`${at}: 오류 글에 걸린 값이 실렸다`);
+  }
+  console.log(`경보의 앱 사례 ${cases.applications.length}건, 망가뜨린 지도 ${cases.shape.length + cases.compare.length}건, 바꾼 입력 ${cases.inputs.length}건`);
   return bad(FIXTURES, out);
 }

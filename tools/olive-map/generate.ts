@@ -11,14 +11,15 @@
 //   - 같은 Application이 클러스터마다 다르면 항목이 둘이다. (application, clusters의 하나)로 고른다. 내용이 같으면 한 항목에 두 클러스터가 있다.
 //   - state: "unknown"은 이 저장소만 봐서는 모른다는 뜻이다. 빈 목록과 null은 없음을 확인했다는 뜻이다.
 //   - 경보의 application이 unknown이면 울린 경보의 namespace 라벨로 applications를 찾는다. 규칙 하나가 여러 앱에 울리면 식만으로는 정해지지 않는다.
+//   - 경보의 application이 known이면 두 클러스터에서 같은 앱이다. 한 클러스터에만 있는 대상을 보는 경보는 unknown이다.
+//   - namespaces에는 그 네임스페이스에 리소스를 둔 앱과 Namespace 자체를 선언한 앱이 함께 나온다.
 //   - 플랫폼 구성 요소가 읽는 클러스터 값은 같은 클러스터의 kind: "root" 항목의 valueFiles에 있다.
 //   - 어느 커밋에서 만들었는지는 싣지 않는다. 받는 쪽이 만든 커밋을 함께 적는다.
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { RULES, RUNBOOK_BASE } from "../ci/alerting";
 import { type Doc, effectiveSources, gitFiles, parseAll, readText } from "../ci/lib";
+import { expand, podSpec } from "../ci/policy";
 import { type Rendered, renderAll } from "../ci/render";
-
-export const SCRAPE_FILE = "platform/observability/stack/vmsingle/scrape.yaml";
 
 export type AppRef = { state: "known"; application: string } | { state: "unknown"; reason: "no_evidence" | "ambiguous" };
 export type Workload = { kind: string; namespace: string; name: string };
@@ -42,7 +43,7 @@ export type AppEntry = {
 };
 export type AlertEntry = { alert: string; severity: string; group: string; ruleFile: string; runbook: string | null; application: AppRef };
 export type OliveMap = { version: 1; applications: AppEntry[]; alerts: AlertEntry[] };
-export type MapInput = { targets: Rendered[]; docs: Doc[]; rules: { file: string; text: string }[]; scrape: string; files: string[] };
+export type MapInput = { targets: Rendered[]; docs: Doc[]; rules: { file: string; text: string }[]; files: string[] };
 
 // 로케일에 기대지 않는 순서라야 어느 기계에서 만들어도 바이트가 같다.
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -56,6 +57,8 @@ function uniqBy<T>(xs: T[]): T[] {
 const WORKLOADS = ["Deployment", "StatefulSet", "DaemonSet", "CronJob", "Job"];
 const known = (application: string): AppRef => ({ state: "known", application });
 const nsOf = (d: Doc): string | undefined => d.obj.metadata?.namespace ?? d.ns;
+// 경로를 Helm에 넘기는 렌더(tools/ci/render.ts)처럼 편다. "./extra.yaml"과 "extra.yaml"은 같은 파일이다.
+const repoPath = (...parts: string[]) => join(...parts).replace(/\/$/, "");
 const isCnpg = (d: Doc, kind: string) => d.obj.kind === kind && String(d.obj.apiVersion ?? "").startsWith("postgresql.cnpg.io/");
 
 // helm template은 문서마다 "# Source: <차트>/<파일>"을 적는다. 그 파일이 Application을 선언한 자리다.
@@ -66,17 +69,18 @@ function definitions(targets: Rendered[]): Map<string, string> {
     if (!dir) continue;
     for (const chunk of t.text.split(/^---$/m)) {
       const file = /^# Source: [^/\n]+\/(.+)$/m.exec(chunk)?.[1];
-      if (!file || !/^kind: Application(Set)?$/m.test(chunk)) continue;
-      for (const o of parseAll(chunk)) out.set(`${t.origin} ${o.kind}/${o.metadata?.name}`, `${dir}/${file}`);
+      if (!file) continue;
+      for (const o of parseAll(chunk)) if (o.kind === "Application" || o.kind === "ApplicationSet") out.set(`${t.origin} ${o.kind}/${o.metadata?.name}`, repoPath(dir, file));
     }
   }
   return out;
 }
 
-type Declared = { name: string; kind: AppEntry["kind"]; cluster: string; definition: string; spec: any; valueFiles: string[]; own: string[]; sibling?: string };
+// valueFiles는 Application이 이름을 적어 넘기는 파일이라 없으면 렌더가 실패한다. optionalFiles는 있으면 읽는 파일(차트의 values.yaml, ApplicationSet 생성기의 파일)이다.
+type Declared = { name: string; kind: AppEntry["kind"]; cluster: string; definition: string; spec: any; valueFiles: string[]; optionalFiles: string[]; own: string[]; sibling?: string };
 
 // 두 클러스터가 갖는 Application 전부. 등록된 앱과 데이터는 ApplicationSet의 이름·네임스페이스·파일 규칙을 그대로 풀어 얻는다.
-function declared(input: MapInput): Declared[] {
+function declared(input: Pick<MapInput, "targets" | "docs" | "files">): Declared[] {
   const defs = definitions(input.targets);
   const out: Declared[] = [];
   for (const d of input.docs) {
@@ -89,28 +93,34 @@ function declared(input: MapInput): Declared[] {
     const name = d.obj.metadata?.name;
     const definition = rootFile ? d.origin : defs.get(`${d.origin} ${kind}/${name}`);
     if (kind !== "Application" && kind !== "ApplicationSet") continue;
-    if (!definition) throw new Error(`${d.origin}의 ${kind} ${name}을 선언한 파일을 찾지 못했다`);
+    if (!definition) throw new Error(`${cluster}의 ${kind} ${appLabel(name)}을 선언한 파일을 찾지 못했다`);
     if (kind === "Application") {
       const srcs = effectiveSources(d.obj.spec).filter((s) => s.path);
-      const valueFiles = srcs.flatMap((s) => [`${s.path}/values.yaml`, ...(s.helm?.valueFiles ?? []).map((f: string) => `${s.path}/${f}`)]);
-      out.push({ name, kind: rootFile ? "root" : "platform", cluster, definition, spec: d.obj.spec, valueFiles, own: srcs.map((s) => `${name}[${cluster}]:${s.path}`) });
+      const valueFiles = srcs.flatMap((s) => (s.helm?.valueFiles ?? []).map((f: string) => repoPath(s.path, f)));
+      const optionalFiles = srcs.map((s) => repoPath(s.path, "values.yaml"));
+      out.push({ name, kind: rootFile ? "root" : "platform", cluster, definition, spec: d.obj.spec, valueFiles, optionalFiles, own: srcs.map((s) => `${name}[${cluster}]:${s.path}`) });
       continue;
     }
-    if (name !== "apps" && name !== "data") throw new Error(`ApplicationSet ${name}을 지도로 푸는 법이 없다`);
+    if (name !== "apps" && name !== "data") throw new Error(`ApplicationSet ${appLabel(name)}을 지도로 푸는 법이 없다`);
     const kindOf = name === "apps" ? "app" : "data";
     const globs: string[] = (d.obj.spec.generators ?? []).flatMap((g: any) => g.merge?.generators ?? [g]).flatMap((g: any) => g.git?.files ?? []).map((f: any) => f.path);
     for (const app of uniq(input.files.filter((f) => new RegExp(`^${name}/[^/]+/values\\.yaml$`).test(f)).map((f) => basename(dirname(f))))) {
       const text = JSON.stringify({ name: d.obj.spec.template.metadata.name, spec: d.obj.spec.template.spec }).replaceAll("{{ .values.app }}", () => app);
       const t = JSON.parse(text);
       // sibling: 데이터 Application이 만든 DB·Valkey·PVC는 앱 쪽 항목에도 싣는다. 진단은 앱에서 출발한다.
-      out.push({ name: t.name, kind: kindOf, cluster, definition, spec: t.spec, valueFiles: globs.map((g) => g.replace("*", () => app)), own: [`${kindOf}:${app}[${cluster}]`], sibling: kindOf === "app" ? `data:${app}[${cluster}]` : undefined });
+      out.push({ name: t.name, kind: kindOf, cluster, definition, spec: t.spec, valueFiles: [], optionalFiles: globs.map((g) => g.replace("*", () => app)), own: [`${kindOf}:${app}[${cluster}]`], sibling: kindOf === "app" ? `data:${app}[${cluster}]` : undefined });
     }
   }
   return out;
 }
 
-function podSpec(d: Doc): any {
-  return d.obj.kind === "CronJob" ? d.obj.spec?.jobTemplate?.spec?.template?.spec : d.obj.spec?.template?.spec;
+// 매니페스트가 만드는 PVC의 이름.
+function claimsOf(d: Doc): string[] {
+  if (d.obj.kind === "PersistentVolumeClaim") return [d.obj.metadata.name];
+  if (d.obj.kind !== "StatefulSet") return [];
+  // StatefulSet의 PVC는 매니페스트에 없고 <틀>-<StatefulSet>-<번호>로 생긴다. 번호는 ordinals.start부터 센다.
+  const start = d.obj.spec?.ordinals?.start ?? 0;
+  return (d.obj.spec?.volumeClaimTemplates ?? []).flatMap((t: any) => Array.from({ length: d.obj.spec.replicas ?? 1 }, (_, i) => `${t.metadata.name}-${d.obj.metadata.name}-${start + i}`));
 }
 
 function resourcesOf(a: Declared, docs: Doc[], ownerOf: Map<string, string>, state: "known" | "partial"): Resources {
@@ -126,14 +136,9 @@ function resourcesOf(a: Declared, docs: Doc[], ownerOf: Map<string, string>, sta
   // 캐시든 영속이든 Service 이름이 <앱>-valkey다(ci 단계 "valkey wiring").
   const valkey = withData.filter((d) => /^(app|data):/.test(d.origin) && d.obj.kind === "Service" && d.obj.metadata.name === `${/^\w+:([^[]+)/.exec(d.origin)![1]}-valkey`)
     .map((d) => ({ namespace: nsOf(d)!, service: d.obj.metadata.name, declaredBy: by(d) }));
-  const claims = withData.flatMap((d) => {
-    if (d.obj.kind === "PersistentVolumeClaim") return [{ namespace: nsOf(d)!, name: d.obj.metadata.name, declaredBy: by(d) }];
-    if (d.obj.kind !== "StatefulSet") return [];
-    // StatefulSet의 PVC는 매니페스트에 없고 <틀>-<StatefulSet>-<번호>로 생긴다.
-    return (d.obj.spec?.volumeClaimTemplates ?? []).flatMap((t: any) => Array.from({ length: d.obj.spec.replicas ?? 1 }, (_, i) => ({ namespace: nsOf(d)!, name: `${t.metadata.name}-${d.obj.metadata.name}-${i}`, declaredBy: by(d) })));
-  });
+  const claims = withData.flatMap((d) => claimsOf(d).map((name) => ({ namespace: nsOf(d)!, name, declaredBy: by(d) })));
   // 파드가 붙이는 PVC는 다른 Application이 만들었을 수 있다(봇 파드의 원문 볼륨은 bot-slot이 만든다).
-  const mounted = mine.filter((d) => WORKLOADS.includes(d.obj.kind)).flatMap((d) => (podSpec(d)?.volumes ?? []).filter((v: any) => v?.persistentVolumeClaim?.claimName).map((v: any) => {
+  const mounted = mine.filter((d) => WORKLOADS.includes(d.obj.kind)).flatMap((d) => (podSpec(d.obj)?.volumes ?? []).filter((v: any) => v?.persistentVolumeClaim?.claimName).map((v: any) => {
     const [namespace, name] = [nsOf(d)!, v.persistentVolumeClaim.claimName as string];
     const maker = docs.find((x) => x.obj.kind === "PersistentVolumeClaim" && nsOf(x) === namespace && x.obj.metadata.name === name && ownerOf.has(x.origin));
     return { namespace, name, declaredBy: maker ? by(maker) : ({ state: "unknown", reason: "no_evidence" } as AppRef) };
@@ -141,19 +146,33 @@ function resourcesOf(a: Declared, docs: Doc[], ownerOf: Map<string, string>, sta
   return { state, workloads: uniqBy(workloads), postgres: uniqBy(postgres), valkey: uniqBy(valkey), volumeClaims: uniqBy([...claims, ...mounted]) };
 }
 
-function applications(input: MapInput): AppEntry[] {
-  const files = new Set(input.files);
-  const all = declared(input);
+type Cluster = { cluster: string; apps: Declared[]; ownerOf: Map<string, string>; docs: Doc[] };
+
+// 클러스터마다 그 클러스터의 렌더만 본다. 섞으면 한쪽에만 있는 PVC가 다른 쪽 파드에 붙은 것처럼 보인다.
+export function clustersOf(input: Pick<MapInput, "targets" | "docs" | "files">): Cluster[] {
+  const docs = expand(input.docs);
+  const all = declared({ ...input, docs });
+  return uniq(all.map((a) => a.cluster)).map((cluster) => {
+    const apps = all.filter((a) => a.cluster === cluster);
+    const ownerOf = new Map(apps.flatMap((a) => a.own.map((o) => [o, a.name] as const)));
+    return { cluster, apps, ownerOf, docs: docs.filter((d) => ownerOf.has(d.origin)) };
+  });
+}
+
+// Namespace 객체는 자기 이름의 네임스페이스를 선언한다. 나머지 리소스는 놓이는 네임스페이스를 본다.
+const declaredNs = (d: Doc): string | undefined => (d.obj.kind === "Namespace" ? d.obj.metadata?.name : nsOf(d));
+
+function applications(clusters: Cluster[], tracked: string[]): AppEntry[] {
+  const files = new Set(tracked);
   const merged = new Map<string, AppEntry>();
-  for (const cluster of uniq(all.map((a) => a.cluster))) {
-    const here = all.filter((a) => a.cluster === cluster);
-    const ownerOf = new Map(here.flatMap((a) => a.own.map((o) => [o, a.name] as const)));
-    // 같은 클러스터의 렌더만 본다. 섞으면 한쪽에만 있는 PVC가 다른 쪽 파드에 붙은 것처럼 보인다.
-    const docs = input.docs.filter((d) => ownerOf.has(d.origin));
-    for (const a of here) {
-      const sources = effectiveSources(a.spec).map((s): Source => (s.path ? { type: "path", path: s.path, revision: s.targetRevision === "main" ? "main" : "tag" } : { type: "chart", chart: s.chart }));
+  for (const { cluster, apps, ownerOf, docs } of clusters) {
+    for (const a of apps) {
+      // 빼고 지나가면 진단이 그 파일을 "없음"으로 읽는다. 걸린 경로는 옮겨 적지 않는다(walk와 같은 이유).
+      const lost = a.valueFiles.filter((f) => !files.has(f)).length;
+      if (lost > 0) throw new Error(`${cluster}의 Application ${appLabel(a.name)}이 helm.valueFiles로 넘기는 파일 ${lost}개가 저장소에 추적된 파일이 아니다`);
+      const sources = effectiveSources(a.spec).map((s): Source => (s.path ? { type: "path", path: repoPath(s.path), revision: s.targetRevision === "main" ? "main" : "tag" } : { type: "chart", chart: s.chart }));
       const local = sources.filter((s) => s.type === "path").length;
-      const namespaces = [a.spec.destination?.namespace, ...docs.filter((d) => a.own.includes(d.origin)).map((d) => nsOf(d))].filter((n): n is string => typeof n === "string");
+      const namespaces = [a.spec.destination?.namespace, ...docs.filter((d) => a.own.includes(d.origin)).map(declaredNs)].filter((n): n is string => typeof n === "string");
       const entry: AppEntry = {
         application: a.name,
         kind: a.kind,
@@ -161,7 +180,7 @@ function applications(input: MapInput): AppEntry[] {
         definition: a.definition,
         namespaces: uniq(namespaces),
         sources,
-        valueFiles: uniq(a.valueFiles.filter((f) => files.has(f))),
+        valueFiles: uniq([...a.valueFiles, ...a.optionalFiles.filter((f) => files.has(f))]),
         resources: local === 0 ? { state: "unknown" } : resourcesOf(a, docs, ownerOf, local === sources.length ? "known" : "partial"),
       };
       const key = JSON.stringify(entry);
@@ -210,63 +229,78 @@ export function selectorsOf(expr: string): Selector[] {
   return out;
 }
 
-const WORKLOAD_LABELS: Record<string, string> = { deployment: "Deployment", statefulset: "StatefulSet", daemonset: "DaemonSet", cronjob: "CronJob" };
-const metricPrefix = (name: string) => `${name.replaceAll("-", "_")}_`;
+// 이름이 정확히 같을 때 근거로 삼는 라벨과 그 라벨이 부르는 종류. 네임스페이스 라벨과 함께 있을 때만 쓴다.
+const RESOURCE_LABELS: Record<string, string> = { deployment: "Deployment", statefulset: "StatefulSet", daemonset: "DaemonSet", cronjob: "CronJob", job_name: "Job", persistentvolumeclaim: "PersistentVolumeClaim" };
 
-// 선택자 하나가 가리키는 Application을 찾는 함수. 근거는 저장소의 선언뿐이다: 워크로드 이름, 지표 접두(등록된 앱 이름, 수집 job 이름), job, 네임스페이스.
-export function evidence(apps: AppEntry[], scrape: string): (s: Selector) => string[] {
-  const names = (f: (a: AppEntry) => boolean) => uniq(apps.filter(f).map((a) => a.application));
-  // 끝나면 사라지는 Job은 네임스페이스의 주인으로 치지 않는다. 데이터 차트의 권한 Job이 ns database에서 돈다.
-  const owners = (ns: string) => names((a) => (a.resources.state !== "unknown" && (a.resources.workloads.some((w) => w.namespace === ns && w.kind !== "Job") || a.resources.postgres.some((p) => p.namespace === ns && p.database === null)))
-    || (a.resources.state !== "known" && a.namespaces.includes(ns)));
-  const jobs = new Map<string, { ns: string; own: boolean }>();
-  for (const j of parseAll(scrape)[0]?.scrape_configs ?? []) {
-    const ns = uniq((j.kubernetes_sd_configs ?? []).flatMap((k: any) => k.namespaces?.names ?? []));
-    // honor_labels인 job의 지표는 수집 대상이 아니라 라벨이 가리키는 다른 자원의 상태다(argocd_app_info의 name은 다른 Application이다).
-    if (ns.length === 1) jobs.set(j.job_name, { ns: ns[0], own: j.honor_labels !== true });
+export type Evidence = { apps: Set<string>; find: (s: Selector) => string[] };
+
+// 한 클러스터에서 선택자 하나가 가리키는 Application을 찾는다. 근거는 렌더에 있는 네임스페이스·워크로드·Job·PVC의 이름뿐이다.
+// 지표 이름과 수집 job은 근거가 아니다: 등록된 앱의 이름이 남의 지표 접두와 같을 수 있고(node_…), 수집 job은 대상이 아니라 수집기의 자리일 수 있다.
+export function evidence({ apps, ownerOf, docs }: Cluster): Evidence {
+  const owners = new Map<string, Set<string>>();
+  const add = (app: string, ...key: string[]) => owners.set(key.join("/"), (owners.get(key.join("/")) ?? new Set()).add(app));
+  // 이 저장소가 만드는 네임스페이스만 주인을 정한다. kube-system처럼 밖에서 만든 곳에는 저장소가 모르는 워크로드가 있다.
+  const ours = new Set([...apps.map((a) => a.spec.destination?.namespace), ...docs.filter((d) => d.obj.kind === "Namespace").map((d) => d.obj.metadata?.name)]);
+  for (const a of apps) add(a.name, "Namespace", a.spec.destination?.namespace);
+  for (const d of docs) {
+    const [app, ns] = [ownerOf.get(d.origin)!, nsOf(d)!];
+    // Namespace를 선언만 한 앱은 그 안에서 도는 것의 주인이 아니다.
+    if (d.obj.kind === "Namespace") continue;
+    // 끝나면 사라지는 Job도 센다. 네임스페이스를 함께 쓰는 앱이 하나라도 더 있으면 이름만으로는 정하지 못한다.
+    add(app, "Namespace", ns);
+    if (WORKLOADS.includes(d.obj.kind)) add(app, d.obj.kind, ns, d.obj.metadata.name);
+    for (const claim of claimsOf(d)) add(app, "PersistentVolumeClaim", ns, claim);
   }
-  const prefixes = [
-    ...apps.filter((a) => a.kind === "app").map((a) => ({ prefix: metricPrefix(a.application), apps: [a.application] })),
-    ...[...jobs].filter(([, j]) => j.own).map(([name, j]) => ({ prefix: metricPrefix(name), apps: owners(j.ns) })),
-  ].sort((a, b) => b.prefix.length - a.prefix.length);
-  return ({ metric, labels }) => {
-    for (const [label, kind] of Object.entries(WORKLOAD_LABELS)) {
-      const hit = labels.namespace && labels[label] ? names((a) => a.resources.state !== "unknown" && a.resources.workloads.some((w) => w.kind === kind && w.namespace === labels.namespace && w.name === labels[label])) : [];
-      if (hit.length > 0) return hit;
-    }
-    const p = prefixes.find((x) => metric.startsWith(x.prefix));
-    if (p) return p.apps;
-    if (labels.job) return owners(jobs.get(labels.job)?.ns ?? "");
-    return labels.namespace ? owners(labels.namespace) : [];
+  return {
+    apps: new Set(apps.map((a) => a.name)),
+    find: ({ labels }) => {
+      if (!labels.namespace) return [];
+      const named = Object.keys(RESOURCE_LABELS).filter((l) => labels[l] !== undefined);
+      // 이름을 적었는데 렌더에 없으면 네임스페이스로 물러서지 않는다. 저장소가 모르는 리소스다.
+      if (named.length > 0) {
+        const hits = named.map((l) => [...(owners.get([RESOURCE_LABELS[l], labels.namespace, labels[l]].join("/")) ?? [])]);
+        return hits.some((h) => h.length === 0) ? [] : uniq(hits.flat());
+      }
+      return ours.has(labels.namespace) ? [...(owners.get(`Namespace/${labels.namespace}`) ?? [])] : [];
+    },
   };
 }
 
-// 모든 선택자가 한 앱을 가리킬 때만 안다고 한다. 하나만 보면 제외 조건(unless …{namespace="app-x"})에 적힌 앱을 주인으로 읽는다.
-export function attribute(expr: string, find: (s: Selector) => string[]): AppRef {
-  const hits = selectorsOf(expr).map(find);
+// 모든 클러스터에서 같은 앱으로 정해질 때만 안다고 한다. 지도의 경보에는 클러스터 칸이 없어, 한쪽에만 맞는 답은 다른 쪽에서 틀린다.
+function agreed(clusters: Evidence[], each: (c: Evidence) => string[][]): AppRef {
+  const hits = clusters.flatMap(each);
   if (hits.length === 0 || hits.some((h) => h.length === 0)) return { state: "unknown", reason: "no_evidence" };
   const apps = uniq(hits.flat());
   return apps.length === 1 ? known(apps[0]) : { state: "unknown", reason: "ambiguous" };
 }
 
-export const SEVERITIES = ["critical", "warning", "info", "none"];
+// 식의 모든 선택자가 한 앱을 가리켜야 한다. 하나만 보면 제외 조건(unless …{namespace="app-x"})에 적힌 앱을 주인으로 읽는다.
+export function attribute(expr: string, clusters: Evidence[]): AppRef {
+  const selectors = selectorsOf(expr);
+  return agreed(clusters, (c) => selectors.map(c.find));
+}
 
-function alerts(input: MapInput, apps: AppEntry[]): AlertEntry[] {
-  const find = evidence(apps, input.scrape);
+export const SEVERITIES = ["critical", "warning", "info", "none"];
+// 규칙의 라벨이 그룹의 라벨을 덮는다. 템플릿처럼 식을 돌려야 정해지는 값은 unknown이다.
+export function severityOf(group: any, rule: any): string {
+  const severity = rule.labels?.severity ?? group.labels?.severity;
+  return SEVERITIES.includes(severity) ? severity : "unknown";
+}
+
+function alerts(rules: MapInput["rules"], clusters: Evidence[]): AlertEntry[] {
   const out: AlertEntry[] = [];
-  for (const { file, text } of input.rules) {
+  for (const { file, text } of rules) {
     for (const g of parseAll(text).flatMap((d) => d?.groups ?? [])) {
       for (const r of (g.rules ?? []).filter((r: any) => r.alert)) {
-        const labels = { ...g.labels, ...r.labels };
         const runbook: string | undefined = r.annotations?.runbook;
         out.push({
           alert: r.alert,
-          severity: SEVERITIES.includes(labels.severity) ? labels.severity : "unknown",
+          severity: severityOf(g, r),
           group: g.name,
           ruleFile: file,
           runbook: runbook === undefined ? null : runbook.replace(RUNBOOK_BASE, ""),
           // olive_self는 올리브 자신의 경보에만 단다(ci 단계 "alerting"의 olive-alert-targets).
-          application: labels.olive_self === "true" ? known("olive") : attribute(r.expr ?? "", find),
+          application: { ...g.labels, ...r.labels }.olive_self === "true" ? agreed(clusters, (c) => [c.apps.has("olive") ? ["olive"] : []]) : attribute(r.expr ?? "", clusters),
         });
       }
     }
@@ -275,8 +309,8 @@ function alerts(input: MapInput, apps: AppEntry[]): AlertEntry[] {
 }
 
 export function buildMap(input: MapInput): OliveMap {
-  const apps = applications(input);
-  return { version: 1, applications: apps, alerts: alerts(input, apps) };
+  const clusters = clustersOf(input);
+  return { version: 1, applications: applications(clusters, input.files), alerts: alerts(input.rules, clusters.map(evidence)) };
 }
 
 export const mapText = (map: OliveMap): string => `${JSON.stringify(map, null, 2)}\n`;
@@ -284,14 +318,17 @@ export const mapText = (map: OliveMap): string => `${JSON.stringify(map, null, 2
 // ---- 허용한 모양
 
 // 지도는 아래 칸만 싣는다. 모르는 칸이 하나라도 있거나 글자가 정한 꼴이 아니면 거절한다. 이름에 점·@·/·공백이 없어 호스트 이름·IP·이메일·주소·
-// 자유 글이 들어올 수 없고, 경로는 저장소에 추적된 것뿐이다. 경보의 설명 글, Ingress 호스트, 이미지, env, Secret 이름은 칸 자체가 없다.
+// 자유 글이 들어올 수 없다. 경로는 저장소에 추적된 것뿐이고, 추적된 파일의 이름에도 그런 값이 들 수 있어 글자를 따로 본다. 경보의 설명 글, Ingress 호스트, 이미지, env, Secret 이름은 칸 자체가 없다.
 type Ctx = { paths: Set<string>; apps: Set<string> };
 type Shape = ((v: unknown, c: Ctx) => string | undefined) | [Shape] | { [k: string]: Shape };
 const text = (re: RegExp, what: string): Shape => (v) => (typeof v === "string" && re.test(v) ? undefined : `${what}이 아니다`);
 const oneOf = (...vs: unknown[]): Shape => (v) => (vs.includes(v) ? undefined : `허용값(${vs.join(", ")})이 아니다`);
 const orNull = (s: Shape): Shape => (v, c) => (v === null ? undefined : walk(s, v, c, "")[0]);
-const NAME = text(/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/, "점 없는 자원 이름");
-const PATH: Shape = (v, c) => (c.paths.has(v as string) ? undefined : "저장소에 추적된 경로가 아니다");
+const NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const NAME = text(NAME_RE, "점 없는 자원 이름");
+// 점은 마지막 확장자 앞 하나뿐이다. 그래서 이메일(@), tailnet 이름과 다른 호스트 이름, IPv4(점 여럿), IPv6(:)이 경로에 들지 못한다.
+const PATH_RE = /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*(\.(ya?ml|json|md))?$/;
+const PATH: Shape = (v, c) => (typeof v !== "string" || !PATH_RE.test(v) ? "경로에 허용한 글자 꼴이 아니다" : c.paths.has(v) ? undefined : "저장소에 추적된 경로가 아니다");
 const APP: Shape = (v, c) => (c.apps.has(v as string) ? undefined : "지도에 없는 Application이다");
 // 같은 자리에 올 수 있는 모양들을 칸 하나(key)의 값으로 가른다.
 const variant = (key: string, shapes: Record<string, Record<string, Shape>>): Shape => (v, c) => {
@@ -321,6 +358,9 @@ const MAP: Shape = {
   alerts: [{ alert: text(/^[A-Za-z_][A-Za-z0-9_]{0,99}$/, "경보 이름"), severity: oneOf(...SEVERITIES, "unknown"), group: NAME, ruleFile: PATH, runbook: orNull(PATH), application: REF }],
 };
 
+// 오류 글에 적을 Application 이름. 이름의 꼴이 아니면 적지 않는다(walk가 걸린 값을 옮기지 않는 것과 같은 이유).
+export const appLabel = (name: unknown): string => (typeof name === "string" && NAME_RE.test(name) ? name : "(이름의 꼴이 아님)");
+
 function walk(s: Shape, v: unknown, c: Ctx, at: string): string[] {
   if (typeof s === "function") {
     const e = s(v, c);
@@ -344,7 +384,7 @@ export function repoInput(): MapInput {
   const r = renderAll();
   // 일부만 렌더된 채 만들면 빠진 Application이 "없음"으로 읽힌다.
   if (r.violations.length > 0) throw new Error(`렌더가 실패해 지도를 만들지 않는다(${r.violations.length}건, ci 단계 "render, policy, kubeconform"이 내용을 보인다)`);
-  return { targets: r.targets, docs: r.docs, rules: gitFiles(`${RULES}/*.yaml`).map((file) => ({ file, text: readText(file) })), scrape: readText(SCRAPE_FILE), files: gitFiles() };
+  return { targets: r.targets, docs: r.docs, rules: gitFiles(`${RULES}/*.yaml`).map((file) => ({ file, text: readText(file) })), files: gitFiles() };
 }
 
 if (import.meta.main) {
