@@ -54,7 +54,7 @@ function kustomizeBuild(dir: string): { ok: boolean; out: string } {
 }
 
 function isKustomizeDir(dir: string): boolean {
-  return KUSTOMIZATION_FILES.some((f) => existsSync(join(ROOT, dir, f)));
+  return KUSTOMIZATION_FILES.some((f) => existsSync(resolve(ROOT, dir, f)));
 }
 
 // 차트 트리 전체에서 Helm이 템플릿으로 읽는 파일: 루트와 의존 차트(charts/<dep>/...)의 templates/ 아래 전부.
@@ -113,11 +113,93 @@ export function pathAtRevision(tag: string, path: string, tmp: string): string {
   return out;
 }
 
-function plainDir(dir: string): { ok: boolean; out: string } {
+// dir이 절대 경로면 꺼낸 트리라 추적 파일을 따로 고르지 않는다(templateFiles와 같다).
+function plainDir(dir: string): SourceRender {
   // Argo CD directory 소스의 기본값(recurse 없음)과 같이 바로 아래 .yaml·.yml·.json. JSON은 YAML로도 읽힌다.
-  const files = gitFiles(`${dir}/*.yaml`, `${dir}/*.yml`, `${dir}/*.json`).filter((f) => dirname(f) === dir);
-  if (files.length === 0) return { ok: false, out: `${dir}에 매니페스트가 없다` };
-  return { ok: true, out: files.map((f) => readFileSync(join(ROOT, f), "utf8")).join("\n---\n") };
+  const files = dir.startsWith("/")
+    ? readdirSync(dir).filter((f) => /\.(ya?ml|json)$/.test(f)).sort().map((f) => join(dir, f))
+    : gitFiles(`${dir}/*.yaml`, `${dir}/*.yml`, `${dir}/*.json`).filter((f) => dirname(f) === dir);
+  if (files.length === 0) return { ok: false, why: "empty", out: `${dir}에 매니페스트가 없다` };
+  return { ok: true, out: files.map((f) => readFileSync(resolve(ROOT, f), "utf8")).join("\n---\n") };
+}
+
+// 로컬 차트가 Capabilities를 쓰면 그 이유. Argo CD는 대상 클러스터의 API 목록·버전을 Helm에 넘기고 CI는 그것을 재현하지 않으므로
+// Capabilities 자체를 막는다. 별칭($c := .Capabilities)이나 index로 돌아가도 이름은 남으므로 토큰으로 찾는다. 의존 차트(charts/<dep>, charts/*.tgz)도 본다.
+function capsError(chartDir: string, tmp: string): string | undefined {
+  const caps = templateFiles(chartDir, tmp).filter((f) => /\bCapabilities\b/.test(readFileSync(f, "utf8")));
+  if (caps.length === 0) return undefined;
+  return `로컬 차트가 Capabilities를 쓴다(CI 렌더와 Argo CD 렌더가 달라진다): ${caps.map((f) => (f.startsWith(tmp) ? `(묶음 의존 차트) ${relative(join(tmp, "deps"), f)}` : relative(ROOT, f))).join(", ")}`;
+}
+
+// 렌더 실패의 종류. 중간 상태를 보는 검사(tools/ci/app-path.ts)가 이것으로 Argo CD의 다음 동작을 가른다.
+//   absent: path가 없다. empty: 폴더는 있는데 바로 읽을 매니페스트가 없다. helm: 차트가 이 값의 렌더를 거절했다. other: 나머지.
+export type SourceRender = { ok: true; out: string } | { ok: false; why: "absent" | "empty" | "helm" | "other"; out: string };
+
+// Application의 자기 저장소 source 하나를 tree(저장소 뿌리)의 내용으로 렌더한다. tree가 ROOT가 아니면 추적 파일만 든 트리여야 한다.
+// extra는 valueFiles 뒤, valuesObject 앞에 얹는 YAML이다(RenderOptions clusterText). valueFiles에는 Helm에 넘긴 저장소 값 파일을 더한다.
+export function renderLocalSource(tree: string, app: any, cluster: string, src: any, tmp: string, o: { extra?: string; fill?: Record<string, unknown>; valueFiles?: string[] } = {}): SourceRender {
+  const other = (out: string): SourceRender => ({ ok: false, why: "other", out });
+  const name = app.metadata?.name;
+  const path: string = src.path;
+  const unknownKeys = Object.keys(src).filter((k) => !SOURCE_KEYS.has(k));
+  if (unknownKeys.length > 0) return other(`render.ts가 재현하지 않는 source 필드: ${unknownKeys.join(", ")}. Argo CD와 같게 렌더하도록 이 파일을 넓힌다`);
+  if (!path || !existsSync(join(tree, path))) return { ok: false, why: "absent", out: "source path가 저장소에 없다" };
+  const ns = app.spec?.destination?.namespace;
+  // main이 아닌 revision(공유 차트 태그, 정책이 그것만 허용)은 그 태그의 트리로 렌더한다. 작업 트리로 렌더하면
+  // 태그 뒤에 바뀐 차트를 검사해 Argo CD가 실제로 쓰는 옛 차트를 놓친다.
+  const tagged = src.targetRevision !== "main";
+  let srcDir = tree === ROOT ? path : join(tree, path);
+  if (tagged) {
+    const rev = String(src.targetRevision);
+    if (!rev.startsWith("refs/tags/")) return other(`main이 아닌 revision은 태그의 전체 ref(refs/tags/...)여야 한다: ${rev}`);
+    try {
+      srcDir = pathAtRevision(rev.slice("refs/tags/".length), path, tmp);
+    } catch (e) {
+      return other((e as Error).message);
+    }
+  }
+  const isChart = existsSync(resolve(ROOT, srcDir, "Chart.yaml"));
+  if (src.helm && !isChart) return other("helm 필드가 있는데 Chart.yaml이 없다");
+  if (isChart) {
+    const caps = capsError(srcDir, tmp);
+    if (caps) return other(caps);
+    const helm = src.helm ?? {};
+    const unknown = Object.keys(helm).filter((k) => !HELM_KEYS.has(k));
+    if (unknown.length > 0) return other(`render.ts가 재현하지 않는 helm 필드: ${unknown.join(", ")}`);
+    const files: string[] = [];
+    for (const f of helm.valueFiles ?? []) {
+      if (String(f).startsWith("$")) return other(`ref 값 파일(${f})은 렌더하지 않는다. 같은 저장소의 다른 revision 참조는 Argo CD가 거부한다`);
+      const file = join(srcDir, f);
+      files.push(file);
+      // 렌더가 실패해도 남긴다. 두 파서가 갈라진 값이 실패의 원인일 수 있다(단계 values yaml). 없는 파일은 렌더가 실패로 낸다.
+      const abs = resolve(ROOT, file);
+      if (existsSync(abs)) o.valueFiles?.push(relative(ROOT, abs));
+    }
+    if (o.extra !== undefined) {
+      const efile = join(tmp, `${name}-${cluster}-extra.yaml`);
+      writeFileSync(efile, o.extra);
+      files.push(efile);
+    }
+    const valuesObject = filledValuesObject(srcDir, files, helm.valuesObject, o.fill);
+    if (valuesObject) {
+      const vfile = join(tmp, `${name}-${cluster}-values.json`);
+      writeFileSync(vfile, JSON.stringify(valuesObject));
+      files.push(vfile);
+    }
+    const release = helm.releaseName ?? name;
+    const key = JSON.stringify(["helm", srcDir, ns, release, helm.valueFiles ?? [], valuesObject ?? null, o.extra ?? null]);
+    const r = cache.get(key) ?? helmTemplate(release, srcDir, ns, files);
+    cache.set(key, r);
+    return r.ok ? { ok: true, out: r.out } : { ok: false, why: "helm", out: r.out.trim() };
+  }
+  if (tagged) return other("main이 아닌 revision은 공유 차트만 받는다");
+  if (isKustomizeDir(srcDir)) {
+    const key = JSON.stringify(["kustomize", srcDir]);
+    const r = cache.get(key) ?? kustomizeBuild(srcDir);
+    cache.set(key, r);
+    return r.ok ? { ok: true, out: r.out } : other(r.out.trim());
+  }
+  return plainDir(srcDir);
 }
 
 // ApplicationSet 이름 → 그 모양이 render.ts의 전개와 같은지 보는 함수(true 또는 어긋난 이유).
@@ -484,18 +566,7 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
   };
   const fail = (origin: string, message: string) => res.violations.push({ rule: "render", where: origin, message });
 
-  // 모든 로컬 차트 렌더(Application source, 시험 values) 앞의 공통 검사. Argo CD는 대상 클러스터의 API 목록·버전을
-  // Helm에 넘기고 CI는 그것을 재현하지 않으므로 Capabilities 자체를 막는다. 별칭($c := .Capabilities)이나 index로
-  // 돌아가도 이름은 남으므로 토큰으로 찾는다. 의존 차트(charts/<dep>, charts/*.tgz)도 본다. 지금 쓰는 차트는 없다.
-  const capsOk = (where: string, chartDir: string): boolean => {
-    const caps = templateFiles(chartDir, tmp).filter((f) => /\bCapabilities\b/.test(readFileSync(f, "utf8")));
-    if (caps.length === 0) return true;
-    fail(where, `로컬 차트가 Capabilities를 쓴다(CI 렌더와 Argo CD 렌더가 달라진다): ${caps.map((f) => (f.startsWith(tmp) ? `(묶음 의존 차트) ${relative(join(tmp, "deps"), f)}` : relative(ROOT, f))).join(", ")}`);
-    return false;
-  };
-
   // Application 하나의 자기 저장소 source를 렌더한다. 렌더한 텍스트를 돌려준다(실패·외부 source면 undefined).
-  // extra는 valueFiles 뒤, valuesObject 앞에 얹는 YAML이다(RenderOptions clusterText).
   const renderSource = (app: any, cluster: string, src: any, extra?: string): string | undefined => {
     const name = app.metadata?.name;
     if (!sameRepo(src.repoURL)) {
@@ -511,92 +582,13 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
     if (src.ref && !src.path) return undefined; // 값 파일 참조용 source는 렌더 대상이 아니다
     const path: string = src.path;
     const where = `${name}[${cluster}]:${path}`;
-    const unknownKeys = Object.keys(src).filter((k) => !SOURCE_KEYS.has(k));
-    if (unknownKeys.length > 0) {
-      fail(where, `render.ts가 재현하지 않는 source 필드: ${unknownKeys.join(", ")}. Argo CD와 같게 렌더하도록 이 파일을 넓힌다`);
-      return undefined;
-    }
-    if (!path || !existsSync(join(ROOT, path))) {
-      fail(where, "source path가 저장소에 없다");
-      return undefined;
-    }
-    covered.add(path);
-    const ns = app.spec?.destination?.namespace;
-    // main이 아닌 revision(공유 차트 태그, 정책이 그것만 허용)은 그 태그의 트리로 렌더한다. 작업 트리로 렌더하면
-    // 태그 뒤에 바뀐 차트를 검사해 Argo CD가 실제로 쓰는 옛 차트를 놓친다.
-    let srcDir = path;
-    if (src.targetRevision !== "main") {
-      const rev = String(src.targetRevision);
-      if (!rev.startsWith("refs/tags/")) {
-        fail(where, `main이 아닌 revision은 태그의 전체 ref(refs/tags/...)여야 한다: ${rev}`);
-        return undefined;
-      }
-      try {
-        srcDir = pathAtRevision(rev.slice("refs/tags/".length), path, tmp);
-      } catch (e) {
-        fail(where, (e as Error).message);
-        return undefined;
-      }
-    }
-    const isChart = existsSync(join(srcDir.startsWith("/") ? srcDir : join(ROOT, srcDir), "Chart.yaml"));
-    if (src.helm && !isChart) {
-      fail(where, "helm 필드가 있는데 Chart.yaml이 없다");
-      return undefined;
-    }
-    let r: { ok: boolean; out: string };
-    if (isChart) {
-      // Argo CD는 대상 클러스터의 API 목록·버전을 Helm에 넘긴다. CI는 그것을 재현하지 않으므로 Capabilities 자체를 막는다.
-      // 별칭($c := .Capabilities)이나 index로 돌아가도 이름은 남으므로 토큰으로 찾는다. 의존 차트(charts/)도 본다.
-      // 지금 쓰는 차트는 없다.
-      if (!capsOk(where, srcDir)) return undefined;
-      const helm = src.helm ?? {};
-      const unknown = Object.keys(helm).filter((k) => !HELM_KEYS.has(k));
-      if (unknown.length > 0) {
-        fail(where, `render.ts가 재현하지 않는 helm 필드: ${unknown.join(", ")}`);
-        return undefined;
-      }
-      const files: string[] = [];
-      for (const f of helm.valueFiles ?? []) {
-        if (String(f).startsWith("$")) {
-          fail(where, `ref 값 파일(${f})은 렌더하지 않는다. 같은 저장소의 다른 revision 참조는 Argo CD가 거부한다`);
-          return undefined;
-        }
-        const file = join(srcDir, f);
-        files.push(file);
-        // 렌더가 실패해도 남긴다. 두 파서가 갈라진 값이 실패의 원인일 수 있다(단계 values yaml). 없는 파일은 렌더가 실패로 낸다.
-        const abs = resolve(ROOT, file);
-        if (existsSync(abs)) res.valueFiles.push(relative(ROOT, abs));
-      }
-      if (extra !== undefined) {
-        const efile = join(tmp, `${name}-${cluster}-extra.yaml`);
-        writeFileSync(efile, extra);
-        files.push(efile);
-      }
-      const valuesObject = filledValuesObject(srcDir, files, helm.valuesObject, opts.fill?.[path]);
-      if (valuesObject) {
-        const vfile = join(tmp, `${name}-${cluster}-values.json`);
-        writeFileSync(vfile, JSON.stringify(valuesObject));
-        files.push(vfile);
-      }
-      const release = helm.releaseName ?? name;
-      const key = JSON.stringify(["helm", srcDir, ns, release, helm.valueFiles ?? [], valuesObject ?? null, extra ?? null]);
-      r = cache.get(key) ?? helmTemplate(release, srcDir, ns, files);
-      cache.set(key, r);
-    } else if (srcDir !== path) {
-      fail(where, "main이 아닌 revision은 공유 차트만 받는다");
-      return undefined;
-    } else if (isKustomizeDir(path)) {
-      const key = JSON.stringify(["kustomize", path]);
-      r = cache.get(key) ?? kustomizeBuild(path);
-      cache.set(key, r);
-    } else {
-      r = plainDir(path);
-    }
+    const r = renderLocalSource(ROOT, app, cluster, src, tmp, { extra, fill: opts.fill?.[path], valueFiles: res.valueFiles });
+    if (r.ok || r.why !== "absent") covered.add(path);
     if (!r.ok) {
-      fail(where, r.out.trim());
+      fail(where, r.out);
       return undefined;
     }
-    add(where, r.out, ns);
+    add(where, r.out, app.spec?.destination?.namespace);
     return r.out;
   };
 
@@ -745,7 +737,11 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
       continue;
     }
     const chart = relative(dirname(dir), dir);
-    if (!capsOk(`chart:${relative("platform", dir)}`, dir)) continue;
+    const caps = capsError(dir, tmp);
+    if (caps) {
+      fail(`chart:${relative("platform", dir)}`, caps);
+      continue;
+    }
     for (const f of ciFiles) {
       const origin = `chart:${relative("platform", dir)}/${relative(dir, f)}`;
       const files = [f];
