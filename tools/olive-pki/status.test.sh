@@ -220,8 +220,10 @@ trg commit -qam gens
 trg tag gens
 trg checkout -q test
 # m1: 발급 기관과 감독 leaf만 있고 신뢰 묶음이 빈 클러스터(운영 켜기의 첫 단계). ca-cert는 이 모양에서 쓴다.
+# 현관을 끄면 봇 스위치도 모두 끈다(tools/ci/olive.ts FRONT_SWITCHES_OFF와 같은 값). 켠 채 두면 root 렌더가 멈춘다(cluster-check.yaml).
 yq -i '.cluster.olive |= (.trustBundlePem = "" | .workerExecutors = false | .observationRelay = false | .diagnosis = false | .session = false | .sessionBody = false | .sessionTarget = false | .sessionEgress = false
-  | .frontDoor = false | .frontDoorSigningPublicKeyPem = "" | .supervisorV2SigningPublicKeyPem = "")' "$TR/platform/root/values-vm.yaml"
+  | .frontDoor = false | .frontHistory = false | .frontHistoryReplies = false | .alertThreads = "off" | .frontInputVersion = 1
+  | .frontDoorSigningPublicKeyPem = "" | .supervisorV2SigningPublicKeyPem = "")' "$TR/platform/root/values-vm.yaml"
 trg commit -qam m1
 trg tag m1
 trg checkout -q test
