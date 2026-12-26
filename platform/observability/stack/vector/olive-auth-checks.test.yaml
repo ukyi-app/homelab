@@ -100,6 +100,26 @@ tests:
               assert_eq!([.namespace, .name, .kind, .type], ["olive_session", "model_token_refused", "absolute", "gauge"])
               assert!(!exists(.tags))
               assert_eq!(.gauge.value, 1.0)
+  # 토큰을 바꾼 뒤 한 요청은 성공하고 다른 요청은 401이면, 본체는 한 차례에 두 줄을 이 순서로 남긴다. 정상 줄이 0을 내지 못하면 옛 끊김이 창이 끝날 때까지 운다.
+  - name: 끊김 뒤 한 차례에 정상과 의심이 함께 오면 거절은 0
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 정상(이어진 401 0차례, 정책 성공, 설정 401)"
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 의심(이어진 401 1차례, 정책 성공, 설정 401)"
+    outputs:
+      - extract_from: olive_token_metrics
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!([.namespace, .name], ["olive_session", "model_token_refused"])
+              assert_eq!(.gauge.value, 0.0)
   # 아래 판정은 토큰이 끊겼는지 말해 주지 않는다. 1이면 서버의 잘못에 울고, 0이면 울던 경보가 거짓으로 풀린다.
   - name: 401이 한 차례인 의심은 아무 값도 내지 않는다
     inputs:
@@ -140,6 +160,14 @@ tests:
         source: |
           . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
           .message = "olive body-init: 모델 인증 확인: 모름(이어진 401 0차례, 정책 망 오류, 설정 망 오류)"
+    no_outputs_from: [olive_token_checks]
+  - name: 401 한 차례 뒤 판정할 수 없는 결과만 이어진 모름도 아무 값도 내지 않는다
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 모름(이어진 401 1차례, 정책 403, 설정 5xx)"
     no_outputs_from: [olive_token_checks]
   - name: 아는 줄이 없는 모름은 아무 값도 내지 않는다
     inputs:
@@ -279,6 +307,21 @@ tests:
         source: |
           . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
           .message = "olive body-init: 모델 인증 확인: 모름(이어진 401 0차례, 정책 403, 설정 403)"
+    outputs:
+      - extract_from: olive_known_metrics
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!([.namespace, .name, .kind, .type], ["olive_session", "model_check_known", "absolute", "gauge"])
+              assert!(!exists(.tags))
+              assert_eq!(.gauge.value, 0.0)
+  - name: 401 한 차례 뒤 판정할 수 없는 결과만 이어져도 확인이 0
+    inputs:
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 모델 인증 확인: 모름(이어진 401 1차례, 정책 403, 설정 5xx)"
     outputs:
       - extract_from: olive_known_metrics
         conditions:
