@@ -16,3 +16,5 @@ patch:
             - {name: agent-link, mountPath: /run/olive/agent, readOnly: true}
             - {name: role-tmp, mountPath: /tmp}
             - {name: store, mountPath: /var/lib/olive-executor}
+            - {name: role-shm, mountPath: /dev/shm, readOnly: true}
+            - {name: role-mqueue, mountPath: /dev/mqueue, readOnly: true}

@@ -14,6 +14,7 @@ import { CLAIM_RULES, checkCommentClaims, scanned } from "./comment-claims";
 import { checkPgAclOrder, checkSecretPaths, checkValkeyWiring, checkVendoredCharts } from "./data";
 import { checkHandSecrets } from "./hand-secrets";
 import { IMAGE_COPY_RULES, checkImageCopies, repoImageCopyFiles } from "./image-copies";
+import { checkImageRevisionFixtures, checkImageRevisions } from "./image-revision";
 import { checkModelHostValues, checkModelRelay, checkModelRelayFixtures } from "./model-relay";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
 import { FRONT_SWITCHES_OFF, checkOliveFixtures, checkOliveIsolation, checkOliveTargets, frontDoorLive, oliveInput, renderFrontDoorText, renderedValueFiles } from "./olive";
@@ -788,6 +789,19 @@ const steps: Step[] = [
       console.log(`image copies fixture ${files.length}개`);
       return out;
     },
+  },
+  {
+    name: "image revision",
+    // 올리브 본체·진단 이미지의 digest를 바꾼 PR이 프로필 판도 바꿨는지 기준 커밋과 견준다(tools/ci/image-revision.ts).
+    // 시험 클러스터만 덮어쓴 이미지는 경고로만 낸다. 까닭은 그 파일의 WARN_ONLY에 있다.
+    // 로컬에서는 origin/main이 있어야 한다. 없으면 통과가 아니라 실패다.
+    run: () => checkImageRevisions(),
+  },
+  {
+    name: "image revision fixtures",
+    // tools/ci/fixtures/image-revision/*.yaml의 before를 커밋하고 after를 작업 트리에 둔 가짜 저장소로 위 검사를 돌린다.
+    // 기준 커밋을 정하는 길(Actions의 얕은 checkout, 로컬)과 기준을 얻지 못한 경우도 본다.
+    run: checkImageRevisionFixtures,
   },
   {
     name: "alerting",

@@ -170,7 +170,7 @@ homelab olive start --only session --apply    # 0 켜짐, 3 준비 전(잠시 �
    - 한 줄이라도 틀리면 문서 전체가 거절되고 감독은 93으로 끝난다(`bad_field`, `unknown_role`, `role_not_allowed`, `bad_public_key`, `duplicate_key`, `key_in_two_roles` 등, `src/supervisor/transport/registry.ts`).
 4. **동기화를 확인한다.** [olive-ledger.md](olive-ledger.md) 3절 3번의 강제 동기화와 `refreshTime` 확인을 그대로 한다. 바꾼 시각 뒤의 `SecretSynced`를 본 뒤에만 5번으로 간다. 옛 판으로 뜬 감독은 새 줄의 실행기를 믿지 않는다.
 5. **감독을 켠다 [쓰기]:** `homelab olive start --only supervisor`로 계획을 보고(계획에 감독만 있다) `homelab olive start --only supervisor --apply`. 플래그 없는 `homelab olive start --apply`도 이미 켠 세션 파드는 쓰지 않고 감독만 켠다. 세션 실행기는 감독이 없는 동안 1초에서 두 배씩, 최대 15초 간격으로 다시 붙기를 되풀이하므로(D-197) 감독이 뜨면 곧 붙는다.
-6. **확인:** `kubectl -n olive-control get pods`에서 감독이 Running이고 재시작이 0이다(등록표 거절이면 93으로 끝난다, 5절). 세션 실행기가 붙었는지를 따로 보이는 상태 칸은 없다. **VM 현관이 꺼져 있으면(`values-vm.yaml`의 `cluster.olive.frontDoor`) 여기까지다.** 감독은 현관이 답해야 복원 1단계를 넘고, 세션 시작 박자는 복원 5단계 뒤의 배정 박자 안에서만 돈다(올리브 README "감독 진입점", `src/supervisor/dispatch/session-loop.md` "켜지는 조건"). 그래서 `session_beat` 줄과 세션 시작은 현관을 켠 뒤에야 나온다(7절).
+6. **확인:** `kubectl -n olive-control get pods`에서 감독이 Running이고 재시작이 0이다(등록표 거절이면 93으로 끝난다, 5절). 세션 실행기가 붙었는지를 따로 보이는 상태 칸은 없다. **VM 현관이 꺼져 있으면(`values-vm.yaml`의 `cluster.olive.frontDoor`) 여기까지다.** 감독은 현관이 답해야 복원 1단계를 넘고, 세션 시작 박자는 복원 5단계 뒤의 배정 박자 안에서만 돈다(올리브 README "감독 진입점", `src/supervisor/dispatch/session-loop.md` "켜지는 조건"). 그래서 `session_beat` 줄과 세션 시작은 현관을 켠 뒤에야 나온다(7절). **장부를 새로 만들고 온 길이면 여기서 끝이 아니다.** 현관이 켜져 있으면 [olive-ledger.md](olive-ledger.md) 3절 5~6번으로 실행 세대를 맞추고 답 글 하나를 볼 때까지 한다. 맞추기 전에는 답이 모두 사라지고 경보도 없다.
 
 ## 5. 실패 때 종료 코드와 볼 곳
 

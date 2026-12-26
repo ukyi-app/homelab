@@ -13,3 +13,5 @@ patch:
           volumeMounts:
             - {name: agent-bin, mountPath: /opt/olive-agent}
             - {name: olive-generation, mountPath: /opt/olive-generation, readOnly: yes}
+            - {name: role-shm, mountPath: /dev/shm, readOnly: true}
+            - {name: role-mqueue, mountPath: /dev/mqueue, readOnly: true}
