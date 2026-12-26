@@ -95,7 +95,9 @@ export function botPauseMinutes(value: string): number | null {
   return minutes <= BOT_PAUSE_MAX_MINUTES ? minutes : null;
 }
 // 봇이 내는 초 단위 UTC(…Z)를 한국 시각으로. 한국은 서머타임이 없어 +9시간이 늘 맞다.
-export const kst = (iso: string) => `${new Date(Date.parse(iso) + 9 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")} KST`;
+const kstText = (iso: string, length: number) => `${new Date(Date.parse(iso) + 9 * 3_600_000).toISOString().slice(0, length).replace("T", " ")} KST`;
+export const kst = (iso: string) => kstText(iso, 16);
+export const kstSeconds = (iso: string) => kstText(iso, 19);
 // 비밀이 아닌 고정 값의 sha256 앞 12자(Secret·볼륨 지문과 같은 꼴).
 export const publicHash = (value: string) => new Bun.CryptoHasher("sha256").update(value).digest("hex").slice(0, 12);
 

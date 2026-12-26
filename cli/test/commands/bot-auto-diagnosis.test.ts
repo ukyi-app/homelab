@@ -39,8 +39,8 @@ describe("bot auto-diagnosis", () => {
   test("apply: 결과마다 지금 상태와 다시 켜지는 한국 시각을 말하고, 봇을 한 번만 부른다", async () => {
     const cases: [string[], string[], string, string, string][] = [
       [["status"], ["status"], "diagnosis_status", RUNNING, "자동 진단이 켜져 있다"],
-      [["status"], ["status"], "diagnosis_status", PAUSED, "자동 진단이 잠시 꺼져 있다\n2026-12-25 01:30 KST에 저절로 다시 켜진다"],
-      [["off"], ["off", "4h"], "diagnosis_paused", PAUSED, "자동 진단을 잠시 껐다\n2026-12-25 01:30 KST에 저절로 다시 켜진다"],
+      [["status"], ["status"], "diagnosis_status", PAUSED, "자동 진단이 잠시 꺼져 있다\n2026-12-25 01:30:00 KST에 저절로 다시 켜진다"],
+      [["off"], ["off", "4h"], "diagnosis_paused", PAUSED, "자동 진단을 잠시 껐다\n2026-12-25 01:30:00 KST에 저절로 다시 켜진다"],
       [["on"], ["on"], "diagnosis_resumed", RUNNING, "자동 진단을 다시 켰다"],
       [["on"], ["on"], "diagnosis_not_paused", RUNNING, "자동 진단은 이미 켜져 있다. 바꾼 것은 없다"],
     ];
@@ -59,8 +59,8 @@ describe("bot auto-diagnosis", () => {
       const paused = `{"mode":"${mode}","paused":true,"until":"2026-12-24T16:30:00Z"}`;
       const cases: [string[], string, string, string][] = [
         [["status"], "diagnosis_status", running, `${NOT_USED}\n잠시 꺼 둔 것은 없다`],
-        [["status"], "diagnosis_status", paused, `자동 진단이 잠시 꺼져 있다\n잠시 끄기는 2026-12-25 01:30 KST에 끝난다\n${NOT_USED}`],
-        [["off", "4h"], "diagnosis_paused", paused, `자동 진단을 잠시 껐다\n잠시 끄기는 2026-12-25 01:30 KST에 끝난다\n${NOT_USED}`],
+        [["status"], "diagnosis_status", paused, `자동 진단이 잠시 꺼져 있다\n잠시 끄기는 2026-12-25 01:30:00 KST에 끝난다\n${NOT_USED}`],
+        [["off", "4h"], "diagnosis_paused", paused, `자동 진단을 잠시 껐다\n잠시 끄기는 2026-12-25 01:30:00 KST에 끝난다\n${NOT_USED}`],
         [["on"], "diagnosis_resumed", running, `잠시 끄기를 풀었다\n${NOT_USED}`],
         [["on"], "diagnosis_not_paused", running, `잠시 꺼 둔 것이 없어 바꾼 것은 없다\n${NOT_USED}`],
       ];
@@ -198,7 +198,7 @@ describe("bot auto-diagnosis", () => {
       const o = await run(["off", "1m"], ["off", "1m"], { stdout: line("auto-diagnosis off", "diagnosis_paused", pausedTo(until)) });
       expect([label, s.code, o.code]).toEqual([label, live ? 0 : 1, live ? 0 : 1]);
       if (live) {
-        expect(s.json.body).toBe("자동 진단이 잠시 꺼져 있다\n2026-12-24 21:30 KST에 저절로 다시 켜진다");
+        expect(s.json.body).toBe("자동 진단이 잠시 꺼져 있다\n2026-12-24 21:30:01 KST에 저절로 다시 켜진다");
         continue;
       }
       expect(s.json.error).toEqual({ message: `자동 진단 상태 보기: 봇이 알린 끝나는 시각이 이미 지났다. 지금도 꺼져 있는지 모른다 [until=${until}, exit 0]`, next: CHECK });
@@ -244,11 +244,16 @@ describe("bot auto-diagnosis", () => {
     expect(early.json.steps[0].detail).toContain(` exec ${other} `);
   });
 
+  test("다시 켜지는 시각은 초까지 보인다", async () => {
+    const r = await run(["status"], ["status"], { stdout: line("auto-diagnosis status", "diagnosis_status", pausedTo("2026-12-24T17:30:59Z")) });
+    expect(r.json.body).toBe("자동 진단이 잠시 꺼져 있다\n2026-12-25 02:30:59 KST에 저절로 다시 켜진다");
+  });
+
   test("터미널 요약은 쉬운 말 몇 줄이고, 자세한 것은 --verbose에만 있다", async () => {
     const rules = world(["off", "2h"], { stdout: line("auto-diagnosis off", "diagnosis_paused", pausedTo("2026-12-24T14:30:00Z")) });
     const r = await runCliTty(["bot", "auto-diagnosis", "off", "2h", "--apply"], rules, clock());
     expect(r.code).toBe(0);
-    expect(r.screen).toContain("◆  자동 진단을 잠시 껐다\r\n│  2026-12-24 23:30 KST에 저절로 다시 켜진다\r\n");
+    expect(r.screen).toContain("◆  자동 진단을 잠시 껐다\r\n│  2026-12-24 23:30:00 KST에 저절로 다시 켜진다\r\n");
     expect(r.screen).toContain("다음: 지금 다시 켜려면: homelab bot auto-diagnosis on --apply");
     for (const noise of NOISE) expect([noise, r.screen.includes(noise)]).toEqual([noise, false]);
     const v = await runCliTty(["bot", "auto-diagnosis", "off", "2h", "--apply", "--verbose"], rules, clock());

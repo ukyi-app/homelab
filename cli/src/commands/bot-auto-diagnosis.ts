@@ -3,7 +3,7 @@
 // 봇 파드 안의 관리 진입점으로만 하므로 다른 homelab bot 명령처럼 상태 보기까지 --apply에서만 실행한다.
 // 진입점의 결과는 읽기 문맥에서 다시 읽을 수 없어 이 실행의 답을 들고 있다가 same으로 낸다.
 import { defineCommand, type BotDiagnosisCommand, type BotDiagnosisResult, type BotDiagnosisView, type BotDiagnosisUnreached, type BotDiagnosisWhy, type Observation, type Plan, type Step } from "../core/command";
-import { BOT_PAUSE, BOT_PAUSE_DEFAULT, BOT_PAUSE_FORMS, botPauseMinutes, kst } from "../core/names";
+import { BOT_PAUSE, BOT_PAUSE_DEFAULT, BOT_PAUSE_FORMS, botPauseMinutes, kstSeconds } from "../core/names";
 import { CliError, UsageError } from "../core/result";
 
 const SELF = "homelab bot auto-diagnosis";
@@ -33,7 +33,7 @@ function describe(result: BotDiagnosisResult, d: BotDiagnosisView): string[] {
   const used = d.mode === "diagnose";
   if (d.until !== null) {
     const head = result === "diagnosis_paused" ? "자동 진단을 잠시 껐다" : "자동 진단이 잠시 꺼져 있다";
-    return used ? [head, `${kst(d.until)}에 저절로 다시 켜진다`] : [head, `잠시 끄기는 ${kst(d.until)}에 끝난다`, NOT_USED];
+    return used ? [head, `${kstSeconds(d.until)}에 저절로 다시 켜진다`] : [head, `잠시 끄기는 ${kstSeconds(d.until)}에 끝난다`, NOT_USED];
   }
   if (result === "diagnosis_resumed") return used ? ["자동 진단을 다시 켰다"] : ["잠시 끄기를 풀었다", NOT_USED];
   if (result === "diagnosis_not_paused") return used ? ["자동 진단은 이미 켜져 있다. 바꾼 것은 없다"] : ["잠시 꺼 둔 것이 없어 바꾼 것은 없다", NOT_USED];
