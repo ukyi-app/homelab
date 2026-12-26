@@ -238,16 +238,18 @@ def measure(root, mountinfo, budget, clock=time.monotonic):
             found[group] = find(root, root_fd, device, patterns, foreign, check_time)
         unsure = unsure_groups(found)
         # 시작 폴더의 fd는 끝까지 연 채로 둔다. 닫은 뒤 지워지면 다른 폴더가 같은 inode 번호를 받을 수 있다.
-        inodes = {inode for one in found.values() for _, _, inode in one.opened}
+        # 찾는 사이에 이름이 바뀐 폴더는 두 이름으로 열릴 수 있다. 어느 묶음의 것인지 알 수 없으니 그것을 연 묶음은 모두 실패로 둔다.
+        inodes = collections.Counter(inode for one in found.values() for _, _, inode in one.opened)
         for group, one in found.items():
             begun = clock()
             total, late = 0, one.late
+            repeated = any(inodes[inode] > 1 for _, _, inode in one.opened)
             errors = collections.Counter(code for _, code in one.failed)
             try:
                 # 파드가 뜨고 지면 마운트가 바뀐다. 묶음마다 새로 읽는다.
                 skip = foreign_mounts(mountinfo)
                 for path, fd, inode in one.opened:
-                    size, failed = scan(path, fd, inodes - {inode}, skip, device, seen, check_time)
+                    size, failed = scan(path, fd, inodes.keys() - {inode}, skip, device, seen, check_time)
                     total += size
                     errors += failed
                     check_time()
@@ -260,10 +262,12 @@ def measure(root, mountinfo, budget, clock=time.monotonic):
                 log(group, f"읽지 못한 항목이 있다({kinds})")
             if group in unsure:
                 log(group, "안에 있는 다른 묶음의 시작 폴더를 열지 못해 범위를 정하지 못했다")
+            if repeated:
+                log(group, "찾는 사이에 옮겨진 시작 폴더가 두 번 잡혔다")
             if one.outside:
                 log(group, f"다른 파일시스템이 붙은 자리를 뺐다({one.outside})")
             present = True if one.opened else None if one.failed or late else False
-            incomplete = bool(errors) or late or group in unsure
+            incomplete = bool(errors) or late or repeated or group in unsure
             measured = total if present and not incomplete else None
             results.append((group, present, measured, incomplete, int(time.time()), clock() - begun))
     finally:

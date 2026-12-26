@@ -331,6 +331,30 @@ check("시작 폴더 하나를 못 열면 그 묶음은 실패다", rows["caches
 check("시작 폴더 하나를 못 열면 그 자리를 품은 묶음도 실패다", rows["home"][1:4] == (True, None, True), rows["home"])
 check("시작 폴더 하나를 못 열어도 다른 묶음은 값을 낸다", (rows["podman"][2] or 0) >= 1048576 and (rows["other"][2] or 0) >= 1048576, rows)
 
+# 앞 후보를 연 뒤 다음 후보를 열기 직전에 앞 폴더를 다음 이름으로 옮긴다. 같은 폴더가 두 이름으로 열린다.
+for label, source, target, twice in (
+    ("같은 묶음", b".cache", b".npm", ("caches",)),
+    ("다른 묶음", b".local/share/containers", b".cache", ("podman", "caches")),
+):
+    host = base + b"/renamed-" + target
+    put(host + b"/home/a/" + source + b"/f", 1048576)
+    put(host + b"/home/a/work/f", 2097152)
+    put(host + b"/opt/f", 4194304)
+    todo = [target]
+
+    def renaming(name, *args, **kwargs):
+        if name in todo:
+            todo.remove(name)
+            os.rename(host + b"/home/a/" + source, host + b"/home/a/" + target)
+        return real_open(name, *args, **kwargs)
+    os.open = renaming
+    rows = {r[0]: r for r in c.measure(host, sys.argv[3], 600)}
+    os.open = real_open
+    assert not todo, "다음 후보를 열지 않았다"
+    check(f"두 이름으로 열린 시작 폴더({label}): 그 폴더를 연 묶음은 실패다", all(rows[group][1:4] == (True, None, True) for group in twice), rows)
+    rest = [(rows[group][2] or 0) // 1048576 for group in ("home", "other")]
+    check(f"두 이름으로 열린 시작 폴더({label}): 나머지 묶음은 제 값을 낸다", rest == [2, 4], rest)
+
 # 폴더 항목을 하나 읽을 때마다 1초 가는 시계다. 항목이 많은 폴더 하나가 상한을 넘긴다.
 host = base + b"/partial"
 put(host + b"/var/crash/f", 1048576)
@@ -380,7 +404,7 @@ while IFS= read -r line; do
     *) fail "$line" ;;
   esac
 done <<<"$inner"
-is "안쪽 시험의 수" "$(grep -c '^ok   ' <<<"$inner" || true)" 13
+is "안쪽 시험의 수" "$(grep -c '^ok   ' <<<"$inner" || true)" 17
 
 # --------------------------------------------------------------------------- 가짜 명령
 # 상태는 STUB_STATE 아래 파일이다. enabled·active: 타이머에 대한 systemctl 답, service: 서비스의 is-failed 답, start_fail: 있으면 start 실패, prom: start가 결과 파일로 복사할 내용.
