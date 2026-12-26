@@ -163,6 +163,31 @@ else
   is "있는지도 모름: 없음(0)이라고 하지 않는다" "$(grep -c 'present{name="podman"}' "$H.prom" || true)" 0
 fi
 
+# 시작 폴더 자신이나 그 위에 다른 파일시스템이 붙은 경우. 홈은 하나만 다른 디스크다.
+H="$TMP/startmounts"
+tree "$H"
+put "$H/home/moved/.cache/a" 256
+{
+  printf '7 1 8:2 / %s/var/crash rw - ext4 /dev/b rw\n' "$H"
+  printf '8 1 8:1 %s/var/lib/kubelet %s/var/log rw - ext4 /dev/a rw\n' "$H" "$H"
+  printf '9 2 8:3 / %s/home/moved rw - ext4 /dev/c rw\n' "$H"
+} >>"$H.mountinfo"
+collect "$H"
+is "시작 폴더에 붙은 다른 디스크: 바이트가 없다" "$(units "$H" crash)" 없음
+has "시작 폴더에 붙은 다른 디스크: 루트 디스크에는 없다고 적는다" "$H.prom" "$(present_line crash 0)"
+has "시작 폴더에 붙은 다른 디스크: 실패가 아니다" "$H.prom" "$(ok_line crash 1)"
+has "시작 폴더에 붙은 다른 디스크: 뺀 수를 로그에 적는다" "$H.err" "crash: 다른 파일시스템이 붙은 자리를 뺐다(1)"
+is "시작 폴더에 다시 붙인 다른 묶음: 두 번 세지 않는다" "$(units "$H" logs)/$(units "$H" kubelet)" 없음/4
+is "시작 폴더의 위에 붙은 다른 디스크: 그 홈만 빠진다" "$(units "$H" caches)/$(units "$H" home)" 32/128
+is "시작 폴더에 붙은 다른 디스크: 나머지로도 세지 않는다" "$(units "$H" other)" 64
+
+# 후보 하나가 잘못돼도 다른 홈의 캐시는 caches에 남는다.
+H="$TMP/loop"
+tree "$H"
+ln -s .bun "$H/home/other/.bun"
+collect "$H"
+is "자기 자신을 가리키는 심링크: 다른 홈의 캐시가 home으로 옮겨 가지 않는다" "$(units "$H" caches)/$(units "$H" home)" 32/128
+
 # 시간 상한. 앞 실행의 결과가 있는 자리에서 다시 돌린다.
 H="$TMP/late"
 tree "$H"
@@ -192,7 +217,7 @@ head -c 8388608 /dev/zero >"$SHM/f"
 mkdir -m 000 "$SHM/closed"
 mkdir -p "$TMP/race"
 cat >"$TMP/inner.py" <<'EOF'
-import importlib.util, os, shutil, sys
+import errno, importlib.util, os, shutil, sys
 spec = importlib.util.spec_from_file_location("collect", sys.argv[1])
 c = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(c)
@@ -210,21 +235,39 @@ def put(path, size):
 
 
 assert os.stat("/dev").st_dev != os.stat("/dev/shm").st_dev, "/dev/shm이 따로 붙은 파일시스템이 아니다"
-total, errors = c.scan(b"/dev", {}, {}, lambda: None)
+
+
+def scan(start, skip, tick):
+    fd = os.open(start, c.DIR_FLAGS)
+    try:
+        return c.scan(start, fd, set(), skip, os.fstat(fd).st_dev, set(), tick)
+    finally:
+        os.close(fd)
+
+
+total, errors = scan(b"/dev", {}, lambda: None)
 check("다른 파일시스템의 파일을 세지 않는다(장치 번호)", total < 8388608, total)
-_, expected = c.scan(b"/dev", {b"/dev": {b"shm"}}, {}, lambda: None)
+_, expected = scan(b"/dev", {b"/dev": {b"shm"}}, lambda: None)
 check("다른 파일시스템을 걷지 않는다(장치 번호)", errors == expected, (errors, expected))
 
 
-def during(root, act):
-    """폴더를 처음 여는 것은 root다. 두 번째로 여는 순간, 곧 목록을 읽은 뒤 하위 폴더에 들어가기 직전에 act를 한다."""
-    calls = []
+real_open, real_scandir = os.open, os.scandir
 
-    def tick():
-        calls.append(1)
-        if len(calls) == 2:
-            act()
-    return c.scan(root, {}, {}, tick)
+
+def during(root, act):
+    """목록을 읽은 뒤 하위 폴더를 처음 열기 직전에 act를 한다."""
+    todo = [act]
+
+    def opening(name, *args, **kwargs):
+        if name in ("a", "b") and todo:
+            todo.pop()()
+        return real_open(name, *args, **kwargs)
+    os.open = opening
+    try:
+        return scan(root, {}, lambda: None)
+    finally:
+        os.open = real_open
+        assert not todo, "하위 폴더를 열지 않았다"
 
 
 root = base + b"/gone"
@@ -239,21 +282,94 @@ os.makedirs(root + b"/a")
 total, errors = during(root, lambda: [os.rmdir(root + b"/a"), os.symlink(base + b"/target", root + b"/a")])
 check("도중에 심링크로 바뀐 폴더를 따라가지 않는다", not errors and total < 1048576, (total, errors))
 
+# 시작 폴더 위의 폴더를 심링크로 바꾸는 일을 시계를 읽는 순간마다 한 번씩 넣어 본다. 시작 폴더를 찾은 직후도 그 가운데 있다.
+# 따라가면 남의 작업 폴더 크기(4MiB)가 podman으로 나간다. 옮긴 제 저장소(2MiB)는 podman이나 home 한쪽에만 들어가야 한다.
+wrong, step, measured = [], 0, 0
+while True:
+    step += 1
+    host = base + b"/chain%d" % step
+    put(host + b"/home/a/.local/share/containers/f", 2097152)
+    put(host + b"/home/b/work/share/containers/f", 4194304)
+    calls = [0]
+
+    def clock():
+        calls[0] += 1
+        if calls[0] == step:
+            os.rename(host + b"/home/a/.local", host + b"/home/a/moved")
+            os.symlink(host + b"/home/b/work", host + b"/home/a/.local")
+        return 0
+    rows = {r[0]: (r[2] or 0) // 1048576 for r in c.measure(host, sys.argv[3], 1, clock)}
+    shutil.rmtree(host)
+    if calls[0] < step:
+        break
+    measured += rows["podman"] == 2
+    if (rows["podman"], rows["home"]) not in ((2, 4), (0, 6)):
+        wrong.append((step, rows["podman"], rows["home"]))
+check("시작 폴더의 위가 심링크로 바뀌어도 다른 홈을 podman으로 세지 않는다", not wrong and measured, (wrong, measured))
+
+# 시작 폴더 하나를 여는 것만 한 번 실패한다. 다시 열면 되므로 home의 순회에서는 오류가 나지 않는다.
+host = base + b"/flaky"
+put(host + b"/home/a/.cache/f", 1048576)
+put(host + b"/home/b/.npm/f", 1048576)
+put(host + b"/home/b/.local/share/containers/f", 1048576)
+put(host + b"/opt/f", 1048576)
+broken = [b".npm"]
+
+
+def failing(name, *args, **kwargs):
+    if os.fsencode(name) in broken:
+        broken.remove(os.fsencode(name))
+        raise OSError(errno.EIO, "")
+    return real_open(name, *args, **kwargs)
+
+
+os.open = failing
+rows = {r[0]: r for r in c.measure(host, sys.argv[3], 600)}
+os.open = real_open
+check("시작 폴더 하나를 못 열면 그 묶음은 실패다", rows["caches"][1:4] == (True, None, True), rows["caches"])
+check("시작 폴더 하나를 못 열면 그 자리를 품은 묶음도 실패다", rows["home"][1:4] == (True, None, True), rows["home"])
+check("시작 폴더 하나를 못 열어도 다른 묶음은 값을 낸다", (rows["podman"][2] or 0) >= 1048576 and (rows["other"][2] or 0) >= 1048576, rows)
+
+# 폴더 항목을 하나 읽을 때마다 1초 가는 시계다. 항목이 많은 폴더 하나가 상한을 넘긴다.
 host = base + b"/partial"
 put(host + b"/var/crash/f", 1048576)
-put(host + b"/home/u/f", 1048576)
+for number in range(3000):
+    put(host + b"/home/u/%d" % number, 0)
 now = [0]
 
 
-def clock():
-    now[0] += 1
-    return now[0]
+class Slow:
+    def __init__(self, path):
+        self.entries = real_scandir(path)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.entries.close()
+
+    def __iter__(self):
+        for entry in self.entries:
+            now[0] += 1
+            yield entry
 
 
-# 부를 때마다 1초 가는 시계다. 상한은 앞 묶음(crash)은 끝나고 마지막 묶음(home)은 못 끝나는 값이다.
-rows = {r[0]: r for r in c.measure(host, sys.argv[3], 12, clock)}
+os.scandir = Slow
+rows = {r[0]: r for r in c.measure(host, sys.argv[3], 100, lambda: now[0])}
+os.scandir = real_scandir
 check("시간 상한 전에 잰 묶음은 값을 낸다", rows["crash"][2] is not None and not rows["crash"][3], rows["crash"])
 check("시간 상한에 걸린 묶음만 값이 없다", rows["home"][2] is None and rows["home"][3], rows["home"])
+check("한 폴더 안에서도 시간 상한에 멈춘다", rows["home"][5] < 1000, rows["home"][5])
+
+host = base + b"/crowded"
+for number in range(3000):
+    put(host + b"/home/%d" % number, 0)
+now[0] = 0
+os.scandir = Slow
+rows = {r[0]: r for r in c.measure(host, sys.argv[3], 100, lambda: now[0])}
+os.scandir = real_scandir
+check("시작 폴더를 찾는 동안에도 시간 상한에 멈춘다", now[0] < 1000, now[0])
+check("찾다가 멈춘 묶음은 없음이 아니라 모름이다", rows["podman"][1:4] == (None, None, True), rows["podman"])
 EOF
 inner="$(python3 -I -B "$TMP/inner.py" "$COLLECT" "$TMP/race" "$TMP/empty.mountinfo" 2>"$TMP/inner.log")" \
   || inner+=$'\n'"FAIL 안쪽 시험이 끝까지 돌지 않았다: $(cat "$TMP/inner.log")"
@@ -263,7 +379,7 @@ while IFS= read -r line; do
     *) fail "$line" ;;
   esac
 done <<<"$inner"
-is "안쪽 시험의 수" "$(grep -c '^ok   ' <<<"$inner" || true)" 6
+is "안쪽 시험의 수" "$(grep -c '^ok   ' <<<"$inner" || true)" 13
 
 # --------------------------------------------------------------------------- 가짜 명령
 # 상태는 STUB_STATE 아래 파일이다. enabled·active: systemctl 답, start_fail: 있으면 start 실패, prom: start가 결과 파일로 복사할 내용.
