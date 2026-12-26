@@ -3,21 +3,16 @@
 // 공유 차트 Job에 PVC가 없는지, 앱 ns에 직접 hostPath가 없는지 본다.
 // 현관 원문 볼륨(D-201·D-234)은 원장과 StorageClass로 갈라 따로 본다(checkFrontRaw).
 // 렌더 맥락(클러스터)마다 따로 잇는다. 운영과 VM은 같은 이름의 리소스를 따로 갖는다(policy.ts context).
-import { type Doc, type Violation } from "./lib";
+import { type Doc, type Violation, SYNC_OPTIONS, protectedRes } from "./lib";
 import { WORKLOAD_KINDS, context, expand, id, podSpec } from "./policy";
 
 const SC = "local-ledger";
 const CLAIM = "deletion-ledger";
 // 원장 계약 v1의 호스트 경로. platform/bot-slot/values.schema.json의 deletionLedger.path와 같다.
 const HOST_PATH = "/mnt/bulk/homelab-bot/deletion-ledger";
-const SYNC_OPTIONS = "argocd.argoproj.io/sync-options";
 
 const nsOf = (d: Doc): string | undefined => d.obj.metadata?.namespace ?? d.ns;
 const clusterOf = (origin: string): string | undefined => origin.match(/\[([a-z0-9-]+)\]/)?.[1];
-const protectedRes = (d: Doc): boolean => {
-  const opts = String(d.obj.metadata?.annotations?.[SYNC_OPTIONS] ?? "").split(",").map((s) => s.trim());
-  return opts.includes("Prune=false") && opts.includes("Delete=false");
-};
 
 // 영속 Valkey의 PVC는 폐기 PR(purge: true)이 보호 주석을 일부러 뺀다(platform/charts/app-data/templates/_helpers.tpl data.protect). 렌더에는
 // purge 값이 남지 않아 앱 데이터 렌더와 폐기 시험 values에서 이 이름만 뺀다. 평소 주석은 같은 차트의 다른 시험 values(ci/persistent.yaml) 렌더가 본다.

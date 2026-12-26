@@ -10,6 +10,11 @@ kind: ApplicationSet
 metadata:
   name: data
   namespace: argocd
+  annotations:
+    # 이 차트에서 빠지거나 Application appset-data가 cascade로 지워져도 남긴다. 지워지면 여기서 만든 데이터 Application이 모두 함께 지워지고,
+    # 보호 주석이 없는 ExternalSecret(과 그 Secret)·백업 CronJob까지 지워진다. ci 규칙 appset-guard가 두 값을 본다.
+    # 함정: 차트에서 빼도 남아서 계속 데이터 Application을 만들고 고친다. 정말 없앨 때는 사람이 직접 지운다.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   goTemplate: true
   generators:
