@@ -310,29 +310,30 @@ O03의 인계 시험에서 위 목록만으로 두 도구, 세 계정 사이에�
 - D-40에 따라 `claude-work`의 토큰이 인증에 실패하면 올리브는 개인 계정으로 넘어간다. 토큰을 일부러 철회했으면(유출 등) 비상 정지를 함께 건다.
 - [미확인] 올리브용 토큰의 발급·철회가 관리자의 개인 로그인이나 다른 토큰에 미치는 범위.
 
-## 7. `homelab olive account` 명령 [추론, 초안]
+## 7. `homelab olive account` 명령
 
-아직 없는 명령이다. 입력 검증과 가려진 입력은 옛 `homelab bot account`(`cli/src/commands/bot-account-*.ts`)에서 가져온다. 옛 명령을 새 대상으로 돌리는 별칭은 만들지 않는다. 출력은 모두 가짜 예시다.
+`list`·`status`·`use`·`auto`·`unlock`·`resume` 여섯이 있다. 쓰는 법, 감독 명령과의 짝, 종료 코드는 `cli/README.md` 가 기준이다. `add`·`recheck`·`grant-date`·`remove`는 [추론, 초안]이고 감독에 그 명령이 없다. `add`의 입력 검증과 가려진 입력은 옛 `homelab bot account`(`cli/src/commands/bot-account-*.ts`)에서 가져온다. 옛 명령을 새 대상으로 돌리는 별칭은 만들지 않는다. 출력은 모두 가짜 예시다.
 
 | 명령 | 기본 출력 한 줄(가짜 값) |
 |---|---|
-| `account list` | `계정 3개 · 본체 claude-work(구독) · 작업자 claude-sub(API) · 잠김 0 · 수동 선택 없음` |
-| `account status claude-sub` | `claude-sub · 구독 관측 없음 · API 소진 · 다음 확인 12-14 09:01 KST` |
+| `account list` | `올리브 계정 2개, 잠김 1` (아래에 계정마다의 상태와 역할마다의 차례) |
+| `account status claude-sub` | `claude-sub(구독): 한도로 쉬는 중(2026-12-14 09:01 KST까지, 그 뒤 다시 확인)` |
 | `account add claude-sub --by subscription\|api` | `claude-sub API 등록 완료 · O04·O05 확인 전 사용 대기` |
-| `account use claude-sub [main\|worker] [--for 6h]` | `전환 예약 · 다음 안전한 턴부터 claude-sub(구독) · 24시간 뒤 자동 순서로(11-15 10:20 KST)` |
-| `account auto [main\|worker]` | `수동 선택 해제 · 다음 안전한 턴부터 자동 순서` |
-| `account unlock claude-work --by subscription` | `구독 잠금 해제 · 다음 실제 일로 확인 예정` |
+| `account use claude-sub main [--for 6h]` | `본체 계정으로 claude-sub(구독)을 골라 적었다` |
+| `account auto main` | `본체에 직접 고른 계정을 지웠다` |
+| `account unlock claude-work` | `claude-work의 구독 잠금을 풀었다` |
+| `account resume claude-sub diagnosis` | `claude-sub에서 거절당해 기다리던 진단 일을 풀었다` |
 | `account recheck claude-sub --by api` | `미상 보류 재확인 예약 · 잠금은 그대로` |
 | `account grant-date claude-sub --next 2026-12-14` | `다음 지급 예정일 12-14(날짜까지만)` |
 | `account remove claude-sub --by api` | `삭제 예약 · 새 API 실행 차단 · 사용 중 1건이 끝난 뒤 정리` |
 
 - [확인] 지금 `homelab bot account list`도 `kubectl exec` 관리 진입점을 거쳐서 `--apply`가 있어야 실행한다. 첫 판은 이 규칙을 지키고(없으면 계획만 보인다) 표에서는 줄였다.
-- `--verbose`: 역할별 후보와 빠진 이유, 복귀 예약, 잠금 사유, 토큰 만료일, 수동 선택의 남은 시간. 값, 지문, 조직 ID, 이메일, 오류 원문, 잔액은 어디에도 내지 않는다.
-- **대상의 이름:** 대상은 `main`(본체, 오케스트레이터)과 `worker`(작업자) 두 낱말로 받는다. 빼면 CLI가 어디에 쓸지와 얼마나 쓸지를 묻는다. 방식(`--by`)은 본체면 구독뿐이라 받지 않고, 작업자는 빼면 묻는다. 출력 글에서는 "오케스트레이터" 대신 "본체"라고 쓴다. 관리자가 `--role orchestrator`가 길다고 해서 줄인 초안이다(2026-11-14).
-- **`use`와 `auto`(D-41):** `use`는 다음 안전 경계부터 적용된다. 정한 시간까지 유지하며 기본은 24시간, `--for`로 줄이거나 늘린다. 지나면 자동 순서로 돌아간다. 기한 없는 고정은 없다(`--for`의 상한은 O17이 정한다). 남은 시간은 `account list`에 보이고 하루 한 번 오는 글에 "수동 선택 중"이 실린다. `auto`는 바로 자동 순서로 돌린다. 고른 계정이 한도에 걸리면 자동 순서로 넘어가며 알린다.
+- `--verbose`: 대상 감독 파드와 실행한 줄, 감독이 답한 원래 값(상태와 그 까닭, 다시 확인할 시각, 역할마다의 차례와 직접 고른 것). 빠진 후보의 이유와 토큰 만료일은 감독의 답에 없다. 값, 지문, 조직 ID, 이메일, 오류 원문, 잔액은 어디에도 내지 않는다.
+- **대상의 이름:** 역할 하나를 낱말로 받는다: `main`(본체), `diagnosis`(진단), `author`(코드 작성), `reader`(조사), `review`(PR 리뷰), `memory`(기억 정리). 작업자 전체를 뜻하는 낱말은 두지 않는다: 감독의 쓰기가 자리 하나씩이라, 여럿을 묶으면 중간에 답을 잃었을 때 어디까지 적혔는지 말할 수 없다. 역할은 필수이고 묻지 않는다. 방식(`--by`)을 빼면 구독, 시간(`--for`)을 빼면 24시간이다. 출력 글에서는 "오케스트레이터" 대신 "본체"라고 쓴다.
+- **`use`와 `auto`(D-41):** `use`는 감독이 계정을 바꾸는 판(`switching`이 참)이면 다음 실행부터 적용되고 도는 실행은 그대로다. 거짓이면 장부에 적기만 하고 배포할 때 정한 계정으로 계속 돈다. 정한 시간까지 유지하며 기본은 24시간, `--for`로 줄이거나 최대 7일까지 늘린다. 지나면 자동 순서로 돌아간다. 기한 없는 고정은 없다. 끝나는 시각은 `account list`에 보이고 하루 한 번 오는 글에 "수동 선택 중"이 실린다. `auto`는 바로 자동 순서로 돌린다. 고른 계정이 한도에 걸리면 자동 순서로 넘어가며 알린다.
 - `use`가 거절하는 것: 오케스트레이터의 API, 조사·PR 리뷰 작업자에 Claude 강제, O04·O05 게이트를 넘는 API 선택, 잠긴 방식.
 - **등록:** 자격 보관 → 배포 매핑 준비 → 감독의 묶음 반영 확인 → 켜기. 매핑 PR이 필요하면 "배포 반영 대기"로 끝낸다. `--replace`는 새 revision을 만들고 잠금·소진은 그대로 둔다.
-- **`unlock`:** 구독 잠금(D-40)과 API 잠금(D-16)만 푼다. 소진, 미상 보류, 비상 정지, 검증 게이트는 풀지 않는다. 다음 실제 일이 다시 인증·결제 오류면 다시 잠근다. `recheck`는 미상 보류의 재확인만 앞당긴다(B-17).
+- **`unlock`:** 구독 잠금(D-40)만 푼다. API 잠금(D-16)은 감독이 풀지 않는다(`unlock_subscription_only`). 거절당해 기다리는 역할은 `resume`이 그 계정과 역할 하나만 푼다. 소진, 미상 보류, 비상 정지, 검증 게이트는 풀지 않는다. 다음 실제 일이 다시 인증·결제 오류면 다시 잠근다. `recheck`는 미상 보류의 재확인만 앞당긴다(B-17).
 - **삭제(B-17):** 새 실행을 바로 막는다 → 지금 실행이 끝나면 감독이 쥔 자격을 버린다 → 배포 PR로 매핑을 없앤다 → 남은 Kubernetes Secret과 Infisical 원본을 치운다. [확인] `deletionPolicy: Retain`이라 원본 키만 지워서는 끝나지 않는다. 공급자 쪽 철회는 관리자가 따로 한다. 유출 사고의 즉시 중지는 비상 정지다.
 - 가져오지 않는 옛 동작 [확인]: 전역 `current` 하나, API 429를 결제 오류로 보는 분류, `use`가 결제 대기를 함께 푸는 것.
 - 이 명령은 `homelab` CLI에만 있다. Discord에서 같은 부탁을 받으면 현관이 CLI를 안내하고 거절한다(D-09, O08).
@@ -347,7 +348,7 @@ O03의 인계 시험에서 위 목록만으로 두 도구, 세 계정 사이에�
 
 > 두 계정의 이번 주기 API 크레딧이 다 떨어져 작업자는 claude-work 구독으로 이었어요. 다음 지급 예정일 뒤에 다시 확인해요.
 >
-> claude-work 구독 인증이 막혀 그 구독만 잠그고 claude-sub 구독으로 이었어요. 토큰을 확인한 뒤 homelab olive account unlock claude-work --by subscription으로 풀어 주세요.
+> claude-work 구독 인증이 막혀 그 구독만 잠그고 claude-sub 구독으로 이었어요. 토큰을 확인한 뒤 homelab olive account unlock claude-work로 풀어 주세요.
 
 - 알리지 않는 것: 평소에 첫 크레딧 후보로 시작하는 것, 첫 크레딧에서 둘째 크레딧으로 가는 것, 같은 구간에서 더 낮은 후보로 또 넘어가는 것, 재확인의 실패.
 - 실제로 가른 원인만 쓴다. 지출 한도면 "설정한 API 지출 한도에 닿았어요", 리셋을 모르면 "풀리는 시각"이 아니라 "다시 확인할 시각"이다.
