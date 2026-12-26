@@ -23,12 +23,21 @@ const PAIRS: Pair[] = [
     // 차트 공용 값에는 진단의 켬이 없다(클러스터 값이 켠다). 그 값 그대로 보면 판이 늘 비어, 진단을 켠 것으로 보고 견준다.
     revision: (v, where) => authorRevision(where === CHART_VALUES ? mergeValues(v, { diagnosis: { enabled: true } }) : v),
   },
+  {
+    name: "리뷰 이미지",
+    digest: "reviewer.image.digest",
+    reads: { "reviewer.profileRevision": "string", "diagnosis.profileRevision": "string", "diagnosis.enabled": "boolean" },
+    revision: (v, where) => reviewerRevision(where === CHART_VALUES ? mergeValues(v, { diagnosis: { enabled: true } }) : v),
+  },
 ];
 
-// 작성 실행기의 판. 차트 helper olive.author.profile과 같은 차례다(tools/ci/olive.ts authorTests가 렌더된 프로필과 견준다). undefined면 차트가 렌더를 멈춘다.
-export function authorRevision(v: Values): Revision | undefined {
+// 작성·리뷰 실행기의 판. 차트 helper olive.author.profile·olive.reviewer.profile과 같은 차례다(tools/ci/olive.ts authorTests·reviewerTests가 렌더된 프로필과 견준다).
+// undefined면 차트가 렌더를 멈춘다.
+export const authorRevision = (v: Values) => switchedRevision(v, "author");
+export const reviewerRevision = (v: Values) => switchedRevision(v, "reviewer");
+function switchedRevision(v: Values, id: string): Revision | undefined {
   const pick = (path: string) => ({ path, value: text(at(v, path)) });
-  const mine = pick("author.profileRevision");
+  const mine = pick(`${id}.profileRevision`);
   if (mine.value !== "") return mine;
   const shared = pick("diagnosis.profileRevision");
   return at(v, "diagnosis.enabled") === true && shared.value !== "" ? shared : undefined;
