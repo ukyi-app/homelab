@@ -2777,10 +2777,11 @@ const FRONT_SWITCHES: Record<string, { env: string; on: string; isOn: (v: unknow
   "frontDoor.history": { env: "FRONT_HISTORY", on: "on", isOn: (v) => v === true },
   "frontDoor.historyReplies": { env: "FRONT_HISTORY_REPLIES", on: "on", isOn: (v) => v === true },
   "frontDoor.alertThreads": { env: "ALERT_THREADS", on: "post", isOn: (v) => v === "post" },
+  "frontDoor.inputVersion": { env: "FRONT_INPUT_VERSION", on: "2", isOn: (v) => v === 2 },
 };
-// 클러스터 값에서 세 스위치를 끈 모양. 현관을 끄는 덧씌우기는 이것도 함께 얹는다. 스위치를 켠 값 파일에서 현관만 끄면 root 렌더가 멈춘다.
-export const FRONT_SWITCHES_OFF = { frontHistory: false, frontHistoryReplies: false, alertThreads: "off" };
-const FRONT_DOOR_ENV_LIKE = /^(olive_link|olive_live_frontdoor$|olive_frontdoor_|olive_v2_signing_key_file$|front_history|alert_threads$)/i;
+// 클러스터 값에서 봇 스위치를 모두 끈 모양. 현관을 끄는 덧씌우기는 이것도 함께 얹는다. 스위치를 켠 값 파일에서 현관만 끄면 root 렌더가 멈춘다.
+export const FRONT_SWITCHES_OFF = { frontHistory: false, frontHistoryReplies: false, alertThreads: "off", frontInputVersion: 1 };
+const FRONT_DOOR_ENV_LIKE = /^(olive_link|olive_live_frontdoor$|olive_frontdoor_|olive_v2_signing_key_file$|front_history|alert_threads$|front_input_version$)/i;
 const FRONT_DOOR_DOCS: [string, string][] = [
   ["ConfigMap", FRONT_DOOR_ENV_CM],
   ["ConfigMap", FRONT_DOOR_FILES_CM],
@@ -7464,7 +7465,7 @@ function frontDoorTests(base: OliveInput): string[] {
   compare("값 파일: 지금 차트 기본값", checkFrontDoorDefault(), [], undefined);
   compare("값 파일: 차트 기본값 live true", checkFrontDoorDefault({ frontDoor: { live: true } }), [[FD, "frontDoor.live 기본값은 false다(지금 true)"]], undefined);
   compare("값 파일: 차트 기본값 없음", checkFrontDoorDefault({}), [[FD, "frontDoor.live 기본값은 false다(지금 없음)"]], undefined);
-  compare("값 파일: 차트 기본값이 켠 스위치", checkFrontDoorDefault({ frontDoor: { live: false, history: true, historyReplies: true, alertThreads: "post" } }), [[FD, "frontDoor.history 기본값은 끔이다(지금 true)"], [FD, "frontDoor.historyReplies 기본값은 끔이다(지금 true)"], [FD, 'frontDoor.alertThreads 기본값은 끔이다(지금 "post")']], undefined);
+  compare("값 파일: 차트 기본값이 켠 스위치", checkFrontDoorDefault({ frontDoor: { live: false, history: true, historyReplies: true, alertThreads: "post", inputVersion: 2 } }), [[FD, "frontDoor.history 기본값은 끔이다(지금 true)"], [FD, "frontDoor.historyReplies 기본값은 끔이다(지금 true)"], [FD, 'frontDoor.alertThreads 기본값은 끔이다(지금 "post")'], [FD, "frontDoor.inputVersion 기본값은 끔이다(지금 2)"]], undefined);
 
   // root의 거절. 지금 차트의 어긋남은 olive targets 단계의 실제 검사가 낸다. 여기서는 표나 차트 사본을 바꿔 갈라짐이 걸리는지 본다.
   const notRejected = (n: string): [string, string] => [FD, `에 없는 클러스터 ${n}의 실제 현관을 ${FRONT_DOOR_REJECT}로 거절하지 않는다`];
@@ -7767,8 +7768,8 @@ function frontDoorLinkCases(base: OliveInput, c: string, stage: Record<string, a
   return bad;
 }
 
-// 현관 봇 스위치 셋(cluster.olive.frontHistory·frontHistoryReplies·alertThreads → 차트 frontDoor.* → olive-link-env). 값 파일이 무엇을 켰든 같은
-// 결과가 나도록 현관을 켠 단계 값(frontDoorStages) 위에 세 값을 모두 얹는다.
+// 현관 봇 스위치(cluster.olive.frontHistory·frontHistoryReplies·alertThreads·frontInputVersion → 차트 frontDoor.* → olive-link-env). 값 파일이
+// 무엇을 켰든 같은 결과가 나도록 현관을 켠 단계 값(frontDoorStages) 위에 스위치 값을 모두 얹는다.
 //   - 차트: 켤 수 있는 조합마다 켠 키만 더해지고 나머지 문서는 모두 끈 렌더와 같다. 틀린 조합과 값은 렌더가 멈춘다.
 //   - root: 클러스터마다 켠 렌더에서 바뀌는 문서는 olive Application과 olive-link-env 둘이다. 봇 Deployment가 그대로라 봇은 저절로 다시 뜨지 않는다.
 //   - 거절: 값 모양, 짝이 없는 켬, 운영의 답 스위치를 root가 멈추고, root를 거치지 않은 운영의 답 키는 olive-front-door가 낸다.
@@ -7785,16 +7786,18 @@ function frontSwitchTests(base: OliveInput): string[] {
   };
   const chartDocs = (out: string): Doc[] => parseAll(out).map((obj: any) => ({ origin: CI_FRONT_DOOR, obj }));
   const restOf = (docs: Doc[]) => JSON.stringify(docs.filter((d) => d !== envCmOf(docs)).map((d) => sortKeys(d.obj)));
-  const offChart = chart("off", { history: false, historyReplies: false, alertThreads: "off" });
+  const offChart = chart("off", { history: false, historyReplies: false, alertThreads: "off", inputVersion: 1 });
   if (!offChart.ok) return [`모두 끈 차트 렌더가 실패했다: ${offChart.out.trim().slice(0, 300)}`];
   const offDocs = chartDocs(offChart.out);
   const combos: [string, Record<string, unknown>, Record<string, string>][] = [
-    ["모두 끔", { history: false, historyReplies: false, alertThreads: "off" }, {}],
+    ["모두 끔", { history: false, historyReplies: false, alertThreads: "off", inputVersion: 1 }, {}],
     ["앞말", { history: true, historyReplies: false, alertThreads: "off" }, { FRONT_HISTORY: "on" }],
     ["앞말+답", { history: true, historyReplies: true, alertThreads: "off" }, { FRONT_HISTORY: "on", FRONT_HISTORY_REPLIES: "on" }],
     ["경보", { history: false, historyReplies: false, alertThreads: "post" }, { ALERT_THREADS: "post" }],
     ["앞말+경보", { history: true, historyReplies: false, alertThreads: "post" }, { FRONT_HISTORY: "on", ALERT_THREADS: "post" }],
-    ["모두 켬", { history: true, historyReplies: true, alertThreads: "post" }, { FRONT_HISTORY: "on", FRONT_HISTORY_REPLIES: "on", ALERT_THREADS: "post" }],
+    ["판 2", { history: false, historyReplies: false, alertThreads: "off", inputVersion: 2 }, { FRONT_INPUT_VERSION: "2" }],
+    ["앞말+판 2", { history: true, historyReplies: false, alertThreads: "off", inputVersion: 2 }, { FRONT_HISTORY: "on", FRONT_INPUT_VERSION: "2" }],
+    ["모두 켬", { history: true, historyReplies: true, alertThreads: "post", inputVersion: 2 }, { FRONT_HISTORY: "on", FRONT_HISTORY_REPLIES: "on", ALERT_THREADS: "post", FRONT_INPUT_VERSION: "2" }],
   ];
   for (const [i, [name, values, want]] of combos.entries()) {
     const r = chart(`combo-${i}`, values);
@@ -7807,9 +7810,12 @@ function frontSwitchTests(base: OliveInput): string[] {
     ["현관 끔에 앞말", "enabled", { history: true }, "need frontDoor.live"],
     ["현관 끔에 답", "enabled", { historyReplies: true }, "need frontDoor.live"],
     ["현관 끔에 경보", "enabled", { alertThreads: "post" }, "need frontDoor.live"],
+    ["현관 끔에 판 2", "enabled", { inputVersion: 2 }, "need frontDoor.live"],
     ["답만 켬", "front-door", { historyReplies: true }, "frontDoor.historyReplies needs frontDoor.history"],
     ["경보 diagnose", "front-door", { alertThreads: "diagnose" }, "'/frontDoor/alertThreads'"],
     ["앞말이 글", "front-door", { history: "on" }, "'/frontDoor/history'"],
+    ["판 3", "front-door", { inputVersion: 3 }, "'/frontDoor/inputVersion'"],
+    ["판이 글", "front-door", { inputVersion: "2" }, "'/frontDoor/inputVersion'"],
   ] as [string, string, Record<string, unknown>, string][]).entries()) {
     const r = chart(`reject-${i}`, values, file);
     if (r.ok || !r.out.includes(want)) bad.push(`차트 거절 ${name}: 렌더가 ${want}로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 300)}`);
@@ -7822,7 +7828,7 @@ function frontSwitchTests(base: OliveInput): string[] {
     const render = (values: Record<string, unknown>) =>
       renderAll({ ...opts, clusterOverlay: { [c]: { cluster: { ...stage, olive: { ...stage.olive, frontDoor: true, ...LIVE_FRONT_DOOR_KEYS, ...values } } } } });
     const replies = c === "vm";
-    const [off, on] = [render(FRONT_SWITCHES_OFF), render({ frontHistory: true, frontHistoryReplies: replies, alertThreads: "post" })];
+    const [off, on] = [render(FRONT_SWITCHES_OFF), render({ frontHistory: true, frontHistoryReplies: replies, alertThreads: "post", frontInputVersion: 2 })];
     const failed = [...off.violations, ...on.violations].map(fmt);
     if (failed.length > 0) {
       bad.push(`${c} 스위치 렌더가 실패했다: ${failed.join("; ")}`);
@@ -7833,7 +7839,7 @@ function frontSwitchTests(base: OliveInput): string[] {
     if (off.docs.length !== on.docs.length || !same(changed, [`${c} Application/olive`, `${c} ConfigMap/${FRONT_DOOR_ENV_CM}`])) bad.push(`${c} 스위치를 켠 렌더: 바뀐 문서가 olive Application과 ${FRONT_DOOR_ENV_CM} 둘이 아니다: ${show(changed)}`);
     const offKeys = switchKeys(envCmOf(off.docs, c));
     if (!same(offKeys, {})) bad.push(`${c} 스위치를 끈 렌더의 ${FRONT_DOOR_ENV_CM}에 스위치 키가 있다: ${show(offKeys)}`);
-    const wantOn = { FRONT_HISTORY: "on", ...(replies ? { FRONT_HISTORY_REPLIES: "on" } : {}), ALERT_THREADS: "post" };
+    const wantOn = { FRONT_HISTORY: "on", ...(replies ? { FRONT_HISTORY_REPLIES: "on" } : {}), ALERT_THREADS: "post", FRONT_INPUT_VERSION: "2" };
     const onKeys = switchKeys(envCmOf(on.docs, c));
     if (!same(onKeys, wantOn)) bad.push(`${c} 스위치를 켠 렌더의 스위치 키가 ${show(onKeys)}다(기대 ${show(wantOn)})`);
 
@@ -7842,11 +7848,14 @@ function frontSwitchTests(base: OliveInput): string[] {
       ["켠 렌더", on.docs, () => {}, []],
       ["끈 값인데 앞말 키가 있음", off.docs, (docs) => { envCmOf(docs, c)!.obj.data.FRONT_HISTORY = "on"; }, ['표 밖 ["FRONT_HISTORY"]']],
       ["켠 값인데 경보 키가 없음", on.docs, (docs) => { delete envCmOf(docs, c)!.obj.data.ALERT_THREADS; }, ['빠짐 ["ALERT_THREADS"]']],
+      ["끈 값인데 판 키가 있음", off.docs, (docs) => { envCmOf(docs, c)!.obj.data.FRONT_INPUT_VERSION = "2"; }, ['표 밖 ["FRONT_INPUT_VERSION"]']],
+      ["켠 값인데 판 키가 없음", on.docs, (docs) => { delete envCmOf(docs, c)!.obj.data.FRONT_INPUT_VERSION; }, ['빠짐 ["FRONT_INPUT_VERSION"]']],
+      ["판 키가 다른 값", on.docs, (docs) => { envCmOf(docs, c)!.obj.data.FRONT_INPUT_VERSION = "1"; }, ['봇 env FRONT_INPUT_VERSION("1")가 짝 값 "2"']],
       ["경보 키가 다른 값", on.docs, (docs) => { envCmOf(docs, c)!.obj.data.ALERT_THREADS = "diagnose"; }, ['봇 env ALERT_THREADS("diagnose")가 짝 값 "post"']],
       ["앱 env가 스위치를 덮음", on.docs, (docs) => {
         const bot = docs.find((d) => sourceOf(d.origin).cluster === c && d.obj.kind === "Deployment" && d.obj.metadata?.name === "homelab-bot");
-        (podSpec(bot!.obj).containers[0].env ??= []).push({ name: "FRONT_HISTORY", value: "off" }, { name: "ALERT_THREADS", value: "off" });
-      }, ['env에 현관 env ["FRONT_HISTORY","ALERT_THREADS"]가 있다']],
+        (podSpec(bot!.obj).containers[0].env ??= []).push({ name: "FRONT_HISTORY", value: "off" }, { name: "ALERT_THREADS", value: "off" }, { name: "FRONT_INPUT_VERSION", value: "1" });
+      }, ['env에 현관 env ["FRONT_HISTORY","ALERT_THREADS","FRONT_INPUT_VERSION"]가 있다']],
       ...(replies ? [] : [["운영에 답 키가 있음", on.docs, (docs: Doc[]) => { envCmOf(docs, c)!.obj.data.FRONT_HISTORY_REPLIES = "on"; }, ['표 밖 ["FRONT_HISTORY_REPLIES"]', `봇 env FRONT_HISTORY_REPLIES("on")가 ${c} 렌더에 있다`]] as [string, Doc[], (docs: Doc[]) => void, string[]]]),
     ];
     for (const [name, docs, mutate, want] of cases) {
@@ -7864,11 +7873,14 @@ function frontSwitchTests(base: OliveInput): string[] {
     ["답이 글", "vm", 'frontHistoryReplies: "false"', "cluster.olive.frontHistoryReplies는 true 또는 false다"],
     ["경보 diagnose", "vm", "alertThreads: diagnose", 'cluster.olive.alertThreads는 따옴표를 붙인 "off" 또는 "post"다(지금 diagnose'],
     ["경보에 따옴표 없는 off", "vm", "alertThreads: off", 'cluster.olive.alertThreads는 따옴표를 붙인 "off" 또는 "post"다(지금 false, bool)'],
+    ["판이 글", "prod", 'frontInputVersion: "2"', "cluster.olive.frontInputVersion은 따옴표 없는 1 또는 2다(지금 2, string)"],
+    ["판 3", "vm", "frontInputVersion: 3", "cluster.olive.frontInputVersion은 따옴표 없는 1 또는 2다(지금 3"],
     ["답만 켬", "vm", "frontHistory: false, frontHistoryReplies: true", "cluster.olive.frontHistoryReplies는 cluster.olive.frontHistory가 true일 때만 켠다"],
     ["운영의 답", "prod", "frontHistory: true, frontHistoryReplies: true", "cluster.olive.frontHistoryReplies는 시험 클러스터 vm에서만 켠다(지금 prod)"],
     ["현관 끔에 앞말", "vm", "frontDoor: false, frontHistory: true", need],
     ["현관 끔에 답", "vm", "frontDoor: false, frontHistoryReplies: true", need],
     ["현관 끔에 경보", "prod", "frontDoor: false, alertThreads: post", need],
+    ["현관 끔에 판 2", "prod", "frontDoor: false, frontInputVersion: 2", need],
   ] as [string, string, string, string][]).entries()) {
     const files = [`{frontDoor: true, ${Object.entries(FRONT_SWITCHES_OFF).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(", ")}}`, `{${olive}}`].map((text, n) => {
       const vfile = join(dir, `root-${i}-${n}.yaml`);
@@ -7877,6 +7889,16 @@ function frontSwitchTests(base: OliveInput): string[] {
     });
     const r = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, ...files]);
     if (r.ok || !r.out.includes(want)) bad.push(`root 거절 ${name}: 렌더가 "${want}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 300)}`);
+  }
+
+  // 값 파일에 판이 없으면 판 1이다. root가 넘기는 값이 없어야 차트 기본값(끔)이 남는다.
+  for (const c of ["prod", "vm"]) {
+    const text = readText(`platform/root/values-${c}.yaml`);
+    const without = text.replace(/^    frontInputVersion: .*\n/m, "");
+    const vfile = join(dir, `root-${c}-no-version.yaml`);
+    writeFileSync(vfile, without);
+    const r = helmTemplate(`root-${c}`, "platform/root", "argocd", [vfile]);
+    if (without === text || !r.ok || /^\s*inputVersion:/m.test(r.out)) bad.push(`root 판 없음 ${c}: ${without === text ? "값 파일에 frontInputVersion 줄이 없다" : r.ok ? "olive Application이 inputVersion을 넘긴다" : r.out.trim().slice(0, 300)}`);
   }
   return bad;
 }
