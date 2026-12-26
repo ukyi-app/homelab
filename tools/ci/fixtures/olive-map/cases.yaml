@@ -1,0 +1,45 @@
+# repo.yaml의 저장소와 지도로 도는 사례. 읽는 쪽은 tools/ci/olive-map.ts다.
+# applications: 경보 식과 그 경보의 앱. "? <까닭>"은 모름이다.
+applications:
+  # 지표 접두: 등록된 앱의 이름, 수집 job의 이름
+  - { expr: 'shop_queue_depth > 0', want: shop }
+  - { expr: 'web_agent_up == 0', want: web }
+  - { expr: 'max by (kind) (shop_a{kind="x"}) and on (kind) (max by (kind) (shop_b{kind="x"}) > 0)', want: shop }
+  # honor_labels인 job의 지표는 다른 자원의 상태다.
+  - { expr: 'operator_app_info{health="bad"} == 1', want: "? no_evidence" }
+  # 워크로드 이름은 네임스페이스보다 좁다. app-shop에는 shop과 slot이 함께 있다.
+  - { expr: 'absent(kube_deployment_status_replicas_available{namespace="app-shop", deployment="shop"})', want: shop }
+  - { expr: 'time() - kube_cronjob_created{namespace="app-shop", cronjob="sweep"} > 3 * 3600', want: slot }
+  - { expr: 'kube_pod_info{namespace="app-shop"} > 0', want: "? ambiguous" }
+  - { expr: 'absent(up{job="web-agent"} == 1)', want: web }
+  # ns database에는 데이터 차트의 Job도 있지만 끝나면 사라지므로 주인으로 치지 않는다.
+  - { expr: 'pg_collector_up < 1', want: db }
+  # 제외 조건에만 적힌 앱은 주인이 아니다.
+  - { expr: 'kube_job_failed{condition="true"} > 0 unless on (job_name) kube_job_owner{namespace="app-shop"}', want: "? no_evidence" }
+  - { expr: 'shop_queue_depth > 0 and web_agent_up == 1', want: "? ambiguous" }
+  # =가 아닌 맞추기와 중괄호 안 or는 근거가 아니다.
+  - { expr: 'kube_pod_info{namespace!="web"}', want: "? no_evidence" }
+  - { expr: 'kube_pod_info{namespace=~"web"}', want: "? no_evidence" }
+  - { expr: '{namespace="web" or namespace="database"}', want: "? no_evidence" }
+  - { expr: 'vector(1)', want: "? no_evidence" }
+
+# shape: at의 자리를 set으로 바꾸면 match가 든 오류 하나로 거절한다. 오류 글에 set의 값이 실리면 실패다.
+shape:
+  - { at: [applications, 0, namespaces, 0], set: 203.0.113.7, match: 점 없는 자원 이름 }
+  - { at: [applications, 0, clusters, 0], set: host.internal.example, match: 점 없는 자원 이름 }
+  - { at: [applications, 1, resources, postgres, 0, cluster], set: someone@example.invalid, match: 점 없는 자원 이름 }
+  - { at: [applications, 0, ingressHost], set: web.internal.example, match: 허용하지 않은 칸이다(ingressHost) }
+  - { at: [alerts, 0, summary], set: free text, match: 허용하지 않은 칸이다(summary) }
+  - { at: [alerts, 2, runbook], set: docs/not-tracked.md, match: 추적된 경로가 아니다 }
+  - { at: [alerts, 2, application, application], set: gone, match: 지도에 없는 Application }
+  - { at: [alerts, 1, application], set: null, match: state가 허용값 }
+  - { at: [alerts, 2, severity], set: page, match: "허용값(critical, warning, info, none, unknown)" }
+  - { at: [version], set: 2, match: 허용값(1) }
+
+# compare: 지도에서 하나를 지우거나 한 번 더 넣으면 저장소와의 대조가 match가 든 오류 하나를 낸다.
+compare:
+  - { at: [alerts, 2], remove: true, match: 배포되는 경보 WebDown가 지도에 없다 }
+  - { at: [alerts, 3], set: { alert: Ghost }, match: 지도의 경보 Ghost가 배포되지 않는다 }
+  - { at: [applications, 1], remove: true, match: "렌더한 db[prod]:platform/db이 지도에 없다" }
+  - { at: [applications, 6], remove: true, match: "렌더한 app:shop[prod]이 지도에 없다" }
+  - { at: [applications, 3], copy: true, match: prod의 Application operator이 지도에 두 번 있다 }
