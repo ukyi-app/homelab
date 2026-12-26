@@ -206,8 +206,9 @@ for H in "$TMP"/*.prom "$TMP"/*.err; do
 done
 
 rc=0
-python3 -I -B "$COLLECT" --root "$TMP/empty" --mountinfo "$TMP/empty.mountinfo" --budget 600 --out "$TMP/no/such/out.prom" 2>/dev/null || rc=$?
-if [ "$rc" != 0 ]; then pass "파일을 못 쓰면 실패로 끝난다(NodeSystemdUnitFailed가 본다)"; else fail "파일을 못 썼는데 성공했다"; fi
+python3 -I -B "$COLLECT" --root "$TMP/empty" --mountinfo "$TMP/empty.mountinfo" --budget 600 --out "$TMP/no/such/out.prom" 2>"$TMP/noout.log" || rc=$?
+# 인자 오류는 종료 2다. 쓰는 데서 난 실패인지 오류 종류로 가린다.
+is "파일을 못 쓰면 실패로 끝난다(NodeSystemdUnitFailed가 본다)" "$rc $(tail -n 1 "$TMP/noout.log" | cut -d : -f 1)" "1 FileNotFoundError"
 
 # 걷는 도중에 바뀌는 일과 장치 경계는 함수를 직접 불러 본다.
 # /dev/shm은 /dev와 다른 파일시스템이라 root 없이 쓸 수 있는 진짜 경계다. 마운트 목록을 비워 장치 번호 비교만 남긴다.
