@@ -11,7 +11,7 @@
 보관소를 열지 않는다(정리 작업 하나가 봇의 원문 경로 전체를 막는다).
 함정: 파드 라벨에 봇 selector(homelab.ukyi.app/app)를 두지 않는다. 두면 봇 전용 NetworkPolicy 허용(작업자·Grafana·Kubernetes API·감독)을 함께 받는다.
 한계: 공유 차트 정책이 봇 ns의 모든 파드에 DNS·Postgres·인터넷 443 egress를 열어 NetworkPolicy로는 이 파드의 나가는 연결을 막지 못한다
-(허용의 합집합). 자격이 없고 고정 명령이 연결을 만들지 않는 것으로 묶는다.
+(허용의 합집합). 자격이 없고 고정 명령이 연결을 만들지 않는 것으로 묶는다. 그 정책 밖의 허용이 이 파드를 고르면 ci가 막는다(checkFrontRaw).
 노드는 적지 않는다. 두 local PV의 nodeAffinity가 스케줄을 PV 노드로 묶는다.
 */}}
 {{- with .Values.frontRaw }}
