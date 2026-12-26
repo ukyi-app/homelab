@@ -135,6 +135,21 @@ export function oliveTestJobFits(values: readonly string[]): boolean {
   return jsonStringify(body).length + 1 <= OLIVE_TEST_JOB_REQUEST_MAX;
 }
 
+// 올리브 계정의 이름(별칭)과 직접 고르기가 이어지는 시간. 꼴과 상한은 olive src/supervisor/admin/protocol.ts의 ACCOUNT_ALIAS·ACCOUNT_PICK_MINUTES와
+// 같다. 별칭에는 @가 들지 않아 이메일을 잘못 넣으면 감독에 보내기 전에 걸린다.
+export const OLIVE_ACCOUNT_NAME = /[a-z0-9][a-z0-9-]{0,31}/;
+export const OLIVE_PICK = /[1-9][0-9]{0,4}[mhd]/;
+export const OLIVE_PICK_DEFAULT = "24h";
+export const OLIVE_PICK_FORMS = "30m·6h·2d처럼 분(m)·시간(h)·일(d), 1분~7일";
+export const OLIVE_PICK_MAX_MINUTES = 7 * 24 * 60;
+const PICK_UNIT: Record<string, number> = { m: 1, h: 60, d: 24 * 60 };
+// 기간을 분으로. 꼴이 틀리거나 상한을 넘으면 null.
+export function olivePickMinutes(value: string): number | null {
+  if (!fullMatch(OLIVE_PICK, value)) return null;
+  const minutes = Number(value.slice(0, -1)) * (PICK_UNIT[value.slice(-1)] as number);
+  return minutes <= OLIVE_PICK_MAX_MINUTES ? minutes : null;
+}
+
 export function newRunId(now: Date = new Date()): string {
   const stamp = now.toISOString().replace(/[-:T]/g, "").slice(0, 14);
   const rand = [...crypto.getRandomValues(new Uint8Array(3))].map((b) => b.toString(16).padStart(2, "0")).join("");

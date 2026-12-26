@@ -358,7 +358,7 @@ export type OliveSupervisorStatus = {
 };
 // 진입점이 stderr 한 줄에 적은 사유 낱말. refused는 감독이 거절, unreached는 감독에 닿지 못함, no-reply는 붙었지만 답을 받지 못함,
 // unknown은 감독이 답했지만 결과를 알려진 값으로 내지 못함이다. word는 그 갈래의 닫힌 목록 안의 값뿐이다.
-// detail은 자리 풀기에서만 있다: ledger_refused의 장부 거절 이름, write_unknown의 까닭(둘 다 닫힌 목록).
+// detail은 자리 풀기와 계정 쓰기에만 있다: ledger_refused의 장부 거절 이름, write_unknown의 까닭(둘 다 닫힌 목록).
 export type OliveAdminReason = { kind: "refused" | "unreached" | "no-reply" | "unknown"; word: string; detail?: string };
 // 진입점이 0이 아닌 코드로 끝났다. kubectl의 끝 줄이 원격 종료 코드를 확인한 때만 이 값이다(kubectl 자신의 실패는 아니다).
 // reason은 stderr가 정해진 꼴이고 낱말이 코드와 맞을 때만 있고, 아니면 null이다.
@@ -419,11 +419,63 @@ export type OliveReleaseOutcome = { state: "released"; pod: string; answer: Oliv
 // 초 단위로 내린 epoch ms다(실행기가 뜬 시각보다 늦지 않은 값이고 내림은 장부의 거절 쪽이다).
 export type OliveWorkerPod = { state: "ready"; name: string; uid: string; createdAt: number } | { state: "absent" | "not-owned" | "not-ready" | "terminating" | "multiple"; pods: number };
 
+// 올리브 계정(본체와 작업자가 쓰는 모델 구독·API 키)의 관리. 감독 관리 통로의 olive-accounts/v1·olive-account-action/v1 꼴
+// (olive src/supervisor/admin/protocol.ts)과 같은 칸이다. 계정은 별칭으로만 온다. 때는 모두 감독 시계의 epoch ms다.
+export type OliveAccountMethod = "subscription" | "api_key";
+export type OliveAccountSeat = "orchestrator" | "diagnosis" | "isolated_reader" | "code_author" | "pr_review" | "memory_curator";
+export type OliveAccountRef = { account: string; method: OliveAccountMethod };
+// registered가 거짓이면 등록에서 빠졌는데 장부에 남은 줄이다. waits는 그 계정에서 거절당해 관리자를 기다리는 역할이고 state가 none이어도 있을 수 있다.
+export type OliveAccountRow = OliveAccountRef & {
+  registered: boolean;
+  enabled: boolean;
+  state: "none" | "locked" | "limited" | "spend_limited" | "exhausted" | "held";
+  cause: "rate_limit" | "usage_limit_reached" | "subscription_auth_failed" | "api_auth_failed" | "workspace_spend_limit" | "api_billing_unclear" | null;
+  seenAt: number | null;
+  recheckAt: number | null;
+  lastSuccessAt: number | null;
+  waits: { seat: OliveAccountSeat; cause: "access_policy" | "subscription_billing"; since: number }[];
+};
+// next는 지금 고르면 나올 후보다. 없으면 idle이 그 까닭이다. pick은 끝이 지나도 남아 있어 살아 있는지는 manual로 본다.
+export type OliveAccountSeatRow = {
+  seat: OliveAccountSeat;
+  next: OliveAccountRef | null;
+  idle: "no_candidate" | "all_blocked" | "account_waiting" | null;
+  manual: "none" | "used" | "blocked" | "expired" | "refused";
+  pick: (OliveAccountRef & { pickedAt: number; until: number }) | null;
+};
+// switching이 거짓이면 감독은 고른 계정을 적기만 하고 배포 값의 고정 계정으로 계속 돈다. omitted는 답 한 줄의 상한 때문에 빠진 계정 줄의 수다.
+export type OliveAccounts = { at: number; source: "fixed" | "file"; switching: boolean; creditsEnabled: boolean; accounts: OliveAccountRow[]; seats: OliveAccountSeatRow[]; omitted: number };
+export type OliveAccountWriteCall =
+  | { command: "account-use"; account: string; method: OliveAccountMethod; seat: OliveAccountSeat; minutes: number }
+  | { command: "account-auto"; seat: OliveAccountSeat }
+  | { command: "account-unlock"; account: string; method: "subscription" }
+  | { command: "account-resume"; account: string; seat: OliveAccountSeat };
+export type OliveAccountCall = { command: "accounts" } | { command: "account-status"; account: string } | OliveAccountWriteCall;
+// until과 effect는 picked에만 있다. effect가 blocked면 적었지만 그 계정이 지금 막혀 있다. nothing_to_*은 장부가 그대로라는 뜻이다.
+export type OliveAccountAnswer = {
+  outcome: "picked" | "pick_cleared" | "nothing_to_clear" | "unlocked" | "nothing_to_unlock" | "resumed" | "nothing_to_resume";
+  account: string | null;
+  method: OliveAccountMethod | null;
+  seat: OliveAccountSeat | null;
+  until: number | null;
+  effect: "used" | "blocked" | null;
+  switching: boolean;
+};
+// unknown은 실행한 뒤 결과를 확인하지 못한 것이다. 쓰기면 장부에 적혔을 수 있다. 실행 전의 실패(파드를 읽지 못함, 값의 꼴)는 던진다.
+export type OliveAccountOutcome =
+  | { state: "listed"; pod: string; accounts: OliveAccounts }
+  | { state: "written"; pod: string; answer: OliveAccountAnswer }
+  | { state: "no-target"; target: OliveSupervisorMissing }
+  | { state: "unknown"; pod: string }
+  | OliveAdminExit;
+
 export type OliveAdminRead = {
   // 대상 파드와 그 파드의 표시용 argv. exec하지 않는다. 읽지 못하면 던지고, 시간 초과는 ExecTimeout이다.
   target(action: "status"): OliveSupervisorTarget;
   target(action: "test-job", job: OliveTestJob): OliveSupervisorTarget;
   target(action: "holds"): OliveSupervisorTarget;
+  // 계정 명령의 대상 파드와 표시용 argv. exec하지 않는다.
+  accountTarget(call: OliveAccountCall): OliveSupervisorTarget;
   // 대상 목록(targets.yaml)의 kind executor 줄 id로 그 실행기의 파드를 읽는다. get만 하고 exec하지 않는다. 읽지 못하면 던진다.
   workerPod(targetId: string): OliveWorkerPod;
   // kubectl 문맥을 한 번 읽어 모든 kubectl 호출에 그 문맥을 붙인 같은 어댑터. 문맥을 정하지 못하면 null이고 다른 것은 부르지 않았다.
@@ -445,6 +497,8 @@ export type OliveAdminWrite = Omit<OliveAdminRead, "pin"> & {
   holds(): OliveHoldsOutcome;
   // 자리 풀기 쓰기 하나. 같은 규칙으로 파드를 다시 찾아 한 번 실행하고 재시도하지 않는다.
   release(call: OliveReleaseCall): OliveReleaseOutcome;
+  // 계정 명령 하나. 보기도 exec라 쓰기 문맥에만 있다. 같은 규칙으로 파드를 다시 찾아 한 번 실행하고 재시도하지 않는다.
+  account(call: OliveAccountCall): OliveAccountOutcome;
 };
 
 // 올리브 장부 초기화(D-110·D-176). 감독이 꺼진 것을 확인한 뒤 Argo CD 밖의 일회성 Job으로 초기화 진입점을 한 번 돌린다.
