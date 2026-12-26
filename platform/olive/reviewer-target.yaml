@@ -1,0 +1,14 @@
+# 자체 리뷰 실행기(역할 pr_review)의 대상 한 줄. 칸의 뜻은 targets.yaml과 같다. 값 reviewer.enabled가 true일 때만 차트가 읽는다
+# (templates/_helpers.tpl olive.targets). targets.yaml에 두지 않는 이유와 켜는 PR이 할 일(줄 옮기기, start, 경보와 CLI 시험의 목록, CLI 다시 설치)은
+# author-target.yaml의 머리 주석과 같다. 자리는 targets.yaml의 author 줄 바로 뒤다. 옮기지 않은 채 클러스터 값 cluster.olive.reviewer를 켜면 CI(tools/ci/olive.ts olive-reviewer)가 막는다.
+# 함정: 감독의 역할 표(ukyi-app/olive src/supervisor/roles/policy.ts)가 pr_review에 적은 대상 이름이 이 id와 같아야 배정된다.
+target:
+  id: reviewer
+  kind: executor
+  namespace: olive-reviewer
+  deployment: executor
+  declaredBy: platform/olive
+  stop: true
+  start: false
+  roles: [pr_review]
+  role: pr_review

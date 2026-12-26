@@ -13,6 +13,10 @@ before:
       olive:
         diagnosis: false
         workerExecutors: false
+        # 아래 셋은 진단이 켜져 있어야 켤 수 있다. 값 파일이 켜도 진단을 끈 렌더가 멈추지 않게 끈다.
+        author: false
+        authorBodyTools: false
+        reviewer: false
 after:
   chart:
     diagnosis:
