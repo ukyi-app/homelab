@@ -118,10 +118,10 @@ KUBECONFIG=$HOME/.kube/homelab.yaml kubectl get configmap local-path-config -n k
 ```
 
 특정 PVC 크기는 **[미확인: 돌려 보지 않음]** `sudo du -x -h -s '<위 조회의 HOSTPATH 또는 LOCAL 절대 경로>'`로 잰다.
-그 밖에 `grafana-data`·`adguard-data`도 같은 루트의 PV다([platform/observability/stack/grafana.yaml:16](../../platform/observability/stack/grafana.yaml#L16), [platform/adguard/templates/pvc.yaml:8](../../platform/adguard/templates/pvc.yaml#L8)).
+그 밖에 `grafana-data`·`adguard-data`도 같은 루트의 PV다([platform/observability/stack/grafana.yaml:20](../../platform/observability/stack/grafana.yaml#L20), [platform/adguard/templates/pvc.yaml:12](../../platform/adguard/templates/pvc.yaml#L12)).
 
-**VictoriaLogs·vmsingle.** [확인] `observability/victorialogs-data`는 요청량 **10Gi**, 보존 **14d**, 디스크 기반 보존 목표 **8GiB**다([platform/observability/stack/victorialogs.yaml:18](../../platform/observability/stack/victorialogs.yaml#L18), [같은 파일:61](../../platform/observability/stack/victorialogs.yaml#L61)).
-`observability/vmsingle-data`는 요청량 **20Gi**, 보존 **30d**다. 배포한 커뮤니티판에는 `retention.maxDiskSpaceUsageBytes`를 넣지 않는다([platform/observability/stack/vmsingle.yaml:49](../../platform/observability/stack/vmsingle.yaml#L49), [같은 파일:91](../../platform/observability/stack/vmsingle.yaml#L91)).
+**VictoriaLogs·vmsingle.** [확인] `observability/victorialogs-data`는 요청량 **10Gi**, 보존 **14d**, 디스크 기반 보존 목표 **8GiB**다([platform/observability/stack/victorialogs.yaml:18](../../platform/observability/stack/victorialogs.yaml#L18), [같은 파일:65](../../platform/observability/stack/victorialogs.yaml#L65)).
+`observability/vmsingle-data`는 요청량 **20Gi**, 보존 **30d**다. 배포한 커뮤니티판에는 `retention.maxDiskSpaceUsageBytes`를 넣지 않는다([platform/observability/stack/vmsingle.yaml:49](../../platform/observability/stack/vmsingle.yaml#L49), [같은 파일:95](../../platform/observability/stack/vmsingle.yaml#L95)).
 각 PVC의 실제 경로를 위 조회에서 골라 `du`로 잰다. VictoriaLogs의 8GiB도 하드 쿼터가 아니다. 최근 이틀 데이터를 남기는 동작 때문에 초과할 수 있다([공식 보존 문서](https://docs.victoriametrics.com/victorialogs/#retention-by-disk-space-usage)).
 
 **Postgres 데이터·WAL.** [확인] `database/pg-1` 요청량 **20Gi**, `database/pg-1-wal` **5Gi**이며 둘 다 `local-retain`이다.

@@ -14,6 +14,8 @@ metadata:
   namespace: sandbox
   annotations:
     argocd.argoproj.io/sync-wave: "2"
+    # 이 차트에서 빠지거나 Application이 cascade로 지워져도 남긴다. 새 PVC는 빈 폴더라 쓴 nonce와 (Codex 프로필이면) 갱신된 자격을 잃는다.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
     # worker.replicas가 0이면 이 PVC를 쓸 파드가 없어, 빈 클러스터(재구축·새 VM)에서는 Pending(Progressing)으로 남는다. 그 health가
     # sandbox Application health에 합쳐지면 root가 sandbox wave(-2)에서 멈춘다. ignore-healthcheck는 이 리소스의 health만
     # Application 합산에서 뺀다(Argo CD v3.5.5 controller/health.go). 1이면 붙이지 않아 평소 판정(Pending이면 Progressing)을 둔다.

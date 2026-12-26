@@ -11,6 +11,10 @@ metadata:
   name: grafana-data
   labels:
     app.kubernetes.io/name: grafana
+  annotations:
+    # 렌더에서 빠지거나 Application이 cascade로 지워져도 남긴다. 지워지면 새 PVC는 빈 DB라 서비스 계정 토큰을 다시 발급해야 하고,
+    # 옛 폴더(local-retain)는 PV를 손으로 다시 묶어야 쓴다.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   accessModes: ["ReadWriteOnce"]
   storageClassName: local-retain
