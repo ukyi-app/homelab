@@ -177,7 +177,7 @@ homelab olive start --only session --apply    # 0 켜짐, 3 준비 전(잠시 �
 | 어디 | 증상·종료 코드 | 볼 곳 |
 |---|---|---|
 | olive Application | `Progressing`·`Degraded`에서 멈춤, 감독 Deployment 없음 | `kubectl -n olive-session describe externalsecret olive-effect-signing-key`, `kubectl describe clustersecretstore infisical-olive-executor-session`(1.1의 폴더·키 이름) |
-| 감독 | 91 환경, 92 재료(TLS·신뢰 묶음·서명 키), **93 등록표**, 94 장부·결과 폴더, 95 서버 시작, 96·97 끝 차례 | `kubectl -n olive-control logs deploy/supervisor --previous`. 93이면 등록표 문서의 거절 이름과 `OLIVE_TARGETS`의 세션 줄(2절) |
+| 감독 | 91 환경, 92 재료(TLS·신뢰 묶음·서명 키), **93 등록표**, 94 장부·결과 폴더(쓰지 못함 `result_dir:unwritable` 포함), 95 서버 시작, 96·97 끝 차례(도는 중 결과 폴더에 쓰지 못한 `result_dir_unwritable`도 96) | `kubectl -n olive-control logs deploy/supervisor --previous`. 93이면 등록표 문서의 거절 이름과 `OLIVE_TARGETS`의 세션 줄(2절) |
 | 감독 | 99, 100 | 고장이 아니다. 99는 빠졌던 필수 실행기가 다시 붙음, 100은 현관의 풀기 확정 |
 | 감독 | 접수가 닫힌 채 돎 | 감독 로그의 `closedBecause`. 활성 세션 줄의 실행기가 붙어 있는지(4절 3번). 작업자 실행기가 빠진 것으로는 닫히지 않는다 |
 | init `fetch` | Init:Error | `kubectl -n olive-session logs deploy/session -c fetch --previous`. curl의 코드(22 HTTP 오류, 28 시간 초과, 63 크기 상한 넘음)나 1(`size mismatch`·`sha256 mismatch`·`hc version mismatch`) |
