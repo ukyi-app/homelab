@@ -12,6 +12,9 @@ cluster:
     sessionTarget: false
     observationRelay: false
     diagnosis: false
+    author: false
+    authorBodyTools: false
+    reviewer: false
     frontDoor: true
     frontDoorSigningPublicKeyPem: |
       -----BEGIN PUBLIC KEY-----

@@ -6440,8 +6440,9 @@ const forcedOptions = (declaring: string[], olive: Record<string, unknown> = {})
 // 시험이 만드는 렌더의 옵션. 작성 실행기를 모든 클러스터에서 끄고 시작한다. 값 파일이 그것을 켜면 진단을 끄는 사례의 렌더가 멈추고(작성의 판은 진단의
 // 판을 따른다) 기대 문서도 값 파일에 따라 달라진다. 켠 모양은 authorTests가 한 클러스터씩 clusterOverlay로 켜서 본다.
 // 실제 검사의 입력(oliveInput)에는 쓰지 않는다. 값 파일이 켠 것을 보지 못한다.
-// 리뷰는 작성 없이 켜지지 않아 함께 끈다. 켠 모양은 reviewerTests가 본다.
-const AUTHOR_OFF = { author: false, reviewer: false };
+// 본체의 작성 도구와 리뷰는 작성 없이 켜지지 않아(platform/root/templates/cluster-check.yaml) 함께 끈다. 값 파일이 켠 채로 작성만 끄면 root 렌더가
+// 멈춘다. 켠 리뷰의 모양은 reviewerTests가 본다.
+const AUTHOR_OFF = { author: false, authorBodyTools: false, reviewer: false };
 const AUTHOR_OFF_REAL: RenderOptions = { rootOverlay: { cluster: { olive: AUTHOR_OFF } } };
 const authorOffOptions = (base: OliveInput): RenderOptions => forcedOptions(declaringCharts(base.targets), AUTHOR_OFF);
 function authorOffBase(base: OliveInput): OliveInput | string {
