@@ -190,29 +190,62 @@ describe("bot auto-diagnosis", () => {
     expect([own.code, own.json.status, own.json.notes]).toEqual([0, "done", ["봇 관리 기능 emergency-stop: 결과 stopped"]]);
   });
 
-  test("끝나는 시각이 답을 받은 때보다 뒤일 때만 꺼져 있다고 한다", async () => {
-    // 1분 끄기는 만료 직전까지가 요청한 기간의 허용 폭 안이라, 지난 답을 거르는 것은 만료 검사뿐이다.
-    const cases: [string, string, boolean][] = [["직전", "2026-12-24T12:30:01Z", true], ["같은 때", NOW, false], ["직후", "2026-12-24T12:29:59Z", false]];
-    for (const [label, until, live] of cases) {
-      const s = await run(["status"], ["status"], { stdout: line("auto-diagnosis status", "diagnosis_status", pausedTo(until)) });
-      const o = await run(["off", "1m"], ["off", "1m"], { stdout: line("auto-diagnosis off", "diagnosis_paused", pausedTo(until)) });
-      expect([label, s.code, o.code]).toEqual([label, live ? 0 : 1, live ? 0 : 1]);
-      if (live) {
-        expect(s.json.body).toBe("자동 진단이 잠시 꺼져 있다\n2026-12-24 21:30:01 KST에 저절로 다시 켜진다");
-        continue;
-      }
-      expect(s.json.error).toEqual({ message: `자동 진단 상태 보기: 봇이 알린 끝나는 시각이 이미 지났다. 지금도 꺼져 있는지 모른다 [until=${until}, exit 0]`, next: CHECK });
-      expect(o.json.error).toEqual({ message: `자동 진단 잠시 끄기(1분): 봇이 알린 끝나는 시각이 이미 지났다. 바뀌었는지 모른다 [until=${until}, exit 0]`, next: CHECK });
-      expect([s.json.body, o.json.body]).toEqual([undefined, undefined]);
+  test("시계가 어긋나도 이미 끝난 끄기를 꺼져 있다고 하지 않는다", async () => {
+    // 봇은 자기 시계 12:30:00.900에 "12:30:01까지 꺼짐"을 읽었고, 답은 봇의 시계로 12:30:01.100에 닿는다. 그때 봇은 이미 켜져 있다.
+    const until = "2026-12-24T12:30:01Z";
+    const near = "잠시 끄기가 끝나는 시각(2026-12-24 21:30:01 KST) 앞뒤 1분 안이라 자동 진단이 이미 다시 켜졌을 수 있다";
+    const past = "봇이 알린 끝나는 시각이 이미 지났다. 지금도 꺼져 있는지 모른다";
+    const again = "1분 뒤 다시 본다: homelab bot auto-diagnosis status --apply";
+    const cases: [string, string, string, string][] = [
+      ["-60초", "2026-12-24T12:29:01.100Z", near, again],
+      ["-0.2초", "2026-12-24T12:30:00.900Z", near, again],
+      ["0", "2026-12-24T12:30:01.100Z", near, again],
+      ["+59초", "2026-12-24T12:31:00.100Z", near, again],
+      ["+60초", "2026-12-24T12:31:01.100Z", past, CHECK],
+    ];
+    for (const [skew, now, message, next] of cases) {
+      const r = await runCli(["bot", "auto-diagnosis", "status", "--apply", "--json"], world(["status"], { stdout: line("auto-diagnosis status", "diagnosis_status", pausedTo(until)) }), clock(now));
+      expect([skew, r.code, r.json.status, r.json.body]).toEqual([skew, 1, "failed", undefined]);
+      expect([skew, r.json.error]).toEqual([skew, { message: `자동 진단 상태 보기: ${message} [until=${until}, exit 0]`, next }]);
     }
   });
 
-  test("끄기는 끝나는 시각이 요청한 기간과 맞을 때만 껐다고 한다(두 시계의 차이 1분과 봇이 버리는 1초까지 받는다)", async () => {
-    const cases: [string, boolean][] = [["2026-12-24T16:28:58Z", false], ["2026-12-24T16:28:59Z", true], ["2026-12-24T16:31:00Z", true], ["2026-12-24T16:31:01Z", false]];
-    for (const [until, fits] of cases) {
-      const r = await run(["off", "4h"], ["off", "4h"], { stdout: line("auto-diagnosis off", "diagnosis_paused", pausedTo(until)) });
-      expect([until, r.code]).toEqual([until, fits ? 0 : 1]);
-      if (!fits) expect(r.json.error).toEqual({ message: `자동 진단 잠시 끄기(4시간): 봇이 알린 끝나는 시각이 요청한 기간과 맞지 않는다. 바뀌었는지 모른다 [until=${until}, exit 0]`, next: CHECK });
+  test("상태 보기는 끝나는 시각이 1분보다 더 남았을 때만 꺼져 있다고 한다", async () => {
+    const status = (until: string, mode = "diagnose") => run(["status"], ["status"], { stdout: line("auto-diagnosis status", "diagnosis_status", pausedTo(until).replace("diagnose", mode)) });
+    const live = await status("2026-12-24T12:31:01Z");
+    expect([live.code, live.json.body]).toEqual([0, "자동 진단이 잠시 꺼져 있다\n2026-12-24 21:31:01 KST에 저절로 다시 켜진다"]);
+    const near = await status("2026-12-24T12:31:00Z");
+    expect([near.code, near.json.error.next]).toEqual([1, "1분 뒤 다시 본다: homelab bot auto-diagnosis status --apply"]);
+    const unused = await status("2026-12-24T12:31:00Z", "post");
+    expect([unused.code, unused.json.error.message]).toEqual([1, `자동 진단 상태 보기: 잠시 끄기가 끝나는 시각(2026-12-24 21:31:00 KST) 앞뒤 1분 안이라 이미 끝났을 수 있다. ${NOT_USED} [until=2026-12-24T12:31:00Z, exit 0]`]);
+  });
+
+  test("1분 끄기는 시계가 같거나 느리면 껐다고 하고, 받은 때에 이미 지난 시각이면 결과를 모른다고 한다", async () => {
+    // 봇은 자기 시계 12:29:01.900에 껐고(초 아래를 버려 12:30:01까지), 답은 봇의 시계로 12:29:02.100에 닿는다.
+    const until = "2026-12-24T12:30:01Z";
+    const cases: [string, string, boolean][] = [
+      ["-60초", "2026-12-24T12:28:02.100Z", true],
+      ["-0.2초", "2026-12-24T12:29:01.900Z", true],
+      ["0", "2026-12-24T12:29:02.100Z", true],
+      ["+59초", "2026-12-24T12:30:01.100Z", false],
+      ["+60초", "2026-12-24T12:30:02.100Z", false],
+      ["같은 때", until, false],
+    ];
+    for (const [skew, now, paused] of cases) {
+      const r = await runCli(["bot", "auto-diagnosis", "off", "1m", "--apply", "--json"], world(["off", "1m"], { stdout: line("auto-diagnosis off", "diagnosis_paused", pausedTo(until)) }), clock(now));
+      expect([skew, r.code, r.json.body]).toEqual([skew, paused ? 0 : 1, paused ? "자동 진단을 잠시 껐다\n2026-12-24 21:30:01 KST에 저절로 다시 켜진다" : undefined]);
+      if (!paused) expect([skew, r.json.error]).toEqual([skew, { message: `자동 진단 잠시 끄기(1분): 봇이 알린 끝나는 시각이 이미 지났다. 바뀌었는지 모른다 [until=${until}, exit 0]`, next: CHECK }]);
+    }
+  });
+
+  test("끄기는 끝나는 시각이 요청한 기간과 맞을 때만 껐다고 한다(두 시계의 차이 1분까지 받고, 봇처럼 초 아래를 버린다)", async () => {
+    const cases: [string, boolean][] = [["2026-12-24T16:28:59Z", false], ["2026-12-24T16:29:00Z", true], ["2026-12-24T16:31:00Z", true], ["2026-12-24T16:31:01Z", false]];
+    for (const now of [NOW, "2026-12-24T12:30:00.900Z"]) {
+      for (const [until, fits] of cases) {
+        const r = await runCli(["bot", "auto-diagnosis", "off", "4h", "--apply", "--json"], world(["off", "4h"], { stdout: line("auto-diagnosis off", "diagnosis_paused", pausedTo(until)) }), clock(now));
+        expect([now, until, r.code]).toEqual([now, until, fits ? 0 : 1]);
+        if (!fits) expect(r.json.error).toEqual({ message: `자동 진단 잠시 끄기(4시간): 봇이 알린 끝나는 시각이 요청한 기간과 맞지 않는다. 바뀌었는지 모른다 [until=${until}, exit 0]`, next: CHECK });
+      }
     }
   });
 
@@ -266,13 +299,14 @@ describe("bot auto-diagnosis", () => {
     const cases = [
       [old, "■  실패: 자동 진단 상태 보기\r\n│  이 이미지의 봇은 아직 이 명령을 모른다", "결과 usage, exit 64"],
       [[pods()], "■  실패: 자동 진단 상태 보기\r\n│  지금 쓸 수 있는 봇이 없다", "봇 게시 서버 파드 0개"],
+      [world(["status"], { stdout: line("auto-diagnosis status", "diagnosis_status", pausedTo("2026-12-24T12:30:01Z")) }), "■  실패: 자동 진단 상태 보기\r\n│  잠시 끄기가 끝나는 시각(2026-12-24 21:30:01 KST) 앞뒤 1분", "until=2026-12-24T12:30:01Z, exit 0"],
     ] as const;
     for (const [rules, text, detail] of cases) {
-      const r = await runCliTty(["bot", "auto-diagnosis", "status", "--apply"], [...rules]);
+      const r = await runCliTty(["bot", "auto-diagnosis", "status", "--apply"], [...rules], clock());
       expect(r.code).toBe(1);
       expect(r.screen).toContain(text);
       for (const noise of [...NOISE, "usage"]) expect([noise, r.screen.includes(noise)]).toEqual([noise, false]);
-      const v = await runCliTty(["bot", "auto-diagnosis", "status", "--apply", "--verbose"], [...rules]);
+      const v = await runCliTty(["bot", "auto-diagnosis", "status", "--apply", "--verbose"], [...rules], clock());
       expect(v.screen.replace(/\s+/g, " ")).toContain(detail);
     }
   });
@@ -301,20 +335,27 @@ describe("w.bot.autoDiagnosis", () => {
       }) as unknown as Exec;
       try {
         const r = botWrite(exec, k8s).autoDiagnosis(cmd, POD);
-        return r.state === "answered" ? r.state : r.why;
+        return r.state === "unreached" ? r.why : r.state;
       } finally {
         setSystemTime();
       }
     };
+    const status: BotDiagnosisCommand = { name: "auto-diagnosis", action: "status" };
+    const minute: BotDiagnosisCommand = { name: "auto-diagnosis", action: "off", duration: "1m" };
     const off: BotDiagnosisCommand = { name: "auto-diagnosis", action: "off", duration: "4h" };
     const got = [
-      answered({ name: "auto-diagnosis", action: "status" }, "diagnosis_status", "2026-12-24T12:30:40Z"),
-      answered({ name: "auto-diagnosis", action: "status" }, "diagnosis_status", "2026-12-24T12:30:41Z"),
+      answered(status, "diagnosis_status", "2026-12-24T12:29:40Z"),
+      answered(status, "diagnosis_status", "2026-12-24T12:29:41Z"),
+      answered(status, "diagnosis_status", "2026-12-24T12:31:40Z"),
+      answered(status, "diagnosis_status", "2026-12-24T12:31:41Z"),
+      answered(minute, "diagnosis_paused", "2026-12-24T12:30:40Z"),
+      answered(minute, "diagnosis_paused", "2026-12-24T12:30:41Z"),
       answered(off, "diagnosis_paused", "2026-12-24T16:28:59Z"),
+      answered(off, "diagnosis_paused", "2026-12-24T16:29:00Z"),
       answered(off, "diagnosis_paused", "2026-12-24T16:31:40Z"),
       answered(off, "diagnosis_paused", "2026-12-24T16:31:41Z"),
     ];
-    expect(got).toEqual(["expired", "answered", "answered", "answered", "wrong-until"]);
+    expect(got).toEqual(["expired", "ending", "ending", "answered", "expired", "answered", "wrong-until", "answered", "answered", "wrong-until"]);
   });
 
   test("계획 뒤에 봇이 사라지거나 둘이 되면 까닭을 갈라 내고 실행하지 않는다", () => {
