@@ -176,7 +176,7 @@ cluster:
   #   함정: 함께 켠 다른 실행기의 프로필 revision이 diagnosis.profileRevision과 다르면 olive 렌더가 멈춘다(감독은 기대 revision을 하나만 쓴다).
   # author: 코드 작성 실행기(platform/olive/values.yaml author). true면 올리브 차트가 그 실행기와 전용 출구 프록시, 모델 중계를 낸다.
   #   enabled·pki.enabled가 true일 때만 켠다. 따옴표 없는 true·false만 받는다(templates/cluster-check.yaml). 켜기 전 조건은 차트 값의 주석과
-  #   platform/olive/author-target.yaml에 있다. 이미지 digest나 중계 계정이 비면 olive 렌더가 멈춘다.
+  #   platform/olive/author-target.yaml에 있다. 이미지 digest, 중계 계정, 토큰 예산이 비거나 diagnosis가 꺼져 있으면 멈춘다.
   olive:
     enabled: true
     pki:

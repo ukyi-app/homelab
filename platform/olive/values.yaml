@@ -634,8 +634,13 @@ diagnosis:
 #     띄워 읽힌다. 먼저 넣으면 감독이 다시 뜰 때 모르는 대상(unknown_target)이라 등록표 전체를 거절하고 93으로 끝난다. 끌 때는 행을 먼저 지운다.
 #     "active": false로 남긴 행도 거절된다.
 #   image: ukyi-app/olive images/author/Containerfile의 빌드. digest가 비면 켠 렌더가 멈춘다. 사람 PR로만 바꾼다(위 image와 같은 이유).
+#   limits: 작성 실행 한 번의 한도. 감독만 env OLIVE_AUTHOR_*로 받는다(templates/_helpers.tpl olive.author.supervisorEnv). 하나라도 비면 켠 렌더가 멈춘다.
+#     assignDeadlineMs: 배정부터 실행의 기한까지(밀리초). 넘기면 실행기가 결과를 버린다. 작성 프로그램의 단계 상한을 더한 2400000보다 커야 하고
+#       아니면 멈춘다. 작업자 자리가 하나라 이 시간까지 진단도 기다린다.
+#     runTokens: 실행 하나의 토큰 예산. 관리자가 정한다. 감독은 장부에 적고 관리자 입력 하나의 예산 합 한도에 더한다. 함정: 도는 동안의 사용량은
+#       감독이 막지 않는다.
 #   profileRevision: 역할 프로필의 revision. 비면 진단의 판(diagnosis.profileRevision)을 쓴다. 감독은 기대 revision을 하나만 써서 진단과 다른 값을
-#     적으면 렌더가 멈춘다. 진단이 꺼진 클러스터에서만 적고, 그때 비면 멈춘다. 함정: 작성 이미지의 digest를 바꾸면 이 판도 올린다(CI image revision).
+#     적으면 렌더가 멈춘다. 함정: 작성 이미지의 digest를 바꾸면 이 판도 올린다(CI image revision).
 #   fetch.claude: init이 받는 고정 Claude Code. 값 셋(version·sha256·size)은 함께 바꾼다. 진단(diagnosis.fetch.claude)과 따로 두는 이유: 작성은
 #     이 판의 내장 샌드박스가 대리의 필터와 노드 프로필 안에서 도는 것까지 쟀다. 진단만 올린 판이 여기까지 따라오면 그 측정이 비게 된다.
 #   egress: 전용 출구 프록시. allowedDomains는 터널 문의 이름이다. 원본을 받는 이름 하나이고 CI가 글자로 본다. 모델 API와 배포처는 넣지 않는다
@@ -643,13 +648,15 @@ diagnosis:
 #   relay: 모델 중계. image는 platform/sandbox의 작업자와 같은 봇 이미지이고 그쪽과 같은 digest를 켜는 PR이 적는다(CI가 같은지 본다).
 #     account: 중계가 쥘 구독 토큰의 계정 별칭(Infisical /bot-accounts/<별칭>/CLAUDE_CODE_OAUTH_TOKEN). 어느 계정인지는 켤 때 정한다. 비면 멈춘다.
 #     model: 중계가 받는 모델 ID. 역할 프로그램이 쓰는 모델(ukyi-app/olive src/author/claude.ts AUTHOR_MODEL)과 다르면 모든 실행이 403이다.
-# 배정부터 기한까지의 시간은 감독이 정하고 이 차트에는 그 자리가 없다. 역할 프로그램의 단계 상한을 모두 더하면 35분이라 40분보다 길어야 한다.
 author:
   enabled: false
   image:
     repository: ghcr.io/ukyi-app/olive-author
     digest: ""
   profileRevision: ""
+  limits:
+    assignDeadlineMs: 2700000
+    runTokens: ""
   fetch:
     resources:
       requests:

@@ -1077,15 +1077,47 @@ true
 
 {{/*
 코드 작성 실행기(values.yaml author). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 실행기 줄은 olive.targets가 같은 값으로 켜고 끈다.
-두 문의 포트가 같으면 Envoy가 뜨지 못해 멈춘다. 나머지 빈 값은 그 값을 쓰는 자리의 required가 멈춘다.
+켬인데 아래가 맞지 않으면 렌더를 멈춘다. 나머지 빈 값은 그 값을 쓰는 자리의 required가 멈춘다.
+  - diagnosis.enabled: 감독은 진단이 이은 작업자 도구 위에만 작성을 더하고, 진단 없이 작성의 env를 받으면 91로 끝난다.
+  - 두 문의 포트가 다름: 같으면 Envoy가 뜨지 못한다.
 */}}
 {{- define "olive.author.enabled" -}}
 {{- $a := .Values.author -}}
 {{- if $a.enabled -}}
+{{- if not .Values.diagnosis.enabled -}}
+{{- fail "author.enabled needs diagnosis.enabled (the supervisor adds code changes only on top of the diagnosis tools and exits 91 without them)" -}}
+{{- end -}}
 {{- if eq (int $a.egress.port) (int $a.egress.releasePort) -}}
 {{- fail "author.egress.port and author.egress.releasePort must differ (two listeners of one Envoy)" -}}
 {{- end -}}
 true
+{{- end -}}
+{{- end }}
+
+{{/*
+감독의 작성 env 둘(values.yaml author.limits). 받는 값: root. 끔이면 빈 결과다. 감독은 하나만 있거나 아래가 어긋나면 91로 끝난다
+(ukyi-app/olive src/supervisor/runtime/author-assign.ts, src/main/supervisor.ts). 그때 대화까지 멈추므로 렌더에서 먼저 멈춘다.
+  - 대상: 감독은 대상 표에서 id author를 글자로 찾는다. 그 줄의 roles에 작성이 있는지는 olive.targets가 role로 본다.
+  - 기한: 작성 프로그램의 단계 상한을 더한 40분보다 길어야 한다. 꼴(1~9자리 양의 정수)은 values.schema.json이 본다.
+  - 진단이 켜져 있음은 olive.author.enabled가, 작성의 기대 프로필이 진단과 같음은 olive.diagnosis.supervisorEnv가 본다.
+함정: 숫자는 olive.diagnosis.supervisorEnv와 같은 이유로 int64와 %d로 적는다.
+*/}}
+{{- define "olive.author.supervisorEnv" -}}
+{{- if include "olive.author.enabled" . -}}
+{{- $l := .Values.author.limits -}}
+{{- $t := include "olive.authorTarget" . | fromYaml -}}
+{{- if ne (toString $t.id) "author" -}}
+{{- fail (printf "author.enabled needs the target id author, got %s (the supervisor exits 91)" (toString $t.id)) -}}
+{{- end -}}
+{{- $deadline := required "author.limits.assignDeadlineMs is required when author.enabled is true (milliseconds from assignment to the run deadline)" $l.assignDeadlineMs -}}
+{{- $tokens := required "author.limits.runTokens is required when author.enabled is true (token budget of one author run; an administrator decides it)" $l.runTokens -}}
+{{- if le (int64 $deadline) 2400000 -}}
+{{- fail "author.limits.assignDeadlineMs must be greater than 2400000 (the step limits of the author program; the supervisor exits 91)" -}}
+{{- end -}}
+- name: OLIVE_AUTHOR_ASSIGN_DEADLINE_MS
+  value: {{ printf "%d" (int64 $deadline) | quote }}
+- name: OLIVE_AUTHOR_RUN_TOKENS
+  value: {{ printf "%d" (int64 $tokens) | quote }}
 {{- end -}}
 {{- end }}
 
@@ -1118,9 +1150,7 @@ true
 */}}
 {{- define "olive.author.profile" -}}
 {{- $a := .Values.author -}}
-{{- $revision := $a.profileRevision -}}
-{{- if and (not $revision) .Values.diagnosis.enabled }}{{ $revision = .Values.diagnosis.profileRevision }}{{ end -}}
-{{- $revision = required "author.profileRevision is required when author.enabled is true and diagnosis.enabled is false" $revision -}}
+{{- $revision := $a.profileRevision | default .Values.diagnosis.profileRevision -}}
 {{- $env := dict "OLIVE_AUTHOR_AUTH" "subscription" "OLIVE_MODEL_RELAY_URL" (printf "http://%s:%d" $a.relay.clusterIP (int $a.relay.port)) "HTTPS_PROXY" (printf "http://%s:%d" $a.egress.clusterIP (int $a.egress.port)) -}}
 {{- $argv := list (printf "%s/claude" (include "olive.author.claudeDir" .)) (include "olive.author.workDir" .) (include "olive.agentLinkDir" .) -}}
 {{- toYaml (dict "revision" $revision "program" "/opt/olive/olive-author" "argv" $argv "cwd" "/tmp" "env" $env "credentialEnv" "CLAUDE_CODE_OAUTH_TOKEN" "stdin" "brief" "artifact" "bytes") -}}

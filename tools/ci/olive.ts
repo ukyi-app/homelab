@@ -2088,6 +2088,7 @@ function clusterWiringTests(base: OliveInput): string[] {
 //     (줄 수와 스위치의 짝은 olive-session-pod도 본다).
 //     장부 사본(ledgerCopy.enabled)이면 OLIVE_LEDGER_COPY_NAMESPACE(= 사본 ns)가 더해지고, 끔이면 없어야 한다(감독은 있을 때만 사본을 내준다).
 //     진단(diagnosis.enabled)이면 OLIVE_DIAGNOSIS_* 일곱(DIAGNOSIS_ENV_VALUES)이 더해지고, 끔이면 없어야 한다(감독은 일부만 있으면 91이다).
+//     작성(author.enabled)의 OLIVE_AUTHOR_* 둘(AUTHOR_ENV_VALUES)도 같다.
 //   마운트: 목록 전체가 표와 같다. 항목의 칸은 name·mountPath·readOnly(생략은 false)뿐이고 subPath는 결과 마운트의 results만 받는다
 //     (subPathExpr 등은 폴더 자리를 파일 하나로 바꾸거나 필수 파일을 가린다).
 //   볼륨: 이름마다 하나이고 내용이 표와 같다. Secret 모드는 십진 288(0440, fsGroup 65532로 읽는다), 신뢰 ConfigMap은 292(0444).
@@ -2128,7 +2129,7 @@ const CI_TRUST_PEM = "-----BEGIN CERTIFICATE-----\nY2ktdHJ1c3QtYnVuZGxl\n-----EN
 const SUP_MOUNT_KEYS = ["name", "mountPath", "readOnly", "subPath"];
 const SUP_INIT_KEYS = ["name", "image", "command", "env", "securityContext", "resources", "volumeMounts"];
 const SUP_INIT_SECURITY = { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } };
-type SupValues = { registryKey: unknown; environment: unknown; ledgerDir: unknown; account: unknown; accountKey: unknown; accountRevision: unknown; signingKey: unknown; pki: boolean; trust: boolean; tlsSecret: unknown; externalSecrets: boolean; test: Record<TestKey, unknown>; frontDoor: { live: boolean; namespace: unknown; v2Key: unknown }; sessionTarget: boolean; workerExecutors: unknown; author: boolean; ledgerCopy: boolean; diagnosis: Record<string, string> | undefined };
+type SupValues = { registryKey: unknown; environment: unknown; ledgerDir: unknown; account: unknown; accountKey: unknown; accountRevision: unknown; signingKey: unknown; pki: boolean; trust: boolean; tlsSecret: unknown; externalSecrets: boolean; test: Record<TestKey, unknown>; frontDoor: { live: boolean; namespace: unknown; v2Key: unknown }; sessionTarget: boolean; workerExecutors: unknown; author: Record<string, string> | undefined; ledgerCopy: boolean; diagnosis: Record<string, string> | undefined };
 // 렌더(출처)에 넣은 값을 Helm처럼 겹쳐 읽는다. 차트 ci 렌더는 values.yaml + ci 파일, root 렌더는 values.yaml + Application의
 // valueFiles·valuesObject + RENDER_FILL(빈 칸만). variant는 Application을 읽을 root 렌더(기본은 켠 root 렌더 FORCED)다. 실제·강제 렌더를
 // 함께 도는 검사는 지금 보는 렌더를 넘긴다(두 렌더의 Application 값이 다를 수 있다). 그 렌더에 소유 Application이 없으면 undefined다
@@ -2136,7 +2137,7 @@ type SupValues = { registryKey: unknown; environment: unknown; ledgerDir: unknow
 type RenderValues = { get: (p: string) => unknown; layers: unknown[]; cluster?: string };
 function renderValues(origin: string, deployed: Record<string, Doc[]>, variant: string = FORCED): RenderValues | undefined {
   let layers: unknown[];
-  let fill: Record<string, string> = {};
+  let fill: Record<string, string | number> = {};
   let cluster: string | undefined;
   const m = origin.match(/^chart:olive\/(ci\/.+)$/);
   if (m) layers = [...chartLayer(), ...valueLayers(`${OLIVE_CHART}/${m[1]}`)];
@@ -2166,6 +2167,8 @@ const DIAGNOSIS_ENV_VALUES = {
   OLIVE_DIAGNOSIS_REQUEST_TOKENS: "diagnosis.limits.requestTokens",
   OLIVE_DIAGNOSIS_BRIEF_PROFILE: "diagnosis.profileRevision",
 };
+// 작성을 켠 렌더(author.enabled)의 감독 env 둘과 그 값이 나오는 자리(templates/_helpers.tpl olive.author.supervisorEnv).
+const AUTHOR_ENV_VALUES = { OLIVE_AUTHOR_ASSIGN_DEADLINE_MS: "author.limits.assignDeadlineMs", OLIVE_AUTHOR_RUN_TOKENS: "author.limits.runTokens" };
 // 감독 표에 쓰는 이 렌더의 값.
 function supervisorValues(origin: string, deployed: Record<string, Doc[]>, keySwitch: Record<string, boolean>): SupValues | undefined {
   const rv = renderValues(origin, deployed);
@@ -2191,7 +2194,7 @@ function supervisorValues(origin: string, deployed: Record<string, Doc[]>, keySw
     frontDoor: { live: on(get("frontDoor.live")), namespace: get("frontDoor.namespace"), v2Key: get("supervisor.v2SigningKey.key") },
     sessionTarget: get("session.supervisorTarget") === true,
     workerExecutors: get("workerExecutors.enabled"),
-    author: get("author.enabled") === true,
+    author: get("author.enabled") === true ? Object.fromEntries(Object.entries(AUTHOR_ENV_VALUES).map(([name, path]) => [name, String(get(path))])) : undefined,
     ledgerCopy: on(get("ledgerCopy.enabled")),
     diagnosis: get("diagnosis.enabled") === true ? Object.fromEntries(Object.entries(DIAGNOSIS_ENV_VALUES).map(([name, path]) => [name, String(get(path))])) : undefined,
   };
@@ -2223,6 +2226,8 @@ function supervisorTable(v: SupValues) {
     ...(v.ledgerCopy ? { OLIVE_LEDGER_COPY_NAMESPACE: undefined } : {}),
     // 감독이 받는 꼴과 서로의 짝은 olive-diagnosis가 본다.
     ...v.diagnosis,
+    // 감독이 받는 꼴은 olive-author가 본다.
+    ...v.author,
   };
   const mounts: Record<string, unknown>[] = [
     { name: "ledger", mountPath: ledgerDir, readOnly: false },
@@ -2334,7 +2339,7 @@ function checkSupervisorEnv(targets: Target[], charts: Record<string, Doc[]>, de
     // 시험 값 둘은 켤 때만 있고 olive-test-values가 본다. 이름의 대소문자 변형은 여기서 표 밖으로 걸린다.
     const extraEnv = [...new Set(envNames.filter((n) => !wantNames.includes(n) && !TEST_ENV_NAMES.includes(n)))];
     if (missingEnv.length > 0 || extraEnv.length > 0) {
-      push(`env 이름이 감독 표(진입점 필수 열한 개와 배정 값 OLIVE_ACCOUNT_NAME·OLIVE_PROFILE_REVISIONS, 계정 판이 있으면 OLIVE_ACCOUNT_REVISION, 현관 켬이면 실제 현관 넷, 장부 사본 켬이면 OLIVE_LEDGER_COPY_NAMESPACE, 진단 켬이면 OLIVE_DIAGNOSIS_* 일곱. 시험 값 둘 제외)와 다르다: 빠짐 ${JSON.stringify(missingEnv)}, 표 밖 ${JSON.stringify(extraEnv)}`);
+      push(`env 이름이 감독 표(진입점 필수 열한 개와 배정 값 OLIVE_ACCOUNT_NAME·OLIVE_PROFILE_REVISIONS, 계정 판이 있으면 OLIVE_ACCOUNT_REVISION, 현관 켬이면 실제 현관 넷, 장부 사본 켬이면 OLIVE_LEDGER_COPY_NAMESPACE, 진단 켬이면 OLIVE_DIAGNOSIS_* 일곱, 작성 켬이면 OLIVE_AUTHOR_* 둘. 시험 값 둘 제외)와 다르다: 빠짐 ${JSON.stringify(missingEnv)}, 표 밖 ${JSON.stringify(extraEnv)}`);
     }
     for (const [name, wantValue] of Object.entries(want.env)) {
       const list = envOf(c, name);
@@ -5053,6 +5058,8 @@ function fetchScriptTests(script: string): string[] {
 //   - 끈 렌더에는 ns 셋(실행기, 출구 프록시, 중계)과 중계 store가 하나도 없다. 실행기 ns의 나머지 종류는 olive-chart-targets가 본다.
 //   - 실행기 ns의 egress는 감독, 출구 프록시의 두 문, 중계뿐이고 방화벽이 여는 주소는 그 Service들의 주소다.
 //   - 중계 ns에는 표의 문서만 둔다. 중계는 부르는 쪽을 확인하지 않아 수신 정책이 자격을 쓸 수 있는 파드를 정하고, ExternalSecret은 구독 토큰 하나만 옮긴다.
+//   - 감독은 작성 env의 기한이 AUTHOR_DEADLINE_MIN_MS 이하이거나 꼴이 틀리거나 진단 env가 없으면 91로 끝난다(ukyi-app/olive
+//     src/supervisor/runtime/author-assign.ts). 이름이 빠진 것과 값 파일과의 차이, 대상 표는 olive-supervisor-env가 본다.
 //   - 실제 클러스터에서 켜려면 그 줄이 targets.yaml에 있어야 한다. 정지 명령과 경보는 그 파일만 읽는다.
 // 파드의 보안 조합은 policy.ts checkOliveAuthorPod, 컨테이너·볼륨 표는 olive-executor-split(AUTHOR_CONTAINERS·AUTHOR_VOLUMES)이 본다.
 const AUTHOR_RULE = "olive-author";
@@ -5079,6 +5086,18 @@ const AUTHOR_PROFILE = {
   stdin: "brief",
   artifact: "bytes",
 };
+const AUTHOR_DEADLINE_MIN_MS = 2_400_000;
+function authorEnvProblems(ctr: any): string[] {
+  const out: string[] = [];
+  for (const name of Object.keys(AUTHOR_ENV_VALUES)) {
+    const v = plainOne(envOf(ctr, name));
+    if (v === undefined) continue;
+    if (!/^[1-9][0-9]{0,8}$/.test(v)) out.push(`${name}(${show(v)})가 1~9자리 양의 정수가 아니다`);
+    else if (name === "OLIVE_AUTHOR_ASSIGN_DEADLINE_MS" && Number(v) <= AUTHOR_DEADLINE_MIN_MS) out.push(`배정 기한(${v})이 작성 프로그램의 단계 상한 ${AUTHOR_DEADLINE_MIN_MS}보다 길지 않다`);
+  }
+  if (Object.keys(DIAGNOSIS_ENV_VALUES).every((name) => envOf(ctr, name).length === 0)) out.push("작성을 켠 감독에 진단 env(OLIVE_DIAGNOSIS_*)가 없다. 감독이 91로 끝난다");
+  return out;
+}
 const authorClusterValue = (c: string) => getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.olive.author");
 const sandboxBotImage = () => getPath(loadValues(readText(`${SANDBOX_CHART}/values.yaml`)), "task.image");
 
@@ -5125,6 +5144,11 @@ export function checkAuthor(
     else if (!stopTargets.some((x) => isAuthor(x) && x.namespace === t.namespace && x.stop === true)) {
       push(u.where, `작성 실행기를 켰는데 ${OLIVE_TARGETS_FILE}에 그 줄이 없다. 정지 명령과 경보가 이 파드를 모른다. ${OLIVE_CHART}/author-target.yaml의 줄을 옮긴다`);
     }
+
+    // 감독 env. 감독 Deployment가 없거나 거듭되면 olive-chart-targets·olive-executor-split이 낸다.
+    const supDep = u.olive.find((d) => d.obj.kind === "Deployment" && nsOf(d) === sup.namespace && d.obj.metadata?.name === sup.deployment);
+    const supCtr = (podSpec(supDep?.obj ?? {})?.containers ?? []).find((c: any) => c?.name === SUPERVISOR_CONTAINER);
+    if (supDep && supCtr) for (const m of authorEnvProblems(supCtr)) push(`${id(supDep)} container ${SUPERVISOR_CONTAINER}`, m);
 
     // 출구 프록시.
     const svc = proxy.find((d) => d.obj.kind === "Service");
@@ -5258,6 +5282,8 @@ function authorTests(base: OliveInput): string[] {
     change(p);
     cm.data["profile.json"] = JSON.stringify(p);
   };
+  const supervisor = (i: OliveInput) => pick(i, "Deployment", "olive-control", "supervisor").spec.template.spec.containers.find((c: any) => c.name === SUPERVISOR_CONTAINER);
+  const supEnv = (i: OliveInput, name: string) => supervisor(i).env.find((e: any) => e.name === name);
   const cases: [string, (i: OliveInput) => void, string][] = [
     ["터널 문에 모델 API 이름", (i) => { const cm = pick(i, "ConfigMap", "olive-author-egress", "author-egress"); cm.data["envoy.yaml"] = cm.data["envoy.yaml"].replaceAll("codeload.github.com", "api.anthropic.com"); }, "허용 이름"],
     ["실행기 ns에 DNS", (i) => { pick(i, "NetworkPolicy", "olive-author", "executor-to-author").spec.egress.push({ to: [peer("kube-system", { "k8s-app": "kube-dns" })], ports: [{ protocol: "UDP", port: 53 }] }); }, "의 egress가 감독, 출구 프록시의 두 문, 모델 중계가 아니다"],
@@ -5275,6 +5301,9 @@ function authorTests(base: OliveInput): string[] {
     ["작업 볼륨이 /tmp 아래", (i) => { role(i).volumeMounts.find((m: any) => m.name === "role-work").mountPath = "/tmp/work"; }, "/tmp"],
     ["작업 볼륨이 메모리", (i) => { pod(i).volumes.find((v: any) => v.name === "role-work").emptyDir.medium = "Memory"; }, "볼륨 role-work이 표의 디스크 emptyDir"],
     ["ns가 restricted가 아닌 다른 ns로 번짐", (i) => { pick(i, "Namespace", "", "olive-diagnosis").metadata.labels["pod-security.kubernetes.io/enforce"] = "privileged"; }, "olive-diagnosis에 pod-security.kubernetes.io/enforce: restricted가 없다"],
+    ["작성 배정의 기한이 40분", (i) => { supEnv(i, "OLIVE_AUTHOR_ASSIGN_DEADLINE_MS").value = "2400000"; }, "배정 기한(2400000)이 작성 프로그램의 단계 상한 2400000보다 길지 않다"],
+    ["작성 예산이 지수 꼴", (i) => { supEnv(i, "OLIVE_AUTHOR_RUN_TOKENS").value = "1.5e+06"; }, 'OLIVE_AUTHOR_RUN_TOKENS("1.5e+06")가 1~9자리 양의 정수가 아니다'],
+    ["작성을 켠 감독에 진단 env가 없음", (i) => { const c = supervisor(i); c.env = c.env.filter((e: any) => !e.name.startsWith("OLIVE_DIAGNOSIS_")); }, "진단 env(OLIVE_DIAGNOSIS_*)가 없다"],
     ["작성 ns의 warn이 느슨함", (i) => { pick(i, "Namespace", "", "olive-author").metadata.labels["pod-security.kubernetes.io/warn"] = "privileged"; }, "작성 실행기 네임스페이스"],
   ];
   for (const [name, mutate, match] of cases) {
@@ -5299,10 +5328,10 @@ function authorTests(base: OliveInput): string[] {
   const [off, without] = [chart("author", "off", { author: { enabled: false } }), chart("diagnosis", "without", {})];
   if (!off.ok || !without.ok || off.out !== without.out) bad.push("ci/author.yaml에서 author.enabled만 끈 렌더가 작성 값이 없는 ci/diagnosis.yaml 렌더와 다르다(스위치 밖에 남은 문서나 두 ci 값의 다른 칸)");
   // ci/author.yaml과 다른 판·정책 판이어야 helper가 입력을 버리고 고정 값을 내는 것을 가려낸다.
-  const aloneValues = { author: { profileRevision: "ci-alone" }, policy: { revision: "2026-11-24.1_a" }, workerExecutors: { enabled: false }, diagnosis: { enabled: false }, observationRelay: { enabled: false } };
+  const aloneValues = { author: { profileRevision: "ci-alone" }, policy: { revision: "2026-11-24.1_a" }, workerExecutors: { enabled: ["diagnosis"] }, diagnosis: { profileRevision: "ci-alone" } };
   const alone = chart("author", "alone", aloneValues);
-  if (!alone.ok || !alone.out.includes("namespace: olive-author\n") || alone.out.includes("namespace: olive-reader\n")) bad.push(`작성 실행기만 켠 렌더가 다른 실행기에 기댄다: ${alone.ok ? "문서가 다름" : alone.out.trim().slice(0, 400)}`);
-  // 단계 image revision이 값에서 읽는 판(authorRevision)은 차트 helper의 사본이다. 진단을 켠 렌더, 끈 렌더, 차트가 멈추는 값(아래 no-revision)에서 견준다.
+  if (!alone.ok || !alone.out.includes("namespace: olive-author\n") || alone.out.includes("namespace: olive-reader\n")) bad.push(`작성과 진단만 켠 렌더가 다른 실행기에 기댄다: ${alone.ok ? "문서가 다름" : alone.out.trim().slice(0, 400)}`);
+  // 단계 image revision이 값에서 읽는 판(authorRevision)은 차트 helper의 사본이다. 판을 비운 렌더, 적은 렌더, 차트가 멈추는 값(아래 no-diagnosis)에서 견준다.
   const values = mergeValues(loadValues(readText(`${OLIVE_CHART}/values.yaml`)), loadValues(readText(`${OLIVE_CHART}/ci/author.yaml`)));
   if (alone.ok) {
     const docs = parseAll(alone.out);
@@ -5320,11 +5349,16 @@ function authorTests(base: OliveInput): string[] {
     }
   }
   // 켜는 PR이 values.yaml의 빈 칸을 채운 뒤에도 같은 까닭으로 멈추게, 보려는 칸을 여기서 비운다.
-  const noRevision = { author: { profileRevision: "" }, workerExecutors: { enabled: false }, diagnosis: { enabled: false }, observationRelay: { enabled: false } };
+  const noDiagnosis = { author: { profileRevision: "" }, workerExecutors: { enabled: false }, diagnosis: { enabled: false }, observationRelay: { enabled: false } };
   const stops: [string, unknown, string][] = [
     ["no-digest", { author: { image: { digest: "" } } }, "author.image.digest is required when author.enabled is true"],
     ["tag", { author: { image: { digest: "latest" } } }, "/author/image/digest"],
-    ["no-revision", noRevision, "author.profileRevision is required when author.enabled is true and diagnosis.enabled is false"],
+    ["no-diagnosis", noDiagnosis, "author.enabled needs diagnosis.enabled"],
+    ["no-run-tokens", { author: { limits: { runTokens: "" } } }, "author.limits.runTokens is required when author.enabled is true"],
+    ["no-deadline", { author: { limits: { assignDeadlineMs: "" } } }, "author.limits.assignDeadlineMs is required when author.enabled is true"],
+    ["deadline-short", { author: { limits: { assignDeadlineMs: 2400000 } } }, "author.limits.assignDeadlineMs must be greater than 2400000"],
+    ["tokens-zero", { author: { limits: { runTokens: 0 } } }, "/author/limits/runTokens"],
+    ["tokens-ten-digits", { author: { limits: { runTokens: 1000000000 } } }, "/author/limits/runTokens"],
     ["other-revision", { author: { profileRevision: "other-1" } }, "roleProfiles.code_author.revision is other-1 but diagnosis.profileRevision is ci-profile"],
     ["no-relay-digest", { author: { relay: { image: { digest: "" } } } }, "author.relay.image.digest is required when author.enabled is true"],
     ["no-account", { author: { relay: { account: "" } } }, "author.relay.account is required when author.enabled is true"],
@@ -5335,19 +5369,34 @@ function authorTests(base: OliveInput): string[] {
     const r = chart("author", name, overlay);
     if (r.ok || !r.out.includes(match)) bad.push(`${name}: 차트 렌더가 "${match}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 400)}`);
   }
-  const none = authorRevision(mergeValues(values, noRevision));
-  if (none !== undefined) bad.push(`no-revision: 차트가 멈추는 값인데 authorRevision이 판 ${show(none)}를 냈다`);
+  const none = authorRevision(mergeValues(values, noDiagnosis));
+  if (none !== undefined) bad.push(`no-diagnosis: 차트가 멈추는 값인데 authorRevision이 판 ${show(none)}를 냈다`);
+  // 경계는 렌더되고, 백만 이상의 수도 감독이 받는 십진 글자로 나온다.
+  const edge = chart("author", "edge", { author: { limits: { assignDeadlineMs: 2400001, runTokens: 1500000 } } });
+  const edgeCtr = parseAll(edge.ok ? edge.out : "").find((o: any) => o?.kind === "Deployment" && o.metadata?.name === "supervisor")?.spec?.template?.spec?.containers?.[0];
+  const edgeGot = ["OLIVE_AUTHOR_ASSIGN_DEADLINE_MS", "OLIVE_AUTHOR_RUN_TOKENS"].map((n) => plainOne(envOf(edgeCtr, n)));
+  if (!same(edgeGot, ["2400001", "1500000"])) bad.push(`경계의 한도로 켠 렌더의 감독 env가 다르다: ${edge.ok ? show(edgeGot) : edge.out.trim().slice(0, 400)}`);
+  // 감독은 대상 표에서 id author를 글자로 찾는다. 그 줄은 켜는 PR이 author-target.yaml에서 targets.yaml로 옮긴다.
+  const moved = join(tempDir("olive-author-target"), "olive");
+  cpSync(join(ROOT, OLIVE_CHART), moved, { recursive: true });
+  const [rowFile, rowId] = existsSync(join(moved, "author-target.yaml")) ? ["author-target.yaml", "  id: author\n"] : ["targets.yaml", "  - id: author\n"];
+  const row = readFileSync(join(moved, rowFile), "utf8");
+  if (row.split(rowId).length !== 2) bad.push(`${rowFile}에서 작성 대상의 id 줄을 하나 찾지 못했다`);
+  writeFileSync(join(moved, rowFile), row.replace(rowId, () => rowId.replace("author", "coder")));
+  const coder = join(dir, "coder.json");
+  writeFileSync(coder, JSON.stringify({ executors: { coder: getPath(values, "executors.author") } }));
+  const renamed = helmTemplate("olive", moved, "olive-control", [`${OLIVE_CHART}/ci/author.yaml`, coder]);
+  if (renamed.ok || !renamed.out.includes("author.enabled needs the target id author, got coder")) bad.push(`작성 대상의 id가 다른 차트가 멈추지 않았다: ${renamed.ok ? "렌더됨" : renamed.out.trim().slice(0, 400)}`);
 
   // root 배선: 클러스터 값 하나로 켜지고, 줄을 targets.yaml로 옮기지 않으면 막힌다.
   const fill = renderFill() as Record<string, any>;
   fill[OLIVE_CHART].author.relay.image.digest = String(sandboxBotImage()).split("@")[1];
-  // 진단이 꺼진 렌더에만 쓴다. 진단을 켠 클러스터에 이 판을 채우면 진단의 판과 달라 차트가 멈춘다.
-  const aloneFill = structuredClone(fill);
-  aloneFill[OLIVE_CHART].author.profileRevision = "ci-author-alone";
   // 다른 시험은 작성을 끈 바탕(authorOffBase)에서 돈다. 켠 렌더에서만 드러나는 짝을 여기서 하나씩 깬다.
   const inAuthor = (d: Doc, kind: string) => d.obj.kind === kind && nsOf(d) === "olive-author";
-  const supervisorEnv = (docs: Doc[], own: (d: Doc) => boolean, name: string) =>
-    envOf((podSpec(docs.find((d) => own(d) && d.obj.kind === "Deployment" && nsOf(d) === "olive-control" && d.obj.metadata?.name === "supervisor")?.obj)?.containers ?? []).find((x: any) => x?.name === SUPERVISOR_CONTAINER), name)[0];
+  const containerOf = (docs: Doc[], own: (d: Doc) => boolean, ns: string, name: string, container: string) =>
+    (podSpec(docs.find((d) => own(d) && d.obj.kind === "Deployment" && nsOf(d) === ns && d.obj.metadata?.name === name)?.obj)?.containers ?? []).find((x: any) => x?.name === container);
+  const supervisorOf = (docs: Doc[], own: (d: Doc) => boolean) => containerOf(docs, own, "olive-control", "supervisor", SUPERVISOR_CONTAINER);
+  const supervisorEnv = (docs: Doc[], own: (d: Doc) => boolean, name: string) => envOf(supervisorOf(docs, own), name)[0];
   const rootCases: [string, (docs: Doc[], own: (d: Doc) => boolean, c: string) => boolean, [string, string][]][] = [
     [
       "중계의 구독 토큰 ExternalSecret을 작성 ns에 복사",
@@ -5419,6 +5468,16 @@ function authorTests(base: OliveInput): string[] {
       },
       [["olive-supervisor-env", "OLIVE_TARGETS"]],
     ],
+    [
+      "감독의 작성 env 하나가 없음",
+      (docs, own) => {
+        const env = supervisorOf(docs, own)?.env;
+        const at = Array.isArray(env) ? env.findIndex((e: any) => e?.name === "OLIVE_AUTHOR_RUN_TOKENS") : -1;
+        if (at >= 0) env.splice(at, 1);
+        return at >= 0;
+      },
+      [["olive-supervisor-env", '빠짐 ["OLIVE_AUTHOR_RUN_TOKENS"]']],
+    ],
   ];
   bad.push(...imageOverrideTests(base, true).map((m) => `작성 실행기까지 켠 vm: ${m}`));
   for (const c of clusterNames()) {
@@ -5451,14 +5510,22 @@ function authorTests(base: OliveInput): string[] {
       const hits = checked(r.docs, docs);
       if (hits.length !== want.length || !want.every(([rule, m]) => hits.filter((v) => v.rule === rule && v.message.includes(m)).length === 1)) bad.push(`${label} ${name}: 기대 ${JSON.stringify(want)}, 실제 ${JSON.stringify(hits.map(fmt))}`);
     }
-    // 작성을 켠 채 다른 스위치를 끄는 PR. 다른 스위치의 클러스터 값 짝은 값 파일과 달라 뺀다.
-    for (const [name, cluster, filled] of [
-      ["진단과 작업자 실행기를 끄고 작성만 켬", { olive: { ...olive, diagnosis: false, workerExecutors: false, observationRelay: false } }, aloneFill],
-      ["복구 스위치를 끔", { olive, restore: { externalSecrets: false } }, fill],
-    ] as [string, NonNullable<RootOverlay["cluster"]>, typeof fill][]) {
-      const v = renderAll({ ...authorOffOptions(base), clusterOverlay: { [c]: { cluster } }, fill: filled });
+    // 작성을 켠 채 다른 스위치를 바꾸는 PR. 다른 스위치의 클러스터 값 짝은 값 파일과 달라 뺀다.
+    for (const [name, cluster] of [
+      ["작업자 실행기는 진단만 켬", { olive: { ...olive, workerExecutors: ["diagnosis"] } }],
+      ["복구 스위치를 끔", { olive, restore: { externalSecrets: false } }],
+    ] as [string, NonNullable<RootOverlay["cluster"]>][]) {
+      const v = renderAll({ ...authorOffOptions(base), clusterOverlay: { [c]: { cluster } }, fill });
       const hits = v.violations.length > 0 ? v.violations : checked(v.docs).filter((x) => x.rule === AUTHOR_RULE || !isClusterValuePair(x));
       if (hits.length > 0) bad.push(`${label} ${name}: 위반이 없어야 한다: ${hits.map(fmt).join("; ")}`);
+    }
+    for (const [name, over, match] of [
+      ["no-diagnosis", { ...olive, diagnosis: false }, "cluster.olive.author는 cluster.olive.diagnosis가 true일 때만 켠다"],
+    ] as const) {
+      const f = join(dir, `root-${c}-${name}.json`);
+      writeFileSync(f, JSON.stringify({ cluster: { olive: over } }));
+      const v = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, f]);
+      if (v.ok || !v.out.includes(match)) bad.push(`${c} ${name}: root 렌더가 "${match}"로 멈추지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
     }
     const unmoved = checkAuthor(targets, base.charts, { [REAL]: r.docs, [FORCED]: r.docs }, undefined, on, targets.filter((x) => !isAuthor(x)));
     if (unmoved.length === 0 || !unmoved.every((v) => v.message.includes("정지 명령과 경보가 이 파드를 모른다"))) bad.push(`${label}: 정지 대상에 없는 것을 거절하지 않았다(${unmoved.map(fmt).join("; ") || "통과"})`);
@@ -6028,13 +6095,14 @@ export function checkOliveIsolation(docs: Doc[], raw: any = readOliveRows(), hos
 // 실제 값을 넣으면 그 값이 남는다. replicas·대상 켜짐(targets.yaml, executors, enabled)에 닿는 키는 두지 않는다.
 // 값은 platform/olive/ci/enabled.yaml과 같은 가짜다(세션 칸은 ci/session.yaml, 진단 이미지는 ci/diagnosis.yaml과 같다). 세션 칸은 세션 파드를 켠 렌더(sessionSwitchTests, 값 파일에서
 // 세션을 켠 클러스터)에만 쓰인다. 실제 배포 렌더(render 단계)는 채우지 않아, 본체 이미지 없이 세션을 켠 값은 거기서 멈춘다.
-const RENDER_FILL: Record<string, Record<string, string>> = {
+const RENDER_FILL: Record<string, Record<string, string | number>> = {
   [OLIVE_CHART]: {
     "image.digest": `sha256:${"0".repeat(64)}`,
     "diagnosis.image.digest": `sha256:${"5".repeat(64)}`,
     "author.image.digest": `sha256:${"6".repeat(64)}`,
     "author.relay.image.digest": `sha256:${"7".repeat(64)}`,
     "author.relay.account": "ci-author-account",
+    "author.limits.runTokens": 150000,
     "session.profileRevision": "ci-session-profile",
     "session.body.image.repository": "example.invalid/olive-body",
     "session.body.image.digest": `sha256:${"2".repeat(64)}`,
