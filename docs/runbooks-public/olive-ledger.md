@@ -230,7 +230,7 @@ kubectl -n olive-session get deploy,pods
    ```
 
    이미 Ready·`SecretSynced`인 상태에서 바꾸므로 상태만 보면 지난 동기화를 이번 것으로 오인한다([rotate.md](rotate.md) 1절 4번과 같은 함정). `refreshTime`이 바꾼 시각 뒤이고 사유가 `SecretSynced`일 때까지 마지막 줄을 다시 본다. `SecretSyncedError`면 Secret은 옛 판 그대로다. Infisical의 경로와 키 이름을 바로잡고 다시 동기화한다.
-4. **감독 켜기:** 3번의 동기화 확인이 끝난 뒤, 실행기를 띄운 채 `homelab olive start --only supervisor`로 계획을 보고 `homelab olive start --only supervisor --apply`로 감독만 켠다. 플래그 없는 `homelab olive start --apply`는 설치된 CLI에 든 `targets.yaml`의 `start: true` 대상을 모두 켠다: 2번에서 세션 파드를 이미 띄웠으면 그것은 쓰지 않고 감독만 쓰지만, 띄우지 않았으면 세션 파드도 함께 떠 새 저장소를 만든다. 그때 등록표의 세션 줄은 비활성이거나 없어 감독은 그 실행기를 받지 않고 접수도 그 때문에 닫히지 않는다([olive-session.md](olive-session.md) 3절 "함께 켜면"). 실행기의 재접속 간격은 최대 15초(D-197, 올리브 저장소 README "세션 실행기 진입점"의 다시 붙기 정책)라 감독의 첫 25초 기다림 안에 붙는다. 그 사이 감독이 접수를 닫았어도 빠졌던 실행기가 다시 붙으면 감독이 스스로 끝나 다시 뜬다(D-197, 종료 코드 99).
+4. **감독 켜기:** 3번의 동기화 확인이 끝난 뒤, 실행기를 띄운 채 `homelab olive start --only supervisor`로 계획을 보고 `homelab olive start --only supervisor --apply`로 감독만 켠다. 플래그 없는 `homelab olive start --apply`는 설치된 CLI에 든 `targets.yaml`의 `start: true` 대상을 모두 켠다: 2번에서 세션 파드와 진단 실행기를 이미 띄웠으면 그것은 쓰지 않고 감독만 쓰지만, 띄우지 않은 쪽은 함께 떠 비운 자리에 새 저장소를 만든다. 그때 등록표의 세션 줄은 비활성이거나 없어 감독은 그 실행기를 받지 않고 접수도 그 때문에 닫히지 않는다([olive-session.md](olive-session.md) 3절 "함께 켜면"). 실행기의 재접속 간격은 최대 15초(D-197, 올리브 저장소 README "세션 실행기 진입점"의 다시 붙기 정책)라 감독의 첫 25초 기다림 안에 붙는다. 그 사이 감독이 접수를 닫았어도 빠졌던 실행기가 다시 붙으면 감독이 스스로 끝나 다시 뜬다(D-197, 종료 코드 99).
 5. **실행 세대 맞추기 [쓰기]:** 봇은 정지를 풀 때마다 1씩 커지는 번호(실행 세대)를 기억하고 낮추지 않는다. 새 장부의 번호는 1이라, 봇이 아는 번호가 더 크면 봇이 감독의 답을 버린다. 정지 → 풀기 → 감독 켜기를 한 바퀴 돌면 감독의 번호만 1 오르므로, 같아질 때까지 돈다. **시험으로만 확인했고 실제 클러스터에서는 아직 해 보지 않았다**(감독과 봇의 실제 코드를 이어 붙인 시험). **6번이 끝날 때까지 봇에게 부탁하지 않는다.** 접수돼도 답은 사라진다.
 
    **(가) 남은 바퀴 세기(읽기).** `homelab olive status --apply`의 `접수(현관)` 줄이 `열림(…)`인지 보고, 30초 뒤에 센다. 아래 명령은 사건 이름으로만 골라 글 내용이나 주소가 나오지 않는다.
@@ -259,7 +259,7 @@ kubectl -n olive-session get deploy,pods
    - **함정: 감독이 꺼진 채 정지와 풀기를 몇 번 되풀이해도 한 번만 오른다.** 4번의 `열림`을 보기 전에 다시 정지하지 않는다.
    - **멈추는 때:** 한 바퀴를 돌았는데 남은 바퀴가 줄지 않았거나, 감독 로그에 `frontdoor_release_refused`가 있다(`kubectl -n olive-control logs deploy/supervisor | grep frontdoor_release_refused`). 더 돌리지 말고 그 줄의 `reason`과 (가)의 출력을 남겨 원인을 찾는다.
    - 한 바퀴를 더 돌아도 답은 나간다. 봇이 아는 번호도 함께 오른다.
-6. **모두 켜고 끝 확인 [쓰기]:** `homelab olive start --apply`로 세션 파드까지 켠다(0. 3이면 잠시 뒤 다시). 5번에서 정지를 걸었으면 작업자 실행기도 0으로 내려갔으므로, 쓰던 클러스터는 2번의 `kubectl scale`로 다시 올린다. `homelab olive status --apply`에서 접수가 열리고 실행 0이다. 열리지 않으면 감독 기동 로그의 `restore_step`(`closedBecause`)을 본다. 등록표의 `storage`가 실행기와 다르면 그 실행기는 붙지 못한다.
+6. **모두 켜고 끝 확인 [쓰기]:** `homelab olive start --apply`로 세션 파드까지 켠다(0. 3이면 잠시 뒤 다시). 진단 실행기를 렌더하는 클러스터면 진단도 함께 켜진다. 5번에서 정지를 걸었으면 읽기 실행기도 0으로 내려갔으므로, 쓰던 클러스터는 2번의 `kubectl scale`로 다시 올린다. `homelab olive status --apply`에서 접수가 열리고 실행 0이다. 열리지 않으면 감독 기동 로그의 `restore_step`(`closedBecause`)을 본다. 등록표의 `storage`가 실행기와 다르면 그 실행기는 붙지 못한다.
 
    **끝난 때: 봇에게 말 하나를 걸어 올리브의 답 글 하나가 올라온다.** `부탁을 받았어요.`는 접수일 뿐 성공이 아니다. 5분이 지나도 답 글이 없으면 말을 더 걸지 말고 5번 (가)를 다시 본다.
 
