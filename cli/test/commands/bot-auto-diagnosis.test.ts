@@ -326,11 +326,11 @@ describe("w.bot.autoDiagnosis", () => {
   });
 
   test("답이 오는 데 걸린 시간을 넣어 본다: 만료는 답을 받은 때로, 요청한 기간은 실행 앞뒤 사이로", () => {
-    // 실행에 40초가 걸린다. 봇은 그사이 어느 때든 받았을 수 있다.
-    const answered = (cmd: BotDiagnosisCommand, result: string, until: string) => {
-      setSystemTime(new Date(NOW));
+    // 따로 주지 않으면 실행에 40초가 걸린다. 봇은 그사이 어느 때든 받았을 수 있다.
+    const answered = (cmd: BotDiagnosisCommand, result: string, until: string, sent = NOW, received = "2026-12-24T12:30:40Z") => {
+      setSystemTime(new Date(sent));
       const exec = (() => {
-        setSystemTime(new Date("2026-12-24T12:30:40Z"));
+        setSystemTime(new Date(received));
         return { code: 0, stdout: line(`auto-diagnosis ${cmd.action}`, result, pausedTo(until)), stderr: "" };
       }) as unknown as Exec;
       try {
@@ -350,12 +350,16 @@ describe("w.bot.autoDiagnosis", () => {
       answered(status, "diagnosis_status", "2026-12-24T12:31:41Z"),
       answered(minute, "diagnosis_paused", "2026-12-24T12:30:40Z"),
       answered(minute, "diagnosis_paused", "2026-12-24T12:30:41Z"),
+      // 봇의 시계가 0.2초 빠르다. 봇은 자기 시계 12:30:00.900에 껐고, 답은 봇의 시계로 12:31:00.100에 닿는다. 그때 봇은 이미 켜져 있다.
+      answered(minute, "diagnosis_paused", "2026-12-24T12:31:00Z", "2026-12-24T12:30:00.600Z", "2026-12-24T12:30:59.900Z"),
+      // 59초가 안 걸렸으면 언제 껐든 아직 끝나지 않았다.
+      answered(minute, "diagnosis_paused", "2026-12-24T12:31:00Z", "2026-12-24T12:30:00.600Z", "2026-12-24T12:30:59.599Z"),
       answered(off, "diagnosis_paused", "2026-12-24T16:28:59Z"),
       answered(off, "diagnosis_paused", "2026-12-24T16:29:00Z"),
       answered(off, "diagnosis_paused", "2026-12-24T16:31:40Z"),
       answered(off, "diagnosis_paused", "2026-12-24T16:31:41Z"),
     ];
-    expect(got).toEqual(["expired", "ending", "ending", "answered", "expired", "answered", "wrong-until", "answered", "answered", "wrong-until"]);
+    expect(got).toEqual(["expired", "ending", "ending", "answered", "expired", "answered", "timeout", "answered", "wrong-until", "answered", "answered", "wrong-until"]);
   });
 
   test("계획 뒤에 봇이 사라지거나 둘이 되면 까닭을 갈라 내고 실행하지 않는다", () => {
