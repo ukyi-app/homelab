@@ -1,0 +1,62 @@
+# check: olive-author-pod
+# expect: fail
+# rule: olive-author-pod
+# match: capabilities.drop이 ["ALL"]이 아니다
+# 역할에 런타임 기본 capability가 남는다.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: executor, namespace: olive-author}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: x}}
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      hostUsers: false
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        - name: egress-firewall
+          image: docker.io/nicolaka/netshoot:v0.17@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a
+          command: ["/bin/sh", "-euc"]
+          args:
+            - |
+              for t in iptables ip6tables; do
+                "$t" -P OUTPUT DROP
+                "$t" -F OUTPUT
+                "$t" -A OUTPUT -o lo -j ACCEPT
+                "$t" -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+              done
+              for a in $ALLOW; do
+                iptables -A OUTPUT -d "${a%:*}/32" -p tcp --dport "${a#*:}" -m conntrack --ctstate NEW -j ACCEPT
+              done
+              iptables -A OUTPUT -j REJECT
+              ip6tables -A OUTPUT -j REJECT
+              iptables -S OUTPUT
+              ip6tables -S OUTPUT
+          env: [{name: ALLOW, value: "10.43.0.32:8443 10.43.0.36:3128 10.43.0.36:3129 10.43.0.37:8083"}]
+          securityContext: {runAsUser: 0, runAsNonRoot: false, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL], add: [NET_ADMIN]}}
+        - name: fetch
+          image: x
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      containers:
+        - name: executor
+          image: x
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: signing-key, mountPath: /run/olive/signing}]
+        - name: role
+          image: x
+          env: [{name: TMPDIR, value: /tmp}]
+          securityContext:
+            runAsUser: 10002
+            runAsGroup: 10002
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            procMount: Unmasked
+            seccompProfile: {type: Localhost, localhostProfile: homelab/sandbox-worker-v1.json}
+            appArmorProfile: {type: Localhost, localhostProfile: homelab-sandbox-worker-v1}
+          volumeMounts: [{name: role-work, mountPath: /work}]
+      volumes:
+        - {name: signing-key, secret: {secretName: olive-effect-signing-key}}
+        - {name: role-work, emptyDir: {sizeLimit: 1Gi}}
