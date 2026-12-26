@@ -15,8 +15,8 @@ const PAIRS = [
   { name: "진단 이미지", digest: "diagnosis.image.digest", revision: "diagnosis.profileRevision" },
 ] as const;
 
-// 위반을 경고로만 알리는 클러스터 값 파일. 시험 클러스터가 운영보다 먼저 이미지를 돌려 볼 때 공용 판을 올리면 운영 세션 파드까지 다시 뜬다.
-// 여기 없는 클러스터는 실패다. 운영과 새 클러스터를 여기에 더하지 않는다.
+// 위반을 경고로만 알리는 클러스터 값 파일. 시험 클러스터만의 판은 cluster.olive.profileRevisions로 올린다. 빠뜨려도 닿는 것은 그 클러스터의
+// 재전송뿐이라 막지 않는다. 여기 없는 클러스터는 실패다. 운영과 새 클러스터를 여기에 더하지 않는다.
 const WARN_ONLY = [`${ROOT_CHART}/values-vm.yaml`];
 
 type Values = Record<string, unknown>;
@@ -87,6 +87,8 @@ export function checkImageRevisions(root: string = ROOT, env: Env = process.env)
 const FIXTURES = "tools/ci/fixtures/image-revision";
 // 진짜 값 파일 위에 얹는 값. unlisted는 시험 클러스터 값을 베낀 가짜 새 클러스터(values-ci-unlisted.yaml)이고, 적은 fixture에만 생긴다.
 type Layer = { chart?: Values; vm?: Values; prod?: Values; unlisted?: Values };
+// 시험 클러스터 값의 덮어쓰기를 비운 바탕. 진짜 값 파일이 채워 둔 동안에도 fixture는 적은 칸만으로 정해진다.
+const NO_OVERRIDE: Values = { cluster: { olive: { imageDigests: { olive: "", body: "", diagnosis: "" }, profileRevisions: { session: "", diagnosis: "" } } } };
 
 // fixture의 가짜 저장소.
 function fakeRepo(): { dir: string; git: (...args: string[]) => string; write: (l: Layer) => void } {
@@ -100,9 +102,9 @@ function fakeRepo(): { dir: string; git: (...args: string[]) => string; write: (
   const values = (c: string) => `${ROOT_CHART}/values-${c}.yaml`;
   const write = (l: Layer) => {
     layer(CHART_VALUES, l.chart);
-    layer(values("vm"), l.vm);
+    layer(values("vm"), mergeValues(NO_OVERRIDE, l.vm ?? {}));
     layer(values("prod"), l.prod);
-    if (l.unlisted) layer(values("vm"), l.unlisted, values("ci-unlisted"));
+    if (l.unlisted) layer(values("vm"), mergeValues(NO_OVERRIDE, l.unlisted), values("ci-unlisted"));
   };
   return { dir, git, write };
 }
