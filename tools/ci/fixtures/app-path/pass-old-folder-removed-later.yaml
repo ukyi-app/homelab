@@ -1,0 +1,11 @@
+# 대조군: 아무 Application도 보지 않는 폴더를 지운다. 나눈 PR의 둘째다.
+want: []
+before:
+  apps:
+    vm: { web: { paths: [platform/site] } }
+  files:
+    platform/web/data.yaml: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }
+    platform/site/data.yaml: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }
+after:
+  files:
+    platform/web/data.yaml: null

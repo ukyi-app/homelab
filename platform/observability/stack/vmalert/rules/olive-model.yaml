@@ -1,0 +1,26 @@
+# 올리브의 모델 자격 경보. 세션 본체가 턴 끝마다 남기는 줄을 vector가 바꾼 값(olive_session_model_auth_failed)을 본다.
+# 사람이 손봐야 낫는 까닭마다 시계열이 하나이고, 마지막 턴이 그 까닭으로 끝났으면 1, 아니면 0이다. kind는 login(로그인)이나 account(계정)다.
+# 지표를 만드는 쪽은 stack/vector의 olive_turns·olive_turn_metrics다. 이름이나 까닭이 갈라지면 tools/ci/alerting.ts가 막는다.
+#
+# 함정: 턴이 있어야 줄이 있다. 자격이 끊겨도 아무도 말을 걸지 않으면 이 경보는 조용하다.
+# 가짜 자격을 쓰는 클러스터는 말을 걸 때마다 실패하는 것이 정상이라 뺀다. 표식은 platform/olive/templates/namespaces.yaml이 자격 판의 이름을 보고 단다.
+# 표식을 읽지 못하면 진짜 자격으로 보고 운다. 10분 창은 kube-state-metrics가 다시 뜨는 공백에 가짜 자격 클러스터가 울지 않게 잇는다.
+# olive_self 라벨의 뜻은 olive.yaml과 같다. Telegram으로만 간다.
+groups:
+  - name: olive-model
+    rules:
+      # for를 두지 않는다. 실패 한 번이 곧 답을 받지 못했을 수 있는 사람 하나이고, 다음 턴이 언제 올지 모른다.
+      # 24h: 지표는 턴 직후 1~2분만 나온다. 창이 짧으면 고치지 않았는데도 해소 글이 나간다. 정상으로 끝난 턴이 오면 창과 상관없이 바로 풀린다.
+      # max by: 노드 이름이 바뀌어 옛 시계열이 창에 남아도 실패를 가리지 않는다. 대신 옛 노드의 실패는 고친 뒤에도 창이 끝날 때까지 남아 운다.
+      # 까닭은 라벨에 남겨, 까닭이 바뀌면 옛 경보가 풀리고 새 경보가 운다.
+      - alert: OliveModelAuthFailed
+        expr: |
+          max by (kind, reason) (last_over_time(olive_session_model_auth_failed[24h])) == 1
+          unless on () last_over_time(kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_model_credential="fake"}[10m])
+        labels:
+          severity: warning
+          olive_self: "true"
+        annotations:
+          summary: '올리브의 마지막 턴이 {{ if eq $labels.kind "login" }}모델 로그인 문제{{ else }}모델 계정 문제{{ end }}({{ $labels.reason }})로 끝나 말한 사람이 답을 받지 못했을 수 있다'
+          description: '{{ if eq $labels.kind "login" }}모델이 토큰이나 로그인 방식을 받지 않았다. authentication_failed면 새 토큰과 새 판으로 바꾸고, 다른 까닭은 토큰만 바꿔서는 낫지 않을 수 있다.{{ else }}모델 구독 계정이 막혔거나 결제에 문제가 있다. 토큰을 바꾸기 전에 계정의 상태와 결제를 본다.{{ end }} 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤에는 런북대로 새 세션부터 연다. 그다음 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.'
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md

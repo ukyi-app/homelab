@@ -18,6 +18,13 @@ export function effectiveSources(spec: any): any[] {
 
 export type Violation = { rule: string; where: string; message: string };
 
+// Argo CD가 정리(prune)로도 Application 삭제(cascade)로도 지우지 않는 리소스인지. 둘은 따로 판정돼 한쪽만 있으면 다른 길로 지워진다.
+export const SYNC_OPTIONS = "argocd.argoproj.io/sync-options";
+export function protectedRes(d: Doc): boolean {
+  const opts = String(d.obj.metadata?.annotations?.[SYNC_OPTIONS] ?? "").split(",").map((s) => s.trim());
+  return opts.includes("Prune=false") && opts.includes("Delete=false");
+}
+
 export function fmt(v: Violation): string {
   return `[${v.rule}] ${v.where}: ${v.message}`;
 }
@@ -101,6 +108,63 @@ export function tempDir(prefix: string): string {
   const d = mkdtempSync(join(tmpdir(), `homelab-ci-${prefix}-`));
   temps.add(d);
   return d;
+}
+
+export type Env = Record<string, string | undefined>;
+export type Base = { ok: true; commit: string } | { ok: false; reason: string };
+
+// 견줄 기준 커밋.
+//   Actions: HEAD의 첫 부모다. PR 실행의 HEAD는 GitHub가 만든 병합 커밋이라 첫 부모가 그때의 main이고, main push는 squash 커밋이라 앞 main이다.
+//     checkout이 커밋 하나만 받아 부모 객체가 없으므로 그 SHA만 더 받는다(공개 저장소라 자격이 들지 않는다. render.ts의 차트 태그와 같다).
+//   로컬: origin/main과 갈라진 커밋이다. 사람의 ref를 움직이지 않으려고 여기서 fetch하지 않는다. origin/main이 오래됐으면 기준도 오래된 것이고,
+//     마지막 판정은 PR의 ci가 한다.
+export function baseCommit(root: string, env: Env): Base {
+  const git = (...args: string[]) => run(["git", ...args], { cwd: root });
+  if (env.GITHUB_ACTIONS === "true") {
+    const event = env.GITHUB_EVENT_NAME;
+    if (event !== "pull_request" && event !== "push") return { ok: false, reason: `Actions 이벤트 ${event ?? "(없음)"}에서 기준을 정하는 법이 없다` };
+    // rev-parse HEAD^와 git log는 얕은 사본에서 부모가 없다고 답한다. 커밋 객체의 머리에는 부모 SHA가 남아 있다.
+    const head = git("cat-file", "commit", "HEAD");
+    if (head.code !== 0) return { ok: false, reason: `HEAD 커밋을 읽지 못했다: ${head.stderr.trim()}` };
+    const parents = head.stdout.split("\n\n")[0].split("\n").filter((l) => l.startsWith("parent ")).map((l) => l.slice("parent ".length));
+    // 병합 커밋이 아닌 PR HEAD의 첫 부모는 main이 아니라 그 브랜치의 앞 커밋이다. 앞 커밋에서 이미 빠뜨린 것을 놓친다.
+    if (event === "pull_request" && parents.length !== 2) return { ok: false, reason: `PR 실행의 HEAD가 병합 커밋이 아니다(부모 ${parents.length}개). ci.yaml checkout의 ref를 바꿨으면 여기도 고친다` };
+    if (parents.length === 0) return { ok: false, reason: "HEAD에 부모 커밋이 없다" };
+    const commit = parents[0];
+    if (git("cat-file", "-e", `${commit}^{commit}`).code !== 0) {
+      const f = git("fetch", "--depth=1", "--no-tags", "origin", commit);
+      if (f.code !== 0) return { ok: false, reason: `기준 커밋 ${commit}을 origin에서 받지 못했다: ${f.stderr.trim()}` };
+    }
+    return { ok: true, commit };
+  }
+  if (git("rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}").code !== 0) return { ok: false, reason: "origin/main이 없다. git fetch origin main 뒤 다시 돌린다" };
+  const mb = git("merge-base", "HEAD", "refs/remotes/origin/main");
+  if (mb.code !== 0) return { ok: false, reason: `HEAD와 origin/main의 공통 조상을 찾지 못했다(얕은 사본이면 git fetch --unshallow 뒤 다시 돌린다): ${mb.stderr.trim() || `exit ${mb.code}`}` };
+  return { ok: true, commit: mb.stdout.trim() };
+}
+
+// 커밋의 paths만 임시 폴더에 꺼낸다. 사람의 작업 트리와 index는 건드리지 않는다.
+export function treeAt(root: string, commit: string, paths: string[]): string {
+  const dst = tempDir("tree");
+  // tar는 바이너리라 문자열로 받지 않는다.
+  const archive = Bun.spawnSync(["git", "archive", "--format=tar", commit, ...paths], { cwd: root, stdout: "pipe", stderr: "pipe" });
+  if (archive.exitCode !== 0) throw new Error(`git archive 실패: ${archive.stderr.toString().trim()}`);
+  const x = Bun.spawnSync(["tar", "-x", "-C", dst], { stdin: archive.stdout, stderr: "pipe" });
+  if (x.exitCode !== 0) throw new Error(`tar 실패: ${x.stderr.toString().trim()}`);
+  return dst;
+}
+
+// 기준 커밋이 필요한 검사의 fixture가 쓰는 빈 저장소(브랜치 main). 사람의 git 설정(서명, 훅)이 섞이지 않게 환경을 새로 만든다.
+export function fakeGit(prefix: string): { dir: string; git: (...args: string[]) => string } {
+  const dir = tempDir(prefix);
+  const env = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "ci", GIT_AUTHOR_EMAIL: "ci@example.invalid", GIT_COMMITTER_NAME: "ci", GIT_COMMITTER_EMAIL: "ci@example.invalid" };
+  const git = (...args: string[]) => {
+    const r = run(["git", ...args], { cwd: dir, env });
+    if (r.code !== 0) throw new Error(`git ${args.join(" ")} 실패(exit ${r.code}): ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  git("init", "-q", "-b", "main");
+  return { dir, git };
 }
 
 export function toolVersion(name: string): string {

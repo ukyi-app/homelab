@@ -1,0 +1,12 @@
+# expect: fail
+# match: additional properties 'selectors' not allowed
+# 기본 kind의 필드 오타. -strict와 standalone-strict 스키마를 함께 써야 걸린다.
+apiVersion: v1
+kind: Service
+metadata:
+  name: schema-core
+spec:
+  selectors:
+    app: schema-core
+  ports:
+    - port: 80

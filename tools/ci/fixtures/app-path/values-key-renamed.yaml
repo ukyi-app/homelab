@@ -1,0 +1,15 @@
+# path는 그대로 두고 차트가 읽는 values 이름과 root가 넘기는 이름을 함께 바꾼 PR. 옛 values로 읽으면 PVC가 빠진다.
+want:
+  - ["web[vm]", "PersistentVolumeClaim demo/data", "먼저 차트가 옛 values와 새 values 모두에서"]
+before:
+  apps:
+    vm: { web: { paths: [platform/web], values: { store: true } } }
+  files:
+    platform/web/Chart.yaml: { apiVersion: v2, name: web, version: 0.0.0 }
+    platform/web/templates/settings.yaml: '{ apiVersion: v1, kind: ConfigMap, metadata: { name: settings } }'
+    platform/web/templates/data.yaml: '{{ if .Values.store }}{ apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }{{ end }}'
+after:
+  apps:
+    vm: { web: { paths: [platform/web], values: { store: null, disk: true } } }
+  files:
+    platform/web/templates/data.yaml: '{{ if .Values.disk }}{ apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }{{ end }}'

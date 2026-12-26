@@ -1,0 +1,5 @@
+# match: OliveModelAuthFailed의 가짜 자격 네임스페이스에 olive-session가 빠졌다
+# 표식은 세션 네임스페이스에만 달린다. 다른 곳을 보면 가짜 자격 클러스터가 말을 걸 때마다 운다.
+replace:
+  - from: 'namespace="olive-session", annotation_homelab_ukyi_app_olive_model_credential'
+    to: 'namespace="olive-control", annotation_homelab_ukyi_app_olive_model_credential'

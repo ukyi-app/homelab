@@ -1,0 +1,5 @@
+# match: OliveModelAuthFailed가 읽는 olive_session_model_auth를
+# 규칙과 vector의 지표 이름이 갈라지면 규칙은 없는 지표를 읽어 조용하다.
+replace:
+  - from: "olive_session_model_auth_failed["
+    to: "olive_session_model_auth["

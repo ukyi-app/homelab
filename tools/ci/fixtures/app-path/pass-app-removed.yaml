@@ -1,0 +1,13 @@
+# 대조군: Application과 폴더를 함께 없앤다. 끝 모습에도 없으니 뜻한 삭제다.
+want: []
+before:
+  apps:
+    vm: { web: { paths: [platform/web] }, other: { paths: [platform/other] } }
+  files:
+    platform/web/data.yaml: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }
+    platform/other/settings.yaml: { apiVersion: v1, kind: ConfigMap, metadata: { name: settings } }
+after:
+  apps:
+    vm: { web: null }
+  files:
+    platform/web/data.yaml: null

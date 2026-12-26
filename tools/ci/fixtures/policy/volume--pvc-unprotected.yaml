@@ -1,0 +1,16 @@
+# check: volume
+# expect: fail
+# rule: volume
+# match: 이 볼륨을 지운다
+# origin: observability[prod]:platform/observability/stack
+# Delete=false가 빠졌다. cascade로 Application을 지우면 PVC도 지워진다.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vmsingle-data
+  namespace: observability
+  annotations: {argocd.argoproj.io/sync-options: "Prune=false"}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-retain
+  resources: {requests: {storage: 20Gi}}

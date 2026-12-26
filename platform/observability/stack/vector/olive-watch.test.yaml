@@ -1,7 +1,7 @@
 # vector.yaml의 olive_watch·olive_metrics 시험. ci에는 vector 바이너리가 없어 이 파일을 돌리지 않는다. 그 두 변환이나 vector 이미지를 바꾸는 PR은
 # 저장소 최상위에서 아래를 돌려 출력을 PR에 붙인다. 이미지는 vector.yaml(DaemonSet)의 digest를 그대로 쓴다.
 #   img="$(sed -n 's/^ *image: *//p' platform/observability/stack/vector.yaml)"
-#   podman run --rm --network none -v "$PWD/platform/observability/stack/vector:/c:ro" "$img" test /c/vector-olive.yaml /c/olive-watch.test.yaml
+#   podman run --rm --network none -v "$PWD/platform/observability/stack/vector:/c:ro" "$img" test /c/vector.yaml /c/olive-watch.test.yaml
 # 정상·묶임·끊김의 세 줄은 olive 저장소의 시험(test/supervisor/runtime/boot-worker-watch.test.ts)이 글자로 고정한 예문과 같아야 한다.
 tests:
   - name: 정상 줄
