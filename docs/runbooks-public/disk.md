@@ -76,6 +76,54 @@ ALERTS{alertname="NodeFilesystemAlmostFull",alertstate="firing"}
 [추론] 같은 속도라면 현재 가용 327GiB에서 10% 여유인 약 91GiB까지 `(327 - 91) / 15`, **약 16일**이다.
 예측 기한이 아니다. 최근 24시간과 10일 추세를 함께 보고, 청소·빌드 버스트·지표 누락이 있는 구간은 따로 해석한다.
 
+### 어느 묶음이 늘었나
+
+호스트 타이머(`homelab-disk-monitor.timer`)가 6시간마다 루트 파일시스템을 묶음으로 나눠 재고 지표로 낸다. Grafana의 메트릭 조회에서 다음 질의를 쓴다. [확인] 문법과 계산은 가짜 시계열로 돌려 봤다. 운영 값으로는 아직 돌려 보지 않았다.
+
+```promql
+# 하루 동안 묶음마다 늘어난 크기(GiB), 많이 는 것부터. 1d를 7d로 바꾸면 한 주다
+sort_desc(homelab_disk_group_bytes - homelab_disk_group_bytes offset 1d) / 1024^3
+
+# 지금 크기(GiB)
+sort_desc(homelab_disk_group_bytes) / 1024^3
+
+# 어제는 없다가 오늘 생긴 묶음
+(homelab_disk_group_present == 1) and (homelab_disk_group_present offset 1d == 0)
+
+# 위 값을 믿어도 되나. 차례로: 잰 지 몇 시간 됐나, 끝까지 못 잰 묶음, 루트 디스크에 폴더가 없는 묶음
+(time() - homelab_disk_group_measured_timestamp_seconds) / 3600
+homelab_disk_group_success == 0
+homelab_disk_group_present == 0
+```
+
+- **첫 질의는 어제와 오늘 모두 잰 묶음만 견준다.** 어제 없던 묶음은 오늘 가장 커도 나오지 않으니 "오늘 생긴 묶음" 질의를 함께 본다. 어제 재지 못했거나 어제가 설치 전이면 두 질의 어디에도 나오지 않는다. 그때는 지금 크기와 `success` 를 본다.
+- **잰 지 7시간을 넘으면** 마지막 실행이 실패했거나 타이머가 멈춘 것이다. `systemctl status homelab-disk-monitor.service homelab-disk-monitor.timer` 로 가른다.
+
+| 묶음 | 재는 것 |
+|---|---|
+| `crash` | 커널 덤프 `/var/crash` |
+| `logs` | `/var/log`(journald, 파드 로그) |
+| `kubelet` | `/var/lib/kubelet`(`emptyDir` 등). 안에 붙은 PV는 빼고 `volumes`에서 센다 |
+| `volumes` | local-path PV `/var/lib/rancher/k3s/storage` |
+| `containerd` | k3s 이미지·스냅샷 `/var/lib/rancher/k3s/agent/containerd` |
+| `podman` | rootless Podman 저장소(홈마다 `.local/share/containers`) |
+| `caches` | 패키지 캐시(홈마다 `.cache`, `.npm`, `.bun/install/cache`) |
+| `home` | `/home`에서 `podman`·`caches`를 뺀 나머지 |
+| `other` | 루트 파일시스템의 나머지 전부(`/usr`, `/opt`, `/root`, 스왑 파일, k3s 서버 데이터 등) |
+
+- **묶음끼리 겹치지 않아 더해도 된다.** 합과 `df` 사용량의 차이는 지웠지만 아직 열려 있는 파일, 파일시스템 메타데이터, 마운트에 가려진 폴더의 내용, 재는 동안 바뀐 몫이다. 다른 파일시스템(`/boot`, `/mnt/bulk`, 작업 상태 볼륨의 안쪽)은 넣지 않는다.
+- **묶음의 폴더나 그 위에 다른 디스크를 붙이면 그 묶음은 실패가 아니라 "없음"(`present` 0, `success` 1)이다.** 루트 디스크를 쓰지 않기 때문이다. 홈 하나만 그러면 그 홈만 빠지고 나머지 홈의 합이 나온다. 심링크로 옮긴 폴더도 그 묶음에서 빠지고, 옮겨 간 자리가 루트 디스크면 그 자리의 묶음이 센다. 다른 디스크를 뺀 수는 `journalctl -u homelab-disk-monitor` 에 남는다.
+- 하드 링크로 묶인 파일은 한 번만 센다. 캐시와 작업 폴더가 함께 쓰는 파일은 `caches`에 들어가고, 캐시를 지우면 그만큼 `home`으로 옮겨 간다. `caches`가 준 만큼 `home`이 늘었으면 새로 쓴 것이 아니다.
+- 읽지 못한 폴더가 있거나 시간 상한(40분)에 걸린 묶음은 그 회차의 바이트가 없다. 0이나 앞 값을 대신 내지 않는다. 까닭은 `journalctl -u homelab-disk-monitor`에 묶음 이름과 오류 종류로 남는다. 한 홈의 캐시 폴더를 열지 못하면 `caches`와 함께 그 폴더를 품은 `home`도 바이트가 없다. 재는 사이에 폴더 이름이 바뀌어 같은 폴더가 두 번 잡히면 그 폴더를 연 묶음도 그 회차의 바이트가 없다.
+- 홈 폴더 안의 폴더 이름은 지표에도 로그에도 나오지 않는다. `home`이 늘었으면 관리자가 2절의 명령으로 안을 본다.
+- 켜기는 `sudo host/install.sh --cluster <이름> --disk-monitor`다([bootstrap.md](bootstrap.md) 1절). **끌 때는 아래 차례대로 한다.** 타이머만 끄면 이미 도는 측정이 끝나면서 결과 파일을 다시 쓰고, 파일을 남기면 마지막 값이 지금 값처럼 계속 나간다.
+
+  ```sh
+  sudo systemctl disable --now homelab-disk-monitor.timer
+  sudo systemctl stop homelab-disk-monitor.service
+  sudo rm -f /var/lib/homelab-disk-monitor/disk_usage.prom
+  ```
+
 ## 2. 무엇이 디스크를 쓰나
 
 ### 시스템 경로: 관리자가 sudo로 한 번 나눠 재기
