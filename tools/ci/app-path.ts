@@ -1,6 +1,7 @@
 // Application이 옛 정의로 새 커밋을 읽는 순간에 리소스가 사라지는 PR을 막는다(단계 app path).
 // 병합된 커밋은 root와 자식 Application이 저마다 읽는다. 자식이 먼저 읽으면 옛 path와 옛 values로 새 커밋을 렌더하고, prune이 켜져 있어
-// 그 렌더에 없는 리소스를 지운다. 곧 root가 정의를 바꾸면 다시 만들어지지만 PVC는 빈 볼륨으로 시작한다.
+// 그 렌더에 없는 리소스를 지운다. 곧 root가 정의를 바꾸면 다시 만들어지지만 그동안 앱이 내려가고, 보호 주석(Prune=false)이 빠진 PVC는
+// 빈 볼륨으로 시작한다. 주석이 있는지는 volume.ts가 본다.
 // 병합 앞뒤의 끝 모습만 견주면 드러나지 않아, 기준 커밋의 정의로 새 트리를 렌더한 중간 상태를 따로 만든다.
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
