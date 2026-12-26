@@ -53,6 +53,7 @@ tests:
               got = .
               del(got.timestamp)
               assert_eq!(got, {"blocked": 0, "error": 1})
+  # 글은 운영의 본체가 남긴 줄 그대로다.
   - name: 정상으로 끝난 턴은 둘 다 0
     inputs:
       - insert_at: olive_stalls
@@ -161,6 +162,15 @@ tests:
         source: |
           . = {"namespace": "olive-session", "container": "control", "timestamp": now()}
           .message = "olive session-executor: 본체의 첫 idle을 봤다"
+    no_outputs_from: [olive_stalls]
+  # 글은 운영의 본체가 남긴 줄 그대로다. 답을 받은 뒤에도 턴은 끝나지 않은 채 멈출 수 있다.
+  - name: 턴 도중에 답을 받았다는 줄은 버린다
+    inputs:
+      - insert_at: olive_stalls
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 도구 request_reply: 답을 받았다"
     no_outputs_from: [olive_stalls]
   # 제어에 끝을 알리지 않는 턴이라, 제어가 곧 쉬는 상태로 보고 세션을 새로 열 수 있다.
   - name: 끝을 알리지 않고 놓아준 턴은 버린다

@@ -36,6 +36,7 @@ tests:
               got = .
               del(got.timestamp)
               assert_eq!(got, {"verdict": "끊김", "refused": 1})
+  # 글은 운영의 본체가 남긴 줄 그대로다.
   - name: 두 요청이 모두 성공하면 0
     inputs:
       - insert_at: olive_auth_checks
@@ -157,13 +158,24 @@ tests:
           . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
           .message = "olive body-init: 모델 인증 확인의 기록을 읽지 못했다. 다시 본다"
     no_outputs_from: [olive_auth_checks]
+  # 글은 운영의 본체가 뜨면서 남긴 줄 그대로다.
   - name: 본체 init의 다른 줄은 버린다
     inputs:
       - insert_at: olive_auth_checks
         type: vrl
         source: |
           . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: 자격 값을 받았다"
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
           .message = "olive body-init: Claude를 띄웠다(pid 12)"
+      - insert_at: olive_auth_checks
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-init: MCP 연결기를 찾았다(pid 20)"
     no_outputs_from: [olive_auth_checks]
   - name: 모르는 판정은 버린다
     inputs:
