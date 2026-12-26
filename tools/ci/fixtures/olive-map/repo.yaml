@@ -1,0 +1,398 @@
+# 작은 가짜 저장소(파일 목록, 렌더 결과, 경보 규칙)와 그 지도의 기대값(want). 읽는 쪽은 tools/ci/olive-map.ts다.
+# want는 순서까지 그대로 견준다. 생성기의 출력을 옮겨 붙이지 말고 입력을 보고 적는다.
+files:
+  - apps/shop/image.yaml
+  - apps/shop/values.yaml
+  - data/shop/values.yaml
+  - docs/runbooks-public/web.md
+  - platform/appsets/templates/applicationset.yaml
+  - platform/charts/app/Chart.yaml
+  - platform/charts/app-data/Chart.yaml
+  - platform/db/templates/cluster.yaml
+  - platform/namespaces/namespaces.yaml
+  - platform/root/root-prod.yaml
+  - platform/root/root-vm.yaml
+  - platform/root/templates/all.yaml
+  - platform/root/values-prod.yaml
+  - platform/root/values-vm.yaml
+  - platform/root/values.yaml
+  - platform/slot/templates/slot.yaml
+  - platform/web/extra.yaml
+  - platform/web/values.yaml
+  - rules/web.yaml
+
+targets:
+  - origin: platform/root/root-prod.yaml
+    text: |
+      kind: Application
+      metadata: { name: root-prod }
+      spec: { source: { path: platform/root, targetRevision: main, helm: { valueFiles: [values-prod.yaml] } }, destination: { namespace: argocd } }
+  - origin: "root-prod[prod]:platform/root"
+    ns: argocd
+    text: |
+      ---
+      # Source: root/templates/all.yaml
+      apiVersion: argoproj.io/v1alpha1
+      kind: Application
+      metadata: { name: web, namespace: argocd }
+      spec: { source: { path: platform/web, targetRevision: main, helm: { valueFiles: [./extra.yaml] } }, destination: { namespace: web } }
+      ---
+      # Source: root/templates/all.yaml
+      kind: "Application"
+      metadata: { name: slot, namespace: argocd }
+      spec: { sources: [{ chart: slot-base, targetRevision: 4.5.6 }, { path: platform/slot, targetRevision: main }], destination: {} }
+      ---
+      # Source: root/templates/all.yaml
+      kind: Application # 뒤에 주석이 붙어도 같은 종류다
+      metadata: { name: db, namespace: argocd }
+      spec: { source: { path: platform/db, targetRevision: main }, destination: { namespace: database } }
+      ---
+      # Source: root/templates/all.yaml
+      kind: Application
+      metadata: { name: olive, namespace: argocd }
+      spec: { source: { chart: olive, targetRevision: 0.1.0 }, destination: { namespace: olive } }
+      ---
+      # Source: root/templates/all.yaml
+      kind: Application
+      metadata: { name: namespaces, namespace: argocd }
+      spec: { source: { path: platform/namespaces, targetRevision: main }, destination: {} }
+      ---
+      # Source: root/templates/all.yaml
+      kind: Application
+      metadata: { name: appsets, namespace: argocd }
+      spec: { source: { path: platform/appsets, targetRevision: main }, destination: { namespace: argocd } }
+      ---
+      # Source: root/templates/all.yaml
+      kind: Application
+      metadata: { name: operator, namespace: argocd }
+      spec: { source: { chart: some-operator, targetRevision: 1.2.3 }, destination: { namespace: operator } }
+  - origin: platform/root/root-vm.yaml
+    text: |
+      kind: Application
+      metadata: { name: root-vm }
+      spec: { source: { path: platform/root, targetRevision: main, helm: { valueFiles: [values-vm.yaml] } }, destination: { namespace: argocd } }
+  # operator는 이 클러스터에 없다.
+  - origin: "root-vm[vm]:platform/root"
+    ns: argocd
+    text: |
+      ---
+      # Source: root/templates/all.yaml
+      apiVersion: argoproj.io/v1alpha1
+      kind: Application
+      metadata: { name: web, namespace: argocd }
+      spec: { source: { path: platform/web, targetRevision: main, helm: { valueFiles: [./extra.yaml] } }, destination: { namespace: web } }
+      ---
+      # Source: root/templates/all.yaml
+      kind: "Application"
+      metadata: { name: slot, namespace: argocd }
+      spec: { sources: [{ chart: slot-base, targetRevision: 4.5.6 }, { path: platform/slot, targetRevision: main }], destination: {} }
+      ---
+      # Source: root/templates/all.yaml
+      kind: Application # 뒤에 주석이 붙어도 같은 종류다
+      metadata: { name: db, namespace: argocd }
+      spec: { source: { path: platform/db, targetRevision: main }, destination: { namespace: database } }
+      ---
+      # Source: root/templates/all.yaml
+      kind: Application
+      metadata: { name: olive, namespace: argocd }
+      spec: { source: { chart: olive, targetRevision: 0.1.0 }, destination: { namespace: olive } }
+      ---
+      # Source: root/templates/all.yaml
+      kind: Application
+      metadata: { name: namespaces, namespace: argocd }
+      spec: { source: { path: platform/namespaces, targetRevision: main }, destination: {} }
+      ---
+      # Source: root/templates/all.yaml
+      kind: Application
+      metadata: { name: appsets, namespace: argocd }
+      spec: { source: { path: platform/appsets, targetRevision: main }, destination: { namespace: argocd } }
+  # 두 클러스터에서 같은 Application은 한 항목이 된다. Ingress·env·이미지·Secret 이름은 지도에 칸이 없다.
+  - origin: "web[prod]:platform/web"
+    ns: web
+    text: &web |
+      apiVersion: v1
+      kind: List
+      items:
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata: { name: web }
+          spec:
+            replicas: 2
+            ordinals: { start: 5 }
+            template:
+              spec:
+                containers: [{ name: web, image: "registry.example/web@sha256:0000", env: [{ name: MODE, value: env-value }, { name: KEY, valueFrom: { secretKeyRef: { name: web-secret, key: k } } }] }]
+                volumes: [{ name: outside, persistentVolumeClaim: { claimName: made-elsewhere } }]
+            volumeClaimTemplates: [{ metadata: { name: data } }]
+      ---
+      kind: Ingress
+      metadata: { name: web }
+      spec: { rules: [{ host: web.internal.example }] }
+      ---
+      kind: ConfigMap
+      metadata: { name: vmalert-rules-abc123 }
+      data:
+        web.yaml: |
+          groups: [{ name: web, rules: [{ alert: WebDown, labels: { severity: critical } }, { alert: ShopJobFailed, labels: { severity: "{{ $labels.level }}" } }, { alert: OliveDown, labels: { severity: info } }] }]
+  - origin: "web[vm]:platform/web"
+    ns: web
+    text: *web
+  - origin: "slot[prod]:platform/slot"
+    text: |
+      kind: CronJob
+      metadata: { name: sweep, namespace: app-shop }
+      spec: { jobTemplate: { spec: { template: { spec: { volumes: [{ name: raw, persistentVolumeClaim: { claimName: raw } }] } } } } }
+      ---
+      kind: PersistentVolumeClaim
+      metadata: { name: raw, namespace: app-shop }
+      ---
+      kind: Role
+      metadata: { name: slot, namespace: kube-system }
+  # probe는 이 클러스터에만 있다. 그래서 slot은 항목이 둘이고, probe를 보는 경보의 앱은 정하지 않는다.
+  - origin: "slot[vm]:platform/slot"
+    text: |
+      kind: CronJob
+      metadata: { name: sweep, namespace: app-shop }
+      spec: { jobTemplate: { spec: { template: { spec: { volumes: [{ name: raw, persistentVolumeClaim: { claimName: raw } }] } } } } }
+      ---
+      kind: PersistentVolumeClaim
+      metadata: { name: raw, namespace: app-shop }
+      ---
+      kind: Role
+      metadata: { name: slot, namespace: kube-system }
+      ---
+      kind: Deployment
+      metadata: { name: probe, namespace: app-shop }
+  - origin: "db[prod]:platform/db"
+    ns: database
+    text: &db |
+      apiVersion: postgresql.cnpg.io/v1
+      kind: Cluster
+      metadata: { name: pg }
+  - origin: "db[vm]:platform/db"
+    ns: database
+    text: *db
+  - origin: "namespaces[prod]:platform/namespaces"
+    text: &namespaces |
+      kind: Namespace
+      metadata: { name: web }
+      ---
+      kind: Namespace
+      metadata: { name: database }
+      ---
+      kind: Namespace
+      metadata: { name: spare }
+  - origin: "namespaces[vm]:platform/namespaces"
+    text: *namespaces
+  - origin: "appsets[prod]:platform/appsets"
+    ns: argocd
+    text: &appsets |
+      ---
+      # Source: appsets/templates/applicationset.yaml
+      kind: ApplicationSet
+      metadata: { name: apps }
+      spec:
+        generators: [{ merge: { generators: [{ git: { files: [{ path: "apps/*/values.yaml" }] } }, { git: { files: [{ path: "apps/*/image.yaml" }] } }] } }]
+        template:
+          metadata: { name: "{{ .values.app }}" }
+          spec: { source: { path: platform/charts/app, targetRevision: "refs/tags/app-chart-v{{ .chartVersion }}" }, destination: { namespace: "app-{{ .values.app }}" } }
+      ---
+      # Source: appsets/templates/applicationset.yaml
+      kind: ApplicationSet
+      metadata: { name: data }
+      spec:
+        generators: [{ git: { files: [{ path: "data/*/values.yaml" }] } }]
+        template:
+          metadata: { name: "{{ .values.app }}-data" }
+          spec: { source: { path: platform/charts/app-data, targetRevision: "refs/tags/data-chart-v{{ .chartVersion }}" }, destination: { namespace: "app-{{ .values.app }}" } }
+  - origin: "appsets[vm]:platform/appsets"
+    ns: argocd
+    text: *appsets
+  - origin: "app:shop[prod]"
+    ns: app-shop
+    text: &shop |
+      kind: Deployment
+      metadata: { name: shop }
+      spec: { template: { spec: { volumes: [{ name: raw, persistentVolumeClaim: { claimName: raw } }] } } }
+  - origin: "app:shop[vm]"
+    ns: app-shop
+    text: *shop
+  - origin: "data:shop[prod]"
+    ns: app-shop
+    text: &shop-data |
+      apiVersion: postgresql.cnpg.io/v1
+      kind: Database
+      metadata: { name: shop, namespace: database }
+      spec: { name: shop, cluster: { name: pg } }
+      ---
+      kind: Job
+      metadata: { name: acl-shop, namespace: database }
+      ---
+      kind: Service
+      metadata: { name: shop-valkey }
+  - origin: "data:shop[vm]"
+    ns: app-shop
+    text: *shop-data
+  # 차트의 시험 렌더는 어느 클러스터에도 없다.
+  - origin: chart:charts/app/ci/full.yaml
+    text: |
+      kind: Deployment
+      metadata: { name: only-in-test }
+
+rules:
+  - file: rules/web.yaml
+    text: |
+      groups:
+        - name: web
+          rules:
+            - record: web:requests:rate
+              expr: rate(web_requests[5m])
+            - alert: WebDown
+              expr: kube_statefulset_status_replicas_ready{namespace="web", statefulset="web"} < 1
+              labels: { severity: critical }
+              annotations: { summary: ask someone@example.invalid, runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/web.md }
+            - alert: ShopJobFailed
+              expr: kube_job_failed > 0 unless on (job_name) kube_job_owner{namespace="web"}
+              labels: { severity: "{{ $labels.level }}" }
+            - alert: OliveDown
+              expr: vector(1)
+              labels: { severity: info, olive_self: "true" }
+
+absent: [env-value, web-secret, web.internal.example, "sha256:0000", someone@example.invalid, only-in-test, 4.5.6]
+
+want:
+  version: 1
+  applications:
+    - application: appsets
+      kind: platform
+      clusters: [prod, vm]
+      definition: platform/root/templates/all.yaml
+      namespaces: [argocd]
+      sources: [{ type: path, path: platform/appsets, revision: main }]
+      valueFiles: []
+      resources: { state: known, workloads: [], postgres: [], valkey: [], volumeClaims: [] }
+    - application: db
+      kind: platform
+      clusters: [prod, vm]
+      definition: platform/root/templates/all.yaml
+      namespaces: [database]
+      sources: [{ type: path, path: platform/db, revision: main }]
+      valueFiles: []
+      resources:
+        state: known
+        workloads: []
+        postgres: [{ namespace: database, cluster: pg, database: null, declaredBy: { state: known, application: db } }]
+        valkey: []
+        volumeClaims: []
+    - application: namespaces
+      kind: platform
+      clusters: [prod, vm]
+      definition: platform/root/templates/all.yaml
+      namespaces: [database, spare, web]
+      sources: [{ type: path, path: platform/namespaces, revision: main }]
+      valueFiles: []
+      resources: { state: known, workloads: [], postgres: [], valkey: [], volumeClaims: [] }
+    - application: olive
+      kind: platform
+      clusters: [prod, vm]
+      definition: platform/root/templates/all.yaml
+      namespaces: [olive]
+      sources: [{ type: chart, chart: olive }]
+      valueFiles: []
+      resources: { state: unknown }
+    - application: operator
+      kind: platform
+      clusters: [prod]
+      definition: platform/root/templates/all.yaml
+      namespaces: [operator]
+      sources: [{ type: chart, chart: some-operator }]
+      valueFiles: []
+      resources: { state: unknown }
+    - application: root-prod
+      kind: root
+      clusters: [prod]
+      definition: platform/root/root-prod.yaml
+      namespaces: [argocd]
+      sources: [{ type: path, path: platform/root, revision: main }]
+      valueFiles: [platform/root/values-prod.yaml, platform/root/values.yaml]
+      resources: { state: known, workloads: [], postgres: [], valkey: [], volumeClaims: [] }
+    - application: root-vm
+      kind: root
+      clusters: [vm]
+      definition: platform/root/root-vm.yaml
+      namespaces: [argocd]
+      sources: [{ type: path, path: platform/root, revision: main }]
+      valueFiles: [platform/root/values-vm.yaml, platform/root/values.yaml]
+      resources: { state: known, workloads: [], postgres: [], valkey: [], volumeClaims: [] }
+    - application: shop
+      kind: app
+      clusters: [prod, vm]
+      definition: platform/appsets/templates/applicationset.yaml
+      namespaces: [app-shop]
+      sources: [{ type: path, path: platform/charts/app, revision: tag }]
+      valueFiles: [apps/shop/image.yaml, apps/shop/values.yaml]
+      resources:
+        state: known
+        workloads: [{ kind: Deployment, namespace: app-shop, name: shop }]
+        postgres: [{ namespace: database, cluster: pg, database: shop, declaredBy: { state: known, application: shop-data } }]
+        valkey: [{ namespace: app-shop, service: shop-valkey, declaredBy: { state: known, application: shop-data } }]
+        volumeClaims: [{ namespace: app-shop, name: raw, declaredBy: { state: known, application: slot } }]
+    - application: shop-data
+      kind: data
+      clusters: [prod, vm]
+      definition: platform/appsets/templates/applicationset.yaml
+      namespaces: [app-shop, database]
+      sources: [{ type: path, path: platform/charts/app-data, revision: tag }]
+      valueFiles: [data/shop/values.yaml]
+      resources:
+        state: known
+        workloads: [{ kind: Job, namespace: database, name: acl-shop }]
+        postgres: [{ namespace: database, cluster: pg, database: shop, declaredBy: { state: known, application: shop-data } }]
+        valkey: [{ namespace: app-shop, service: shop-valkey, declaredBy: { state: known, application: shop-data } }]
+        volumeClaims: []
+    - application: slot
+      kind: platform
+      clusters: [prod]
+      definition: platform/root/templates/all.yaml
+      namespaces: [app-shop, kube-system]
+      sources: [{ type: chart, chart: slot-base }, { type: path, path: platform/slot, revision: main }]
+      valueFiles: []
+      resources:
+        state: partial
+        workloads: [{ kind: CronJob, namespace: app-shop, name: sweep }]
+        postgres: []
+        valkey: []
+        volumeClaims: [{ namespace: app-shop, name: raw, declaredBy: { state: known, application: slot } }]
+    - application: slot
+      kind: platform
+      clusters: [vm]
+      definition: platform/root/templates/all.yaml
+      namespaces: [app-shop, kube-system]
+      sources: [{ type: chart, chart: slot-base }, { type: path, path: platform/slot, revision: main }]
+      valueFiles: []
+      resources:
+        state: partial
+        workloads: [{ kind: CronJob, namespace: app-shop, name: sweep }, { kind: Deployment, namespace: app-shop, name: probe }]
+        postgres: []
+        valkey: []
+        volumeClaims: [{ namespace: app-shop, name: raw, declaredBy: { state: known, application: slot } }]
+    - application: web
+      kind: platform
+      clusters: [prod, vm]
+      definition: platform/root/templates/all.yaml
+      namespaces: [web]
+      sources: [{ type: path, path: platform/web, revision: main }]
+      valueFiles: [platform/web/extra.yaml, platform/web/values.yaml]
+      resources:
+        state: known
+        workloads: [{ kind: StatefulSet, namespace: web, name: web }]
+        postgres: []
+        valkey: []
+        volumeClaims:
+          - { namespace: web, name: data-web-5, declaredBy: { state: known, application: web } }
+          - { namespace: web, name: data-web-6, declaredBy: { state: known, application: web } }
+          - { namespace: web, name: made-elsewhere, declaredBy: { state: unknown, reason: no_evidence } }
+  alerts:
+    - { alert: OliveDown, severity: info, group: web, ruleFile: rules/web.yaml, runbook: null, application: { state: known, application: olive } }
+    - { alert: ShopJobFailed, severity: unknown, group: web, ruleFile: rules/web.yaml, runbook: null, application: { state: unknown, reason: no_evidence } }
+    - { alert: WebDown, severity: critical, group: web, ruleFile: rules/web.yaml, runbook: docs/runbooks-public/web.md, application: { state: known, application: web } }

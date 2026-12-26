@@ -5,11 +5,11 @@ import { type Violation, ROOT, gitFiles, parseAll, readText, run } from "./lib";
 import { OLIVE_FAKE_MARK, OLIVE_TARGETS_FILE, readOliveTargets, targetList } from "./olive";
 
 const STACK = "platform/observability/stack";
-const RULES = `${STACK}/vmalert/rules`;
+export const RULES = `${STACK}/vmalert/rules`;
 const TESTS = `${STACK}/vmalert/tests`;
 const AM_CONFIG = `${STACK}/alertmanager/alertmanager.yml`;
 // Telegram은 "dns-outage.md" 같은 상대 경로를 .md(몰도바) 도메인으로 자동 링크한다(라이브 실측). 그래서 전체 URL만 받는다.
-const RUNBOOK_BASE = "https://github.com/ukyi-app/homelab/blob/main/";
+export const RUNBOOK_BASE = "https://github.com/ukyi-app/homelab/blob/main/";
 
 const OLIVE_RULE_FILE = `${RULES}/olive.yaml`;
 // olive_self 라벨은 이 파일들의 경보만 단다. 검사는 파일들을 YAML 문서로 이어 함께 본다.

@@ -16,6 +16,7 @@ import { checkPgAclOrder, checkSecretPaths, checkValkeyWiring, checkVendoredChar
 import { checkHandSecrets } from "./hand-secrets";
 import { IMAGE_COPY_RULES, checkImageCopies, repoImageCopyFiles } from "./image-copies";
 import { checkImageRevisionFixtures, checkImageRevisions } from "./image-revision";
+import { checkOliveMap, checkOliveMapFixtures } from "./olive-map";
 import { checkModelHostValues, checkModelRelay, checkModelRelayFixtures } from "./model-relay";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
 import { FRONT_SWITCHES_OFF, checkOliveFixtures, checkOliveIsolation, checkOliveTargets, frontDoorLive, oliveInput, renderFrontDoorText, renderedValueFiles } from "./olive";
@@ -875,6 +876,17 @@ const steps: Step[] = [
     name: "alerting",
     // 경보 룰 단위 시험과 Alertmanager 설정 검사(tools/ci/alerting.ts).
     run: checkAlerting,
+  },
+  {
+    name: "olive map",
+    // 올리브의 지도(앱·데이터·경보의 목록)를 만들어 허용한 칸만 있는지, 렌더와 배포되는 경보를 빠짐없이 담는지 본다(tools/ci/olive-map.ts).
+    // 만든 지도는 커밋하지 않는다. 까닭은 tools/olive-map/generate.ts 머리에 있다.
+    run: checkOliveMap,
+  },
+  {
+    name: "olive map fixtures",
+    // tools/ci/fixtures/olive-map의 가짜 저장소로 지도의 기대값, 경보의 앱을 정하는 규칙, 거절하는 모양을 본다. 렌더하지 않는다.
+    run: checkOliveMapFixtures,
   },
   {
     name: "chart fixtures",
