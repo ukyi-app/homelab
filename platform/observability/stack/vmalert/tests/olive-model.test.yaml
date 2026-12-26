@@ -350,7 +350,7 @@ tests:
               olive_self: "true"
             exp_annotations:
               summary: 올리브의 모델 토큰이 끊긴 것으로 보인다. 지금 말을 걸면 답을 받지 못할 수 있다
-              description: 본체가 약 한 시간마다 하는 토큰 확인이 30분 넘는 간격으로 두 번 이어서 거절(401)됐다. 런북 4절의 1~5번대로 새 토큰을 만들어 넣고 새 판 이름으로 바꾼다. kubectl -n olive-session logs deploy/session -c body의 "모델 인증 확인" 줄로 확인한다. 새 세션의 첫 확인이 정상이면 말을 걸지 않아도 풀린다. 확인이 오지 않으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글이 오면 정상 줄이 있는지 본다.
+              description: 본체가 약 한 시간마다 하는 토큰 확인에서, 두 요청(정책, 설정)을 합쳐 30분 이상 떨어진 거절(401)이 두 차례 이상 있었고 그 사이에 성공이 없었다. 런북 4절의 1~5번대로 새 토큰을 만들어 넣고 새 판 이름으로 바꾼다. kubectl -n olive-session logs deploy/session -c body의 "모델 인증 확인" 줄로 확인한다. 새 세션의 첫 확인이 정상이면 말을 걸지 않아도 풀린다. 확인이 오지 않으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글이 오면 정상 줄이 있는지 본다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 179m
         groupname: olive-model
@@ -552,6 +552,68 @@ tests:
         alertname: OliveModelCheckUnknown
         exp_alerts: *unknown
       - eval_time: 700m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: *unknown
+
+  # 위와 같은 줄인데 361분에 희망 복제 수가 0이 된다.
+  - name: 모름이 이어지다 정지하면 창에 남은 모름으로 울지 않는다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x960"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-session", deployment="session", instance="kube-state-metrics", job="kube-state-metrics"}'
+        values: "1x360 0x598"
+      - series: 'olive_session_model_check_known{instance="homelab", job="vector", namespace="observability"}'
+        values: "0 0 _x355 0 0 _x598"
+    alert_rule_test:
+      - eval_time: 481m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+      - eval_time: 700m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+
+  - name: 우는 중에 정지하면 풀린다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x960"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-session", deployment="session", instance="kube-state-metrics", job="kube-state-metrics"}'
+        values: "1x500 0x458"
+      - series: 'olive_session_model_check_known{instance="homelab", job="vector", namespace="observability"}'
+        values: "0 0 _x355 0 0 _x598"
+    alert_rule_test:
+      - eval_time: 500m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: *unknown
+      - eval_time: 501m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+      - eval_time: 700m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+
+  - name: 켜 둔 동안 희망 복제 수 지표가 30분 비어도 이어서 센다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x960"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-session", deployment="session", instance="kube-state-metrics", job="kube-state-metrics"}'
+        values: "1x399 _x30 1x529"
+      - series: 'olive_session_model_check_known{instance="homelab", job="vector", namespace="observability"}'
+        values: "0 0 _x355 0 0 _x598"
+    alert_rule_test:
+      - eval_time: 479m
+        groupname: olive-model
+        alertname: OliveModelCheckUnknown
+        exp_alerts: []
+      - eval_time: 481m
         groupname: olive-model
         alertname: OliveModelCheckUnknown
         exp_alerts: *unknown

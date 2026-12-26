@@ -131,6 +131,11 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
     for (const s of fakes) if (s.namespace?.op !== "=" || !is(s[OLIVE_FAKE_LABEL], "=", "fake")) bad(`${name}의 가짜 자격 선택자는 네임스페이스를 =로, ${OLIVE_FAKE_LABEL}="fake"까지 맞춰야 한다`);
   }
 
+  // 정지로 보는 Deployment가 세션이 아니면 정지한 뒤에도 울거나, 늘 0인 다른 Deployment 때문에 켜 둔 동안에도 조용하다.
+  const halted = selectors(expr("OliveModelCheckUnknown"), SPEC);
+  same("OliveModelCheckUnknown이 정지로 보는 Deployment", new Set(halted.map((s) => `${val(s.namespace)}/${val(s.deployment)}`)), new Set(targets.filter((t) => t.kind === "session").map(pair)));
+  for (const s of halted) if (s.namespace?.op !== "=" || s.deployment?.op !== "=") bad("OliveModelCheckUnknown의 정지 선택자는 네임스페이스와 Deployment를 =로 맞춰야 한다");
+
   // 규칙이 읽는 지표를 vector가 그 이름과 라벨로 만들고 vmsingle이 긁는 출구(prometheus_exporter)까지 이어야 한다. 어느 쪽이든 끊기면 그 경보가 조용해진다.
   const made = new Map<string, { tags: Record<string, string>; from: string }>();
   const { transforms, sinks } = parseAll(vectorText)[0] as VectorConfig;
