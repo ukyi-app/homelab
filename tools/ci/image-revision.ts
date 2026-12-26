@@ -13,6 +13,8 @@ const ROOT_CHART = "platform/root";
 const PAIRS = [
   { name: "세션 본체 이미지", digest: "session.body.image.digest", revision: "session.profileRevision" },
   { name: "진단 이미지", digest: "diagnosis.image.digest", revision: "diagnosis.profileRevision" },
+  // 작성 실행기는 자기 판이 비면 진단의 판을 쓴다(platform/olive/values.yaml author.profileRevision).
+  { name: "작성 이미지", digest: "author.image.digest", revision: "diagnosis.profileRevision" },
 ] as const;
 
 // 위반을 경고로만 알리는 클러스터 값 파일. 시험 클러스터만의 판은 cluster.olive.profileRevisions로 올린다. 빠뜨려도 닿는 것은 그 클러스터의
