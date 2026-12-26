@@ -237,12 +237,26 @@ export function why(r: ExecResult): string {
   return `exit ${r.code}${line ? `: ${line.trim()}` : ""}`;
 }
 
+// why에서 외부 오류의 원문을 뺀 것(종류와 종료 코드만). 원문이 화면과 JSON에 실리면 안 되는 명령이 쓴다.
+export function whyKind(r: ExecResult): string {
+  if (r.errKind === "not-found") return "명령이 없다";
+  if (r.errKind === "timeout") return "시간 초과";
+  if (r.errKind === "spawn") return "실행하지 못했다";
+  return r.code === null ? `신호로 끝났다(${r.signal ?? "모름"})` : `exit ${r.code}`;
+}
+
 export class ExecTimeout extends Error {}
+// kind는 whyKind다. message에는 외부 오류의 원문이 있다.
+export class ExecFailed extends Error {
+  constructor(message: string, readonly kind: string) {
+    super(message);
+  }
+}
 
 // 실패면 던진다. 타임아웃은 ExecTimeout(엔진이 재조회로 처리).
 export function must(r: ExecResult, what: string): ExecResult {
   if (r.errKind === "timeout") throw new ExecTimeout(`${what}: 시간 초과(결과 미상)`);
-  if (r.code !== 0) throw new Error(`${what}: ${why(r)}`);
+  if (r.code !== 0) throw new ExecFailed(`${what}: ${why(r)}`, whyKind(r));
   return r;
 }
 
