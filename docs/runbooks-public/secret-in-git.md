@@ -44,7 +44,7 @@
 
 **끊은 값이면 공개 저장소의 기록은 그대로 두는 것이 기본이다.** GitHub도 철회한 자격에는 히스토리를 다시 쓸 필요가 대개 없다고 안내한다([민감 정보 제거](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository)). 다시 쓰면 그 뒤의 커밋 해시가 모두 바뀌어 열린 PR, 버전 태그, 문서에 적힌 해시가 어긋난다. 그래도 복사된 것은 거두지 못한다.
 
-- **바꿀 수 없는 값:** 그대로 두거나, 예외로 4절을 승인한다. 그대로 두면 그 줄을 고치는 PR도 올리지 않는다. approvals.md에는 결정만 남긴다.
+- **바꿀 수 없는 값:** 그대로 두거나, 예외로 4절을 승인한다. 그대로 두면 그 줄을 고치는 PR도 올리지 않는다. approvals.md에는 결정만 남긴다. **그 PR도 올리기 전에 전체 diff를 본다:** 고치지 않은 앞뒤 세 줄이 함께 나오므로, 거기에 원문이 보이면 올리지 않고 관리자에게 비공개로 남긴다.
 - **지식 저장소:** 모델이 읽는 저장소라 끊은 값도 4절로 지운다. 커밋 해시로 고정해 읽는 곳이 있으면 새 해시로 함께 바꾼다.
 - **PR 본문, 댓글, CI 로그:** 글은 고친 뒤 "edited" 메뉴에서 수정 기록도 지운다. 고치기만 하면 옛 글이 거기 남는다. CI는 그 실행의 로그를 지운다.
 
@@ -55,7 +55,7 @@
 ```bash
 url=https://github.com/ukyi-app/<저장소>.git
 export P="$(sed -n 's/^regex:\(.*\)==>REMOVED$/\1/p' pattern.txt)"
-scan() { git -C "$1" cat-file --batch-all-objects --batch | perl -ne '$n++ if /$ENV{P}/; END { printf "값 %d줄, 읽은 %d줄\n", $n, $. }'; }
+scan() { git -C "$1" cat-file --batch-all-objects --batch | perl -ne 'if (/$ENV{P}/) { $n++; $s{$&} = 1 while /$ENV{P}/g } END { printf "값 %d줄, 서로 다른 값 %d가지, 읽은 %d줄\n", $n, scalar(keys %s), $. }'; }
 paths() { git -C scrub log "$@" -m --text --no-renames --format= --name-only -G"$P" | sort -u; }
 refs() { git -C scrub for-each-ref --format='%(objectname)%09%(refname)' refs/heads refs/tags | sort; }
 live() { git ls-remote --heads --tags --refs "$url" | sort; }
@@ -70,6 +70,7 @@ echo "-- 막힌 브랜치"; grep -E 'refs/heads/(deploy/|bot/|(app-chart|data-ch
 |---|---|
 | 여러 줄에 걸친 값이거나(PEM 키 따위) 꼴이 값을 찾지 못한다 | 여러 줄인지는 직접 본다. 명령은 한 줄씩 찾아 나머지를 놓친다. 못 찾으면 `scan`의 앞 수가 0이다 |
 | 값이 든 파일이 여럿이거나 이름이 바뀌었다 | "모든 기록"이 두 줄 이상이다. 옛 이름도 한 줄로 나온다. 비어 있으면 메시지, 파일 이름, 작성자에만 있는 것이다 |
+| 꼴이 다른 글자도 잡는다 | `scan`의 "서로 다른 값"이 1가지가 아니다. 그대로 돌리면 멀쩡한 기록까지 `REMOVED`로 바뀌고 되돌릴 근거도 사라진다. 꼴을 좁혀 다시 센다 |
 | PR에만 있다 | "모든 기록"에는 있고 "브랜치와 태그"에는 없다. 다시 써도 지워지지 않으니 5절 1번을 한다 |
 | 관리자도 못 바꾸는 브랜치가 있다 | "막힌 브랜치"에 나온다. 규칙은 `infra/github/rulesets.tf`에 있다 |
 | 복제한 뒤 ref가 바뀌었다 | "바뀐 ref"에 나온다. 올리기 직전에 다시 본다 |
@@ -108,5 +109,5 @@ rules; diff before.txt <(live)
 1. **GitHub에 남은 것 [관리자]:** 옛 커밋은 해시를 아는 사람에게 계속 보이고, 닫은 PR의 `refs/pull/<번호>/head`에도 남는다. GitHub Support에 저장소, PR 수, First Changed Commit을 적어 요청한다. 값은 적지 않는다. **Support는 자격을 바꿔 위험을 없앨 수 있는 경우에는 지워 주지 않는다.** 포크는 Support가 아니라 그 주인에게 부탁해야 한다.
 2. **복제본:** 이 저장소를 받아 둔 곳(다른 기기, worktree, 에이전트의 작업 폴더, 4절의 `want`)은 지우고 새로 받는다. `git pull`로 맞추지 않는다. 옛 기록이 다시 올라간다.
 3. **지식 저장소:** 값이 대화에서 왔으면 git 밖에도 있다. Discord의 글은 관리자가 지운다. 올리브의 원문과 메모는 지운 것을 확인하기 전까지 보관 기한만큼 남아 있다고 본다.
-4. **확인:** 4절을 했으면 `git clone "$url" check && scan check`의 앞 수가 0인지 본다. Support가 끝냈다고 하면 `git clone --mirror "$url" check-all && scan check-all`로 닫은 PR까지 본다. 뒤 수가 0이면 명령이 실패한 것이다.
+4. **확인:** 4절을 했으면 `git clone "$url" check && scan check`의 앞 수가 0인지 본다. Support가 끝냈다고 하면 `git clone --mirror "$url" check-all && scan check-all`로 닫은 PR까지 본다. "읽은" 수가 0이면 명령이 실패한 것이다.
 5. **기록:** 들어간 때와 끊은 때, 지웠는지, 남은 사본을 approvals.md에 적는다. 막지 못한 까닭이 gitleaks 규칙이면 `.gitleaks.toml`에 규칙을 더하는 PR을 낸다.
