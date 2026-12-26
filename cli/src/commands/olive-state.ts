@@ -49,21 +49,24 @@ function readDeployment(c: Reader, t: OliveTarget): DeploymentView {
 
 // 대상 라벨은 올리브 차트의 파드 템플릿에만 있다(platform/olive/templates/_helpers.tpl의 olive.labels).
 const CHART_LABELED = "platform/olive";
+export const targetLabel = (t: OliveTarget): string => `homelab.ukyi.app/olive-target=${t.id}`;
 
 // 이 대상의 파드를 고르는 셀렉터. null이면 고를 수 없다.
 export function podSelector(t: OliveTarget, d: DeploymentView): string | null {
   if (d.state === "present") return d.selector;
-  return d.state === "absent" && t.declaredBy === CHART_LABELED ? `homelab.ukyi.app/olive-target=${t.id}` : null;
+  return d.state === "absent" && t.declaredBy === CHART_LABELED ? targetLabel(t) : null;
 }
+
+// 끝난 파드(Succeeded·Failed)는 프로세스가 없고 Deployment가 지우기 전까지 목록에 남는다.
+export const podEnded = (phase: unknown): boolean => phase === "Succeeded" || phase === "Failed";
 
 function readPods(c: Reader, t: OliveTarget, d: DeploymentView): { pods: RunPod[] | null; blind: boolean } {
   const selector = podSelector(t, d);
   // 함정: 다른 곳이 선언한 대상(작성 작업자는 app=worker-task)에 대상 라벨로 물으면 빈 목록이 와서 남은 파드가 없는 것처럼 보인다.
   if (selector === null) return { pods: null, blind: d.state === "absent" };
   const r = attempt(() => c.olive.runPods(t.namespace, selector));
-  // 끝난 파드(Succeeded·Failed)는 프로세스가 없고 Deployment가 지우기 전까지 목록에 남는다.
   // 강제 삭제 표식이 있으면 남긴다. kubelet의 확인 없이 지워지는 파드라 phase가 종료의 증거가 아니다.
-  return { pods: r.ok ? r.value.filter((p) => p.forceDeleting || (p.phase !== "Succeeded" && p.phase !== "Failed")) : null, blind: false };
+  return { pods: r.ok ? r.value.filter((p) => p.forceDeleting || !podEnded(p.phase)) : null, blind: false };
 }
 
 export function readTarget(c: Reader, t: OliveTarget): TargetView {

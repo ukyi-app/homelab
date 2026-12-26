@@ -553,7 +553,7 @@ describe("노드의 파드 cgroup(sudo 없이)", () => {
     const broken = nodeWorld([]);
     writeFileSync(join(broken.cgroup, "kubepods.slice", "kubepods-burstable.slice"), "");
     expect(broken.node.podUids()).toBe("unreadable");
-    for (const odd of ["kubepods-podabc.slice", "kubepods-burstable-pod8afa2150_81af_4018_9753_0183509606ad.slice", "kubepods-pod8afa2150-81af-4018-9753-0183509606ad.slice", "cri-containerd-x.scope"]) {
+    for (const odd of ["kubepods-podabc.slice", "kubepods-burstable-pod8afa2150_81af_4018_9753_0183509606ad.slice", "kubepods-pod8afa2150-81af-4018-9753-0183509606ad.slice", "cri-containerd-x.scope", "extra"]) {
       const w = nodeWorld([]);
       mkdirSync(join(w.cgroup, "kubepods.slice", odd));
       expect([odd, w.node.podUids()]).toEqual([odd, "unreadable"]);

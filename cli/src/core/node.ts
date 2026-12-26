@@ -77,14 +77,14 @@ export function nodeRead(exec: Exec, paths: NodePaths = NODE_PATHS): NodeRead {
       for (const q of QOS) {
         let names: string[];
         try {
-          names = readdirSync(qosDir(paths.cgroup, q.slice));
+          names = readdirSync(qosDir(paths.cgroup, q.slice), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
         } catch (e) {
           // 등급 slice가 없으면 그 등급의 파드가 없는 것이다. 뿌리가 없으면 cgroup 꼴이 다른 것이라 모름이다.
           if (q.slice !== null && (e as NodeJS.ErrnoException).code === "ENOENT") continue;
           return "unreadable";
         }
         for (const name of names) {
-          if (!/\.(slice|scope)$/.test(name) || (q.slice === null && QOS.some((x) => x.slice === name))) continue;
+          if (q.slice === null && QOS.some((x) => x.slice === name)) continue;
           const uid = name.slice(q.pod.length, -".slice".length).replaceAll("_", "-");
           // 모르는 꼴의 하위 cgroup을 건너뛰면 남은 파드를 놓친다.
           if (!POD_UID.test(uid) || name !== podSlice(q.pod, uid)) return "unreadable";

@@ -17,6 +17,7 @@ const VM_ID = "fedcba9876543210fedcba9876543210";
 const OLIVE = "8afa2150-81af-4018-9753-0183509606ad";
 const DNS = "1b5d2dd3-e830-49fd-bb90-4e93022446e8";
 const GONE = "2c6e3ee4-f941-4a0e-8ca1-5fa4133557f9";
+const RELAY = "3d7f4ff5-0a52-4b1f-9db2-60b5244668a0";
 const PIN = "--context=here";
 
 const json = (x: unknown): Resp => ({ stdout: JSON.stringify(x) });
@@ -25,13 +26,15 @@ const nodes = (...ids: string[]) => json({ items: ids.map((id, i) => ({ metadata
 const pod = (namespace: string, uid: string, labels: Record<string, string>, phase = "Running") => ({ metadata: { name: "p", namespace, uid, labels }, status: { phase } });
 const dns = pod("kube-system", DNS, { "k8s-app": "kube-dns" });
 
+// oddDir: kubepods.slice 아래에 더 두는 폴더. appear: 노드의 파드 목록을 읽을 때마다, 그 읽기가 끝난 직후 생기는 cgroup.
 type Cg = [uid: string, qos: 0 | 1 | 2, events: string | null];
-type Node = { cgroups?: Cg[]; machineId?: string; nodes?: Resp; allPods?: Resp; context?: Resp; noTree?: boolean; brokenQos?: boolean; targetPods?: Resp };
+const RUNNING: Cg = [DNS, 1, "populated 1\n"];
+type Node = { cgroups?: Cg[]; machineId?: string; nodes?: Resp; allPods?: Resp | Resp[]; context?: Resp; noTree?: boolean; brokenQos?: boolean; oddDir?: string; targetPods?: Resp; appear?: Cg[][] };
 
 function verify(o: Node) {
   const targets = oliveTargets().filter((t) => t.stop);
   const rules: Rule[] = [rule(["kubectl", "config", "current-context"], o.context ?? { stdout: "here\n" })];
-  const both = (args: (string | RegExp)[], resp: Resp) => rules.push(kubectlRule([PIN, ...args], resp), kubectlRule(args, resp));
+  const both = (args: (string | RegExp)[], resp: Resp | Resp[]) => rules.push(kubectlRule([PIN, ...args], resp), kubectlRule(args, resp));
   both(["get", "nodes", "-o", "json"], o.nodes ?? nodes(HOST_ID));
   both(["get", "pods", "-A", "-o", "json"], o.allPods ?? json({ items: [dns] }));
   for (const t of targets) {
@@ -44,22 +47,34 @@ function verify(o: Node) {
   const paths = { cgroup: join(root, "cgroup"), machineId: join(root, "machine-id") };
   writeFileSync(paths.machineId, `${o.machineId ?? HOST_ID}\n`);
   if (!o.noTree) mkdirSync(join(paths.cgroup, "kubepods.slice"), { recursive: true });
-  for (const [uid, qos, events] of o.cgroups ?? [[DNS, 1, "populated 1\n"]]) {
+  const put = ([uid, qos, events]: Cg) => {
     const dir = podCgroupDirs(paths.cgroup, uid)[qos]!;
     mkdirSync(dir, { recursive: true });
     if (events !== null) writeFileSync(join(dir, "cgroup.events"), events);
-  }
+  };
+  for (const cg of o.cgroups ?? [RUNNING]) put(cg);
+  if (o.oddDir) mkdirSync(join(paths.cgroup, "kubepods.slice", o.oddDir), { recursive: true });
   if (o.brokenQos) writeFileSync(join(paths.cgroup, "kubepods.slice", "kubepods-burstable.slice"), "");
   const t = testCtx("plan", rules);
   // 실제 문맥 고정은 그대로 쓰고 노드 경로의 뿌리만 임시 폴더로 바꾼다.
   const exec = makeExec("read", { env: stubSandbox(rules).env });
+  const appear = [...(o.appear ?? [])];
+  const nodeAt = (context: string) => {
+    const real = nodeRead(pinned(exec, context), paths);
+    const podUids = () => {
+      const uids = real.podUids();
+      for (const cg of appear.shift() ?? []) put(cg);
+      return uids;
+    };
+    return { ...real, podUids };
+  };
   const c = {
     ...t.ctx,
     oliveAdmin: {
       ...t.ctx.oliveAdmin,
       pin() {
         const p = t.ctx.oliveAdmin.pin();
-        return p === null ? null : { ...p, read: { ...p.read, node: nodeRead(pinned(exec, p.context), paths) } };
+        return p === null ? null : { ...p, read: { ...p.read, node: nodeAt(p.context) } };
       },
     },
   } as ReadCtx;
@@ -68,7 +83,6 @@ function verify(o: Node) {
   return { ...r, code: EXIT[r.status], node: r.lines.find((l) => l.startsWith("노드: ")) };
 }
 
-const RUNNING: Cg = [DNS, 1, "populated 1\n"];
 const FACTS = "자물쇠 5/5곳 걸림, 실행 파드 0개(삭제 중 0개, 강제 삭제 중 0개)";
 const UNCONFIRMED = `정지됨(노드 미확인): ${FACTS}`;
 
@@ -91,11 +105,36 @@ describe("stop verify의 노드 단계", () => {
     }
   });
 
-  test("끝난 것으로 나오는 올리브 파드라도 프로세스가 남았으면 올리브 파드라고 말한다. 같은 네임스페이스의 다른 파드는 세지 않는다", () => {
-    const relay = "3d7f4ff5-0a52-4b1f-9db2-60b5244668a0";
-    const allPods = json({ items: [dns, pod("sandbox", OLIVE, { app: "writer", x: "1" }, "Failed"), pod("sandbox", relay, { app: "relay" })] });
-    const r = verify({ allPods, cgroups: [RUNNING, [OLIVE, 1, "populated 1\n"], [relay, 1, "populated 1\n"]] });
-    expect([r.code, r.node]).toEqual([3, `노드: n0에 프로세스가 남아 있다. 올리브 파드 UID ${OLIVE}`]);
+  test("끝난 것으로 나오는 올리브 파드라도 프로세스가 남았으면, 대조군이 읽히지 않아도 올리브 파드라고 말하고 3이다. 같은 네임스페이스의 다른 파드는 세지 않는다", () => {
+    const relay = pod("sandbox", RELAY, { app: "relay" });
+    for (const labels of [{ app: "writer", x: "1" }, { "homelab.ukyi.app/olive-target": "writer" }] as Record<string, string>[]) {
+      const allPods = json({ items: [dns, pod("sandbox", OLIVE, labels, "Failed"), relay] });
+      for (const control of ["populated 1\n", null]) {
+        const r = verify({ allPods, cgroups: [[DNS, 1, control], [OLIVE, 1, "populated 1\n"], [RELAY, 1, control]] });
+        expect([labels, control, r.code, r.node]).toEqual([labels, control, 3, `노드: n0에 프로세스가 남아 있다. 올리브 파드 UID ${OLIVE}`]);
+      }
+    }
+  });
+
+  test("전체 파드 목록에 끝나지 않은 올리브 파드가 있으면 완료가 아니라 종료 대기(3)이다: 그사이 뜬 파드, 선택자 라벨을 잃고 대상 라벨만 남은 파드", () => {
+    const session: Cg = [OLIVE, 1, "populated 1\n"];
+    const rows: [string, Node][] = [
+      ["노드의 목록을 읽은 뒤에 뜸", { appear: [[session]], allPods: json({ items: [dns, pod("olive-session", OLIVE, { app: "session" })] }) }],
+      ["선택자 라벨을 잃음", { cgroups: [RUNNING, session], allPods: json({ items: [dns, pod("olive-session", OLIVE, { "homelab.ukyi.app/olive-target": "session" })] }) }],
+    ];
+    for (const [name, o] of rows) {
+      const r = verify(o);
+      expect([name, r.code, r.label, r.node]).toEqual([name, 3, "종료 대기", `노드: 판정하지 않음(대상별 조회에 없던 올리브 파드가 아직 끝나지 않았다: olive-session/p(UID ${OLIVE}))`]);
+    }
+  });
+
+  test("노드의 목록을 읽은 뒤에 생긴 UID는 클러스터 목록을 다시 읽어 가른다. 끝까지 갈리지 않으면 완료라고 하지 않는다", () => {
+    const forced = verify({ appear: [[[GONE, 1, "populated 1\n"]]] });
+    expect([forced.code, forced.node]).toEqual([3, `노드: n0에 프로세스가 남아 있다. 클러스터 목록에 없는 파드 UID ${GONE}(올리브의 것인지 모른다)`]);
+    const other = verify({ appear: [[[RELAY, 1, "populated 1\n"]]], allPods: [json({ items: [dns] }), json({ items: [dns, pod("sandbox", RELAY, { app: "relay" })] })] });
+    expect([other.code, other.label]).toEqual([0, "정지 완료(노드 확인)"]);
+    const churn = verify({ appear: [GONE, RELAY, OLIVE].map((uid): Cg[] => [[uid, 1, "populated 0\n"]]) });
+    expect([churn.code, churn.label, churn.node]).toEqual([0, "정지됨(노드 미확인)", "노드: 확인하지 못함(파드가 계속 새로 생겨 클러스터 목록과 맞추지 못했다)"]);
   });
 
   test("노드가 아니거나 문맥이 다른 클러스터(시험 VM)를 가리키면 이 기계의 cgroup을 보지 않는다", () => {
@@ -106,7 +145,7 @@ describe("stop verify의 노드 단계", () => {
   });
 
   test("machine-id가 같아도 그 클러스터의 도는 파드가 이 기계의 cgroup에 없으면 확인하지 않는다", () => {
-    const r = verify({ allPods: json({ items: [pod("kube-system", GONE, {})] }), cgroups: [RUNNING] });
+    const r = verify({ allPods: json({ items: [pod("kube-system", GONE, {})] }), cgroups: [[DNS, 1, "populated 0\n"]] });
     expect(r.node).toBe("노드: 확인하지 못함(클러스터에서 도는 파드가 이 기계의 cgroup에 보이지 않는다)");
   });
 
@@ -116,6 +155,7 @@ describe("stop verify의 노드 단계", () => {
       ["모든 cgroup.events 못 읽음", { cgroups: [[DNS, 1, null]] }, "파드 cgroup을 읽지 못했다"],
       ["cgroup 뿌리 없음", { noTree: true, cgroups: [] }, "kubepods.slice가 없다(cgroup 꼴이 다르다)"],
       ["전체 파드 목록 못 읽음", { allPods: denied }, "클러스터의 전체 파드 목록을 읽지 못했다"],
+      ["전체 파드 목록의 꼴이 다름", { allPods: json({ items: {} }) }, "클러스터의 전체 파드 목록을 읽지 못했다"],
       ["Node 목록 못 읽음", { nodes: denied }, "Node 목록을 읽지 못했다"],
       ["노드가 둘", { nodes: nodes(HOST_ID, VM_ID) }, "노드가 2개라 이 기계만 봐서는 모른다"],
       ["문맥 모름", { context: { code: 1, stderr: "error: current-context is not set\n" } }, "kubectl 문맥을 정하지 못했다"],
@@ -126,10 +166,12 @@ describe("stop verify의 노드 단계", () => {
     }
   });
 
-  test("등급 폴더를 열지 못하면(읽기 거절) 그 안의 파드를 없는 것으로 보지 않는다", () => {
+  test("등급 폴더를 열지 못하거나(읽기 거절) 모르는 폴더가 있으면 그 안의 파드를 없는 것으로 보지 않는다", () => {
     // 폴더 자리의 파일은 ENOTDIR이다. 권한 거절은 root로 도는 러너에서 나지 않는다.
-    const r = verify({ cgroups: [[DNS, 0, "populated 1\n"]], brokenQos: true });
-    expect(r.node).toBe("노드: 확인하지 못함(노드의 파드 cgroup 목록을 읽지 못했다)");
+    for (const o of [{ cgroups: [[DNS, 0, "populated 1\n"]] as Cg[], brokenQos: true }, { oddDir: `extra/pod${GONE}` }]) {
+      const r = verify(o);
+      expect([o, r.node]).toEqual([o, "노드: 확인하지 못함(노드의 파드 cgroup 목록을 읽지 못했다)"]);
+    }
   });
 
   test("대상 파드 목록을 읽지 못하면 노드를 보지 않고 지금처럼 1이다", () => {
