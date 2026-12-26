@@ -435,6 +435,12 @@ disk_monitor_files() {
   printf '%s\t%s\t0644\n' "${HOST_DIR}/disk-monitor/${DISK_MONITOR_TIMER}" "${DISK_MONITOR_UNIT_DIR}/${DISK_MONITOR_TIMER}"
 }
 
+# 끄는 명령. 타이머를 꺼도 이미 도는 서비스는 끝까지 가서 결과 파일을 다시 쓴다. 그래서 서비스를 멈춘 뒤에 지운다.
+# 파일을 남기면 node-exporter가 마지막 값을 계속 내보낸다. docs/runbooks-public/disk.md에도 같은 명령이 있다(host-disk-monitor.test.sh가 대조).
+disk_monitor_off_command() {
+  printf 'sudo systemctl disable --now %s && sudo systemctl stop %s && sudo rm -f %s\n' "$DISK_MONITOR_TIMER" "$DISK_MONITOR_SERVICE" "$DISK_MONITOR_PROM"
+}
+
 # 마지막 결과를 본다. 문제를 한 줄씩 내고 빈 출력이 통과다. 폴더가 없는 묶음(present 0)은 문제가 아니다.
 disk_monitor_output_problems() {
   local failed

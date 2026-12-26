@@ -517,12 +517,14 @@ if [ ! -e "$D/lib" ]; then pass "설치: 파이썬이 없으면 파일이 없다
 D="$(new_case startfail)"
 touch "$D/state/start_fail"
 run_install "$D"
-expect "설치: 수집기가 실패하면 멈춘다" "$D" rc:1 "out:homelab-disk-monitor.service가 실패했다"
+OFF="끄기: sudo systemctl disable --now homelab-disk-monitor.timer && sudo systemctl stop homelab-disk-monitor.service && sudo rm -f $D/data/out/disk_usage.prom"
+expect "설치: 수집기가 실패하면 멈추고, 남은 타이머와 끄는 차례를 알린다" "$D" rc:1 "out:homelab-disk-monitor.service가 실패했다" \
+  "out:homelab-disk-monitor.timer는 켜진 채라" "out:$OFF"
 
 D="$(new_case badresult)"
 prom 0 0 >"$D/state/prom"
 run_install "$D"
-expect "설치: 끝까지 못 잰 묶음이 있으면 멈춘다" "$D" rc:1 "out:끝까지 재지 못한 묶음: home"
+expect "설치: 끝까지 못 잰 묶음이 있으면 멈추고, 남은 타이머를 알린다" "$D" rc:1 "out:끝까지 재지 못한 묶음: home" "out:homelab-disk-monitor.timer는 켜진 채라"
 
 # ------------------------------------------------------------------------------- verify
 installed() {
@@ -581,6 +583,7 @@ pairs="$(
   [ "$(value ProtectHome)" = read-only ] || echo ProtectHome
   grep -E '^(PrivateTmp|ProtectKernelModules|InaccessiblePaths|TemporaryFileSystem|PrivateUsers|RootDirectory|DynamicUser)=' "$unit" || true
   [ "$(value AmbientCapabilities)/$(value CapabilityBoundingSet)" = CAP_DAC_READ_SEARCH/CAP_DAC_READ_SEARCH ] || echo "권한이 읽기 하나가 아니다"
+  [ "$(value SuccessExitStatus)" = SIGTERM ] || echo "도는 중에 멈추면 유닛이 failed가 된다"
   hours="$(sed -nE 's/^OnUnitActiveSec=([0-9]+)h$/\1/p' "$ROOT/host/disk-monitor/${DISK_MONITOR_TIMER}")"
   [ $((hours * 7200 + $(value TimeoutStartSec))) -le "$DISK_MONITOR_MAX_AGE" ] || echo "DISK_MONITOR_MAX_AGE가 타이머 두 번보다 짧다"
   glob="$(sed -n 's/^ *- --collector\.textfile\.directory=\/host\/root//p' "$ROOT/platform/observability/stack/node-exporter.yaml")"
@@ -591,6 +594,9 @@ pairs="$(
   done
 )"
 is "유닛·타이머·node-exporter가 lib.sh 값과 맞는다" "$pairs" ""
+is "런북 disk.md의 끄는 명령이 install.sh의 안내와 같다" \
+  "$(sed -n '/^  sudo systemctl disable --now homelab-disk-monitor.timer$/,/^  ```$/s/^  \(sudo .*\)/\1/p' "$ROOT/docs/runbooks-public/disk.md" | paste -sd '&' | sed 's/&/ \&\& /g')" \
+  "$(. "$ROOT/host/lib.sh"; disk_monitor_off_command)"
 # shellcheck disable=SC2016  # 백틱은 마크다운 글자다
 is "런북 disk.md의 묶음 표가 수집기 목록과 같다" \
   "$(sed -n '/^| 묶음 |/,/^$/s/^| `\([a-z]*\)` |.*/\1/p' "$ROOT/docs/runbooks-public/disk.md" | sort | paste -sd ' ')" \

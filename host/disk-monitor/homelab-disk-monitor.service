@@ -11,6 +11,9 @@ Group=homelab-disk-monitor
 # TimeoutStartSec은 디스크가 답하지 않아 수집기가 시계를 볼 수 없을 때의 마지막 상한이고, 넘으면 유닛이 failed가 된다.
 ExecStart=/usr/bin/python3 /usr/local/lib/homelab/disk-monitor/collect.py --budget 2400 --out /var/lib/homelab-disk-monitor/disk_usage.prom
 TimeoutStartSec=3000
+# 끄려고 도는 중에 멈추면 SIGTERM으로 끝난다. oneshot은 그것도 실패로 쳐서, 껐는데 NodeSystemdUnitFailed가 운다.
+# TimeoutStartSec을 넘긴 실행은 이 줄이 있어도 failed다.
+SuccessExitStatus=SIGTERM
 
 # 파일 수백만 개의 정보를 읽는다. 다른 일이 없을 때만 CPU와 디스크를 쓴다.
 # 함정: IOSchedulingClass는 블록 장치의 스케줄러가 none이면(NVMe 기본) 듣지 않는다. 그때 디스크 부하를 낮게 잡는 것은

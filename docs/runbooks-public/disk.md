@@ -110,11 +110,12 @@ homelab_disk_group_present == 0
 - 하드 링크로 묶인 파일은 한 번만 센다. 캐시와 작업 폴더가 함께 쓰는 파일은 `caches`에 들어가고, 캐시를 지우면 그만큼 `home`으로 옮겨 간다. `caches`가 준 만큼 `home`이 늘었으면 새로 쓴 것이 아니다.
 - 읽지 못한 폴더가 있거나 시간 상한(40분)에 걸린 묶음은 그 회차의 바이트가 없다. 0이나 앞 값을 대신 내지 않는다. 까닭은 `journalctl -u homelab-disk-monitor`에 묶음 이름과 오류 종류로 남는다. 한 홈의 캐시 폴더를 열지 못하면 `caches`와 함께 그 폴더를 품은 `home`도 바이트가 없다.
 - 홈 폴더 안의 폴더 이름은 지표에도 로그에도 나오지 않는다. `home`이 늘었으면 관리자가 2절의 명령으로 안을 본다.
-- 켜기는 `sudo host/install.sh --cluster <이름> --disk-monitor`다([bootstrap.md](bootstrap.md) 1절). **끌 때는 결과 파일도 지운다.** 남기면 마지막 값이 지금 값처럼 계속 나간다.
+- 켜기는 `sudo host/install.sh --cluster <이름> --disk-monitor`다([bootstrap.md](bootstrap.md) 1절). **끌 때는 아래 차례대로 한다.** 타이머만 끄면 이미 도는 측정이 끝나면서 결과 파일을 다시 쓰고, 파일을 남기면 마지막 값이 지금 값처럼 계속 나간다.
 
   ```sh
   sudo systemctl disable --now homelab-disk-monitor.timer
-  sudo rm /var/lib/homelab-disk-monitor/disk_usage.prom
+  sudo systemctl stop homelab-disk-monitor.service
+  sudo rm -f /var/lib/homelab-disk-monitor/disk_usage.prom
   ```
 
 ## 2. 무엇이 디스크를 쓰나

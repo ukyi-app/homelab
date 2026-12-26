@@ -1225,7 +1225,7 @@ tls_monitor() {
 # 클러스터별 값이 없다. 폴더가 아직 없는 묶음은 "없음"으로 나가므로 k3s를 깔기 전에 돌려도 된다. 이미 도는 클러스터에는 따로 실행해도 된다.
 
 disk_monitor() {
-  local src dest mode problems
+  local src dest mode problems still_on
 
   log "확인"
   require_cmds install systemctl id useradd
@@ -1250,12 +1250,14 @@ disk_monitor() {
   systemctl daemon-reload
   systemctl enable --now "$DISK_MONITOR_TIMER"
   echo "    첫 측정을 기다린다. 가장 낮은 우선순위라 오래 걸릴 수 있다. 끊어도 측정은 뒤에서 이어진다"
-  systemctl start "$DISK_MONITOR_SERVICE" || die "${DISK_MONITOR_SERVICE}가 실패했다. journalctl -u ${DISK_MONITOR_SERVICE}"
+  # 첫 측정이 실패해도 켜 둔 타이머는 그대로다. 한 번의 실패로 되돌리면 다음 차례에 나을 수 있는 것도 끈다.
+  still_on="${DISK_MONITOR_TIMER}는 켜진 채라 다음 차례에 다시 잰다. 끄기: $(disk_monitor_off_command)"
+  systemctl start "$DISK_MONITOR_SERVICE" || die "${DISK_MONITOR_SERVICE}가 실패했다. journalctl -u ${DISK_MONITOR_SERVICE}"$'\n'"${still_on}"
   problems="$(disk_monitor_output_problems)"
-  [ -z "$problems" ] || die "수집 결과에 문제가 있다:"$'\n'"${problems}"
+  [ -z "$problems" ] || die "수집 결과에 문제가 있다:"$'\n'"${problems}"$'\n'"${still_on}"
 
   log "폴더 묶음 크기 수집 설치 완료"
-  echo "    끄기: sudo systemctl disable --now ${DISK_MONITOR_TIMER} && sudo rm ${DISK_MONITOR_PROM}"
+  echo "    끄기: $(disk_monitor_off_command)"
   echo "          파일을 남기면 node-exporter가 마지막 값을 계속 내보낸다"
   echo "    다음: host/verify.sh --cluster ${CLUSTER} (sudo 없이)"
 }
