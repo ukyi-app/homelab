@@ -180,6 +180,10 @@ spec:
           bodyTools: true
           {{- end }}
         {{- end }}
+        {{- if $olive.reviewer }}
+        reviewer:
+          enabled: true
+        {{- end }}
         {{- if $frontDoor }}
         frontDoor:
           live: true
@@ -229,6 +233,14 @@ spec:
     - group: apps
       kind: Deployment
       namespace: olive-author
+      name: executor
+      jsonPointers:
+        - /spec/replicas
+    {{- end }}
+    {{- if $olive.reviewer }}
+    - group: apps
+      kind: Deployment
+      namespace: olive-reviewer
       name: executor
       jsonPointers:
         - /spec/replicas
