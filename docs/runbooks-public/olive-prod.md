@@ -1,6 +1,6 @@
 # 올리브 운영 켜기: 키, 등록표, 켜는 차례, 자격 판, 정지
 
-운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다.
+운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다. 진단이 켜진 뒤 지표나 로그 저장소가 OOM으로 다시 떴을 때 할 일은 8절이다.
 
 - **시험 클러스터(VM)에서는 이 문서를 쓰지 않는다.** VM은 [olive-session.md](olive-session.md)(Infisical dev, 세션 파드 세우기)다. 이 문서의 블록은 Infisical `prod`와 운영 kubectl 문맥만 받는다.
 - **정하지 않은 것과, 정했지만 구현 PR 전인 것은 채우지 않았다.** 0.1에서 결정 전이거나 PR 전인 줄은 그 단계에서 멈춘다. 값 PR의 정확한 diff는 그 PR의 몫이고, 여기서는 칸 이름만 가리킨다.
@@ -41,7 +41,7 @@
 | 발급 기관의 교체·폐기·키 유출 대응 절차(D-284 연습 뒤 [rotate.md](rotate.md) 3i에 싣는다) | 키가 새면 연습해 보지 않은 방법으로 대응한다 | **정지: `homelab olive stop on --apply`(5절).** 정지는 샌 키를 무효로 만들지 않는다. 할 수 있는 것과 없는 것은 [rotate.md](rotate.md) 3i "그때까지 키가 새면"에 있다 |
 | 접수를 닫은 채 감독과 세션을 띄우는 CLI 명령(D-285) | 정지한 뒤 연결만 먼저 확인할 길이 없다. 자물쇠 삭제와 `kubectl scale`은 시험 클러스터 한정 예외라 운영에서 쓰지 않는다 | 정지한 채로 둔다. 키가 샜으면 풀지 않는다 |
 | 끝까지 돌려 본 전체 끄기 절차 | 6절은 어느 클러스터에서도 끝까지 돌려 본 적이 없다 | 급하면 정지까지만 한다. 6절은 단계마다 확인하며 한다 |
-| 장부의 R2 사본(D-292, 첫 대화 뒤에 켠다) | 켤 때까지 **운영 디스크를 잃으면 감독 장부를 잃는다** | 없다. 켜는 길은 1.9와 3.4에 있다 |
+| 장부를 R2 사본에서 되살리는 길(D-314. 사본은 첫 대화 뒤에 켰다) | **운영 디스크를 잃으면 앞의 실행 이력과 예산이 이어지지 않는다.** 사본은 기록 보관용이다 | 새 장부로 시작하고 실행 세대를 맞춘다([olive-ledger.md](olive-ledger.md) 1~3절). 시험으로만 확인했고 클러스터에서 연습하지 않았다 |
 | 봇 밖에서 원문을 지우는 작업(D-293) | 봇이 멈춘 동안 7일 기한(D-201)이 지난 원문이 남는다 | 봇이 돌아오면 봇이 지운다 |
 
 - **k3s와 cert-manager의 판은 첫 대화 뒤에 올린다(D-287).** 먼저 올리면 재시작 순서 점검(0.2)이나 발급 범위 거절 시험을 새 판으로 다시 해야 켤 수 있다.
@@ -249,7 +249,7 @@ EOF
 
 ### 1.9 장부 사본 키 셋(켤 때만)
 
-**`ledgerCopy`는 첫 대화 뒤 따로 PR로 켠다(D-292).** 그때까지는 이 절의 버킷·토큰·키를 준비하지 않아도 된다. 차트가 신뢰 묶음을 요구해(`platform/olive/templates/_helpers.tpl` `olive.ledgerCopy.enabled`) 신뢰 묶음이 빈 M1에서 켜면 olive 렌더 전체가 `pki.trustBundlePem is required when ledgerCopy.enabled is true`로 멈추고 발급 기관도 생기지 않는다. 키는 켜는 PR 전에만 넣는다. 조건은 `platform/root/values-prod.yaml` `ledgerCopy` 주석(버킷과 그 버킷 하나에만 Object Read & Write인 R2 토큰, 키 셋)이다. 값은 위 블록들처럼 `read -rs`로 받아 `이름=@/dev/stdin`으로 넣는다. 켜기 전에 넣지 않으면 그 CronJob이 매일 실패한다.
+**`ledgerCopy`는 첫 대화 뒤 따로 PR로 켠다(D-292. 운영은 2026-12-25에 homelab #1722로 켰다).** 그때까지는 이 절의 버킷·토큰·키를 준비하지 않아도 된다. 차트가 신뢰 묶음을 요구해(`platform/olive/templates/_helpers.tpl` `olive.ledgerCopy.enabled`) 신뢰 묶음이 빈 M1에서 켜면 olive 렌더 전체가 `pki.trustBundlePem is required when ledgerCopy.enabled is true`로 멈추고 발급 기관도 생기지 않는다. 키는 켜는 PR 전에만 넣는다. 조건은 `platform/root/values-prod.yaml` `ledgerCopy` 주석(버킷과 그 버킷 하나에만 Object Read & Write인 R2 토큰, 키 셋)이다. 값은 위 블록들처럼 `read -rs`로 받아 `이름=@/dev/stdin`으로 넣는다. 켜기 전에 넣지 않으면 그 CronJob이 매일 실패한다.
 
 ## 2. 등록표 세션 줄 [Infisical]
 
@@ -591,10 +591,42 @@ logs="$(kubectl -n olive-control logs deploy/supervisor)"; grep -E 'assign_input
 ```
 
 M1 전이면 감독 Deployment가 아직 없어 첫 줄이 NotFound로 끝난다. 그때는 이 확인을 3.2 확인 뒤에 한다. 성공 모양: 첫 줄이 새 판 이름, 감독 파드가 병합 뒤 새로 떠 Running, `assign_inputs` 줄의 `accountRevision`이 `true`(판 값이 있다는 뜻이고 판 이름은 로그에 없다). 감독이 0이면 env만 보고, 파드 확인은 3.6 5번이다.
+
+**이어서 새 세션이 열렸는지 본다(읽기).** 판만 바꾸는 PR은 감독 파드만 바꾼다. 새로 뜬 감독은 앞 세션의 끝을 확인하지 못해 그 실행을 `unknown_running`으로 두고, 정지시킨 뒤 새 세션을 연다(olive `src/ledger/restore.ts`의 `step3`, `src/supervisor/dispatch/session-loop.ts`의 `stopCause`). 명령은 5절 "병합한 뒤 확인"의 것이고, **감독이 새로 뜬 뒤의 줄만 센다.** 이 순서로 나온다:
+
+1. 감독: `session_beat` `kind=stopped` `stops=unknown_running:stop_sent`
+2. 감독: `session_beat` `kind=sent`(새 `session_start`)
+3. 제어: `본체의 첫 idle을 봤다`
+4. 본체: `MCP 연결기를 찾았다(pid N)`
+
+- **걸린 시간:** 운영에서 2026-12-25에 정지(09:41:31)부터 새 세션(09:41:44)까지 13초였다. 세션 파드를 바꾸지 않은 PR이었다.
+- **감독이 새로 뜬 뒤 5분 안에 새 세션이 열리지 않을 때만 세션 파드를 새로 띄운다 [쓰기]:** `kubectl -n olive-session delete pod -l app.kubernetes.io/component=session`. Deployment가 새 파드를 만들고, 그 뒤 2~4번 줄을 다시 본다. 그래도 열리지 않으면 5절 "병합한 뒤 확인"의 실패 신호 표를 따른다.
+- **함정: 먼저 지우지 않는다.** 감독이 스스로 여는 중에 지우면 막 열린 세션이 다시 끊긴다.
 6. **철회와 되돌리기:**
    - 옛 토큰은 새 판이 확인된 뒤 관리자가 공급자 쪽에서 철회한다(이 저장소 밖, 방법은 `accounts.md` "삭제(B-17)"). 철회가 관리자의 다른 로그인에 미치는 범위는 미확인이다.
    - **유출이면 먼저 정지한다:** `homelab olive stop on --apply`(5절) 뒤에 철회한다(`accounts.md`).
    - 새 토큰이 인증에 실패하면 2~5번을 새 토큰과 새 판 이름으로 다시 한다. 옛 판 이름으로 되돌리지 않는다. Infisical 원본만 지워서는 끝나지 않는다: Secret은 `deletionPolicy: Retain`이라 마지막 값이 남는다.
+
+**경보 `OliveModelAuthFailed`가 왔을 때**(`platform/observability/stack/vmalert/rules/olive-model.yaml`): 올리브의 마지막 턴이 사람이 손봐야 낫는 까닭으로 끝났다. 말한 사람은 "부탁을 받았어요." 뒤로 아무 글도 받지 못했다. 사용량 한도나 과부하 같은 일시 오류는 이 경보를 울리지도 풀지도 않는다.
+
+- **확인(읽기):** `kubectl -n olive-session logs deploy/session -c body`의 `StopFailure` 줄에 알림 글의 괄호 속 까닭이 있다. 할 일은 까닭마다 다르다(뜻은 [Claude Code 오류 문서](https://code.claude.com/docs/en/errors)를 따랐다. `billing_error`는 2026-12-26에 그 문서에 없었다).
+
+  | 알림 글 | 까닭 | 할 일 |
+  |---|---|---|
+  | 로그인 문제 | `authentication_failed` | 토큰이 끊긴 것으로 보고 위 1~5번을 새 토큰과 새 판으로 한다. **새 토큰으로도 같으면** 계정이나 조직이 더는 활성이 아닐 수 있다. `https://claude.ai/restricted`와 계정·조직의 상태를 본다 |
+  | 로그인 문제 | `oauth_org_not_allowed` | 조직의 구독 로그인이 막혔다. 조직 관리자가 Claude Code 접근을 허용한다(그 설정이 보이지 않으면 Anthropic 지원에 묻는다). 그 뒤는 아래 "고친 뒤"대로 한다. **같은 조직의 새 토큰으로는 낫지 않는다** |
+  | 로그인 문제 | `cloud_credential_error` | Claude Code가 클라우드(AWS·Google Cloud) 자격을 쓰려다 얻지 못했다. 올리브는 구독 토큰만 쓰므로 본체의 환경이나 설정이 바뀌었는지 본다 |
+  | 계정 문제 | `account_on_hold` | 계정이 묶였다. `https://claude.ai/restricted`에서 까닭을 보고 이의를 낸다. **같은 계정으로 다시 로그인하거나 토큰을 바꿔도 풀리지 않는다** |
+  | 계정 문제 | `billing_error` | 구독의 결제 상태를 본다 |
+
+- **까닭이 바뀌면** 옛 까닭의 해소와 새 까닭의 발생이 함께 온다(늦으면 5분 뒤). 옛 까닭이 고쳐졌다는 뜻이 아니라 마지막 턴의 까닭이 달라졌다는 뜻이다.
+- **고친 뒤 새 세션부터 열고, 그다음 말을 한 번 건다.** 실패한 세션은 다음 말을 받지 않아, 그대로 말을 걸면 고쳤어도 답이 없고 경보도 남는다.
+  - **새 판으로 바꿔 5번에서 새 세션이 열린 것을 막 봤으면** 바로 말을 건다.
+  - **판을 바꾸지 않았거나 새 판의 세션도 이미 실패했으면** 세션 파드를 새로 띄운다 [쓰기]: `kubectl -n olive-session delete pod -l app.kubernetes.io/component=session`. 제어의 `본체의 첫 idle을 봤다`를 본 다음 말을 건다. 5번의 "먼저 지우지 않는다"는 감독이 새로 떠 세션을 여는 중일 때의 말이라 여기에는 맞지 않는다.
+  - 턴이 정상으로 끝나야 경보가 풀린다. 답을 받지 못한 말은 다시 해야 한다.
+- **함정: 해소 글이 고쳐졌다는 뜻이 아닐 수 있다.** 새 턴이 없으면 고치지 않아도 24시간 뒤에 풀린다.
+- **함정: 아무도 말을 걸지 않으면 토큰이 끊겨도 이 경보는 울지 않는다.**
+- 시험 클러스터는 판 이름이 `vm-fake-`로 시작하는 동안 울지 않는다.
 
 ## 5. 운영에서 정지 걸기·풀기
 
@@ -635,7 +667,7 @@ EOF
 
 **본체 이미지(`session.body.image`)나 `session.profileRevision`처럼 세션 파드만 바꾸는 PR은 정지 없이 병합한다.** 새 세션 실행기가 앞 세션 실행의 깨짐을 보고하고, 감독이 그 실행을 정지한 뒤 새 세션을 연다(olive #178). **앞 대화의 문맥과 그때 답하던 말의 답은 사라진다.** 대화가 없을 때 병합하고, 하루 교체 때(04:00~04:10)는 피한다. 감독 파드까지 함께 바꾸는 PR도 정지 없이 병합한다(homelab #1700이 그랬다. 그때 olive의 감독·장부 코드는 바뀌지 않았다).
 
-- **걸린 시간(2026-12-24):** 세션 파드를 한 번 지웠을 때 삭제부터 새 세션의 첫 idle까지 약 56초였다(감독 파드는 그대로였다). **56초는 파드 삭제의 값이라, 새 이미지를 받는 PR은 더 걸릴 수 있다.** 감독 파드까지 함께 바꾼 homelab #1700은 약 1분 50초였다.
+- **걸린 시간(2026-12-24):** 세션 파드를 한 번 지웠을 때 삭제부터 새 세션의 첫 idle까지 약 56초였다(감독 파드는 그대로였다). **56초는 파드 삭제의 값이라, 새 이미지를 받는 PR은 더 걸릴 수 있다.** 감독 파드까지 함께 바꾼 homelab #1700은 약 1분 50초였고, #1719(2026-12-25)는 병합부터 접수가 다시 열릴 때까지 약 2분 40초(실제 끊김 약 1분 40초)였다. #1730(2026-12-26)은 병합부터 본체의 첫 idle까지 약 3분 13초(새 파드부터 약 1분 27초)였다.
 - **아직 해 보지 않은 것:** 세션 파드만 바꾸는 PR을 정지 없이 병합한 적은 없다. 근거는 위 파드 삭제다.
 
 **병합한 뒤 확인(읽기).** 병합부터 Argo CD 반영까지(#1700에서 약 1분)는 옛 파드가 그대로 답한다. 반영 뒤 5분 안에 아래 셋이 모두 보여야 한다.
@@ -648,11 +680,12 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 ```
 
 - **먼저 반영:** `Synced`, revision 둘이 모두 이 PR의 병합 커밋(또는 그 뒤의 main 커밋), `Succeeded`. **함정: 병합 직후의 `Synced`는 옛 커밋 기준이다.**
-- **감독:** 반영 뒤의 줄에 `session_beat` `kind=stopped` `stops=broken_report:stop_sent`, 이어 `kind=sent`(새 `session_start`). **반영 전의 `kind=sent`는 세지 않는다.**
+- **감독:** 반영 뒤의 줄에 `session_beat` `kind=stopped` `stops=broken_report:stop_sent`, 이어 `kind=sent`(새 `session_start`). **감독 파드까지 바꾸는 PR이면 `stops=unknown_running:stop_sent`가 보통이다**(까닭은 4절 5번). **반영 전의 `kind=sent`는 세지 않는다.**
 - **제어:** `본체의 첫 idle을 봤다`.
 - **본체:** `MCP 연결기를 찾았다(pid N)`.
-- **놀라지 않아도 되는 것:** 세션 컨테이너 둘의 재시작이 각각 2번. 감독 파드까지 바꾼 PR이면 감독의 스스로 재시작(코드 99) 1번.
-- **`--previous`에 기대지 않는다.** 2026-12-24 파드 삭제 때 `kubectl logs --previous`는 "not found"였고, 새 제어의 `깨짐(main_exited)으로 보고한다` 줄은 보지 못했다. 보고가 갔는지는 감독의 `broken_report` 줄로 본다.
+- **놀라지 않아도 되는 것:** 세션 컨테이너 둘의 재시작이 각각 2번. 감독 파드까지 바꾼 PR이면 감독의 스스로 재시작(코드 99) 1번. 감독 로그의 `clock_unsettled`는 정리마다 한 줄씩(네 줄) 나올 수 있다: 감독이 뜰 때 장부의 마지막 기록이 한 시간보다 오래됐다는 뜻이고, 한 시간 동안 지우기를 미룬다. 대화가 한 시간 넘게 없던 때의 배포에서는 늘 나온다. **감독이 두 번째로 뜬 뒤에도 나오면 노드의 시계부터 본다.**
+- **함정: 셋이 모두 정상이어도 모델 인증은 확인되지 않는다.** 2026-12-26 #1730 뒤에 첫 idle까지 정상이었지만 확인 말에는 답이 없었다(모델 인증 실패). 확인 말을 하나 보내 답이 오는 것까지 본다.
+- **`--previous`에 기대지 않는다.** 2026-12-24 파드 삭제 때 `kubectl logs --previous`는 "not found"였고, 새 제어의 `깨짐(main_exited)으로 보고한다` 줄은 보지 못했다. 보고가 갔는지는 감독의 `broken_report` 줄로 본다(감독 파드까지 바꾼 PR이면 이 줄이 없어도 정상이다).
 
 | 실패 신호 | 할 일 |
 |---|---|
@@ -807,4 +840,40 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 **끊김과 줄 없음**
 
 - **`OliveWorkerDetached`:** 실행기 파드는 준비됐는데 감독에 붙지 못했거나 정책이 다르다. 감독 로그의 `worker_executors` 줄(`missing`, `policyMismatch`)과 `kubectl -n olive-diagnosis logs deploy/executor -c executor`를 본다.
-- **`OliveWorkerWatchMissing`:** 감독은 떠 있는데 상태 줄이 지표가 되지 않는다. 그동안 위의 두 경보는 울지 못하므로 1번으로 직접 본다. 감독 로그에 `worker_watch` 줄이 있으면 vector나 VictoriaLogs가 밀린 것이고(120초 넘게 묵은 줄은 지표가 되지 않는다), 없으면 감독 이미지가 이 줄을 내기 전 판이거나, 등록표에 활성 진단 줄이 없거나, 감독이 복원을 마치지 못한 것이다.
+- **`OliveWorkerWatchMissing`:** 감독은 떠 있는데 상태 줄이 지표가 되지 않는다. 그동안 위의 두 경보는 울지 못하므로 1번으로 직접 본다. 감독 로그에 `worker_watch` 줄이 있으면 vector나 VictoriaLogs가 밀린 것이고(120초 넘게 묵은 줄은 지표가 되지 않는다), 없으면 감독 이미지가 이 줄을 내기 전 판이거나, 등록표에 활성 진단 줄이 없거나, 감독이 복원을 마치지 못했거나, 감독이 다시 뜬 뒤 호스트 시계가 자리를 쥔 시각보다 뒤인 것이다. 마지막 경우 감독은 자리의 나이를 몰라 줄을 내지 않는다. 호스트에서 `timedatectl`로 시각과 동기화를 보고, 시계가 맞으면 줄이 다시 나온다.
+
+## 8. 지표나 로그 저장소가 OOM으로 다시 떴을 때
+
+진단이 켜진 뒤 경보 `OOMKilled`의 대상이 `observability/vmsingle-0`이나 `observability/victorialogs-0`이면 본다. **올리브를 먼저 정지하고, 그때의 질의를 본 뒤에 다시 켠다.** 진단의 질의가 까닭일 수 있어서다. 관측 중계가 질의에 상한을 두지만(`docs/plans/2026-11-13-olive/diagnosis.md` 3.3) 다 막지는 못한다: 로컬 시험에서 상한 안의 지표 질의 하나가 vmsingle을 OOM으로 끝냈다(메모리 한도를 운영의 최고 사용량만큼 줄인 시험이고, 운영에서는 미확인).
+
+**무엇으로 아나.** 시간은 2026-12-25에 로컬에서 운영과 같은 이미지와 경보 규칙을 띄우고 저장소를 강제로 끝내 잰 것이다. 운영에서는 파드가 뜨는 시간이 더 든다(추론).
+
+- **한 번 죽고 곧 다시 뜨면:** `OOMKilled`가 약 1분 30초~2분 뒤 Telegram과 봇으로 온다.
+- **vmsingle이 계속 죽어 있으면 homelab의 새 경보는 하나도 나가지 않는다.** vmalert가 모든 식을 vmsingle에 묻기 때문이다. 그때는 외부 생존 감시(healthchecks.io)의 down 알림이 약 10분 뒤에 온다(계산으로 9분 30초~11분 30초). 그 글에는 까닭이 없다.
+- **VictoriaLogs가 계속 죽어 있으면:** `TargetDown`이 6분쯤 뒤에 온다.
+- **함정: "해소됨"은 나았다는 뜻이 아니다.** vmsingle이 약 4분 넘게 죽어 있으면 울리던 경보가 거짓으로 풀린다. 되풀이해 죽는 동안에도 `OOMKilled`가 풀렸다.
+- **울리지 않는 경우:** vmsingle이 11분 멈췄다가 돌아왔을 때 `OOMKilled`는 오지 않았다. 9분 남짓~11분 멈춤이면 외부 감시까지 조용할 수 있다(계산). 앞의 `OOMKilled`가 풀리기 전에 또 죽어도 새 글이 없다. 진단의 답에 지표나 로그를 "보지 못했다"가 있으면 1번으로 직접 본다.
+
+1. **저장소를 본다(읽기):** 파드마다 재시작 수, 마지막 종료 까닭, 그 시각(UTC)이 나온다. 다시 뜬 적이 없으면 뒤의 둘은 빈칸이다.
+
+   ```bash
+   kubectl config current-context
+   kubectl -n observability get pod vmsingle-0 victorialogs-0 -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[0].restartCount} {.status.containerStatuses[0].lastState.terminated.reason} {.status.containerStatuses[0].lastState.terminated.finishedAt}{"\n"}{end}'
+   ```
+
+2. **정지한다 [쓰기]:** 5절 첫머리의 블록을 돌려 `운영 정지 끝`을 본다(`sandbox`가 함께 잠기는 함정도 같은 절). vmauth와 관측 중계는 정지 대상(`platform/olive/targets.yaml`)이 아니라 아래 로그가 남는다.
+3. **그때의 질의를 본다(읽기):** 원문은 vmauth 파드의 로그에만 있다. **vmauth 파드가 바뀌면 `kubectl logs`로 볼 수 없으므로(추론) 다시 켜기 전에 본다.** 죽은 지 두 시간이 넘었으면 `--since`를 늘린다.
+
+   ```bash
+   logs="$(kubectl -n observability logs deploy/vmauth --timestamps --since=2h)"; grep 'failed: ' <<<"$logs" | tail -20
+   logs="$(kubectl -n olive-observation logs deploy/observation-relay --since=2h)"; grep -E '"status":50[0-9]' <<<"$logs" | tail -20
+   ```
+
+   - **1번의 시각과 맞는 `failed: EOF` 줄이 답하던 중에 끊긴 질의다.** `connection refused`는 대개 저장소가 이미 죽은 뒤에 온 질의다. 질의는 `requestURI`의 `query=` 뒤에 퍼센트 인코딩으로 있고, 길면 가운데가 잘린다.
+   - Grafana의 질의와 진단의 질의가 섞여 있다. 둘째 명령이 내는 중계 기록에는 질의가 없다. 그 시각(`at`)과 길(`resource`, `metrics/query` 같은 이름)이 맞는 vmauth 줄이 진단의 것이다.
+   - **두 저장소의 로그와 Grafana에서는 찾지 않는다.** 저장소는 자기를 끝낸 질의를 적지 못하고, vector가 VictoriaLogs로 모으는 줄에서는 질의가 지워진다.
+   - **함정: 질의에는 질문에서 온 글이 섞일 수 있다.** 이슈나 PR에 원문을 붙이지 않는다.
+4. **질의가 보이지 않을 때:** 중계가 5초에 먼저 끊은 질의는 vmauth에 남지 않는다. 그때 중계의 기록은 504(`upstream_timeout`)다. 진단이 돌지 않던 때라면 다른 까닭의 OOM이다. 까닭을 모르면 정지한 채 관리자에게 알린다.
+5. **다시 켠다 [쓰기]:** 질의를 봤고 1번의 재시작 수가 더 늘지 않을 때만 5절의 풀기와 켜기를 한다.
+
+**미확인:** 1번과 3번의 명령은 시험 클러스터에서 한 번 돌렸다. 1번의 출력은 맞았고, 3번은 걸리는 줄이 없어 끊긴 질의가 실제로 어떻게 보이는지는 보지 못했다. 운영에서는 돌리지 않았다. 시간을 잰 것은 강제 종료이고, 실제 OOM 때의 경보 시각은 보지 않았다. 중계의 기록과 진단의 답은 올리브 코드로만 확인했다.

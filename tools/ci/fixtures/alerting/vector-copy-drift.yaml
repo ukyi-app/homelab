@@ -1,5 +1,0 @@
-# match: 올리브 변환과 metrics 출구 밖이
-# 사본에서만 저장 쪽 설정이 바뀌면 덧씌운 클러스터의 로그 저장이 달라진다.
-vector:
-  - from: "_time_field: timestamp"
-    to: "_time_field: time"

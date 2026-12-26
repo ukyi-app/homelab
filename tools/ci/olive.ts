@@ -40,7 +40,7 @@ const REPLICAS_POINTER = ["/spec/replicas"];
 // 계약의 판이 바뀌면 함께 고친다.
 const TARGET_OPTIONAL_KEYS = ["roles", "role"];
 const V1_ROLES = new Set(["diagnosis", "isolated_reader", "code_author", "pr_review", "memory_curator"]);
-export const OLIVE_RULES = ["olive-targets", "olive-replicas", "olive-chart-targets", "olive-owner", "olive-ignore-differences", "olive-isolation", "olive-executor-store", "olive-executor-split", "olive-executor-key", "olive-supervisor-env"];
+export const OLIVE_RULES = ["olive-targets", "olive-replicas", "olive-chart-targets", "olive-owner", "olive-ignore-differences", "olive-isolation", "olive-executor-store", "olive-executor-split", "olive-executor-key", "olive-supervisor-env", "olive-fake-mark"];
 
 // 격리 검사를 다른 검사에 맡기는 실행 네임스페이스. sandbox는 작업자 보안 예외까지 아는 policy.ts checkSandbox가 본다.
 // 여기 없는 대상 ns는 누가 선언하든(뒤 티켓이 다른 차트에 선언해도) 올리브 격리 검사를 받는다.
@@ -371,7 +371,8 @@ type MountRule = { path?: string; readOnly: boolean; optional?: boolean; why?: s
 // restart가 없으면 restartPolicy·restartPolicyRules 둘 다 없어야 한다.
 // script면 args(셸 본문)가 있어야 하고, 본문과 env는 그 컨테이너의 규칙이 본다.
 type ContainerRule = { uid: number; gid: number; command: string[]; what: string; mounts: Record<string, MountRule>; env?: Record<string, string>; restart?: { policy: string; rules: unknown[] }; script?: boolean };
-// 파드의 모든 컨테이너가 붙인다. 하나라도 빠지면 그 컨테이너가 쓴 파일이 실행 뒤 정리(역할의 /tmp만 비운다) 밖에 남는다.
+// 실행기 파드(SPLIT_CONTAINERS)와 세션 파드(checkSessionPod)의 모든 컨테이너가 붙인다. 하나라도 빠지면 그 컨테이너가 쓴 파일이 실행 뒤 정리
+// (역할의 /tmp, 세션의 실행 폴더만 비운다) 밖에 남는다.
 const SHM_VOLUME = "role-shm";
 const SHM_MOUNT: Record<string, MountRule> = {
   [SHM_VOLUME]: devCoverMount("/dev/shm"),
@@ -468,6 +469,37 @@ const DIAGNOSIS_VOLUMES: Record<string, VolumeRule> = {
   ...SPLIT_VOLUMES,
   [DIAGNOSIS_CLAUDE.volume]: { type: "emptyDir", emptyDir: { sizeLimit: "384Mi" }, what: "디스크 emptyDir(sizeLimit 384Mi)", why: "메모리 매체면 받은 Claude Code가 메모리 상한에 든다" },
 };
+// 볼륨 하나가 표의 emptyDir인지. 문제 문장을 낸다(맞으면 undefined).
+function emptyDirProblem(v: any, name: string, vr: VolumeRule): string | undefined {
+  const types = Object.keys(v ?? {}).filter((x) => x !== "name");
+  if (types.length === 1 && types[0] === "emptyDir" && same(v.emptyDir ?? {}, vr.emptyDir)) return undefined;
+  return `볼륨 ${name}이 표의 ${vr.what}가 아니다(${JSON.stringify({ ...v, name: undefined })}). ${vr.why}`;
+}
+// 컨테이너 who의 마운트 가운데 볼륨 name이 표의 줄(한 번, readOnly, 고정 경로, 다른 칸 없음)과 같은지. 문제 문장 목록을 낸다(빈 목록이면 통과).
+function mountProblems(mounts: any[], who: string, name: string, mr: MountRule): string[] {
+  const ms = mounts.filter((m) => m?.name === name);
+  if (ms.length === 0) return mr.optional ? [] : [`${name}을 ${who}에 붙이지 않았다(표: ${mr.path ?? "값 파일의 경로"}, ${mr.readOnly ? "읽기 전용" : "쓰기"})${mr.why ? `. ${mr.why}` : ""}`];
+  if (ms.length > 1) return [`${name}을 ${who}에 한 번 붙이지 않았다(${ms.length}번)`];
+  const m = ms[0];
+  const out: string[] = [];
+  // 함정: 따옴표 없는 yes·on은 Bun.YAML(1.2)이 문자열로, 쿠버네티스·Argo CD(sigs.k8s.io/yaml, YAML 1.1)가 true로 읽는다. 불리언만 받는다.
+  if (m.readOnly !== undefined && typeof m.readOnly !== "boolean") out.push(`${name} 마운트의 readOnly(${show(m.readOnly)})가 불리언이 아니다(${who}. 쿠버네티스는 yes·on 같은 값을 true로 읽어 CI와 실제가 갈린다. 생략·true·false만 쓴다)`);
+  else if ((m.readOnly === true) !== mr.readOnly) out.push((mr.readOnly ? `${name}을 readOnly: true로 붙이지 않았다(${who})` : `${name}을 쓰기 가능하게 붙이지 않았다(${who})`) + (mr.why ? `. ${mr.why}` : ""));
+  if (mr.path !== undefined && m.mountPath !== mr.path) out.push(`${name}의 mountPath ${show(m.mountPath)}가 표의 고정 경로 ${mr.path}가 아니다(${who})`);
+  for (const k of Object.keys(m)) if (!["name", "mountPath", "readOnly"].includes(k)) out.push(`${name} 마운트에 ${k}(${show(m[k])})를 두지 않는다(${who}. 볼륨 폴더 전체를 붙여야 컨테이너끼리 같은 파일을 본다)`);
+  return out;
+}
+// 컨테이너 who의 마운트 가운데 경로가 같거나 한쪽이 다른 쪽 안에 있는 쌍. 쌍마다 문제 문장 하나를 낸다(빈 목록이면 통과).
+function overlapProblems(mounts: any[], who: string): string[] {
+  const paths: [string, string][] = mounts.filter((m) => isString(m?.mountPath)).map((m) => [String(m.name), normPath(m.mountPath)]);
+  const out: string[] = [];
+  for (const [i, [a, pa]] of paths.entries()) {
+    for (const [b, pb] of paths.slice(i + 1)) {
+      if (under(pa, pb) || under(pb, pa)) out.push(`마운트 경로가 겹친다: ${a}(${pa})와 ${b}(${pb})(${who}. 같으면 PodTemplate이 유효하지 않고, 한쪽이 다른 쪽 안이면 그 파일이 가려진다)`);
+    }
+  }
+  return out;
+}
 const diagnosisOn = (get: ((p: string) => unknown) | undefined, role: unknown) => role === "diagnosis" && get?.("diagnosis.enabled") === true;
 const show = (v: unknown) => (v === undefined ? "없음" : JSON.stringify(v));
 const sortKeys = (v: any): any => (Array.isArray(v) ? v.map(sortKeys) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v);
@@ -607,7 +639,8 @@ function executorPodViolations(t: Target, dep: Doc, quota: Doc, supRevision: str
     }
     const types = typeOf(name);
     if (vr.emptyDir) {
-      if (types.length !== 1 || types[0] !== "emptyDir" || !same(v.emptyDir ?? {}, vr.emptyDir)) push(where, `볼륨 ${name}이 표의 ${vr.what}가 아니다(${JSON.stringify({ ...v, name: undefined })}). ${vr.why}`);
+      const problem = emptyDirProblem(v, name, vr);
+      if (problem) push(where, problem);
     } else if (types.length !== 1 || types[0] !== vr.type) push(where, `볼륨 ${name}이 표의 ${vr.type}가 아니다(${types.join(",")})`);
     else {
       if (vr.source) {
@@ -670,29 +703,8 @@ function executorPodViolations(t: Target, dep: Doc, quota: Doc, supRevision: str
       else if (name === GENERATION_VOLUME) push(cw(c), `세대 표식 볼륨 ${name}을 ${who}에 붙이지 않는다(${INIT_CONTAINER} 쓰기·${EXECUTOR_CONTAINER} 읽기 전용이다. 역할 쪽이 표식을 바꾸면 제어가 회복을 거짓으로 닫는다, D-104)`);
       else push(cw(c), `${name}을 ${who}에 붙이지 않는다(표 밖의 볼륨이다. ${who}의 표: ${Object.keys(rule.mounts).join("·")})`);
     }
-    for (const [name, mr] of Object.entries(rule.mounts)) {
-      const ms = mounts.filter((m) => m?.name === name);
-      if (ms.length === 0) {
-        if (!mr.optional) push(cw(c), `${name}을 ${who}에 붙이지 않았다(표: ${mr.path ?? "값 파일의 경로"}, ${mr.readOnly ? "읽기 전용" : "쓰기"})${mr.why ? `. ${mr.why}` : ""}`);
-        continue;
-      }
-      if (ms.length > 1) {
-        push(cw(c), `${name}을 ${who}에 한 번 붙이지 않았다(${ms.length}번)`);
-        continue;
-      }
-      const m = ms[0];
-      // 함정: 따옴표 없는 yes·on은 Bun.YAML(1.2)이 문자열로, 쿠버네티스·Argo CD(sigs.k8s.io/yaml, YAML 1.1)가 true로 읽는다. 불리언만 받는다.
-      if (m.readOnly !== undefined && typeof m.readOnly !== "boolean") push(cw(c), `${name} 마운트의 readOnly(${show(m.readOnly)})가 불리언이 아니다(${who}. 쿠버네티스는 yes·on 같은 값을 true로 읽어 CI와 실제가 갈린다. 생략·true·false만 쓴다)`);
-      else if ((m.readOnly === true) !== mr.readOnly) push(cw(c), (mr.readOnly ? `${name}을 readOnly: true로 붙이지 않았다(${who})` : `${name}을 쓰기 가능하게 붙이지 않았다(${who})`) + (mr.why ? `. ${mr.why}` : ""));
-      if (mr.path !== undefined && m.mountPath !== mr.path) push(cw(c), `${name}의 mountPath ${show(m.mountPath)}가 표의 고정 경로 ${mr.path}가 아니다(${who})`);
-      for (const k of Object.keys(m)) if (!["name", "mountPath", "readOnly"].includes(k)) push(cw(c), `${name} 마운트에 ${k}(${show(m[k])})를 두지 않는다(${who}. 볼륨 폴더 전체를 붙여야 컨테이너끼리 같은 파일을 본다)`);
-    }
-    const paths: [string, string][] = mounts.filter((m) => isString(m?.mountPath)).map((m) => [String(m.name), normPath(m.mountPath)]);
-    for (const [i, [a, pa]] of paths.entries()) {
-      for (const [b, pb] of paths.slice(i + 1)) {
-        if (under(pa, pb) || under(pb, pa)) push(cw(c), `마운트 경로가 겹친다: ${a}(${pa})와 ${b}(${pb})(${who}. 같으면 PodTemplate이 유효하지 않고, 한쪽이 다른 쪽 안이면 그 파일이 가려진다)`);
-      }
-    }
+    for (const [name, mr] of Object.entries(rule.mounts)) for (const p of mountProblems(mounts, who, name, mr)) push(cw(c), p);
+    for (const p of overlapProblems(mounts, who)) push(cw(c), p);
     // env: executor 밖에는 Secret을 넣는 칸이 없고, 표가 있는 컨테이너는 이름 집합과 값이 표와 같다.
     if (c !== exec) {
       if ((c.envFrom ?? []).length > 0) push(cw(c), `envFrom을 두지 않는다(볼륨 없이도 Secret·ConfigMap 값이 ${EXECUTOR_CONTAINER} 밖으로 들어간다)`);
@@ -1252,7 +1264,10 @@ export function checkOliveTargets(input: OliveInput): Violation[] {
 //   두 클러스터가 같은 판 이름을 쓰지 않는다: 같은 이름이면 서로 다른 토큰이 같은 자격 참조로 실린다(한 번 쓴 이름을 다시 쓰지 않는 규칙,
 //     docs/runbooks-public/olive-prod.md 4절. 지난 이름의 재사용은 Git 이력이라 여기서 보지 않는다).
 //   지금 root 렌더(REAL)의 olive Application이 받은 supervisor.account.revision이 그 클러스터 값과 같다(root가 넘기는지).
+//   vm 밖의 클러스터는 FAKE_REVISION_PREFIX로 시작하는 판을 쓰지 않는다: 차트(templates/namespaces.yaml)가 그 이름을 가짜 자격으로 읽어
+//     경보 OliveModelAuthFailed를 끈다.
 const ACCOUNT_REVISION_RULE = "olive-account-revision";
+const FAKE_REVISION_PREFIX = "vm-fake-";
 export function checkAccountRevision(
   docs: Doc[],
   clusters: string[],
@@ -1270,6 +1285,7 @@ export function checkAccountRevision(
     if (v !== undefined && !(isString(v) && (v === "" || POLICY_REVISION.test(v)))) push(file, `cluster.olive.accountRevision(${show(v)})이 계약 v1 revision 꼴의 글이 아니다`);
     const name = isString(v) && v !== "" ? v : undefined;
     if (getPath(clusterValues[c], "cluster.olive.enabled") === true && name === undefined) push(file, `올리브를 켠 클러스터 ${c}에 자격 판 cluster.olive.accountRevision이 없다(지금 ${show(v)}). 판 없이 뜬 감독은 새 실행을 시작하지 않는다`);
+    if (c !== "vm" && name?.startsWith(FAKE_REVISION_PREFIX)) push(file, `${c}의 자격 판 ${JSON.stringify(name)}은 가짜 자격의 이름(${FAKE_REVISION_PREFIX})이다. 이 이름이면 경보 OliveModelAuthFailed가 울지 않는다`);
     if (name !== undefined) named.set(name, [...(named.get(name) ?? []), c]);
     const apps = deployersOf(argoApps(expand(docs).filter((d) => deployedDoc(d) && sourceOf(d.origin).cluster === c)), c, OLIVE_CHART);
     for (const a of apps) {
@@ -1280,6 +1296,48 @@ export function checkAccountRevision(
   }
   for (const [name, cs] of named) if (cs.length > 1) push(cs.map((c) => `platform/root/values-${c}.yaml`).join(", "), `클러스터 ${cs.join("·")}가 같은 자격 판 ${JSON.stringify(name)}을 쓴다. 판은 클러스터마다 그 토큰에만 쓰는 이름이다`);
   return out;
+}
+
+// 가짜 자격 표식. 경보 OliveModelAuthFailed는 이 표식이 세션 네임스페이스에 있는 클러스터에서 울지 않는다. 진짜 자격을 쓰는 클러스터에 붙으면
+// 경보가 늘 조용하고, 가짜 자격 클러스터에서 빠지면 말을 걸 때마다 운다. 붙이는 조건은 차트(templates/namespaces.yaml)에 있어 FAKE_REVISION_PREFIX와
+// 따로 바뀔 수 있으므로 글자가 아니라 렌더 결과를 본다: 배포 렌더의 세션 네임스페이스에 표식이 있는 것은 시험 클러스터의 olive 차트가
+// FAKE_REVISION_PREFIX로 시작하는 판을 받았을 때뿐이다. 시험 클러스터가 진짜 자격의 판을 쓰는 동안은 표식이 없어야 맞다.
+export const OLIVE_FAKE_MARK = "homelab.ukyi.app/olive-model-credential";
+const FAKE_MARK_RULE = "olive-fake-mark";
+function checkFakeMark(targets: Target[], deployed: Record<string, Doc[]>): Violation[] {
+  const out: Violation[] = [];
+  const sessionNs = new Set(targets.filter((t) => t.kind === SESSION_KIND).map((t) => t.namespace));
+  for (const [variant, docs] of Object.entries(deployed)) {
+    for (const d of expand(docs)) {
+      if (d.obj.kind !== "Namespace" || !sessionNs.has(d.obj.metadata?.name)) continue;
+      const { cluster, path } = sourceOf(d.origin);
+      if (cluster === undefined) continue;
+      let want: string | undefined;
+      if (path === OLIVE_CHART && OLIVE_TEST_CLUSTERS.includes(cluster)) {
+        const get = clusterValues(cluster, deployed, variant);
+        // 소유 Application이 없으면 판을 읽지 못한다. 그 누락은 olive-ignore-differences가 낸다.
+        if (get === undefined) continue;
+        if (String(get("supervisor.account.revision") ?? "").startsWith(FAKE_REVISION_PREFIX)) want = "fake";
+      }
+      const got = d.obj.metadata?.annotations?.[OLIVE_FAKE_MARK];
+      if (got === want) continue;
+      const why = want === undefined ? "이 클러스터의 자격은 가짜가 아니므로 표식이 없어야 한다. 있으면 경보 OliveModelAuthFailed가 울지 않는다" : `판이 ${FAKE_REVISION_PREFIX}로 시작하므로 ${want}여야 한다. 없으면 말을 걸 때마다 경보가 운다`;
+      out.push({ rule: FAKE_MARK_RULE, where: `${variant} ${d.origin} Namespace/${d.obj.metadata?.name}`, message: `가짜 자격 표식 ${OLIVE_FAKE_MARK}가 ${show(got)}다. ${why}` });
+    }
+  }
+  return out;
+}
+
+// 시험 클러스터의 판을 바꿔 차트를 다시 렌더한다. 표식은 가짜 자격의 판에만 붙고, 진짜 자격의 판으로 바꾼 PR을 checkFakeMark가 막지 않아야 한다.
+// 값 파일의 지금 판이 어느 쪽이든 두 경우를 모두 본다.
+function fakeMarkTests(base: OliveInput): string[] {
+  const bad: string[] = [];
+  for (const accountRevision of ["vm-fake-ci", "vm-real-ci"]) {
+    const r = renderAll({ clusterOverlay: { vm: { cluster: { olive: { accountRevision } } } } });
+    const got = [...r.violations, ...checkFakeMark(targetList(base.targets), { [REAL]: r.docs })];
+    if (got.length > 0) bad.push(`vm의 판 ${accountRevision}: 위반이 없어야 한다: ${got.map(fmt).join("; ")}`);
+  }
+  return bad;
 }
 
 // checkAccountRevision의 사례. 값 파일 자리는 합성 값으로 직접 부르고(렌더 없음), 배선은 지금 root 렌더의 olive Application을 고쳐 본다.
@@ -1298,6 +1356,8 @@ function accountRevisionTests(base: OliveInput): string[] {
   expectHits("켠 vm에만 판", checkAccountRevision([], clusters, chart, ok), []);
   expectHits("두 클러스터가 다른 판", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "prod-a" }, { enabled: true, accountRevision: "vm-a" })), []);
   expectHits("두 클러스터가 같은 판", checkAccountRevision([], clusters, chart, files({ enabled: false, accountRevision: "vm-a" }, { enabled: true, accountRevision: "vm-a" })), ['클러스터 prod·vm가 같은 자격 판 "vm-a"을 쓴다']);
+  expectHits("운영에 가짜 자격의 이름", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "vm-fake-9" }, { enabled: true, accountRevision: "vm-a" })), ['prod의 자격 판 "vm-fake-9"은 가짜 자격의 이름']);
+  expectHits("vm에 가짜 자격의 이름", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "prod-a" }, { enabled: true, accountRevision: "vm-fake-9" })), []);
   expectHits("켠 클러스터의 빈 판", checkAccountRevision([], clusters, chart, files({ enabled: false }, { enabled: true, accountRevision: "" })), ["올리브를 켠 클러스터 vm에 자격 판"]);
   expectHits("켠 클러스터에 판 칸 없음", checkAccountRevision([], clusters, chart, files({ enabled: false }, { enabled: true })), ["올리브를 켠 클러스터 vm에 자격 판"]);
   expectHits("운영을 켜며 판 없음", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "" }, { enabled: true, accountRevision: "vm-a" })), ["올리브를 켠 클러스터 prod에 자격 판"]);
@@ -3965,6 +4025,8 @@ function ledgerCopyTests(base: OliveInput): string[] {
 //     모든 컨테이너는 권한 상승 없음·읽기 전용 루트·capability 없음이고, init의 limits는 olive-limits(제어+본체 합)를 넘지 않는다.
 //   - 볼륨 권한: 컨테이너마다 붙는 볼륨과 읽기 전용 여부가 SESSION_MOUNTS와 정확히 같다(비밀·저장소·세대 표식은 제어에만, relay는 제어 쓰기·본체 읽기,
 //     받은 실행 파일은 fetch만 쓰기이고 hc는 제어만, Claude는 본체만 읽기 전용으로 본다).
+//     role-shm은 그 표에 적지 않고, 모든 컨테이너의 마운트와 볼륨을 실행기 파드와 같은 표(SHM_MOUNT, SPLIT_VOLUMES)로 본다.
+//     한 컨테이너 안에서 마운트 경로가 같거나 한쪽이 다른 쪽 안에 있지 않다(overlapProblems, 실행기 파드와 같은 함수).
 //     어느 컨테이너도 /etc/claude-code(본체 이미지의 관리 설정 자리)나 그 위·아래에 붙이지 않는다.
 //   - egress: 세션 ns의 NetworkPolicy가 기본 거부와 egress 정책 하나이고, egress 항목이 감독 포트와 출구 프록시 포트 둘과 정확히 같다. ingress 항목은 없다.
 //   - 한도: olive-limits가 제어와 본체 limits의 합이다.
@@ -3988,7 +4050,7 @@ const SESSION_SUPERVISOR_KEY_FILE = "supervisor-signing.pub";
 const SESSION_FETCH_FILES = ["HC", "CLAUDE"];
 const SESSION_FETCH_ENV = ["HOME", "HTTPS_PROXY", ...SESSION_FETCH_FILES.flatMap((p) => ["VERSION", "URL", "SHA256", "SIZE"].map((k) => `${p}_${k}`))].sort();
 const DIGEST_IMAGE = /@sha256:[0-9a-f]{64}$/;
-// 컨테이너 → 볼륨 이름 → 읽기 전용. 템플릿을 바꾸면 이 표도 함께 고친다.
+// 컨테이너 → 볼륨 이름 → 읽기 전용. 템플릿을 바꾸면 이 표도 함께 고친다. 모든 컨테이너에 붙는 SHM_VOLUME은 SHM_MOUNT로 따로 본다.
 const SESSION_MOUNTS: Record<string, Record<string, boolean>> = {
   [INIT_CONTAINER]: { "agent-bin": false, "olive-generation": false },
   [SESSION_FETCH]: { [SESSION_HC_MOUNT.volume]: false, [SESSION_CLAUDE_MOUNT.volume]: false },
@@ -4115,12 +4177,18 @@ export function checkSessionPod(
         if (isString(m?.mountPath) && overlapsPath(m.mountPath, MANAGED_SETTINGS_DIR)) push(cw(c), `${m.mountPath}에 볼륨 ${m.name}을 붙였다. ${MANAGED_SETTINGS_DIR}는 본체 이미지 안의 관리 설정 자리라 위·아래에 아무것도 붙이지 않는다(D-256)`);
         if (m?.subPath !== undefined || m?.subPathExpr !== undefined) push(cw(c), `마운트 ${m.name}이 subPath를 쓴다`);
       }
-      const got = Object.fromEntries((c.volumeMounts ?? []).map((m: any) => [m?.name, m?.readOnly === true]));
+      for (const [name, mr] of Object.entries(SHM_MOUNT)) for (const p of mountProblems(c.volumeMounts ?? [], c.name, name, mr)) push(cw(c), p);
+      for (const p of overlapProblems(c.volumeMounts ?? [], c.name)) push(cw(c), p);
+      const own = (c.volumeMounts ?? []).filter((m: any) => !Object.hasOwn(SHM_MOUNT, m?.name));
+      const got = Object.fromEntries(own.map((m: any) => [m?.name, m?.readOnly === true]));
       const want = SESSION_MOUNTS[c.name] ?? {};
-      if (!same(got, want) || (c.volumeMounts ?? []).length !== Object.keys(want).length) push(cw(c), `볼륨과 읽기 전용 여부(${show(got)})가 ${show(want)}와 다르다(비밀·저장소·세대 표식은 제어에만, relay는 제어 쓰기·본체 읽기 전용)`);
+      if (!same(got, want) || own.length !== Object.keys(want).length) push(cw(c), `볼륨과 읽기 전용 여부(${show(got)})가 ${show(want)}와 다르다(비밀·저장소·세대 표식은 제어에만, relay는 제어 쓰기·본체 읽기 전용)`);
       if ((c.envFrom ?? []).length > 0) push(cw(c), "envFrom을 두지 않는다");
       if ((c.volumeDevices ?? []).length > 0) push(cw(c), "volumeDevices를 두지 않는다");
     }
+    const shmVolume = (spec.volumes ?? []).find((v: any) => v?.name === SHM_VOLUME);
+    const shmProblem = emptyDirProblem(shmVolume, SHM_VOLUME, SPLIT_VOLUMES[SHM_VOLUME]);
+    if (shmProblem) push(where, shmProblem);
     if (!same(control.command, SESSION_COMMAND)) push(cw(control), `command(${show(control.command)})가 세션 실행기 진입점 ${show(SESSION_COMMAND)}가 아니다`);
     if (control.image !== oliveImage) push(cw(control), `이미지(${control.image})가 olive 이미지(${oliveImage})가 아니다`);
     const controlUid = control.securityContext?.runAsUser ?? podSc.runAsUser;
@@ -4359,6 +4427,30 @@ function sessionPodTests(base: OliveInput): string[] {
     const got = run(i);
     if (!got.some((v) => v.message.includes(match))) bad.push(`${name}: "${match}" 위반이 없다(걸린 것: ${got.map(fmt).join("; ") || "없음"})`);
   }
+  // /dev/shm 덮개. 바꾼 자리 하나에 위반 하나만 나와야 한다.
+  const anyCtr = (i: OliveInput, n: string) => [...pod(i).initContainers, ...pod(i).containers].find((c: any) => c.name === n);
+  const shmCases: [string, (i: OliveInput) => void, string][] = [
+    ...["olive-init", "fetch", "control", "body"].flatMap((n): [string, (i: OliveInput) => void, string][] => [
+      [`${n}에 /dev/shm 덮개 없음`, (i) => { const c = anyCtr(i, n); c.volumeMounts = c.volumeMounts.filter((m: any) => m.name !== "role-shm"); }, `role-shm을 ${n}에 붙이지 않았다`],
+      [`${n}의 /dev/shm 덮개가 쓰기 가능`, (i) => { delete anyCtr(i, n).volumeMounts.find((m: any) => m.name === "role-shm").readOnly; }, `role-shm을 readOnly: true로 붙이지 않았다(${n})`],
+      [`${n}의 덮개가 다른 자리`, (i) => { anyCtr(i, n).volumeMounts.find((m: any) => m.name === "role-shm").mountPath = "/dev/shm2"; }, `role-shm의 mountPath "/dev/shm2"가 표의 고정 경로 /dev/shm가 아니다(${n})`],
+    ]),
+    ["덮개 볼륨이 디스크", (i) => { delete pod(i).volumes.find((v: any) => v.name === "role-shm").emptyDir.medium; }, "볼륨 role-shm이 표의 메모리 emptyDir(sizeLimit 1Mi)가 아니다"],
+    ["덮개 볼륨이 호스트의 /dev/shm", (i) => { const v = pod(i).volumes.find((x: any) => x.name === "role-shm"); delete v.emptyDir; v.hostPath = { path: "/dev/shm" }; }, "볼륨 role-shm이 표의 메모리 emptyDir(sizeLimit 1Mi)가 아니다"],
+    ["제어의 tmp가 덮개 아래", (i) => { ctr(i, SESSION_CONTROL).volumeMounts.find((m: any) => m.name === "tmp").mountPath = "/dev/shm/x"; }, "마운트 경로가 겹친다: tmp(/dev/shm/x)와 role-shm(/dev/shm)(control."],
+    ["본체의 sessions-body가 덮개와 같은 자리", (i) => { ctr(i, SESSION_BODY).volumeMounts.find((m: any) => m.name === "sessions-body").mountPath = "/dev/shm"; }, "마운트 경로가 겹친다: sessions-body(/dev/shm)와 role-shm(/dev/shm)(body."],
+  ];
+  for (const [name, mutate, match] of shmCases) {
+    const i = structuredClone(base);
+    try {
+      mutate(i);
+    } catch (e) {
+      bad.push(`${name}: 켠 ci 렌더에서 바꿀 자리를 찾지 못했다(${e})`);
+      continue;
+    }
+    const got = run(i);
+    if (got.length !== 1 || !got[0].message.includes(match)) bad.push(`${name}: "${match}" 위반 하나가 아니다(걸린 것: ${got.map(fmt).join("; ") || "없음"})`);
+  }
   if (!run(base, { session: { enabled: true } }).some((v) => v.message.includes("session.enabled 기본값은 false"))) bad.push("차트 기본값 true를 거절하지 않았다");
   if (!run(base, { session: { enabled: false, bodyPort: "on" } }).some((v) => v.message.includes("session.bodyPort 기본값"))) bad.push("차트 기본값 bodyPort \"on\"을 거절하지 않았다");
   // 본체 포트 on은 허용 값이다(hc가 fetch로 들어온다). on이 거절되면 켜는 PR이 막힌다.
@@ -4408,6 +4500,7 @@ function oliveChecks(input: OliveInput): Violation[] {
     ...checkLedgerCopy(targets, input.charts, input.deployed, input.keySwitch),
     ...checkObservationRelay(targets, input.charts, input.deployed),
     ...checkDiagnosis(targets, input.charts, input.deployed),
+    ...checkFakeMark(targets, input.deployed),
     ...checkDeployed(targets, input.deployed),
     ...checkIgnoreDifferences(targets, input.deployed),
     ...checkOliveIsolation(forcedApps, input.targets, input.host),
@@ -8075,6 +8168,7 @@ export function checkOliveFixtures(base: OliveInput): Violation[] {
   for (const m of clusterEnableTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts clusterEnableTests", message: m });
   for (const m of clusterWiringTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts clusterWiringTests", message: m });
   for (const m of accountRevisionTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts accountRevisionTests", message: m });
+  for (const m of fakeMarkTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts fakeMarkTests", message: m });
   for (const m of workerExecutorTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts workerExecutorTests", message: m });
   for (const m of workerSwitchValueTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts workerSwitchValueTests", message: m });
   for (const m of imageOverrideTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts imageOverrideTests", message: m });
