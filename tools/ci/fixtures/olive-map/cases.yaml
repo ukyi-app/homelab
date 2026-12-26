@@ -1,40 +1,38 @@
 # repo.yaml의 저장소와 지도로 도는 사례. 읽는 쪽은 tools/ci/olive-map.ts다.
 # applications: 경보 식과 그 경보의 앱. "? <까닭>"은 모름이다.
 applications:
-  # 이름이 정확히 같은 워크로드·Job·PVC. 네임스페이스보다 좁아서 app-shop을 함께 쓰는 shop과 slot을 가른다.
+  # 이름이 정확히 같은 워크로드·Job·PVC. app-shop을 함께 쓰는 shop과 slot도 이름으로 가른다.
   - { expr: 'absent(kube_deployment_status_replicas_available{namespace="app-shop", deployment="shop"})', want: shop }
   - { expr: 'time() - kube_cronjob_created{namespace="app-shop", cronjob="sweep"} > 3 * 3600', want: slot }
-  - { expr: 'max by (pod) (kube_statefulset_replicas{namespace="web", statefulset="web"}) and on (pod) (max by (pod) (kube_pod_info{namespace="web"}) > 0)', want: web }
+  - { expr: 'max by (pod) (kube_statefulset_replicas{namespace="web", statefulset="web"}) and on (pod) (max by (pod) (kube_statefulset_created{namespace="web", statefulset="web"}) > 0)', want: web }
   - { expr: 'kube_job_failed{namespace="database", job_name="acl-shop", condition="true"} > 0', want: shop-data }
   - { expr: 'kubelet_volume_stats_available_bytes{namespace="web", persistentvolumeclaim="data-web-6"} < 1', want: web }
   - { expr: 'kubelet_volume_stats_available_bytes{namespace="app-shop", persistentvolumeclaim="raw"} < 1', want: slot }
-  # 앱 하나만 쓰는 네임스페이스. 수집 job이 무엇이든 네임스페이스 라벨이 대상이다.
-  - { expr: 'kube_pod_status_phase{job="kube-state-metrics", namespace="web", phase="Pending"} == 1', want: web }
-  # 여러 앱이 쓰는 네임스페이스. 끝나면 사라지는 Job만 둔 앱도 센다.
-  - { expr: 'kube_pod_info{namespace="app-shop"} > 0', want: "? ambiguous" }
-  - { expr: 'kube_pod_info{namespace="database"} > 0', want: "? ambiguous" }
-  # 이름을 적었는데 렌더에 없으면 네임스페이스로 물러서지 않는다. 앞의 둘은 없는 이름, 셋째는 만든 이를 모르는 PVC다.
+  # 네임스페이스만 있으면 리소스를 둔 앱이 web 하나여도 정하지 않는다. 차례로 파드, Namespace 자체, 이름을 뺀 Job, 이름이 있는 선택자 옆의 파드를 본다.
+  - { expr: 'kube_pod_status_phase{job="kube-state-metrics", namespace="web", phase="Pending"} == 1', want: "? no_evidence" }
+  - { expr: 'absent(kube_namespace_annotations{job="kube-state-metrics", namespace="web"})', want: "? no_evidence" }
+  - { expr: 'kube_job_failed{namespace="web", condition="true"} > 0', want: "? no_evidence" }
+  - { expr: 'kube_statefulset_replicas{namespace="web", statefulset="web"} and on (namespace) kube_pod_info{namespace="web"}', want: "? no_evidence" }
+  # 이름을 적었는데 렌더에 없다. 앞의 둘은 없는 이름, 셋째는 만든 이를 모르는 PVC, 넷째는 두 이름 가운데 하나만 있다.
   - { expr: 'kube_statefulset_replicas{namespace="web", statefulset="gone"} == 0', want: "? no_evidence" }
   - { expr: 'kube_job_failed{namespace="web", job_name="by-hand"} > 0', want: "? no_evidence" }
   - { expr: 'kubelet_volume_stats_available_bytes{namespace="web", persistentvolumeclaim="made-elsewhere"} < 1', want: "? no_evidence" }
+  - { expr: 'some_metric{namespace="web", statefulset="web", job_name="by-hand"} > 0', want: "? no_evidence" }
   # 네임스페이스 없이 이름만 있으면 다른 네임스페이스의 같은 이름과 가르지 못한다.
   - { expr: 'kube_deployment_status_replicas_available{deployment="shop"} < 1', want: "? no_evidence" }
-  # Namespace만 선언한 앱은 주인이 아니다. 저장소가 만들지 않는 네임스페이스는 리소스를 둔 앱이 하나여도 정하지 않는다.
-  - { expr: 'kube_pod_info{namespace="spare"} > 0', want: "? no_evidence" }
-  - { expr: 'kube_pod_info{namespace="kube-system"} > 0', want: "? no_evidence" }
   # 한 클러스터에만 있는 대상.
   - { expr: 'absent(kube_deployment_status_replicas_available{namespace="app-shop", deployment="probe"})', want: "? no_evidence" }
-  - { expr: 'kube_pod_info{namespace="operator"} > 0', want: "? no_evidence" }
   # 지표 이름과 수집 job은 앱 이름과 같아도 근거가 아니다.
   - { expr: 'shop_queue_depth > 0', want: "? no_evidence" }
   - { expr: 'absent(up{job="web"} == 1)', want: "? no_evidence" }
   # 제외 조건에만 적힌 앱은 주인이 아니다.
-  - { expr: 'kube_job_failed{condition="true"} > 0 unless on (job_name) kube_job_owner{namespace="web"}', want: "? no_evidence" }
-  - { expr: 'kube_pod_info{namespace="web"} > 0 and kube_deployment_created{namespace="app-shop", deployment="shop"} > 0', want: "? ambiguous" }
+  - { expr: 'kube_job_failed{condition="true"} > 0 unless on (job_name) kube_job_owner{namespace="database", job_name="acl-shop"}', want: "? no_evidence" }
+  # 이름이 저마다 다른 앱을 가리킨다.
+  - { expr: 'kube_statefulset_created{namespace="web", statefulset="web"} > 0 and kube_deployment_created{namespace="app-shop", deployment="shop"} > 0', want: "? ambiguous" }
   # =가 아닌 맞추기와 중괄호 안 or는 근거가 아니다.
-  - { expr: 'kube_pod_info{namespace!="web"}', want: "? no_evidence" }
-  - { expr: 'kube_pod_info{namespace=~"web"}', want: "? no_evidence" }
-  - { expr: '{namespace="web" or namespace="database"}', want: "? no_evidence" }
+  - { expr: 'kube_statefulset_created{namespace!="web", statefulset="web"}', want: "? no_evidence" }
+  - { expr: 'kube_statefulset_created{namespace="web", statefulset=~"web"}', want: "? no_evidence" }
+  - { expr: '{namespace="web", statefulset="web" or namespace="database"}', want: "? no_evidence" }
   - { expr: 'vector(1)', want: "? no_evidence" }
 
 # shape: at의 자리를 set으로 바꾸면 match가 든 오류만 내며 거절한다. 오류 글에 set의 값이 실리면 실패다.

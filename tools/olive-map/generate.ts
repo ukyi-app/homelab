@@ -234,20 +234,14 @@ const RESOURCE_LABELS: Record<string, string> = { deployment: "Deployment", stat
 
 export type Evidence = { apps: Set<string>; find: (s: Selector) => string[] };
 
-// 한 클러스터에서 선택자 하나가 가리키는 Application을 찾는다. 근거는 렌더에 있는 네임스페이스·워크로드·Job·PVC의 이름뿐이다.
+// 한 클러스터에서 선택자 하나가 가리키는 Application을 찾는다. 근거는 렌더에 있는 워크로드·Job·PVC의 이름뿐이다.
+// 네임스페이스만 적은 선택자는 앱을 정하지 못한다: Namespace 자체나 저장소가 모르는 Job·파드를 볼 수 있다.
 // 지표 이름과 수집 job은 근거가 아니다: 등록된 앱의 이름이 남의 지표 접두와 같을 수 있고(node_…), 수집 job은 대상이 아니라 수집기의 자리일 수 있다.
 export function evidence({ apps, ownerOf, docs }: Cluster): Evidence {
   const owners = new Map<string, Set<string>>();
   const add = (app: string, ...key: string[]) => owners.set(key.join("/"), (owners.get(key.join("/")) ?? new Set()).add(app));
-  // 이 저장소가 만드는 네임스페이스만 주인을 정한다. kube-system처럼 밖에서 만든 곳에는 저장소가 모르는 워크로드가 있다.
-  const ours = new Set([...apps.map((a) => a.spec.destination?.namespace), ...docs.filter((d) => d.obj.kind === "Namespace").map((d) => d.obj.metadata?.name)]);
-  for (const a of apps) add(a.name, "Namespace", a.spec.destination?.namespace);
   for (const d of docs) {
     const [app, ns] = [ownerOf.get(d.origin)!, nsOf(d)!];
-    // Namespace를 선언만 한 앱은 그 안에서 도는 것의 주인이 아니다.
-    if (d.obj.kind === "Namespace") continue;
-    // 끝나면 사라지는 Job도 센다. 네임스페이스를 함께 쓰는 앱이 하나라도 더 있으면 이름만으로는 정하지 못한다.
-    add(app, "Namespace", ns);
     if (WORKLOADS.includes(d.obj.kind)) add(app, d.obj.kind, ns, d.obj.metadata.name);
     for (const claim of claimsOf(d)) add(app, "PersistentVolumeClaim", ns, claim);
   }
@@ -256,12 +250,9 @@ export function evidence({ apps, ownerOf, docs }: Cluster): Evidence {
     find: ({ labels }) => {
       if (!labels.namespace) return [];
       const named = Object.keys(RESOURCE_LABELS).filter((l) => labels[l] !== undefined);
-      // 이름을 적었는데 렌더에 없으면 네임스페이스로 물러서지 않는다. 저장소가 모르는 리소스다.
-      if (named.length > 0) {
-        const hits = named.map((l) => [...(owners.get([RESOURCE_LABELS[l], labels.namespace, labels[l]].join("/")) ?? [])]);
-        return hits.some((h) => h.length === 0) ? [] : uniq(hits.flat());
-      }
-      return ours.has(labels.namespace) ? [...(owners.get(`Namespace/${labels.namespace}`) ?? [])] : [];
+      const hits = named.map((l) => [...(owners.get([RESOURCE_LABELS[l], labels.namespace, labels[l]].join("/")) ?? [])]);
+      // 적은 이름 가운데 하나라도 렌더에 없으면 저장소가 모르는 리소스다.
+      return hits.some((h) => h.length === 0) ? [] : uniq(hits.flat());
     },
   };
 }
@@ -274,7 +265,7 @@ function agreed(clusters: Evidence[], each: (c: Evidence) => string[][]): AppRef
   return apps.length === 1 ? known(apps[0]) : { state: "unknown", reason: "ambiguous" };
 }
 
-// 식의 모든 선택자가 한 앱을 가리켜야 한다. 하나만 보면 제외 조건(unless …{namespace="app-x"})에 적힌 앱을 주인으로 읽는다.
+// 식의 모든 선택자가 한 앱을 가리켜야 한다. 하나만 보면 제외 조건(unless …{namespace="app-x", deployment="x"})에 적힌 앱을 주인으로 읽는다.
 export function attribute(expr: string, clusters: Evidence[]): AppRef {
   const selectors = selectorsOf(expr);
   return agreed(clusters, (c) => selectors.map(c.find));
