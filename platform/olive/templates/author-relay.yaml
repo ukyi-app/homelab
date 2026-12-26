@@ -1,0 +1,250 @@
+{{- /*
+작성 역할의 모델 중계(values.yaml author.relay). author.enabled일 때만 ns olive-author-relay에 낸다. 봇 이미지의 중계 진입점을 그대로 돌린다
+(본보기 platform/sandbox/templates/model-relay.yaml). 역할 컨테이너에서는 도구가 돌고 코드를 고치므로 진짜 구독 토큰은 이 파드에만 둔다:
+중계는 받은 authorization·x-api-key를 버리고 자기 자격을 넣어 모델 API 하나로만 보낸다.
+sandbox의 중계를 함께 쓰지 않는 이유: 그 중계의 수신은 봇 작업자 파드만 받고, 열면 봇 레인의 자격과 이 실행기의 자격이 한 파드에 섞인다.
+출구 프록시와 ns를 나누는 이유: 두 정책이 한 ns에 있으면 합쳐져 읽히고, 프록시 ns에는 자격을 두지 않는다.
+
+켜기 전 사람 작업: Infisical /bot-accounts/<author.relay.account>/CLAUDE_CODE_OAUTH_TOKEN에 구독 장기 토큰이 있어야 한다. 없으면 이 ExternalSecret이
+Degraded라 olive Application이 wave 1에서 멈춘다. API 키와 방식 표시는 옮기지 않는다: 방식 표시 파일이 없으면 중계는 구독으로 돈다
+(ukyi-app/homelab-bot src/credentials.ts readMethod).
+복구 스위치(externalSecrets.enabled: false)가 끄면 store와 ExternalSecret을 내지 않는다. 같은 이름 Secret은 손으로 만든다.
+*/}}
+{{- if include "olive.author.enabled" . }}
+{{- $ns := include "olive.authorRelay.namespace" . }}
+{{- $name := include "olive.authorRelay.name" . }}
+{{- $secret := include "olive.authorRelay.secret" . }}
+{{- $target := include "olive.authorTarget" . | fromYaml }}
+{{- $relay := .Values.author.relay }}
+{{- $path := include "olive.authorRelay.path" . }}
+{{- $digest := required "author.relay.image.digest is required when author.enabled is true (sha256:<64 hex> of the ukyi-app/homelab-bot image, same as platform/sandbox)" $relay.image.digest }}
+---
+# 실행 ns(targets.yaml)가 아니다. 모델 프로세스가 없고, 실행기가 멈추면 부르는 쪽이 없다.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    app.kubernetes.io/part-of: olive
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+  annotations:
+    # 같은 Application 안의 ns 리소스보다 먼저.
+    argocd.argoproj.io/sync-wave: "-1"
+{{- if .Values.externalSecrets.enabled }}
+---
+# 이 중계 하나 전용. 계정 폴더 하나만 기본 폴더로 두고 상대 키만 쓴다. 감독·실행기 store의 conditions에는 이 ns가 없다.
+apiVersion: external-secrets.io/v1
+kind: ClusterSecretStore
+metadata:
+  name: {{ include "olive.authorRelay.store" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  provider:
+    {{- include "olive.storeProvider" (dict "projectSlug" .Values.infisical.projectSlug "environmentSlug" .Values.infisical.environmentSlug "path" $path) | nindent 4 }}
+  conditions:
+    - namespaces:
+        - {{ $ns }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $secret }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "olive.authorRelay.labels" . | nindent 4 }}
+    app.kubernetes.io/part-of: olive
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ include "olive.authorRelay.store" . }}
+  target:
+    name: {{ $secret }}
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    # template이 없으면 이 ExternalSecret의 라벨·주석(Argo CD tracking-id 포함)이 Secret에 복사된다(설계 B.8 E3).
+    template:
+      engineVersion: v2
+      mergePolicy: Merge
+  data:
+    # Secret 키 = 중계가 읽는 파일 이름.
+    - secretKey: CLAUDE_CODE_OAUTH_TOKEN
+      remoteRef:
+        key: CLAUDE_CODE_OAUTH_TOKEN
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "olive.authorRelay.labels" . | nindent 4 }}
+    app.kubernetes.io/part-of: olive
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  # 상태가 없다. 실행기의 replicas와 상관없이 하나다.
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "olive.authorRelay.labels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "olive.authorRelay.labels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        # 자격 Secret 볼륨(0440)을 그룹으로 읽게 한다.
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: relay
+          image: {{ $relay.image.repository }}@{{ $digest }}
+          command: ["node", "dist/src/model-relay-main.js"]
+          ports:
+            - name: http
+              containerPort: {{ $relay.port }}
+              protocol: TCP
+          env:
+            # 중계가 받는 값은 chat과 task뿐이고 그 밖이면 기동을 거절한다. 여기서는 로그의 이름일 뿐이다: sandbox의 작업 레인과 자격을 나누지 않는다.
+            - name: MODEL_RELAY_LANE
+              value: task
+            - name: MODEL_RELAY_CREDENTIAL_DIR
+              value: /run/model-relay-credential
+            - name: MODEL_RELAY_MODELS
+              value: {{ $relay.model | quote }}
+          # 모델을 부르지 않고 자격 파일의 모양만 본다. 만료되거나 철회된 토큰도 Ready다.
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            # subPath로 붙이지 않는다. kubelet이 Secret 갱신을 반영하지 않아 토큰 교체가 파드 재시작까지 안 보인다.
+            - name: credential
+              mountPath: /run/model-relay-credential
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+      volumes:
+        # 십진 288(= 8진 0440). 8진으로 적으면 CI의 YAML 1.2 파서가 다른 모드로 읽는다(templates/executor-deployments.yaml의 292와 같은 이유).
+        - name: credential
+          secret:
+            secretName: {{ $secret }}
+            defaultMode: 288
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "olive.authorRelay.labels" . | nindent 4 }}
+    app.kubernetes.io/part-of: olive
+spec:
+  type: ClusterIP
+  # 고정값. 작성 ns에는 DNS가 없어 이 주소로 중계를 찾는다. 바꿀 수 없는 필드라 값을 바꾸면 Argo CD sync가 실패한다.
+  clusterIP: {{ $relay.clusterIP }}
+  selector:
+    {{- include "olive.authorRelay.labels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $relay.port }}
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: {{ $ns }}
+  labels:
+    {{- include "olive.authorRelay.labels" . | nindent 4 }}
+    app.kubernetes.io/part-of: olive
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# 중계는 부르는 쪽을 확인하지 않는다. 그래서 이 수신 규칙이 자격을 쓸 수 있는 파드를 정하는 유일한 자리다.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "olive.authorRelay.labels" . | nindent 4 }}
+    app.kubernetes.io/part-of: olive
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "olive.authorRelay.labels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $target.namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "olive.selectorLabels" $target | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ $relay.port }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # 상대 이름은 중계 코드가 모델 API 하나로 고정한다. except는 sandbox.internet443과 같다(CI가 견준다).
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 100.64.0.0/10
+              - 169.254.0.0/16
+              - 127.0.0.0/8
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}

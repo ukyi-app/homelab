@@ -1,0 +1,17 @@
+# 비워 둔 작성 판에 진단의 판과 같은 이름을 적은 PR. 칸의 글은 바뀌었지만 실행기가 쓰는 판은 그대로다.
+want:
+  - 'platform/olive/values.yaml: author.profileRevision이 그대로 "diagnosis-a"이다'
+before:
+  chart:
+    diagnosis:
+      profileRevision: diagnosis-a
+    author:
+      profileRevision: ""
+      image:
+        digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+after:
+  chart:
+    author:
+      profileRevision: diagnosis-a
+      image:
+        digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
