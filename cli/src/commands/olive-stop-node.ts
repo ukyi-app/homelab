@@ -55,13 +55,14 @@ export function checkNode(c: { k8s: Pick<KubeRead, "list">; node: NodeRead }, vi
 
 export const NODE_SKIPPED = "노드: 보지 않음(Kubernetes에서 정지를 확인한 뒤에만 본다)";
 
-// facts는 Kubernetes에서 확인한 것의 한 줄이다. 종료 코드는 호출자가 정하고 여기서 바꾸지 않는다.
-export function stoppedReport(check: NodeCheck, facts: string): { label: string; headline: string; line: string; next: string | null } {
-  if (check.state === "gone") return { label: "정지 완료(노드 확인)", headline: `정지 완료(노드 확인): ${facts}`, line: `노드: ${check.node}에서 확인함. 올리브 파드의 cgroup이 모두 사라졌거나 비었다`, next: null };
+// facts는 Kubernetes에서 확인한 것의 한 줄이다. waiting이면 호출자가 대기(3)로 끝낸다: 종료 코드만 보는 쪽이 프로세스가 남은 정지를 끝난 것으로 읽지 않게 한다.
+// 노드가 아니거나 읽지 못한 것은 대기가 아니다. 기다려도 풀리지 않고, 노드 밖에서 돌린 정상 정지가 끝나지 않은 것으로 보인다.
+export function stoppedReport(check: NodeCheck, facts: string): { waiting: boolean; label: string; headline: string; line: string; next: string | null } {
+  if (check.state === "gone") return { waiting: false, label: "정지 완료(노드 확인)", headline: `정지 완료(노드 확인): ${facts}`, line: `노드: ${check.node}에서 확인함. 올리브 파드의 cgroup이 모두 사라졌거나 비었다`, next: null };
   const label = "정지됨(노드 미확인)";
   const headline = `${label}: ${facts}`;
-  if (check.state === "not-node") return { label, headline, line: "노드: 보지 않음(이 기계는 이 클러스터의 노드가 아니다). 노드에서 homelab olive stop verify를 돌리면 확인한다", next: null };
-  if (check.state === "unknown") return { label, headline: `${headline}. 노드를 확인하지 못했다`, line: `노드: 확인하지 못함(${check.why})`, next: "노드 줄의 까닭을 본 뒤 노드에서 다시: homelab olive stop verify" };
+  if (check.state === "not-node") return { waiting: false, label, headline, line: "노드: 보지 않음(이 기계는 이 클러스터의 노드가 아니다). 노드에서 homelab olive stop verify를 돌리면 확인한다", next: null };
+  if (check.state === "unknown") return { waiting: false, label, headline: `${headline}. 노드를 확인하지 못했다`, line: `노드: 확인하지 못함(${check.why})`, next: "노드 줄의 까닭을 본 뒤 노드에서 다시: homelab olive stop verify" };
   const who = [...(check.olive.length ? [`올리브 파드 UID ${check.olive.join(", ")}`] : []), ...(check.stray.length ? [`클러스터 목록에 없는 파드 UID ${check.stray.join(", ")}(올리브의 것인지 모른다)`] : [])].join(", ");
-  return { label, headline: `${headline}. 노드에 프로세스가 남은 파드 ${check.olive.length + check.stray.length}개`, line: `노드: ${check.node}에 프로세스가 남아 있다. ${who}`, next: "잠시 뒤 노드에서 다시: homelab olive stop verify. 계속 남으면 그 UID의 프로세스를 노드에서 직접 확인한다" };
+  return { waiting: true, label: "종료 대기", headline: `종료 대기: 노드에 프로세스가 남은 파드 ${check.olive.length + check.stray.length}개. ${facts}`, line: `노드: ${check.node}에 프로세스가 남아 있다. ${who}`, next: "잠시 뒤 노드에서 다시: homelab olive stop verify. 계속 남으면 그 UID의 프로세스를 노드에서 직접 확인한다" };
 }

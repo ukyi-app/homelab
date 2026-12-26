@@ -284,7 +284,7 @@ describe("stop on", () => {
     expect(w.log).toContain("hold sandbox");
   });
 
-  test("노드에서 돌리면 파드가 사라진 뒤 cgroup까지 보고, 내리기 전에 본 UID가 남았으면 올리브 파드라고 말한다. 둘 다 0이다", () => {
+  test("노드에서 돌리면 파드가 사라진 뒤 cgroup까지 보고, 내리기 전에 본 UID가 남았으면 올리브 파드라고 말하고 대기(3)다", () => {
     const mine = pod("x", 0).uid;
     const OTHER = "11111111-1111-4111-8111-111111111111";
     const run = (cgroup: "absent" | "populated") => {
@@ -295,9 +295,25 @@ describe("stop on", () => {
     expect([gone.status, gone.label]).toEqual(["done", "정지 완료(노드 확인)"]);
     expect(gone.headline).toStartWith("정지 완료(노드 확인): 현관 원장 정지, 자물쇠 5/5곳 걸림");
     const left = run("populated");
-    expect([left.status, left.label]).toEqual(["done", "정지됨(노드 미확인)"]);
-    expect(left.headline).toEndWith("노드에 프로세스가 남은 파드 1개");
+    expect([left.status, EXIT[left.status], left.label]).toEqual(["waiting", 3, "종료 대기"]);
+    expect(left.headline).toStartWith("차단됨, 종료 대기: 노드에 프로세스가 남은 파드 1개. 현관 원장 정지, 자물쇠 5/5곳 걸림");
     expect(left.lines).toContain(`노드: n에 프로세스가 남아 있다. 올리브 파드 UID ${mine}`);
+    expect(left.next).toStartWith("잠시 뒤 노드에서 다시: homelab olive stop verify");
+  });
+
+  test("다른 앱의 파드가 끝나는 중이라 목록에 없는 UID가 남아도 대기(3)이고, 끝난 뒤 다시 걸면 0이다. 노드를 읽지 못한 것은 0이다", () => {
+    const OTHER = "11111111-1111-4111-8111-111111111111";
+    const STRAY = "22222222-2222-4222-8222-222222222222";
+    let stray: "absent" | "populated" = "populated";
+    const node: NodeRead = { host: () => ({ state: "node", node: "n", nodes: 1 }), podUids: () => [OTHER, STRAY], podCgroup: (u) => (u === STRAY ? stray : "populated") };
+    const w: World = { spaces: freshSpaces(), front: ledgerFront(), node, allPods: [{ metadata: { namespace: "kube-system", uid: OTHER, labels: {} } }], log: [] };
+    const first = on(w);
+    expect([EXIT[first.status], first.lines.includes(`노드: n에 프로세스가 남아 있다. 클러스터 목록에 없는 파드 UID ${STRAY}(올리브의 것인지 모른다)`)]).toEqual([3, true]);
+    stray = "absent";
+    const again = on(w);
+    expect([EXIT[again.status], again.label]).toEqual([0, "정지 완료(노드 확인)"]);
+    const unread = on({ ...w, node: { ...node, podUids: () => "unreadable" } });
+    expect([EXIT[unread.status], unread.label]).toEqual([0, "정지됨(노드 미확인)"]);
   });
 
   test("Kubernetes에서 정지를 확인하지 못했으면 노드를 읽지 않는다", () => {

@@ -1,6 +1,6 @@
 // homelab olive stop status|verify. 읽기만 한다. 증거의 이름은 supervisor.md 7.3·7.4절을 따른다.
 // 끝 상태는 그 실행이 읽은 것만으로 정한다. 읽지 못한 것은 미상이고, 미상이 있으면 정지됨과 0을 내지 않는다.
-// 소멸 확인은 Kubernetes에서 보는 기본 단계를 먼저 하고, 다 맞을 때만 노드 단계(olive-stop-node.ts)를 더 본다. 노드 단계는 말만 바꾸고 종료 코드는 바꾸지 않는다.
+// 소멸 확인은 Kubernetes에서 보는 기본 단계를 먼저 하고, 다 맞을 때만 노드 단계(olive-stop-node.ts)를 더 본다. 노드에 프로세스가 남았으면 파드가 남은 때와 같은 대기(3)다.
 import type { ReadCtx } from "../core/command";
 import { NODE_SKIPPED, NO_CONTEXT, checkNode, stoppedReport } from "./olive-stop-node";
 import { INTAKE_UNKNOWN, anyUnread, countPods, forcedPods, lockSummary, podWords, readAll, replicasWords, stopTargets, targetLine, unreadWhy, type Action, type Outcome, type TargetView } from "./olive-state";
@@ -66,7 +66,7 @@ export function stopVerify(verbose: boolean): Action {
       if (pods.forced > 0) return fail("확인 실패", `강제 삭제 중인 파드 ${pods.forced}개. API에서 사라져도 종료의 증거가 아니다`, FORCED_NEXT);
       if (pods.live > 0) return { status: "waiting", label: "종료 대기", headline: `종료 대기: ${podWords(pods)}`, lines: base, next: "잠시 뒤 다시: homelab olive stop verify" };
       const report = stoppedReport(pinned ? checkNode(read, views) : NO_CONTEXT, `${locks.words}, ${podWords(pods)}`);
-      return { status: "same", label: report.label, headline: report.headline, lines: linesWith(report.line), next: report.next };
+      return { status: report.waiting ? "waiting" : "same", label: report.label, headline: report.headline, lines: linesWith(report.line), next: report.next };
     },
   };
 }

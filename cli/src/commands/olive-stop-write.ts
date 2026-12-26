@@ -156,7 +156,7 @@ function onApplied(w: WriteCtx, verbose: boolean): Outcome {
   if (pods.live > 0) return { status: "waiting", label: "종료 대기", headline: `차단됨, 종료 대기: ${podWords(pods)}`, lines, next: "잠시 뒤 확인: homelab olive stop verify" };
   const seen = before.flatMap((v) => (v.pods ?? []).map((p) => p.uid));
   const report = stoppedReport(checkNode(pin.read, after, seen), `현관 원장 정지, ${locks.words}, ${podWords(pods)}`);
-  return { status: "done", label: report.label, headline: report.headline, lines: linesWith(report.line), next: report.next };
+  return { status: report.waiting ? "waiting" : "done", label: report.label, headline: report.waiting ? `차단됨, ${report.headline}` : report.headline, lines: linesWith(report.line), next: report.next };
 }
 
 function onPlanned(c: ReadCtx, verbose: boolean): Outcome {

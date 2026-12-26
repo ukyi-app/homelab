@@ -80,18 +80,22 @@ describe("stop verify의 노드 단계", () => {
     }
   });
 
-  test("클러스터 목록에서 사라졌는데 프로세스가 남은 파드가 있으면 확인이 아니고 UID를 적는다. 종료 코드는 그대로 0이다", () => {
+  test("클러스터 목록에 없는 파드의 프로세스가 남았으면 다른 앱의 것일 수 있어도 종료 대기(3)이고, 끝난 뒤 다시 돌리면 0이다", () => {
     const r = verify({ cgroups: [RUNNING, [GONE, 2, "populated 1\n"]] });
-    expect([r.code, r.headline]).toEqual([0, `${UNCONFIRMED}. 노드에 프로세스가 남은 파드 1개`]);
+    expect([r.code, r.label, r.headline]).toEqual([3, "종료 대기", `종료 대기: 노드에 프로세스가 남은 파드 1개. ${FACTS}`]);
     expect(r.node).toBe(`노드: n0에 프로세스가 남아 있다. 클러스터 목록에 없는 파드 UID ${GONE}(올리브의 것인지 모른다)`);
-    expect(r.next).toContain("homelab olive stop verify");
+    expect(r.next).toStartWith("잠시 뒤 노드에서 다시: homelab olive stop verify");
+    for (const cgroups of [[RUNNING, [GONE, 2, "populated 0\n"]], [RUNNING]] as Cg[][]) {
+      const again = verify({ cgroups });
+      expect([again.code, again.label]).toEqual([0, "정지 완료(노드 확인)"]);
+    }
   });
 
   test("끝난 것으로 나오는 올리브 파드라도 프로세스가 남았으면 올리브 파드라고 말한다. 같은 네임스페이스의 다른 파드는 세지 않는다", () => {
     const relay = "3d7f4ff5-0a52-4b1f-9db2-60b5244668a0";
     const allPods = json({ items: [dns, pod("sandbox", OLIVE, { app: "writer", x: "1" }, "Failed"), pod("sandbox", relay, { app: "relay" })] });
     const r = verify({ allPods, cgroups: [RUNNING, [OLIVE, 1, "populated 1\n"], [relay, 1, "populated 1\n"]] });
-    expect(r.node).toBe(`노드: n0에 프로세스가 남아 있다. 올리브 파드 UID ${OLIVE}`);
+    expect([r.code, r.node]).toEqual([3, `노드: n0에 프로세스가 남아 있다. 올리브 파드 UID ${OLIVE}`]);
   });
 
   test("노드가 아니거나 문맥이 다른 클러스터(시험 VM)를 가리키면 이 기계의 cgroup을 보지 않는다", () => {
