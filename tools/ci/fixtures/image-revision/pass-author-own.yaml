@@ -8,12 +8,6 @@ before:
       profileRevision: author-a
       image:
         digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
-  prod:
-    cluster:
-      olive:
-        author: true
-        diagnosis: false
-        workerExecutors: false
 after:
   chart:
     author:

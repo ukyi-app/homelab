@@ -1,4 +1,4 @@
-# 진단을 끈 운영이 쓰는 작성 판은 그대로 두고, 작성이 쓰지 않는 진단의 판만 올린 PR.
+# 적어 둔 작성 판은 그대로 두고 진단의 판만 올린 PR. 작성 판이 적혀 있으면 진단의 판은 쓰이지 않는다.
 want:
   - 'platform/olive/values.yaml: author.profileRevision이 그대로 "author-a"이다'
 before:
@@ -9,12 +9,6 @@ before:
       profileRevision: author-a
       image:
         digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
-  prod:
-    cluster:
-      olive:
-        author: true
-        diagnosis: false
-        workerExecutors: false
 after:
   chart:
     diagnosis:
