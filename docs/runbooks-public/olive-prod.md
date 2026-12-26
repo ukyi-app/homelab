@@ -1,6 +1,6 @@
 # 올리브 운영 켜기: 키, 등록표, 켜는 차례, 자격 판, 정지
 
-운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다. 진단이 켜진 뒤 지표나 로그 저장소가 OOM으로 다시 떴을 때 할 일은 8절이다.
+운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다. 진단이 켜진 뒤 지표나 로그 저장소가 OOM으로 다시 떴을 때 할 일은 8절이고, 현관 봇의 스위치(입력의 판, 앞 대화)를 켜고 끄는 순서는 9절이다.
 
 - **시험 클러스터(VM)에서는 이 문서를 쓰지 않는다.** VM은 [olive-session.md](olive-session.md)(Infisical dev, 세션 파드 세우기)다. 이 문서의 블록은 Infisical `prod`와 운영 kubectl 문맥만 받는다.
 - **정하지 않은 것과, 정했지만 구현 PR 전인 것은 채우지 않았다.** 0.1에서 결정 전이거나 PR 전인 줄은 그 단계에서 멈춘다. 값 PR의 정확한 diff는 그 PR의 몫이고, 여기서는 칸 이름만 가리킨다.
@@ -883,3 +883,46 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 5. **다시 켠다 [쓰기]:** 질의를 봤고 1번의 재시작 수가 더 늘지 않을 때만 5절의 풀기와 켜기를 한다. **그 켜기는 진단 실행기도 다시 띄운다.** 3번에서 찾은 질의가 진단의 것이면 진단을 빼고 켠다: `homelab olive start --only supervisor --apply` 다음에 `homelab olive start --only session --apply`. 대화는 되고 진단은 배정되지 않는다. 15분 뒤 `OliveDownWhileEnabled`가 `olive-diagnosis`로 우는데, 진단을 다시 켜거나 끄는 PR이 들어갈 때까지 계속된다.
 
 **미확인:** 1번과 3번의 명령은 시험 클러스터에서 한 번 돌렸다. 1번의 출력은 맞았고, 3번은 걸리는 줄이 없어 끊긴 질의가 실제로 어떻게 보이는지는 보지 못했다. 운영에서는 돌리지 않았다. 시간을 잰 것은 강제 종료이고, 실제 OOM 때의 경보 시각은 보지 않았다. 중계의 기록과 진단의 답은 올리브 코드로만 확인했다.
+
+## 9. 현관 봇 스위치 켜고 끄기: 입력의 판과 앞 대화
+
+`cluster.olive.frontInputVersion`(입력의 판)과 `cluster.olive.frontHistory`(앞 대화 붙이기)를 바꿀 때 본다. **켤 때는 이미지가 먼저, 끌 때는 스위치가 먼저다.** 순서를 어기면 대화가 길어야 168시간 멈추거나, "취소"가 다른 부탁을 거둔다. 값의 뜻은 `platform/root/values-prod.yaml`의 주석에 있다. 시험 클러스터에서도 순서는 같고 kubectl 문맥만 다르다.
+
+| 스위치 | 켜기 전에 떠 있어야 하는 이미지 | 끈 뒤에도 남는 것 |
+|---|---|---|
+| `frontInputVersion: 2` | 이 스위치가 든 봇, 판 2를 받는 감독(`image.digest`)과 본체(`session.body.image.digest`) **둘 다** | 이미 저장한 판 2 입력. 판을 1로 바꿔도 판 2 그대로 나간다 |
+| `frontHistory: true` | 이 스위치가 든 봇, 앞 대화 기록을 읽는 본체 | 앞말이 붙은 입력. 받은 때가 과거로 당겨져 있다 |
+
+**켜기**
+
+1. 위 표의 이미지가 이 클러스터에 배포돼 있는지 본다. **CI는 이미지가 판 2를 받는지 보지 않는다.** 감독이 모르는 판의 입력은 버려지지 않고 대기열 맨 앞에 남아, 취소하거나 만료될 때까지 뒤 입력까지 막는다.
+2. 값을 바꾸는 PR을 병합한다 [PR]. 바뀌는 것은 Application `olive`와 ConfigMap `olive-link-env`뿐이고, 봇은 아직 옛 값으로 돈다.
+3. ConfigMap에 새 값이 들어간 것을 본 **뒤에** 봇 파드를 다시 띄운다 [쓰기]. 먼저 띄우면 옛 값을 읽는다. 봇이 다시 뜨는 동안 Discord 응답이 끊긴다.
+
+   ```bash
+   kubectl config current-context
+   kubectl -n app-homelab-bot get configmap olive-link-env -o jsonpath='판=[{.data.FRONT_INPUT_VERSION}] 앞말=[{.data.FRONT_HISTORY}]{"\n"}'
+   ```
+
+   ```bash
+   kubectl -n app-homelab-bot rollout restart deploy/homelab-bot
+   kubectl -n app-homelab-bot rollout status deploy/homelab-bot --timeout=5m
+   ```
+
+4. 봇 로그를 본다(읽기). 켠 스위치마다 한 줄이 있어야 한다: `front_input_version`(`version` 2), `front_history_mode`(`mode` on). 이어 `olive_link_handshake` `agreed`가 나온다.
+
+   ```bash
+   logs="$(kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m)"; grep -E 'front_input_version|front_history|olive_link_handshake|config_invalid' <<<"$logs"
+   ```
+
+5. 확인 말을 하나 보내 답이 오는 것까지 본다. 감독 로그의 `session_input` 줄에 `source_rejected`가 있거나 답이 없으면 **새 말을 하지 말고** 그 대화에서 `취소`라고 한 뒤 아래 끄기 1번을 한다. "취소"는 그 대화의 마지막 부탁 하나만 거두므로, 막힌 말 뒤에 새 말을 했으면 그 말은 만료될 때까지 남는다.
+
+**끄기와 되돌리기**
+
+1. **먼저 스위치만 끈다 [PR].** `frontInputVersion: 1`, `frontHistory: false`로 되돌리고 켜기 3번처럼 봇 파드를 다시 띄운다. 4번의 두 줄(`front_input_version`, `front_history_mode`)이 이제 없어야 한다. 이미지는 그대로 둔다. 스위치 탓의 문제는 대개 여기서 끝난다.
+2. **올리브를 판 2를 모르는 이미지로 되돌리려면** 끄기 전에 받은 입력이 모두 처리, 취소, 만료된 뒤에 한다. 남은 판 2 입력만 골라 보여 주는 명령은 없다. 확실한 길은 1번에서 봇이 다시 뜬 때부터 168시간을 기다리는 것이다.
+3. **봇을 앞 대화 스위치가 없던 이미지로 되돌리려면** 역시 1번 뒤 168시간(7일)을 기다린다. 옛 봇은 "취소"의 대상을 받은 때의 차례로 고르는데, 앞말이 붙은 입력은 그때가 당겨져 있어 마지막 부탁이 아니라 그 앞의 부탁을 거둘 수 있다. 기다릴 수 없으면 각 채널과 스레드에서 새로 한 번 말하기 전에는 "취소"를 쓰지 않는다.
+
+**함정: 1번을 건너뛰고 올리브부터 되돌리지 않는다.** 봇이 판 2 입력을 계속 만들어 새 말까지 모두 막힌다.
+
+**미확인:** 이 절의 켜기와 되돌리기는 운영에서도 시험 클러스터에서도 해 보지 않았다. 봇과 올리브의 코드로 확인한 순서다.
