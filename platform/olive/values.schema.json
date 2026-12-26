@@ -526,9 +526,20 @@
     "author": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "image", "profileRevision", "fetch", "egress", "relay"],
+      "required": ["enabled", "bodyTools", "image", "profileRevision", "limits", "fetch", "egress", "relay"],
       "properties": {
         "enabled": { "type": "boolean" },
+        "bodyTools": { "type": "boolean" },
+        "limits": {
+          "$comment": "빈 칸은 정하지 않았다는 뜻이다. 켠 렌더에서는 멈춘다(templates/_helpers.tpl olive.author.supervisorEnv).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["assignDeadlineMs", "runTokens"],
+          "properties": {
+            "assignDeadlineMs": { "anyOf": [{ "type": "integer", "minimum": 1, "maximum": 999999999 }, { "const": "" }] },
+            "runTokens": { "anyOf": [{ "type": "integer", "minimum": 1, "maximum": 999999999 }, { "const": "" }] }
+          }
+        },
         "image": {
           "type": "object",
           "additionalProperties": false,

@@ -412,11 +412,12 @@ sessionEgress:
 #   body.image: 본체 이미지(D-256, ukyi-app/olive images/body/Containerfile). 관리 설정은 그 이미지 안의 /etc/claude-code에 있다.
 #     ukyi-app/olive main 빌드의 body job이 GHCR ghcr.io/ukyi-app/olive-body에 올린 digest만 쓰고 사람 PR로만 바꾼다(image와 같은 이유).
 #     olive 이미지(image.digest)와 다른 olive 커밋의 빌드여도 되지만, 세션 실행기(제어)와 본체 init·MCP 연결기(본체)가 코드 상수로 나눠 가진
-#     약속(중계 폴더 경로, 자격·도구 소켓, 도구 이름·봉투·오류 이름, 턴 보고, init 인자 넷, 이미지 안 경로)이 두 커밋에서 같아야 한다(ukyi-app/olive
+#     약속(중계 폴더 경로, 자격·도구 소켓, 도구 이름·봉투·오류 이름, 턴 보고, init 인자, 이미지 안 경로)이 두 커밋에서 같아야 한다(ukyi-app/olive
 #     README "본체 이미지"). 하나라도 다르면 두 digest를 같은 커밋의 빌드로 함께 바꾼다. CI는 이 맞물림을 보지 못하므로 digest를 바꾸는 PR이 대조한다.
 #     경로·소켓 이름의 원천은 ukyi-app/olive src/session/relay-layout.ts, 도구 이름·봉투·오류 이름의 원천은 src/session/tool-wire.ts다.
 #     함정: 그 자리에 ConfigMap 등을 붙이면 이미지의 관리 설정이 가려진다. CI가 /etc/claude-code 마운트를 거절한다.
-#   body.initPath: 본체 PID 1(본체 init 실행 파일)의 이미지 안 절대 경로. 인자 넷(중계 폴더, 본체 폴더, Claude 실행 파일, 제어 uid)은 차트가 붙인다.
+#   body.initPath: 본체 PID 1(본체 init 실행 파일)의 이미지 안 절대 경로. 인자 넷(중계 폴더, 본체 폴더, Claude 실행 파일, 제어 uid)과
+#     다섯째(author.bodyTools)는 차트가 붙인다.
 #     기본값은 ukyi-app/olive README "본체 init의 자리"의 경로다. 이미지의 계약이라 클러스터마다 다르지 않고, 짝인 body.image.digest가 비어 있는
 #     동안에는 렌더가 멈춘다. digest를 넣는 PR이 그 이미지의 README와 이 값을 대조한다. 비우면 켠 렌더가 멈춘다(olive.session.validate).
 #   bodyPort: 제어 env OLIVE_SESSION_BODY("on"·"off"만, 따옴표 필수: 따옴표 없는 off는 YAML에서 false가 되어 스키마가 거절한다).
@@ -637,9 +638,25 @@ diagnosis:
 #     함정(등록표의 차례): 켤 때는 감독이 이 실행기가 든 대상 표(OLIVE_TARGETS)를 읽고 실행기의 저장소 ID가 나온 뒤에 등록표에 행을 넣고, 감독을 다시
 #     띄워 읽힌다. 먼저 넣으면 감독이 다시 뜰 때 모르는 대상(unknown_target)이라 등록표 전체를 거절하고 93으로 끝난다. 끌 때는 행을 먼저 지운다.
 #     "active": false로 남긴 행도 거절된다.
+#     켜는 차례: 1, 2, 4는 PR 하나씩이고 3은 클러스터에서 하는 일이다. 끌 때는 거꾸로다.
+#       1. 이미지: image.digest(감독과 실행기), session.body.image.digest, 아래 author.image.digest를 작성 배정이 든 olive 커밋의 빌드로 올린다. 함정: 작성을
+#          모르는 감독은 env를 읽지 않아 작성이 조용히 꺼져 있고, 다섯째 인자를 모르는 본체는 81로 끝난다.
+#       2. 감독과 실행기: author-target.yaml의 줄을 targets.yaml로 옮기고, limits.runTokens와 relay의 image.digest·account를 채우고, 클러스터 값
+#          cluster.olive.author를 true로 바꾼다. diagnosis가 꺼져 있으면 멈춘다. authorBodyTools는 false로 둔다.
+#       3. 등록표: 위 함정의 차례대로 행을 넣고 감독을 다시 띄운다. 감독 기록 author_tools가 linked=true면 배정할 실행기가 있다.
+#       4. 본체: 클러스터 값 cluster.olive.authorBodyTools를 true로 바꾸고 session.profileRevision을 올린다.
+#     2와 4를 한 PR에 넣지 않는다: 3이 끝날 때까지 본체는 변경을 맡길 수 있다고 말하고 늘 거절당한다. 네 단계 모두 감독이나 세션 파드가 다시 떠
+#     진행 중 대화가 끊긴다.
 #   image: ukyi-app/olive images/author/Containerfile의 빌드. digest가 비면 켠 렌더가 멈춘다. 사람 PR로만 바꾼다(위 image와 같은 이유).
+#   bodyTools: 본체에게 변경을 맡기는 도구와 지시를 준다(본체 init의 다섯째 인자 author). 기본 false. root는 클러스터 값
+#     cluster.olive.authorBodyTools가 true일 때만 true를 넘긴다. enabled나 session.enabled가 꺼져 있으면 렌더가 멈춘다.
+#   limits: 작성 실행 한 번의 한도. 감독만 env OLIVE_AUTHOR_*로 받는다(templates/_helpers.tpl olive.author.supervisorEnv). 하나라도 비면 켠 렌더가 멈춘다.
+#     assignDeadlineMs: 배정부터 실행의 기한까지(밀리초). 넘기면 실행기가 결과를 버린다. 작성 프로그램의 단계 상한을 더한 2400000보다 커야 하고
+#       아니면 멈춘다. 작업자 자리가 하나라 이 시간까지 진단도 기다린다.
+#     runTokens: 실행 하나의 토큰 예산. 관리자가 정한다. 감독은 장부에 적고 관리자 입력 하나의 예산 합 한도에 더한다. 함정: 도는 동안의 사용량은
+#       감독이 막지 않는다.
 #   profileRevision: 역할 프로필의 revision. 비면 진단의 판(diagnosis.profileRevision)을 쓴다. 감독은 기대 revision을 하나만 써서 진단과 다른 값을
-#     적으면 렌더가 멈춘다. 진단이 꺼진 클러스터에서만 적고, 그때 비면 멈춘다. 함정: 작성 이미지의 digest를 바꾸면 이 판도 올린다(CI image revision).
+#     적으면 렌더가 멈춘다. 함정: 작성 이미지의 digest를 바꾸면 이 판도 올린다(CI image revision).
 #   fetch.claude: init이 받는 고정 Claude Code. 값 셋(version·sha256·size)은 함께 바꾼다. 진단(diagnosis.fetch.claude)과 따로 두는 이유: 작성은
 #     이 판의 내장 샌드박스가 대리의 필터와 노드 프로필 안에서 도는 것까지 쟀다. 진단만 올린 판이 여기까지 따라오면 그 측정이 비게 된다.
 #   egress: 전용 출구 프록시. allowedDomains는 터널 문의 이름이다. 원본을 받는 이름 하나이고 CI가 글자로 본다. 모델 API와 배포처는 넣지 않는다
@@ -647,13 +664,16 @@ diagnosis:
 #   relay: 모델 중계. image는 platform/sandbox의 작업자와 같은 봇 이미지이고 그쪽과 같은 digest를 켜는 PR이 적는다(CI가 같은지 본다).
 #     account: 중계가 쥘 구독 토큰의 계정 별칭(Infisical /bot-accounts/<별칭>/CLAUDE_CODE_OAUTH_TOKEN). 어느 계정인지는 켤 때 정한다. 비면 멈춘다.
 #     model: 중계가 받는 모델 ID. 역할 프로그램이 쓰는 모델(ukyi-app/olive src/author/claude.ts AUTHOR_MODEL)과 다르면 모든 실행이 403이다.
-# 배정부터 기한까지의 시간은 감독이 정하고 이 차트에는 그 자리가 없다. 역할 프로그램의 단계 상한을 모두 더하면 35분이라 40분보다 길어야 한다.
 author:
   enabled: false
+  bodyTools: false
   image:
     repository: ghcr.io/ukyi-app/olive-author
     digest: ""
   profileRevision: ""
+  limits:
+    assignDeadlineMs: 2700000
+    runTokens: ""
   fetch:
     resources:
       requests:
