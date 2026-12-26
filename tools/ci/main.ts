@@ -19,7 +19,7 @@ import { checkImageRevisionFixtures, checkImageRevisions } from "./image-revisio
 import { checkModelHostValues, checkModelRelay, checkModelRelayFixtures } from "./model-relay";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
 import { FRONT_SWITCHES_OFF, checkOliveFixtures, checkOliveIsolation, checkOliveTargets, frontDoorLive, oliveInput, renderFrontDoorText, renderedValueFiles } from "./olive";
-import { checkAll, checkAppNames, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, imageMarkers, readTailnetPolicy, renovateDocker } from "./policy";
+import { checkAll, checkAppNames, checkAppsetGuard, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, imageMarkers, readTailnetPolicy, renovateDocker } from "./policy";
 import { appKeysError, helmTemplate, kubeconform, kustomizeBuild, loadValues, parseRendered, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
 import { checkUpstreamCases, useUpstreamFiles } from "./upstream";
@@ -1179,6 +1179,7 @@ const steps: Step[] = [
         sandbox: checkSandbox,
         "secret-path": checkSecretPaths,
         "app-name": checkAppNames,
+        "appset-guard": checkAppsetGuard,
         // 렌더된 값에는 주석이 없어, Renovate 표시 줄은 fixture 파일 내용에서 같은 규칙(policy.ts imageMarkers)으로 읽는다.
         "chart-image": (d, text, file) => checkChartImages(d, () => imageMarkers(file, text)),
         "pg-acl-order": checkPgAclOrder,

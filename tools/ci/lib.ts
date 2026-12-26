@@ -18,6 +18,13 @@ export function effectiveSources(spec: any): any[] {
 
 export type Violation = { rule: string; where: string; message: string };
 
+// Argo CD가 정리(prune)로도 Application 삭제(cascade)로도 지우지 않는 리소스인지. 둘은 따로 판정돼 한쪽만 있으면 다른 길로 지워진다.
+export const SYNC_OPTIONS = "argocd.argoproj.io/sync-options";
+export function protectedRes(d: Doc): boolean {
+  const opts = String(d.obj.metadata?.annotations?.[SYNC_OPTIONS] ?? "").split(",").map((s) => s.trim());
+  return opts.includes("Prune=false") && opts.includes("Delete=false");
+}
+
 export function fmt(v: Violation): string {
   return `[${v.rule}] ${v.where}: ${v.message}`;
 }
