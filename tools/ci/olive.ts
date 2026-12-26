@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix, relative, resolve } from "node:path";
-import { type Doc, type Violation, ROOT, effectiveSources, fmt, gitFiles, parseAll, podObjectRefs, readText, sameRepo, tempDir } from "./lib";
+import { type Doc, type Violation, ROOT, effectiveSources, fmt, gitFiles, parseAll, podObjectRefs, readText, sameRepo, selects, tempDir } from "./lib";
 import { authorRevision, reviewerRevision } from "./image-revision";
 import { AUTHOR_ALLOW, OBSERVATION, WORKLOAD_KINDS, checkOliveAuthorPod, checkReadonlyRbac, checkSandbox, context, expand, id, podSpec } from "./policy";
 import { type RenderOptions, type RootOverlay, clusterRestore, fillEmpty, filledValuesObject, helmTemplate, listShapeErrors, listedArgoApps, loadValues, mergeValues, parseRendered, renderAll } from "./render";
@@ -2829,17 +2829,6 @@ function egressToNs(docs: Doc[], toNs: string): { np: Doc; rule: any; to: any }[
 }
 // 파드 템플릿 라벨(CronJob은 jobTemplate 안).
 const podLabelsOf = (o: any): Record<string, string> => (o?.kind === "CronJob" ? o.spec?.jobTemplate?.spec?.template : o?.spec?.template)?.metadata?.labels ?? {};
-// 쿠버네티스 LabelSelector 판정. matchLabels와 matchExpressions가 모두 맞아야 고른다. 빈 선택자는 모두를, 없는 선택자는 아무것도 고르지 않는다.
-function selects(sel: any, labels: Record<string, string>): boolean {
-  if (!sel || typeof sel !== "object") return false;
-  for (const [k, v] of Object.entries(sel.matchLabels ?? {})) if (labels[k] !== v) return false;
-  for (const e of sel.matchExpressions ?? []) {
-    const has = Object.hasOwn(labels, e?.key);
-    const vals: unknown[] = e?.values ?? [];
-    if (e?.operator === "In" ? !(has && vals.includes(labels[e.key])) : e?.operator === "NotIn" ? has && vals.includes(labels[e.key]) : e?.operator === "Exists" ? !has : e?.operator === "DoesNotExist" ? has : true) return false;
-  }
-  return true;
-}
 // 파드가 이름으로 가리키는 ConfigMap·Secret 이름(종류는 가리지 않는다).
 function podRefs(spec: any): string[] {
   return podObjectRefs(spec).map((r) => r.name);

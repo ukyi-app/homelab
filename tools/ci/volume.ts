@@ -3,7 +3,7 @@
 // 공유 차트 Job에 PVC가 없는지, 앱 ns에 직접 hostPath가 없는지 본다.
 // 현관 원문 볼륨(D-201·D-234)은 원장과 StorageClass로 갈라 따로 본다(checkFrontRaw).
 // 렌더 맥락(클러스터)마다 따로 잇는다. 운영과 VM은 같은 이름의 리소스를 따로 갖는다(policy.ts context).
-import { type Doc, type Violation, SYNC_OPTIONS, protectedRes } from "./lib";
+import { type Doc, type Violation, SYNC_OPTIONS, protectedRes, selects } from "./lib";
 import { WORKLOAD_KINDS, context, expand, id, podSpec } from "./policy";
 
 const SC = "local-ledger";
@@ -185,7 +185,8 @@ export function checkVolumes(input: Doc[]): Violation[] {
 //      집행 자리는 파일 권한이 아니라 정리 컨테이너의 고정 명령이고, 원장·봇 자격·DB 접근을 주지 않는 것으로 범위를 묶는다. 그래서 정리 CronJob은
 //      Forbid, Job 기한, 컨테이너 하나(고정 command, 봇 이미지 digest, 읽기 전용 루트·권한 상승 없음·drop ALL·uid 65532), fsGroup 없음,
 //      서비스 계정 토큰·Service env 없음, 봇 selector 라벨 없음, env·마운트 짝(봇과 같은 규칙)을 모두 지켜야 하고, 파드·컨테이너 키와 볼륨·마운트·
-//      envFrom은 허용 목록(FRONT_RAW_PURGE_*_KEYS, 원문 PVC 둘, front-raw-env 하나) 밖을 두지 않는다.
+//      envFrom은 허용 목록(FRONT_RAW_PURGE_*_KEYS, 원문 PVC 둘, front-raw-env 하나) 밖을 두지 않는다. 정리 파드를 고르는 NetworkPolicy 허용은
+//      그 ns의 공유 차트 정책뿐이다. 그 정책은 모든 파드를 골라 여기서 뺄 수 없다.
 export const FRONT_RAW_SC = "local-front-raw";
 export const FRONT_RAW_ENV_CM = "front-raw-env";
 // 역할 → PVC 이름·호스트 경로(host/lib.sh FRONT_RAW_COPY_REL, host/clusters/*.env FRONT_RAW_HOST_DIR, bot-slot schema)·봇 env 키(봇 src/front-raw-config.ts).
@@ -219,6 +220,7 @@ const FRONT_RAW_PURGE_CONTAINER_KEYS = new Set([
 const BOT_UID = 65532;
 // 봇 파드 selector 키(platform/bot-slot/templates/_helpers.tpl botSlot.targetSelector). 정리 파드가 가지면 봇 전용 NetworkPolicy 허용을 받는다.
 const BOT_SELECTOR_KEY = "homelab.ukyi.app/app";
+const isSharedApp = (d: Doc): boolean => /^app-[0-9]/.test(String(d.obj.metadata?.labels?.["homelab.ukyi.app/chart"] ?? ""));
 // 파드 템플릿 라벨. CronJob은 jobTemplate 아래에 있어 spec.template만 보면 빈다.
 const podLabels = (o: any): Record<string, unknown> =>
   (o?.kind === "Pod" ? o : o?.kind === "CronJob" ? o?.spec?.jobTemplate?.spec?.template : o?.spec?.template)?.metadata?.labels ?? {};
@@ -333,7 +335,7 @@ export function checkFrontRaw(input: Doc[]): Violation[] {
       const r = refsOf(spec);
       if (r.claims.length + r.envFrom.length + r.envDirect.length === 0) continue;
       const ns = nsOf(d);
-      const sharedApp = String(d.obj.metadata?.labels?.["homelab.ukyi.app/chart"] ?? "").match(/^app-[0-9]/) !== null;
+      const sharedApp = isSharedApp(d);
       const mounted = new Set(r.claims.map((v) => String(v.persistentVolumeClaim.claimName)));
       for (const x of FRONT_RAW) if (!mounted.has(x.claim)) push(d, `원문 PVC ${x.claim}가 없다(지금 ${[...mounted].join(", ") || "없음"}). 원문 볼륨·env는 주·사본 둘을 함께 붙인다`);
       for (const c of r.envDirect) push(d, `컨테이너 ${c.name}의 env에 ${[...envKeys].join("·")}를 직접 둔다. 값은 bot-slot의 ConfigMap ${FRONT_RAW_ENV_CM} 하나로만 넘긴다(앱 values는 운영·VM 공용이다)`);
@@ -402,6 +404,12 @@ export function checkFrontRaw(input: Doc[]): Violation[] {
         if (spec.enableServiceLinks !== false) push(d, `원문 정리 파드는 enableServiceLinks: false다(지금 ${spec.enableServiceLinks}). 같은 ns Service 주소를 env로 받지 않는다`);
         const selector = podLabels(d.obj)[BOT_SELECTOR_KEY];
         if (selector !== undefined) push(d, `원문 정리 파드 라벨에 봇 selector ${BOT_SELECTOR_KEY}(${selector})를 두지 않는다. 봇 전용 NetworkPolicy 허용(작업자·Kubernetes API 등)을 함께 받는다`);
+        // 허용은 합집합이라 정책 하나가 더해지면 그만큼 길이 열린다. 규칙이 빈 정책(모두 막음)은 길을 열지 않아 받는다. 선택자를 뺀 정책은 모든 파드를 고른다.
+        for (const np of ds) {
+          if (np.obj.kind !== "NetworkPolicy" || nsOf(np) !== ns || !selects(np.obj.spec?.podSelector ?? {}, podLabels(d.obj) as Record<string, string>)) continue;
+          if (isSharedApp(np) || (np.obj.spec?.ingress ?? []).length + (np.obj.spec?.egress ?? []).length === 0) continue;
+          push(d, `NetworkPolicy ${np.obj.metadata?.name}가 원문 정리 파드에 길을 더 연다. 공유 앱 차트 정책 밖의 허용은 정리 파드를 고르지 않는다(podSelector ${JSON.stringify(np.obj.spec?.podSelector ?? {})})`);
+        }
         const ctrs: any[] = spec.containers ?? [];
         if (ctrs.length !== 1) {
           push(d, `원문 정리 파드는 컨테이너 하나만 둔다(지금 ${ctrs.length}개). 고정 명령 밖 프로세스가 두 폴더를 연다`);

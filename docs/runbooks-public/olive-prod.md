@@ -34,7 +34,7 @@
 
 ### 0.3 없는 채로 켜는 것
 
-첫 대화 뒤로 미뤘거나(D-287, D-292, D-293) 해 본 적이 없는 것이다. 켜기를 막지 않지만, 그동안 무엇을 할 수 없는지는 알고 켠다.
+첫 대화 뒤로 미뤘거나(D-287, D-292) 해 본 적이 없는 것이다. 켜기를 막지 않지만, 그동안 무엇을 할 수 없는지는 알고 켠다.
 
 | 지금 없는 것 | 그동안의 위험 | 그동안 쓸 수 있는 것 |
 |---|---|---|
@@ -42,7 +42,6 @@
 | 접수를 닫은 채 감독과 세션을 띄우는 CLI 명령(D-285) | 정지한 뒤 연결만 먼저 확인할 길이 없다. 자물쇠 삭제와 `kubectl scale`은 시험 클러스터 한정 예외라 운영에서 쓰지 않는다 | 정지한 채로 둔다. 키가 샜으면 풀지 않는다 |
 | 끝까지 돌려 본 전체 끄기 절차 | 6절은 어느 클러스터에서도 끝까지 돌려 본 적이 없다 | 급하면 정지까지만 한다. 6절은 단계마다 확인하며 한다 |
 | 장부를 R2 사본에서 되살리는 길(D-314. 사본은 첫 대화 뒤에 켰다) | **운영 디스크를 잃으면 앞의 실행 이력과 예산이 이어지지 않는다.** 사본은 기록 보관용이다 | 새 장부로 시작하고 실행 세대를 맞춘다([olive-ledger.md](olive-ledger.md) 1~3절). 시험으로만 확인했고 클러스터에서 연습하지 않았다 |
-| 봇 밖에서 원문을 지우는 작업(D-293) | 봇이 멈춘 동안 7일 기한(D-201)이 지난 원문이 남는다 | 봇이 돌아오면 봇이 지운다 |
 
 - **k3s와 cert-manager의 판은 첫 대화 뒤에 올린다(D-287).** 먼저 올리면 재시작 순서 점검(0.2)이나 발급 범위 거절 시험을 새 판으로 다시 해야 켤 수 있다.
 
@@ -391,7 +390,7 @@ EOF
 - `cluster.olive.roleImages`·`roleProfiles`: **비워 둔다.** 읽기 실행기를 렌더하지 않고(0.1 첫째 줄), 진단은 이 두 칸을 쓰지 않는다.
 - `cluster.olive.workerExecutors`·`observationRelay`·`diagnosis`: **처음 켤 때는 셋 다 `false`로 둔다.** 진단은 감독과 세션이 돈 뒤 따로 PR로 켠다. 함께 켜면 진단 서명 키(1.8)가 없는 동안 olive 동기화가 멈춘다. 끄면 감독 `OLIVE_TARGETS`는 `[]`이고 `OLIVE_PROFILE_REVISIONS`는 `{}`다(M2의 `sessionTarget`가 세션 줄을 더한다).
 - **세션 스위치 넷(`sessionEgress`·`session`·`sessionBody`·`sessionTarget`)은 모두 false로 둔다.** `session`을 켜면 빈 `trustBundlePem`에서 olive 렌더 전체가 멈춰 발급 기관도 생기지 않는다(3절 머리). `sessionEgress`만은 신뢰 묶음 없이도 렌더되지만 받을 세션 파드가 없으므로 M2에서 함께 켠다(`platform/root/values-prod.yaml` `sessionEgress` 주석).
-- `cluster.frontRaw`와 `host/clusters/prod.env` `FRONT_RAW_HOST_DIR`: **이미 main에 있다(homelab #1693). M1에서 고치지 않고, M1의 예상 렌더 변화에도 세지 않는다.** 호스트 폴더와 적용 확인은 3.3 (2)다. 봇 파드에 붙는 것은 frontDoor와 함께다(M3, `platform/root/templates/_helpers.tpl` `homelab.frontDoorAttach`). **`cluster.frontRaw.purgeImage`는 넣지 않는다:** 운영 렌더에 원문 정리 CronJob이 있으면 CI(`tools/ci/main.ts`, D-234)가 거절한다. 운영에 둘지는 첫 대화 뒤에 다시 정한다(D-293).
+- `cluster.frontRaw`와 `host/clusters/prod.env` `FRONT_RAW_HOST_DIR`: **이미 main에 있다(homelab #1693). M1에서 고치지 않고, M1의 예상 렌더 변화에도 세지 않는다.** 호스트 폴더와 적용 확인은 3.3 (2)다. 봇 파드에 붙는 것은 frontDoor와 함께다(M3, `platform/root/templates/_helpers.tpl` `homelab.frontDoorAttach`). 같은 칸의 `purgeImage`는 봇 밖 원문 정리 작업을 켜는 값이다. M1에서 건드리지 않고, 켜고 끄는 법은 10절이다.
 - `tools/olive-pki/status.sh` `approved_secrets`: `prod` 목록을 더한다. M1의 목록은 `cert-manager/olive-internal-ca-g1`과 `olive-control/olive-tls`다. **단계마다 더할 이름은 관리자가 승인했다(D-289): M2 `olive-session/olive-tls`, M3 `app-homelab-bot/olive-front-door-tls`.** 렌더가 이 밖의 Secret을 요구하면 멈추고 묻는다.
   - 커밋한 뒤 `bash tools/olive-pki/status.sh targets --cluster prod --git-ref HEAD`(클러스터에 닿지 않음)가 `결과: 같음`이어야 한다. 다르면 CI 단계 `olive-pki status`가 떨어진다.
   - `tools/olive-pki/status.test.sh`의 prod `targets` 사례 설명에서 "빈 목록"이라는 말을 뺀다.
@@ -519,7 +518,7 @@ kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m | grep -E 'olive_
 - **성공 모양:** Application 넷 `Synced`·`Healthy`(`appset-apps`가 붙이기 칸을 넘긴다), ExternalSecret 둘 `SecretSynced`, Certificate Ready, Store Valid. 봇 1/1 Running, 로그 `olive_link` `mode: "on"`, `front_raw_ready` true, `gateway_ready`. 감독이 0이라 링크는 연결을 되풀이한다(`olive_link_closed` `ECONNREFUSED`).
 - **감독이 한 번도 뜨지 않은 채 링크를 켠 봇도 1/1로 뜬다**(운영 2026-12-24: 봇 1/1 00:09:27, 감독 첫 기동 00:11:54). 감독이 0으로 내려간 뒤 봇이 1/1로 `ECONNREFUSED` 재시도를 되풀이한 것은 VM 정지 때 보았다.
 - **실패 모양:** 봇이 `ContainerCreating`에서 멈춤 → 원문 폴더(3.3 (2)) 또는 olive가 wave 1에서 멈춰 `olive-link-env` ConfigMap이 없다(`platform/olive/templates/front-door.yaml` 머리 주석의 함정). 봇이 CrashLoopBackOff에 `config_invalid`·`OLIVE_LINK_*` 사유 → 링크 재료 꼴. `kubectl -n app-homelab-bot logs deploy/homelab-bot --previous`.
-- **되돌리기:** `frontDoor: false`와 공개 키 둘을 비우는 되돌림 PR(봇 파드 한 번 더 교체). 봇 스위치(9절)도 같은 PR에서 모두 끈다: `frontHistory: false`, `frontInputVersion: 1`. `frontHistoryReplies`나 `alertThreads`를 켰으면 그것도 `false`와 `"off"`로 둔다. **하나라도 켠 채면 root 렌더가 멈춘다**(`cluster-check.yaml`). **이 PR은 서명 키 Secret 둘(`app-homelab-bot/olive-front-door-signing-key`, `olive-control/olive-v2-signing-key`)을 지운다. 병합 전에 묻는다(3절 머리).** **같은 PR에서 `approved_secrets`의 `prod` 목록에서 현관 leaf를 빼고** 커밋한 뒤 3.2의 `targets`로 대조한다. 신뢰 묶음, 세션, 장부 사본은 그대로 둔다. 확인은 6절 3번의 명령이고(사본을 켜 두었으면 "사본을 껐을 때만" 줄은 뺀다. 현관 Store가 NotFound인지는 언제나 본다), **남은 현관 원문은 지워 주는 것이 없다**(6절 3번 함정). 봇이 죽은 동안 잃는 것은 Discord 조회·관리 요청 거절·webhook 처리이고, 경보는 Telegram으로 간다. Infisical 키 3·4는 꺼진 렌더가 동기화된 뒤에만 지운다(켜진 채 지우면 `SecretSyncedError`).
+- **되돌리기:** `frontDoor: false`와 공개 키 둘을 비우는 되돌림 PR(봇 파드 한 번 더 교체). 봇 스위치(9절)도 같은 PR에서 모두 끈다: `frontHistory: false`, `frontInputVersion: 1`. `frontHistoryReplies`나 `alertThreads`를 켰으면 그것도 `false`와 `"off"`로 둔다. **하나라도 켠 채면 root 렌더가 멈춘다**(`cluster-check.yaml`). **이 PR은 서명 키 Secret 둘(`app-homelab-bot/olive-front-door-signing-key`, `olive-control/olive-v2-signing-key`)을 지운다. 병합 전에 묻는다(3절 머리).** **같은 PR에서 `approved_secrets`의 `prod` 목록에서 현관 leaf를 빼고** 커밋한 뒤 3.2의 `targets`로 대조한다. 신뢰 묶음, 세션, 장부 사본은 그대로 둔다. 확인은 6절 3번의 명령이고(사본을 켜 두었으면 "사본을 껐을 때만" 줄은 뺀다. 현관 Store가 NotFound인지는 언제나 본다), **남은 현관 원문은 봇 밖 정리 작업이 기한에 지운다**(6절 3번, 10절). 봇이 죽은 동안 잃는 것은 Discord 조회·관리 요청 거절·webhook 처리이고, 경보는 Telegram으로 간다. Infisical 키 3·4는 꺼진 렌더가 동기화된 뒤에만 지운다(켜진 채 지우면 `SecretSyncedError`).
 
 ### 3.6 세션 파드 → 등록표 → 감독 [쓰기]
 
@@ -736,7 +735,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 2. **등록표의 세션 줄과 진단 줄을 지운다 [Infisical]:** 2절 되돌리기. 두 자리를 대상 표에서 빼는 M2 되돌림(5번)보다 먼저다([olive-session.md](olive-session.md) 6절 2~3번).
 3. **M3 되돌림 [PR]:** `frontDoor: false`와 공개 키 둘을 비운다(봇 파드 1회 교체). 봇 스위치(9절)도 같은 PR에서 모두 끈다: `frontHistory: false`, `frontInputVersion: 1`. `frontHistoryReplies`나 `alertThreads`를 켰으면 그것도 `false`와 `"off"`로 둔다. **하나라도 켠 채면 root 렌더가 멈춘다**(`cluster-check.yaml`). 장부 사본을 켰으면 `ledgerCopy: false`도 이 PR에 넣는다. 사본을 켠 채 신뢰 묶음을 비우면 olive 렌더가 멈추고(`pki.trustBundlePem is required when ledgerCopy.enabled is true`), 켠 채 `enabled`를 끄면 root 렌더가 멈춘다(`cluster-check.yaml` ledgerCopy 검사).
    - `tools/olive-pki/status.sh` `approved_secrets`의 `prod` 목록에서 현관 leaf를 함께 뺀다(장부 사본을 이 PR에서 끄면 사본 leaf도). 남기면 CI `olive-pki status`가 떨어지므로 커밋한 뒤 3.2의 `targets`로 대조한다.
-   - **함정: 이 PR 뒤에는 남은 현관 원문을 지워 주는 것이 없다.** 운영에는 만료 원문을 지우는 봇 밖 CronJob이 렌더되지 않고(`cluster.frontRaw.purgeImage` 없음), 봇 파드에서는 원문 볼륨이 떨어진다. 기한(D-201)이 지나도 호스트 두 폴더에 남는다.
+   - **함정: 이 PR 뒤에는 봇 밖 정리 작업(10절)만 남은 현관 원문을 지운다.** 봇 파드에서는 원문 볼륨이 떨어진다. **`cluster.frontRaw.purgeImage`를 이 PR에서 함께 비우지 않는다.** 비우면 기한(D-201, 168시간)이 지나도 원문이 호스트 두 폴더에 남는다. 이 PR이 반영되고 8일이 지난 뒤 마지막 실행이 `completed`·`complete: true`였으면 비워도 된다.
    - 사라지는 것: ExternalSecret `app-homelab-bot/olive-front-door-signing-key`·`olive-control/olive-v2-signing-key`, Certificate `app-homelab-bot/olive-front-door`, ConfigMap `olive-link-env`·`olive-link-files`, ClusterSecretStore `infisical-olive-front-door`, CertificateRequestPolicy `olive-tls-front-door`. 사본을 껐으면 ns `olive-ledger-copy`째(CronJob, ExternalSecret `olive-ledger-copy-r2`, Certificate, Store `infisical-olive-ledger-copy`, 규칙 `olive-tls-ledger-copy`).
    - ExternalSecret이 prune되면 같은 이름의 Secret도 Kubernetes GC로 지워진다(`creationPolicy: Owner`, `platform/olive/templates/supervisor-externalsecrets.yaml` 머리 주석). cert-manager가 낸 Secret(`olive-front-door-tls`, `olive-ledger-copy-tls`)은 Certificate를 지워도 남는다고 본다(7번).
 
@@ -800,7 +799,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
    6. 나머지 `olive-control`(등)의 NetworkPolicy·ResourceQuota `olive-limits`·SA·Service·ConfigMap. 확인: `kubectl -n olive-control get all,externalsecret,certificate,networkpolicy,resourcequota,configmap,serviceaccount`에 PVC 말고 올리브 것이 없다.
 9. **데이터 [쓰기, 되돌릴 수 없음]:** 감독 장부 PVC `olive-control/ledger`, 세션 저장소 PVC `olive-session/executor-store`(실행기를 렌더했으면 그 둘), 그 네임스페이스는 다시 켤 생각이 없을 때만 지운다. 지우기 전에 장부·저장소를 [olive-ledger.md](olive-ledger.md)로 보관한다. 남겨 두면 다시 켤 때 옛 장부와 옛 저장소 ID로 뜬다(장부는 한 방향으로 이관되어 옛 이미지로 되돌리면 `too_new`(94)이고 되돌리려면 장부 초기화다).
 
-**끈 뒤에도 남는 것:** 9번을 해도 발급 기관과 그 세대 번호, 봇 DB의 정지 원장 기록과 현관 표의 행, 호스트의 원문 폴더 둘(3번 함정), Discord에 나간 글은 남는다. 9번을 하지 않으면 장부·세션 저장소 PVC와 그 네임스페이스도 남는다.
+**끈 뒤에도 남는 것:** 9번을 해도 발급 기관과 그 세대 번호, 봇 DB의 정지 원장 기록과 현관 표의 행, 호스트의 원문 폴더 둘(안의 원문은 10절의 작업이 기한에 지운다), Discord에 나간 글은 남는다. 9번을 하지 않으면 장부·세션 저장소 PVC와 그 네임스페이스도 남는다.
 
 **다시 켤 때 9번을 하지 않았다면 3절의 첫 설치 판정을 그대로 쓰지 않는다.** 세션 네임스페이스 NotFound(3.2), `장부를 만들었다`(3.3), PVC `executor-store` Pending(3.4)은 첫 설치에서만 맞고, 데이터가 정상으로 남아 있으면 셋 다 어긋난다. 먼저 남은 네임스페이스·PVC와 장부·저장소 ID를 확인한다. **장부를 새로 시작할지는 관리자 결정 전까지 보류한다.** 새로 시작하면 실행기 저장소도 함께 비우고, 3.6 뒤에 [olive-ledger.md](olive-ledger.md) 3절 5~6번으로 실행 세대를 맞춘다. **봇 DB에는 전에 정지를 푼 기록이 남아 있어, 맞추기 전에는 답이 모두 사라지고 경보도 없다.** 9번으로 장부 PVC까지 지웠다가 다시 켤 때도 같다.
 
@@ -980,3 +979,26 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 **함정: 1번을 건너뛰고 올리브부터 되돌리지 않는다.** 봇이 판 2 입력을 계속 만들어 새 말까지 모두 막힌다.
 
 **미확인:** 이 절의 켜기와 되돌리기는 운영에서도 시험 클러스터에서도 해 보지 않았고, 명령도 클러스터에서 돌리지 않았다. 봇과 올리브의 코드로 확인한 순서다. 접수 안내 뒤 답까지 얼마나 걸리는지는 재지 않았다.
+
+## 10. 봇이 멈춰도 원문을 지우는 작업 켜고 끄기
+
+CronJob `app-homelab-bot/front-raw-purge`가 매시 17분, 받은 지 168시간이 지난 현관 원문을 두 디스크에서 지운다(D-201). **지운 원문은 되돌릴 수 없다.** 만료 판정은 봇과 같은 코드가 한다. 파일 머리가 깨져 기한을 읽을 수 없는 원문 파일은 기다리지 않고 지운다(봇의 정리도 같다).
+
+- **봇이 떠서 원문 폴더를 쥐고 있으면 아무것도 열지 않고 건너뛴다.** 종료 코드는 0이고 기록은 두 줄이다: `front_raw_purge_failed`(`reason: in_use`)와 `front_raw_purge_job`(`outcome: skipped`, `reason: in_use`). **앞줄 이름에 failed가 있어도 정상이다.** 그동안은 봇이 1시간마다 직접 지운다.
+- **켜기 [PR]:** `platform/root/values-prod.yaml`의 `cluster.frontRaw.purgeImage`에 봇 이미지 `ghcr.io/ukyi-app/homelab-bot@sha256:<digest>`를 적는다. 봇이 지금 쓰는 `apps/homelab-bot/image.yaml`의 digest를 쓴다.
+- **끄기 [PR]:** 같은 줄을 비운다. CronJob만 사라지고 PV·PVC·원문은 남는다. **끈 동안 봇까지 멈추면 기한이 지난 원문이 남는다.**
+- **봇 이미지가 올라가도 이 값을 따라 올리지 않아도 된다.** 올려야 할 때는 봇이 폴더 표식의 판(봇 `src/front-raw-store.ts` `FRONT_RAW_MARKER_VERSION`)을 올린 때다. 그때 옛 이미지는 폴더를 열지 않고 실패하고, 봇이 멈춘 뒤 첫 실행에 `HomelabBotFrontRawPurgeFailed`가 운다.
+- **봇을 되돌릴 때의 차례:** 폴더 잠금이 없는 옛 봇(homelab-bot #175 앞)으로 되돌릴 때만 이 줄을 먼저 비운다. `kubectl -n app-homelab-bot get cronjob front-raw-purge`가 NotFound이고 `kubectl -n app-homelab-bot get pods -l app.kubernetes.io/component=front-raw-purge`에 도는 파드가 없는 것을 본 뒤 봇을 되돌린다. 잠금 없는 봇과 이 작업이 같은 폴더를 함께 열면 쓰는 중인 파일을 지울 수 있다. 그 뒤 판으로 되돌릴 때는 순서가 없다.
+
+켠 뒤 첫 매시 17분이 지나면 본다(읽기).
+
+```bash
+kubectl -n argocd get application bot-slot
+kubectl -n app-homelab-bot get cronjob,job,pod | grep front-raw-purge
+kubectl -n app-homelab-bot logs -l app.kubernetes.io/component=front-raw-purge --tail=5
+```
+
+- **성공 모양:** Job이 Complete이고 `front_raw_purge_job` 줄이 있다. 봇이 떠 있으면 `skipped`·`in_use`, 멈춰 있으면 `completed`·`"complete":true`다. **봇이 떠서 원문을 받는 중인데 `completed`면 잠금이 통하지 않은 것이다. 바로 끈다.** 봇이 막 다시 떠서 아직 폴더를 열기 전이었다면 정상이다.
+- **실패 모양:** `incomplete`·`config_invalid`이거나 기록 없이 `DeadlineExceeded`다. 경보 `HomelabBotFrontRawPurgeFailed`(마지막 실행 실패)와 `HomelabBotFrontRawPurgeStale`(3시간 넘게 성공 없음)가 운다. 실패한 실행은 판정하지 못한 원문을 지우지 않는다. **두 폴더의 원문을 손으로 지우지 않는다.**
+
+**미확인:** 이 절의 명령은 운영에서 돌려 보지 않았다. 봇과 차트의 코드로 확인한 동작이다. 기한이 지난 표본으로 지워지는 것을 보는 절차는 시험 클러스터용이다([vm.md](vm.md) 5절 "원문 정리 확인").

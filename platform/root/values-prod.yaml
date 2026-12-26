@@ -58,10 +58,15 @@ cluster:
   # 값: nodeName은 host/clusters/<클러스터>.env의 NODE_NAME, primaryPath는 같은 파일의 FRONT_RAW_HOST_DIR(루트 디스크),
   # copyPath는 BULK_MOUNT + host/lib.sh FRONT_RAW_COPY_REL(SSD)이고 ci가 셋을 대조한다. 켤 수 있는 클러스터 표는 tools/ci/volume.ts FRONT_RAW_CLUSTERS다.
   # 폴더와 표식은 사람이 sudo host/install.sh --cluster <클러스터> --front-raw로 만든다(--bulk-ssd 뒤).
+  # purgeImage: 봇이 멈췄거나 보관소를 열지 않는 동안에도 기한(D-201, 168시간)이 지난 원문을 지우는 CronJob의 이미지
+  #   (platform/bot-slot/templates/front-raw-purge.yaml, 매시 17분). 떠 있는 봇이 폴더를 쥐고 있으면 아무것도 열지 않고 건너뛴다.
+  #   끄기: 이 줄을 비운다. CronJob만 사라지고 PV·PVC·원문은 남는다. 이미 지운 원문은 되돌릴 수 없다.
+  #   봇 이미지(apps/homelab-bot/image.yaml)를 따라 올리지 않아도 된다. 까닭, 올려야 할 때, 봇을 되돌릴 때의 차례는 values-vm.yaml frontRaw 주석이다.
   frontRaw:
     nodeName: homelab
     primaryPath: /var/lib/homelab-bot/front-raw
     copyPath: /mnt/bulk/homelab-bot/front-raw-copy
+    purgeImage: ghcr.io/ukyi-app/homelab-bot@sha256:6e4b084caa0bb859441a52e82b57926729342a3a126814e9373b8fbfd154ff05
 
   # 봇 작업 레인 2GiB 고정 크기 볼륨의 노드(platform/sandbox PV worker-task-state). host/clusters/prod.env의 NODE_NAME이고 ci가 대조한다.
   # 볼륨은 사람이 sudo host/install.sh --task-state-volume으로 만든다. task.enabled가 꺼져 있으면 이 값을 쓰는 리소스가 없다.

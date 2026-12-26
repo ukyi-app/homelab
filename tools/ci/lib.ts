@@ -240,3 +240,15 @@ export function sameRepo(url: unknown): boolean {
     .replace(/\.git$/, "");
   return norm === REPO_URL;
 }
+
+// 쿠버네티스 LabelSelector 판정. matchLabels와 matchExpressions가 모두 맞아야 고른다. 빈 선택자는 모두를, 없는 선택자는 아무것도 고르지 않는다.
+export function selects(sel: any, labels: Record<string, string>): boolean {
+  if (!sel || typeof sel !== "object") return false;
+  for (const [k, v] of Object.entries(sel.matchLabels ?? {})) if (labels[k] !== v) return false;
+  for (const e of sel.matchExpressions ?? []) {
+    const has = Object.hasOwn(labels, e?.key);
+    const vals: unknown[] = e?.values ?? [];
+    if (e?.operator === "In" ? !(has && vals.includes(labels[e.key])) : e?.operator === "NotIn" ? has && vals.includes(labels[e.key]) : e?.operator === "Exists" ? !has : e?.operator === "DoesNotExist" ? has : true) return false;
+  }
+  return true;
+}
