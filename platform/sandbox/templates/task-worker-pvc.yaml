@@ -8,6 +8,8 @@
 # 호스트에서 data 안 작업 공간을 사람이 지운다.
 # 노드에 이 볼륨이 없으면 PVC는 묶여도 파드가 뜨지 않아 root가 sandbox wave(-2)에서 멈춘다. 켜기 전에 install을 돌린다(values.yaml task).
 # claimRef는 이름·ns만 적는다. uid를 적으면 재구축 때 새 PVC에 묶이지 않는다. 백업하지 않는다. 끝난 작업은 지운다. 이미지는 PV가 지워져도 노드에 남는다.
+# Prune=false,Delete=false: 이 차트에서 빠지거나 Application이 cascade로 지워져도 PV·PVC가 남는다. PVC만 지워지면 PV가 옛 uid를 쥔 채
+# Released로 남아 새 PVC가 Pending이다. 함정: task.enabled를 꺼도 둘은 남아 sandbox Application이 OutOfSync다. 정말 치울 때는 사람이 지운다.
 # wave: PV를 먼저 둔다. PVC가 volumeName으로 바로 묶여 소비자를 기다리지 않는다.
 apiVersion: v1
 kind: PersistentVolume
@@ -15,6 +17,7 @@ metadata:
   name: worker-task-state
   annotations:
     argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   capacity:
     storage: 2Gi
@@ -44,6 +47,7 @@ metadata:
   namespace: sandbox
   annotations:
     argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   accessModes: ["ReadWriteOnce"]
   storageClassName: ""
