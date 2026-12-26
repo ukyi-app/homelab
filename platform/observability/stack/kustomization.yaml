@@ -53,6 +53,7 @@ configMapGenerator:
       - vmalert/rules/olive.yaml
       - vmalert/rules/olive-worker.yaml
       - vmalert/rules/olive-model.yaml
+      - vmalert/rules/olive-session.yaml
   - name: vmsingle-scrape
     options:
       disableNameSuffixHash: true

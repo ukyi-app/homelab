@@ -1,0 +1,5 @@
+# match: olive_token_checks가 받는 판정에 정상이 빠졌다
+# 정상을 받지 않으면 토큰을 고쳐도 창이 끝날 때까지 경보가 풀리지 않는다.
+vector:
+  - from: 'includes(["정상", "끊김"], .verdict)'
+    to: 'includes(["끊김"], .verdict)'

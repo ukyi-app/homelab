@@ -188,6 +188,95 @@ transforms:
         tags:
           kind: account
           reason: billing_error
+  # 올리브 본체가 약 한 시간마다 스스로 하는 토큰 확인의 줄. 말을 거는 사람이 없어도 토큰이 끊긴 것을 아는 길이다. 경보는 vmalert/rules/olive-model.yaml이다.
+  # 줄의 꼴은 olive 저장소의 src/body/auth-watch.ts(line)와 src/main/body-init.ts(log)가 정한다. 그쪽 글이 바뀌면 이 지표는 조용히 끊긴다.
+  # 3600초: 끊긴 동안에는 줄이 한 시간에 한 번 넘게 다시 온다. 그보다 묵은 줄은 버려도 다음 줄이 메운다.
+  # 시험: vector/olive-auth-checks.test.yaml(ci에서 돌지 않는 까닭과 돌리는 법은 그 파일 머리에 있다).
+  olive_auth_checks:
+    type: remap
+    inputs: [fields]
+    drop_on_error: true
+    drop_on_abort: true
+    source: |
+      if .namespace != "olive-session" || .container != "body" { abort }
+      at, err = to_unix_timestamp(.timestamp)
+      if err != null || to_unix_timestamp(now()) - at > 3600 { abort }
+      line, err = parse_regex(.message, r'^olive body-init: 모델 인증 확인: (?P<verdict>정상|의심|끊김|모름)\(이어진 401 [0-9]{1,4}차례, 정책 (?:성공|401|403|5xx|망 오류|그 밖의 실패|모름), 설정 (?:성공|401|403|5xx|망 오류|그 밖의 실패|모름)\)$')
+      if err != null { abort }
+      . = {"timestamp": .timestamp, "verdict": line.verdict, "refused": 0}
+      if .verdict == "끊김" { .refused = 1 }
+  # 의심(401 한 차례)과 모름(성공도 401도 없음)은 토큰이 어떤지 말해 주지 않아 버린다. 받으면 0이 되어, 끊긴 채 세션만 새로 떠도 울던 경보가 거짓으로 풀린다.
+  # 받는 판정의 목록은 tools/ci/alerting.ts가 대조한다.
+  olive_token_checks:
+    type: filter
+    inputs: [olive_auth_checks]
+    condition: 'includes(["정상", "끊김"], .verdict)'
+  olive_token_metrics:
+    type: log_to_metric
+    inputs: [olive_token_checks]
+    metrics:
+      - type: gauge
+        field: refused
+        namespace: olive_session
+        name: model_token_refused
+  # 토큰 확인이 토큰의 상태를 알려 주고 있는가. 모름이면 0, 다른 판정이면 1이다. Claude Code의 로그 꼴이 바뀌면 확인은 모름만 내고 위 지표는 조용히 끊긴다.
+  olive_known_checks:
+    type: remap
+    inputs: [olive_auth_checks]
+    drop_on_error: true
+    drop_on_abort: true
+    source: |
+      known = if .verdict == "모름" { 0 } else { 1 }
+      . = {"timestamp": .timestamp, "known": known}
+  olive_known_metrics:
+    type: log_to_metric
+    inputs: [olive_known_checks]
+    metrics:
+      - type: gauge
+        field: known
+        namespace: olive_session
+        name: model_check_known
+  # 세션 제어가 까닭을 모르는 채 멈춘 본체를 확인하고 남기는 두 줄(경보: …)을 지표로 바꾼다. 경보는 vmalert/rules/olive-session.yaml이다.
+  # 줄 하나가 두 상태의 값을 모두 새로 쓴다. 본체의 턴이 정상으로 끝나면 둘 다 0이다: 모델까지 갔다 온 것이 다시 답할 수 있다는 증거다.
+  # 함정: 제어의 "세션 입력 …: inserted"는 회복의 증거가 아니다. 넣지 않고 답할 수 없다는 글만 낸 말에도 같은 줄이 남는다.
+  # 경보 줄의 글은 olive 저장소의 src/session/input.ts(BLOCKED_ALERT·ERROR_ALERT)와 src/main/session-executor.ts(log)가 정한다. 그쪽 글이 바뀌면 이 지표는 조용히 끊긴다.
+  # 정상 턴의 꼴은 olive_turns와 같아야 한다(tools/ci/alerting.ts가 대조한다).
+  # 3600초: 까닭은 olive_turns와 같다. 함정: 두 컨테이너의 파일은 따로 읽혀, vector가 멈췄다 밀린 줄을 읽으면 차례가 뒤바뀔 수 있다.
+  # 시험: vector/olive-stalls.test.yaml(ci에서 돌지 않는 까닭과 돌리는 법은 그 파일 머리에 있다).
+  olive_stalls:
+    type: remap
+    inputs: [fields]
+    drop_on_error: true
+    drop_on_abort: true
+    source: |
+      if .namespace != "olive-session" { abort }
+      at, err = to_unix_timestamp(.timestamp)
+      if err != null || to_unix_timestamp(now()) - at > 3600 { abort }
+      if .container == "control" && .message == "olive session-executor: 경보: 까닭을 모르는 blocked라 세션 입력을 넣지 않는다" {
+        . = {"timestamp": .timestamp, "blocked": 1, "error": 0}
+      } else if .container == "control" && .message == "olive session-executor: 경보: 턴의 끝을 알리는 보고 없이 error라 세션 입력을 넣지 않는다" {
+        . = {"timestamp": .timestamp, "blocked": 0, "error": 1}
+      } else if .container == "body" && (match(.message, r'^olive body-mcp: 턴을 놓아준다\((?:턴의 시작을 보지 못해 앞의 답 호출은 모름, 본 )?답 호출 [0-9]{1,9}번(?:, 되돌린 뒤)?\)$') ?? false) {
+        . = {"timestamp": .timestamp, "blocked": 0, "error": 0}
+      } else {
+        abort
+      }
+  olive_stall_metrics:
+    type: log_to_metric
+    inputs: [olive_stalls]
+    metrics:
+      - type: gauge
+        field: blocked
+        namespace: olive_session
+        name: stalled
+        tags:
+          state: blocked
+      - type: gauge
+        field: error
+        namespace: olive_session
+        name: stalled
+        tags:
+          state: error
 sinks:
   victorialogs:
     type: elasticsearch
@@ -204,14 +293,14 @@ sinks:
       _stream_fields: namespace,pod,container,stream
   metrics:
     type: prometheus_exporter
-    inputs: [internal, olive_metrics, olive_turn_metrics]
+    inputs: [internal, olive_metrics, olive_turn_metrics, olive_token_metrics, olive_known_metrics, olive_stall_metrics]
     address: 0.0.0.0:9598
     # 새 값이 이 시간 동안 없는 지표를 지운다. 지우는 일도 이 간격으로 돌아 감독의 줄이 끊기면 60~120초 뒤에 지표가 사라진다.
     # 줄이 약 61초마다 와서 그 사이에 지표가 잠깐 빠질 수 있지만 경보 규칙의 5분 창이 잇는다. 늘리면 옛 값이 남아 OliveWorkerWatchMissing이 늦는다.
     flush_period_secs: 60
     # 이 출구가 밀려도 fields를 거쳐 victorialogs까지 막지 않게, 차면 새 지표를 버린다(기본값 block은 앞 단계를 세운다).
-    # 버린 값은 다음 표본이 메운다(internal은 누적값을 매초, 감독의 줄은 1분마다 다시 낸다). 올리브 턴의 값은 예외다: 턴마다 한 번뿐이라
-    # 버려지면 다음 턴까지 메워지지 않고, 그 턴의 실패는 울지 않는다. 10000은 internal이 매초 한꺼번에 내는 수보다 넉넉한 값이다.
+    # 버린 값은 다음 표본이 메운다(internal은 누적값을 매초, 감독의 줄은 1분마다 다시 낸다). 올리브의 턴과 멈춤의 값은 예외다: 그때 한 번뿐이라
+    # 버려지면 다음 턴까지 메워지지 않고, 그 실패는 울지 않는다. 토큰 확인의 값은 한 시간쯤 뒤의 다음 줄이 메운다. 10000은 internal이 매초 한꺼번에 내는 수보다 넉넉한 값이다.
     buffer:
       type: memory
       max_events: 10000

@@ -1,9 +1,12 @@
-# 올리브의 모델 자격 경보. 세션 본체가 턴 끝마다 남기는 줄을 vector가 바꾼 값(olive_session_model_auth_failed)을 본다.
-# 사람이 손봐야 낫는 까닭마다 시계열이 하나이고, 마지막 턴이 그 까닭으로 끝났으면 1, 아니면 0이다. kind는 login(로그인)이나 account(계정)다.
-# 지표를 만드는 쪽은 stack/vector의 olive_turns·olive_turn_metrics다. 이름이나 까닭이 갈라지면 tools/ci/alerting.ts가 막는다.
+# 올리브의 모델 자격 경보. 세션 본체의 줄을 vector가 바꾼 값을 본다.
+# olive_session_model_auth_failed: 턴 끝마다 남기는 줄. 사람이 손봐야 낫는 까닭마다 시계열이 하나이고, 마지막 턴이 그 까닭으로 끝났으면 1, 아니면 0이다. kind는 login(로그인)이나 account(계정)다.
+# olive_session_model_token_refused: 본체가 약 한 시간마다 스스로 하는 토큰 확인의 줄. 끊김이면 1, 정상이면 0이고, 어느 쪽인지 모르면 값이 없다.
+# olive_session_model_check_known: 그 확인이 모름이면 0, 아니면 1이다.
+# 지표를 만드는 쪽은 stack/vector의 olive_turns와 olive_auth_checks, 그 뒤의 변환이다. 이름이나 까닭, 판정이 갈라지면 tools/ci/alerting.ts가 막는다.
 #
-# 함정: 턴이 있어야 줄이 있다. 자격이 끊겨도 아무도 말을 걸지 않으면 이 경보는 조용하다.
-# 가짜 자격을 쓰는 클러스터는 말을 걸 때마다 실패하는 것이 정상이라 뺀다. 표식은 platform/olive/templates/namespaces.yaml이 자격 판의 이름을 보고 단다.
+# 함정: 턴이 있어야 턴의 줄이 있다. 자격이 끊겨도 아무도 말을 걸지 않으면 OliveModelAuthFailed는 조용하고, OliveModelTokenRefused만 운다.
+# 반대로 토큰은 살아 있는데 모델 호출만 막히면(계정, 결제) OliveModelTokenRefused는 조용하다. 두 지표를 하나로 합치면 서로의 실패를 0으로 덮는다.
+# 가짜 자격을 쓰는 클러스터는 실패하는 것이 정상이라 뺀다. 표식은 platform/olive/templates/namespaces.yaml이 자격 판의 이름을 보고 단다.
 # 표식을 읽지 못하면 진짜 자격으로 보고 운다. 10분 창은 kube-state-metrics가 다시 뜨는 공백에 가짜 자격 클러스터가 울지 않게 잇는다.
 # olive_self 라벨의 뜻은 olive.yaml과 같다. Telegram으로만 간다.
 groups:
@@ -23,4 +26,37 @@ groups:
         annotations:
           summary: '올리브의 마지막 턴이 {{ if eq $labels.kind "login" }}모델 로그인 문제{{ else }}모델 계정 문제{{ end }}({{ $labels.reason }})로 끝나 말한 사람이 답을 받지 못했을 수 있다'
           description: '{{ if eq $labels.kind "login" }}모델이 토큰이나 로그인 방식을 받지 않았다. authentication_failed면 새 토큰과 새 판으로 바꾸고, 다른 까닭은 토큰만 바꿔서는 낫지 않을 수 있다.{{ else }}모델 구독 계정이 막혔거나 결제에 문제가 있다. 토큰을 바꾸기 전에 계정의 상태와 결제를 본다.{{ end }} 까닭마다 할 일은 런북 4절에 있다. kubectl -n olive-session logs deploy/session -c body의 StopFailure 줄로 확인한다. 고친 뒤에는 런북대로 새 세션부터 연다. 그다음 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.'
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+
+      # for를 두지 않는다. 끊김은 본체가 30분 넘게 떨어진 401을 두 번 센 뒤의 판정이라 한순간의 잘못이 아니다.
+      # 24h: 본체는 새로 뜰 때마다 401을 처음부터 세어, 끊긴 채 세션이 바뀌면 다음 끊김까지 한 시간 넘게 빈다. 확인이 이어서 모름이어도 값이 없다.
+      # 창이 짧으면 그동안 고치지 않았는데 해소 글이 나간다. 고치면 새 세션의 첫 확인이 정상이라 창과 상관없이 바로 풀린다.
+      # max: 까닭과 함정은 위 경보의 max by와 같다.
+      - alert: OliveModelTokenRefused
+        expr: |
+          max(last_over_time(olive_session_model_token_refused[24h])) == 1
+          unless on () last_over_time(kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_model_credential="fake"}[10m])
+        labels:
+          severity: warning
+          olive_self: "true"
+        annotations:
+          summary: '올리브의 모델 토큰이 끊긴 것으로 보인다. 지금 말을 걸면 답을 받지 못할 수 있다'
+          description: '본체가 약 한 시간마다 하는 토큰 확인이 30분 넘는 간격으로 두 번 이어서 거절(401)됐다. 런북 4절의 1~5번대로 새 토큰을 만들어 넣고 새 판 이름으로 바꾼다. kubectl -n olive-session logs deploy/session -c body의 "모델 인증 확인" 줄로 확인한다. 새 세션의 첫 확인이 정상이면 말을 걸지 않아도 풀린다. 확인이 오지 않으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글이 오면 정상 줄이 있는지 본다.'
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+
+      # 위 경보가 눈을 감은 것을 알린다. 올리브는 답하고 있을 수 있어 info다.
+      # 7h: 모름의 줄은 길면 세 시간에 한 번이고, 그 사이 세션이 새로 뜨면 세 시간을 처음부터 세어 여섯 시간 가까이 빈다.
+      # for가 창보다 길어 줄 하나로는 울지 않는다. 뜰 때 서버가 잠깐 잘못 답한 뒤 올리브를 정지해도 조용하다.
+      # 줄이 아예 없으면 조용하다. 확인하는 줄을 내지 않는 본체 이미지와 정지한 올리브가 그렇다. 본체가 이 줄의 글을 바꾼 것도 여기서는 드러나지 않는다.
+      - alert: OliveModelCheckUnknown
+        expr: |
+          max(last_over_time(olive_session_model_check_known[7h])) == 0
+          unless on () last_over_time(kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_model_credential="fake"}[10m])
+        for: 8h
+        labels:
+          severity: info
+          olive_self: "true"
+        annotations:
+          summary: '올리브의 모델 토큰이 끊겨도 알 수 없는 상태다. 토큰 확인의 결과가 8시간 넘게 모름이다'
+          description: '본체의 토큰 확인이 8시간 넘게 이어서 모름이다. 올리브가 답하지 못한다는 뜻은 아니지만, 그동안 토큰이 끊겨도 OliveModelTokenRefused는 울지 못한다. kubectl -n olive-session logs deploy/session -c body의 "모델 인증 확인" 줄을 본다. 정책과 설정이 둘 다 모름이면 Claude Code의 판이 바뀌어 로그 꼴이 달라졌을 수 있고, 403이나 5xx, 망 오류면 요청이 막힌 것이다. 할 일은 런북 4절에 있다. 정상이나 의심, 끊김이 한 번 나오면 풀린다.'
           runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md

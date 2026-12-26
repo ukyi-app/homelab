@@ -1,5 +1,5 @@
 # match: olive_session_model_auth_failed를 만드는 olive_turn_metrics가
 # 지표를 만들어도 출구에 잇지 않으면 vmsingle이 긁을 것이 없어 경보가 늘 조용하다.
 vector:
-  - from: "inputs: [internal, olive_metrics, olive_turn_metrics]"
-    to: "inputs: [internal, olive_metrics]"
+  - from: "inputs: [internal, olive_metrics, olive_turn_metrics,"
+    to: "inputs: [internal, olive_metrics,"

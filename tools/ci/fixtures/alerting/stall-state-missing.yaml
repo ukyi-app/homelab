@@ -1,0 +1,11 @@
+# match: stalled 지표에 state error가 빠졌다
+# 줄에서는 받는데 지표로 내지 않는 멈춤은 울지 않는다.
+vector:
+  - from: |2
+            - type: gauge
+              field: error
+              namespace: olive_session
+              name: stalled
+              tags:
+                state: error
+    to: ""

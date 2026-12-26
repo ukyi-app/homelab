@@ -1,0 +1,5 @@
+# match: olive_known_checks의 inputs는 olive_auth_checks 하나여야 한다
+# 모름을 버린 뒤에 이으면 값이 늘 1이라, 확인이 눈을 감아도 경보가 울지 않는다.
+vector:
+  - from: "inputs: [olive_auth_checks]\n    drop_on_error: true"
+    to: "inputs: [olive_token_checks]\n    drop_on_error: true"

@@ -1,0 +1,190 @@
+# 세션 멈춤 경보의 시험. vector는 제어의 경보 줄이나 정상으로 끝난 턴마다 두 state의 값을 함께 내고, 1~2분 뒤 지운다. 그래서 값 사이를 비운다(_).
+# vector 지표의 이름표(instance는 노드 이름, job과 namespace는 수집 대상)는 vmsingle/scrape.yaml의 job observability가 붙이는 꼴이다.
+rule_files:
+  - ../rules/olive-session.yaml
+evaluation_interval: 1m
+tests:
+  - name: 막힘 한 줄이면 바로 울고, 막힌 동안 온 말의 줄에도 하나로 이어지며, 정상 턴에 풀린다
+    interval: 1m
+    input_series:
+      - series: 'olive_session_stalled{state="blocked", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x18 1 1 _x28 0 0 _x58"
+      - series: 'olive_session_stalled{state="error", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 0 0 _x18 0 0 _x28 0 0 _x58"
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: &blocked
+          - exp_labels:
+              severity: warning
+              olive_self: "true"
+              state: blocked
+            exp_annotations:
+              summary: 올리브의 세션이 까닭 모르게 막혀, 말을 건 사람이 답을 받지 못하고 있을 수 있다
+              description: 본체가 확인창 같은 것에 막혔다. 제어는 온 말을 넣지 않고 답할 수 없다는 글만 낸다. 막힘이 풀리지 않으면 하루 교체(04:00쯤)까지 이어지므로 까닭을 본 뒤 세션 파드를 새로 띄운다. kubectl -n olive-session logs deploy/session -c control의 "경보:" 줄부터 본다. 볼 것과 할 일은 런북 9절에 있다. 그 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+      - eval_time: 25m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: *blocked
+      - eval_time: 30m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: *blocked
+      - eval_time: 59m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: *blocked
+      - eval_time: 60m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: []
+      - eval_time: 119m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: []
+
+  # 10분과 11분에만 지표가 있다. 마지막 표본에서 24시간(1440분)이 지나면 창이 빈다.
+  - name: 턴의 끝을 모르는 오류 한 줄이면 바로 울고, 새 턴이 없으면 24시간 뒤에 풀린다
+    interval: 1m
+    input_series:
+      - series: 'olive_session_stalled{state="blocked", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 0 0 _x1488"
+      - series: 'olive_session_stalled{state="error", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x1488"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: &error
+          - exp_labels:
+              severity: warning
+              olive_self: "true"
+              state: error
+            exp_annotations:
+              summary: 올리브의 턴이 까닭 모르게 끊겨, 말을 건 사람이 답을 받지 못했을 수 있다
+              description: 본체가 턴의 끝을 알리지 않고 오류로 멈췄다. 제어가 새 세션을 스스로 연다(앞서 되풀이됐으면 길게는 한 시간 뒤). 새 세션이 열렸는지 보고, 멈춘 때의 줄은 컨테이너가 다시 떠 kubectl logs에 없을 수 있으니 VictoriaLogs에서 본다. 볼 것과 할 일은 런북 9절에 있다. 그 뒤 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 말이 없으면 고치지 않아도 24시간 뒤에 풀리므로 해소 글만 보고 고쳐졌다고 보지 않는다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+      - eval_time: 1450m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: *error
+      - eval_time: 1452m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: []
+
+  - name: 새로 연 세션도 막히면 오류의 경보는 풀리고 막힘의 경보만 남는다
+    interval: 1m
+    input_series:
+      - series: 'olive_session_stalled{state="blocked", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 0 0 _x18 1 1 _x28"
+      - series: 'olive_session_stalled{state="error", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x18 0 0 _x28"
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: *error
+      - eval_time: 30m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: *blocked
+      - eval_time: 59m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: *blocked
+
+  - name: 풀린 뒤 다시 막히면 다시 운다
+    interval: 1m
+    input_series:
+      - series: 'olive_session_stalled{state="blocked", instance="homelab", job="vector", namespace="observability"}'
+        values: "1 1 _x18 0 0 _x18 1 1 _x18"
+      - series: 'olive_session_stalled{state="error", instance="homelab", job="vector", namespace="observability"}'
+        values: "0 0 _x18 0 0 _x18 0 0 _x18"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: *blocked
+      - eval_time: 30m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: []
+      - eval_time: 40m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: *blocked
+
+  - name: 경보 줄을 내지 않는 olive 이미지에서는 정상 턴이 있어도 없어도 조용하다
+    interval: 1m
+    input_series:
+      - series: 'olive_session_stalled{state="blocked", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x60 0 0 _x58"
+      - series: 'olive_session_stalled{state="error", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x60 0 0 _x58"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: []
+      - eval_time: 119m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: []
+
+  - name: 까닭을 아는 실패에는 울지 않는다
+    interval: 1m
+    input_series:
+      - series: 'olive_session_model_auth_failed{kind="login", reason="authentication_failed", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x48"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: []
+      - eval_time: 59m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: []
+
+  - name: 가짜 자격 표식이 있어도 운다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true", annotation_homelab_ukyi_app_olive_model_credential="fake"}'
+        values: "1x60"
+      - series: 'olive_session_stalled{state="blocked", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x48"
+      - series: 'olive_session_stalled{state="error", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 0 0 _x48"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: *blocked
+
+  - name: 옛 노드 이름의 정상 값이 창에 남아도 막히면 운다
+    interval: 1m
+    input_series:
+      - series: 'olive_session_stalled{state="blocked", instance="old-node", job="vector", namespace="observability"}'
+        values: "0 0 _x58"
+      - series: 'olive_session_stalled{state="error", instance="old-node", job="vector", namespace="observability"}'
+        values: "0 0 _x58"
+      - series: 'olive_session_stalled{state="blocked", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 1 1 _x48"
+      - series: 'olive_session_stalled{state="error", instance="homelab", job="vector", namespace="observability"}'
+        values: "_x10 0 0 _x48"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: olive-session
+        alertname: OliveSessionStalled
+        exp_alerts: *blocked
