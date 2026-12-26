@@ -23,7 +23,8 @@
 | 값 | 절차 | 유출일 때 다른 점 |
 |---|---|---|
 | ESO 부트스트랩 자격 | [rotate.md](rotate.md) 1절 | 그 절의 6단계(옛 client secret 폐기)를 맨 앞에 한다. 새 값이 들어갈 때까지 비밀 동기화가 실패하지만 이미 만든 Secret과 서비스는 그대로다. 이 자격은 운영 프로젝트의 비밀을 읽는다. 모르는 로그인이 있었거나 알 수 없으면 그 안의 값도 샌 것으로 보고 이 표대로 바꾼다 |
-| Argo CD 비밀번호, GitHub App 키(병합, 배포), Infisical의 GitHub PAT, 앱 DB와 Valkey 비밀번호 | 차례로 2절, 3절과 3a절, 3b절, 3c절과 3d절 | |
+| Argo CD 비밀번호, Infisical의 GitHub PAT, 앱 DB와 Valkey 비밀번호 | 차례로 2절, 3b절, 3c절과 3d절 | |
+| GitHub App 키(병합, 배포. 다른 App도 첫 걸음은 같다) | 3절, 3a절 | **App의 설치를 먼저 제거하고, 그다음 옛 키를 지운다.** 그 키로 이미 받은 설치 토큰은 키를 지워도 최대 1시간 살아 있을 수 있고, 병합 App의 토큰은 리뷰 없이 main에 병합할 수 있다. 설치를 제거하면 그 토큰이 모두 무효가 된다([GitHub 문서](https://docs.github.com/en/organizations/managing-programmatic-access-to-your-organization/github-credential-types)). 조직 Settings → GitHub Apps → 그 App의 Configure에서 고른 저장소를 적어 둔 뒤 제거한다. 같은 화면의 Suspend로 대신하지 않는다. 문서가 발급된 토큰까지 막힌다고 적지 않았다. 새 키를 넣은 뒤 적어 둔 저장소로만 다시 설치하고 그 절의 확인을 한다. 그때까지 자동 병합이나 배포 PR이 멈춘다. 값이 들어간 때부터 그 App이 한 병합과 push를 저장소 기록에서 본다 |
 | 봇 작업자의 모델 자격 | 3e절 | 새 일을 먼저 멈춘다(그 절의 유출 줄) |
 | Cloudflare Tunnel 토큰 | 3g절 | 바로 바꾸고, 이미 붙은 연결도 끊는다 |
 | R2 백업 키 | 3h절 | 옛 토큰을 먼저 철회한다. 새 키가 들어갈 때까지 백업과 WAL 보관이 멈춘다 |
