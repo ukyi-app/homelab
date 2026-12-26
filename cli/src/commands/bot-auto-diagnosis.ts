@@ -2,7 +2,7 @@
 // 끄기에는 끝나는 시각이 늘 있어(기본 4시간, 상한 24시간) 켜는 것을 잊어도 저절로 다시 켜진다.
 // 봇 파드 안의 관리 진입점으로만 하므로 다른 homelab bot 명령처럼 상태 보기까지 --apply에서만 실행한다.
 // 진입점의 결과는 읽기 문맥에서 다시 읽을 수 없어 이 실행의 답을 들고 있다가 same으로 낸다.
-import { defineCommand, type BotDiagnosisCommand, type BotDiagnosisResult, type BotDiagnosisView, type BotDiagnosisWhy, type BotRead, type Observation, type Plan, type Step } from "../core/command";
+import { defineCommand, type BotDiagnosisCommand, type BotDiagnosisResult, type BotDiagnosisView, type BotDiagnosisUnreached, type BotDiagnosisWhy, type Observation, type Plan, type Step } from "../core/command";
 import { BOT_PAUSE, BOT_PAUSE_DEFAULT, BOT_PAUSE_FORMS, botPauseMinutes, kst } from "../core/names";
 import { CliError, UsageError } from "../core/result";
 
@@ -43,8 +43,8 @@ function describe(result: BotDiagnosisResult, d: BotDiagnosisView): string[] {
 const CHECK = `지금 상태를 확인한다: ${SELF} status --apply`;
 const LOGS = "잠시 뒤 다시 실행하고, 계속되면 봇 로그를 본다: homelab logs homelab-bot";
 
-function failure(why: BotDiagnosisWhy, action: BotDiagnosisCommand["action"]): { message: string; next: string } {
-  const reading = action === "status";
+function failure(why: BotDiagnosisWhy, cmd: BotDiagnosisCommand): { message: string; next: string } {
+  const reading = cmd.action === "status";
   const unsure = reading ? "" : ". 바뀌었는지 모른다";
   switch (why) {
     case "no-pod":
@@ -53,6 +53,8 @@ function failure(why: BotDiagnosisWhy, action: BotDiagnosisCommand["action"]): {
       return { message: "봇이 둘 이상 떠 있어 어느 봇에 보낼지 정하지 못했다", next: "새 버전으로 바뀌는 중일 수 있다. 잠시 뒤 다시 실행한다" };
     case "no-cluster":
       return { message: "클러스터를 읽지 못해 봇이 떠 있는지 모른다", next: "클러스터 연결을 확인한다: homelab doctor" };
+    case "pod-changed":
+      return { message: "확인한 봇이 그사이 새 봇으로 바뀌었다. 보낸 것은 없다", next: `다시 실행한다: ${SELF} ${cmd.action === "off" ? `off ${cmd.duration}` : cmd.action} --apply` };
     case "old-image":
       return { message: "이 이미지의 봇은 아직 이 명령을 모른다. 바꾼 것은 없다", next: "이 명령을 아는 새 봇 이미지가 배포된 뒤 다시 실행한다" };
     case "unreadable":
@@ -63,6 +65,10 @@ function failure(why: BotDiagnosisWhy, action: BotDiagnosisCommand["action"]): {
       return { message: `봇이 제때 답하지 않았다${unsure}`, next: reading ? LOGS : CHECK };
     case "no-answer":
       return { message: `봇의 답을 받지 못했거나 알아볼 수 없다${unsure}`, next: reading ? LOGS : CHECK };
+    case "expired":
+      return { message: `봇이 알린 끝나는 시각이 이미 지났다${reading ? ". 지금도 꺼져 있는지 모른다" : unsure}`, next: CHECK };
+    case "wrong-until":
+      return { message: `봇이 알린 끝나는 시각이 요청한 기간과 맞지 않는다${unsure}`, next: CHECK };
   }
 }
 
@@ -85,21 +91,13 @@ export default defineCommand({
   flags: [{ name: "verbose", kind: "bool", help: "터미널에서도 단계 표 전체 보기" }],
   async run(ctx, input) {
     const cmd = commandOf(input.args.action as string, input.args.duration);
-    // 원인(파드, 결과 이름, kubectl 오류)은 터미널 요약에서 빼고 --verbose·--json·파이프에만 싣는다.
-    const fail = (why: BotDiagnosisWhy, reason: string) => {
-      const f = failure(why, cmd.action);
+    // 원인(파드, 결과 이름, 종료 코드)은 터미널 요약에서 빼고 --verbose·--json·파이프에만 싣는다.
+    const fail = ({ why, reason }: BotDiagnosisUnreached) => {
+      const f = failure(why, cmd);
       return new CliError(ctx.summary ? f.message : `${f.message} [${reason}]`, f.next);
     };
-    const podOf = (bot: BotRead): string => {
-      let pods: string[];
-      try {
-        pods = bot.pods();
-      } catch (e) {
-        throw fail("no-cluster", (e as Error).message);
-      }
-      if (pods.length !== 1) throw fail(pods.length === 0 ? "no-pod" : "many-pods", `Running·Ready인 봇 게시 서버 파드 ${pods.length}개`);
-      return pods[0];
-    };
+    // 실행 기록에 남는 파드. 실행도 이 파드에만 한다.
+    let chosen = "";
     let seen: string | null = null;
     let next: string | null = null;
     const step: Step = {
@@ -107,11 +105,14 @@ export default defineCommand({
       target: todo(cmd),
       async read(c): Promise<Observation> {
         if (seen !== null) return { state: "same", action: "none", detail: seen, warn: seen };
-        return { state: "differs", action: "update", detail: `실행: ${c.bot.argv(podOf(c.bot), cmd).join(" ")}` };
+        const found = c.bot.onlyPod();
+        if (found.state === "unreached") throw fail(found);
+        chosen = found.pod;
+        return { state: "differs", action: "update", detail: `실행: ${c.bot.argv(chosen, cmd).join(" ")}` };
       },
       async apply(w) {
-        const r = w.bot.autoDiagnosis(cmd);
-        if (r.state === "unreached") throw fail(r.why, r.reason);
+        const r = w.bot.autoDiagnosis(cmd, chosen);
+        if (r.state === "unreached") throw fail(r);
         const d = r.diagnosis;
         seen = `결과 ${r.result} (mode=${d.mode}, paused=${d.paused}, until=${d.until ?? "none"})`;
         if (d.paused) next = `${d.mode === "diagnose" ? "지금 다시 켜려면" : "잠시 끄기를 지금 풀려면"}: ${SELF} on --apply`;
