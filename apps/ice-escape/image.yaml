@@ -1,4 +1,4 @@
 repository: ghcr.io/ukyi-app/ice-escape
-digest: sha256:bf7a7e9e98777dc743544c048c0fe84f6d1bcd0a624123cafb8976178e7ac92b
-revision: af1f84c1ff361504dbafa19cd39d82ce16af5db4
+digest: sha256:49dfd7717a5ac0692325d19ea804fc56705636e88ab995ebf405b55f2a1146a9
+revision: 100f4da890acd95adc6b70ff6f3f7bf428906da9
 hold: false
