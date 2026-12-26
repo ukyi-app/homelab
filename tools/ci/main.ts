@@ -561,6 +561,12 @@ const steps: Step[] = [
     run: () => tool("host-tls-monitor", ["bash", "tools/host-tls-monitor.test.sh"]),
   },
   {
+    name: "host disk monitor",
+    // 폴더 묶음 크기 수집기를 임시 폴더 나무와 가짜 mountinfo로(겹침, 다른 파일시스템, 바인드 마운트, 하드 링크, 없는 폴더, 읽기 실패, 시간 상한,
+    // 이름 노출) 보고, install.sh --disk-monitor와 verify.sh 판정, node-exporter 글롭과 출력 폴더의 짝을 본다. root 없이 돈다.
+    run: () => tool("host-disk-monitor", ["bash", "tools/host-disk-monitor.test.sh"]),
+  },
+  {
     name: "host watchdog",
     // install.sh --watchdog(하드웨어 감시)의 WDAT 표·짝 대조 실패 때 변경 0, 유닛·설정 설치와 PID1에 값 걸기, 장치 확인, VM 건너뜀,
     // verify.sh 판정을 가짜 systemctl·busctl과 임시 sysfs로 본다.

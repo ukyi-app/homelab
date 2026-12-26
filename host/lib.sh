@@ -80,7 +80,8 @@ EGRESS_UNIT="/etc/systemd/system/${EGRESS_UNIT_NAME}"
   TASK_STATE_IMAGE_OWNER=0:0
   TASK_STATE_DATA_OWNER=10001:10001
 }
-# tailnet TLS 감시(install.sh --tls-monitor). 출력 디렉터리는 node-exporter --collector.textfile.directory와 같은 값이다.
+# tailnet TLS 감시(install.sh --tls-monitor). 출력 디렉터리는 node-exporter --collector.textfile.directory의 글롭에 맞아야 읽힌다
+# (tools/host-disk-monitor.test.sh가 대조한다).
 # 경로와 사용자 이름은 host/tls-monitor/의 유닛에도 글자로 있다. 바꾸면 함께 바꾼다.
 # 경로·소유는 tools/host-tls-monitor.test.sh가 root 없이 돌리려고 바꾼다.
 # shellcheck disable=SC2034  # install.sh·verify.sh가 쓴다
@@ -100,6 +101,24 @@ EGRESS_UNIT="/etc/systemd/system/${EGRESS_UNIT_NAME}"
   # 호스트가 tailnet에 들지 않는 클러스터의 표시. 그런 클러스터도 operator의 Ingress(vm- 접두)는 있을 수 있는데 호스트에서 확인하지 못한다.
   # TailnetTLSMissing이 이 지표를 보고 조용하다. 클러스터별 값을 Helm에 두지 않으려고 호스트 값(TAILNET_JOIN)에서 내보낸다.
   TLS_MONITOR_DISABLED_LINE="homelab_tailnet_tls_disabled 1"
+}
+# 폴더 묶음 크기 수집(install.sh --disk-monitor). 출력 디렉터리는 위 TLS 감시와 같은 글롭에 맞아야 한다.
+# 경로와 사용자 이름은 host/disk-monitor/의 유닛에도 글자로 있다. 바꾸면 함께 바꾼다.
+# 경로·소유는 tools/host-disk-monitor.test.sh가 root 없이 돌리려고 바꾼다.
+# shellcheck disable=SC2034  # install.sh·verify.sh가 쓴다
+{
+  DISK_MONITOR_USER=homelab-disk-monitor
+  DISK_MONITOR_DIR=/var/lib/homelab-disk-monitor
+  DISK_MONITOR_DIR_OWNER="${DISK_MONITOR_USER}:${DISK_MONITOR_USER}"
+  DISK_MONITOR_PROM="${DISK_MONITOR_DIR}/disk_usage.prom"
+  DISK_MONITOR_LIB=/usr/local/lib/homelab/disk-monitor
+  DISK_MONITOR_UNIT_DIR=/etc/systemd/system
+  DISK_MONITOR_SERVICE=homelab-disk-monitor.service
+  DISK_MONITOR_TIMER=homelab-disk-monitor.timer
+  DISK_MONITOR_FILE_OWNER=0:0
+  DISK_MONITOR_PYTHON=/usr/bin/python3
+  # 타이머 6시간의 두 배와 한 번 재는 시간. 넘으면 타이머가 멈춘 것이다.
+  DISK_MONITOR_MAX_AGE=46800
 }
 # 하드웨어 감시(install.sh --watchdog). 모듈 이름과 초는 host/watchdog/의 두 파일에도 글자로 있고 install.sh가 대조한다.
 # 경로·소유는 tools/host-watchdog.test.sh가 root와 실제 장치 없이 돌리려고 바꾼다.
@@ -365,6 +384,23 @@ task_state_mount_problem() {
   fi
 }
 
+# ------------------------------------------------------- 호스트 수집기(textfile)의 결과
+
+# textfile_age_problem <파일> <시각 지표> <상한 초> <서비스> <타이머>: 결과가 오래됐으면 문제를 한 줄 낸다.
+textfile_age_problem() {
+  local ts
+  ts="$(awk -v name="$2" '$1 == name { print $2 }' "$1")"
+  # 이 파일은 수집기 계정이 쓴다. 숫자만 산술식에 넣는다: bash 산술은 a[$(명령)] 꼴의 글자를 명령으로 실행한다.
+  case "$ts" in
+    *[!0-9]*) printf '결과의 실행 시각이 숫자가 아니다. journalctl -u %s\n' "$4" ;;
+    *)
+      if [ -z "$ts" ] || [ "${#ts}" -gt 12 ] || [ $(($(date +%s) - 10#$ts)) -gt "$3" ]; then
+        printf '결과가 %s초보다 오래됐다. systemctl status %s\n' "$3" "$5"
+      fi
+      ;;
+  esac
+}
+
 # ------------------------------------------------------------------- tailnet TLS 감시
 
 # Git의 파일을 "원본<TAB>대상<TAB>모드" 줄로 낸다.
@@ -376,27 +412,42 @@ tls_monitor_files() {
 
 # 마지막 결과를 본다. 문제를 한 줄씩 내고 빈 출력이 통과다.
 tls_monitor_output_problems() {
-  local ts failed
+  local failed
   if [ ! -r "$TLS_MONITOR_PROM" ]; then
     printf '%s가 없다\n' "$TLS_MONITOR_PROM"
     return 0
   fi
-  ts="$(awk '$1 == "homelab_tailnet_tls_collect_timestamp_seconds" { print $2 }' "$TLS_MONITOR_PROM")"
-  # 이 파일은 감시 계정이 쓴다. 숫자만 산술식에 넣는다: bash 산술은 a[$(명령)] 꼴의 글자를 명령으로 실행한다.
-  case "$ts" in
-    *[!0-9]*) printf '결과의 실행 시각이 숫자가 아니다. journalctl -u %s\n' "$TLS_MONITOR_SERVICE" ;;
-    *)
-      if [ -z "$ts" ] || [ "${#ts}" -gt 12 ] || [ $(($(date +%s) - 10#$ts)) -gt "$TLS_MONITOR_MAX_AGE" ]; then
-        printf '결과가 %s초보다 오래됐다. systemctl status %s\n' "$TLS_MONITOR_MAX_AGE" "$TLS_MONITOR_TIMER"
-      fi
-      ;;
-  esac
+  textfile_age_problem "$TLS_MONITOR_PROM" homelab_tailnet_tls_collect_timestamp_seconds "$TLS_MONITOR_MAX_AGE" "$TLS_MONITOR_SERVICE" "$TLS_MONITOR_TIMER"
   grep -qxF 'homelab_tailnet_tls_collect_success 1' "$TLS_MONITOR_PROM" \
     || printf '대상 목록을 못 읽었다. journalctl -u %s\n' "$TLS_MONITOR_SERVICE"
   # 이름도 감시 계정이 쓴 글자라 운영자 터미널에 그대로 내지 않는다. collect.py HOST_LABEL 모양이 아니면 고정 문구로 바꾼다.
   failed="$(sed -n 's/^homelab_tailnet_tls_probe_success{tls_host="\([^"]*\)"} 0$/\1/p' "$TLS_MONITOR_PROM" \
     | LC_ALL=C sed '/^[a-z0-9-]\{1,63\}$/!s/.*/(이름 형식 밖)/')"
   [ -z "$failed" ] || printf '인증서 검증 실패: %s. journalctl -u %s\n' "$(printf '%s' "$failed" | paste -sd ' ')" "$TLS_MONITOR_SERVICE"
+}
+
+# ---------------------------------------------------------------- 폴더 묶음 크기
+
+# Git의 파일을 "원본<TAB>대상<TAB>모드" 줄로 낸다.
+disk_monitor_files() {
+  printf '%s\t%s\t0755\n' "${HOST_DIR}/disk-monitor/collect.py" "${DISK_MONITOR_LIB}/collect.py"
+  printf '%s\t%s\t0644\n' "${HOST_DIR}/disk-monitor/${DISK_MONITOR_SERVICE}" "${DISK_MONITOR_UNIT_DIR}/${DISK_MONITOR_SERVICE}"
+  printf '%s\t%s\t0644\n' "${HOST_DIR}/disk-monitor/${DISK_MONITOR_TIMER}" "${DISK_MONITOR_UNIT_DIR}/${DISK_MONITOR_TIMER}"
+}
+
+# 마지막 결과를 본다. 문제를 한 줄씩 내고 빈 출력이 통과다. 폴더가 없는 묶음(present 0)은 문제가 아니다.
+disk_monitor_output_problems() {
+  local failed
+  if [ ! -r "$DISK_MONITOR_PROM" ]; then
+    printf '%s가 없다\n' "$DISK_MONITOR_PROM"
+    return 0
+  fi
+  textfile_age_problem "$DISK_MONITOR_PROM" homelab_disk_collect_timestamp_seconds "$DISK_MONITOR_MAX_AGE" "$DISK_MONITOR_SERVICE" "$DISK_MONITOR_TIMER"
+  grep -q '^homelab_disk_group_bytes{' "$DISK_MONITOR_PROM" || printf '크기를 잰 묶음이 하나도 없다. journalctl -u %s\n' "$DISK_MONITOR_SERVICE"
+  # 수집기 계정이 쓴 글자를 운영자 터미널에 그대로 내지 않는다.
+  failed="$(sed -n 's/^homelab_disk_group_success{name="\([^"]*\)"} 0$/\1/p' "$DISK_MONITOR_PROM" \
+    | LC_ALL=C sed '/^[a-z0-9-]\{1,63\}$/!s/.*/(이름 형식 밖)/')"
+  [ -z "$failed" ] || printf '끝까지 재지 못한 묶음: %s. journalctl -u %s\n' "$(printf '%s' "$failed" | paste -sd ' ')" "$DISK_MONITOR_SERVICE"
 }
 
 # ---------------------------------------------------------------- 하드웨어 감시

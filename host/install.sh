@@ -11,10 +11,11 @@
 #   sudo host/install.sh --cluster <이름> --sandbox-profiles   (봇 작업 레인 worker와 node-exporter의 Localhost 프로필, containerd 기본 프로필의 덮개)
 #   sudo host/install.sh --cluster <이름> --task-state-volume  (봇 작업 레인의 2GiB 고정 크기 볼륨. 있는 이미지는 다시 포맷하지 않음)
 #   sudo host/install.sh --cluster <이름> --tls-monitor  (tailnet TLS 인증서 감시 타이머. tailnet에 들지 않는 클러스터는 디렉터리만)
+#   sudo host/install.sh --cluster <이름> --disk-monitor (큰 폴더 묶음의 크기를 6시간마다 재는 타이머. 첫 측정이 끝날 때까지 기다린다)
 #   sudo host/install.sh --cluster <이름> --watchdog     (하드웨어 감시 장치를 PID1이 열게 한다. 감시 장치가 없는 클러스터는 건너뜀)
 #
 # 순서가 계약이다: preflight --before -> install --host-config -> preflight --after
-#   -> install --egress -> install --sandbox-profiles -> install --task-state-volume -> install --tls-monitor -> install --watchdog -> install --k3s -> verify. sudo 단계를 한 파이프라인이나 다른 스크립트로 잇지 않는다.
+#   -> install --egress -> install --sandbox-profiles -> install --task-state-volume -> install --tls-monitor -> install --disk-monitor -> install --watchdog -> install --k3s -> verify. sudo 단계를 한 파이프라인이나 다른 스크립트로 잇지 않는다.
 #   --task-state-volume을 --k3s보다 먼저 두는 까닭은 --sandbox-profiles와 같다. 이 볼륨을 쓰는 파드는 없으면 뜨지 않는다. 이미 도는 클러스터에는
 #   따로 실행해도 된다(k3s를 다시 시작하지 않는다). k3s-uninstall.sh는 /var/lib/taskstate를 지우지 않아 k3s를 다시 깔아도 볼륨이 남는다.
 #   --sandbox-profiles를 --k3s보다 먼저 두는 까닭: 이 프로필을 참조하는 파드는 프로필이 없으면 뜨지 않고, k3s가 서면 곧 Argo CD가
@@ -61,7 +62,7 @@ TARGETS=""
 NET_DROPINS=""
 KUBECONFIG_OUT=""
 
-usage() { die "사용: sudo host/install.sh --cluster <이름> --host-config|--egress|--k3s|--egress-off|--bulk-ssd|--front-raw|--sandbox-profiles|--task-state-volume|--tls-monitor|--watchdog"; }
+usage() { die "사용: sudo host/install.sh --cluster <이름> --host-config|--egress|--k3s|--egress-off|--bulk-ssd|--front-raw|--sandbox-profiles|--task-state-volume|--tls-monitor|--disk-monitor|--watchdog"; }
 cleanup() { [ -z "$TMPD" ] || rm -rf "$TMPD"; }
 trap cleanup EXIT
 
@@ -1219,6 +1220,46 @@ tls_monitor() {
   echo "    다음: host/verify.sh --cluster ${CLUSTER} (sudo 없이)"
 }
 
+# ----------------------------------------------------------------------- --disk-monitor
+# 큰 폴더 묶음의 크기. 타이머가 host/disk-monitor/collect.py의 묶음마다 할당된 바이트를 재서 node-exporter textfile로 쓴다.
+# 클러스터별 값이 없다. 폴더가 아직 없는 묶음은 "없음"으로 나가므로 k3s를 깔기 전에 돌려도 된다. 이미 도는 클러스터에는 따로 실행해도 된다.
+
+disk_monitor() {
+  local src dest mode problems
+
+  log "확인"
+  require_cmds install systemctl id useradd
+  [ -x "$DISK_MONITOR_PYTHON" ] || die "${DISK_MONITOR_PYTHON}가 없다. 수집기는 호스트 파이썬으로 돈다"
+
+  log "[1/3] 사용자·디렉터리"
+  if ! id -u "$DISK_MONITOR_USER" >/dev/null 2>&1; then
+    useradd --system --user-group --no-create-home --home-dir / --shell /usr/sbin/nologin "$DISK_MONITOR_USER"
+    echo "    사용자 ${DISK_MONITOR_USER}"
+  fi
+  # 소유자만 쓰고 node-exporter(uid 65534)는 읽는다.
+  install -d -m 0755 -o "${DISK_MONITOR_DIR_OWNER%:*}" -g "${DISK_MONITOR_DIR_OWNER#*:}" "$DISK_MONITOR_DIR"
+
+  log "[2/3] 수집기·유닛 파일"
+  install -d -m 0755 -o "${DISK_MONITOR_FILE_OWNER%:*}" -g "${DISK_MONITOR_FILE_OWNER#*:}" "$DISK_MONITOR_LIB"
+  while IFS=$'\t' read -r src dest mode; do
+    install -m "$mode" -o "${DISK_MONITOR_FILE_OWNER%:*}" -g "${DISK_MONITOR_FILE_OWNER#*:}" "$src" "$dest"
+    echo "    ${dest}"
+  done < <(disk_monitor_files)
+
+  log "[3/3] 타이머 켜고 한 번 재기"
+  systemctl daemon-reload
+  systemctl enable --now "$DISK_MONITOR_TIMER"
+  echo "    첫 측정을 기다린다. 가장 낮은 우선순위라 오래 걸릴 수 있다. 끊어도 측정은 뒤에서 이어진다"
+  systemctl start "$DISK_MONITOR_SERVICE" || die "${DISK_MONITOR_SERVICE}가 실패했다. journalctl -u ${DISK_MONITOR_SERVICE}"
+  problems="$(disk_monitor_output_problems)"
+  [ -z "$problems" ] || die "수집 결과에 문제가 있다:"$'\n'"${problems}"
+
+  log "폴더 묶음 크기 수집 설치 완료"
+  echo "    끄기: sudo systemctl disable --now ${DISK_MONITOR_TIMER} && sudo rm ${DISK_MONITOR_PROM}"
+  echo "          파일을 남기면 node-exporter가 마지막 값을 계속 내보낸다"
+  echo "    다음: host/verify.sh --cluster ${CLUSTER} (sudo 없이)"
+}
+
 # --------------------------------------------------------------------------- --watchdog
 # 하드웨어 감시. 호스트가 통째로 멈춰 PID1이 감시 장치를 건드리지 못하면 보드가 재부팅한다. 커널 기록도 남지 않는 멈춤을
 # 사람이 돌아올 때까지 두지 않으려는 것이다. 감시 장치가 없는 클러스터(HW_WATCHDOG=false)는 건너뛴다.
@@ -1275,7 +1316,7 @@ main() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --cluster) [ "$#" -ge 2 ] || usage; cluster="$2"; shift 2 ;;
-      --host-config | --egress | --egress-off | --k3s | --bulk-ssd | --front-raw | --sandbox-profiles | --task-state-volume | --tls-monitor | --watchdog) [ -z "$mode" ] || usage; mode="$1"; shift ;;
+      --host-config | --egress | --egress-off | --k3s | --bulk-ssd | --front-raw | --sandbox-profiles | --task-state-volume | --tls-monitor | --disk-monitor | --watchdog) [ -z "$mode" ] || usage; mode="$1"; shift ;;
       *) usage ;;
     esac
   done
@@ -1298,9 +1339,10 @@ main() {
     --sandbox-profiles) sandbox_profiles ;;
     --task-state-volume) task_state_volume ;;
     --tls-monitor) tls_monitor ;;
+    --disk-monitor) disk_monitor ;;
     --watchdog) hw_watchdog ;;
   esac
 }
 
-# tools/host-*.test.sh가 check_install_time_keys·k3s_install·apply_services·bulk_ssd·front_raw·sandbox_profiles·task_state_volume·tls_monitor·hw_watchdog를 쓰려고 source한다. 그때는 main을 돌리지 않는다.
+# tools/host-*.test.sh가 check_install_time_keys·k3s_install·apply_services·bulk_ssd·front_raw·sandbox_profiles·task_state_volume·tls_monitor·disk_monitor·hw_watchdog를 쓰려고 source한다. 그때는 main을 돌리지 않는다.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi
