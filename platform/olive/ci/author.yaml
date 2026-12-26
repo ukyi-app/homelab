@@ -1,9 +1,11 @@
 # 코드 작성 실행기를 켠 모양의 렌더(values.yaml author, templates/author-egress.yaml, author-relay.yaml). 나머지 칸은 ci/diagnosis.yaml과 같다:
 # 켤 때 진단과 함께 돌므로 감독의 진단 env와 revision 대조까지 한 렌더에서 본다.
-# digest, revision, 계정은 가짜다. 받는 판과 출구는 적지 않아 values.yaml의 실제 값이 렌더된다.
+# digest, revision, 계정, 토큰 예산은 가짜다. 기한, 받는 판, 출구는 적지 않아 values.yaml의 실제 값이 렌더된다.
 author:
   enabled: true
   profileRevision: ""
+  limits:
+    runTokens: 150000
   image:
     digest: sha256:6666666666666666666666666666666666666666666666666666666666666666
   relay:

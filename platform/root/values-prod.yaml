@@ -181,7 +181,9 @@ cluster:
   #   함정: 함께 켠 다른 실행기의 프로필 revision이 diagnosis.profileRevision과 다르면 olive 렌더가 멈춘다(감독은 기대 revision을 하나만 쓴다).
   # author: 코드 작성 실행기(platform/olive/values.yaml author). true면 올리브 차트가 그 실행기와 전용 출구 프록시, 모델 중계를 낸다.
   #   enabled·pki.enabled가 true일 때만 켠다. 따옴표 없는 true·false만 받는다(templates/cluster-check.yaml). 켜기 전 조건은 차트 값의 주석과
-  #   platform/olive/author-target.yaml에 있다. 이미지 digest나 중계 계정이 비면 olive 렌더가 멈춘다.
+  #   platform/olive/author-target.yaml에 있다. 이미지 digest, 중계 계정, 토큰 예산이 비거나 diagnosis가 꺼져 있으면 멈춘다.
+  # authorBodyTools: 본체에게 변경을 맡기는 도구를 준다(platform/olive/values.yaml author.bodyTools). author와 session이 true일 때만 켠다.
+  #   함정: author와 같은 PR에서 켜지 않는다. 켜는 차례는 platform/olive/values.yaml author의 "켜는 차례"다.
   olive:
     enabled: true
     pki:
@@ -241,6 +243,7 @@ cluster:
     observationRelay: true
     diagnosis: true
     author: false
+    authorBodyTools: false
 
   # 복구 동안 이 클러스터에서만 앱과 영속 Valkey를 멈추는 값(values-vm.yaml의 같은 블록에 쓰는 법).
   # 운영은 비워 둔다. 빈 값이면 root가 ApplicationSet에 넘기지 않아 렌더가 이 블록이 없을 때와 같다.
