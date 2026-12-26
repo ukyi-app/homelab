@@ -1,6 +1,7 @@
 // homelab app new 시험. 스텁 응답은 호출 순서대로 쓰이고 다 쓰면 마지막을 반복한다(같은 GET이 run·전체 읽기·직전 읽기·재조회에서 다시 불린다).
 import { describe, expect, test } from "bun:test";
-import { addApp, judgePlan } from "../../src/commands/app-new";
+import { readFileSync } from "node:fs";
+import { addApp, APP_RULESETS, judgePlan } from "../../src/commands/app-new";
 import { FAKE_SHA, REST, expectNoSecrets, expectPlanReadOnly, ghGet, ghResponse, ghSend, rule, runCli, type Resp, type Rule } from "../harness";
 
 const R = "repos/ukyi-app/homelab";
@@ -11,6 +12,7 @@ const BASE = ["files", "homelab-bot", "homelab-probe"];
 const NEW_COMMIT = "c".repeat(40);
 const PLAN_SHA = "b".repeat(40);
 const WANT = 'github_repository_ruleset.app_main["smoke"]';
+const FENCE = 'github_repository_ruleset.writer_fence["smoke"]';
 
 const file = (content: string) => ({ type: "file", encoding: "base64", content: Buffer.from(content).toString("base64") });
 const listText = (apps: string[]) => `${JSON.stringify(apps, null, 2)}\n`;
@@ -37,16 +39,17 @@ const repoGet = (resps: Resp[]) => ghGet(A, resps);
 const pvr = (resps: boolean[]) => ghGet(`${A}/private-vulnerability-reporting`, resps.map((enabled) => ghResponse(200, { enabled })));
 const fork = (resps: string[]) => ghGet(`${A}/actions/permissions/fork-pr-contributor-approval`, resps.map((approval_policy) => ghResponse(200, { approval_policy })));
 const appRulesets = (resps: unknown[][]) => ghGet(`${A}/rulesets?includes_parents=false&per_page=100`, resps.map((j) => ghResponse(200, j)));
-const ACTIVE = [{ id: 21, name: "app-main", enforcement: "active" }];
-// 앱 main에 실제로 걸린 규칙. 21이 있어야 완료다.
+const ACTIVE = [{ id: 21, name: "app-main", enforcement: "active" }, { id: 22, name: "writer-fence", enforcement: "active" }];
+// 앱 main에 실제로 걸린 규칙. 21과 22가 다 있어야 완료다.
 const appRules = (resps: unknown[][]) => ghGet(`${A}/rules/branches/main`, resps.map((j) => ghResponse(200, j)));
-const APPLIED = [{ type: "deletion", ruleset_id: 21 }];
+const APPLIED = [{ type: "deletion", ruleset_id: 21 }, { type: "deletion", ruleset_id: 22 }];
 
 const clone = rule(["git", REST], { materialize: { "tools/tf-github.sh": "stub" } });
 const planJson = (changes: unknown[]) => JSON.stringify({ schema: "tf-github-plan/v1", sha: PLAN_SHA, changes });
 const ONLY_CREATE = [
   { address: WANT, mode: "managed", actions: ["create"], importing: false, moved: false },
-  // 새 app_main에 의존하는 guard 3·4의 미뤄진 읽기(U35). 판정은 무시해야 한다.
+  { address: FENCE, mode: "managed", actions: ["create"], importing: false, moved: false },
+  // 새 ruleset에 의존하는 guard 3·4의 미뤄진 읽기(U35). 판정은 무시해야 한다.
   { address: 'data.github_rest_api.rulesets_app["smoke"]', mode: "data", actions: ["read"], importing: false, moved: false },
   { address: 'data.github_rest_api.bypass_app["smoke"]', mode: "data", actions: ["read"], importing: false, moved: false },
 ];
@@ -209,13 +212,13 @@ describe("app new: 생성 단계(앱이 main 목록에 있음)", () => {
     expect(wrapperCalls(r)).toEqual([]);
   });
 
-  test("plan: 하드닝까지 됐고 app-main만 없으면 래퍼 plan JSON으로 'app_main 생성만' 판정(AC-6), 쓰기 0건", async () => {
+  test("plan: 하드닝까지 됐고 ruleset만 없으면 래퍼 plan JSON으로 '이 앱의 ruleset 생성만' 판정(AC-6), 쓰기 0건", async () => {
     const rules = [mainAt, listOnMain([...BASE, "smoke"]), ...templateOk(), repoGet([ghResponse(200, repo("on"))]), pvr([true]), fork(["all_external_contributors"]), appRulesets([[]]), clone, wrapperPlan(2)];
     const r = await runCli(["app", "new", "smoke", "--json"], rules);
     expect(r.code).toBe(0);
     expectPlanReadOnly(r);
     expect(r.json.status).toBe("pending");
-    expect(stepsOf(r.json)["app-main"]).toMatchObject({ state: "missing", action: "create", detail: `plan: ${WANT} 생성만 (main ${PLAN_SHA.slice(0, 12)})` });
+    expect(stepsOf(r.json)["app-main"]).toMatchObject({ state: "missing", action: "create", detail: `plan: ${WANT}, ${FENCE} 생성만 (main ${PLAN_SHA.slice(0, 12)})` });
     expect(wrapperCalls(r)).toEqual(["plan"]);
     // stdout은 결과 JSON 하나다(래퍼 출력은 stderr로).
     expect(r.json.schema).toBe("homelab-cli/v1");
@@ -230,6 +233,17 @@ describe("app new: 생성 단계(앱이 main 목록에 있음)", () => {
       expect(r.writes).toEqual([]);
       expect(r.json.status).toBe("failed");
       expect(r.json.error.message).toContain(`${WANT}(update)`);
+      expect(wrapperCalls(r)).toEqual(["plan"]);
+    }
+  });
+
+  test("app-main만 있고 writer-fence가 없거나 꺼졌거나 main에 안 걸렸으면 완료가 아니다", async () => {
+    const fenceOnly = [{ address: FENCE, mode: "managed", actions: ["create"], importing: false, moved: false }];
+    const off = [ACTIVE[0], { ...ACTIVE[1], enforcement: "disabled" }];
+    for (const [rulesets, rules] of [[[ACTIVE[0]], APPLIED], [off, APPLIED], [ACTIVE, [APPLIED[0]]]]) {
+      const r = await runCli(["app", "new", "smoke", "--json"], [mainAt, listOnMain([...BASE, "smoke"]), ...templateOk(), repoGet([ghResponse(200, repo("on"))]), pvr([true]), fork(["all_external_contributors"]), appRulesets([rulesets]), appRules([rules]), clone, wrapperPlan(2, fenceOnly)]);
+      expect(r.code).toBe(0);
+      expect(stepsOf(r.json)["app-main"]).toMatchObject({ state: "missing", action: "create", detail: `plan: ${FENCE} 생성만 (main ${PLAN_SHA.slice(0, 12)})` });
       expect(wrapperCalls(r)).toEqual(["plan"]);
     }
   });
@@ -360,8 +374,18 @@ describe("app new: 생성 단계(앱이 main 목록에 있음)", () => {
 describe("app new: 판정과 목록 편집(순수 함수)", () => {
   const pc = (exitCode: number, changes: any[] | null) => ({ exitCode, sha: PLAN_SHA, changes });
 
-  test("생성 하나 + 미뤄진 guard 읽기는 통과", () => {
+  test("이 앱의 ruleset 생성 + 미뤄진 guard 읽기는 통과", () => {
     expect(judgePlan("smoke", pc(2, ONLY_CREATE)).state).toBe("missing");
+  });
+
+  // rulesets.tf에서 앱마다 생기는 자원은 for_each가 있고 writer_repos(쓰기 App 설치 저장소, 새 앱은 없음)를 돌지 않는 것이다.
+  test("APP_RULESETS는 HCL과 같다", () => {
+    const hcl = readFileSync(new URL("../../../infra/github/rulesets.tf", import.meta.url), "utf8");
+    const perApp = hcl.split(/^resource "github_repository_ruleset" /m).slice(1).flatMap((block) => {
+      const each = block.match(/^  for_each = (.+)$/m)?.[1];
+      return each === undefined || each === "local.writer_repos" ? [] : [[block.match(/^"([^"]+)"/)?.[1], block.match(/^  name +?= "([^"]+)"$/m)?.[1]]];
+    });
+    expect(Object.fromEntries(perApp)).toEqual({ ...APP_RULESETS });
   });
 
   test("막는 경우: 래퍼 실패, 변경 없음, 다른 앱의 app_main, import, delete, data의 다른 동작, 생성 + 다른 변경", () => {
@@ -370,6 +394,8 @@ describe("app new: 판정과 목록 편집(순수 함수)", () => {
       [1, null, "0·2가 아닌 코드"],
       [0, [], "생성이 없다"],
       [2, [c('github_repository_ruleset.app_main["other"]', ["create"])], "생성 말고 변경"],
+      [2, [c(WANT, ["create"]), c('github_repository_ruleset.writer_fence["other"]', ["create"])], 'writer_fence["other"](create)'],
+      [2, [c(WANT, ["create"]), c(FENCE, ["update"])], 'writer_fence["smoke"](update)'],
       [2, [c(WANT, ["create"], { importing: true })], "생성 말고 변경"],
       [2, [c(WANT, ["delete", "create"])], "생성 말고 변경"],
       [2, [{ address: 'data.github_rest_api.x["smoke"]', mode: "data", actions: ["create"], importing: false, moved: false }], "생성 말고 변경"],

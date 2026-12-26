@@ -109,20 +109,25 @@ data "github_rest_api" "rulesets_homelab" {
     github_repository_ruleset.release_tags_create,
     github_repository_ruleset.release_name_branches,
     github_repository_ruleset.bot_branches,
+    github_repository_ruleset.writer_fence,
   ]
 
   lifecycle {
     postcondition {
       condition     = try(jsonencode(sort([for r in jsondecode(self.body) : r.name])) == jsonencode(local.homelab_ruleset_names), false)
-      error_message = "guard 3: homelab의 ruleset 이름 집합·개수가 선언과 다르다(선언 밖 ruleset 또는 중복. writer_repos에 homelab이 있으면 bot-branches까지 여덟)."
+      error_message = "guard 3: homelab의 ruleset 이름 집합·개수가 선언과 다르다(선언 밖 ruleset 또는 중복. writer-fence가 늘 있고, writer_repos에 homelab이 있으면 bot-branches도 있다)."
     }
   }
 }
 
 locals {
-  homelab_ruleset_names = sort(concat(keys(local.homelab_bypass), contains(local.writer_repos, local.homelab) ? ["bot-branches"] : []))
+  homelab_ruleset_names = sort(concat(keys(local.homelab_bypass), ["writer-fence"], contains(local.writer_repos, local.homelab) ? ["bot-branches"] : []))
   app_ruleset_names = {
-    for r in local.app_main_repos : r => sort(concat(["app-main"], contains(local.writer_repos, r) ? ["bot-branches"] : []))
+    for r in local.app_main_repos : r => sort(concat(
+      ["app-main", "writer-fence"],
+      contains(local.writer_repos, r) ? ["bot-branches"] : [],
+      r == local.bot_repo ? ["main-checks"] : [],
+    ))
   }
 }
 
@@ -132,12 +137,27 @@ data "github_rest_api" "rulesets_app" {
   depends_on = [
     github_repository_ruleset.app_main,
     github_repository_ruleset.bot_branches,
+    github_repository_ruleset.writer_fence,
+    github_repository_ruleset.bot_main_checks,
   ]
 
   lifecycle {
     postcondition {
       condition     = try(jsonencode(sort([for r in jsondecode(self.body) : r.name])) == jsonencode(local.app_ruleset_names[each.key]), false)
-      error_message = "guard 3: 앱 저장소·템플릿의 ruleset 이름 집합이 선언과 다르다(app-main 하나, writer_repos 저장소는 bot-branches까지 둘)."
+      error_message = "guard 3: 앱 저장소·템플릿의 ruleset 이름 집합이 선언과 다르다(app-main과 writer-fence, writer_repos 저장소는 bot-branches도, homelab-bot은 main-checks도)."
+    }
+  }
+}
+
+data "github_rest_api" "rulesets_private" {
+  for_each   = local.private_repos
+  endpoint   = "repos/ukyi-app/${each.key}/rulesets?includes_parents=false&per_page=100"
+  depends_on = [github_repository_ruleset.writer_fence]
+
+  lifecycle {
+    postcondition {
+      condition     = try(jsonencode([for r in jsondecode(self.body) : r.name]) == jsonencode(["writer-fence"]), false)
+      error_message = "guard 3: 비공개 저장소의 ruleset이 writer-fence 하나가 아니다. 403이면 조직 요금제가 비공개 저장소의 ruleset을 받지 않는 것이다."
     }
   }
 }
@@ -199,6 +219,32 @@ data "github_rest_api" "bypass_bot_branches" {
         false
       )
       error_message = "guard 4: bot-branches의 bypass가 ukyi-writer App(always) 하나가 아니거나 exempt가 있다(또는 bypass_actors가 응답에 없다)."
+    }
+  }
+}
+
+data "github_rest_api" "bypass_writer_fence" {
+  for_each = local.writer_fence_repos
+  endpoint = "repos/ukyi-app/${each.key}/rulesets/${github_repository_ruleset.writer_fence[each.key].ruleset_id}"
+
+  lifecycle {
+    postcondition {
+      condition = try(
+        jsonencode(sort([for a in jsondecode(self.body).bypass_actors : "${a.actor_type}:${a.actor_id == null ? "null" : a.actor_id}:${a.bypass_mode}"])) == jsonencode(sort(local.writer_fence_bypass[each.key])),
+        false
+      )
+      error_message = "guard 4: writer-fence의 bypass가 locals.tf writer_fence_actors와 다르다(또는 bypass_actors가 응답에 없다). ukyi-writer가 들어 있으면 울타리가 풀린 것이고, 빠진 신원이 있으면 그 신원의 브랜치 쓰기가 막힌다."
+    }
+  }
+}
+
+data "github_rest_api" "bypass_bot_main_checks" {
+  endpoint = "repos/ukyi-app/${local.bot_repo}/rulesets/${github_repository_ruleset.bot_main_checks.ruleset_id}"
+
+  lifecycle {
+    postcondition {
+      condition     = try(length(jsondecode(self.body).bypass_actors) == 0, false)
+      error_message = "guard 4: homelab-bot main-checks에 bypass가 있다(또는 bypass_actors가 응답에 없다). 필수 검사는 관리자도 건너뛰지 않는다."
     }
   }
 }
@@ -315,6 +361,31 @@ data "github_rest_api" "public_repos" {
     postcondition {
       condition     = try(jsonencode(sort([for r in jsondecode(self.body) : r.name if !r.archived])) == jsonencode(sort(local.public_repos)), false)
       error_message = "guard 8: org의 public 저장소 집합이 homelab + homelab-app-template + app-repos.json과 다르다."
+    }
+  }
+}
+
+# 8(비공개). 목록 밖 private 저장소는 writer-fence가 없어, 쓰기 App을 "모든 저장소"로 설치하면 아무 브랜치나 열린다.
+data "github_rest_api" "private_repos" {
+  endpoint = "orgs/ukyi-app/repos?type=private&per_page=100"
+
+  lifecycle {
+    postcondition {
+      condition     = try(jsonencode(sort([for r in jsondecode(self.body) : r.name if !r.archived])) == jsonencode(sort(local.private_repos)), false)
+      error_message = "guard 8: org의 보관되지 않은 private 저장소 집합이 locals.tf private_repos와 다르다. 새 저장소면 목록에 더해 writer-fence를 건다."
+    }
+  }
+}
+
+# 8(가려진 저장소). 위 목록은 토큰이 볼 수 있는 것만 온다. 고른 저장소만 보는 fine-grained PAT에는 새 private 저장소가 빠져 위 검사가
+#    통과한다. 그래서 org가 센 개수(보관된 것 포함)와 맞춘다. 개수 칸이 응답에 없으면 막는 쪽으로 실패한다.
+data "github_rest_api" "org_private_count" {
+  endpoint = "orgs/ukyi-app"
+
+  lifecycle {
+    postcondition {
+      condition     = try(jsondecode(self.body).owned_private_repos == length(jsondecode(data.github_rest_api.private_repos.body)), false)
+      error_message = "guard 8: org의 private 저장소 수와 이 토큰이 본 목록의 길이가 다르다. 토큰이 못 보는 private 저장소가 있거나 응답에 owned_private_repos가 없다(org 소유자 토큰이 아님)."
     }
   }
 }
