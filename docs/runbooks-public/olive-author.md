@@ -46,7 +46,7 @@ kubectl -n argocd get application olive -o jsonpath='{.status.sync.status} {.sta
 
 ### 1.3 앞 대화와 입력 판
 
-**할 것:** `platform/root/values-<클러스터>.yaml` 에서 `frontHistory` 와 `frontInputVersion` 을 본다.
+**할 것:** `platform/root/values-<클러스터>.yaml` 에서 `frontHistory` 와 `frontInputVersion` 을 본다. 값만 바꾸면 떠 있는 봇은 옛 값으로 돌므로, olive-prod.md 9절 켜기 4번의 봇 로그로 **떠 있는 봇의 값**도 본다. 켠 스위치마다 한 줄이 있고, 줄이 없으면 꺼짐(판 1)이다.
 
 **바로 볼 것:** **`frontHistory: true` 에 `frontInputVersion: 1` 인 조합만 안 된다.** 나머지는 된다.
 
