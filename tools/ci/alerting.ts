@@ -2,7 +2,7 @@
 // 도구는 PATH에서 찾는다: vmalert-tool-prod(vmutils), amtool(alertmanager). 로컬은 mise install, CI는 ci.yaml이 깐다.
 import { basename, dirname, join } from "node:path";
 import { type Violation, ROOT, gitFiles, parseAll, readText, run } from "./lib";
-import { OLIVE_TARGETS_FILE, readOliveTargets, targetList } from "./olive";
+import { OLIVE_FAKE_MARK, OLIVE_TARGETS_FILE, readOliveTargets, targetList } from "./olive";
 
 const STACK = "platform/observability/stack";
 const RULES = `${STACK}/vmalert/rules`;
@@ -12,11 +12,22 @@ const AM_CONFIG = `${STACK}/alertmanager/alertmanager.yml`;
 const RUNBOOK_BASE = "https://github.com/ukyi-app/homelab/blob/main/";
 
 const OLIVE_RULE_FILE = `${RULES}/olive.yaml`;
-// olive_self 라벨을 다는 규칙 파일은 이 둘뿐이다. 검사는 두 파일을 YAML 문서 둘로 이어 함께 본다.
-const OLIVE_RULE_FILES = [OLIVE_RULE_FILE, `${RULES}/olive-worker.yaml`];
+// olive_self 라벨은 이 파일들의 경보만 단다. 검사는 파일들을 YAML 문서로 이어 함께 본다.
+const OLIVE_RULE_FILES = [OLIVE_RULE_FILE, `${RULES}/olive-worker.yaml`, `${RULES}/olive-model.yaml`];
 const VECTOR_FILE = `${STACK}/vector/vector.yaml`;
 const OLIVE_ALERT_FIXTURES = "tools/ci/fixtures/alerting/*.yaml";
 const OLIVE_MARKER_LABEL = "annotation_homelab_ukyi_app_olive_started";
+// 가짜 자격 표식(OLIVE_FAKE_MARK)은 다는 쪽(올리브 차트), 지표로 내는 쪽(kube-state-metrics), 읽는 쪽(규칙)이 같은 이름이어야 한다.
+const OLIVE_FAKE_LABEL = `annotation_${OLIVE_FAKE_MARK.replace(/[^A-Za-z0-9]/g, "_")}`;
+const OLIVE_NAMESPACES_FILE = "platform/olive/templates/namespaces.yaml";
+// 사람이 손봐야 낫는 StopFailure의 이름과 경보 글이 가르는 종류. 저절로 낫는 오류(rate_limit, overloaded 등)를 더하면 일시 오류가 경보를 울리고 푼다.
+const OLIVE_AUTH_KINDS: Record<string, string> = {
+  authentication_failed: "login",
+  oauth_org_not_allowed: "login",
+  cloud_credential_error: "login",
+  account_on_hold: "account",
+  billing_error: "account",
+};
 const OLIVE_LOCK_NAME = "olive-stop";
 const OLIVE_LOCK_OWNER_LABEL = "label_homelab_ukyi_app_olive_stop";
 const OLIVE_LOCK_OWNER_VALUE = "lock";
@@ -25,7 +36,7 @@ type Rule = { alert?: string; record?: string; expr?: string; labels?: Record<st
 type RuleFile = { groups?: { name: string; labels?: Record<string, string>; rules?: Rule[] }[] };
 type TestFile = { rule_files?: string[]; tests?: { alert_rule_test?: { alertname: string; exp_alerts?: unknown[] }[] }[] };
 type Matcher = { op: string; value: string };
-type VectorConfig = { transforms: Record<string, { type?: string; metrics?: { name?: string; namespace?: string; tags?: Record<string, string> }[] }> };
+type VectorConfig = { transforms: Record<string, { type?: string; source?: string; metrics?: { field?: string; name?: string; namespace?: string; tags?: Record<string, string> }[] }>; sinks: Record<string, { type?: string; inputs?: string[] }> };
 
 // 연산자까지 읽는다. =~가 =로 바뀌면 값은 같아 보여도 실제 파드 이름에 맞지 않아 경보가 조용해진다.
 function selectors(expr: string, metric: string): Record<string, Matcher>[] {
@@ -107,17 +118,44 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
     for (const l of lock) if (l.namespace?.op !== "=~") bad(`${name}의 자물쇠 네임스페이스는 =~로 맞춰야 한다`);
   }
 
-  // 규칙이 읽는 지표를 vector가 그 이름과 라벨로 내야 한다. 갈라지면 묶임·끊김 경보가 조용해진다.
-  const made = new Map<string, Record<string, string>>();
-  for (const t of Object.values((parseAll(vectorText)[0] as VectorConfig).transforms)) {
-    if (t.type === "log_to_metric") for (const m of t.metrics ?? []) made.set(`${m.namespace}_${m.name}`, m.tags ?? {});
+  // 가짜 자격 클러스터를 빼는 조건. 네임스페이스나 값이 어긋나면 시험 클러스터가 말을 걸 때마다 울고, 조건이 넓으면 운영까지 조용해진다.
+  const fakes = selectors(expr("OliveModelAuthFailed"), "kube_namespace_annotations");
+  same("OliveModelAuthFailed의 가짜 자격 네임스페이스", new Set(fakes.map((s) => val(s.namespace))), new Set(targets.filter((t) => t.kind === "session").map((t) => t.namespace)));
+  for (const s of fakes) if (s.namespace?.op !== "=" || !is(s[OLIVE_FAKE_LABEL], "=", "fake")) bad(`OliveModelAuthFailed의 가짜 자격 선택자는 네임스페이스를 =로, ${OLIVE_FAKE_LABEL}="fake"까지 맞춰야 한다`);
+
+  // 규칙이 읽는 지표를 vector가 그 이름과 라벨로 만들고 vmsingle이 긁는 출구(prometheus_exporter)까지 이어야 한다. 어느 쪽이든 끊기면 그 경보가 조용해진다.
+  const made = new Map<string, { tags: Record<string, string>; from: string }>();
+  const { transforms, sinks } = parseAll(vectorText)[0] as VectorConfig;
+  for (const [from, t] of Object.entries(transforms)) {
+    if (t.type === "log_to_metric") for (const m of t.metrics ?? []) made.set(`${m.namespace}_${m.name}`, { tags: m.tags ?? {}, from });
   }
+  const exported = new Set(Object.values(sinks).filter((s) => s.type === "prometheus_exporter").flatMap((s) => s.inputs ?? []));
   for (const r of rules) {
-    for (const metric of new Set([...(r.expr ?? "").matchAll(/\bolive_supervisor_[a-z_]+/g)].map((m) => m[0]))) {
-      const tags = made.get(metric);
-      if (!tags) bad(`${r.alert}가 읽는 ${metric}를 ${VECTOR_FILE}가 내지 않는다`);
-      else for (const s of selectors(r.expr ?? "", metric)) for (const [k, m] of Object.entries(s)) if (!is(m, "=", tags[k])) bad(`${r.alert}가 읽는 ${metric}의 라벨 ${k}가 ${VECTOR_FILE}와 다르다`);
+    for (const metric of new Set([...(r.expr ?? "").matchAll(/\bolive_(?:supervisor|session)_[a-z_]+/g)].map((m) => m[0]))) {
+      const source = made.get(metric);
+      if (!source) {
+        bad(`${r.alert}가 읽는 ${metric}를 ${VECTOR_FILE}가 내지 않는다`);
+        continue;
+      }
+      if (!exported.has(source.from)) bad(`${r.alert}가 읽는 ${metric}를 만드는 ${source.from}가 ${VECTOR_FILE}의 prometheus_exporter inputs에 없다`);
+      for (const s of selectors(r.expr ?? "", metric)) for (const [k, m] of Object.entries(s)) if (!is(m, "=", source.tags[k])) bad(`${r.alert}가 읽는 ${metric}의 라벨 ${k}가 ${VECTOR_FILE}와 다르다`);
     }
+  }
+
+  // ci는 vector를 돌리지 못해 까닭의 목록을 여기서 글자로 대조한다. 줄에서 받는 이름과 지표를 내는 이름이 다르면 그 까닭은 울지 않거나 풀리지 않는다.
+  const reasons = (what: string, got: string[]) => {
+    for (const w of Object.keys(OLIVE_AUTH_KINDS)) if (!got.includes(w)) bad(`${what}에 ${w}가 빠졌다(${VECTOR_FILE})`);
+    for (const g of got) if (!Object.hasOwn(OLIVE_AUTH_KINDS, g)) bad(`${what}의 ${g}는 사람이 손봐야 낫는 까닭이 아니다(${VECTOR_FILE})`);
+  };
+  reasons("olive_turns가 줄에서 받는 까닭", /\(\?P<reason>([^)]*)\)/.exec(transforms.olive_turns?.source ?? "")?.[1].split("|") ?? []);
+  // 턴이 끝날 때 0으로 되돌리는 목록. 빠진 까닭은 정상 턴 뒤에도 옛 값 1이 남아 경보가 풀리지 않는다.
+  reasons("olive_turns가 0으로 두는 까닭", [...(/^\. = \{([^}]*)\}$/m.exec(transforms.olive_turns?.source ?? "")?.[1] ?? "").matchAll(/"([a-z_]+)": 0(?=,|$)/g)].map((m) => m[1]));
+  const auth = (transforms.olive_turn_metrics?.metrics ?? []).filter((m) => m.name === "model_auth_failed");
+  reasons("model_auth_failed 지표의 까닭", auth.map((m) => m.tags?.reason ?? ""));
+  for (const m of auth) {
+    const reason = m.tags?.reason ?? "";
+    if (m.field !== reason) bad(`model_auth_failed의 ${reason} 지표가 다른 칸 ${m.field}를 읽는다(${VECTOR_FILE})`);
+    if (m.tags?.kind !== OLIVE_AUTH_KINDS[reason]) bad(`model_auth_failed의 ${reason} 지표는 kind가 ${OLIVE_AUTH_KINDS[reason]}여야 한다(${VECTOR_FILE})`);
   }
 
   // 올리브 경보는 자물쇠를 모두 같은 조건으로 봐야 한다. 하나만 넓으면 CLI가 자물쇠로 인정하지 않는 quota가 경보를 가리거나 정지로 알려진다.
@@ -153,6 +191,15 @@ function checkOliveAlertFixtures(oliveText: string, rawTargets: unknown, vectorT
 }
 
 const KSM_FILE = `${STACK}/kube-state-metrics.yaml`;
+
+// 이름이 갈라지면 가짜 자격 클러스터가 말을 걸 때마다 운다.
+export function checkOliveFakeMark(ksmText: string, namespacesText: string): Violation[] {
+  const out: Violation[] = [];
+  const allowed = /--metric-annotations-allowlist=namespaces=\[([^\]]*)\]/.exec(ksmText)?.[1]?.split(",") ?? [];
+  if (!allowed.includes(OLIVE_FAKE_MARK)) out.push({ rule: "olive-alert-targets", where: KSM_FILE, message: `--metric-annotations-allowlist의 namespaces에 ${OLIVE_FAKE_MARK}가 없다` });
+  if (!namespacesText.split("\n").some((l) => l.trim() === `${OLIVE_FAKE_MARK}: fake`)) out.push({ rule: "olive-alert-targets", where: OLIVE_NAMESPACES_FILE, message: `가짜 자격 표식 ${OLIVE_FAKE_MARK}: fake를 달지 않는다` });
+  return out;
+}
 
 // kube-state-metrics는 --resources의 자원마다 list·watch를 한다. ClusterRole에 그 자원이 없으면 그 자원 지표가 오류 로그만 남기고
 // 조용히 비어 경보가 울리지 않는다. 반대로 --resources에 없는 권한은 쓰이지 않는 권한이다. 두 목록이 같아야 한다.
@@ -194,6 +241,7 @@ export function checkAlerting(): Violation[] {
   }
 
   out.push(...checkKubeStateMetrics(readText(KSM_FILE)));
+  out.push(...checkOliveFakeMark(readText(KSM_FILE), readText(OLIVE_NAMESPACES_FILE)));
 
   // 경보 룰마다 발화를 기대하는 시험이 하나 이상 있어야 한다(비어 있지 않은 exp_alerts). 이름이 겹치면 어느 쪽을 시험했는지 모른다.
   const alerts = new Map<string, string>();
@@ -258,6 +306,7 @@ export function checkAlerting(): Violation[] {
     [["alertname=OliveWorkerSlotStuck", "severity=warning", "olive_self=true"], "telegram"],
     [["alertname=OliveWorkerDetached", "severity=warning", "olive_self=true"], "telegram"],
     [["alertname=OliveWorkerWatchMissing", "severity=warning", "olive_self=true"], "telegram"],
+    [["alertname=OliveModelAuthFailed", "severity=warning", "olive_self=true"], "telegram"],
     // 라벨 값이 다르면 올리브 route에 들지 않는다.
     [["alertname=OliveDownWhileEnabled", "severity=warning", "olive_self=false"], "bot,telegram"],
   ];

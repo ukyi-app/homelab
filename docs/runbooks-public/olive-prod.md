@@ -591,10 +591,42 @@ logs="$(kubectl -n olive-control logs deploy/supervisor)"; grep -E 'assign_input
 ```
 
 M1 전이면 감독 Deployment가 아직 없어 첫 줄이 NotFound로 끝난다. 그때는 이 확인을 3.2 확인 뒤에 한다. 성공 모양: 첫 줄이 새 판 이름, 감독 파드가 병합 뒤 새로 떠 Running, `assign_inputs` 줄의 `accountRevision`이 `true`(판 값이 있다는 뜻이고 판 이름은 로그에 없다). 감독이 0이면 env만 보고, 파드 확인은 3.6 5번이다.
+
+**이어서 새 세션이 열렸는지 본다(읽기).** 판만 바꾸는 PR은 감독 파드만 바꾼다. 새로 뜬 감독은 앞 세션의 끝을 확인하지 못해 그 실행을 `unknown_running`으로 두고, 정지시킨 뒤 새 세션을 연다(olive `src/ledger/restore.ts`의 `step3`, `src/supervisor/dispatch/session-loop.ts`의 `stopCause`). 명령은 5절 "병합한 뒤 확인"의 것이고, **감독이 새로 뜬 뒤의 줄만 센다.** 이 순서로 나온다:
+
+1. 감독: `session_beat` `kind=stopped` `stops=unknown_running:stop_sent`
+2. 감독: `session_beat` `kind=sent`(새 `session_start`)
+3. 제어: `본체의 첫 idle을 봤다`
+4. 본체: `MCP 연결기를 찾았다(pid N)`
+
+- **걸린 시간:** 운영에서 2026-12-25에 정지(09:41:31)부터 새 세션(09:41:44)까지 13초였다. 세션 파드를 바꾸지 않은 PR이었다.
+- **감독이 새로 뜬 뒤 5분 안에 새 세션이 열리지 않을 때만 세션 파드를 새로 띄운다 [쓰기]:** `kubectl -n olive-session delete pod -l app.kubernetes.io/component=session`. Deployment가 새 파드를 만들고, 그 뒤 2~4번 줄을 다시 본다. 그래도 열리지 않으면 5절 "병합한 뒤 확인"의 실패 신호 표를 따른다.
+- **함정: 먼저 지우지 않는다.** 감독이 스스로 여는 중에 지우면 막 열린 세션이 다시 끊긴다.
 6. **철회와 되돌리기:**
    - 옛 토큰은 새 판이 확인된 뒤 관리자가 공급자 쪽에서 철회한다(이 저장소 밖, 방법은 `accounts.md` "삭제(B-17)"). 철회가 관리자의 다른 로그인에 미치는 범위는 미확인이다.
    - **유출이면 먼저 정지한다:** `homelab olive stop on --apply`(5절) 뒤에 철회한다(`accounts.md`).
    - 새 토큰이 인증에 실패하면 2~5번을 새 토큰과 새 판 이름으로 다시 한다. 옛 판 이름으로 되돌리지 않는다. Infisical 원본만 지워서는 끝나지 않는다: Secret은 `deletionPolicy: Retain`이라 마지막 값이 남는다.
+
+**경보 `OliveModelAuthFailed`가 왔을 때**(`platform/observability/stack/vmalert/rules/olive-model.yaml`): 올리브의 마지막 턴이 사람이 손봐야 낫는 까닭으로 끝났다. 말한 사람은 "부탁을 받았어요." 뒤로 아무 글도 받지 못했다. 사용량 한도나 과부하 같은 일시 오류는 이 경보를 울리지도 풀지도 않는다.
+
+- **확인(읽기):** `kubectl -n olive-session logs deploy/session -c body`의 `StopFailure` 줄에 알림 글의 괄호 속 까닭이 있다. 할 일은 까닭마다 다르다(뜻은 [Claude Code 오류 문서](https://code.claude.com/docs/en/errors)를 따랐다. `billing_error`는 2026-12-26에 그 문서에 없었다).
+
+  | 알림 글 | 까닭 | 할 일 |
+  |---|---|---|
+  | 로그인 문제 | `authentication_failed` | 토큰이 끊긴 것으로 보고 위 1~5번을 새 토큰과 새 판으로 한다. **새 토큰으로도 같으면** 계정이나 조직이 더는 활성이 아닐 수 있다. `https://claude.ai/restricted`와 계정·조직의 상태를 본다 |
+  | 로그인 문제 | `oauth_org_not_allowed` | 조직의 구독 로그인이 막혔다. 조직 관리자가 Claude Code 접근을 허용한다(그 설정이 보이지 않으면 Anthropic 지원에 묻는다). 그 뒤는 아래 "고친 뒤"대로 한다. **같은 조직의 새 토큰으로는 낫지 않는다** |
+  | 로그인 문제 | `cloud_credential_error` | Claude Code가 클라우드(AWS·Google Cloud) 자격을 쓰려다 얻지 못했다. 올리브는 구독 토큰만 쓰므로 본체의 환경이나 설정이 바뀌었는지 본다 |
+  | 계정 문제 | `account_on_hold` | 계정이 묶였다. `https://claude.ai/restricted`에서 까닭을 보고 이의를 낸다. **같은 계정으로 다시 로그인하거나 토큰을 바꿔도 풀리지 않는다** |
+  | 계정 문제 | `billing_error` | 구독의 결제 상태를 본다 |
+
+- **까닭이 바뀌면** 옛 까닭의 해소와 새 까닭의 발생이 함께 온다(늦으면 5분 뒤). 옛 까닭이 고쳐졌다는 뜻이 아니라 마지막 턴의 까닭이 달라졌다는 뜻이다.
+- **고친 뒤 새 세션부터 열고, 그다음 말을 한 번 건다.** 실패한 세션은 다음 말을 받지 않아, 그대로 말을 걸면 고쳤어도 답이 없고 경보도 남는다.
+  - **새 판으로 바꿔 5번에서 새 세션이 열린 것을 막 봤으면** 바로 말을 건다.
+  - **판을 바꾸지 않았거나 새 판의 세션도 이미 실패했으면** 세션 파드를 새로 띄운다 [쓰기]: `kubectl -n olive-session delete pod -l app.kubernetes.io/component=session`. 제어의 `본체의 첫 idle을 봤다`를 본 다음 말을 건다. 5번의 "먼저 지우지 않는다"는 감독이 새로 떠 세션을 여는 중일 때의 말이라 여기에는 맞지 않는다.
+  - 턴이 정상으로 끝나야 경보가 풀린다. 답을 받지 못한 말은 다시 해야 한다.
+- **함정: 해소 글이 고쳐졌다는 뜻이 아닐 수 있다.** 새 턴이 없으면 고치지 않아도 24시간 뒤에 풀린다.
+- **함정: 아무도 말을 걸지 않으면 토큰이 끊겨도 이 경보는 울지 않는다.**
+- 시험 클러스터는 판 이름이 `vm-fake-`로 시작하는 동안 울지 않는다.
 
 ## 5. 운영에서 정지 걸기·풀기
 
@@ -648,12 +680,12 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 ```
 
 - **먼저 반영:** `Synced`, revision 둘이 모두 이 PR의 병합 커밋(또는 그 뒤의 main 커밋), `Succeeded`. **함정: 병합 직후의 `Synced`는 옛 커밋 기준이다.**
-- **감독:** 반영 뒤의 줄에 `session_beat` `kind=stopped` `stops=broken_report:stop_sent`, 이어 `kind=sent`(새 `session_start`). **반영 전의 `kind=sent`는 세지 않는다.**
+- **감독:** 반영 뒤의 줄에 `session_beat` `kind=stopped` `stops=broken_report:stop_sent`, 이어 `kind=sent`(새 `session_start`). **감독 파드까지 바꾸는 PR이면 `stops=unknown_running:stop_sent`가 보통이다**(까닭은 4절 5번). **반영 전의 `kind=sent`는 세지 않는다.**
 - **제어:** `본체의 첫 idle을 봤다`.
 - **본체:** `MCP 연결기를 찾았다(pid N)`.
 - **놀라지 않아도 되는 것:** 세션 컨테이너 둘의 재시작이 각각 2번. 감독 파드까지 바꾼 PR이면 감독의 스스로 재시작(코드 99) 1번. 감독 로그의 `clock_unsettled`는 정리마다 한 줄씩(네 줄) 나올 수 있다: 감독이 뜰 때 장부의 마지막 기록이 한 시간보다 오래됐다는 뜻이고, 한 시간 동안 지우기를 미룬다. 대화가 한 시간 넘게 없던 때의 배포에서는 늘 나온다. **감독이 두 번째로 뜬 뒤에도 나오면 노드의 시계부터 본다.**
 - **함정: 셋이 모두 정상이어도 모델 인증은 확인되지 않는다.** 2026-12-26 #1730 뒤에 첫 idle까지 정상이었지만 확인 말에는 답이 없었다(모델 인증 실패). 확인 말을 하나 보내 답이 오는 것까지 본다.
-- **`--previous`에 기대지 않는다.** 2026-12-24 파드 삭제 때 `kubectl logs --previous`는 "not found"였고, 새 제어의 `깨짐(main_exited)으로 보고한다` 줄은 보지 못했다. 보고가 갔는지는 감독의 `broken_report` 줄로 본다.
+- **`--previous`에 기대지 않는다.** 2026-12-24 파드 삭제 때 `kubectl logs --previous`는 "not found"였고, 새 제어의 `깨짐(main_exited)으로 보고한다` 줄은 보지 못했다. 보고가 갔는지는 감독의 `broken_report` 줄로 본다(감독 파드까지 바꾼 PR이면 이 줄이 없어도 정상이다).
 
 | 실패 신호 | 할 일 |
 |---|---|

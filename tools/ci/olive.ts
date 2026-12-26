@@ -40,7 +40,7 @@ const REPLICAS_POINTER = ["/spec/replicas"];
 // 계약의 판이 바뀌면 함께 고친다.
 const TARGET_OPTIONAL_KEYS = ["roles", "role"];
 const V1_ROLES = new Set(["diagnosis", "isolated_reader", "code_author", "pr_review", "memory_curator"]);
-export const OLIVE_RULES = ["olive-targets", "olive-replicas", "olive-chart-targets", "olive-owner", "olive-ignore-differences", "olive-isolation", "olive-executor-store", "olive-executor-split", "olive-executor-key", "olive-supervisor-env"];
+export const OLIVE_RULES = ["olive-targets", "olive-replicas", "olive-chart-targets", "olive-owner", "olive-ignore-differences", "olive-isolation", "olive-executor-store", "olive-executor-split", "olive-executor-key", "olive-supervisor-env", "olive-fake-mark"];
 
 // 격리 검사를 다른 검사에 맡기는 실행 네임스페이스. sandbox는 작업자 보안 예외까지 아는 policy.ts checkSandbox가 본다.
 // 여기 없는 대상 ns는 누가 선언하든(뒤 티켓이 다른 차트에 선언해도) 올리브 격리 검사를 받는다.
@@ -1264,7 +1264,10 @@ export function checkOliveTargets(input: OliveInput): Violation[] {
 //   두 클러스터가 같은 판 이름을 쓰지 않는다: 같은 이름이면 서로 다른 토큰이 같은 자격 참조로 실린다(한 번 쓴 이름을 다시 쓰지 않는 규칙,
 //     docs/runbooks-public/olive-prod.md 4절. 지난 이름의 재사용은 Git 이력이라 여기서 보지 않는다).
 //   지금 root 렌더(REAL)의 olive Application이 받은 supervisor.account.revision이 그 클러스터 값과 같다(root가 넘기는지).
+//   vm 밖의 클러스터는 FAKE_REVISION_PREFIX로 시작하는 판을 쓰지 않는다: 차트(templates/namespaces.yaml)가 그 이름을 가짜 자격으로 읽어
+//     경보 OliveModelAuthFailed를 끈다.
 const ACCOUNT_REVISION_RULE = "olive-account-revision";
+const FAKE_REVISION_PREFIX = "vm-fake-";
 export function checkAccountRevision(
   docs: Doc[],
   clusters: string[],
@@ -1282,6 +1285,7 @@ export function checkAccountRevision(
     if (v !== undefined && !(isString(v) && (v === "" || POLICY_REVISION.test(v)))) push(file, `cluster.olive.accountRevision(${show(v)})이 계약 v1 revision 꼴의 글이 아니다`);
     const name = isString(v) && v !== "" ? v : undefined;
     if (getPath(clusterValues[c], "cluster.olive.enabled") === true && name === undefined) push(file, `올리브를 켠 클러스터 ${c}에 자격 판 cluster.olive.accountRevision이 없다(지금 ${show(v)}). 판 없이 뜬 감독은 새 실행을 시작하지 않는다`);
+    if (c !== "vm" && name?.startsWith(FAKE_REVISION_PREFIX)) push(file, `${c}의 자격 판 ${JSON.stringify(name)}은 가짜 자격의 이름(${FAKE_REVISION_PREFIX})이다. 이 이름이면 경보 OliveModelAuthFailed가 울지 않는다`);
     if (name !== undefined) named.set(name, [...(named.get(name) ?? []), c]);
     const apps = deployersOf(argoApps(expand(docs).filter((d) => deployedDoc(d) && sourceOf(d.origin).cluster === c)), c, OLIVE_CHART);
     for (const a of apps) {
@@ -1292,6 +1296,48 @@ export function checkAccountRevision(
   }
   for (const [name, cs] of named) if (cs.length > 1) push(cs.map((c) => `platform/root/values-${c}.yaml`).join(", "), `클러스터 ${cs.join("·")}가 같은 자격 판 ${JSON.stringify(name)}을 쓴다. 판은 클러스터마다 그 토큰에만 쓰는 이름이다`);
   return out;
+}
+
+// 가짜 자격 표식. 경보 OliveModelAuthFailed는 이 표식이 세션 네임스페이스에 있는 클러스터에서 울지 않는다. 진짜 자격을 쓰는 클러스터에 붙으면
+// 경보가 늘 조용하고, 가짜 자격 클러스터에서 빠지면 말을 걸 때마다 운다. 붙이는 조건은 차트(templates/namespaces.yaml)에 있어 FAKE_REVISION_PREFIX와
+// 따로 바뀔 수 있으므로 글자가 아니라 렌더 결과를 본다: 배포 렌더의 세션 네임스페이스에 표식이 있는 것은 시험 클러스터의 olive 차트가
+// FAKE_REVISION_PREFIX로 시작하는 판을 받았을 때뿐이다. 시험 클러스터가 진짜 자격의 판을 쓰는 동안은 표식이 없어야 맞다.
+export const OLIVE_FAKE_MARK = "homelab.ukyi.app/olive-model-credential";
+const FAKE_MARK_RULE = "olive-fake-mark";
+function checkFakeMark(targets: Target[], deployed: Record<string, Doc[]>): Violation[] {
+  const out: Violation[] = [];
+  const sessionNs = new Set(targets.filter((t) => t.kind === SESSION_KIND).map((t) => t.namespace));
+  for (const [variant, docs] of Object.entries(deployed)) {
+    for (const d of expand(docs)) {
+      if (d.obj.kind !== "Namespace" || !sessionNs.has(d.obj.metadata?.name)) continue;
+      const { cluster, path } = sourceOf(d.origin);
+      if (cluster === undefined) continue;
+      let want: string | undefined;
+      if (path === OLIVE_CHART && OLIVE_TEST_CLUSTERS.includes(cluster)) {
+        const get = clusterValues(cluster, deployed, variant);
+        // 소유 Application이 없으면 판을 읽지 못한다. 그 누락은 olive-ignore-differences가 낸다.
+        if (get === undefined) continue;
+        if (String(get("supervisor.account.revision") ?? "").startsWith(FAKE_REVISION_PREFIX)) want = "fake";
+      }
+      const got = d.obj.metadata?.annotations?.[OLIVE_FAKE_MARK];
+      if (got === want) continue;
+      const why = want === undefined ? "이 클러스터의 자격은 가짜가 아니므로 표식이 없어야 한다. 있으면 경보 OliveModelAuthFailed가 울지 않는다" : `판이 ${FAKE_REVISION_PREFIX}로 시작하므로 ${want}여야 한다. 없으면 말을 걸 때마다 경보가 운다`;
+      out.push({ rule: FAKE_MARK_RULE, where: `${variant} ${d.origin} Namespace/${d.obj.metadata?.name}`, message: `가짜 자격 표식 ${OLIVE_FAKE_MARK}가 ${show(got)}다. ${why}` });
+    }
+  }
+  return out;
+}
+
+// 시험 클러스터의 판을 바꿔 차트를 다시 렌더한다. 표식은 가짜 자격의 판에만 붙고, 진짜 자격의 판으로 바꾼 PR을 checkFakeMark가 막지 않아야 한다.
+// 값 파일의 지금 판이 어느 쪽이든 두 경우를 모두 본다.
+function fakeMarkTests(base: OliveInput): string[] {
+  const bad: string[] = [];
+  for (const accountRevision of ["vm-fake-ci", "vm-real-ci"]) {
+    const r = renderAll({ clusterOverlay: { vm: { cluster: { olive: { accountRevision } } } } });
+    const got = [...r.violations, ...checkFakeMark(targetList(base.targets), { [REAL]: r.docs })];
+    if (got.length > 0) bad.push(`vm의 판 ${accountRevision}: 위반이 없어야 한다: ${got.map(fmt).join("; ")}`);
+  }
+  return bad;
 }
 
 // checkAccountRevision의 사례. 값 파일 자리는 합성 값으로 직접 부르고(렌더 없음), 배선은 지금 root 렌더의 olive Application을 고쳐 본다.
@@ -1310,6 +1356,8 @@ function accountRevisionTests(base: OliveInput): string[] {
   expectHits("켠 vm에만 판", checkAccountRevision([], clusters, chart, ok), []);
   expectHits("두 클러스터가 다른 판", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "prod-a" }, { enabled: true, accountRevision: "vm-a" })), []);
   expectHits("두 클러스터가 같은 판", checkAccountRevision([], clusters, chart, files({ enabled: false, accountRevision: "vm-a" }, { enabled: true, accountRevision: "vm-a" })), ['클러스터 prod·vm가 같은 자격 판 "vm-a"을 쓴다']);
+  expectHits("운영에 가짜 자격의 이름", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "vm-fake-9" }, { enabled: true, accountRevision: "vm-a" })), ['prod의 자격 판 "vm-fake-9"은 가짜 자격의 이름']);
+  expectHits("vm에 가짜 자격의 이름", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "prod-a" }, { enabled: true, accountRevision: "vm-fake-9" })), []);
   expectHits("켠 클러스터의 빈 판", checkAccountRevision([], clusters, chart, files({ enabled: false }, { enabled: true, accountRevision: "" })), ["올리브를 켠 클러스터 vm에 자격 판"]);
   expectHits("켠 클러스터에 판 칸 없음", checkAccountRevision([], clusters, chart, files({ enabled: false }, { enabled: true })), ["올리브를 켠 클러스터 vm에 자격 판"]);
   expectHits("운영을 켜며 판 없음", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "" }, { enabled: true, accountRevision: "vm-a" })), ["올리브를 켠 클러스터 prod에 자격 판"]);
@@ -4452,6 +4500,7 @@ function oliveChecks(input: OliveInput): Violation[] {
     ...checkLedgerCopy(targets, input.charts, input.deployed, input.keySwitch),
     ...checkObservationRelay(targets, input.charts, input.deployed),
     ...checkDiagnosis(targets, input.charts, input.deployed),
+    ...checkFakeMark(targets, input.deployed),
     ...checkDeployed(targets, input.deployed),
     ...checkIgnoreDifferences(targets, input.deployed),
     ...checkOliveIsolation(forcedApps, input.targets, input.host),
@@ -8119,6 +8168,7 @@ export function checkOliveFixtures(base: OliveInput): Violation[] {
   for (const m of clusterEnableTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts clusterEnableTests", message: m });
   for (const m of clusterWiringTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts clusterWiringTests", message: m });
   for (const m of accountRevisionTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts accountRevisionTests", message: m });
+  for (const m of fakeMarkTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts fakeMarkTests", message: m });
   for (const m of workerExecutorTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts workerExecutorTests", message: m });
   for (const m of workerSwitchValueTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts workerSwitchValueTests", message: m });
   for (const m of imageOverrideTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts imageOverrideTests", message: m });
