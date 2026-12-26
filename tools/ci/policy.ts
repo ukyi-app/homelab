@@ -4,7 +4,7 @@
 import { type Doc, type Violation, MODEL_RELAY_LANES, SYNC_OPTIONS, effectiveSources, gitFiles, modelRelayOf, modelRelayWorkerLane, podObjectRefs, protectedRes, readText, sameRepo } from "./lib";
 
 // 렌더에 나오는 상류 매니페스트의 예외. Argo CD는 공식 install.yaml을 그대로 쓴다(설계 C.3.3).
-// 이미지는 URL의 버전 태그로 고정되고(digest 아님), 자원 상한이 없고, 빈 Secret 둘을 낸다. 값은 저장소에 없다.
+// 이미지는 install.yaml에 적힌 태그로 받고(digest 아님), 자원 상한이 없고, 빈 Secret 둘을 낸다. 값은 저장소에 없다.
 // 예외는 platform/argocd 렌더 안의 알려진 상류 리소스와 상류 이미지에만 건다. 같은 kustomization에 로컬 워크로드를
 // 더하거나 patch로 이미지를 바꾸면 예외가 적용되지 않는다.
 const UPSTREAM_ARGOCD_ORIGIN = /:platform\/argocd$/;

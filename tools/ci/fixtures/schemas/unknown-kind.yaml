@@ -1,0 +1,7 @@
+# expect: fail
+# match: could not find schema for Sample
+# 묶음에 스키마가 없는 kind. 건너뛰거나 통과시키지 않고 실패로 둔다.
+apiVersion: example.com/v1
+kind: Sample
+metadata:
+  name: schema-missing

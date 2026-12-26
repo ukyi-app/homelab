@@ -1,0 +1,7 @@
+# 태그와 브랜치 주소의 원격 base. 묶음에 있어도 실패해야 한다(tools/ci/main.ts "schema fixtures"가 두 주소를 묶음에 넣고 build한다).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - https://raw.githubusercontent.com/example/tag/v0.0.1/install.yaml
+bases:
+  - https://raw.githubusercontent.com/example/branch/main/install.yaml

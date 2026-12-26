@@ -19,15 +19,17 @@ import { checkModelHostValues, checkModelRelay, checkModelRelayFixtures } from "
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
 import { FRONT_SWITCHES_OFF, checkOliveFixtures, checkOliveIsolation, checkOliveTargets, frontDoorLive, oliveInput, renderFrontDoorText, renderedValueFiles } from "./olive";
 import { checkAll, checkAppNames, checkAppsetGuard, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, imageMarkers, readTailnetPolicy, renovateDocker } from "./policy";
-import { appKeysError, helmTemplate, kubeconform, loadValues, parseRendered, pathAtRevision, renderAll } from "./render";
+import { appKeysError, helmTemplate, kubeconform, kustomizeBuild, loadValues, parseRendered, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
+import { checkUpstreamCases, useUpstreamFiles } from "./upstream";
+import { checkUpstreamOrigin, checkUpstreamOriginCases } from "./upstream-origin";
 import { HELM_YAML_FILES, type Reader, type YamlFile, checkValuesYaml, yamlDiffs } from "./values-yaml";
 import { FRONT_RAW, FRONT_RAW_CLUSTERS, FRONT_RAW_ENV_CM, FRONT_RAW_SC, checkVolumes, claimMountErrors } from "./volume";
 import { RULES, checkActionFile, checkBunPins, checkWorkflow, checkWorkflows } from "./workflow-guard";
 import { type Facts, evaluate } from "../deploy-merge/conditions";
 
 // needsDeps: npm 패키지(node_modules)가 있어야 도는 단계. NPM_DEPS 단계가 먼저 한 번 받는다.
-type Step = { name: string; run: () => Violation[]; needsDeps?: boolean };
+type Step = { name: string; run: () => Violation[] | Promise<Violation[]>; needsDeps?: boolean };
 const NPM_DEPS = "npm deps";
 
 function tool(rule: string, cmd: string[], env?: Record<string, string | undefined>): Violation[] {
@@ -698,6 +700,54 @@ const steps: Step[] = [
     },
   },
   {
+    name: "schema fixtures",
+    // 위 단계의 스키마 검사가 틀린 매니페스트와 스키마 없는 kind를 거절하는지(tools/ci/fixtures/schemas/*.yaml), 저장소의 업스트림 묶음이
+    // 목록과 어긋나거나 원격 base가 묶음에 없거나 커밋 SHA로 고정되지 않으면 멈추는지(tools/ci/upstream.ts).
+    run: () => {
+      const out = checkUpstreamCases();
+      const remote = "tools/ci/fixtures/schemas/remote-base";
+      const built = kustomizeBuild(remote);
+      if (built.ok || !built.out.startsWith("원격 base가 업스트림 묶음에 없다")) out.push({ rule: "fixture", where: remote, message: `묶음에 없는 원격 base를 거절하지 않았다: ${built.ok ? "통과" : built.out}` });
+      const unpinned = "tools/ci/fixtures/schemas/remote-base-unpinned";
+      const configMap = (name: string) => `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ${name}\n`;
+      useUpstreamFiles({ "example/tag/v0.0.1/install.yaml": configMap("tag"), "example/branch/main/install.yaml": configMap("branch") });
+      const loose = kustomizeBuild(unpinned);
+      useUpstreamFiles(undefined);
+      const refusal = "저장소에 없는 base가 커밋 SHA로 고정한 주소도 아니다: https://raw.githubusercontent.com/example/tag/v0.0.1/install.yaml, https://raw.githubusercontent.com/example/branch/main/install.yaml ";
+      if (loose.ok || !loose.out.startsWith(refusal)) out.push({ rule: "fixture", where: unpinned, message: `커밋 SHA가 아닌 원격 base를 거절하지 않았다: ${loose.ok ? "통과" : loose.out}` });
+      const files = gitFiles(":(glob)tools/ci/fixtures/schemas/*.yaml");
+      const got = kubeconform(files.map((f) => ({ origin: f, text: readText(f) })));
+      const expects = { pass: 0, fail: 0 };
+      for (const f of files) {
+        const text = readText(f);
+        const expect = header(text, "expect");
+        const match = header(text, "match");
+        if ((expect !== "pass" && expect !== "fail") || (expect === "fail") !== (match !== undefined)) {
+          out.push({ rule: "fixture", where: f, message: "머리 주석 # expect: pass 또는 # expect: fail과 # match:(기대 오류 문구 일부)가 필요하다" });
+          continue;
+        }
+        expects[expect]++;
+        const mine = got.filter((v) => v.where.startsWith(`${f} `)).map((v) => v.message);
+        const ok = match === undefined ? mine.length === 0 : mine.length === 1 && mine[0].includes(match);
+        if (!ok) out.push({ rule: "fixture", where: f, message: `기대 ${match ?? "통과"}, 결과 ${mine.join("; ") || "통과"}` });
+      }
+      // 리소스가 아닌 실패(묶음을 읽지 못함, 출력을 읽지 못함)는 어느 fixture에도 걸리지 않으므로 그대로 올린다.
+      out.push(...got.filter((v) => !files.some((f) => v.where.startsWith(`${f} `))));
+      if (expects.pass === 0 || expects.fail === 0) out.push({ rule: "fixture", where: "tools/ci/fixtures/schemas", message: "대조군이나 음성 fixture가 없다" });
+      console.log(`schema fixture ${files.length}개`);
+      return out;
+    },
+  },
+  {
+    name: "upstream origin",
+    // 업스트림 묶음을 바꾼 실행에서만 원본을 받아 대조한다(tools/ci/upstream-origin.ts). 묶음과 목록을 함께 고친 PR은 다른 단계에 걸리지 않는다.
+    run: () => checkUpstreamOrigin(),
+  },
+  {
+    name: "upstream origin fixtures",
+    run: checkUpstreamOriginCases,
+  },
+  {
     name: "cluster ip",
     // 클러스터마다 고정 clusterIP가 겹치지 않는지(tools/ci/cluster-ip.ts). 지금 렌더와, root 구성 요소·올리브 스위치를 모두 켠 렌더를 본다.
     run: () => checkClusterIPRenders(),
@@ -1222,7 +1272,7 @@ const steps: Step[] = [
   },
 ];
 
-function main(): number {
+async function main(): Promise<number> {
   const only = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length) ?? (process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined);
   const wanted = only ? new Set(only.split(",")) : undefined;
   const depsAt = steps.findIndex((s) => s.name === NPM_DEPS);
@@ -1251,7 +1301,7 @@ function main(): number {
     let vs: Violation[];
     try {
       // 받지 못한 채 돌리면 같은 원인이 "Cannot find module"로 단계마다 흩어져 보인다.
-      vs = s.needsDeps && depsFailed ? [{ rule: "npm-deps", where: s.name, message: `${NPM_DEPS} 단계 실패로 건너뛰었다` }] : s.run();
+      vs = s.needsDeps && depsFailed ? [{ rule: "npm-deps", where: s.name, message: `${NPM_DEPS} 단계 실패로 건너뛰었다` }] : await s.run();
     } catch (e) {
       vs = [{ rule: "error", where: s.name, message: (e as Error).message }];
     }
@@ -1270,4 +1320,4 @@ function main(): number {
   return 0;
 }
 
-process.exit(main());
+process.exit(await main());

@@ -1,0 +1,11 @@
+# expect: fail
+# match: at '/spec/schedule': got number, want string
+# CRD 리소스의 타입 오류. 기본 kind 자리에 없는 스키마를 CRD 자리에서 찾아 읽어야 걸린다.
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: schema-crd
+spec:
+  schedule: 5
+  cluster:
+    name: pg
