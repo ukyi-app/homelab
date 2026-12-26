@@ -373,6 +373,8 @@ describe("status", () => {
       ["1 timeout", entryExit(1, "olive admin: 상태 모름: 감독의 답을 받지 못했다(timeout)"), 1, "감독: 답을 받지 못함(timeout)", "homelab olive status --verbose로 대상별 상태를 본다"],
       ["1 ledger_unreadable", entryExit(1, "olive admin: 상태 모름: 감독이 상태를 읽지 못했다(ledger_unreadable)"), 1, "감독: 상태를 읽지 못함(ledger_unreadable)", "homelab olive status --verbose로 대상별 상태를 본다"],
       ["1 busy", entryExit(1, "olive admin: 감독이 요청을 거절했다(busy)"), 1, "감독: 요청 거절(busy)", "homelab olive status --verbose로 대상별 상태를 본다"],
+      ["1 계정 명령의 거절", entryExit(1, "olive admin: 감독이 요청을 거절했다(account_waiting)"), 1, "감독: 관리 진입점이 실패했다(종료 코드 1)", "homelab olive status --verbose로 대상별 상태를 본다"],
+      ["1 주어가 계정", entryExit(1, "olive admin: 계정 모름: 감독의 답을 받지 못했다(timeout)"), 1, "감독: 관리 진입점이 실패했다(종료 코드 1)", "homelab olive status --verbose로 대상별 상태를 본다"],
       ["1 사유 꼴이 다름", entryExit(1, "olive admin: canary-raw-output-7f3a"), 1, "감독: 관리 진입점이 실패했다(종료 코드 1)", "homelab olive status --verbose로 대상별 상태를 본다"],
       ["64 사용법", entryExit(64, "olive admin: 사용법: bun src/main/admin.ts status | test-job"), 1, "감독: 관리 진입점이 요청을 받지 않았다(종료 코드 64, CLI와 감독 이미지의 판이 다를 수 있다)", "homelab olive status --verbose로 대상별 상태를 본다"],
       ["5 모르는 코드", entryExit(5, "olive admin: 감독이 요청을 거절했다(busy)"), 1, "감독: 관리 진입점이 실패했다(종료 코드 5)", "homelab olive status --verbose로 대상별 상태를 본다"],

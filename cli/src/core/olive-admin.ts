@@ -1,13 +1,22 @@
 // 올리브 감독 파드의 고정 관리 진입점 어댑터. 관리자의 Kubernetes 인증으로 kubectl exec해 감독 상태를 읽는 것까지가 결정(D-60)이고,
-// 같은 길로 시험 작업 한 줄을 넣고(D-98·D-101) 관리자 자리 풀기의 읽기·쓰기를 부른다(D-149 ④, D-156). 진입점 argv·schema·응답 칸·stderr 사유 꼴은 감독 쪽(olive
+// 같은 길로 시험 작업 한 줄을 넣고(D-98·D-101) 관리자 자리 풀기(D-149 ④, D-156)와 계정 관리(D-41)의 읽기·쓰기를 부른다. 진입점 argv·schema·응답 칸·stderr 사유 꼴은 감독 쪽(olive
 // src/supervisor/admin/protocol.ts·client.ts)과 같아야 한다. 감독 이미지와 CLI는 따로 배포되므로 모르는 꼴은 해석하지 않는다.
 // exec는 쓰기로 판정되므로(writes.ts) 읽기 문맥은 대상 파드와 표시용 argv만 내고, 실행은 쓰기 문맥에서 한 번만 한다.
-// ns·라벨·Deployment·컨테이너·진입점·schema는 여기 상수다. 명령이 넘기는 것은 동작 이름과 시험 작업의 값 여섯, 자리 풀기 쓰기의 칸뿐이라
+// ns·라벨·Deployment·컨테이너·진입점·schema는 여기 상수다. 명령이 넘기는 것은 동작 이름과 시험 작업의 값 여섯, 자리 풀기 쓰기와 계정 명령의 칸뿐이라
 // 다른 파드나 임의 kubectl 인자로 갈 자리가 없다(값은 꼴을 본 뒤 `--` 뒤에 진입점의 인자로만 들어간다).
 // 작업자 실행기 파드는 읽기(get)만 한다. 명령은 대상 목록의 id만 넘기고 ns·Deployment는 대상 목록에서 꺼낸다. exec는 감독 파드에만 간다.
 // 라벨은 같은 ns의 어느 파드든 붙일 수 있어 신원의 근거가 아니다. 파드 → ReplicaSet → Deployment의 제어 참조를 실제 객체의 UID로 대조한 파드만 대상이다.
 // 진입점의 출력과 kubectl의 stderr 원문은 밖으로 내지 않는다. 오류 문구에는 종료 코드만, 결과에는 닫힌 목록의 사유 낱말만 넣는다.
 import type {
+  OliveAccountAnswer,
+  OliveAccountCall,
+  OliveAccountMethod,
+  OliveAccountOutcome,
+  OliveAccountRef,
+  OliveAccountRow,
+  OliveAccounts,
+  OliveAccountSeat,
+  OliveAccountSeatRow,
   OliveAdminAction,
   OliveAdminExit,
   OliveAdminOutcome,
@@ -34,7 +43,7 @@ import { ExecTimeout, type Exec, type ExecResult } from "./exec";
 import { entries, isArray, jsonParse, jsonStringify } from "./intrinsics";
 import { currentContext, pinned } from "./kube-context";
 import { kubeRead, kubectlArgv } from "./kubectl";
-import { OLIVE_TEST_JOB_FIELDS, oliveTestJobFits } from "./names";
+import { fullMatch, OLIVE_ACCOUNT_NAME, OLIVE_PICK_MAX_MINUTES, OLIVE_TEST_JOB_FIELDS, oliveTestJobFits } from "./names";
 import { POD_UID, oliveRead, oliveWrite } from "./olive";
 import { oliveTargets } from "./olive-targets";
 import { botWrite } from "./podops";
@@ -57,6 +66,8 @@ export const OLIVE_ADMIN_HOLDS_SCHEMA = "olive-holds/v2";
 // 감독 이미지가 v2로 바뀌기 전의 판. 칸 checkingSince가 없다(읽으면 null). 감독 이미지가 모두 v2가 된 뒤에 뺀다.
 export const OLIVE_ADMIN_HOLDS_SCHEMA_V1 = "olive-holds/v1";
 export const OLIVE_ADMIN_RELEASE_SCHEMA = "olive-release/v1";
+export const OLIVE_ADMIN_ACCOUNTS_SCHEMA = "olive-accounts/v1";
+export const OLIVE_ADMIN_ACCOUNT_ACTION_SCHEMA = "olive-account-action/v1";
 // 작업자 실행기 파드의 제어 컨테이너 이름(platform/olive/templates/executor-deployments.yaml). 파드 모양 대조에만 쓴다.
 export const OLIVE_WORKER_CONTAINER = "executor";
 export const OLIVE_ADMIN_MAX_OUTPUT = 4_096;
@@ -88,6 +99,30 @@ const RELEASE_EXPECTED: Record<ReleaseCommand, { outcome: OliveReleaseAnswer["ou
   // 확정 멈춤의 대상은 닫을 때 이미 자리를 놓았다.
   "waive-finalize": { outcome: "waived", released: false },
 };
+// 계정 명령의 칸과 차례(olive protocol.ts ACCOUNT_FIELDS), 쓰기마다 받을 수 있는 결과(ACCOUNT_OUTCOMES), 답의 닫힌 이름들.
+const ACCOUNT_FIELDS: Record<OliveAccountCall["command"], readonly ("account" | "method" | "seat" | "minutes")[]> = {
+  accounts: [],
+  "account-status": ["account"],
+  "account-use": ["account", "method", "seat", "minutes"],
+  "account-auto": ["seat"],
+  "account-unlock": ["account", "method"],
+  "account-resume": ["account", "seat"],
+};
+const ACCOUNT_OUTCOMES = {
+  "account-use": ["picked"],
+  "account-auto": ["pick_cleared", "nothing_to_clear"],
+  "account-unlock": ["unlocked", "nothing_to_unlock"],
+  "account-resume": ["resumed", "nothing_to_resume"],
+} as const;
+const ACCOUNT_METHODS: readonly OliveAccountMethod[] = ["subscription", "api_key"];
+const ACCOUNT_SEATS: readonly OliveAccountSeat[] = ["orchestrator", "diagnosis", "isolated_reader", "code_author", "pr_review", "memory_curator"];
+const ACCOUNT_STATES: readonly OliveAccountRow["state"][] = ["none", "locked", "limited", "spend_limited", "exhausted", "held"];
+const ACCOUNT_CAUSES = ["rate_limit", "usage_limit_reached", "subscription_auth_failed", "api_auth_failed", "workspace_spend_limit", "api_billing_unclear"] as const;
+const ACCOUNT_WAIT_CAUSES = ["access_policy", "subscription_billing"] as const;
+const ACCOUNT_IDLE = ["no_candidate", "all_blocked", "account_waiting"] as const;
+const ACCOUNT_MANUAL: readonly OliveAccountSeatRow["manual"][] = ["none", "used", "blocked", "expired", "refused"];
+// 이보다 큰 epoch ms는 날짜로 바꿀 때 던진다(Date의 끝은 8.64e15).
+const MAX_TIME = 8_000_000_000_000_000;
 // 감독이 받는 요청 한 줄의 상한(olive protocol.ts ADMIN_LIMITS.requestMaxBytes, 줄바꿈 포함).
 const REQUEST_MAX_BYTES = 1_024;
 const RUN_STATES: readonly OliveRunState[] = ["queued", "preparing", "running", "stopping", "checking", "ready_result", "finalized", "not_started", "failed_stopped", "unknown_running", "cleanup_pending"];
@@ -119,10 +154,16 @@ const REASON_WORDS: Record<OliveAdminReason["kind"], readonly string[]> = {
   "no-reply": ["timeout", "closed", "too_long", "malformed", "write_failed", "clock"],
   unknown: ["restore_not_done", "ledger_unreadable", "stop_unrecorded", "clock_unavailable", "out_of_range", "read_threw", "random_unavailable", "write_unknown"],
 };
+// 계정 명령만 받는 거절 낱말. 다른 명령의 답에 오면 사유로 읽지 않는다: 자리 풀기는 읽은 거절을 "적힌 것 없음"으로 단정하므로, 그 명령이 낼 수
+// 없는 낱말까지 읽으면 적혔을 수 있는 쓰기를 적히지 않았다고 말하게 된다.
+const ACCOUNT_REFUSALS: readonly string[] = [
+  "account_unknown", "account_not_registered", "account_disabled", "method_not_allowed", "credits_disabled", "not_in_order", "method_locked", "account_waiting", "clock_behind", "duration_out_of_range", "unlock_subscription_only",
+];
 // 진입점(olive client.ts exitFor)이 0이 아닐 때 stderr에 쓰는 한 줄. 문구가 바뀌면 사유는 null이 되고 종료 코드만으로 말한다.
-// 자리 풀기는 낱말 뒤에 :<detail>이 붙을 수 있다(ledger_refused:<장부의 거절 이름>, write_unknown:<까닭>).
+// 자리 풀기와 계정은 낱말 뒤에 :<detail>이 붙을 수 있다(ledger_refused:<장부의 거절 이름>, write_unknown:<까닭>).
 const REFUSED_LINE = /^olive admin: 감독이 요청을 거절했다\(([a-z_]+)(?::([a-z_]+))?\)$/;
 const UNKNOWN_LINE = /^olive admin: (?:상태|시험 작업|자리 목록|자리 풀기) 모름: ([^()]*)\(([a-z_]+)(?::([a-z_]+))?\)$/;
+const ACCOUNT_UNKNOWN_LINE = /^olive admin: 계정 모름: ([^()]*)\(([a-z_]+)(?::([a-z_]+))?\)$/;
 const UNREACHED_HEAD = "감독에 닿지 못했다";
 const NO_REPLY_HEAD = "감독의 답을 받지 못했다";
 // 진입점의 종료 코드: 0 완료, 1 실패, 3 복원 전(모름), 64 사용법. 3은 restore_not_done만 낸다.
@@ -282,13 +323,14 @@ function remoteCode(r: ExecResult): number | null {
 
 // 사유는 stderr가 진입점의 한 줄과 kubectl의 끝 줄, 꼭 두 줄일 때만 읽는다. 앞에 다른 줄이 있거나 잘렸으면 null이다.
 // 낱말은 그 갈래의 닫힌 목록에 있고 코드와 맞아야 한다(3은 restore_not_done뿐, 나머지는 1).
-function reasonOf(r: ExecResult, code: number): OliveAdminReason | null {
+// account: 계정 명령의 답인가. 주어와 거절 낱말의 목록이 그에 따라 갈린다.
+function reasonOf(r: ExecResult, code: number, account: boolean): OliveAdminReason | null {
   const lines = r.stderr.split("\n");
   if (lines.length !== 2 || lines[1] !== `command terminated with exit code ${code}`) return null;
   const line = lines[0] as string;
   let reason: OliveAdminReason | null = null;
   const refused = REFUSED_LINE.exec(line);
-  const unknown = UNKNOWN_LINE.exec(line);
+  const unknown = (account ? ACCOUNT_UNKNOWN_LINE : UNKNOWN_LINE).exec(line);
   let detail: string | undefined;
   if (refused) {
     reason = { kind: "refused", word: refused[1] as string };
@@ -299,7 +341,8 @@ function reasonOf(r: ExecResult, code: number): OliveAdminReason | null {
     reason = { kind, word: unknown[2] as string };
     detail = unknown[3];
   }
-  if (reason === null || !REASON_WORDS[reason.kind].includes(reason.word)) return null;
+  if (reason === null) return null;
+  if (!REASON_WORDS[reason.kind].includes(reason.word) && !(account && reason.kind === "refused" && ACCOUNT_REFUSALS.includes(reason.word))) return null;
   // detail은 두 자리에서만 닫힌 목록의 값으로 받는다. 그 밖에 붙은 detail은 모르는 꼴이다.
   if (detail !== undefined) {
     const known = (reason.kind === "refused" && reason.word === "ledger_refused" && OLIVE_LEDGER_REFUSALS.includes(detail)) || (reason.kind === "unknown" && reason.word === "write_unknown" && WRITE_UNKNOWN_DETAILS.includes(detail));
@@ -310,7 +353,7 @@ function reasonOf(r: ExecResult, code: number): OliveAdminReason | null {
   return wants === code ? reason : null;
 }
 
-const exitOf = (pod: string, r: ExecResult, code: number): OliveAdminExit => ({ state: "exit", pod, code, reason: reasonOf(r, code) });
+const exitOf = (pod: string, r: ExecResult, code: number, account = false): OliveAdminExit => ({ state: "exit", pod, code, reason: reasonOf(r, code, account) });
 
 const MEMBER = /[ \t\r]*("(?:[^"\\]|\\.)*")[ \t\r]*:[ \t\r]*(?:"(?:[^"\\]|\\.)*"|true|false|0|[1-9][0-9]*)[ \t\r]*([,}])/y;
 
@@ -387,11 +430,13 @@ export function parseTestJob(stdout: string): { outcome: "created" | "existing";
 const WS = /[ \t\r]*/y;
 const STRING = /"(?:[^"\\\u0000-\u001f]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"/y;
 const LITERAL = /true|false|null|0|[1-9][0-9]{0,15}/y;
+// holds·release의 깊이. 계정 목록은 계정마다 waits의 객체가 있어 한 단계 더 깊다.
 const MAX_DEPTH = 4;
+const ACCOUNTS_DEPTH = 5;
 
 // 중첩이 있는 한 줄(holds·release)을 jsonParse 전에 글자로 본다. flatDocument와 같은 까닭이다(같은 키의 앞 값을 버림, 큰 수의 반올림).
-// 받는 문법: 객체·배열(깊이 MAX_DEPTH까지)·문자열·true·false·null·부호 없는 십진 정수(16자리까지). 같은 객체의 같은 키는 거절한다.
-function strictDocument(line: string): boolean {
+// 받는 문법: 객체·배열(깊이 maxDepth까지)·문자열·true·false·null·부호 없는 십진 정수(16자리까지). 같은 객체의 같은 키는 거절한다.
+function strictDocument(line: string, maxDepth: number): boolean {
   let at = 0;
   const skip = () => {
     WS.lastIndex = at;
@@ -409,7 +454,7 @@ function strictDocument(line: string): boolean {
     skip();
     const c = line[at];
     if (c === "{" || c === "[") {
-      if (depth >= MAX_DEPTH) return false;
+      if (depth >= maxDepth) return false;
       const close = c === "{" ? "}" : "]";
       const keys = new Set<string>();
       at++;
@@ -450,14 +495,14 @@ function strictDocument(line: string): boolean {
 }
 
 // 진입점 stdout 한 줄을 글자 검사 뒤 객체로. 꼴이 아니면 원문 없이 던진다.
-function strictLine(stdout: string): any {
+function strictLine(stdout: string, maxDepth: number = MAX_DEPTH): any {
   const fail = () => new Error("감독 관리 진입점 출력이 정해진 꼴이 아니다");
   if (Buffer.byteLength(stdout) > OLIVE_ADMIN_MAX_OUTPUT) throw fail();
   const line = stdout.endsWith("\n") ? stdout.slice(0, -1) : stdout;
   if (line === "" || line.includes("\n")) throw fail();
   let doc: any;
   try {
-    if (!strictDocument(line)) throw fail();
+    if (!strictDocument(line, maxDepth)) throw fail();
     doc = jsonParse(line);
   } catch {
     throw fail();
@@ -555,6 +600,107 @@ function releaseArgs(call: unknown): string[] {
   return [command, ...names.map((name) => values[name] as string)];
 }
 
+const isTime = (v: unknown): v is number => isInt(v, 1) && v <= MAX_TIME;
+const isTimeOrNull = (v: unknown): v is number | null => v === null || isTime(v);
+const nullOr = <T extends string>(v: unknown, list: readonly T[]): v is T | null => v === null || oneOf(v, list);
+const isAccountName = (v: unknown): v is string => typeof v === "string" && fullMatch(OLIVE_ACCOUNT_NAME, v);
+const isAccountRef = (doc: any): doc is OliveAccountRef => isAccountName(doc.account) && oneOf(doc.method, ACCOUNT_METHODS);
+
+// 계정 목록 한 줄(olive-accounts/v1). 칸·꼴은 olive protocol.ts accountsOf와 같다. 정해진 칸만 타입 있는 값으로 옮긴다.
+export function parseAccounts(stdout: string): OliveAccounts {
+  const fail = () => new Error("감독 관리 진입점 출력이 정해진 꼴이 아니다");
+  const doc = strictLine(stdout, ACCOUNTS_DEPTH);
+  if (!exactKeys(doc, ["schema", "at", "source", "switching", "creditsEnabled", "accounts", "seats", "omitted"]) || doc.schema !== OLIVE_ADMIN_ACCOUNTS_SCHEMA) throw fail();
+  if (!isTime(doc.at) || !oneOf(doc.source, ["fixed", "file"] as const) || typeof doc.switching !== "boolean" || typeof doc.creditsEnabled !== "boolean") throw fail();
+  if (!isInt(doc.omitted, 0) || !isArray(doc.accounts) || !isArray(doc.seats)) throw fail();
+  const accounts: OliveAccountRow[] = doc.accounts.map((row: any) => {
+    if (!exactKeys(row, ["account", "method", "registered", "enabled", "state", "cause", "seenAt", "recheckAt", "lastSuccessAt", "waits"]) || !isAccountRef(row)) throw fail();
+    const { registered, enabled, state, cause, seenAt, recheckAt, lastSuccessAt, waits } = row as any;
+    if (typeof registered !== "boolean" || typeof enabled !== "boolean" || !oneOf(state, ACCOUNT_STATES) || !nullOr(cause, ACCOUNT_CAUSES)) throw fail();
+    if (!isTimeOrNull(seenAt) || !isTimeOrNull(recheckAt) || !isTimeOrNull(lastSuccessAt) || !isArray(waits)) throw fail();
+    return {
+      account: row.account,
+      method: row.method,
+      registered,
+      enabled,
+      state,
+      cause,
+      seenAt,
+      recheckAt,
+      lastSuccessAt,
+      waits: waits.map((wait: any) => {
+        if (!exactKeys(wait, ["seat", "cause", "since"]) || !oneOf(wait.seat, ACCOUNT_SEATS) || !oneOf(wait.cause, ACCOUNT_WAIT_CAUSES) || !isTime(wait.since)) throw fail();
+        return { seat: wait.seat, cause: wait.cause, since: wait.since };
+      }),
+    };
+  });
+  const seats: OliveAccountSeatRow[] = doc.seats.map((row: any) => {
+    if (!exactKeys(row, ["seat", "next", "idle", "manual", "pick"]) || !oneOf(row.seat, ACCOUNT_SEATS) || !nullOr(row.idle, ACCOUNT_IDLE) || !oneOf(row.manual, ACCOUNT_MANUAL)) throw fail();
+    const { next, pick } = row;
+    if ((next === null) !== (row.idle !== null)) throw fail();
+    if (next !== null && !(exactKeys(next, ["account", "method"]) && isAccountRef(next))) throw fail();
+    if (pick !== null && !(exactKeys(pick, ["account", "method", "pickedAt", "until"]) && isTime(pick.pickedAt) && isTime(pick.until) && pick.until > pick.pickedAt && isAccountRef(pick))) throw fail();
+    return {
+      seat: row.seat,
+      next: next === null ? null : { account: next.account, method: next.method },
+      idle: row.idle,
+      manual: row.manual,
+      pick: pick === null ? null : { account: pick.account, method: pick.method, pickedAt: pick.pickedAt, until: pick.until },
+    };
+  });
+  return { at: doc.at, source: doc.source, switching: doc.switching, creditsEnabled: doc.creditsEnabled, accounts, seats, omitted: doc.omitted };
+}
+
+// 계정 쓰기 한 줄(olive-account-action/v1).
+export function parseAccountAction(stdout: string): OliveAccountAnswer {
+  const fail = () => new Error("감독 관리 진입점 출력이 정해진 꼴이 아니다");
+  const doc = strictLine(stdout);
+  if (!exactKeys(doc, ["schema", "outcome", "account", "method", "seat", "until", "effect", "switching"]) || doc.schema !== OLIVE_ADMIN_ACCOUNT_ACTION_SCHEMA) throw fail();
+  const { outcome, account, method, seat, until, effect, switching } = doc;
+  if (!oneOf(outcome, Object.values(ACCOUNT_OUTCOMES).flat()) || !(account === null || isAccountName(account)) || !nullOr(method, ACCOUNT_METHODS) || !nullOr(seat, ACCOUNT_SEATS)) throw fail();
+  if (!isTimeOrNull(until) || !nullOr(effect, ["used", "blocked"] as const) || typeof switching !== "boolean") throw fail();
+  if ((outcome === "picked") !== (until !== null) || (until === null) !== (effect === null)) throw fail();
+  return { outcome, account, method, seat, until, effect, switching };
+}
+
+// 계정 명령의 진입점 인자(명령 이름 + ACCOUNT_FIELDS 차례의 값). releaseArgs와 같은 까닭으로 여기서도 꼴을 보고, 값은 되찍지 않는다.
+function accountArgs(call: unknown): string[] {
+  const fail = () => new Error("계정 명령의 값이 정해진 꼴이 아니다");
+  if (typeof call !== "object" || call === null) throw fail();
+  const c = call as Record<string, unknown>;
+  const command = Object.hasOwn(c, "command") ? c.command : undefined;
+  if (typeof command !== "string" || !Object.hasOwn(ACCOUNT_FIELDS, command)) throw fail();
+  const values = ACCOUNT_FIELDS[command as OliveAccountCall["command"]].map((name) => {
+    const v = Object.hasOwn(c, name) ? c[name] : undefined;
+    if (name === "minutes") {
+      if (!isInt(v, 1) || v > OLIVE_PICK_MAX_MINUTES) throw fail();
+      return String(v);
+    }
+    const fits = name === "account" ? isAccountName(v) : name === "seat" ? oneOf(v, ACCOUNT_SEATS) : oneOf(v, ACCOUNT_METHODS) && (command !== "account-unlock" || v === "subscription");
+    if (!fits) throw fail();
+    return v as string;
+  });
+  return [command, ...values];
+}
+
+// 받은 답을 보낸 요청과 대조해 결과로 옮긴다(olive client.ts matchesAccount의 대조에 기다림 풀기의 방식을 더했다). 꼴이 다르거나 맞지 않으면 null이다.
+function accountAnswer(call: OliveAccountCall, pod: string, stdout: string): OliveAccountOutcome | null {
+  try {
+    if (call.command === "accounts" || call.command === "account-status") {
+      const accounts = parseAccounts(stdout);
+      return call.command === "accounts" || accounts.accounts.every((row) => row.account === call.account) ? { state: "listed", pod, accounts } : null;
+    }
+    const answer = parseAccountAction(stdout);
+    const asked = call as Record<string, unknown>;
+    const same = (["account", "method", "seat"] as const).every((name) => !Object.hasOwn(asked, name) || asked[name] === answer[name]);
+    // 기다림 풀기의 요청에는 방식 칸이 없고 감독은 구독의 기다림만 푼다. 다른 방식의 답은 이 요청의 답이 아니다.
+    if (call.command === "account-resume" && answer.method !== "subscription") return null;
+    return same && oneOf(answer.outcome, ACCOUNT_OUTCOMES[call.command]) ? { state: "written", pod, answer } : null;
+  } catch {
+    return null;
+  }
+}
+
 const K8S_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 
 // 작업자 실행기 대상 하나(대상 목록의 kind executor 줄). 명령이 넘긴 id 밖의 ns·Deployment로 갈 자리가 없다.
@@ -614,15 +760,16 @@ function findWorkerPod(exec: Exec, targetId: unknown): OliveWorkerPod {
   return { state: "ready", name: pod.metadata.name, uid: pod.metadata.uid, createdAt: Math.floor(created / 1000) * 1000 };
 }
 
-function targetOf(readExec: Exec, action: OliveAdminAction, job: unknown): OliveSupervisorTarget {
-  const args = entryArgs(action, job);
+function targetWith(readExec: Exec, args: string[]): OliveSupervisorTarget {
   const found = findPod(readExec);
   return found.state === "ready" ? { ...found, argv: adminArgv(found.pod, args) } : found;
 }
+const targetOf = (readExec: Exec, action: OliveAdminAction, job: unknown) => targetWith(readExec, entryArgs(action, job));
 
 export function oliveAdminRead(readExec: Exec): OliveAdminRead {
   return {
     target: (action: OliveAdminAction, job?: OliveTestJob) => targetOf(readExec, action, job),
+    accountTarget: (call: OliveAccountCall) => targetWith(readExec, accountArgs(call)),
     workerPod: (targetId: string) => findWorkerPod(readExec, targetId),
     pin() {
       const context = currentContext(readExec);
@@ -648,6 +795,10 @@ export function oliveAdminWrite(exec: Exec, readExec: Exec, alive: () => void): 
     target(action: OliveAdminAction, job?: OliveTestJob) {
       alive();
       return targetOf(readExec, action, job);
+    },
+    accountTarget(call: OliveAccountCall) {
+      alive();
+      return targetWith(readExec, accountArgs(call));
     },
     workerPod(targetId: string) {
       alive();
@@ -739,6 +890,20 @@ export function oliveAdminWrite(exec: Exec, readExec: Exec, alive: () => void): 
       } catch {
         return { state: "unknown", pod: target.pod };
       }
+    },
+    // 던지는 경우와 unknown의 뜻은 release와 같다. 보기의 unknown은 읽지 못한 것이다.
+    account(call: OliveAccountCall): OliveAccountOutcome {
+      alive();
+      const args = accountArgs(call);
+      const target = findPod(readExec);
+      if (target.state !== "ready") return { state: "no-target", target };
+      // 함정: kubectl exec에는 UID 조건이 없어 대조와 실행 사이에 같은 이름의 파드로 바뀌는 경쟁은 남는다.
+      const r = exec(adminArgv(target.pod, args), { timeoutMs: EXEC_TIMEOUT_MS });
+      if (timedOut(r)) return { state: "unknown", pod: target.pod };
+      const code = remoteCode(r);
+      if (code !== null) return exitOf(target.pod, r, code, true);
+      const answered = r.code === 0 ? accountAnswer(call, target.pod, r.stdout) : null;
+      return answered ?? { state: "unknown", pod: target.pod };
     },
   };
 }

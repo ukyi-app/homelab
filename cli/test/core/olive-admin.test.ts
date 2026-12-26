@@ -107,9 +107,11 @@ describe("감독 관리 진입점 argv", () => {
     // workerPod는 대상 목록의 id만 받고 get만 한다(olive-admin-release.test.ts).
     const { ctx } = testCtx("plan", owned(list(pod())));
     // pin은 인자가 없고, 고정한 어댑터도 같은 이름의 함수만 낸다(문맥만 붙인다).
-    expect(Object.keys(ctx.oliveAdmin)).toEqual(["target", "workerPod", "pin"]);
+    expect(Object.keys(ctx.oliveAdmin)).toEqual(["target", "accountTarget", "workerPod", "pin"]);
     const found = (ctx.oliveAdmin.target as any)("status", "session-0", { ns: "olive-session", container: "hc", argv: ["sh"] });
     expect(found).toEqual(READY);
+    const account = (ctx.oliveAdmin.accountTarget as any)({ command: "accounts", ns: "olive-session", pod: "session-0", container: "hc" }, "session-0", { ns: "olive-session", argv: ["sh"] });
+    expect(account).toEqual({ ...READY, argv: [...READY.argv.slice(0, -1), "accounts"] });
     // 상수가 차트의 감독 Deployment와 같다.
     const template = readFileSync(join(REPO, "platform/olive/templates/supervisor-deployment.yaml"), "utf8");
     expect(template).toContain(`- name: ${OLIVE_ADMIN_CONTAINER}\n`);
