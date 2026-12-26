@@ -25,6 +25,7 @@ import githubPlan from "./commands/github-plan";
 import githubApply from "./commands/github-apply";
 import githubVerify from "./commands/github-verify";
 import bot from "./commands/bot";
+import botAutoDiagnosis from "./commands/bot-auto-diagnosis";
 import botAccountAdd from "./commands/bot-account-add";
 import botAccountUse from "./commands/bot-account-use";
 import botAccountList from "./commands/bot-account-list";
@@ -44,7 +45,7 @@ export const SECTIONS: Section[] = [
   { title: "시크릿·비밀번호", commands: [secretSet, secretSync, rotateDb, rotateCache] },
   { title: "복원", commands: [restoreDb, restoreCheck, restoreCache] },
   { title: "GitHub 설정", commands: [githubPlan, githubVerify, githubApply] },
-  { title: "봇", commands: [bot, botAccountAdd, botAccountUse, botAccountList, olive, oliveLedgerInit, oliveTestJob, oliveRelease] },
+  { title: "봇", commands: [bot, botAutoDiagnosis, botAccountAdd, botAccountUse, botAccountList, olive, oliveLedgerInit, oliveTestJob, oliveRelease] },
 ];
 
 export const REGISTRY: CommandSpec[] = SECTIONS.flatMap((s) => s.commands);
