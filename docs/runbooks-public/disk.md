@@ -87,11 +87,17 @@ sort_desc(homelab_disk_group_bytes - homelab_disk_group_bytes offset 1d) / 1024^
 # 지금 크기(GiB)
 sort_desc(homelab_disk_group_bytes) / 1024^3
 
-# 위 값을 믿어도 되나. 차례로: 잰 지 몇 시간 됐나(7을 넘으면 타이머가 멈췄다), 끝까지 못 잰 묶음, 폴더가 없는 묶음
+# 어제는 없다가 오늘 생긴 묶음
+(homelab_disk_group_present == 1) and (homelab_disk_group_present offset 1d == 0)
+
+# 위 값을 믿어도 되나. 차례로: 잰 지 몇 시간 됐나, 끝까지 못 잰 묶음, 루트 디스크에 폴더가 없는 묶음
 (time() - homelab_disk_group_measured_timestamp_seconds) / 3600
 homelab_disk_group_success == 0
 homelab_disk_group_present == 0
 ```
+
+- **첫 질의는 어제와 오늘 모두 잰 묶음만 견준다.** 어제 없던 묶음은 오늘 가장 커도 나오지 않으니 "오늘 생긴 묶음" 질의를 함께 본다. 어제 재지 못했거나 어제가 설치 전이면 두 질의 어디에도 나오지 않는다. 그때는 지금 크기와 `success` 를 본다.
+- **잰 지 7시간을 넘으면** 마지막 실행이 실패했거나 타이머가 멈춘 것이다. `systemctl status homelab-disk-monitor.service homelab-disk-monitor.timer` 로 가른다.
 
 | 묶음 | 재는 것 |
 |---|---|
