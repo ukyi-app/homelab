@@ -498,6 +498,9 @@ ledgerCopy:
 #     OLIVE_OBSERVATION_LOGS_METRICS_URL). vmauth는 자격 없이 읽기 경로만 연다.
 #     두 주소의 제약과 함정은 sessionEgress.clusterIP와 같다.
 #   kubernetesApi.endpointCIDRs: API 서버의 실제 목적지(/32). 여기는 빈 자리이고 켠 렌더에서 비면 멈춘다. 이유는 platform/bot-slot/values.yaml kubernetesApi와 같다.
+#   freeText: 앱과 사람이 쓴 글(로그 원문, 메시지)까지 내줄지. false면 수·시각·이름·정해진 낱말만 내준다(ukyi-app/olive src/observation/observation.md "줄인 모드").
+#     true로 바꾸려면 CI의 대조표(tools/ci/olive.ts OBSERVATION_ENV)도 함께 고쳐야 한다. 글을 여는 변경이 값 한 줄로 지나가지 않게 일부러 둘로 뒀다.
+#     함정: 이 환경 이름을 모르는 이미지는 false여도 글을 그대로 내준다. 파드 로그의 mode=facts_only 줄로 확인한다.
 #   resources: 응답을 하나씩 가려서 내주는 Bun 프로세스 하나의 [가정]이다. 실측은 시험 클러스터에서 켤 때 한다.
 # 함정: 켜기 전 조건은 image.digest가 진입점 src/main/observation-relay.ts를 담은 판인 것이다. 아니면 파드가 CrashLoopBackOff에 머문다.
 observationRelay:
@@ -505,6 +508,7 @@ observationRelay:
   clusterIP: 10.43.0.33
   port: 8080
   vmauthClusterIP: 10.43.0.34
+  freeText: false
   kubernetesApi:
     endpointCIDRs: []
   resources:
@@ -548,8 +552,8 @@ diagnosis:
   enabled: false
   image:
     repository: ghcr.io/ukyi-app/olive-diagnosis
-    digest: sha256:7d5b5d08e9ecc8c247b22ccd95f4c167d5d39209718f5265514ff405d7abfe66
-  profileRevision: diagnosis-2
+    digest: sha256:671e0a1c39a389790b4d75e169920010f6b2e80c7fd1f2e5285375b7e8027b98
+  profileRevision: diagnosis-3
   limits:
     programMs: 300000
     assignDeadlineMs: 420000
