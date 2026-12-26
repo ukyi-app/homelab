@@ -1,0 +1,19 @@
+# 원격 base를 쓰는 폴더를 옮긴다. 기준 트리와 새 트리의 원격 base도 묶음에서 읽어, 거기서 온 리소스까지 센다.
+want:
+  - ["web[vm]", "platform/web(새 머리에 없다)", "리소스 2개", ": PersistentVolumeClaim demo/data, ConfigMap demo/remote.", "먼저 Application의 path만 바꾸고 옛 폴더는 그대로 둔다"]
+upstream:
+  example/base/1111111111111111111111111111111111111111/install.yaml: { apiVersion: v1, kind: ConfigMap, metadata: { name: remote } }
+before:
+  apps:
+    vm: { web: { paths: [platform/web] } }
+  files:
+    platform/web/kustomization.yaml: { resources: ["https://raw.githubusercontent.com/example/base/1111111111111111111111111111111111111111/install.yaml", data.yaml] }
+    platform/web/data.yaml: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }
+after:
+  apps:
+    vm: { web: { paths: [platform/site] } }
+  files:
+    platform/web/kustomization.yaml: null
+    platform/web/data.yaml: null
+    platform/site/kustomization.yaml: { resources: ["https://raw.githubusercontent.com/example/base/1111111111111111111111111111111111111111/install.yaml", data.yaml] }
+    platform/site/data.yaml: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }

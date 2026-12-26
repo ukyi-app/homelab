@@ -1,0 +1,15 @@
+# 정의가 그대로인 Application에서 리소스를 떼어 새 Application으로 옮긴 PR.
+want:
+  - ["web[vm]", "PersistentVolumeClaim demo/data", "Prune=false", "다음 PR에서 store[vm]로 옮긴다"]
+before:
+  apps:
+    vm: { web: { paths: [platform/web] } }
+  files:
+    platform/web/settings.yaml: { apiVersion: v1, kind: ConfigMap, metadata: { name: settings } }
+    platform/web/data.yaml: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }
+after:
+  apps:
+    vm: { store: { paths: [platform/store] } }
+  files:
+    platform/web/data.yaml: null
+    platform/store/data.yaml: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }

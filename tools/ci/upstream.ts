@@ -109,7 +109,7 @@ export function upstreamFiles(): UpstreamFiles {
   return files;
 }
 // 읽을 묶음을 바꾼다. upstream-update.ts는 새 원격 base로 렌더해야 필요한 스키마를 알 수 있고, main.ts "schema fixtures"는 묶음에 든
-// 주소도 거절하는지 본다. undefined면 저장소의 묶음을 다시 읽는다.
+// 주소도 거절하는지 본다. app-path.ts의 fixture는 가짜 원격 base를 넣는다. undefined면 저장소의 묶음을 다시 읽는다.
 export function useUpstreamFiles(files: UpstreamFiles | undefined): void {
   loaded = files;
 }
