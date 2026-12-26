@@ -196,6 +196,8 @@ describe("--apply 목록: 읽기만 한다", () => {
       [entryExit(64, "olive admin: 사용법: bun src/main/admin.ts status"), 1, "종료 코드 64"],
       [entryExit(1, "olive admin: 자리 목록 모름: 감독이 상태를 읽지 못했다(ledger_unreadable)"), 1, "(ledger_unreadable)"],
       [entryExit(1, `olive admin: ${CANARY}`), 1, "(종료 코드 1)"],
+      [entryExit(1, "olive admin: 감독이 요청을 거절했다(account_waiting)"), 1, "감독이 자리 목록을 내지 못했다(종료 코드 1)"],
+      [entryExit(1, "olive admin: 계정 모름: 감독의 답을 받지 못했다(timeout)"), 1, "감독이 자리 목록을 내지 못했다(종료 코드 1)"],
     ];
     for (const [resp, code, text] of rows) {
       const r = await cli(["--apply"], [...supervisor(), rule(HOLDS_EXEC, resp)]);
@@ -523,6 +525,9 @@ describe("쓰기 진입점의 종료 코드 옮기기", () => {
     ["모르는 장부 거절 이름", refusedLine("ledger_refused:made_up_refusal"), 1, "자리 풀기: 결과 모름. 감독 진입점이 종료 코드 1로 끝났다. 장부에 적혔을 수 있다", REREAD],
     ["모르는 write_unknown 까닭", unknownLine("장부에 적혔는지 모른다", "write_unknown:other"), 1, "자리 풀기: 결과 모름. 감독 진입점이 종료 코드 1로 끝났다. 장부에 적혔을 수 있다", REREAD],
     ["사유 꼴이 다름", entryExit(1, `olive admin: ${CANARY}`), 1, "자리 풀기: 결과 모름. 감독 진입점이 종료 코드 1로 끝났다. 장부에 적혔을 수 있다", REREAD],
+    // 계정 명령의 답은 이 쓰기의 답이 아니다. 거절로 읽으면 적혔을 수 있는 쓰기를 "적힌 것 없음"이라고 말한다.
+    ["계정 명령의 거절", refusedLine("account_waiting"), 1, "자리 풀기: 결과 모름. 감독 진입점이 종료 코드 1로 끝났다. 장부에 적혔을 수 있다", REREAD],
+    ["주어가 계정인 줄", entryExit(1, "olive admin: 계정 모름: 감독의 답을 받지 못했다(timeout)"), 1, "자리 풀기: 결과 모름. 감독 진입점이 종료 코드 1로 끝났다. 장부에 적혔을 수 있다", REREAD],
     ["다른 실행의 답", releaseLine("closed", true, true, "00000000-0000-4000-8000-000000000000"), 1, "자리 풀기: 결과 모름. 실행했지만 감독의 답을 확인하지 못했다. 장부에 적혔을 수 있다", REREAD],
     ["모르는 판의 답", { stdout: `${JSON.stringify({ schema: "olive-release/v2", outcome: "closed", runId: RUN, released: true, slotFree: true })}\n` }, 1, "자리 풀기: 결과 모름. 실행했지만 감독의 답을 확인하지 못했다. 장부에 적혔을 수 있다", REREAD],
     ["kubectl 실패(원격 코드 없음)", { code: 1, stderr: `Error from server (Forbidden): ${CANARY}\n` }, 1, "자리 풀기: 결과 모름. 실행했지만 감독의 답을 확인하지 못했다. 장부에 적혔을 수 있다", REREAD],

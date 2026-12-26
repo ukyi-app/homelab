@@ -82,6 +82,22 @@ export const BOT_WORKER_FILE: Record<BotMethod, string> = { subscription: "CLAUD
 // 안 쓰는 방식의 키는 지우지 않고 BOT_UNSET으로 둔다(ExternalSecret은 키가 Infisical에 있어야 Ready다).
 export const BOT_METHOD_KEY = "CLAUDE_AUTH_METHOD";
 export const BOT_UNSET = "unset";
+// 봇의 자동 진단을 잠시 끄는 기간(homelab bot auto-diagnosis off). 꼴과 상한은 봇 src/alert-diagnosis-pause.ts와 같다.
+// 함정: 봇은 틀린 기간과 모르는 명령에 같은 답(usage)을 낸다. 여기서 먼저 걸러야 usage를 "이 명령을 모르는 이미지"로 읽을 수 있다.
+export const BOT_PAUSE = /[1-9][0-9]{0,3}[mh]/;
+export const BOT_PAUSE_DEFAULT = "4h";
+export const BOT_PAUSE_FORMS = "30m·4h처럼 분(m)이나 시간(h), 1분~24시간";
+const BOT_PAUSE_MAX_MINUTES = 24 * 60;
+// 기간을 분으로. 꼴이 틀리거나 상한을 넘으면 null.
+export function botPauseMinutes(value: string): number | null {
+  if (!fullMatch(BOT_PAUSE, value)) return null;
+  const minutes = Number(value.slice(0, -1)) * (value.endsWith("h") ? 60 : 1);
+  return minutes <= BOT_PAUSE_MAX_MINUTES ? minutes : null;
+}
+// 봇이 내는 초 단위 UTC(…Z)를 한국 시각으로. 한국은 서머타임이 없어 +9시간이 늘 맞다.
+const kstText = (iso: string, length: number) => `${new Date(Date.parse(iso) + 9 * 3_600_000).toISOString().slice(0, length).replace("T", " ")} KST`;
+export const kst = (iso: string) => kstText(iso, 16);
+export const kstSeconds = (iso: string) => kstText(iso, 19);
 // 비밀이 아닌 고정 값의 sha256 앞 12자(Secret·볼륨 지문과 같은 꼴).
 export const publicHash = (value: string) => new Bun.CryptoHasher("sha256").update(value).digest("hex").slice(0, 12);
 
@@ -100,9 +116,19 @@ function shownContext(name: string): string {
 // 올리브 --apply 결과의 대상 줄(어느 클러스터의 무엇에 썼는지). 값은 계획 때 읽은 것이 아니라 그 실행이 실제로 쓴 문맥과 자리다.
 export const contextTarget = (context: string | null, where: string): string => `대상: 문맥 ${context === null ? "모름" : shownContext(context)}, ${where}`;
 // 감독 ns는 대상 목록의 감독 줄에서 꺼낸다. 명령 파일은 감독 관리 어댑터를 import하지 못하고, 그 어댑터의 고정 ns와 같은 값임은 olive-admin 시험이 본다.
-export function supervisorTarget(context: string, pod: string): string {
+function supervisorPlace(pod: string): string {
   const ns = oliveTargets().find((t) => t.kind === "supervisor")?.namespace;
-  return contextTarget(context, `감독 파드 ${ns === undefined ? pod : `${ns}/${pod}`}`);
+  return `감독 파드 ${ns === undefined ? pod : `${ns}/${pod}`}`;
+}
+export const supervisorTarget = (context: string, pod: string): string => contextTarget(context, supervisorPlace(pod));
+
+// 계정 명령(homelab olive account)의 대상 줄. 문맥 이름은 사람이 정한 글자라 이메일이 들 수 있고, 그러면 이름 전체를 가린다.
+// @ 뒤에 점이 있으면 이메일로 본다(kubernetes-admin@kubernetes 같은 흔한 문맥 이름은 가리지 않는다).
+// copyable: 문맥을 원래 글자로 보여도 되는가. 거짓이면 그 문맥을 담은 kubectl 줄을 만들지 않는다. 가리거나 바꿔 적은 줄은 복사해도 같은 곳으로 가지 않는다.
+const EMAIL = /[^@]@[^@]*\.[^@]/u;
+export function accountTarget(context: string, pod: string): { line: string; copyable: boolean } {
+  if (EMAIL.test(context.normalize("NFKC"))) return { line: `대상: 문맥 이름은 가림(이메일이 들어 있다), ${supervisorPlace(pod)}`, copyable: false };
+  return { line: supervisorTarget(context, pod), copyable: ![...context].some((ch) => ESCAPED.test(ch)) };
 }
 
 // 올리브 시험 작업 넣기(homelab olive test-job)의 값 여섯. 차례는 감독 관리 진입점의 argv 차례와 같다(olive src/supervisor/admin/protocol.ts).
@@ -119,6 +145,21 @@ export function oliveTestJobFits(values: readonly string[]): boolean {
   const body: Record<string, string> = { command: "test-job" };
   OLIVE_TEST_JOB_FIELDS.forEach((f, i) => (body[f] = values[i] as string));
   return jsonStringify(body).length + 1 <= OLIVE_TEST_JOB_REQUEST_MAX;
+}
+
+// 올리브 계정의 이름(별칭)과 직접 고르기가 이어지는 시간. 꼴과 상한은 olive src/supervisor/admin/protocol.ts의 ACCOUNT_ALIAS·ACCOUNT_PICK_MINUTES와
+// 같다. 별칭에는 @가 들지 않아 이메일을 잘못 넣으면 감독에 보내기 전에 걸린다.
+export const OLIVE_ACCOUNT_NAME = /[a-z0-9][a-z0-9-]{0,31}/;
+export const OLIVE_PICK = /[1-9][0-9]{0,4}[mhd]/;
+export const OLIVE_PICK_DEFAULT = "24h";
+export const OLIVE_PICK_FORMS = "30m·6h·2d처럼 분(m)·시간(h)·일(d), 1분~7일";
+export const OLIVE_PICK_MAX_MINUTES = 7 * 24 * 60;
+const PICK_UNIT: Record<string, number> = { m: 1, h: 60, d: 24 * 60 };
+// 기간을 분으로. 꼴이 틀리거나 상한을 넘으면 null.
+export function olivePickMinutes(value: string): number | null {
+  if (!fullMatch(OLIVE_PICK, value)) return null;
+  const minutes = Number(value.slice(0, -1)) * (PICK_UNIT[value.slice(-1)] as number);
+  return minutes <= OLIVE_PICK_MAX_MINUTES ? minutes : null;
 }
 
 export function newRunId(now: Date = new Date()): string {
