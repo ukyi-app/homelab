@@ -434,12 +434,13 @@
     "observationRelay": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "clusterIP", "port", "vmauthClusterIP", "kubernetesApi", "resources"],
+      "required": ["enabled", "clusterIP", "port", "vmauthClusterIP", "freeText", "kubernetesApi", "resources"],
       "properties": {
         "enabled": { "type": "boolean" },
         "clusterIP": { "$ref": "#/definitions/staticClusterIP" },
         "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
         "vmauthClusterIP": { "$ref": "#/definitions/staticClusterIP" },
+        "freeText": { "type": "boolean" },
         "kubernetesApi": {
           "$comment": "platform/bot-slot/values.schema.json kubernetesApi와 같은 꼴이다. 주소 하나(/32)만 받고, 파드·서비스 대역은 DNAT 뒤 목적지가 아니라 거절한다.",
           "type": "object",
