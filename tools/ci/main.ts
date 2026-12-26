@@ -8,6 +8,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { checkAlerting } from "./alerting";
+import { checkAppPathFixtures, checkAppPaths } from "./app-path";
 import { checkAttestationArgs } from "./attestation-args";
 import { checkClusterIPRenders, checkClusterIPs } from "./cluster-ip";
 import { CLAIM_RULES, checkCommentClaims, scanned } from "./comment-claims";
@@ -802,6 +803,17 @@ const steps: Step[] = [
     // tools/ci/fixtures/image-revision/*.yaml의 before를 커밋하고 after를 작업 트리에 둔 가짜 저장소로 위 검사를 돌린다.
     // 기준 커밋을 정하는 길(Actions의 얕은 checkout, 로컬)과 기준을 얻지 못한 경우도 본다.
     run: checkImageRevisionFixtures,
+  },
+  {
+    name: "app path",
+    // Application이 옛 path나 옛 values로 새 커밋을 읽는 순간에 리소스가 지워졌다가 다시 생기는 PR을 막는다(tools/ci/app-path.ts).
+    // 기준 커밋을 얻는 길과 얻지 못하면 실패인 것은 image revision과 같다.
+    run: () => checkAppPaths(),
+  },
+  {
+    name: "app path fixtures",
+    // tools/ci/fixtures/app-path/*.yaml의 before를 커밋하고 after를 작업 트리에 둔 가짜 저장소로 위 검사를 돌린다.
+    run: checkAppPathFixtures,
   },
   {
     name: "alerting",

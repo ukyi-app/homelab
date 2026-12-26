@@ -1,0 +1,10 @@
+# 대조군: 폴더는 그대로 두고 Application 이름만 바꾼다. 옛 정의로 읽어도 같은 리소스가 나온다.
+want: []
+before:
+  apps:
+    vm: { web: { paths: [platform/web] } }
+  files:
+    platform/web/data.yaml: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }
+after:
+  apps:
+    vm: { web: null, site: { paths: [platform/web] } }
