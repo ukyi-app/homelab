@@ -116,9 +116,19 @@ function shownContext(name: string): string {
 // 올리브 --apply 결과의 대상 줄(어느 클러스터의 무엇에 썼는지). 값은 계획 때 읽은 것이 아니라 그 실행이 실제로 쓴 문맥과 자리다.
 export const contextTarget = (context: string | null, where: string): string => `대상: 문맥 ${context === null ? "모름" : shownContext(context)}, ${where}`;
 // 감독 ns는 대상 목록의 감독 줄에서 꺼낸다. 명령 파일은 감독 관리 어댑터를 import하지 못하고, 그 어댑터의 고정 ns와 같은 값임은 olive-admin 시험이 본다.
-export function supervisorTarget(context: string, pod: string): string {
+function supervisorPlace(pod: string): string {
   const ns = oliveTargets().find((t) => t.kind === "supervisor")?.namespace;
-  return contextTarget(context, `감독 파드 ${ns === undefined ? pod : `${ns}/${pod}`}`);
+  return `감독 파드 ${ns === undefined ? pod : `${ns}/${pod}`}`;
+}
+export const supervisorTarget = (context: string, pod: string): string => contextTarget(context, supervisorPlace(pod));
+
+// 계정 명령(homelab olive account)의 대상 줄. 문맥 이름은 사람이 정한 글자라 이메일이 들 수 있고, 그러면 이름 전체를 가린다.
+// @ 뒤에 점이 있으면 이메일로 본다(kubernetes-admin@kubernetes 같은 흔한 문맥 이름은 가리지 않는다).
+// copyable: 문맥을 원래 글자로 보여도 되는가. 거짓이면 그 문맥을 담은 kubectl 줄을 만들지 않는다. 가리거나 바꿔 적은 줄은 복사해도 같은 곳으로 가지 않는다.
+const EMAIL = /[^@]@[^@]*\.[^@]/u;
+export function accountTarget(context: string, pod: string): { line: string; copyable: boolean } {
+  if (EMAIL.test(context.normalize("NFKC"))) return { line: `대상: 문맥 이름은 가림(이메일이 들어 있다), ${supervisorPlace(pod)}`, copyable: false };
+  return { line: supervisorTarget(context, pod), copyable: ![...context].some((ch) => ESCAPED.test(ch)) };
 }
 
 // 올리브 시험 작업 넣기(homelab olive test-job)의 값 여섯. 차례는 감독 관리 진입점의 argv 차례와 같다(olive src/supervisor/admin/protocol.ts).

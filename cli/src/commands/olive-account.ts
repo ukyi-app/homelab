@@ -2,7 +2,7 @@
 // 감독 관리 통로로만 한다. kubectl exec라 쓰기로 판정되므로 보기도 --apply에서만 실행한다.
 // 쓰기는 한 번에 역할 하나, 진입점 호출 하나다. 여럿을 묶으면 중간에 답을 잃었을 때 어디까지 적혔는지 말할 수 없다.
 import { defineCommand, type OliveAccountCall, type OliveAccountOutcome, type OliveAccountSeat, type OliveSupervisorTarget, type ReadCtx, type Step, type WriteCtx } from "../core/command";
-import { OLIVE_ACCOUNT_NAME, OLIVE_PICK, OLIVE_PICK_DEFAULT, OLIVE_PICK_FORMS, olivePickMinutes, shellWord, supervisorTarget } from "../core/names";
+import { accountTarget, OLIVE_ACCOUNT_NAME, OLIVE_PICK, OLIVE_PICK_DEFAULT, OLIVE_PICK_FORMS, olivePickMinutes, shellWord } from "../core/names";
 import { UsageError, type Result } from "../core/result";
 import { exited, isWrite, listed, missing, noCluster, noContext, planned, ROLES, titleOf, unsure, written, type Outcome } from "./olive-account-view";
 
@@ -55,9 +55,9 @@ function plan(c: ReadCtx, call: OliveAccountCall): Outcome {
   }
   if (t.state !== "ready") return missing(call, t);
   const o = planned(call);
-  const target = supervisorTarget(context, t.pod);
+  const { line: target, copyable } = accountTarget(context, t.pod);
   // 표시용 argv에는 문맥이 없다(고정한 exec가 실행 때 붙인다). 보이는 줄이 실제로 가는 곳과 같게 붙여 보인다.
-  const shown = `실행: ${[t.argv[0] as string, `--context=${context}`, ...t.argv.slice(1)].map(shellWord).join(" ")}`;
+  const shown = copyable ? `실행: ${[t.argv[0] as string, `--context=${context}`, ...t.argv.slice(1)].map(shellWord).join(" ")}` : "실행할 줄은 적지 않는다: 문맥 이름에 이메일이나 보이지 않는 글자가 있다";
   const lines = isWrite(call) ? [...o.lines, target] : o.lines;
   return { status: "pending", label: "실행 전", head: o.head, lines, details: isWrite(call) ? [shown] : [target, shown], next: null };
 }
@@ -77,7 +77,7 @@ function apply(w: WriteCtx, call: OliveAccountCall): Outcome {
   if (r.state === "no-target") return missing(call, r.target);
   const o = r.state === "listed" ? listed(r.accounts, call.command === "account-status" ? call.account : null) : r.state === "exit" ? exited(call, r) : r.state === "written" && isWrite(call) ? written(call, r.answer) : unsure(call);
   // 쓰기는 어느 클러스터에 보냈는지를 늘 보인다. 문맥을 잘못 고른 것을 결과에서 알아채는 자리다.
-  const target = supervisorTarget(context, r.pod);
+  const target = accountTarget(context, r.pod).line;
   return isWrite(call) ? { ...o, lines: [...o.lines, target] } : { ...o, details: [target, ...o.details] };
 }
 

@@ -19,12 +19,11 @@ const json = (x: unknown): Resp => ({ stdout: JSON.stringify(x) });
 const line = (x: unknown): Resp => ({ stdout: `${JSON.stringify(x)}\n` });
 const owner = (kind: string, name: string, uid: string) => [{ apiVersion: "apps/v1", kind, name, uid, controller: true }];
 const supPod = { apiVersion: "v1", kind: "Pod", metadata: { name: POD, namespace: "olive-control", uid: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", labels: { "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": "supervisor", "homelab.ukyi.app/olive-target": "supervisor" }, ownerReferences: owner("ReplicaSet", RS, RS_UID) }, spec: { containers: [{ name: "supervisor" }] }, status: { phase: "Running", conditions: [{ type: "Ready", status: "True" }] } };
-const PODS = [PIN, "-n", "olive-control", "get", "pods", "-l", SELECTOR, "-o", "json"];
-const supervisor = (pods: Resp = json({ kind: "List", metadata: {}, items: [supPod] })): Rule[] => [
-  rule(CURRENT, { stdout: "homelab\n" }),
-  kubectlRule(PODS, pods),
-  kubectlRule([PIN, "-n", "olive-control", "get", "deployments.apps", "supervisor", "-o", "json"], json({ apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "supervisor", namespace: "olive-control", uid: DEPLOY_UID } })),
-  kubectlRule([PIN, "-n", "olive-control", "get", "replicasets.apps", RS, "-o", "json"], json({ apiVersion: "apps/v1", kind: "ReplicaSet", metadata: { name: RS, namespace: "olive-control", uid: RS_UID, ownerReferences: owner("Deployment", "supervisor", DEPLOY_UID) } })),
+const supervisor = (pods: Resp = json({ kind: "List", metadata: {}, items: [supPod] }), context = "homelab"): Rule[] => [
+  rule(CURRENT, { stdout: `${context}\n` }),
+  kubectlRule([`--context=${context}`, "-n", "olive-control", "get", "pods", "-l", SELECTOR, "-o", "json"], pods),
+  kubectlRule([`--context=${context}`, "-n", "olive-control", "get", "deployments.apps", "supervisor", "-o", "json"], json({ apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "supervisor", namespace: "olive-control", uid: DEPLOY_UID } })),
+  kubectlRule([`--context=${context}`, "-n", "olive-control", "get", "replicasets.apps", RS, "-o", "json"], json({ apiVersion: "apps/v1", kind: "ReplicaSet", metadata: { name: RS, namespace: "olive-control", uid: RS_UID, ownerReferences: owner("Deployment", "supervisor", DEPLOY_UID) } })),
 ];
 const exit = (text: string, code = 1): Resp => ({ code, stderr: `olive admin: ${text}\ncommand terminated with exit code ${code}\n` });
 const refused = (word: string) => exit(`감독이 요청을 거절했다(${word})`);
@@ -74,6 +73,42 @@ describe("olive account 계획", () => {
       const r = await runCli(["olive", "account", ...USE, ...flags, "--json"], supervisor());
       expect(r.json.body).toContain(`${span} 자동 순서로 돌아간다`);
       expect(r.json.body).toContain("지금 도는 대화나 진단은 그대로다");
+    }
+  });
+});
+
+describe("olive account 문맥 이름", () => {
+  // [문맥, 대상 줄에 보이는 꼴, 화면 어디에도 나오면 안 되는 글자]
+  const HIDDEN = "대상: 문맥 이름은 가림(이메일이 들어 있다)";
+  const cases: [string, string, string][] = [
+    ["test-user@example.invalid", HIDDEN, "test-user"],
+    ["prod/test-user@example.invalid:6443", HIDDEN, "example.invalid"],
+    ["test-user＠example.invalid", HIDDEN, "test-user"],
+    ["a\u202eb", '대상: 문맥 "a\\u{202e}b"', "\u202e"],
+  ];
+  const list = json({ kind: "List", metadata: {}, items: [supPod] });
+
+  test("이메일과 보이지 않는 글자는 계획과 결과의 어느 출력에도 없고, 부르는 문맥은 그대로다", async () => {
+    for (const [context, shown, banned] of cases) {
+      const pin = `--context=${context}`;
+      const rules = [...supervisor(list, context), rule(["kubectl", pin, ...ENTRY.slice(2), ...USE_WORDS], line(picked()))];
+      const plan = await runCli(["olive", "account", ...USE, "--json"], rules);
+      const applied = await runCli(["olive", "account", ...USE, "--apply", "--json"], rules);
+      const screens = [await runCliTty(["olive", "account", ...USE, "--verbose"], rules, { cols: 200 }), await runCliTty(["olive", "account", ...USE, "--apply", "--verbose"], rules, { cols: 200 })];
+      expect([context, plan.code, applied.code, ...screens.map((s) => s.code)]).toEqual([context, 0, 0, 0, 0]);
+      for (const r of [plan, applied]) expect(r.json.body).toContain(shown);
+      for (const text of [plan.stdout, plan.stderr, plan.json.body, applied.stdout, applied.stderr, applied.json.body, ...screens.map((s) => s.screen)]) expect([context, text.includes(banned)]).toEqual([context, false]);
+      // 가린 이름을 담은 줄은 복사해도 같은 곳으로 가지 않으므로 실행 줄이 없다.
+      expect(plan.json.body).not.toContain("실행: kubectl");
+      expect(execs(applied)).toEqual([["kubectl", pin, ...ENTRY.slice(2), ...USE_WORDS]]);
+    }
+  });
+
+  test("이메일이 아닌 @와 공백·한글은 가리지 않고 실행 줄을 보인다", async () => {
+    for (const [context, shown] of [["kubernetes-admin@kubernetes", "대상: 문맥 kubernetes-admin@kubernetes,"], ["집 서버", '대상: 문맥 "집 서버",']] as const) {
+      const r = await runCli(["olive", "account", ...USE, "--json"], supervisor(list, context));
+      expect(r.json.body).toContain(shown);
+      expect(r.json.body).toContain(`--context=${context}`);
     }
   });
 });
