@@ -29,7 +29,7 @@ namespace: argocd
 resources:
   # 공식 매니페스트의 NetworkPolicy 7개(구성 요소별 ingress 제한)를 그대로 둔다. repo-server에
   # 정책이 없으면 다른 ns의 파드가 렌더를 요청할 수 있다(설계 B.8 E2).
-  - https://raw.githubusercontent.com/argoproj/argo-cd/3d73af9026d331c8f939192cf76d7114dd39d8b7/manifests/install.yaml # v3.6.6
+  - https://raw.githubusercontent.com/argoproj/argo-cd/803c55c4f03d8800ec228b9c24dd302c23df2ec1/manifests/install.yaml # v3.6.7
 patches:
   - path: argocd-cm.yaml
   - path: argocd-rbac-cm.yaml
