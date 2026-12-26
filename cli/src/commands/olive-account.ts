@@ -117,7 +117,7 @@ export default defineCommand({
   summary: "올리브가 쓰는 계정 보기·고르기·풀기",
   help: {
     about:
-      "올리브의 본체와 작업자가 쓰는 모델 계정을 보고, 역할마다 직접 고르고, 되돌립니다. 직접 고른 계정은 계정 바꾸기를 켠 감독에서만 다음 실행부터 쓰이고, 지금 도는 대화나 진단은 그대로입니다. 켜지 않은 감독은 고른 것을 적어만 두며, 그때는 화면이 그렇게 알립니다. 정한 시간이 지나면 자동 순서로 돌아가고, 끝이 없는 고르기는 없습니다. unlock은 구독 잠금만, resume은 그 계정에서 거절당해 기다리는 역할 하나만 풉니다. 감독 안에서 실행하므로 보기도 --apply가 있어야 실행합니다.",
+      "올리브의 본체와 작업자가 쓰는 모델 계정을 보고, 역할마다 직접 고르고, 되돌립니다. 직접 고른 계정은 계정 바꾸기를 켠 감독에서 그 계정이 막혀 있지 않을 때만 다음 실행부터 쓰이고, 이미 시작한 대화나 진단은 그대로입니다. 켜지 않은 감독은 고른 것을 기록만 하고 실행에는 반영하지 않으며, 그때는 화면이 그렇게 알립니다. 정한 시간이 지나면 자동 순서로 돌아가고, 끝이 없는 고르기는 없습니다. unlock은 구독 잠금만, resume은 그 계정에서 거절당해 기다리는 역할 하나만 풉니다. 감독 안에서 실행하므로 보기도 --apply가 있어야 실행합니다.",
     examples: [`${SELF} list --apply`, `${SELF} use claude-sub main --for 6h --apply`, `${SELF} auto main --apply`],
     related: ["olive"],
     actions: [
@@ -139,7 +139,7 @@ export default defineCommand({
   flags: [
     { name: "by", kind: "value", valueName: "방식", help: "use에서 subscription(기본, 구독) 또는 api(API 크레딧)", values: ["subscription", "api"] },
     { name: "for", kind: "value", valueName: "시간", help: `use가 이어지는 시간(${OLIVE_PICK_FORMS}. 기본 ${OLIVE_PICK_DEFAULT})`, pattern: OLIVE_PICK },
-    { name: "verbose", kind: "bool", help: "감독 파드, 실행한 줄, 감독이 답한 원래 값까지 보기" },
+    { name: "verbose", kind: "bool", help: "계획에서는 감독 파드와 보낼 줄, 실행 뒤에는 감독 파드와 감독이 답한 원래 값까지 보기" },
   ],
   async run(ctx, input) {
     const f = input.flags;

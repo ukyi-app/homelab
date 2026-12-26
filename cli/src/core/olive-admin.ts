@@ -683,7 +683,7 @@ function accountArgs(call: unknown): string[] {
   return [command, ...values];
 }
 
-// 받은 답을 보낸 요청과 대조해 결과로 옮긴다(olive client.ts matchesAccount와 같은 대조). 꼴이 다르거나 맞지 않으면 null이다.
+// 받은 답을 보낸 요청과 대조해 결과로 옮긴다(olive client.ts matchesAccount의 대조에 기다림 풀기의 방식을 더했다). 꼴이 다르거나 맞지 않으면 null이다.
 function accountAnswer(call: OliveAccountCall, pod: string, stdout: string): OliveAccountOutcome | null {
   try {
     if (call.command === "accounts" || call.command === "account-status") {
@@ -693,6 +693,8 @@ function accountAnswer(call: OliveAccountCall, pod: string, stdout: string): Oli
     const answer = parseAccountAction(stdout);
     const asked = call as Record<string, unknown>;
     const same = (["account", "method", "seat"] as const).every((name) => !Object.hasOwn(asked, name) || asked[name] === answer[name]);
+    // 기다림 풀기의 요청에는 방식 칸이 없고 감독은 구독의 기다림만 푼다. 다른 방식의 답은 이 요청의 답이 아니다.
+    if (call.command === "account-resume" && answer.method !== "subscription") return null;
     return same && oneOf(answer.outcome, ACCOUNT_OUTCOMES[call.command]) ? { state: "written", pod, answer } : null;
   } catch {
     return null;

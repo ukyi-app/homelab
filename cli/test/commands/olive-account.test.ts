@@ -13,7 +13,7 @@ const ENTRY = ["kubectl", PIN, "-n", "olive-control", "exec", POD, "-c", "superv
 const TARGET = `대상: 문맥 homelab, 감독 파드 olive-control/${POD}`;
 const CANARY = "canary-raw-output-7f3a";
 const LIST = "homelab olive account list --apply";
-const NOT_SWITCHING = "지금 감독은 고른 계정을 적어만 두고 쓰지는 않는다. 배포할 때 정한 계정 하나로 계속 돈다";
+const NOT_SWITCHING = "지금 감독은 직접 고른 계정을 기록만 하고 실행에는 반영하지 않는다";
 
 const json = (x: unknown): Resp => ({ stdout: JSON.stringify(x) });
 const line = (x: unknown): Resp => ({ stdout: `${JSON.stringify(x)}\n` });
@@ -68,11 +68,11 @@ describe("olive account 계획", () => {
     }
   });
 
-  test("고르기의 계획은 언제까지인지와 지금 도는 일이 그대로임을 말한다", async () => {
+  test("고르기의 계획은 언제까지인지, 이미 시작한 일이 그대로임, 언제 쓰이는지의 조건을 말한다", async () => {
     for (const [flags, span] of [[[], "24시간이 지나면"], [["--for", "30m"], "30분이 지나면"], [["--for", "7d"], "7일이 지나면"]] as const) {
       const r = await runCli(["olive", "account", ...USE, ...flags, "--json"], supervisor());
       expect(r.json.body).toContain(`${span} 자동 순서로 돌아간다`);
-      expect(r.json.body).toContain("지금 도는 대화나 진단은 그대로다");
+      expect(r.json.body).toContain("이미 시작한 대화나 진단은 그대로다. 계정 바꾸기를 켠 감독이고 그 계정이 막혀 있지 않을 때만 다음 실행부터 쓴다");
     }
   });
 });
@@ -147,8 +147,9 @@ describe("olive account 인자", () => {
 describe("olive account 보기", () => {
   test("상태마다 쉬운 말과 한국 시각으로 보인다", async () => {
     const cases: [Record<string, unknown>, string][] = [
-      [{}, "claude-work(구독): 쓸 수 있음"],
+      [{}, "claude-work(구독): 기록된 제한 없음"],
       [{ state: "limited", cause: "usage_limit_reached", seenAt: AT, recheckAt: RECHECK }, "claude-work(구독): 한도로 쉬는 중(2026-12-27 14:30 KST까지, 그 뒤 다시 확인)"],
+      [{ state: "limited", cause: "rate_limit", seenAt: AT, recheckAt: RECHECK + 59_991 }, "claude-work(구독): 한도로 쉬는 중(2026-12-27 14:30:59 KST까지, 그 뒤 다시 확인)"],
       [{ state: "limited", cause: "rate_limit", seenAt: AT, recheckAt: AT }, "claude-work(구독): 한도로 쉬는 중(쉬는 시간이 지나 다음 일에서 다시 확인)"],
       [{ state: "locked", cause: "subscription_auth_failed", seenAt: AT }, "claude-work(구독): 잠김(풀 때까지 쓰지 않음)"],
       [{ state: "held", cause: "api_billing_unclear", seenAt: AT, recheckAt: RECHECK }, "claude-work(구독): 까닭을 모르는 오류로 쉬는 중(2026-12-27 14:30 KST까지, 그 뒤 다시 확인)"],
@@ -169,6 +170,8 @@ describe("olive account 보기", () => {
     const cases: [Record<string, unknown>, string][] = [
       [{ next: ref("claude-work"), idle: null }, "  본체: claude-work(구독)"],
       [{ next: ref("claude-sub"), idle: null, manual: "used", pick }, "  본체: claude-sub(구독), 직접 고름(2026-12-28 10:00 KST까지, 1일 남음)"],
+      [{ next: ref("claude-sub"), idle: null, manual: "used", pick: { ...pick, until: AT + 1 } }, "  본체: claude-sub(구독), 직접 고름(2026-12-27 10:00:00 KST까지, 1분 미만 남음)"],
+      [{ next: ref("claude-sub"), idle: null, manual: "used", pick: { ...pick, until: AT + 119_999 } }, "  본체: claude-sub(구독), 직접 고름(2026-12-27 10:01:59 KST까지, 1분 남음)"],
       [{ next: ref("claude-work"), idle: null, manual: "blocked", pick }, "  본체: claude-work(구독), 직접 고른 claude-sub(구독)은 지금 막힘(2026-12-28 10:00 KST까지, 1일 남음, 그동안 자동 순서)"],
       [{ next: ref("claude-work"), idle: null, manual: "expired", pick }, "  본체: claude-work(구독), 직접 고른 시간이 지나 자동 순서로 돌아감"],
       [{ idle: "account_waiting" }, "  본체: 멈춤(거절당해 관리자를 기다림)"],
@@ -189,6 +192,29 @@ describe("olive account 보기", () => {
     const on = await run(["list"], ["accounts"], line(accountsDoc()));
     expect(on.json.body).not.toContain(NOT_SWITCHING);
     expect(on.json.body).toContain("다음 실행에 쓸 계정");
+  });
+
+  test("등록된 계정이 없어도 고정 계정으로 돈다고 하지 않는다", async () => {
+    const r = await run(["list"], ["accounts"], line(accountsDoc({ source: "fixed", switching: false, accounts: [], seats: [seat("orchestrator")] })));
+    expect(r.json.body).toStartWith(`등록된 올리브 계정이 없다\n정해 둔 계정이 없는 역할: 본체\n${NOT_SWITCHING}\n대상: `);
+  });
+
+  test("요약은 계정을 이름으로, 상태를 방식으로 세고 단위를 붙인다", async () => {
+    const both = (o: Record<string, unknown>) => [account(o), account({ method: "api_key", ...o })];
+    const waits = [{ seat: "diagnosis", cause: "access_policy", since: AT }];
+    for (const [accounts, head] of [
+      [both({ state: "locked" }), "올리브 계정 1개, 잠긴 방식 2개"],
+      [[...both({ state: "limited", recheckAt: RECHECK }), account({ account: "claude-sub", waits })], "올리브 계정 2개, 쉬는 방식 2개, 거절당해 기다리는 방식 1개"],
+    ] as const) {
+      const r = await run(["list"], ["accounts"], line(accountsDoc({ accounts })));
+      expect(r.json.body.split("\n")[0]).toBe(head);
+    }
+  });
+
+  test("상세에는 시각의 원래 밀리초가 남는다", async () => {
+    const pick = { ...ref("claude-sub"), pickedAt: AT, until: UNTIL + 991 };
+    const r = await run(["list"], ["accounts"], line(accountsDoc({ seats: [seat("orchestrator", { next: ref("claude-sub"), idle: null, manual: "used", pick })] })));
+    expect(r.json.body).toContain(`until=2026-12-28 10:00:00 KST(${UNTIL + 991})`);
   });
 
   test("다음 행동: 거절당한 기다림, 잠긴 구독, 빠진 줄의 차례로 하나만 말한다", async () => {
@@ -222,22 +248,41 @@ describe("olive account 쓰기", () => {
   test("고르기: 언제부터 쓰고 언제 돌아가는지, 되돌리는 명령을 말하고 한 번만 부른다", async () => {
     const r = await run(USE, USE_WORDS, line(picked()));
     expect([r.code, r.json.status]).toEqual([0, "done"]);
-    expect(r.json.body).toStartWith("본체 계정으로 claude-sub(구독)을 골라 적었다\n다음 실행부터 쓴다. 지금 도는 대화나 진단은 그대로다\n2026-12-28 10:00 KST가 지나면 자동 순서로 돌아간다\n");
+    expect(r.json.body).toStartWith("본체 계정으로 claude-sub(구독)을 골라 적었다\n다음 실행부터 쓴다. 이미 시작한 대화나 진단은 그대로다\n2026-12-28 10:00 KST가 지나면 자동 순서로 돌아간다\n");
     expect(r.json.body).toContain(TARGET);
     expect(r.json.next).toBe("지금 되돌리려면: homelab olive account auto main --apply");
     expect(execs(r)).toEqual([[...ENTRY, ...USE_WORDS]]);
+    // 실행 뒤의 상세는 대상과 감독의 답이다. 보낼 줄은 계획에만 있다.
+    expect(r.json.body).toContain(`감독의 답: outcome=picked effect=used until=2026-12-28 10:00 KST(${UNTIL}) switching=true`);
+    expect(r.json.body).not.toContain("실행: ");
   });
 
-  test("고르기: 감독이 계정을 바꾸지 않으면 다음 실행부터 쓴다고 하지 않는다", async () => {
-    const r = await run(USE, USE_WORDS, line(picked({ switching: false })));
-    expect(r.code).toBe(0);
-    expect(r.json.body).toContain(NOT_SWITCHING);
-    expect(r.json.body).not.toContain("다음 실행부터");
+  test("고르기: 끝 시각이 분으로 떨어지지 않으면 초까지 보인다", async () => {
+    const r = await run([...USE, "--for", "1m"], [...USE_WORDS.slice(0, -1), "1"], line(picked({ until: Date.parse("2026-12-31T15:00:59.991Z") })));
+    expect(r.json.body).toContain("2027-01-01 00:00:59 KST가 지나면 자동 순서로 돌아간다");
   });
 
-  test("고르기: 고른 계정이 막혀 있으면 주의를 붙인다", async () => {
-    const r = await run(USE, USE_WORDS, line(picked({ effect: "blocked" })));
-    expect(r.json.body).toContain("주의: 그 계정은 지금 한도 등으로 막혀 있다");
+  test("고르기: 감독이 계정을 바꾸고 그 계정이 막히지 않았을 때만 다음 실행부터 쓴다고 한다", async () => {
+    const END = "고른 것은 2026-12-28 10:00 KST에 끝난다";
+    const cases: [Record<string, unknown>, string[]][] = [
+      [{ switching: true, effect: "blocked" }, ["주의: 그 계정은 지금 한도 등으로 막혀 있어 쓸 수 없다. 그동안은 자동 순서를 따르고, 거절당해 기다리는 역할이면 계속 기다린다", END]],
+      [{ switching: false, effect: "used" }, [NOT_SWITCHING, END]],
+      [{ switching: false, effect: "blocked" }, [NOT_SWITCHING, "주의: 그 계정은 지금 한도 등으로 막혀 있다", END]],
+    ];
+    for (const [answer, lines] of cases) {
+      const r = await run(USE, USE_WORDS, line(picked(answer)));
+      expect([answer, r.code, r.json.body.split("\n").slice(1, 1 + lines.length + 1)]).toEqual([answer, 0, [...lines, TARGET]]);
+      expect([answer, r.stdout.includes("다음 실행부터")]).toEqual([answer, false]);
+    }
+  });
+
+  test("기다림 풀기: 구독이 아닌 방식의 답은 이 요청의 답이 아니다", async () => {
+    for (const method of ["api_key", null]) {
+      const r = await run(["resume", "claude-sub", "diagnosis"], RESUME_WORDS, line(action("resumed", { account: "claude-sub", method, seat: "diagnosis" })));
+      expect([method, r.code]).toEqual([method, 1]);
+      expect(r.json.error.message).toContain("바뀌었는지 모른다");
+      expect(r.json.error.next).toContain(LIST);
+    }
   });
 
   test("되돌리기·잠금 풀기·기다림 풀기: 한 것과 바꾼 것 없음을 다른 말로 알린다", async () => {
@@ -263,7 +308,7 @@ describe("olive account 실패", () => {
       const r = await run(args, words, refused("disabled"));
       expect([args, r.code]).toEqual([args, 1]);
       expect(r.json.error.message).toStartWith("감독이 아직 이 기능을 켜지 않았다");
-      expect(r.json.error.next).toContain("계정 관리를 켠 올리브 이미지가 배포된 뒤");
+      expect(r.json.error.next).toBe("계정 관리를 켠 올리브 이미지가 배포된 뒤 다시 실행한다");
     }
   });
 
@@ -308,6 +353,7 @@ describe("olive account 실패", () => {
       exit("계정 모름: 장부에 적혔는지 모른다(write_unknown)"),
       exit("계정 모름: 장부에 적혔는지 모른다(write_unknown:timeout)"),
       exit(`계정 모름: ${CANARY}`),
+      exit("자리 풀기 모름: 감독의 답을 받지 못했다(timeout)"),
       refused("made_up_word"),
       { code: 1, stderr: "error: unable to upgrade connection\n" },
       { stdout: "" },
@@ -367,7 +413,7 @@ describe("olive account 터미널", () => {
     const rules = [...supervisor(), rule([...ENTRY, "accounts"], line(accountsDoc({ accounts: [account({ state: "limited", cause: "usage_limit_reached", seenAt: AT, recheckAt: RECHECK })] })))];
     const r = await runCliTty(["olive", "account", "list", "--apply"], rules, { cols: 120 });
     expect(r.code).toBe(0);
-    expect(r.screen).toContain("올리브 계정 1개, 쉬는 중 1");
+    expect(r.screen).toContain("올리브 계정 1개, 쉬는 방식 1개");
     expect(r.screen).toContain("한도로 쉬는 중(2026-12-27 14:30 KST까지");
     for (const noise of [...NOISE, POD]) expect([noise, r.screen.includes(noise)]).toEqual([noise, false]);
     const v = await runCliTty(["olive", "account", "list", "--apply", "--verbose"], rules, { cols: 200 });

@@ -1,7 +1,8 @@
 // homelab olive account의 화면 문구. 감독이 답한 값을 쉬운 말로 옮긴다. 원래 낱말(state·cause·manual)은 details에만 둔다.
-// 함정: switching이 거짓인 감독은 고른 계정을 적기만 하고 고정 계정으로 계속 돈다. 그때 "다음 실행부터 쓴다"고 하면 거짓말이 된다.
+// 함정: 고른 계정을 다음 실행에 쓰는 것은 switching이 참이고 effect가 used일 때뿐이다. switching이 거짓이면 감독은 기록만 하고, blocked면 다른 계정을
+// 고르거나 기다린다. 감독이 지금 어느 계정으로 도는지(고정 계정이 있는지도)는 답에 없으므로 말하지 않는다.
 import type { OliveAccountAnswer, OliveAccountMethod, OliveAccountRef, OliveAccountRow, OliveAccounts, OliveAccountSeat, OliveAccountSeatRow, OliveAccountWriteCall, OliveAdminExit, OliveSupervisorMissing, OliveAccountCall } from "../core/command";
-import { kst } from "../core/names";
+import { kst, kstSeconds } from "../core/names";
 import type { Status } from "../core/result";
 
 // details는 --verbose와 --json에만 보인다.
@@ -31,15 +32,17 @@ const STATE: Record<Exclude<OliveAccountRow["state"], "none">, string> = {
 };
 const WAIT_CAUSE = { access_policy: "접근 정책", subscription_billing: "구독 결제" };
 
-const at = (ms: number) => kst(new Date(ms).toISOString());
+// 분으로 떨어지지 않는 시각을 분까지만 적으면 실제보다 이르게 보인다.
+const at = (ms: number) => (ms % 60_000 === 0 ? kst : kstSeconds)(new Date(ms).toISOString());
+const atMs = (ms: number) => `${at(ms)}(${ms})`;
 const named = (ref: OliveAccountRef) => `${ref.account}(${METHOD[ref.method]})`;
 const role = (seat: OliveAccountSeat) => ROLES[seat].label;
 const resume = (account: string, seat: OliveAccountSeat) => `${SELF} resume ${account} ${ROLES[seat].word} --apply`;
 const unlock = (account: string) => `${SELF} unlock ${account} --apply`;
 const auto = (seat: OliveAccountSeat) => `${SELF} auto ${ROLES[seat].word} --apply`;
 
-const NOT_SWITCHING = "지금 감독은 고른 계정을 적어만 두고 쓰지는 않는다. 배포할 때 정한 계정 하나로 계속 돈다";
-const KEEPS_RUNNING = "지금 도는 대화나 진단은 그대로다";
+const NOT_SWITCHING = "지금 감독은 직접 고른 계정을 기록만 하고 실행에는 반영하지 않는다";
+const KEEPS_RUNNING = "이미 시작한 대화나 진단은 그대로다";
 
 // ---- 보기 ----
 
@@ -53,12 +56,14 @@ function accountWords(row: OliveAccountRow, list: OliveAccounts): string {
     words.push(`${STATE[row.state]}${until}`);
   }
   for (const wait of row.waits) words.push(`${role(wait.seat)} 일이 거절당해 기다림(${WAIT_CAUSE[wait.cause]})`);
-  return words.length === 0 ? "쓸 수 있음" : words.join(", ");
+  // 역할의 차례에 없는 계정도 여기로 온다. 답에는 역할마다의 후보 전체가 없어 고를 수 있는지는 모른다.
+  return words.length === 0 ? "기록된 제한 없음" : words.join(", ");
 }
 
 // 남은 시간. 이 컴퓨터의 시계가 아니라 감독이 답한 시각(at)에서 잰다.
 function left(until: number, now: number): string {
-  const minutes = Math.max(1, Math.ceil((until - now) / 60_000));
+  const minutes = Math.floor((until - now) / 60_000);
+  if (minutes < 1) return "1분 미만 남음";
   const parts = [[Math.floor(minutes / 1440), "일"], [Math.floor((minutes % 1440) / 60), "시간"], [minutes % 60, "분"]] as const;
   return `${parts.filter(([n]) => n > 0).slice(0, 2).map(([n, unit]) => `${n}${unit}`).join(" ")} 남음`;
 }
@@ -106,22 +111,23 @@ export function listed(list: OliveAccounts, only: string | null): Outcome {
   if (shown.length > 0) lines.push(switching ? "역할마다 다음 실행에 쓸 계정" : "역할마다 고를 차례인 계정(계산한 값)", ...shown.map((row) => `  ${role(row.seat)}: ${seatWords(row, list.at)}`));
   if (unused.length > 0) lines.push(`정해 둔 계정이 없는 역할: ${unused.map((row) => role(row.seat)).join(", ")}`);
   if (!switching) lines.push(NOT_SWITCHING);
+  // 계정은 이름으로, 상태는 방식(구독, API 크레딧)마다의 줄로 센다. 단위가 달라 상태 쪽에는 "방식"을 붙인다.
   const count = new Set(accounts.map((row) => row.account)).size;
-  const counted = (word: string, rows: OliveAccountRow[]) => (rows.length === 0 ? "" : `, ${word} ${rows.length}`);
+  const counted = (word: string, rows: OliveAccountRow[]) => (rows.length === 0 ? "" : `, ${word} 방식 ${rows.length}개`);
   const resting = accounts.filter((row) => row.state !== "none" && row.state !== "locked");
   const waiting = accounts.filter((row) => row.waits.length > 0);
-  const tally = `${counted("잠김", accounts.filter((row) => row.state === "locked"))}${counted("쉬는 중", resting)}${counted("거절당해 기다림", waiting)}`;
+  const tally = `${counted("잠긴", accounts.filter((row) => row.state === "locked"))}${counted("쉬는", resting)}${counted("거절당해 기다리는", waiting)}`;
   const head = only !== null ? `올리브 계정 ${only}` : count === 0 && omitted === 0 ? "등록된 올리브 계정이 없다" : `올리브 계정 ${count}개${omitted > 0 ? " 표시" : ""}${tally}`;
   return { status: "done", label: "읽음", head, lines, details: listDetails(list), next: listNext(list) };
 }
 
 function listDetails(list: OliveAccounts): string[] {
-  const time = (ms: number | null) => (ms === null ? "none" : at(ms));
+  const time = (ms: number | null) => (ms === null ? "none" : atMs(ms));
   const ref = (r: OliveAccountRef | null) => (r === null ? "none" : `${r.account}/${r.method}`);
   return [
-    `감독의 답: at=${at(list.at)} source=${list.source} switching=${list.switching} creditsEnabled=${list.creditsEnabled} omitted=${list.omitted}`,
-    ...list.accounts.map((r) => `계정 ${ref(r)}: registered=${r.registered} enabled=${r.enabled} state=${r.state} cause=${r.cause ?? "none"} seen=${time(r.seenAt)} recheck=${time(r.recheckAt)} lastSuccess=${time(r.lastSuccessAt)}${r.waits.map((w) => ` wait=${w.seat}/${w.cause}/${at(w.since)}`).join("")}`),
-    ...list.seats.map((r) => `역할 ${r.seat}: next=${ref(r.next)} idle=${r.idle ?? "none"} manual=${r.manual} pick=${ref(r.pick)}${r.pick === null ? "" : ` picked=${at(r.pick.pickedAt)} until=${at(r.pick.until)}`}`),
+    `감독의 답: at=${atMs(list.at)} source=${list.source} switching=${list.switching} creditsEnabled=${list.creditsEnabled} omitted=${list.omitted}`,
+    ...list.accounts.map((r) => `계정 ${ref(r)}: registered=${r.registered} enabled=${r.enabled} state=${r.state} cause=${r.cause ?? "none"} seen=${time(r.seenAt)} recheck=${time(r.recheckAt)} lastSuccess=${time(r.lastSuccessAt)}${r.waits.map((w) => ` wait=${w.seat}/${w.cause}/${atMs(w.since)}`).join("")}`),
+    ...list.seats.map((r) => `역할 ${r.seat}: next=${ref(r.next)} idle=${r.idle ?? "none"} manual=${r.manual} pick=${ref(r.pick)}${r.pick === null ? "" : ` picked=${atMs(r.pick.pickedAt)} until=${atMs(r.pick.until)}`}`),
   ];
 }
 
@@ -155,7 +161,7 @@ export function planned(call: OliveAccountCall): Pick<Outcome, "head" | "lines">
     case "account-use":
       return {
         head: `--apply를 붙이면 ${role(call.seat)} 계정으로 ${named(call)}을 골라 적는다`,
-        lines: [`${KEEPS_RUNNING}. 계정 바꾸기를 켠 감독이면 다음 실행부터 고른 계정을 쓴다`, `${span(call.minutes)}이 지나면 자동 순서로 돌아간다`],
+        lines: [`${KEEPS_RUNNING}. 계정 바꾸기를 켠 감독이고 그 계정이 막혀 있지 않을 때만 다음 실행부터 쓴다`, `${span(call.minutes)}이 지나면 자동 순서로 돌아간다`],
       };
     case "account-auto":
       return { head: `--apply를 붙이면 ${role(call.seat)}에 직접 고른 계정을 지우고 자동 순서로 되돌린다`, lines: [KEEPS_RUNNING] };
@@ -169,14 +175,16 @@ export function planned(call: OliveAccountCall): Pick<Outcome, "head" | "lines">
 // ---- 쓰기 ----
 
 export function written(call: OliveAccountWriteCall, answer: OliveAccountAnswer): Outcome {
-  const details = [`감독의 답: outcome=${answer.outcome} effect=${answer.effect ?? "none"} switching=${answer.switching}`];
+  const details = [`감독의 답: outcome=${answer.outcome} effect=${answer.effect ?? "none"} until=${answer.until === null ? "none" : atMs(answer.until)} switching=${answer.switching}`];
   const done = (label: string, head: string, lines: string[], next: string | null): Outcome => ({ status: "done", label, head, lines, details, next });
   const nothing = (head: string) => done("바꾼 것 없음", `${head}. 바꾼 것은 없다`, [], LIST);
   switch (call.command) {
     case "account-use": {
-      const lines = answer.switching ? [`다음 실행부터 쓴다. ${KEEPS_RUNNING}`] : [NOT_SWITCHING];
-      if (answer.until !== null) lines.push(`${at(answer.until)}가 지나면 자동 순서로 돌아간다`);
-      if (answer.effect === "blocked") lines.push("주의: 그 계정은 지금 한도 등으로 막혀 있다. 풀릴 때까지 자동 순서를 따르고, 거절당해 기다리는 역할이면 계속 기다린다");
+      const blocked = answer.effect === "blocked";
+      const used = answer.switching && !blocked;
+      const lines = [used ? `다음 실행부터 쓴다. ${KEEPS_RUNNING}` : answer.switching ? "주의: 그 계정은 지금 한도 등으로 막혀 있어 쓸 수 없다. 그동안은 자동 순서를 따르고, 거절당해 기다리는 역할이면 계속 기다린다" : NOT_SWITCHING];
+      if (blocked && !answer.switching) lines.push("주의: 그 계정은 지금 한도 등으로 막혀 있다");
+      if (answer.until !== null) lines.push(used ? `${at(answer.until)}가 지나면 자동 순서로 돌아간다` : `고른 것은 ${at(answer.until)}에 끝난다`);
       return done("적음", `${role(call.seat)} 계정으로 ${named(call)}을 골라 적었다`, lines, `지금 되돌리려면: ${auto(call.seat)}`);
     }
     case "account-auto":
@@ -228,7 +236,7 @@ function refusal(call: OliveAccountCall, word: string): { why: string; next: str
   const seat = "seat" in call ? call.seat : "orchestrator";
   const api = "method" in call && call.method === "api_key";
   const known: Record<string, { why: string; next: string }> = {
-    disabled: { why: "감독이 아직 이 기능을 켜지 않았다", next: "계정 관리를 켠 올리브 이미지가 배포된 뒤 다시 실행한다. 그때까지는 배포할 때 정한 계정으로 돈다" },
+    disabled: { why: "감독이 아직 이 기능을 켜지 않았다", next: "계정 관리를 켠 올리브 이미지가 배포된 뒤 다시 실행한다" },
     unknown_command: OLD_IMAGE,
     malformed: { why: "감독이 값을 받지 않았다", next: "값을 고쳐 다시 실행한다. 그대로면 CLI와 올리브 이미지의 판을 맞춘다" },
     busy: { why: "감독이 다른 관리 명령을 처리하는 중이다", next: AGAIN },
