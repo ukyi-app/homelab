@@ -3,6 +3,7 @@
 # digest, revision, 계정은 가짜다. 받는 판과 출구는 적지 않아 values.yaml의 실제 값이 렌더된다.
 author:
   enabled: true
+  profileRevision: ""
   image:
     digest: sha256:6666666666666666666666666666666666666666666666666666666666666666
   relay:

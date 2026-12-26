@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import { type Doc, type Violation, ROOT, effectiveSources, fmt, gitFiles, parseAll, podObjectRefs, readText, sameRepo, tempDir } from "./lib";
+import { authorRevision } from "./image-revision";
 import { AUTHOR_ALLOW, OBSERVATION, WORKLOAD_KINDS, checkOliveAuthorPod, checkReadonlyRbac, context, expand, id, podSpec } from "./policy";
 import { type RenderOptions, clusterRestore, fillEmpty, filledValuesObject, helmTemplate, listShapeErrors, listedArgoApps, loadValues, mergeValues, parseRendered, renderAll } from "./render";
 import { FRONT_RAW_ENV_CM } from "./volume";
@@ -5296,12 +5297,33 @@ function authorTests(base: OliveInput): string[] {
   };
   const [off, without] = [chart("author", "off", { author: { enabled: false } }), chart("diagnosis", "without", {})];
   if (!off.ok || !without.ok || off.out !== without.out) bad.push("ci/author.yaml에서 author.enabled만 끈 렌더가 작성 값이 없는 ci/diagnosis.yaml 렌더와 다르다(스위치 밖에 남은 문서나 두 ci 값의 다른 칸)");
-  const alone = chart("author", "alone", { author: { profileRevision: "ci-alone" }, workerExecutors: { enabled: false }, diagnosis: { enabled: false }, observationRelay: { enabled: false } });
+  // ci/author.yaml과 다른 판·정책 판이어야 helper가 입력을 버리고 고정 값을 내는 것을 가려낸다.
+  const aloneValues = { author: { profileRevision: "ci-alone" }, policy: { revision: "2026-11-24.1_a" }, workerExecutors: { enabled: false }, diagnosis: { enabled: false }, observationRelay: { enabled: false } };
+  const alone = chart("author", "alone", aloneValues);
   if (!alone.ok || !alone.out.includes("namespace: olive-author\n") || alone.out.includes("namespace: olive-reader\n")) bad.push(`작성 실행기만 켠 렌더가 다른 실행기에 기댄다: ${alone.ok ? "문서가 다름" : alone.out.trim().slice(0, 400)}`);
+  // 단계 image revision이 값에서 읽는 판(authorRevision)은 차트 helper의 사본이다. 진단을 켠 렌더, 끈 렌더, 차트가 멈추는 값(아래 no-revision)에서 견준다.
+  const values = mergeValues(loadValues(readText(`${OLIVE_CHART}/values.yaml`)), loadValues(readText(`${OLIVE_CHART}/ci/author.yaml`)));
+  if (alone.ok) {
+    const docs = parseAll(alone.out);
+    const at = (kind: string, name: string) => docs.find((d) => d?.kind === kind && d.metadata?.namespace === "olive-author" && d.metadata?.name === name);
+    const text = String(at("ConfigMap", PROFILE_CONFIGMAP)?.data?.[PROFILE_KEY]);
+    const dep = at("Deployment", "executor");
+    const hash = createHash("sha256").update(text).digest("hex");
+    const ann = dep?.spec?.template?.metadata?.annotations?.[PROFILE_ANNOTATION];
+    if (ann !== hash) bad.push(`작성 파드의 ${PROFILE_ANNOTATION}(${show(ann)})가 ${PROFILE_KEY}의 sha256(${hash})이 아니다. 프로필이 바뀌어도 실행기가 다시 뜨지 않는다`);
+    const policy = envOf((podSpec(dep)?.containers ?? []).find((c: any) => c?.name === EXECUTOR_CONTAINER), "OLIVE_POLICY_REVISION");
+    if (plainOne(policy) !== "2026-11-24.1_a") bad.push(`작성 실행기의 OLIVE_POLICY_REVISION이 입력 그대로가 아니다(${envValues(policy)})`);
+    for (const [want, rendered, v] of [["ci-profile", pick(small, "ConfigMap", "olive-author", "olive-role-profile").data["profile.json"], values], ["ci-alone", text, mergeValues(values, aloneValues)]] as const) {
+      const got = [JSON.parse(rendered).revision, authorRevision(v)?.value];
+      if (got.some((x) => x !== want)) bad.push(`작성 판이 ${want}가 아니다: 렌더 ${show(got[0])}, tools/ci/image-revision.ts authorRevision ${show(got[1])}`);
+    }
+  }
+  // 켜는 PR이 values.yaml의 빈 칸을 채운 뒤에도 같은 까닭으로 멈추게, 보려는 칸을 여기서 비운다.
+  const noRevision = { author: { profileRevision: "" }, workerExecutors: { enabled: false }, diagnosis: { enabled: false }, observationRelay: { enabled: false } };
   const stops: [string, unknown, string][] = [
     ["no-digest", { author: { image: { digest: "" } } }, "author.image.digest is required when author.enabled is true"],
     ["tag", { author: { image: { digest: "latest" } } }, "/author/image/digest"],
-    ["no-revision", { workerExecutors: { enabled: false }, diagnosis: { enabled: false }, observationRelay: { enabled: false } }, "author.profileRevision is required when author.enabled is true and diagnosis.enabled is false"],
+    ["no-revision", noRevision, "author.profileRevision is required when author.enabled is true and diagnosis.enabled is false"],
     ["other-revision", { author: { profileRevision: "other-1" } }, "roleProfiles.code_author.revision is other-1 but diagnosis.profileRevision is ci-profile"],
     ["no-relay-digest", { author: { relay: { image: { digest: "" } } } }, "author.relay.image.digest is required when author.enabled is true"],
     ["no-account", { author: { relay: { account: "" } } }, "author.relay.account is required when author.enabled is true"],
@@ -5312,8 +5334,10 @@ function authorTests(base: OliveInput): string[] {
     const r = chart("author", name, overlay);
     if (r.ok || !r.out.includes(match)) bad.push(`${name}: 차트 렌더가 "${match}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 400)}`);
   }
+  const none = authorRevision(mergeValues(values, noRevision));
+  if (none !== undefined) bad.push(`no-revision: 차트가 멈추는 값인데 authorRevision이 판 ${show(none)}를 냈다`);
 
-  // root 배선: 클러스터 값 하나로 켜지고, 줄을 targets.yaml로 옮기지 않으면 막힌다. 빈 값은 실제 값 렌더에서 멈춘다.
+  // root 배선: 클러스터 값 하나로 켜지고, 줄을 targets.yaml로 옮기지 않으면 막힌다.
   const fill = renderFill() as Record<string, any>;
   fill[OLIVE_CHART].author.relay.image.digest = String(sandboxBotImage()).split("@")[1];
   for (const c of clusterNames()) {
@@ -5322,8 +5346,6 @@ function authorTests(base: OliveInput): string[] {
     const label = `${c}에서 작성 실행기를 켠 root 렌더`;
     const text = renderAll({ clusterOverlay: { [c]: { cluster: { olive: { author: "false" } } } } });
     if (!text.violations.some((v) => v.message.includes("cluster.olive.author는 true 또는 false다"))) bad.push(`${c}의 문자열 "false"를 거절하지 않았다`);
-    const real = renderAll({ clusterOverlay });
-    if (real.violations.length === 0) bad.push(`${label}가 빈 값으로도 멈추지 않았다`);
     if (getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.olive.enabled") !== true) continue;
     const r = renderAll({ ...forcedOptions(declaringCharts(base.targets)), clusterOverlay, fill });
     if (r.violations.length > 0) {
@@ -6317,7 +6339,8 @@ function roleProfileRenderTest(): string[] {
   const ok = render("ok", body + "supervisor:\n  account:\n    revision: acct-2026.11_b\n");
   if (!ok.ok) return [...bad, `꼴이 맞는 역할 프로필이 렌더되지 않았다: ${ok.out.trim().slice(0, 300)}`];
   const docs = parseAll(ok.out);
-  for (const t of targetList(readOliveTargets()).filter((x) => x.declaredBy === OLIVE_CHART && x.kind === "executor")) {
+  // 작성 실행기는 ci/enabled.yaml이 켜지 않고 프로필이 roleProfiles에서 오지 않는다. authorTests가 본다.
+  for (const t of targetList(readOliveTargets()).filter((x) => x.declaredBy === OLIVE_CHART && x.kind === "executor" && !isAuthor(x))) {
     const cms = docs.filter((d) => d?.kind === "ConfigMap" && d.metadata?.namespace === t.namespace && d.metadata?.name === PROFILE_CONFIGMAP);
     const text = cms.length === 1 ? cms[0].data?.[PROFILE_KEY] : undefined;
     const want = JSON.stringify(sortKeys({ role: t.role, revision, program: "/rt/bin", argv: ["-c", "x y"], cwd: "/rt", env: envWant[String(t.role)], credentialEnv: "RT_CRED" }));
@@ -6487,7 +6510,8 @@ function policyRevisionRenderTest(): string[] {
   if (!ok.ok) bad.push(`policy.revision ${JSON.stringify(want)}는 꼴이 맞는데 렌더되지 않았다: ${ok.out.trim()}`);
   else {
     const docs = parseAll(ok.out);
-    for (const t of targetList(readOliveTargets()).filter((x) => x.declaredBy === OLIVE_CHART && OLIVE_KINDS.has(x.kind))) {
+    // 작성 실행기는 ci/session.yaml이 켜지 않는다. authorTests가 본다.
+    for (const t of targetList(readOliveTargets()).filter((x) => x.declaredBy === OLIVE_CHART && OLIVE_KINDS.has(x.kind) && !isAuthor(x))) {
       const name = t.kind === "supervisor" ? SUPERVISOR_CONTAINER : t.kind === SESSION_KIND ? SESSION_CONTROL : EXECUTOR_CONTAINER;
       const deps = docs.filter((d) => d?.kind === "Deployment" && d.metadata?.namespace === t.namespace && d.metadata?.name === t.deployment);
       const c = deps.length === 1 ? (podSpec(deps[0])?.containers ?? []).find((x: any) => x?.name === name) : undefined;
