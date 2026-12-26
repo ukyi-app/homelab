@@ -6,6 +6,7 @@
 - 외부 변경(발급, 폐기, Infisical 값 교체)은 [approvals.md](../plans/2026-10-17-homelab-rebuild/approvals.md)에 줄로 남긴다.
 - 발급 화면의 경로나 범위 같은 세부는 저장소 밖 작업 기록에 둔다(D-23).
 - 실행하다 이 문서와 다르게 한 것이 있으면 이 문서를 먼저 고친다.
+- 값이 커밋이나 PR에 들어가서 바꾸는 것이면 [secret-in-git.md](secret-in-git.md)의 차례를 따른다. 그때는 옛 값을 `_PREVIOUS`로 남기지 않는다.
 
 ## 0. 공통 규칙
 
