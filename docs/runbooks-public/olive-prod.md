@@ -646,18 +646,18 @@ nodes="$(kubectl get nodes -o jsonpath='{.items[*].metadata.name}')" || { echo "
 stop_rc=0; homelab olive stop on --apply </dev/null || stop_rc=$?
 verify_rc=0; homelab olive stop verify </dev/null || verify_rc=$?
 echo "종료 코드: stop on $stop_rc, stop verify $verify_rc"
-case "$stop_rc/$verify_rc" in 3/0|0/3|3/3) echo "정지는 걸렸고 파드나 프로세스가 끝나기를 기다린다. 잠시 뒤 노드에서 KUBECONFIG=~/.kube/homelab.yaml homelab olive stop verify 를 돌려 첫 줄이 정지 완료(노드 확인)이면 이 블록을 다시 돌린다"; exit 1;; esac
+case "$stop_rc/$verify_rc" in 3/0|0/3|3/3) echo "정지는 걸렸고 파드나 프로세스가 끝나기를 기다린다. 잠시 뒤 노드에서 KUBECONFIG=~/.kube/homelab.yaml homelab olive stop verify 를 돌려 노드: 줄이 확인함이면 이 블록을 다시 돌린다"; exit 1;; esac
 [ "$stop_rc" = 0 ] && [ "$verify_rc" = 0 ] || { echo "정지가 끝나지 않았다. stop on 출력의 다음 행동을 따른다"; exit 1; }
-echo "운영 정지 끝"
+echo "운영 정지 끝(Kubernetes에서 확인). 노드까지 확인했는지는 위 stop verify의 노드: 줄을 본다"
 EOF
 ```
 
-- **성공 모양:** 마지막 줄 `운영 정지 끝`. **`stop on`이 0이 아니면 뒤의 `verify`가 0이어도 정지된 것으로 보지 않는다.** `verify`는 자물쇠와 파드만 보고, 현관 정지 원장에 적지 못한 것은 보지 않는다. 3은 정지는 걸렸고 파드나 노드의 프로세스가 아직 끝나는 중이라는 뜻이다. 잠시 뒤 노드에서 `homelab olive stop verify`로 끝났는지 본다. 어느 쪽이든 블록을 다시 돌려 0을 본다.
+- **성공 모양:** 마지막 줄이 `운영 정지 끝`으로 시작한다. **이 줄은 Kubernetes에서 본 것까지다. 노드까지 확인한 것은 `stop verify`의 "노드:" 줄이 `노드: homelab에서 확인함`으로 시작할 때다.** **`stop on`이 0이 아니면 뒤의 `verify`가 0이어도 정지된 것으로 보지 않는다.** `verify`는 자물쇠와 파드, 노드의 프로세스만 보고, 현관 정지 원장에 적지 못한 것은 보지 않는다. 3은 정지는 걸렸고 파드나 노드의 프로세스가 아직 끝나는 중이라는 뜻이다. 잠시 뒤 노드에서 `homelab olive stop verify`로 끝났는지 본다. 어느 쪽이든 블록을 다시 돌려 0을 본다.
 
 - **하는 것**(`cli/src/commands/olive-stop-write.ts`): 봇 DB의 현관 정지 원장에 걸기를 적고, `targets.yaml`에서 `stop: true`인 줄 가운데 클러스터에 실제로 있는 네임스페이스에만 자물쇠(ResourceQuota `olive-stop`, 파드 0개)를 걸고(없는 곳은 건너뛰고 계획에 "없는 네임스페이스"로 적는다. 운영은 읽기 실행기를 렌더하지 않아 `olive-reader`가 없다), 그 Deployment의 replicas를 0으로 쓴 뒤 상한 120초(임시값 `HOLD_ZERO_SEC`) 동안 지켜본다. 원장에 적지 못해도 자물쇠와 replicas 0은 건다.
 - **함정: 운영에서는 `sandbox` 네임스페이스 전체가 함께 잠긴다.** 정지 대상에 writer(`sandbox/worker-task`)가 있고 자물쇠는 네임스페이스 단위다(`platform/olive/targets.yaml` writer 줄 주석). 잠긴 동안 `sandbox`에는 새 파드가 뜨지 못한다: 봇의 대화·리뷰 작업자(`worker`)와 작업 레인(`worker-task`, replicas 0으로도 써짐), 모델 중계(`model-relay-chat`·`model-relay-task`)가 죽거나 다시 만들어져야 할 때 뜨지 못한다. 이미 떠 있는 파드는 자물쇠만으로는 지워지지 않는다(ResourceQuota는 새 파드만 막는다). VM에서는 자물쇠 5곳(`olive-control`·`olive-diagnosis`·`olive-reader`·`olive-session`·`sandbox`)을 걸었다(2026-12-18, 작업자 실행기를 렌더하는 클러스터). 운영에서는 그 가운데 있는 곳만이다. 진단을 렌더하면 `olive-control`·`olive-diagnosis`·`olive-session`·`sandbox` 4곳이다. 진단이 없던 2026-12-24에는 `olive-diagnosis`를 뺀 3곳이었고, 그때 떠 있던 모델 중계 파드 둘은 그대로 남았다.
 - **봇 쪽:** 정지 원장이 닫혔으면 대화 채널의 말에 정지 중 안내로 답한다. 링크는 감독이 0이라 `olive_link_closed` `ECONNREFUSED` 재시도를 되풀이하고 봇은 1/1 그대로다(VM에서 봄).
-- **확인(읽기):** `homelab olive stop status`, `homelab olive stop verify`. 운영 노드에서 돌리면 남은 프로세스까지 보고 첫 줄이 `정지 완료(노드 확인)`이다. 프로세스가 남았으면 `종료 대기`(3)이고, 다른 앱의 파드가 끝나는 중이어도 그럴 수 있다. 계속 3이면 "노드:" 줄의 UID를 노드에서 직접 확인한다. 다른 기계에서 돌리거나 노드를 읽지 못했으면 `정지됨(노드 미확인)`이고 "노드:" 줄이 까닭을 말한다. **이때도 종료 코드가 0이니 첫 줄을 본다.**
+- **확인(읽기):** `homelab olive stop status`, `homelab olive stop verify`. 운영 노드에서 돌리면 남은 프로세스까지 보고 `정지 완료(노드 확인)`이라고 한다. 파드나 프로세스가 남았으면 `종료 대기`(3)이고, 다른 앱의 파드가 끝나는 중이어도 그럴 수 있다. 계속 3이고 "노드:" 줄이 `프로세스가 남아 있다`면 그 UID를 노드에서 직접 확인한다. `판정하지 않음`이면 거기 적힌 파드의 라벨과 소유자를 본다. 다른 기계에서 돌리거나 노드를 읽지 못했으면 `정지됨(노드 미확인)`이고 "노드:" 줄이 까닭을 말한다. **이때도 종료 코드가 0이니 "노드:" 줄을 본다.**
 - **경보:** 자물쇠가 걸린 동안은 꺼짐 경보 `OliveDownWhileEnabled`가 울지 않는다. 풀고 켜지 않은 채 15분이 지나면 운다([olive-session.md](olive-session.md) 3절).
 
 풀기: `homelab olive stop off`(계획) → `homelab olive stop off --apply`. 원장에 풀기를 적은 뒤에만 자물쇠를 지운다. 감독이 `released`를 확인하기 전이면 `release_pending`(3)으로 끝날 수 있다. **replicas는 올리지 않는다.** 이어서 `homelab olive start --apply`(감독 → 진단 실행기 → 세션 파드). 감독이 새로 뜨므로 정지 전의 대화는 이어지지 않는다(D-274). 다시 켤 때 등록표는 그대로 쓴다(세션 저장소를 비우지 않았으면 저장소 ID가 같다).
