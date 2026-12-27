@@ -180,12 +180,12 @@ cluster:
   #   켜면 roleImages·roleProfiles의 diagnosis 칸은 쓰지 않는다. 켜기 전 조건: 차트의 diagnosis.image.digest가 채워져 있다(비면 olive 렌더가 멈춘다).
   #   함정: 함께 켠 다른 실행기의 프로필 revision이 diagnosis.profileRevision과 다르면 olive 렌더가 멈춘다(감독은 기대 revision을 하나만 쓴다).
   # author: 코드 작성 실행기(platform/olive/values.yaml author). true면 올리브 차트가 그 실행기와 전용 출구 프록시, 모델 중계를 낸다.
-  #   enabled·pki.enabled가 true일 때만 켠다. 따옴표 없는 true·false만 받는다(templates/cluster-check.yaml). 켜기 전 조건은 차트 값의 주석과
-  #   platform/olive/author-target.yaml에 있다. 이미지 digest, 중계 계정, 토큰 예산이 비거나 diagnosis가 꺼져 있으면 멈춘다.
+  #   enabled·pki.enabled가 true일 때만 켠다. 따옴표 없는 true·false만 받는다(templates/cluster-check.yaml). 켜기 전 조건과 차례는
+  #   docs/runbooks-public/olive-author.md에 있다. 이미지 digest, 중계 계정, 토큰 예산이 비거나 diagnosis가 꺼져 있으면 멈춘다.
   # authorBodyTools: 본체에게 변경을 맡기는 도구를 준다(platform/olive/values.yaml author.bodyTools). author와 session이 true일 때만 켠다.
-  #   함정: author와 같은 PR에서 켜지 않는다. 켜는 차례는 platform/olive/values.yaml author의 "켜는 차례"다.
+  #   함정: author와 같은 PR에서 켜지 않는다. 켜는 차례는 docs/runbooks-public/olive-author.md다.
   # reviewer: 자체 리뷰 실행기(platform/olive/values.yaml reviewer). author가 true일 때만 켠다. 따옴표 없는 true·false만 받는다(templates/cluster-check.yaml).
-  #   이미지 digest나 중계 계정이 비면 olive 렌더가 멈춘다. 켜기 전 조건은 차트 값의 주석과 platform/olive/reviewer-target.yaml에 있다.
+  #   이미지 digest나 중계 계정이 비면 olive 렌더가 멈춘다. 켜기 전 조건과 차례는 docs/runbooks-public/olive-author.md에 있다.
   olive:
     enabled: true
     pki:
@@ -228,10 +228,10 @@ cluster:
     sessionBody: true
     sessionTarget: true
     frontDoor: true
-    frontHistory: false
+    frontHistory: true
     frontHistoryReplies: false
     alertThreads: "off"
-    frontInputVersion: 1
+    frontInputVersion: 2
     frontDoorSigningPublicKeyPem: |
       -----BEGIN PUBLIC KEY-----
       MCowBQYDK2VwAyEA1zdvQl1e1q35oCif8nHBC7pLSdEdwZfnoetBKoOEd6U=

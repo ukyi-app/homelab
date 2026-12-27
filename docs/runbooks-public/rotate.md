@@ -6,6 +6,7 @@
 - 외부 변경(발급, 폐기, Infisical 값 교체)은 [approvals.md](../plans/2026-10-17-homelab-rebuild/approvals.md)에 줄로 남긴다.
 - 발급 화면의 경로나 범위 같은 세부는 저장소 밖 작업 기록에 둔다(D-23).
 - 실행하다 이 문서와 다르게 한 것이 있으면 이 문서를 먼저 고친다.
+- 값이 커밋이나 PR에 들어가서 바꾸는 것이면 [secret-in-git.md](secret-in-git.md)의 차례를 따른다. 그때는 옛 값을 `_PREVIOUS`로 남기지 않는다.
 
 ## 0. 공통 규칙
 
@@ -281,7 +282,7 @@ kubectl -n sandbox get secret "$MARKER_SECRET" -o jsonpath='{.data.CLAUDE_AUTH_M
    homelab bot account use <이름> --by api --apply
    ```
 
-   CLI는 먼저 두 작업자 ExternalSecret이 대화용·작업용 API 키와 방식 표시를 옮기는지 본다(전제의 배포 PR). 그다음 순서: API 키 둘 → 방식 표시 `api` → 두 ExternalSecret 즉시 동기화 → Secret의 `ANTHROPIC_API_KEY` 해시와 방식 표시 확인 → 작업자 두 파드의 `ANTHROPIC_API_KEY` 지문과 방식 표시 확인 → 그 뒤에만 구독 토큰 두 자리 `unset`과 다시 동기화 → 봇의 지금 계정·방식을 바꾸고 모델 멈춤 작업(결제 멈춤 포함)을 해제. 확인과 비우기 사이에는 Secret에 두 방식 자격이 함께 보이지만 작업자는 방식 표시의 자격만 쓴다. 옛 자격을 먼저 비우지 않으므로 어느 단계에서 멈춰도 작업자에 쓸 자격이 남는다. 다 끝나면 작업자 키에 자격이 하나뿐이다. 구독 계정의 토큰은 계정 폴더 `/bot-accounts/<이름>`에 그대로 남는다.
+   CLI는 먼저 중계 ExternalSecret 둘이 API 키와 방식 표시를, 작업자 ExternalSecret 둘이 방식 표시를 옮기는지 본다(전제의 배포 PR). 그다음 순서: API 키 둘 → 방식 표시 `api` → ExternalSecret 넷 즉시 동기화 → 중계 Secret의 `ANTHROPIC_API_KEY` 해시와 Secret 넷의 방식 표시 확인 → 중계 두 파드(`model-relay-chat`·`model-relay-task`)의 `ANTHROPIC_API_KEY` 지문과 방식 표시 확인 → 그 뒤에만 구독 토큰 두 자리 `unset`과 다시 동기화 → 봇의 지금 계정·방식을 바꾸고 모델 멈춤 작업(결제 멈춤 포함)을 해제. 확인과 비우기 사이에는 중계 Secret에 두 방식 자격이 함께 보이지만 중계는 방식 표시의 자격만 쓴다. 옛 자격을 먼저 비우지 않으므로 어느 단계에서 멈춰도 중계에 쓸 자격이 남는다. 다 끝나면 중계 키에 자격이 하나뿐이다. 구독 계정의 토큰은 계정 폴더 `/bot-accounts/<이름>`에 그대로 남는다.
 3. 구독으로 돌아간다: `homelab bot account use <이름> --apply`(방식 생략 = 구독). 순서는 같은 꼴이다: 구독 토큰 둘 → 방식 표시 `subscription` → 동기화·Secret·파드 반영 확인 → 그 뒤에만 API 키 두 자리 `unset`.
 4. 크레딧이 떨어지면 작업자가 결제 멈춤으로 닫고 저절로 재개하지 않는다. 운영 알림(`HomelabBotModelPausedBilling`)이 온다. Console에서 크레딧을 채운 뒤 `homelab bot account use <이름> --by api --apply`로 같은 계정을 다시 고르면 해제만 다시 한다. 또는 3단계로 구독으로 돌아간다. API 방식에서는 분당 한도(429)도 결제 멈춤으로 닫는다(지출 상한과 구별하지 못해서다).
 5. 키를 철회한다. Console에서 그 workspace의 키를 끈다(Disable·Delete). 샌 것이 의심되면 먼저 철회하고, 그 키를 쓰던 중이면 1·2단계로 새 키를 넣거나 3단계로 구독으로 돌아간다. 철회한 키가 지금 키면 그동안 실행은 인증 실패로 멈춘다(`auth_expired`, 30분마다 다시 본다). `--replace`가 계정 폴더의 옛 값을 덮으므로 `_PREVIOUS` 키는 두지 않는다.

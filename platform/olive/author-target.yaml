@@ -1,9 +1,9 @@
 # 코드 작성 실행기(역할 code_author)의 대상 한 줄. 칸의 뜻은 targets.yaml과 같다. 값 author.enabled가 true일 때만 차트가 읽는다
 # (templates/_helpers.tpl olive.targets). 모두 꺼진 동안 targets.yaml에 두지 않는 이유: 그 파일의 줄은 비상 정지·정지 경보·관리자 CLI의
 # 대상 목록이라, 줄 하나가 늘면 이 실행기를 켜지 않은 클러스터의 경보 규칙까지 바뀐다.
-# 켜는 PR은 이 줄을 targets.yaml로 옮기고 이 파일을 지운다. 그때 경보 규칙(tools/ci/alerting.ts가 대조한다)과 CLI 시험의 목록도 함께 고치고,
-# 병합 뒤 관리자 CLI를 다시 설치한다. 옮기지 않은 채 클러스터 값 cluster.olive.author를 켜면 CI(tools/ci/olive.ts olive-author)가 막는다:
-# 정지 명령이 이 실행기를 모르는 채로 돌기 때문이다.
+# 켜는 PR은 이 줄을 targets.yaml의 session 줄 바로 뒤로 옮겨 start를 true로 바꾸고 이 파일을 지운다. 함께 고칠 것과 차례는
+# docs/runbooks-public/olive-author.md에 있다. 함정: session 줄보다 앞이면 감독이 받는 대상의 차례가 CI의 표(tools/ci/olive.ts supervisorTable)와 달라 막힌다.
+# 옮기지 않은 채 클러스터 값 cluster.olive.author를 켜면 CI(tools/ci/olive.ts olive-author)가 막는다: 정지 명령이 이 실행기를 모르는 채로 돌기 때문이다.
 # 함정: id author는 감독 이미지의 역할 표(ukyi-app/olive src/supervisor/roles/policy.ts)가 code_author에 적은 대상 이름과 같아야 배정된다.
 # targets.yaml의 writer 줄(platform/sandbox의 작업자)과는 다른 Deployment라 이름을 나눈다.
 target:
