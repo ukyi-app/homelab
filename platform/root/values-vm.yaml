@@ -168,11 +168,11 @@ cluster:
       jobs: false
       frontDoor: false
     imageDigests:
-      olive: sha256:dee83a92814be769478311175b1b3ab3e4330f30c7337fdb2f54ba2aed3ecc75
-      body: sha256:7dd3a9417f898e6fa3d8a11bf03a1a3781b50259ad33c3c2210a2af806193066
+      olive: sha256:f9034723bc2169b8aa43c50d5c72523319c1fa4b5d161a6ace77fee0a9ca61c7
+      body: ""
       diagnosis: sha256:714b10ac29db293d360b1f97d53e794421accf89feff51440b358967aa44af29
     profileRevisions:
-      session: session-13
+      session: session-14
       diagnosis: diagnosis-6
     roleImages:
       diagnosis:
