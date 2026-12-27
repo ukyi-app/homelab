@@ -91,6 +91,7 @@ export function makeRuntime(o: RuntimeOpts): ReadCtx {
       oliveAdmin: oliveAdminWrite(exec, readExec, alive),
       oliveLedger: oliveLedgerWrite(exec, readExec, ledgerOpts),
       node: nodeRead(readExec),
+      pause: (ms) => (alive(), Bun.sleep(kube.pollMs ?? ms)),
       progress: o.progress,
     };
     if (o.wrapper && delegateRead) {

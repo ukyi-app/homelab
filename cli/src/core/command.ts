@@ -690,6 +690,8 @@ export type WriteCtx = {
   oliveAdmin: OliveAdminWrite;
   oliveLedger: OliveLedgerWrite;
   node: NodeRead;
+  // 되풀이해 읽는 명령(olive watch)의 쉼. 앞 읽기가 끝난 뒤에 부르므로 읽기가 겹치지 않는다. 비동기라 쉬는 동안 신호를 받는다.
+  pause(ms: number): Promise<void>;
   // wrapper 표시 명령(app new)에만 있다.
   github?: { apply(): number };
   appRepo?: AppRepoWrite;
