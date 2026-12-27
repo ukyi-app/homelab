@@ -11,12 +11,38 @@ const ACCOUNT = { account: "claude-work", method: "subscription", registered: tr
 const PICK = { account: "claude-sub", method: "subscription", pickedAt: 1798300000000, until: 1798386400000 };
 const SEAT = { seat: "orchestrator", next: { account: "claude-sub", method: "subscription" }, idle: null, manual: "used", pick: PICK };
 const doc = (o: Record<string, unknown> = {}) => ({ schema: "olive-accounts/v1", at: 1798300000000, source: "file", switching: false, creditsEnabled: false, accounts: [ACCOUNT], seats: [SEAT], omitted: 0, ...o });
+// v2는 맨 위의 switching이 없고 역할 줄마다 있다.
+const docV2 = (o: Record<string, unknown> = {}) => {
+  const { switching: _, ...rest } = doc();
+  return { ...rest, schema: "olive-accounts/v2", seats: [{ ...SEAT, switching: true }, { ...SEAT, seat: "code_author", switching: false }], ...o };
+};
 const ACTION = { schema: "olive-account-action/v1", outcome: "picked", account: "claude-sub", method: "subscription", seat: "orchestrator", until: 1798386400000, effect: "used", switching: false };
 
-describe("계정 목록 파서(olive-accounts/v1)", () => {
-  test("거절 대기가 든 줄까지 정해진 칸을 그대로 옮긴다", () => {
-    const { schema: _, ...rest } = doc();
-    expect(parseAccounts(line(doc()))).toEqual(rest as any);
+describe("계정 목록 파서(olive-accounts/v1·v2)", () => {
+  test("v1: 거절 대기가 든 줄까지 정해진 칸을 그대로 옮기고, 맨 위의 switching을 모든 역할에 옮긴다", () => {
+    for (const switching of [false, true]) {
+      const { schema: _, ...rest } = doc({ switching });
+      const author = { ...SEAT, seat: "code_author" };
+      expect(parseAccounts(line(doc({ switching, seats: [SEAT, author] })))).toEqual({ ...rest, seats: [{ ...SEAT, switching }, { ...author, switching }] } as any);
+    }
+  });
+
+  test("v2: 역할마다의 switching을 옮기고 맨 위의 값은 null이다", () => {
+    const { schema: _, ...rest } = docV2();
+    expect(parseAccounts(line(docV2()))).toEqual({ ...rest, switching: null } as any);
+  });
+
+  test("판과 칸이 어긋난 답은 받지 않는다", () => {
+    const { switching: _, ...noTop } = doc();
+    const bad: [string, unknown][] = [
+      ["v1의 역할 줄에 switching", doc({ seats: [{ ...SEAT, switching: false }] })],
+      ["v1의 맨 위에 switching 없음", noTop],
+      ["v2의 역할 줄 하나에 switching 없음", docV2({ seats: [{ ...SEAT, switching: true }, SEAT] })],
+      ["v2의 맨 위에 switching", docV2({ switching: false })],
+      ["v2의 switching이 불리언이 아님", docV2({ seats: [{ ...SEAT, switching: "true" }] })],
+      ["모르는 판", docV2({ schema: "olive-accounts/v3" })],
+    ];
+    for (const [why, x] of bad) expect(() => parseAccounts(line(x)), why).toThrow(FIXED);
   });
 
   test("칸이 남거나 모자라거나 모르는 이름·틀린 시각이면 원문 없이 던진다", () => {

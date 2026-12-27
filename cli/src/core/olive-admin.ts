@@ -74,7 +74,9 @@ export const OLIVE_ADMIN_HOLDS_SCHEMA = "olive-holds/v2";
 export const OLIVE_ADMIN_HOLDS_SCHEMA_V1 = "olive-holds/v1";
 export const OLIVE_ADMIN_RUNS_SCHEMA = "olive-runs/v1";
 export const OLIVE_ADMIN_RELEASE_SCHEMA = "olive-release/v1";
-export const OLIVE_ADMIN_ACCOUNTS_SCHEMA = "olive-accounts/v1";
+export const OLIVE_ADMIN_ACCOUNTS_SCHEMA = "olive-accounts/v2";
+// 역할마다의 switching이 없고 맨 위에 하나만 있는 판. 감독 이미지가 모두 v2가 된 뒤에 뺀다.
+export const OLIVE_ADMIN_ACCOUNTS_SCHEMA_V1 = "olive-accounts/v1";
 export const OLIVE_ADMIN_ACCOUNT_ACTION_SCHEMA = "olive-account-action/v1";
 // 작업자 실행기 파드의 제어 컨테이너 이름(platform/olive/templates/executor-deployments.yaml). 파드 모양 대조에만 쓴다.
 export const OLIVE_WORKER_CONTAINER = "executor";
@@ -633,12 +635,19 @@ const nullOr = <T extends string>(v: unknown, list: readonly T[]): v is T | null
 const isAccountName = (v: unknown): v is string => typeof v === "string" && fullMatch(OLIVE_ACCOUNT_NAME, v);
 const isAccountRef = (doc: any): doc is OliveAccountRef => isAccountName(doc.account) && oneOf(doc.method, ACCOUNT_METHODS);
 
-// 계정 목록 한 줄(olive-accounts/v1). 칸·꼴은 olive protocol.ts accountsOf와 같다. 정해진 칸만 타입 있는 값으로 옮긴다.
+const ACCOUNTS_KEYS_V2 = ["schema", "at", "source", "creditsEnabled", "accounts", "seats", "omitted"] as const;
+const ACCOUNTS_KEYS_V1 = [...ACCOUNTS_KEYS_V2, "switching"] as const;
+const ACCOUNT_SEAT_KEYS_V1 = ["seat", "next", "idle", "manual", "pick"] as const;
+const ACCOUNT_SEAT_KEYS_V2 = [...ACCOUNT_SEAT_KEYS_V1, "switching"] as const;
+
+// 계정 목록 한 줄(olive-accounts/v2, 옛 판 v1도). 칸·꼴은 olive protocol.ts accountsOf와 같다. 정해진 칸만 타입 있는 값으로 옮긴다.
+// switching은 v1이면 맨 위에만, v2면 역할 줄마다 있다. 다른 판의 자리에 있으면 꼴 틀림이다. v1의 값은 모든 역할에 옮긴다.
 export function parseAccounts(stdout: string): OliveAccounts {
   const fail = () => new Error("감독 관리 진입점 출력이 정해진 꼴이 아니다");
   const doc = strictLine(stdout, ACCOUNTS_DEPTH);
-  if (!exactKeys(doc, ["schema", "at", "source", "switching", "creditsEnabled", "accounts", "seats", "omitted"]) || doc.schema !== OLIVE_ADMIN_ACCOUNTS_SCHEMA) throw fail();
-  if (!isTime(doc.at) || !oneOf(doc.source, ["fixed", "file"] as const) || typeof doc.switching !== "boolean" || typeof doc.creditsEnabled !== "boolean") throw fail();
+  const v2 = doc.schema === OLIVE_ADMIN_ACCOUNTS_SCHEMA;
+  if ((!v2 && doc.schema !== OLIVE_ADMIN_ACCOUNTS_SCHEMA_V1) || !exactKeys(doc, v2 ? ACCOUNTS_KEYS_V2 : ACCOUNTS_KEYS_V1)) throw fail();
+  if (!isTime(doc.at) || !oneOf(doc.source, ["fixed", "file"] as const) || !(v2 || typeof doc.switching === "boolean") || typeof doc.creditsEnabled !== "boolean") throw fail();
   if (!isInt(doc.omitted, 0) || !isArray(doc.accounts) || !isArray(doc.seats)) throw fail();
   const accounts: OliveAccountRow[] = doc.accounts.map((row: any) => {
     if (!exactKeys(row, ["account", "method", "registered", "enabled", "state", "cause", "seenAt", "recheckAt", "lastSuccessAt", "waits"]) || !isAccountRef(row)) throw fail();
@@ -662,8 +671,10 @@ export function parseAccounts(stdout: string): OliveAccounts {
     };
   });
   const seats: OliveAccountSeatRow[] = doc.seats.map((row: any) => {
-    if (!exactKeys(row, ["seat", "next", "idle", "manual", "pick"]) || !oneOf(row.seat, ACCOUNT_SEATS) || !nullOr(row.idle, ACCOUNT_IDLE) || !oneOf(row.manual, ACCOUNT_MANUAL)) throw fail();
+    if (!exactKeys(row, v2 ? ACCOUNT_SEAT_KEYS_V2 : ACCOUNT_SEAT_KEYS_V1) || !oneOf(row.seat, ACCOUNT_SEATS) || !nullOr(row.idle, ACCOUNT_IDLE) || !oneOf(row.manual, ACCOUNT_MANUAL)) throw fail();
     const { next, pick } = row;
+    const switching = v2 ? row.switching : doc.switching;
+    if (typeof switching !== "boolean") throw fail();
     if ((next === null) !== (row.idle !== null)) throw fail();
     if (next !== null && !(exactKeys(next, ["account", "method"]) && isAccountRef(next))) throw fail();
     if (pick !== null && !(exactKeys(pick, ["account", "method", "pickedAt", "until"]) && isTime(pick.pickedAt) && isTime(pick.until) && pick.until > pick.pickedAt && isAccountRef(pick))) throw fail();
@@ -673,9 +684,10 @@ export function parseAccounts(stdout: string): OliveAccounts {
       idle: row.idle,
       manual: row.manual,
       pick: pick === null ? null : { account: pick.account, method: pick.method, pickedAt: pick.pickedAt, until: pick.until },
+      switching,
     };
   });
-  return { at: doc.at, source: doc.source, switching: doc.switching, creditsEnabled: doc.creditsEnabled, accounts, seats, omitted: doc.omitted };
+  return { at: doc.at, source: doc.source, switching: v2 ? null : doc.switching, creditsEnabled: doc.creditsEnabled, accounts, seats, omitted: doc.omitted };
 }
 
 // 계정 쓰기 한 줄(olive-account-action/v1).

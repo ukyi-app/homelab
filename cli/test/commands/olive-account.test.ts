@@ -7,12 +7,14 @@ const RS = "supervisor-7c9d8f6b5";
 const DEPLOY_UID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const RS_UID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const SELECTOR = "app.kubernetes.io/name=olive,app.kubernetes.io/component=supervisor,homelab.ukyi.app/olive-target=supervisor";
+const MAIN_LATER = "지금 대화는 그대로다. 계정이 막혀 멈춘 대화면 곧, 아니면 늦어도 다음 새벽 4시 교체 뒤에 넘어간다";
 const PIN = "--context=homelab";
 const CURRENT = ["kubectl", "config", "current-context"];
 const ENTRY = ["kubectl", PIN, "-n", "olive-control", "exec", POD, "-c", "supervisor", "--request-timeout=20s", "--", "bun", "src/main/admin.ts"];
 const TARGET = `대상: 문맥 homelab, 감독 파드 olive-control/${POD}`;
 const CANARY = "canary-raw-output-7f3a";
 const LIST = "homelab olive account list --apply";
+const RECORD_ONLY = "기록만 하는 역할(계정은 계산한 값, 직접 고른 계정을 실행에는 반영하지 않는다)";
 const NOT_SWITCHING = "지금 감독은 직접 고른 계정을 기록만 하고 실행에는 반영하지 않는다";
 
 const json = (x: unknown): Resp => ({ stdout: JSON.stringify(x) });
@@ -37,6 +39,11 @@ const account = (o: Record<string, unknown> = {}) => ({ account: "claude-work", 
 const seat = (name: string, o: Record<string, unknown> = {}) => ({ seat: name, next: null, idle: "no_candidate", manual: "none", pick: null, ...o });
 const ref = (name: string, method = "subscription") => ({ account: name, method });
 const accountsDoc = (o: Record<string, unknown> = {}) => ({ schema: "olive-accounts/v1", at: AT, source: "file", switching: true, creditsEnabled: false, accounts: [account()], seats: [seat("orchestrator", { next: ref("claude-work"), idle: null })], omitted: 0, ...o });
+// v2: 맨 위의 switching이 없고 역할 줄마다 있다.
+const accountsV2 = (seats: Record<string, unknown>[], o: Record<string, unknown> = {}) => {
+  const { switching: _, ...rest } = accountsDoc();
+  return { ...rest, schema: "olive-accounts/v2", seats, ...o };
+};
 const action = (outcome: string, o: Record<string, unknown> = {}) => ({ schema: "olive-account-action/v1", outcome, account: null, method: null, seat: null, until: null, effect: null, switching: true, ...o });
 const picked = (o: Record<string, unknown> = {}) => action("picked", { ...ref("claude-sub"), seat: "orchestrator", until: UNTIL, effect: "used", ...o });
 
@@ -194,6 +201,66 @@ describe("olive account 보기", () => {
     expect(on.json.body).toContain("다음 실행에 쓸 계정");
   });
 
+  // 감독 이미지는 CLI와 따로 배포된다. v1을 내는 감독의 화면이 달라지면 여기서 드러난다.
+  test("v1 감독의 화면은 상세까지 글자 그대로다", async () => {
+    const pick = { ...ref("claude-sub"), pickedAt: AT, until: UNTIL };
+    const seats = [seat("orchestrator", { next: ref("claude-work"), idle: null }), seat("diagnosis", { next: ref("claude-sub"), idle: null, manual: "used", pick }), seat("pr_review")];
+    const r = await run(["list"], ["accounts"], line(accountsDoc({ switching: false, seats })));
+    expect(r.json.body.split("\n")).toEqual([
+      "올리브 계정 1개",
+      "claude-work(구독): 기록된 제한 없음",
+      "역할마다 고를 차례인 계정(계산한 값)",
+      "  본체: claude-work(구독)",
+      "  진단: claude-sub(구독), 직접 고름(2026-12-28 10:00 KST까지, 1일 남음)",
+      "정해 둔 계정이 없는 역할: PR 리뷰",
+      NOT_SWITCHING,
+      TARGET,
+      `감독의 답: at=2026-12-27 10:00 KST(${AT}) source=file switching=false creditsEnabled=false omitted=0`,
+      "계정 claude-work/subscription: registered=true enabled=true state=none cause=none seen=none recheck=none lastSuccess=none",
+      "역할 orchestrator: next=claude-work/subscription idle=none manual=none pick=none",
+      `역할 diagnosis: next=claude-sub/subscription idle=none manual=used pick=claude-sub/subscription picked=2026-12-27 10:00 KST(${AT}) until=2026-12-28 10:00 KST(${UNTIL})`,
+      "역할 pr_review: next=none idle=no_candidate manual=none pick=none",
+    ]);
+  });
+
+  test("v2: 바뀌는 역할과 기록만 하는 역할이 섞이면 나눠 보인다", async () => {
+    const next = { next: ref("claude-work"), idle: null };
+    const seats = [seat("orchestrator", { ...next, switching: true }), seat("diagnosis", { ...next, switching: true }), seat("isolated_reader", { ...next, switching: false }), seat("code_author", { ...next, switching: false }), seat("pr_review", { switching: false })];
+    const r = await run(["list"], ["accounts"], line(accountsV2(seats)));
+    expect(r.json.body.split("\n")).toEqual([
+      "올리브 계정 1개",
+      "claude-work(구독): 기록된 제한 없음",
+      "역할마다 다음 실행에 쓸 계정",
+      "  본체: claude-work(구독)",
+      "  진단: claude-work(구독)",
+      RECORD_ONLY,
+      "  조사: claude-work(구독)",
+      "  코드 작성: claude-work(구독)",
+      "정해 둔 계정이 없는 역할: PR 리뷰",
+      TARGET,
+      `감독의 답: at=2026-12-27 10:00 KST(${AT}) source=file creditsEnabled=false omitted=0`,
+      "계정 claude-work/subscription: registered=true enabled=true state=none cause=none seen=none recheck=none lastSuccess=none",
+      "역할 orchestrator: next=claude-work/subscription idle=none manual=none pick=none switching=true",
+      "역할 diagnosis: next=claude-work/subscription idle=none manual=none pick=none switching=true",
+      "역할 isolated_reader: next=claude-work/subscription idle=none manual=none pick=none switching=false",
+      "역할 code_author: next=claude-work/subscription idle=none manual=none pick=none switching=false",
+      "역할 pr_review: next=none idle=no_candidate manual=none pick=none switching=false",
+    ]);
+  });
+
+  test("v2: 역할이 모두 같으면 한 묶음이고, 모두 기록만 할 때만 감독 전체를 그렇게 말한다", async () => {
+    const both = (switching: boolean) => ["orchestrator", "code_author"].map((name) => seat(name, { next: ref("claude-work"), idle: null, switching }));
+    const rows = ["  본체: claude-work(구독)", "  코드 작성: claude-work(구독)"];
+    for (const [switching, lines] of [[true, ["역할마다 다음 실행에 쓸 계정", ...rows]], [false, ["역할마다 고를 차례인 계정(계산한 값)", ...rows, NOT_SWITCHING]]] as const) {
+      const r = await run(["list"], ["accounts"], line(accountsV2(both(switching))));
+      expect(r.json.body.split("\n").slice(2, 2 + lines.length + 1)).toEqual([...lines, TARGET]);
+    }
+    // 계정 하나만 보면 기록만 하는 역할만 남을 수 있다. 다른 역할은 바꾸는 감독이다.
+    const seats = [seat("orchestrator", { next: ref("claude-work"), idle: null, switching: true }), seat("code_author", { next: ref("claude-sub"), idle: null, switching: false })];
+    const one = await run(["status", "claude-sub"], ["account-status", "claude-sub"], line(accountsV2(seats, { accounts: [account({ account: "claude-sub" })] })));
+    expect(one.json.body.split("\n").slice(2, 5)).toEqual([RECORD_ONLY, "  코드 작성: claude-sub(구독)", TARGET]);
+  });
+
   test("등록된 계정이 없어도 고정 계정으로 돈다고 하지 않는다", async () => {
     const r = await run(["list"], ["accounts"], line(accountsDoc({ source: "fixed", switching: false, accounts: [], seats: [seat("orchestrator")] })));
     expect(r.json.body).toStartWith(`등록된 올리브 계정이 없다\n정해 둔 계정이 없는 역할: 본체\n${NOT_SWITCHING}\n대상: `);
@@ -248,13 +315,40 @@ describe("olive account 쓰기", () => {
   test("고르기: 언제부터 쓰고 언제 돌아가는지, 되돌리는 명령을 말하고 한 번만 부른다", async () => {
     const r = await run(USE, USE_WORDS, line(picked()));
     expect([r.code, r.json.status]).toEqual([0, "done"]);
-    expect(r.json.body).toStartWith("본체 계정으로 claude-sub(구독)을 골라 적었다\n다음 실행부터 쓴다. 이미 시작한 대화나 진단은 그대로다\n2026-12-28 10:00 KST가 지나면 자동 순서로 돌아간다\n");
+    expect(r.json.body).toStartWith(`본체 계정으로 claude-sub(구독)을 골라 적었다\n${MAIN_LATER}\n2026-12-28 10:00 KST가 지나면 자동 순서로 돌아간다\n`);
     expect(r.json.body).toContain(TARGET);
     expect(r.json.next).toBe("지금 되돌리려면: homelab olive account auto main --apply");
     expect(execs(r)).toEqual([[...ENTRY, ...USE_WORDS]]);
     // 실행 뒤의 상세는 대상과 감독의 답이다. 보낼 줄은 계획에만 있다.
     expect(r.json.body).toContain(`감독의 답: outcome=picked effect=used until=2026-12-28 10:00 KST(${UNTIL}) switching=true`);
     expect(r.json.body).not.toContain("실행: ");
+  });
+
+  test("본체의 계정이 바뀌는 감독이면 지금 대화가 언제 넘어가는지 말하고, 아니면 말하지 않는다", async () => {
+    const MAY_STAY = "쓰던 계정이 멀쩡하면 이번 업무일이 끝날 때까지 그대로일 수 있고, 교체 직전에 바뀐 계정이면 하루 더 갈 수 있다";
+    const AGAIN = "까닭이 그대로면 다음 일에서 다시 거절당해 기다린다";
+    const LIMITS = "그 계정의 잠금과 한도, 다른 역할의 기다림은 그대로다";
+    const NEXT = "다음 실행부터 자동 순서를 따른다. 이미 시작한 대화나 진단은 그대로다";
+    type Case = [string[], string[], Record<string, unknown>];
+    const auto = (outcome: string, name: string, word: string, switching: boolean): Case => [["auto", word], ["account-auto", name], action(outcome, { seat: name, switching })];
+    const resume = (outcome: string, name: string, word: string, switching: boolean): Case => [["resume", "claude-sub", word], ["account-resume", "claude-sub", name], action(outcome, { ...ref("claude-sub"), seat: name, switching })];
+    const cases: [Case, string[]][] = [
+      [auto("pick_cleared", "orchestrator", "main", true), [MAIN_LATER, MAY_STAY]],
+      [auto("nothing_to_clear", "orchestrator", "main", true), [MAIN_LATER, MAY_STAY]],
+      [auto("pick_cleared", "orchestrator", "main", false), [NOT_SWITCHING]],
+      [auto("nothing_to_clear", "orchestrator", "main", false), []],
+      [auto("pick_cleared", "diagnosis", "diagnosis", true), [NEXT]],
+      [resume("resumed", "orchestrator", "main", true), [MAIN_LATER, AGAIN, LIMITS]],
+      [resume("nothing_to_resume", "orchestrator", "main", true), []],
+      [resume("resumed", "orchestrator", "main", false), [AGAIN, LIMITS]],
+      [resume("resumed", "diagnosis", "diagnosis", true), [AGAIN, LIMITS]],
+    ];
+    for (const [[args, words, doc], lines] of cases) {
+      const r = await run(args, words, line(doc));
+      expect([args, doc.outcome, doc.switching, r.code, r.json.body.split("\n").slice(1, 1 + lines.length + 1)]).toEqual([args, doc.outcome, doc.switching, 0, [...lines, TARGET]]);
+    }
+    const use = await run(["use", "claude-sub", "diagnosis"], ["account-use", "claude-sub", "subscription", "diagnosis", "1440"], line(picked({ seat: "diagnosis" })));
+    expect(use.json.body.split("\n")[1]).toBe("다음 실행부터 쓴다. 이미 시작한 대화나 진단은 그대로다");
   });
 
   test("고르기: 끝 시각이 분으로 떨어지지 않으면 초까지 보인다", async () => {

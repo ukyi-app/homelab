@@ -436,7 +436,7 @@ export type OliveReleaseOutcome = { state: "released"; pod: string; answer: Oliv
 // 초 단위로 내린 epoch ms다(실행기가 뜬 시각보다 늦지 않은 값이고 내림은 장부의 거절 쪽이다).
 export type OliveWorkerPod = { state: "ready"; name: string; uid: string; createdAt: number } | { state: "absent" | "not-owned" | "not-ready" | "terminating" | "multiple"; pods: number };
 
-// 올리브 계정(본체와 작업자가 쓰는 모델 구독·API 키)의 관리. 감독 관리 통로의 olive-accounts/v1·olive-account-action/v1 꼴
+// 올리브 계정(본체와 작업자가 쓰는 모델 구독·API 키)의 관리. 감독 관리 통로의 olive-accounts/v2(옛 판 v1도)·olive-account-action/v1 꼴
 // (olive src/supervisor/admin/protocol.ts)과 같은 칸이다. 계정은 별칭으로만 온다. 때는 모두 감독 시계의 epoch ms다.
 export type OliveAccountMethod = "subscription" | "api_key";
 export type OliveAccountSeat = "orchestrator" | "diagnosis" | "isolated_reader" | "code_author" | "pr_review" | "memory_curator";
@@ -453,15 +453,17 @@ export type OliveAccountRow = OliveAccountRef & {
   waits: { seat: OliveAccountSeat; cause: "access_policy" | "subscription_billing"; since: number }[];
 };
 // next는 지금 고르면 나올 후보다. 없으면 idle이 그 까닭이다. pick은 끝이 지나도 남아 있어 살아 있는지는 manual로 본다.
+// switching이 거짓이면 감독은 그 역할에 고른 계정을 적기만 하고 실행에는 쓰지 않는다.
 export type OliveAccountSeatRow = {
   seat: OliveAccountSeat;
   next: OliveAccountRef | null;
   idle: "no_candidate" | "all_blocked" | "account_waiting" | null;
   manual: "none" | "used" | "blocked" | "expired" | "refused";
   pick: (OliveAccountRef & { pickedAt: number; until: number }) | null;
+  switching: boolean;
 };
-// switching이 거짓이면 감독은 고른 계정을 적기만 하고 배포 값의 고정 계정으로 계속 돈다. omitted는 답 한 줄의 상한 때문에 빠진 계정 줄의 수다.
-export type OliveAccounts = { at: number; source: "fixed" | "file"; switching: boolean; creditsEnabled: boolean; accounts: OliveAccountRow[]; seats: OliveAccountSeatRow[]; omitted: number };
+// switching은 v1 답의 맨 위에 있던 값 그대로이고 v2면 null이다. 역할이 바뀌는지는 seats의 switching으로 본다. omitted는 답 한 줄의 상한 때문에 빠진 계정 줄의 수다.
+export type OliveAccounts = { at: number; source: "fixed" | "file"; switching: boolean | null; creditsEnabled: boolean; accounts: OliveAccountRow[]; seats: OliveAccountSeatRow[]; omitted: number };
 export type OliveAccountWriteCall =
   | { command: "account-use"; account: string; method: OliveAccountMethod; seat: OliveAccountSeat; minutes: number }
   | { command: "account-auto"; seat: OliveAccountSeat }
