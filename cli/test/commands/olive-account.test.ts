@@ -14,7 +14,7 @@ const ENTRY = ["kubectl", PIN, "-n", "olive-control", "exec", POD, "-c", "superv
 const TARGET = `대상: 문맥 homelab, 감독 파드 olive-control/${POD}`;
 const CANARY = "canary-raw-output-7f3a";
 const LIST = "homelab olive account list --apply";
-const RECORD_ONLY = "기록만 하는 역할(계정은 계산한 값, 직접 고른 계정을 실행에는 반영하지 않는다)";
+const RECORD_ONLY = "모델 계정이 바뀌지 않는 역할(계정은 계산한 값이고, 직접 골라도 모델의 자격은 그대로다)";
 const MAIN_REPICK = "지금 대화는 그대로다. 다음 새 대화를 열 때 계정을 다시 고르고, 본체에 거절이 남아 있으면 계속 기다린다";
 const MAY_KEEP = "  본체는 쓰던 계정을 이어 쓰거나, 계정을 바꾼 지 얼마 안 되면 잠시 기다릴 수 있다";
 const PICKED = "  본체에 직접 고른 계정은 기한 안에 새 대화가 열릴 때 쓰인다";
@@ -226,7 +226,7 @@ describe("olive account 보기", () => {
     ]);
   });
 
-  test("v2: 바뀌는 역할과 기록만 하는 역할이 섞이면 나눠 보인다", async () => {
+  test("v2: 계정이 바뀌는 역할과 바뀌지 않는 역할이 섞이면 나눠 보인다", async () => {
     const next = { next: ref("claude-work"), idle: null };
     const seats = [seat("orchestrator", { ...next, switching: true }), seat("diagnosis", { ...next, switching: true }), seat("isolated_reader", { ...next, switching: false }), seat("code_author", { ...next, switching: false }), seat("pr_review", { switching: false })];
     const r = await run(["list"], ["accounts"], line(accountsV2(seats)));
@@ -264,7 +264,7 @@ describe("olive account 보기", () => {
     const main = async (o: Record<string, unknown>) => (await run(["list"], ["accounts"], line(accountsV2([seat("orchestrator", { ...o, switching: true })])))).json.body.split("\n").slice(4, 5);
     expect(await main({ next: ref("claude-work"), idle: null, manual: "used", pick })).toEqual([PICKED]);
     expect(await main({ idle: "account_waiting" })).toEqual([TARGET]);
-    // 계정 하나만 보면 기록만 하는 역할만 남을 수 있다. 다른 역할은 바꾸는 감독이다.
+    // 계정 하나만 보면 계정이 바뀌지 않는 역할만 남을 수 있다. 다른 역할은 바꾸는 감독이다.
     const seats = [seat("orchestrator", { next: ref("claude-work"), idle: null, switching: true }), seat("code_author", { next: ref("claude-sub"), idle: null, switching: false })];
     const one = await run(["status", "claude-sub"], ["account-status", "claude-sub"], line(accountsV2(seats, { accounts: [account({ account: "claude-sub" })] })));
     expect(one.json.body.split("\n").slice(2, 5)).toEqual([RECORD_ONLY, "  코드 작성: claude-sub(구독)", TARGET]);

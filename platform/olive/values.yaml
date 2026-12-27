@@ -140,6 +140,7 @@ supervisor:
   # extraAccounts: [{ name, revision, enabled }]. 계정마다 Infisical /bot-accounts/<name>/CLAUDE_CODE_OAUTH_TOKEN을 옮기는 ExternalSecret 하나와 감독 컨테이너의
   #   볼륨 하나가 생긴다. enabled는 생략하면 true이고, false면 자격은 붙은 채 등록에서만 꺼진다(떼기의 앞 단계).
   #   개수의 상한(values.schema.json)은 고정 계정까지 여덟이다(ukyi-app/olive src/supervisor/accounts/registry.ts ACCOUNT_REGISTRY_LIMITS).
+  #   별칭이 토큰처럼 보이면 렌더가 멈춘다(values.schema.json의 maskedAlias).
   #   함정: Infisical에 값이 없으면 그 ExternalSecret이 Degraded라 olive Application 전체가 wave 1에서 멈춘다. 비밀을 먼저 넣는다.
   # accountOrders: 역할마다 계정을 쓰는 차례(별칭 목록). 계정을 더하면 orchestrator(본체)와 diagnosis는 꼭 적고, orchestrator에는 고정 계정이 있어야 한다.
   #   isolated_reader에는 그 역할의 중계가 쥔 계정(reader.relay.account) 하나만 적는다. 읽기의 모델 호출은 중계의 토큰으로 나가, 다른 계정을 적으면
