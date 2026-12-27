@@ -254,6 +254,57 @@ digest와 판의 꼴은 값을 받는 차트의 values.schema.json이 본다. */
 {{- if not (kindIs "bool" $frontDoor) }}
 {{- fail (printf "cluster.olive.frontDoor는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $frontDoor (kindOf $frontDoor)) }}
 {{- end }}
+{{- /* 리뷰의 배정과 본체 도구. templates/olive.yaml이 참·거짓으로만 읽어 bool만 받는다. 전제가 꺼진 채 켜면 그 파일이 값을 넘기지 않아 켠 값이 말없이 꺼짐으로
+남으므로 여기서 멈춘다. 본체의 둘은 현관이 초안 PR을 만들고 PR의 커밋을 답해야 하므로 실제 현관도 본다. */}}
+{{- $reviewerAssign := dig "olive" "reviewerAssign" false $cluster }}
+{{- if not (kindIs "bool" $reviewerAssign) }}
+{{- fail (printf "cluster.olive.reviewerAssign는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $reviewerAssign (kindOf $reviewerAssign)) }}
+{{- end }}
+{{- if and $reviewerAssign (not $reviewer) }}
+{{- fail "cluster.olive.reviewerAssign는 cluster.olive.reviewer가 true일 때만 켠다. 감독은 리뷰 실행기의 대상 없이 리뷰의 환경을 받으면 91로 끝난다" }}
+{{- end }}
+{{- $reviewerRunTokens := toJson (dig "olive" "reviewerRunTokens" "" $cluster) }}
+{{- if and $reviewerAssign (not (regexMatch "^[1-9][0-9]{0,8}$" $reviewerRunTokens)) }}
+{{- fail (printf "cluster.olive.reviewerAssign를 켜려면 reviewerRunTokens(자체 리뷰 하나의 토큰 예산)에 따옴표 없는 1~9자리 양의 정수를 적는다(지금 %s)" $reviewerRunTokens) }}
+{{- end }}
+{{- if and $reviewerAssign (lt (int64 $reviewerRunTokens) 100000) }}
+{{- fail (printf "cluster.olive.reviewerRunTokens는 100000 이상이다(지금 %s). 작으면 감독이 91로 끝난다" $reviewerRunTokens) }}
+{{- end }}
+{{- $reviewerBodyTools := dig "olive" "reviewerBodyTools" false $cluster }}
+{{- if not (kindIs "bool" $reviewerBodyTools) }}
+{{- fail (printf "cluster.olive.reviewerBodyTools는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $reviewerBodyTools (kindOf $reviewerBodyTools)) }}
+{{- end }}
+{{- if and $reviewerBodyTools (not (and $reviewerAssign $authorBodyTools $frontDoor)) }}
+{{- fail (printf "cluster.olive.reviewerBodyTools는 cluster.olive.reviewerAssign·authorBodyTools·frontDoor가 모두 true일 때만 켠다(지금 %v, %v, %v). 본체만 켜면 리뷰와 초안 PR을 부탁할 수 있다고 말하고 늘 거절당한다" $reviewerAssign $authorBodyTools $frontDoor) }}
+{{- end }}
+{{- $pullReview := dig "olive" "pullReview" false $cluster }}
+{{- if not (kindIs "bool" $pullReview) }}
+{{- fail (printf "cluster.olive.pullReview는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $pullReview (kindOf $pullReview)) }}
+{{- end }}
+{{- if and $pullReview (not $reviewer) }}
+{{- fail "cluster.olive.pullReview는 cluster.olive.reviewer가 true일 때만 켠다. 리뷰 실행기의 프로필을 바꾸는 값이다" }}
+{{- end }}
+{{- $pullReviewAssign := dig "olive" "pullReviewAssign" false $cluster }}
+{{- if not (kindIs "bool" $pullReviewAssign) }}
+{{- fail (printf "cluster.olive.pullReviewAssign는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $pullReviewAssign (kindOf $pullReviewAssign)) }}
+{{- end }}
+{{- if and $pullReviewAssign (not $pullReview) }}
+{{- fail "cluster.olive.pullReviewAssign는 cluster.olive.pullReview가 true일 때만 켠다. 실행기가 받지 않으면 부탁마다 리뷰 없이 닫힌다" }}
+{{- end }}
+{{- $pullReviewRunTokens := toJson (dig "olive" "pullReviewRunTokens" "" $cluster) }}
+{{- if and $pullReviewAssign (not (regexMatch "^[1-9][0-9]{0,8}$" $pullReviewRunTokens)) }}
+{{- fail (printf "cluster.olive.pullReviewAssign를 켜려면 pullReviewRunTokens(공개 PR 리뷰 하나의 토큰 예산)에 따옴표 없는 1~9자리 양의 정수를 적는다(지금 %s)" $pullReviewRunTokens) }}
+{{- end }}
+{{- if and $pullReviewAssign (lt (int64 $pullReviewRunTokens) 100000) }}
+{{- fail (printf "cluster.olive.pullReviewRunTokens는 100000 이상이다(지금 %s). 작으면 감독이 91로 끝난다" $pullReviewRunTokens) }}
+{{- end }}
+{{- $pullReviewBodyTools := dig "olive" "pullReviewBodyTools" false $cluster }}
+{{- if not (kindIs "bool" $pullReviewBodyTools) }}
+{{- fail (printf "cluster.olive.pullReviewBodyTools는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $pullReviewBodyTools (kindOf $pullReviewBodyTools)) }}
+{{- end }}
+{{- if and $pullReviewBodyTools (not (and $pullReviewAssign $session $frontDoor)) }}
+{{- fail (printf "cluster.olive.pullReviewBodyTools는 cluster.olive.pullReviewAssign·session·frontDoor가 모두 true일 때만 켠다(지금 %v, %v, %v). 본체만 켜면 PR 리뷰를 맡길 수 있다고 말하고 늘 거절당한다" $pullReviewAssign $session $frontDoor) }}
+{{- end }}
 {{- if $frontDoor }}
 {{- $frontDoorClusters := get (.Files.Get "files/front-door-clusters.yaml" | fromYaml) "environments" }}
 {{- if not (and $frontDoorClusters (kindIs "map" $frontDoorClusters)) }}

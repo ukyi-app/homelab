@@ -2,10 +2,10 @@
 
 운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다. 진단이 켜진 뒤 지표나 로그 저장소가 OOM으로 다시 떴을 때 할 일은 8절이고, 현관 봇의 스위치(입력의 판, 앞 대화)를 켜고 끄는 순서는 9절, 세션이 까닭 모르게 멈췄다는 경보가 왔을 때 할 일은 10절이다.
 
-- **작성(`author`)과 자체 리뷰(`reviewer`)를 켜고 끄기는 [olive-author.md](olive-author.md)다.** 격리 읽기(`reader`)는 [olive-reader.md](olive-reader.md)다.
+- **작성(`author`)과 리뷰(`reviewer`, 자체 리뷰와 공개 PR 리뷰)를 켜고 끄기는 [olive-author.md](olive-author.md)다.** 격리 읽기(`reader`)는 [olive-reader.md](olive-reader.md)다.
 - **시험 클러스터(VM)에서는 9절 말고는 이 문서를 쓰지 않는다.** VM은 [olive-session.md](olive-session.md)(Infisical dev, 세션 파드 세우기)다. 9절을 뺀 이 문서의 블록은 Infisical `prod`와 운영 kubectl 문맥만 받는다.
 - **정하지 않은 것과, 정했지만 구현 PR 전인 것은 채우지 않았다.** 0.1에서 결정 전이거나 PR 전인 줄은 그 단계에서 멈춘다. 값 PR의 정확한 diff는 그 PR의 몫이고, 여기서는 칸 이름만 가리킨다.
-- **감독이 다시 뜨면 진행 중 대화가 끊긴다(D-274).** 감독 이미지를 바꾸는 배포, 감독 env를 바꾸는 값 PR(4절의 자격 판 포함), D-197의 스스로 재시작이 모두 그렇다. 세션을 끝내고 새로 띄우며 대화 문맥은 잃는다.
+- **감독이 다시 뜨면 진행 중 대화가 끊긴다(D-274).** 감독 이미지를 바꾸는 배포, 감독 env를 바꾸는 값 PR(4절의 자격 판 포함), D-197의 스스로 재시작이 모두 그렇다. 세션을 끝내고 새로 띄우며 대화 문맥은 잃는다. **돌고 있던 작업자도 실패로 끝난다.** 떠 있는 감독을 다시 띄우는 병합은 모두 그 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인(`대기 0`, `작업자 자리 사용 가능: 예`)을 한다.
 - 근거: 올리브 명세(`docs/plans/2026-11-13-olive/spec.md`) D-63(등록표는 관리자가 Infisical에), D-73(실행기 서명 키), D-87·D-202·D-229(v2 후보 표시와 운영 연결), D-111(자격 판), D-116(클러스터별 인증서), D-197(필수 실행기), D-200(v2 서명 키), D-234(원문 볼륨), D-252(진짜 자격 사용 승인), D-274(감독 재시작과 대화), D-279~D-282(작업자 실행기 렌더, 운영 등록 이름, 운영 모델 자격, 클러스터별 자격 판), D-287~D-294(켠 뒤로 미룬 것, 상태 확인 자리, 지문 승인, 발급 기관 수명, 공개 키 분실, 장부 사본, 원문 정리 작업, 첫 대화). 키를 읽는 쪽은 `platform/olive/templates/`의 ExternalSecret이다.
 
 표시: **[Infisical]** 관리자가 Infisical(prod)에 쓴다. **[PR]** main을 바꾸는 값 PR이고 병합하면 운영 클러스터가 바뀐다(관리자 승인). **[쓰기]** 클러스터를 바꾸는 명령이다(관리자 승인 뒤에 한다. 첫 켜기에서 이미 승인된 것은 3절 머리에 있다). 표시가 없으면 읽기만 한다. 명령의 `kubectl`은 운영 kubeconfig(문맥 `homelab`)를 가리킨다. 쓰기 블록은 첫 줄에서 문맥을 확인한다.
@@ -246,7 +246,7 @@ EOF
 
 `cluster.olive.workerExecutors`는 `true`(모두), `false`(없음), 켤 대상 id의 목록(예: `[diagnosis]`)을 받는다. **목록으로 켜면 적은 실행기의 키·역할 이미지·프로필만 준비한다.** 적지 않은 실행기의 키가 없어도 olive 동기화가 멈추지 않는다.
 
-운영은 `platform/root/values-prod.yaml` `cluster.olive.workerExecutors: [diagnosis]`라 진단만 렌더하고 읽기 실행기는 렌더하지 않는다. 렌더하지 않는 실행기는 네임스페이스·리소스·감독 `OLIVE_TARGETS`의 그 줄이 없고, 역할 이미지·프로필과 이 키도 요구하지 않는다(`platform/olive/templates/_helpers.tpl` `olive.targets`). 이 절은 그 목록에 실행기를 더하는 PR 전에 한다. **그 PR은 `tools/olive-pki/status.sh` `approved_secrets`의 `prod` 목록에 그 실행기의 leaf도 더하고, 끄는 PR은 뺀다.** 렌더와 다르면 CI `olive-pki status`가 떨어진다. 진단의 `olive-diagnosis/olive-tls`는 관리자가 허락했고(2026-12-25), 읽기 실행기의 leaf는 넣기 전에 묻는다. 그 PR 전에는 재시작 순서 점검([olive-restart-check.md](olive-restart-check.md))의 2절·4절도 시험 클러스터에서 다시 한다(D-283). **함정: 끈 동안 등록표에 작업자 실행기 줄을 넣지 않는다.** 감독은 대상 표에 없는 줄을 모르는 대상으로 보아 판 전체를 거절하고 93으로 끝난다. 1.4 블록의 `put_key`를 켜는 실행기의 `/olive/executors/diagnosis`, `/olive/executors/reader`에 `b64u`로 한 번씩 부르고(공개 값 파일 `diagnosis.b64u`·`reader.b64u`), 세션을 포함한 43자들이 서로 다른지 본다. 등록표가 같은 키를 두 줄에 두면 `duplicate_key`·`key_in_two_roles`로 판 전체를 거절한다. 그 실행기 줄은 띄우기 전까지 `"active": false`로 둔다(활성이어도 대화 접수를 막지는 않지만, 붙지 않은 실행기에는 일이 가지 않는다, D-298).
+운영은 `platform/root/values-prod.yaml` `cluster.olive.workerExecutors: [diagnosis]`라 진단만 렌더하고 읽기 실행기는 렌더하지 않는다. 렌더하지 않는 실행기는 네임스페이스·리소스·감독 `OLIVE_TARGETS`의 그 줄이 없고, 역할 이미지·프로필과 이 키도 요구하지 않는다(`platform/olive/templates/_helpers.tpl` `olive.targets`). 이 절은 그 목록에 실행기를 더하는 PR 전에 한다. **그 PR은 `tools/olive-pki/status.sh` `approved_secrets`의 `prod` 목록에 그 실행기의 leaf도 더하고, 끄는 PR은 뺀다.** 렌더와 다르면 CI `olive-pki status`가 떨어진다. 진단의 `olive-diagnosis/olive-tls`는 관리자가 허락했고(2026-12-25), 읽기 실행기의 leaf는 넣기 전에 묻는다. 그 PR은 감독의 `OLIVE_TARGETS`를 바꿔 감독을 다시 띄우므로 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. 그 PR 전에는 재시작 순서 점검([olive-restart-check.md](olive-restart-check.md))의 2절·4절도 시험 클러스터에서 다시 한다(D-283). **함정: 끈 동안 등록표에 작업자 실행기 줄을 넣지 않는다.** 감독은 대상 표에 없는 줄을 모르는 대상으로 보아 판 전체를 거절하고 93으로 끝난다. 1.4 블록의 `put_key`를 켜는 실행기의 `/olive/executors/diagnosis`, `/olive/executors/reader`에 `b64u`로 한 번씩 부르고(공개 값 파일 `diagnosis.b64u`·`reader.b64u`), 세션을 포함한 43자들이 서로 다른지 본다. 등록표가 같은 키를 두 줄에 두면 `duplicate_key`·`key_in_two_roles`로 판 전체를 거절한다. 그 실행기 줄은 띄우기 전까지 `"active": false`로 둔다(활성이어도 대화 접수를 막지는 않지만, 붙지 않은 실행기에는 일이 가지 않는다, D-298).
 
 ### 1.9 장부 사본 키 셋(켤 때만)
 
@@ -366,7 +366,7 @@ EOF
 | 3.6 | 관리자 | 세션 파드 → 등록표(2절) → 감독 | 세션 파드·감독 파드 | 감독 첫 기동 |
 | 3.7 | 관리자 | Discord 첫 말 | 봇·감독 장부 | 없음 |
 
-- **감독 0회는 감독이 replicas 0인 첫 켜기에서만 맞다.** M2(신뢰 볼륨, `OLIVE_TARGETS`의 세션 줄)와 M3(v2 서명 키)는 감독 파드 템플릿을 바꾼다(렌더 대조). 감독이 떠 있을 때 병합하면 감독이 다시 뜨고 진행 중 대화가 끊긴다(D-274).
+- **감독 0회는 감독이 replicas 0인 첫 켜기에서만 맞다.** M2(신뢰 볼륨, `OLIVE_TARGETS`의 세션 줄)와 M3(v2 서명 키)는 감독 파드 템플릿을 바꾼다(렌더 대조). 감독이 떠 있을 때 병합하면 감독이 다시 뜨고 진행 중 대화가 끊긴다(D-274). 그때는 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. **현관이 꺼진 채 감독이 떠 있으면 그 확인은 기다려도 통과하지 않는다.** 5절에 적은 대로 정지한 채 병합한다.
 - **병합 조건(관리자 승인 2026-12-23, [approvals.md](../plans/2026-10-17-homelab-rebuild/approvals.md)의 18:33 줄):** 값 PR 셋과 원문 칸(`cluster.frontRaw`)만 먼저 넣는 PR(homelab #1693)은 아래 넷이 모두 맞으면 PR마다 묻지 않고 병합한다. 하나라도 어긋나면 병합하지 않고 묻는다.
   1. CI가 통과했다.
   2. 리뷰에 남은 P1이 없다.
@@ -460,7 +460,7 @@ kubectl -n app-homelab-bot get pvc front-raw front-raw-copy
 - 세션 스위치 넷 `sessionEgress`·`session`·`sessionBody`·`sessionTarget`: true. 한 값 파일 안의 차례 검사라 한 PR에 넷을 함께 켤 수 있다(`platform/root/templates/cluster-check.yaml`, 차트 쪽은 `_helpers.tpl` `olive.session.switches`).
 - `ledgerCopy`: **false로 둔다.** 첫 대화 뒤 따로 PR로 켠다(D-292). **그때까지 운영 디스크를 잃으면 감독 장부를 잃는다.** 켤 때 알아 둘 것:
   - 1.9의 키 셋과 버킷이 먼저 있어야 한다. 켜면 ns `olive-ledger-copy`에 CronJob과 그 Certificate·ExternalSecret·store가 생긴다. 사본 leaf `olive-ledger-copy/olive-ledger-copy-tls`는 그 PR에서 `approved_secrets`에 더한다.
-  - **감독이 떠 있을 때 켜면 감독이 다시 뜨고 진행 중 대화가 끊긴다(D-274).** 감독 env `OLIVE_LEDGER_COPY_NAMESPACE`가 더해지기 때문이다(`platform/olive/templates/supervisor-deployment.yaml`).
+  - **감독이 떠 있을 때 켜면 감독이 다시 뜨고 진행 중 대화가 끊긴다(D-274).** 감독 env `OLIVE_LEDGER_COPY_NAMESPACE`가 더해지기 때문이다(`platform/olive/templates/supervisor-deployment.yaml`). 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다.
   - **함정: 예약 작업이 돌 때 감독이 없으면(비상 정지 중 포함) 112로 실패하고 새 사본이 없다.** 예약 시각은 `platform/olive/templates/ledger-copy.yaml` `schedule`이다. 실패한 Job은 `KubeJobFailed` 대상이고, 다음 작업이 성공해도 실패한 Job이 남아 있는 동안 계속 운다. **112가 아닌 종료 코드는 예상한 실패가 아니니 원인을 따로 확인한다**(예: 인증서나 R2 자격을 읽지 못하면 연결 전에 111).
 - `tools/olive-pki/status.sh` `approved_secrets`: `prod` 목록에 세션 leaf `olive-session/olive-tls`를 더하고(D-289) 3.2의 `targets`로 대조한다. 빠지면 CI `olive-pki status`가 떨어진다.
 
@@ -520,7 +520,7 @@ kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m | grep -E 'olive_
 - **성공 모양:** Application 넷 `Synced`·`Healthy`(`appset-apps`가 붙이기 칸을 넘긴다), ExternalSecret 둘 `SecretSynced`, Certificate Ready, Store Valid. 봇 1/1 Running, 로그 `olive_link` `mode: "on"`, `front_raw_ready` true, `gateway_ready`. 감독이 0이라 링크는 연결을 되풀이한다(`olive_link_closed` `ECONNREFUSED`).
 - **감독이 한 번도 뜨지 않은 채 링크를 켠 봇도 1/1로 뜬다**(운영 2026-12-24: 봇 1/1 00:09:27, 감독 첫 기동 00:11:54). 감독이 0으로 내려간 뒤 봇이 1/1로 `ECONNREFUSED` 재시도를 되풀이한 것은 VM 정지 때 보았다.
 - **실패 모양:** 봇이 `ContainerCreating`에서 멈춤 → 원문 폴더(3.3 (2)) 또는 olive가 wave 1에서 멈춰 `olive-link-env` ConfigMap이 없다(`platform/olive/templates/front-door.yaml` 머리 주석의 함정). 봇이 CrashLoopBackOff에 `config_invalid`·`OLIVE_LINK_*` 사유 → 링크 재료 꼴. `kubectl -n app-homelab-bot logs deploy/homelab-bot --previous`.
-- **되돌리기:** `frontDoor: false`와 공개 키 둘을 비우는 되돌림 PR(봇 파드 한 번 더 교체). 봇 스위치(9절)도 같은 PR에서 모두 끈다: `frontHistory: false`, `frontInputVersion: 1`. `frontHistoryReplies`나 `alertThreads`를 켰으면 그것도 `false`와 `"off"`로 둔다. **하나라도 켠 채면 root 렌더가 멈춘다**(`cluster-check.yaml`). **이 PR은 서명 키 Secret 둘(`app-homelab-bot/olive-front-door-signing-key`, `olive-control/olive-v2-signing-key`)을 지운다. 병합 전에 묻는다(3절 머리).** **같은 PR에서 `approved_secrets`의 `prod` 목록에서 현관 leaf를 빼고** 커밋한 뒤 3.2의 `targets`로 대조한다. 신뢰 묶음, 세션, 장부 사본은 그대로 둔다. 확인은 6절 3번의 명령이고(사본을 켜 두었으면 "사본을 껐을 때만" 줄은 뺀다. 현관 Store가 NotFound인지는 언제나 본다), **이 PR 뒤에는 남은 현관 원문을 지워 주는 것이 없다. 급하지 않으면 병합 전에 5절 "봇이나 대화를 7일 넘게 꺼 둘 때"를 먼저 한다.** 급하면 되돌리고, 원문이 남았다고 관리자에게 알린다. 봇이 죽은 동안 잃는 것은 Discord 조회·관리 요청 거절·webhook 처리이고, 경보는 Telegram으로 간다. Infisical 키 3·4는 꺼진 렌더가 동기화된 뒤에만 지운다(켜진 채 지우면 `SecretSyncedError`).
+- **되돌리기:** `frontDoor: false`와 공개 키 둘을 비우는 되돌림 PR(봇 파드 한 번 더 교체). 봇 스위치(9절)도 같은 PR에서 모두 끈다: `frontHistory: false`, `frontInputVersion: 1`. `frontHistoryReplies`나 `alertThreads`를 켰으면 그것도 `false`와 `"off"`로 둔다. **하나라도 켠 채면 root 렌더가 멈춘다**(`cluster-check.yaml`). **이 PR은 서명 키 Secret 둘(`app-homelab-bot/olive-front-door-signing-key`, `olive-control/olive-v2-signing-key`)을 지운다. 병합 전에 묻는다(3절 머리).** 감독이 떠 있으면 이 PR이 감독도 다시 띄우므로 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. **같은 PR에서 `approved_secrets`의 `prod` 목록에서 현관 leaf를 빼고** 커밋한 뒤 3.2의 `targets`로 대조한다. 신뢰 묶음, 세션, 장부 사본은 그대로 둔다. 확인은 6절 3번의 명령이고(사본을 켜 두었으면 "사본을 껐을 때만" 줄은 뺀다. 현관 Store가 NotFound인지는 언제나 본다), **이 PR 뒤에는 남은 현관 원문을 지워 주는 것이 없다. 급하지 않으면 병합 전에 5절 "봇이나 대화를 7일 넘게 꺼 둘 때"를 먼저 한다.** 급하면 되돌리고, 원문이 남았다고 관리자에게 알린다. 봇이 죽은 동안 잃는 것은 Discord 조회·관리 요청 거절·webhook 처리이고, 경보는 Telegram으로 간다. Infisical 키 3·4는 꺼진 렌더가 동기화된 뒤에만 지운다(켜진 채 지우면 `SecretSyncedError`).
 
 ### 3.6 세션 파드 → 등록표 → 감독 [쓰기]
 
@@ -583,7 +583,7 @@ EOF
 
 성공 모양: 마지막 줄 `토큰 넣음: <UTC 시각>`. 그 시각을 3번에 쓴다. 확인은 1.6(이름과 길이만).
 3. **Secret 동기화 확인(M1 뒤에만, 읽기와 주석 쓰기):** 2절 블록 끝과 같은 꼴로 `kubectl -n olive-control annotate externalsecret olive-account-claude-olive force-sync="$(date +%s)" --overwrite` 뒤 `refreshTime`이 2번 시각 뒤이고 `SecretSynced`일 때까지 본다. M1 전이면 이 단계는 없다(M1 병합이 처음 동기화한다).
-4. **판 올림 PR [PR]:** 토큰을 바꾼 클러스터의 `platform/root/values-<클러스터>.yaml` `cluster.olive.accountRevision`을 새 판 이름으로(운영은 `values-prod.yaml`). 3번이 끝난 뒤에만 병합한다(감독이 새 판과 옛 Secret으로 뜨지 않게). 운영 첫 판은 따로 PR을 내지 않고 M1 PR(3.2)에 넣는다: 판 없이 올리브를 켜면 olive 렌더가 멈춘다. 운영 감독을 처음 켜기 전(3.6 4번 전)에 병합하면 이 PR로 인한 감독 재시작은 없다.
+4. **판 올림 PR [PR]:** 토큰을 바꾼 클러스터의 `platform/root/values-<클러스터>.yaml` `cluster.olive.accountRevision`을 새 판 이름으로(운영은 `values-prod.yaml`). 3번이 끝난 뒤에만 병합한다(감독이 새 판과 옛 Secret으로 뜨지 않게). 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. **토큰이 샜을 때는 기다리지 않고 6번대로 정지부터 한다.** 운영 첫 판은 따로 PR을 내지 않고 M1 PR(3.2)에 넣는다: 판 없이 올리브를 켜면 olive 렌더가 멈춘다. 운영 감독을 처음 켜기 전(3.6 4번 전)에 병합하면 이 PR로 인한 감독 재시작은 없다.
 5. **감독이 새 판을 읽었는지 확인(읽기):**
 
 ```bash
@@ -748,10 +748,11 @@ EOF
 
 **본체 이미지(`session.body.image`)나 `session.profileRevision`처럼 세션 파드만 바꾸는 PR은 정지 없이 병합한다.** 새 세션 실행기가 앞 세션 실행의 깨짐을 보고하고, 감독이 그 실행을 정지한 뒤 새 세션을 연다(olive #178). **앞 대화의 문맥과 그때 답하던 말의 답은 사라진다.** 대화가 없을 때 병합하고(진단을 켰으면 도는 진단도 없을 때), 하루 교체 때(04:00~04:10)는 피한다. 감독 파드까지 함께 바꾸는 PR도 정지 없이 병합한다(homelab #1700이 그랬다. 그때 olive의 감독·장부 코드는 바뀌지 않았다).
 
-- **감독을 띄운 채 감독이나 진단 이미지를 바꾸는 PR은 도는 진단이 없을 때만 병합한다(읽기로 확인).** 감독을 다시 띄우는 다른 PR(4절의 자격 판)도 같다. 정지한 채 병합하는 되돌림에는 쓰지 않는다: 감독 파드가 없어 두 문구가 나오지 않는다. 그때는 `운영 정지 끝`을 본 상태를 그대로 둔다. `homelab olive status --apply && homelab olive release --apply`를 돌려 두 출력의 `대상` 줄이 모두 운영 문맥(`homelab`)이고 **감독 줄의 `대기 0`과 `작업자 자리 사용 가능: 예`가 모두 나오면 통과**이고, 아니면 기다렸다가 다시 본다. 진단이 배정된 뒤 실행기가 끊긴 채 감독이 다시 뜨면 작업자 자리가 묶여 새 진단이 멈춘다(코드로 확인했고 재현하지는 않았다. 푸는 법은 7절).
+- **감독을 띄운 채 감독이나 진단 이미지를 바꾸는 PR은 도는 작업자(진단, 작성, 리뷰, 읽기)가 없을 때만 병합한다(읽기로 확인).** 감독을 다시 띄우는 다른 PR(4절의 자격 판)도 같다. 새로 뜬 감독은 앞에서 돌던 실행의 임대를 이어 주지 않아 그 작업이 실패로 끝난다. 정지한 채 병합하는 되돌림에는 쓰지 않는다: 감독 파드가 없어 두 문구가 나오지 않는다. 그때는 `운영 정지 끝`을 본 상태를 그대로 둔다. `homelab olive status --apply && homelab olive release --apply`를 돌려 두 출력의 `대상` 줄이 모두 운영 문맥(`homelab`)이고 **감독 줄의 `대기 0`과 `작업자 자리 사용 가능: 예`가 모두 나오면 통과**이고, 아니면 기다렸다가 다시 본다. 조회가 실패했거나 `목록이 잘렸다`는 줄이 있으면 통과가 아니다. 진단이 배정된 뒤 실행기가 끊긴 채 감독이 다시 뜨면 작업자 자리가 묶여 새 진단이 멈춘다(코드로 확인했고 재현하지는 않았다. 푸는 법은 7절).
   - **함정: 종료 코드로 가르지 않는다.** 진단이 돌고 있어도 두 명령은 0이다. `자리를 쥔 실행 1`도 근거가 아니다: 대화 세션도 한 줄로 나온다(`모르는 실행기`, `세션 실행은 이 명령으로 풀지 않는다`). 진단의 줄은 `diagnosis 실행기`다.
+  - **현관이 꺼져 있으면(`frontDoor: false`) 이 확인을 쓸 수 없다.** 감독이 현관의 정지 기록을 받지 못해 복원에서 기다리므로 `status`가 `상태 모름(복원 전, …)`과 종료 코드 3으로 끝나고, 현관을 켜기 전에는 달라지지 않는다. 그때는 이 절 첫머리의 블록으로 `운영 정지 끝`을 보고 정지한 채 병합한다. 3절의 켜기를 하던 중이면 **정지를 풀지 않은 채** 현관을 켜는 M3까지 남은 값 PR을 차례로 병합하고 3.4와 3.5의 확인을 마친다. 정지는 그다음에 푼다. **세션 줄이 이미 등록표에 있으면** 5절대로 모두 켜고, **등록표가 아직 비어 있으면** 모두 켜지 말고 3.6의 순서(세션만 켜기 → 등록표 → 감독만 켜기)를 따른다. 등록 전에 모두 켜면 감독이 먼저 떠서 등록 블록이 멈춘다.
   - **둘 다 봐야 한다.** `release`에는 기다리는 부탁이 나오지 않고, `status`의 `실행` 수는 대화와 진단을 가르지 않는다. 자리가 비었는데 `대기`가 줄지 않으면 만료된 부탁일 수 있다. 병합하지 않고 관리자에게 묻는다.
-  - **함정: 확인한 뒤 Argo CD가 반영할 때까지 새 진단이 시작될 수 있다.** 확인 직후에 병합하고, 그동안 진단을 부탁하지 않는다.
+  - **함정: 확인한 뒤 Argo CD가 반영할 때까지 새 진단이 시작될 수 있다.** 확인 직후에 병합하고, 그동안 진단을 부탁하지 않는다. 이 틈을 막으려고 정지부터 걸지는 않는다. 까닭은 [olive-author.md](olive-author.md#감독을-다시-띄우기-직전에)에 있다.
 - **걸린 시간(2026-12-24):** 세션 파드를 한 번 지웠을 때 삭제부터 새 세션의 첫 idle까지 약 56초였다(감독 파드는 그대로였다). **56초는 파드 삭제의 값이라, 새 이미지를 받는 PR은 더 걸릴 수 있다.** 감독 파드까지 함께 바꾼 homelab #1700은 약 1분 50초였고, #1719(2026-12-25)는 병합부터 접수가 다시 열릴 때까지 약 2분 40초(실제 끊김 약 1분 40초)였다. #1730(2026-12-26)은 병합부터 본체의 첫 idle까지 약 3분 13초(새 파드부터 약 1분 27초)였다.
 - **아직 해 보지 않은 것:** 세션 파드만 바꾸는 PR을 정지 없이 병합한 적은 없다. 근거는 위 파드 삭제다.
 
@@ -1077,7 +1078,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 **끄기와 되돌리기**
 
 1. **먼저 스위치만 끈다 [PR].** `frontInputVersion: 1`, `frontHistory: false`로 되돌리고 켜기 3번처럼 봇 파드를 다시 띄운다. **값만 내리면 떠 있는 봇은 계속 판 2 입력을 만든다.** 4번의 두 줄(`front_input_version`, `front_history_mode`)이 이제 없어야 한다. 이미지는 그대로 둔다. 스위치 탓의 문제는 대개 여기서 끝난다.
-2. **올리브를 판 2를 모르는 이미지로 되돌리려면** 끄기 전에 받은 입력이 모두 처리, 취소, 만료된 뒤에 한다. 남은 판 2 입력만 골라 보여 주는 명령은 없다. 확실한 길은 1번에서 봇이 다시 뜬 때부터 168시간을 기다리는 것이다. 세션이 한 번 바뀐 것은 근거가 아니다: 처리하지 않은 입력은 새 세션으로 넘어간다.
+2. **올리브를 판 2를 모르는 이미지로 되돌리려면** 끄기 전에 받은 입력이 모두 처리, 취소, 만료된 뒤에 한다. 남은 판 2 입력만 골라 보여 주는 명령은 없다. 확실한 길은 1번에서 봇이 다시 뜬 때부터 168시간을 기다리는 것이다. 세션이 한 번 바뀐 것은 근거가 아니다: 처리하지 않은 입력은 새 세션으로 넘어간다. 되돌리는 PR의 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다.
 3. **봇을 앞 대화 스위치가 없던 이미지로 되돌리려면** 역시 1번 뒤 168시간(7일)을 기다린다. 옛 봇은 "취소"의 대상을 받은 때의 차례로 고르는데, 앞말이 붙은 입력은 그때가 당겨져 있어 마지막 부탁이 아니라 그 앞의 부탁을 거둘 수 있다. 기다릴 수 없으면 **각 채널과 스레드에서 새 부탁이 접수되기(👀나 `부탁을 받았어요.`) 전에는 "취소"를 쓰지 않는다.** `살아 있어?` 같은 조회는 부탁으로 접수되지 않아 취소의 대상을 바꾸지 못한다.
 
 **함정: 1번을 건너뛰고 올리브부터 되돌리지 않는다.** 봇이 판 2 입력을 계속 만들어 새 말까지 모두 막힌다.
@@ -1106,7 +1107,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
   1. 위 두 명령의 출력을 남긴다. 파드를 지우면 `kubectl logs`로는 볼 수 없다.
   2. 세션 파드를 새로 띄운다 [쓰기]: `kubectl -n olive-session delete pod -l app.kubernetes.io/component=session`. **앞 대화의 문맥은 사라진다.**
   3. 제어의 `본체의 첫 idle을 봤다`를 본다. 5분 안에 없으면 5절 "병합한 뒤 확인"의 실패 신호 표를 따른다.
-- **새 세션에서도 또 멈추면** 구독의 사용 한도와 계정 상태를 보고, 최근에 본체 이미지나 Claude Code의 판을 바꿨으면 그 PR을 되돌린다. 까닭을 모르면 정지(5절)하고 관리자에게 알린다.
+- **새 세션에서도 또 멈추면** 구독의 사용 한도와 계정 상태를 보고, 최근에 본체 이미지나 Claude Code의 판을 바꿨으면 그 PR을 되돌린다(olive 이미지도 함께 되돌아가 감독이 다시 뜨면 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다). 까닭을 모르면 정지(5절)하고 관리자에게 알린다.
 - **풀리는 때:** 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 답을 받지 못한 말은 다시 해야 한다. 제어의 `정상으로 끝난 턴의 보고를 받아들였다`가 마지막 `경보:` 줄보다 뒤에 있으면 이미 나은 것이다.
 - **함정: 본체의 `턴을 놓아준다`는 나았다는 증거가 아니다.** 제어가 멈춤으로 보고 세션을 닫은 뒤에 와서 버린 늦은 성공에도 남는다. 경보도 이 줄로는 풀리지 않는다.
 - **함정: 제어의 `세션 입력 …: inserted`는 넣었다는 증거가 아니다.** 넣지 않고 답할 수 없다는 글만 낸 말에도 같은 줄이 남는다.

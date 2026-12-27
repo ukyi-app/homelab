@@ -1172,8 +1172,8 @@ true
 {{- define "olive.reviewerTarget" -}}{{ include "olive.switchedTarget" (dict "root" . "id" "reviewer" "role" "pr_review") }}{{- end }}
 
 {{/*
-리뷰 실행기(values.yaml reviewer). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 작성이 꺼져 있으면 렌더를 멈춘다: 이 역할이 볼 변경 묶음은 작성만 내고,
-원본과 Claude Code를 받는 길도 작성의 출구 프록시다. 작성 없이 켜면 배정될 일이 없는 파드와 자격을 쥔 중계만 뜬다.
+리뷰 실행기(values.yaml reviewer). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 작성이 꺼져 있으면 렌더를 멈춘다: 자체 리뷰가 볼 변경 묶음은 작성만 내고,
+원본과 Claude Code를 받는 길도 작성의 출구 프록시다. 공개 PR 리뷰(reviewer.pulls)는 작성의 묶음이 없어도 되지만 그 프록시가 없으면 원본을 받지 못해 같은 조건을 쓴다.
 작성과 같은 모델이어도 멈춘다: 만든 모델이 제 변경을 보면 같은 실수를 놓치기 쉽다. 역할 프로그램도 같은 검사를 하지만(ukyi-app/olive src/reviewer/model.ts isSameModel)
 제 이미지에 적힌 두 이름만 견줘, 작성 이미지의 판이 다른 것은 여기서만 보인다. 날짜가 붙은 이름(claude-x-20260101)도 같은 모델이다.
 */}}
@@ -1197,14 +1197,118 @@ true
   - revision: 작성(olive.author.profile)과 같은 이유로 비면 진단의 판이다.
   - credentialEnv: 중계는 그 값을 버리고 자기 자격을 넣는다. 감독은 이 역할에 가짜를 보내야 한다. 함정: 역할을 가르지 않는 감독은 Claude 구독의 진짜
     토큰을 이 이름으로 보낸다. 매니페스트에는 보이지 않아 CI가 잡지 못한다.
-  - inputFile: 볼 변경 묶음을 역할의 /tmp에 파일로 놓고, 묶음 없는 공개 PR 리뷰도 띄운다(ukyi-app/olive src/executor/bundle-inbox.md). 함정: 이 값을 모르는 앞 판
-    실행기는 82로 끝난다. 켜는 PR의 image.digest가 읽는 판이어야 한다.
+  - inputFile: 볼 변경 묶음을 역할의 /tmp에 파일로 놓는다. reviewer.pulls.enabled면 묶음 없는 공개 PR 리뷰도 띄우는 값이다(ukyi-app/olive src/executor/bundle-inbox.md).
+    함정: 이 칸이나 값을 모르는 앞 판 실행기는 82로 끝난다. 켜는 PR의 image.digest가 읽는 판이어야 한다.
 */}}
 {{- define "olive.reviewer.profile" -}}
 {{- $r := .Values.reviewer -}}
 {{- $e := .Values.author.egress -}}
 {{- $env := dict "OLIVE_REVIEWER_AUTH" "subscription" "OLIVE_MODEL_RELAY_URL" (printf "http://%s:%d" $r.relay.clusterIP (int $r.relay.port)) "HTTPS_PROXY" (printf "http://%s:%d" $e.clusterIP (int $e.port)) -}}
-{{- toYaml (dict "revision" ($r.profileRevision | default .Values.diagnosis.profileRevision) "program" "/opt/olive/olive-reviewer" "argv" (list (printf "%s/claude" (include "olive.author.claudeDir" .)) "/tmp/review") "cwd" "/tmp" "env" $env "credentialEnv" "OLIVE_REVIEWER_TOKEN" "stdin" "brief" "inputFile" "bundle_or_pull_request") -}}
+{{- toYaml (dict "revision" ($r.profileRevision | default .Values.diagnosis.profileRevision) "program" "/opt/olive/olive-reviewer" "argv" (list (printf "%s/claude" (include "olive.author.claudeDir" .)) "/tmp/review") "cwd" "/tmp" "env" $env "credentialEnv" "OLIVE_REVIEWER_TOKEN" "stdin" "brief" "inputFile" (ternary "bundle_or_pull_request" "bundle" (eq (include "olive.reviewer.pulls" .) "true"))) -}}
+{{- end }}
+
+{{/*
+리뷰의 스위치 셋. 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독 템플릿이 배정 둘을 늘 부르므로 맞지 않는 조합은 여기서 멈춘다.
+  - olive.reviewer.assign(reviewer.assign): 감독이 자체 리뷰를 배정한다.
+  - olive.reviewer.pulls(reviewer.pulls.enabled): 실행기가 공개 PR 리뷰의 시작을 받는다(프로필의 inputFile).
+  - olive.reviewer.pullsAssign(reviewer.pulls.assign): 감독이 공개 PR 리뷰를 배정한다. 받지 않는 실행기에 맡기면 부탁마다 리뷰 없이 닫힌다.
+*/}}
+{{- define "olive.reviewer.assign" -}}
+{{- if .Values.reviewer.assign -}}
+{{- if not (include "olive.reviewer.enabled" .) -}}
+{{- fail "reviewer.assign needs reviewer.enabled (the supervisor exits 91 without the reviewer target)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+{{- define "olive.reviewer.pulls" -}}
+{{- if .Values.reviewer.pulls.enabled -}}
+{{- if not (include "olive.reviewer.enabled" .) -}}
+{{- fail "reviewer.pulls.enabled needs reviewer.enabled (it is a field of the reviewer executor profile)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+{{- define "olive.reviewer.pullsAssign" -}}
+{{- $pulls := include "olive.reviewer.pulls" . -}}
+{{- if .Values.reviewer.pulls.assign -}}
+{{- if not $pulls -}}
+{{- fail "reviewer.pulls.assign needs reviewer.pulls.enabled (the executor would close every pull request review without running it)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+감독의 리뷰 env(values.yaml reviewer.limits, reviewer.pulls.limits). 받는 값: root. 배정마다 둘이고, 끈 배정의 이름은 싣지 않는다. 감독은 하나만 있거나 아래가 어긋나면
+91로 끝난다(ukyi-app/olive src/supervisor/runtime/review-assign.ts, pull-assign.ts). 그때 대화까지 멈추므로 렌더에서 먼저 멈춘다.
+  - 대상: 감독은 대상 표에서 id reviewer를 글자로 찾는다.
+  - 기한은 1200000보다 길고 예산은 100000 이상이다. 꼴(1~9자리 양의 정수)은 values.schema.json이 본다.
+  - 작성과 진단이 켜져 있음은 olive.reviewer.enabled와 olive.author.enabled가, 리뷰의 기대 프로필이 진단과 같음은 olive.diagnosis.supervisorEnv가 본다.
+함정: 숫자는 olive.diagnosis.supervisorEnv와 같은 이유로 int64와 %d로 적는다.
+*/}}
+{{- define "olive.reviewer.supervisorEnv" -}}
+{{- $on := list -}}
+{{- if include "olive.reviewer.assign" . -}}
+{{- $on = append $on (dict "env" "OLIVE_REVIEW" "at" "reviewer" "cluster" "reviewerRunTokens" "limits" .Values.reviewer.limits) -}}
+{{- end -}}
+{{- if include "olive.reviewer.pullsAssign" . -}}
+{{- $on = append $on (dict "env" "OLIVE_PULL_REVIEW" "at" "reviewer.pulls" "cluster" "pullReviewRunTokens" "limits" .Values.reviewer.pulls.limits) -}}
+{{- end -}}
+{{- if $on -}}
+{{- $t := include "olive.reviewerTarget" . | fromYaml -}}
+{{- if ne (toString $t.id) "reviewer" -}}
+{{- fail (printf "reviewer.assign and reviewer.pulls.assign need the target id reviewer, got %s (the supervisor exits 91)" (toString $t.id)) -}}
+{{- end -}}
+{{- end -}}
+{{- $lines := list -}}
+{{- range $on -}}
+{{- $deadline := required (printf "%s.limits.assignDeadlineMs is required when %s.assign is true (milliseconds from assignment to the run deadline)" .at .at) .limits.assignDeadlineMs -}}
+{{- $tokens := required (printf "%s.limits.runTokens is required when %s.assign is true (token budget of one review; an administrator decides it in cluster.olive.%s)" .at .at .cluster) .limits.runTokens -}}
+{{- if le (int64 $deadline) 1200000 -}}
+{{- fail (printf "%s.limits.assignDeadlineMs must be greater than 1200000 (the step limits of the reviewer program; the supervisor exits 91)" .at) -}}
+{{- end -}}
+{{- if lt (int64 $tokens) 100000 -}}
+{{- fail (printf "%s.limits.runTokens must be at least 100000 (the supervisor exits 91)" .at) -}}
+{{- end -}}
+{{- $lines = concat $lines (list (dict "name" (printf "%s_ASSIGN_DEADLINE_MS" .env) "value" (printf "%d" (int64 $deadline))) (dict "name" (printf "%s_RUN_TOKENS" .env) "value" (printf "%d" (int64 $tokens)))) -}}
+{{- end -}}
+{{- with $lines }}{{ toYaml . }}{{ end -}}
+{{- end }}
+
+{{/*
+본체에게 리뷰의 도구를 주는 인자 둘(본체 init). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 멈추는 까닭과 감독 템플릿도 부르는 까닭은
+olive.author.bodyTools와 같다. 초안 PR과 PR의 두 커밋은 실제 현관에만 부탁할 수 있어 frontDoor.live도 본다.
+  - olive.reviewer.bodyTools(reviewer.bodyTools): 다섯째 인자를 author 대신 publish로 준다. publish는 author의 일을 포함하므로 author.bodyTools 위에만 켠다.
+  - olive.reviewer.pullsBodyTools(reviewer.pulls.bodyTools): 맨 끝 인자 pull-review.
+*/}}
+{{- define "olive.reviewer.bodyTools" -}}
+{{- if .Values.reviewer.bodyTools -}}
+{{- if not .Values.reviewer.assign -}}
+{{- fail "reviewer.bodyTools needs reviewer.assign (a body that offers reviews and draft pull requests is always refused by a supervisor without it)" -}}
+{{- end -}}
+{{- if not (include "olive.author.bodyTools" .) -}}
+{{- fail "reviewer.bodyTools needs author.bodyTools (publish replaces the author argument of the body init)" -}}
+{{- end -}}
+{{- if not .Values.frontDoor.live -}}
+{{- fail "reviewer.bodyTools needs frontDoor.live (only the live front door opens draft pull requests)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+{{- define "olive.reviewer.pullsBodyTools" -}}
+{{- if .Values.reviewer.pulls.bodyTools -}}
+{{- if not .Values.reviewer.pulls.assign -}}
+{{- fail "reviewer.pulls.bodyTools needs reviewer.pulls.assign (a body that offers pull request reviews is always refused by a supervisor without it)" -}}
+{{- end -}}
+{{- if not .Values.session.enabled -}}
+{{- fail "reviewer.pulls.bodyTools needs session.enabled (it is an argument of the body init in the session pod)" -}}
+{{- end -}}
+{{- if not .Values.frontDoor.live -}}
+{{- fail "reviewer.pulls.bodyTools needs frontDoor.live (only the live front door reads the commits of a pull request and posts the review)" -}}
+{{- end -}}
+true
+{{- end -}}
 {{- end }}
 
 {{/*
