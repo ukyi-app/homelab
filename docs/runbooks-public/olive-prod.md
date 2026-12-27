@@ -1222,7 +1222,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 | `replyStartSend: true` | 감독이 본체가 적은 목적대로 낸다(감독 env `OLIVE_REPLY_START`) | `sessionTarget`, `frontDoor` |
 | `replyStartBody: true` | 본체가 시작 알림에 목적을 적는다(본체 init의 인자 `reply-start`. 인자의 차례는 `platform/olive/templates/session-deployment.yaml` 의 본체 `command` 주석) | `session` |
 
-**둘 다 켜야 `start` 가 나간다.** 하나만 켜면 모든 글이 지금처럼 `answer` 로 나가고 거절은 없다. 그래서 하나만 켠 값도 렌더가 받는다.
+**둘 다 켜야 `start` 가 나간다.** 하나만 켜면 나가는 글은 지금처럼 모두 `answer` 다. 그래서 하나만 켠 값도 렌더가 받는다. 본체가 꺼져 있으면 도구에 목적 칸이 없고, 모델이 그 칸을 적은 호출은 본체가 거절해 다시 답하게 한다.
 
 ### 13.1 켜기
 

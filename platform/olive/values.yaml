@@ -906,7 +906,7 @@ memo:
   bodyTools: false
 
 # 시작 알림의 목적. 맡긴 일이 끝나기 전에 보내는 첫 알림을 감독이 현관에 목적 start로 내, 현관이 답으로 세지 않게 한다(ukyi-app/olive README "시작 알림의 목적").
-# 둘 다 켜야 start가 나간다. 하나만 켜면 모든 글이 answer로 나가고 거절은 없다. 켜고 끄는 차례와 볼 기록은 docs/runbooks-public/olive-prod.md 13절이다.
+# 둘 다 켜야 start가 나간다. 하나만 켜면 나가는 글은 모두 answer다. 켜고 끄는 차례와 볼 기록은 docs/runbooks-public/olive-prod.md 13절이다.
 # 여기를 켜면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts replyStartTests)가 기본값을 본다. 이 env와 인자를 읽는 이미지인지는 CI가 보지 않는다.
 #   send: 감독이 본체가 적은 목적을 따른다(감독 env OLIVE_REPLY_START). root는 클러스터 값 cluster.olive.replyStartSend가 true일 때만 true를 넘긴다.
 #     session.supervisorTarget이나 frontDoor.live가 꺼져 있으면 렌더가 멈춘다. 감독은 둘이 모두 있을 때만 답 도구를 잇는데, 로그의 reply_start는 없어도 mode=on이다.
