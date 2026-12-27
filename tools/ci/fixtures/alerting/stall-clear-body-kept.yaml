@@ -1,0 +1,5 @@
+# match: olive_stalls가 멈춤을 푸는 조건은 제어의
+# 제어가 멈춤으로 보고 닫은 세션의 늦은 성공에도 본체는 이 줄을 남긴다. 받으면 새 세션이 답하기 전에 경보가 지워진다.
+vector:
+  - from: '} else if .container == "control" && .message == "olive session-executor: 정상으로 끝난 턴의 보고를 받아들였다" {'
+    to: '} else if (.container == "control" && .message == "olive session-executor: 정상으로 끝난 턴의 보고를 받아들였다") || (.container == "body" && starts_with(string!(.message), "olive body-mcp: 턴을 놓아준다(")) {'

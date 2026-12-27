@@ -37,6 +37,10 @@ CronJob이라 replicas 예외가 없다.
 대신 차트의 diagnosis 값을 쓴다. 전제(진단 실행기와 관측 중계가 켜짐)는 templates/cluster-check.yaml과 차트가 본다.
 코드 작성 실행기(cluster.olive.author → author.enabled)도 true일 때만 넘기고, 그 Deployment의 replicas 예외도 그때만 둔다. workerExecutors와 따로다.
 본체의 변경 도구(cluster.olive.authorBodyTools → author.bodyTools)는 작성을 켠 클러스터에서만 읽는다. 등록표에 작성 실행기가 든 뒤에 켜려고 나눈다.
+격리 읽기 역할의 실제 모양(cluster.olive.reader → reader.enabled)도 true일 때만 넘긴다. 그 실행기는 workerExecutors가 켜고, 이 값은 진단처럼 이미지와
+프로필을 바꾼다. 감독의 읽기 배정(cluster.olive.readerAssign → reader.assign)은 true일 때만 토큰 예산(cluster.olive.readerRunTokens →
+reader.limits.runTokens)과 함께 넘긴다. 실행기를 남긴 채 배정만 끄려고 나눈다. 본체의 읽기 도구(cluster.olive.readerBodyTools → reader.bodyTools)는
+authorBodyTools와 같은 까닭으로 나눈다.
 
 wave 1(맨 뒤, 봇 자리·go와 같다): 올리브에 기대는 구성 요소가 없다. root sync는 마지막 wave의 health를 기다리지 않으므로
 올리브의 Degraded(Infisical 키 누락, 이미지 문제)가 플랫폼·앱 wave를 막지 않는다(설계 C.3.1). 앞에 두면 그 실패로 root가
@@ -183,6 +187,18 @@ spec:
         {{- if $olive.reviewer }}
         reviewer:
           enabled: true
+        {{- end }}
+        {{- if $olive.reader }}
+        reader:
+          enabled: true
+          {{- if $olive.readerAssign }}
+          assign: true
+          limits:
+            runTokens: {{ printf "%d" (int64 $olive.readerRunTokens) }}
+          {{- end }}
+          {{- if $olive.readerBodyTools }}
+          bodyTools: true
+          {{- end }}
         {{- end }}
         {{- if $frontDoor }}
         frontDoor:

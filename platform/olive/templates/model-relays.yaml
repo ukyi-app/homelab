@@ -1,10 +1,11 @@
 {{- /*
-작성·리뷰 역할의 모델 중계(values.yaml author.relay, reviewer.relay). 켠 역할마다 ns olive-<역할>-relay에 하나씩 낸다. 봇 이미지의 중계 진입점을 그대로 돌린다
+작성·리뷰·읽기 역할의 모델 중계(values.yaml author.relay, reviewer.relay, reader.relay). 켠 역할마다 ns olive-<역할>-relay에 하나씩 낸다. 봇 이미지의 중계 진입점을 그대로 돌린다
 (본보기 platform/sandbox/templates/model-relay.yaml). 진짜 구독 토큰은 이 파드에만 두고 역할 컨테이너에는 가짜만 준다:
 중계는 받은 authorization·x-api-key를 버리고 자기 자격을 넣어 모델 API 하나로만 보낸다.
 sandbox의 중계를 함께 쓰지 않는 이유: 그 중계의 수신은 봇 작업자 파드만 받고, 열면 봇 레인의 자격과 이 실행기의 자격이 한 파드에 섞인다.
 출구 프록시와 ns를 나누는 이유: 두 정책이 한 ns에 있으면 합쳐져 읽히고, 프록시 ns에는 자격을 두지 않는다.
-두 역할의 중계를 나누는 이유: 상대 회사가 다르다. 한 파드면 리뷰 역할이 작성의 Claude 구독에 닿는다.
+역할마다 중계를 나누는 이유: 리뷰는 상대 회사가 달라, 한 파드면 작성의 Claude 구독에 닿는다. 읽기는 남의 글을 읽는 역할이라, 그 역할이 닿는 모델과
+계정을 작성과 따로 정하고 따로 끊을 수 있게 한다.
 
 켜기 전 사람 작업: Infisical /bot-accounts/<relay.account>/<아래 key>에 구독 토큰이 있어야 한다. 없으면 이 ExternalSecret이
 Degraded라 olive Application이 wave 1에서 멈춘다. API 키와 방식 표시는 옮기지 않는다: 방식 표시 파일이 없으면 중계는 구독으로 돈다
@@ -20,6 +21,9 @@ Degraded라 olive Application이 wave 1에서 멈춘다. API 키와 방식 표�
 {{- end }}
 {{- if include "olive.reviewer.enabled" . }}
 {{- $relays = append $relays (dict "id" "reviewer" "relay" .Values.reviewer.relay "target" (include "olive.reviewerTarget" . | fromYaml) "lane" "review" "key" "CODEX_ACCESS_TOKEN") }}
+{{- end }}
+{{- if include "olive.reader.enabled" . }}
+{{- $relays = append $relays (dict "id" "reader" "relay" .Values.reader.relay "target" (include "olive.readerTarget" . | fromYaml) "lane" "task" "key" "CLAUDE_CODE_OAUTH_TOKEN") }}
 {{- end }}
 {{- range $r := $relays }}
 {{- $ns := include "olive.modelRelay.namespace" $r.id }}
