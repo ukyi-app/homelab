@@ -3120,7 +3120,9 @@ function oliveOffTests(): string[] {
       for (const [k, s] of Object.entries(OLIVE_SWITCHES)) {
         const value = getPath(all, k);
         if (!s.needs.includes(name) || value === undefined) continue;
-        const back = render(mergeValues(off, atPath(k, value)));
+        // 읽기를 다시 켤 때는 그 실행기도 목록에 돌려놓는다. 빠진 채면 root가 실행기가 없다는 까닭으로 멈춰, 지금 보는 짝이 사라져도 드러나지 않는다.
+        const executors = k === "reader" ? { workerExecutors: all.workerExecutors } : {};
+        const back = render(mergeValues(off, { ...executors, ...atPath(k, value) }));
         if (back.ok || !back.out.includes(k)) bad.push(`${c}: ${name}을 끈 채 ${k}만 켠 값이 ${k}를 대며 멈추지 않았다: ${back.ok ? "렌더됨" : back.out.trim().slice(0, 400)}`);
       }
     }
