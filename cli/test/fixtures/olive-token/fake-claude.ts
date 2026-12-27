@@ -1,9 +1,9 @@
 // 가짜 claude. 첫 인자는 설정 파일이고 나머지는 진짜 claude의 인자다. 설정의 모양대로 가짜 토큰을 찍는다. 네트워크를 쓰지 않는다.
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const [cfgPath, ...argv] = process.argv.slice(2);
-const cfg = JSON.parse(readFileSync(cfgPath!, "utf8")) as { token: string; shape: string; code?: string; probe?: string[]; log: string };
+const cfg = JSON.parse(readFileSync(cfgPath!, "utf8")) as { token: string; shape: string; code?: string; probe?: string[]; log: string; self: string };
 const T = cfg.token;
 const HEAD = " ✓ Long-lived authentication token created successfully!\r\n\r\n Your OAuth token (valid for 1 year):\r\n\r\n";
 const TAIL = "\r\n\r\n Store this token securely. You won't be able to see it again.\r\n";
@@ -55,14 +55,22 @@ if (cfg.shape === "tokenEarly") w(frame(` ${T}`));
 if (cfg.shape === "oscEarly") w(`\x1b]52;c;${T}\x07`);
 if (cfg.shape === "stubborn") for (const s of ["SIGTERM", "SIGHUP", "SIGINT"] as const) process.on(s, () => {});
 if (cfg.shape === "runaway") note(`runaway ${Bun.spawn(["/bin/sleep", "60"], { detached: true, stdio: ["ignore", "ignore", "ignore"] }).pid}`);
+// 세션도 폴더도 떠난 자손.
+if (cfg.shape === "escaped") note(`escaped ${Bun.spawn(["/bin/sleep", "60"], { detached: true, cwd: "/", stdio: ["ignore", "ignore", "ignore"] }).pid}`);
+// 다른 세션에서 부모가 먼저 끝난 자손. 이 폴더에서 돈다.
+if (cfg.shape === "orphaned") note(`orphaned ${(await new Response(Bun.spawn(["/bin/sh", "-c", "/bin/sleep 60 >/dev/null 2>&1 & echo $!"], { detached: true, stdio: ["ignore", "pipe", "ignore"] }).stdout).text()).trim()}`);
 if (cfg.shape === "grandchild") note(`grandchild ${Bun.spawn(["/bin/sh", "-c", "trap '' HUP TERM; /bin/sleep 60; :"], { stdio: ["ignore", "ignore", "ignore"] }).pid}`);
 if (cfg.shape === "locked") {
   mkdirSync(join(config, "locked"));
   writeFileSync(join(config, "locked", "x"), "");
   chmodSync(join(config, "locked"), 0o500);
 }
-w(" Browser didn't open? Use the url below to sign in:\r\n\r\n https://claude.ai/oauth/authorize?code=true&client_id=fake&state=fakestate\r\n\r\n Paste code here if prompted > ");
-if (["stubborn", "runaway", "grandchild", "locked", "waits"].includes(cfg.shape)) for (;;) await Bun.sleep(1_000);
+const LOGIN = " Browser didn't open? Use the url below to sign in:\r\n\r\n https://claude.ai/oauth/authorize?code=true&client_id=fake&state=fakestate\r\n\r\n Paste code here if prompted > ";
+// 발급이 끝났다는 안내까지만 오고 값은 오지 않는다.
+if (cfg.shape === "announced") w(`${LOGIN}\r\n${HEAD}`);
+else if (cfg.shape === "announcedErased") w(`${LOGIN}\r\n ✓ Long-lived\x1b[1Cauthentication\x1b[1Ctoken\x1b[1Ccreated\x1b[2J\x1b[H`);
+else w(LOGIN);
+if (["stubborn", "runaway", "escaped", "orphaned", "grandchild", "locked", "waits", "announced", "announcedErased"].includes(cfg.shape)) for (;;) await Bun.sleep(1_000);
 if (cfg.code) {
   while (!got.endsWith("\r")) await Bun.sleep(20);
   if (got !== `\x1b[200~${cfg.code}\x1b[201~\r`) {
@@ -87,8 +95,14 @@ const shapes: Record<string, () => void | Promise<void>> = {
   follow: () => void w(` Token created\r\n ${T}\r\n Done\r\n`),
   renamed: () => void w(` 1년짜리 열쇠: ${T}\r\n`),
   osc: () => void w(`\x1b]52;c;${btoa(T)}\x07\x1b]8;;https://example.invalid/${T}\x07${frame(` ${T}`)}\x1b]8;;\x07`),
+  // 토큰을 써 볼 때 띄울 claude가 없다.
+  vanish: () => {
+    renameSync(cfg.self, `${cfg.self}.gone`);
+    w(frame(` ${T}`));
+  },
   hang: async () => {
     w(frame(` ${T}`));
+    note("printed");
     await Bun.sleep(60_000);
   },
   newform: () => void w(` Your new credential: tok_${T.slice(13)}\r\n`),

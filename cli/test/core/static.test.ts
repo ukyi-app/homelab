@@ -56,7 +56,7 @@ export function importsOf(text: string): string[] {
   return transpiler.scanImports(text).map((i) => i.path);
 }
 
-// node:fs를 import해도 되는 파일과 그 이름. 파일을 바꾸는 곳은 둘뿐이다: temp.ts(임시 폴더)와
+// node:fs를 import해도 되는 파일과 그 이름. 파일을 바꾸는 곳은 둘뿐이다: temp.ts(임시 폴더, 잠금 파일)와
 // infisical-backup.ts(Infisical 로컬 백업 폴더 잠금·비우기). 나머지는 읽기만.
 const FS_WRITERS = new Set(["core/temp.ts", "core/infisical-backup.ts"]);
 const FS_IMPORTERS: Record<string, Set<string> | "any"> = {

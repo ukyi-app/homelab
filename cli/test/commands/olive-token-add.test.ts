@@ -1,15 +1,15 @@
 // homelab olive token add. 가짜 claude와 가짜 infisical로만 돈다(fixtures/olive-token/kit.ts).
 // 발급하는 시험은 모두 residue로 끝난다: 밖으로 나간 바이트 전체에 토큰의 10자 조각이 없고 폴더와 프로세스가 남지 않는다.
 import { describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { argvFor } from "../../src/core/infisical";
 import { OLIVE_MASKED_ALIAS, OLIVE_TOKEN_ALIAS } from "../../src/core/names";
-import { TOKEN_EXIT } from "../../src/core/olive-token";
+import { TOKEN_EXIT, oliveTokenWrite } from "../../src/core/olive-token";
 import { OutputBlocked, render, writeStderr, writeStdout } from "../../src/core/output";
 import { armTokenGate, resetTrackedForTests, watchToken } from "../../src/core/secret";
 import { safeLoginUrl } from "../../src/core/token-screen";
-import { CLEAN, CODE, FOLDER, OTHER, PROD_ID, START, TOKEN, VM_ID, YES, calls, kit, leaked, logged, marks, notes, play, puts, read, residue, running, value } from "../fixtures/olive-token/kit";
+import { CLEAN, CODE, FOLDER, OTHER, PROD_ID, SLOT, START, TOKEN, VM_ID, YES, calls, kit, leaked, logged, marks, notes, play, puts, read, residue, running, value } from "../fixtures/olive-token/kit";
 import { FAKE_PROJECT, expectPlanReadOnly, infisicalList, infisicalSession, rule, runCli } from "../harness";
 
 const REPO = join(import.meta.dir, "..", "..", "..");
@@ -33,9 +33,10 @@ describe("계획", () => {
     const filled = await runCli(add("--json"), [folders(["claude-second"]), infisicalList(FOLDER, { CLAUDE_CODE_OAUTH_TOKEN: OTHER, TOKEN_ISSUE: "issued 2026-01-01T00:00:00Z" })]);
     expectPlanReadOnly(filled, { secrets: [OTHER] });
     expect([filled.code, filled.json.error.code, filled.json.error.message.includes(`길이 ${OTHER.length}`)]).toEqual([13, 13, true]);
-    for (const [note, flags, code] of [["issued 2026-01-01T00:00:00Z", [], 40], ["started 2026-01-01T00:00:00Z", [], 40], ["모르는 글이 여기 들어 있다", [], 40], ["issued 2026-01-01T00:00:00Z", ["--checked"], 0], ["none 2026-01-01T00:00:00Z", [], 0]] as const) {
+    for (const [note, flags, code] of [["issued 2026-01-01T00:00:00Z", [], 40], ["started 2026-01-01T00:00:00Z", [], 40], ["모르는 글이 여기 들어 있다", [], 10], ["none pending-review", [], 10], ["stored somewhere", [], 10], ["issued pending-review", ["--checked"], 10], ["issued 2026-01-01T00:00:00Z", ["--checked"], 0], ["none 2026-01-01T00:00:00Z", [], 0]] as const) {
       const r = await runCli(add(...flags), [folders(["claude-second"]), infisicalList(FOLDER, { TOKEN_ISSUE: note })]);
       expect([note, flags.length, r.code]).toEqual([note, flags.length, code]);
+      if (code === 10) expect([note, r.stdout.includes("글을 알아보지 못했다"), r.stdout.includes(note)]).toEqual([note, true, false]);
     }
     // --checked는 빈 자리에서만 듣는다.
     const both = await runCli(add("--checked"), [folders(["claude-second"]), infisicalList(FOLDER, { CLAUDE_CODE_OAUTH_TOKEN: OTHER })]);
@@ -210,6 +211,7 @@ describe("알아보지 못하거나 끊기면 아무것도 내지 않고 멈춘�
         if (screen.includes("답이 오는지")) p.kill(signal);
       });
       expect([r.code, value(k)]).toEqual([code, null]);
+      if (signal !== "SIGKILL") expect([r.screen.includes("만든 토큰은 넣지 않았다"), r.screen.includes("다시 발급하지 마세요")]).toEqual([true, true]);
       const again = await play(k, ISSUE);
       expect([again.code, setupTokens(k)]).toEqual([40, 1]);
       const left = residue(k, r, again);
@@ -217,12 +219,52 @@ describe("알아보지 못하거나 끊기면 아무것도 내지 않고 멈춘�
       expect(signal === "SIGKILL" ? { ...left, tmp: [], alive: 0 } : left).toEqual(CLEAN);
     }, LIMIT);
 
-  test.concurrent("주소를 기다리는 동안 SIGTERM: 띄워 둔 claude와 폴더가 남지 않는다", async () => {
-    const k = kit({ shape: "stubborn" });
-    const r = await play(k, ISSUE, 80, [START], (screen, p) => {
-      if (screen.includes(URL_LINE)) p.kill("SIGTERM");
+  for (const [signal, code] of [["SIGINT", 20], ["SIGTERM", 143], ["SIGHUP", 129]] as const)
+    test.concurrent(`주소를 보여 준 뒤 ${signal}: ${code}, 토큰이 생겼을 수 있다고 알리고 claude와 폴더를 남기지 않는다`, async () => {
+      const k = kit({ shape: "stubborn" });
+      const r = await play(k, ISSUE, 80, [START], (screen, p) => {
+        if (screen.includes(URL_LINE)) p.kill(signal);
+      });
+      expect([r.code, value(k), marks(k)]).toEqual([code, null, ["started"]]);
+      expect([r.screen.includes("토큰이 생겼을 수 있다"), r.screen.includes("다시 발급하지 마세요")]).toEqual([true, true]);
+      expect(residue(k, r)).toEqual(CLEAN);
+    }, LIMIT);
+
+  test.concurrent("값이 나온 뒤 받았다고 알리기 전에 SIGINT: 20, 만든 토큰을 넣지 않았다고 알린다", async () => {
+    const k = kit({ shape: "hang" });
+    let outer: { kill(s: "SIGINT"): void } | undefined;
+    const played = play(k, ISSUE, 80, [START], (_, p) => (outer = p));
+    while (!read(k.log).includes("printed")) await Bun.sleep(20);
+    await Bun.sleep(200);
+    outer!.kill("SIGINT");
+    const r = await played;
+    expect([r.code, value(k), r.screen.includes("만든 토큰은 넣지 않았다"), r.screen.includes("다시 발급하지 마세요")]).toEqual([20, null, true, true]);
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+
+  test.concurrent("시작 물음에서 SIGINT: 토큰이 없으므로 130이고 경고하지 않는다", async () => {
+    const k = kit();
+    const r = await play(k, ISSUE, 80, [], (screen, p) => {
+      if (screen.includes("시작하려면 Enter")) p.kill("SIGINT");
     });
-    expect([r.code, value(k)]).toEqual([143, null]);
+    expect([r.code, setupTokens(k), r.screen.includes("다시 발급하지 마세요")]).toEqual([130, 0, false]);
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+
+  for (const shape of ["announced", "announcedErased"])
+    test.concurrent(`발급됐다는 안내만 나오고 값이 없음(${shape}): 35, 다시 실행해도 발급하지 않고 40`, async () => {
+      const k = kit({ shape, urlMs: 4_000 });
+      const r = await play(k, ISSUE);
+      expect([r.code, value(k), marks(k)]).toEqual([35, null, ["started"]]);
+      const again = await play(k, ISSUE);
+      expect([again.code, setupTokens(k)]).toEqual([40, 1]);
+      expect(residue(k, r, again)).toEqual(CLEAN);
+    }, LIMIT);
+
+  test.concurrent("주소를 보여 준 뒤 도구가 실패함: 35, --checked로 시작했어도 그 명령을 다시 하라고 하지 않는다", async () => {
+    const k = kit({ shape: "stubborn", note: "issued 2026-01-01T00:00:00Z", preload: "fail-after-url.ts" });
+    const r = await play(k, [...ISSUE, "--checked"]);
+    expect([r.code, r.screen.includes("다시 발급하지 마세요"), r.screen.includes("--checked"), marks(k)]).toEqual([35, true, false, ["started"]]);
     expect(residue(k, r)).toEqual(CLEAN);
   }, LIMIT);
 
@@ -247,6 +289,20 @@ describe("한 번 발급한 토큰을 버리지 않는다", () => {
     const k = kit({ probe: ["net", "limit"] });
     const r = await play(k, ISSUE, 80, [START, YES, ["확인하지 못했습니다", "\r"]]);
     expect([r.code, value(k) === TOKEN, setupTokens(k), calls(k, 'claude ["-p"').length]).toEqual([0, true, 1, 3]);
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+
+  test.concurrent("확인할 claude를 띄우지 못하면 같은 토큰으로 다시 확인한다", async () => {
+    const k = kit({ shape: "vanish", note: "issued 2026-01-01T00:00:00Z" });
+    const claude = join(k.dir, "bin", "claude");
+    let back = false;
+    const r = await play(k, [...ISSUE, "--checked"], 80, [START, YES], (screen, p) => {
+      if (back || !screen.includes("확인하지 못했습니다")) return;
+      back = true;
+      renameSync(`${claude}.gone`, claude);
+      p.terminal?.write("\r");
+    });
+    expect([r.code, value(k) === TOKEN, setupTokens(k), calls(k, 'claude ["-p"').length]).toEqual([0, true, 1, 1]);
     expect(residue(k, r)).toEqual(CLEAN);
   }, LIMIT);
 
@@ -275,14 +331,53 @@ describe("넣지 않고 멈춘다", () => {
     ["Infisical 로그인이 끝남", { session: "expired" }, 12],
     ["Infisical에 쓰지 못함", { noteFails: true }, 10],
     ["앞 실행이 발급만 하고 끊김", { note: "issued 2026-01-01T00:00:00Z" }, 40],
+    ["발급 기록의 글을 알아보지 못함", { note: "none pending-review" }, 10],
     ["값이 이미 있음", { value: OTHER }, 13],
   ] as const)
     test.concurrent(`${name}: ${code}, claude를 부르지 않는다`, async () => {
       const k = kit(setup);
       const r = await play(k, ISSUE);
-      expect([r.code, setupTokens(k), puts(k)]).toEqual([code, 0, 0]);
+      expect([r.code, setupTokens(k), puts(k), marks(k)]).toEqual([code, 0, 0, []]);
       expect(residue(k, r)).toEqual(CLEAN);
     }, LIMIT);
+
+  test.concurrent("같은 별칭을 두 창에서 시작함: 한 창만 발급하고 다른 창은 10", async () => {
+    const k = kit({ together: true });
+    const outers: { exitCode: number | null; terminal?: { write(s: string): unknown } }[] = [];
+    let ready = 0;
+    const one = () => {
+      let counted = false;
+      const count = () => {
+        if (counted) return;
+        counted = true;
+        // 두 창이 모두 물음에 닿았거나 끝난 뒤에 Enter를 누른다.
+        if (++ready === 2) for (const p of outers) if (p.exitCode === null) p.terminal?.write("\r");
+      };
+      return play(k, ISSUE, 80, [YES], (screen, p) => {
+        if (!outers.includes(p)) outers.push(p);
+        if (screen.includes("시작하려면 Enter")) count();
+      }).finally(count);
+    };
+    const [a, b] = await Promise.all([one(), one()]);
+    expect([setupTokens(k), [a.code, b.code].sort((x, y) => x! - y!), `${a.screen}${b.screen}`.includes("다른 창에서 같은 별칭의 토큰을 발급하고 있다")]).toEqual([1, [0, 10], true]);
+    expect([value(k) === TOKEN, marks(k)]).toEqual([true, ["started", "issued", "stored"]]);
+    expect(residue(k, a, b)).toEqual(CLEAN);
+  }, LIMIT);
+
+  test.concurrent("시작 기록을 적고도 실패로 답함: 10, 그 칸을 다른 글로 덮지 않는다", async () => {
+    const k = kit({ noteLost: true });
+    const r = await play(k, ISSUE);
+    expect([r.code, setupTokens(k), marks(k)]).toEqual([10, 0, ["started"]]);
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+
+  test.concurrent("주소를 알아보지 못했어도 다른 실행이 적은 발급 기록은 지우지 않는다", async () => {
+    const other = "issued 2026-01-01T00:00:00Z";
+    const k = kit({ shape: "noUrl", urlMs: 4_000, foreignNote: other });
+    const r = await play(k, ISSUE);
+    expect([r.code, value(k, SLOT.replace("CLAUDE_CODE_OAUTH_TOKEN", "TOKEN_ISSUE"))]).toEqual([36, other]);
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
 
   test.concurrent("시작 물음에서 Ctrl+C: 130, 발급도 기록도 없다", async () => {
     const k = kit();
@@ -315,14 +410,14 @@ describe("넣지 않고 멈춘다", () => {
 
 describe("연습", () => {
   test.concurrent("주소를 알아보면 호스트만 말하고 끝낸다. 주소를 내지 않고, 자식에게 치지 않고, Infisical을 부르지 않는다", async () => {
-    // 끝내라는 신호를 듣지 않는 자식과, 자식이 띄운 프로세스도 끝낸다.
-    for (const shape of ["waits", "stubborn", "grandchild"]) {
+    // 끝내라는 신호를 듣지 않는 자식과, 자식이 띄운 프로세스도 끝낸다. 세션을 떠난 것(runaway)과 폴더까지 떠난 것(escaped)도 끝낸다.
+    for (const shape of ["waits", "stubborn", "grandchild", "escaped", "runaway"]) {
       const k = kit({ shape });
       const r = await play(k, REHEARSE);
       expect([shape, r.code, r.screen.includes("호스트 claude.ai"), r.screen.includes("자식 프로세스 없음, 임시 폴더 없음")]).toEqual([shape, 0, true, true]);
       for (const part of ["https://", "client_id", "fakestate"]) expect([shape, part, r.screen.includes(part)]).toEqual([shape, part, false]);
       expect([shape, calls(k, "infisical"), calls(k, "typed")]).toEqual([shape, [], []]);
-      if (shape === "grandchild") expect(running(logged(k, "grandchild"))).toBe(false);
+      if (!["waits", "stubborn"].includes(shape)) expect([shape, logged(k, shape) > 0, running(logged(k, shape))]).toEqual([shape, true, false]);
       expect(residue(k, r)).toEqual(CLEAN);
     }
   }, LIMIT);
@@ -343,10 +438,29 @@ describe("연습", () => {
       expect(residue(k, r)).toEqual(CLEAN);
     }, LIMIT);
 
-  test.concurrent("세션을 떠난 프로세스가 남음: 39", async () => {
-    const k = kit({ shape: "runaway" });
+  for (const shape of ["announced", "announcedErased"])
+    test.concurrent(`발급됐다는 안내가 나옴(${shape}): 38, 토큰이 없다고 하지 않는다`, async () => {
+      const k = kit({ shape, urlMs: 4_000 });
+      const r = await play(k, REHEARSE);
+      expect([r.code, r.screen.includes("토큰이 발급됐다는 안내가 화면에 보였다"), r.screen.includes("토큰은 생기지 않았습니다")]).toEqual([38, true, false]);
+      expect(residue(k, r)).toEqual(CLEAN);
+    }, LIMIT);
+
+  test("프로세스 목록을 읽지 못함: 남은 것이 없다고 하지 않고 39", async () => {
+    const k = kit({ shape: "waits" });
+    const none = (() => {
+      throw new Error("연습은 Infisical을 부르지 않는다");
+    }) as never;
+    const w = oliveTokenWrite(none, none, none, { env: k.env, live: () => true, alive: () => {}, isTTY: false, quietMs: 1_500, urlMs: 20_000, proc: join(k.dir, "no-proc") });
+    const e = await w.rehearse().then(() => null, (x: { code: number; message: string }) => x);
+    expect([e?.code, e?.message.includes("확인하지 못했다")]).toEqual([39, true]);
+    expect(residue(k).alive).toBe(0);
+  }, LIMIT);
+
+  test.concurrent("부모가 먼저 끝난 프로세스가 임시 폴더에 남음: 39", async () => {
+    const k = kit({ shape: "orphaned" });
     const r = await play(k, REHEARSE);
-    const pid = logged(k, "runaway");
+    const pid = logged(k, "orphaned");
     try {
       expect([r.code, r.screen.includes("자식 프로세스 1개 남음"), running(pid)]).toEqual([39, true, true]);
       expect(residue(k, r)).toEqual(CLEAN);

@@ -171,8 +171,8 @@ export const TOKEN_CLAUDE_DIRS = ["home", "config", "tmp"];
 export type HiddenLogin = {
   ended(): boolean;
   type(text: string): void;
-  // 자식과 그 자식들을 끝낸다. 끝내고도 남은 프로세스의 수를 낸다.
-  end(): Promise<number>;
+  // 자식과 그 자손들을 끝낸다. 끝내고도 남은 프로세스의 수를 낸다. 확인하지 못했으면 null이다.
+  end(): Promise<number | null>;
 };
 export type ProbeResult = { code: number | null; signal?: string; stdout: string };
 export type TokenClaude = {
@@ -180,35 +180,108 @@ export type TokenClaude = {
   probe(token: Secret): Promise<ProbeResult>;
 };
 
-// 자식의 세션에 든 프로세스와, 세션을 떠났어도 이 임시 폴더에서 도는 프로세스. /proc이 없는 기기(macOS)에서는 프로세스 묶음만 본다.
+// 프로세스 표. start(부팅 뒤 시작 시각)를 함께 봐야 번호를 다시 쓴 남의 프로세스와 갈린다. 다 읽지 못하면 null이다(/proc이 없는 macOS 포함).
 // 환경변수(/proc/<pid>/environ)는 읽지 않는다: 남의 프로세스의 비밀이 거기 있다.
-function relatives(leader: number, dir: string): { inSession: number[]; outside: number[] } {
-  const inSession: number[] = [];
-  const outside: number[] = [];
-  let ids: string[];
+type Proc = { parent: number; session: number; start: string; dead: boolean };
+export function processTable(proc = "/proc"): Map<number, Proc> | null {
+  const table = new Map<number, Proc>();
   try {
-    ids = readdirSync("/proc").filter((n) => /^\d+$/.test(n));
+    for (const id of readdirSync(proc)) {
+      if (!/^\d+$/.test(id)) continue;
+      let stat: string;
+      try {
+        stat = readFileSync(`${proc}/${id}/stat`, "utf8");
+      } catch (e) {
+        // 그 사이 끝났다.
+        if (["ENOENT", "ESRCH"].includes((e as NodeJS.ErrnoException).code ?? "")) continue;
+        return null;
+      }
+      // 이름 칸에 공백과 괄호가 들 수 있어 마지막 괄호 뒤부터 센다: 상태, 부모, 묶음, 세션, …, 시작 시각(20번째).
+      const f = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      if (f[19] === undefined) return null;
+      table.set(Number(id), { parent: Number(f[1]), session: Number(f[3]), start: f[19], dead: f[0] === "Z" || f[0] === "X" });
+    }
   } catch {
-    try {
-      process.kill(-leader, 0);
-      return { inSession: [leader], outside };
-    } catch {
-      return { inSession, outside };
-    }
+    return null;
   }
-  for (const id of ids) {
-    try {
-      const stat = readFileSync(`/proc/${id}/stat`, "utf8");
-      // 이름 칸에 공백과 괄호가 들 수 있어 마지막 괄호 뒤부터 센다: 상태, 부모, 묶음, 세션.
-      const [state, , , session] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-      if (state === "Z" || state === "X") continue;
-      if (Number(session) === leader) inSession.push(Number(id));
-      else if (`${readlinkSync(`/proc/${id}/cwd`)}/`.startsWith(`${dir}/`)) outside.push(Number(id));
-    } catch {
-      // 그 사이 끝났거나 남의 프로세스다.
+  return table;
+}
+
+// 자식 하나와 거기서 나온 프로세스들. 세 가지로 찾는다: 부모에서 이어진 자손(세션과 폴더를 모두 떠나도), 자식의 세션, 임시 폴더에서 도는 것.
+// 함정: 부모가 죽으면 자손의 부모 번호가 바뀌어 이어짐이 끊긴다. 그래서 끝내기 전에 자손을 적어 둔다. 그 전에 이미 부모를 잃은 것은
+// 세션이나 폴더로만 찾는다.
+function family(leader: number, dir: string, proc = "/proc") {
+  const known = new Map<number, string>();
+  // 띄운 직후에 적어야, 끝난 뒤 같은 번호를 받은 남의 프로세스를 자식으로 보지 않는다.
+  const born = processTable(proc)?.get(leader)?.start;
+  if (born !== undefined) known.set(leader, born);
+  const survey = (): { ours: number[]; outside: number[] } | null => {
+    const table = processTable(proc);
+    if (table === null) return null;
+    const same = (pid: number) => table.get(pid)?.start === known.get(pid);
+    // 세션에 하나라도 남아 있으면 커널이 그 번호를 다시 쓰지 않는다. 다른 시작 시각이 보이면 세션도 남의 것이다.
+    const reused = table.has(leader) && !same(leader);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const [pid, p] of table) {
+        if (known.has(pid) || !known.has(p.parent) || !same(p.parent)) continue;
+        known.set(pid, p.start);
+        grew = true;
+      }
     }
-  }
-  return { inSession, outside };
+    const ours: number[] = [];
+    const outside: number[] = [];
+    for (const [pid, p] of table) {
+      if (p.dead) continue;
+      if ((p.session === leader && !reused) || (known.has(pid) && same(pid))) {
+        ours.push(pid);
+        continue;
+      }
+      try {
+        if (`${readlinkSync(`${proc}/${pid}/cwd`)}/`.startsWith(`${dir}/`)) outside.push(pid);
+      } catch {
+        // 그 사이 끝났거나 남의 프로세스다.
+      }
+    }
+    return { ours, outside };
+  };
+  // 신호 처리기에서도 부르므로 기다리지 않는다.
+  const kill = () => {
+    const before = survey();
+    // 묶음째 끝내야 그 사이 새로 갈라진 것도 함께 끝난다. 프로세스 표가 없는 기기에서는 이 둘이 전부다.
+    if (before === null || before.ours.includes(leader)) {
+      killQuietly(-leader);
+      killQuietly(leader);
+    }
+    before?.ours.forEach(killQuietly);
+    survey()?.ours.forEach(killQuietly);
+  };
+  return {
+    kill,
+    // 끝내고도 남은 수. 확인하지 못했으면 null이다. 임시 폴더에서 도는 것은 세기만 한다(자식에게서 나왔는지 모른다).
+    async left(): Promise<number | null> {
+      let left: number | null = null;
+      // SIGKILL을 받은 프로세스가 사라지는 데 잠깐 걸린다.
+      for (let i = 0; i < 20; i++) {
+        const s = survey();
+        left = s === null ? null : s.ours.length + s.outside.length;
+        if (s === null || left === 0) break;
+        s.ours.forEach(killQuietly);
+        await Bun.sleep(50);
+      }
+      return left;
+    },
+  };
+}
+
+// 연 파일에 잠금을 건다. 이 프로세스가 파일을 닫거나 죽으면 커널이 푼다(자식은 이 파일을 물려받지 않는다). flock(1)은 걸고 바로 끝난다.
+export type Lock = "held" | "busy" | "no-flock" | "failed";
+const LOCK_BUSY = 75;
+export function tryLock(fd: number, env: Record<string, string | undefined>): Lock {
+  const flock = Bun.which("flock", { PATH: env.PATH ?? "" });
+  if (!flock) return "no-flock";
+  const code = Bun.spawnSync([flock, "-n", "-E", String(LOCK_BUSY), "0"], { env: {}, stdin: fd, stdout: "ignore", stderr: "ignore", timeout: READ_TIMEOUT_MS }).exitCode;
+  return code === 0 ? "held" : code === LOCK_BUSY ? "busy" : "failed";
 }
 
 const killQuietly = (pid: number) => {
@@ -222,7 +295,8 @@ const killQuietly = (pid: number) => {
 // dir: TOKEN_CLAUDE_DIRS를 하위로 둔 core 임시 폴더. claude가 PATH에 없으면 null.
 // 함정: 부모의 환경변수를 넘기지 않는다. 지금 도는 로그인(CLAUDE_CONFIG_DIR, HOME)이나 다른 자격(ANTHROPIC_*, Infisical)이 끼면
 // 그 계정으로 발급하거나 그 로그인을 바꿀 수 있다.
-export function makeTokenClaude(m: { env: Record<string, string | undefined>; live: () => boolean; dir: string }): TokenClaude | null {
+// proc: 시험만 준다(프로세스 표를 읽지 못하는 기기).
+export function makeTokenClaude(m: { env: Record<string, string | undefined>; live: () => boolean; dir: string; proc?: string }): TokenClaude | null {
   if (!ownedTemp(m.dir)) throw new Error("토큰 발급은 이 실행이 만든 임시 폴더에서만 한다");
   const claude = Bun.which("claude", { PATH: m.env.PATH ?? "" });
   if (!claude) return null;
@@ -238,29 +312,18 @@ export function makeTokenClaude(m: { env: Record<string, string | undefined>; li
       const p = Bun.spawn([claude, "setup-token"], { env, cwd, terminal: { cols: TOKEN_COLS, rows: TOKEN_ROWS, data: (_t, d) => onText(decoder.decode(d, { stream: true })) } });
       let ended = false;
       void p.exited.then(() => (ended = true));
-      // 가짜 터미널의 자식은 세션의 첫 프로세스라 pid가 프로세스 묶음의 번호이기도 하다.
-      const killAll = () => {
-        killQuietly(-p.pid);
-        for (const pid of relatives(p.pid, m.dir).inSession) killQuietly(pid);
-      };
-      const forget = beforeCleanup(killAll);
+      // 가짜 터미널의 자식은 세션의 첫 프로세스라 pid가 세션과 프로세스 묶음의 번호이기도 하다.
+      const all = family(p.pid, m.dir, m.proc);
+      const forget = beforeCleanup(all.kill);
       return {
         ended: () => ended,
         type: (text) => void p.terminal?.write(text),
         async end() {
-          killAll();
+          all.kill();
           await p.exited;
-          let left = 0;
-          // 가짜 터미널에 남은 출력(토큰 꼴이 보였는지의 근거)을 마저 받는다.
+          // 가짜 터미널에 남은 출력(토큰이 생겼는지의 근거)을 마저 받는다.
           await Bun.sleep(50);
-          // SIGKILL을 받은 손자가 사라지는 데 잠깐 걸린다.
-          for (let i = 0; i < 20; i++) {
-            const r = relatives(p.pid, m.dir);
-            left = r.inSession.length + r.outside.length;
-            if (left === 0) break;
-            for (const pid of r.inSession) killQuietly(pid);
-            await Bun.sleep(50);
-          }
+          const left = await all.left();
           p.terminal?.close();
           onText(decoder.decode());
           forget();
@@ -277,13 +340,21 @@ export function makeTokenClaude(m: { env: Record<string, string | undefined>; li
         stdin: "ignore",
         stdout: "pipe",
         stderr: "ignore",
-        timeout: PROBE_TIMEOUT_MS,
-        killSignal: "SIGKILL",
       });
-      const forget = beforeCleanup(() => p.kill("SIGKILL"));
-      const [stdout, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
-      forget();
-      return { code, stdout, ...(typeof p.signalCode === "string" ? { signal: p.signalCode } : {}) };
+      const all = family(p.pid, m.dir, m.proc);
+      const forget = beforeCleanup(all.kill);
+      // 자손도 함께 끝낸다: 자손이 출력을 쥐고 있으면 자식만 끝내서는 아래 읽기가 끝나지 않는다.
+      const timer = setTimeout(all.kill, PROBE_TIMEOUT_MS);
+      try {
+        const [stdout, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
+        return { code, stdout, ...(typeof p.signalCode === "string" ? { signal: p.signalCode } : {}) };
+      } catch (e) {
+        all.kill();
+        throw e;
+      } finally {
+        clearTimeout(timer);
+        forget();
+      }
     },
   };
 }

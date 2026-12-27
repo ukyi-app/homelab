@@ -10,6 +10,8 @@ const TOKEN = /sk-ant-oat\d{2}-[A-Za-z0-9_-]*/g;
 const SEEN_LENGTH = 108;
 const MAX_CANDIDATES = 6;
 const BORDER = /[│┃|║]/g;
+// 발급이 끝났을 때만 나오는 안내(claude 2.1.358의 글). 낱말 사이가 빈칸 대신 커서 이동일 수 있고 줄이 접힐 수 있어 빈칸을 없애고 본다.
+const ANNOUNCED = /authenticationtokencreated|youroauthtoken|storethistoken/i;
 
 export class Screen {
   private rows: string[][] = [[]];
@@ -23,6 +25,7 @@ export class Screen {
   private drawn = false;
   private headTail = "";
   private headSeen = false;
+  private announced = false;
   bracketedPaste = false;
 
   constructor(readonly cols: number, readonly height: number) {}
@@ -78,6 +81,11 @@ export class Screen {
     return this.headSeen || this.seen.size > 0;
   }
 
+  // 토큰이 생겼을 수 있는지. 값이 보이지 않아도 발급이 끝났다는 안내가 한 번이라도 나왔으면 그렇다. 화면이 지워져도 그대로다.
+  mayExist(): boolean {
+    return this.headShown() || this.announced;
+  }
+
   // 그려진 토큰 조각 전부. 출력 관문에 넘긴다.
   pieces(): string[] {
     return [...this.seen.keys()];
@@ -122,6 +130,7 @@ export class Screen {
     this.drawn = false;
     this.tick++;
     const lines = this.rows.map((row) => (row.length ? Array.from(row, (x) => x ?? " ").join("").replace(BORDER, " ").trimEnd() : ""));
+    this.announced ||= ANNOUNCED.test(lines.join("").replace(/\s/g, ""));
     lines.forEach((line, i) => {
       if (!line.includes(TOKEN_HEAD)) return;
       for (const m of line.matchAll(TOKEN)) {

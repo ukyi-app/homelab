@@ -1,6 +1,6 @@
 // homelab olive token add 시험의 바깥 터미널. CLI를 가짜 터미널에서 띄우고 밖으로 나간 바이트를 하나도 빠짐없이 모은다.
-// PATH는 가짜 claude와 infisical만 든 폴더 하나이고, 가짜는 실행 파일과 스크립트를 절대 경로로 부른다. 진짜를 부를 길이 없다.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+// PATH는 가짜 claude와 infisical, 잠금에 쓰는 flock만 든 폴더 하나이고, 가짜는 실행 파일과 스크립트를 절대 경로로 부른다. 진짜를 부를 길이 없다.
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { testRoot } from "../../harness";
 
@@ -26,8 +26,8 @@ export function leaked(raw: string, token = TOKEN): boolean {
   return [token, btoa(token), btoa(`x${token}`).slice(4), btoa(`xx${token}`).slice(4)].some(has);
 }
 
-export type Setup = { shape?: string; code?: string; probe?: string[]; token?: string; session?: string; putFails?: number; noteFails?: boolean; race?: string; folder?: boolean; note?: string; value?: string; urlMs?: number };
-export type Kit = { dir: string; env: Record<string, string>; log: string; storeFile: string; tmp: string };
+export type Setup = { shape?: string; code?: string; probe?: string[]; token?: string; session?: string; putFails?: number; noteFails?: boolean; race?: string; folder?: boolean; note?: string; value?: string; urlMs?: number; noteLost?: boolean; foreignNote?: string; together?: boolean; preload?: string };
+export type Kit = { preload?: string; dir: string; env: Record<string, string>; log: string; storeFile: string; tmp: string };
 
 export function kit(s: Setup = {}): Kit {
   const dir = mkdtempSync(join(testRoot(), "token-"));
@@ -40,14 +40,15 @@ export function kit(s: Setup = {}): Kit {
   const at = `${PROD_ID} prod ${FOLDER}/`;
   const values = { ...(s.note ? { [`${at}TOKEN_ISSUE`]: s.note } : {}), ...(s.value ? { [`${at}CLAUDE_CODE_OAUTH_TOKEN`]: s.value } : {}) };
   writeFileSync(storeFile, JSON.stringify({ folders: s.folder || s.note || s.value ? ["claude-olive", "claude-second"] : ["claude-olive"], values, notes: [], puts: 0 }));
-  writeFileSync(join(dir, "claude.json"), JSON.stringify({ token: s.token ?? TOKEN, shape: s.shape ?? "one", code: s.code, probe: s.probe, log }));
-  writeFileSync(join(dir, "infisical.json"), JSON.stringify({ log, store: storeFile, session: s.session, putFails: s.putFails, noteFails: s.noteFails, race: s.race }));
+  writeFileSync(join(dir, "claude.json"), JSON.stringify({ token: s.token ?? TOKEN, shape: s.shape ?? "one", code: s.code, probe: s.probe, log, self: join(bin, "claude") }));
+  writeFileSync(join(dir, "infisical.json"), JSON.stringify({ log, store: storeFile, session: s.session, putFails: s.putFails, noteFails: s.noteFails, race: s.race, noteLost: s.noteLost, foreignNote: s.foreignNote, together: s.together }));
+  symlinkSync(Bun.which("flock")!, join(bin, "flock"));
   for (const name of ["claude", "infisical"]) {
     writeFileSync(join(bin, name), `#!/bin/sh\nexec '${process.execPath}' '${join(import.meta.dir, `fake-${name}.ts`)}' '${join(dir, `${name}.json`)}' "$@"\n`);
     chmodSync(join(bin, name), 0o755);
   }
   return {
-    dir, log, storeFile, tmp,
+    preload: s.preload, dir, log, storeFile, tmp,
     env: {
       PATH: bin, HOME: dir, TMPDIR: tmp, LANG: "C.UTF-8", TERM: "xterm-256color",
       HOMELAB_INFISICAL_PROJECT_ID: PROD_ID, HOMELAB_DEV_PROJECT_ID: VM_ID,
@@ -87,7 +88,7 @@ export function play(k: Kit, args: string[], cols = 80, replies: Reply[] = [STAR
     let screen = "";
     const decoder = new TextDecoder();
     const used = new Map<string, number>();
-    const p: Outer = Bun.spawn([process.execPath, "--no-env-file", MAIN, "olive", "token", "add", ...args], {
+    const p: Outer = Bun.spawn([process.execPath, "--no-env-file", ...(k.preload ? ["--preload", join(import.meta.dir, k.preload)] : []), MAIN, "olive", "token", "add", ...args], {
       env: k.env,
       cwd: k.dir,
       terminal: {

@@ -1,6 +1,6 @@
 // 이 실행이 만든 임시 폴더. 끝날 때 모두 지운다(정상, 실패 exit, 잡히지 않은 예외, SIGINT·SIGTERM·SIGHUP).
 // tools/ci/lib.ts의 tempDir과 같은 방식이다. 함정: terraform 사본은 개당 수백 MB라 남기면 tmpfs 할당량을 넘긴다(실측).
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -12,6 +12,14 @@ const before = new Set<() => void>();
 export function beforeCleanup(fn: () => void): () => void {
   before.add(fn);
   return () => before.delete(fn);
+}
+
+// 신호로 끝나기 직전, 정리보다 먼저 할 일(사람에게 경고). 수를 내면 그 신호의 기본 종료 코드 대신 쓴다.
+export type StopSignal = "SIGINT" | "SIGTERM" | "SIGHUP";
+const onStop = new Set<(sig: StopSignal) => number | undefined>();
+export function beforeSignalExit(fn: (sig: StopSignal) => number | undefined): () => void {
+  onStop.add(fn);
+  return () => onStop.delete(fn);
 }
 
 // 하나를 지금 지우고, 정말 없어졌는지 낸다.
@@ -51,10 +59,30 @@ function install(): void {
   // 신호 처리기를 달면 기본 종료가 사라지므로 직접 128+신호 번호로 끝낸다.
   for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) {
     process.on(sig, () => {
+      let exit: number = code;
+      for (const fn of onStop) {
+        try {
+          exit = fn(sig) ?? exit;
+        } catch {
+          // 경고를 내지 못해도(끊긴 터미널) 정리하고 끝낸다.
+        }
+      }
       removeTempDirs();
-      process.exit(code);
+      process.exit(exit);
     });
   }
+}
+
+// 같은 기기의 두 실행이 함께 하면 안 되는 일의 잠금 파일. 빈 파일이고 잠금은 연 파일에 건다(exec.ts tryLock).
+// 함정: 끝나도 지우지 않는다. 지우면 옛 파일을 연 실행과 새로 만든 실행이 서로 다른 파일을 잠근다.
+// 자리는 HOME 아래로 고정한다: TMPDIR이나 XDG 변수는 창마다 다를 수 있어 같은 일이 다른 파일로 갈라진다.
+export function openLockFile(home: string, name: string): { fd: number; close: () => void } {
+  if (!home.startsWith("/")) throw new Error("HOME이 절대 경로가 아니다");
+  if (!/^[a-z0-9-]+$/.test(name)) throw new Error("잠금 파일 이름 형식이 아니다");
+  const dir = join(home, ".local", "state", "homelab-cli");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const fd = openSync(join(dir, `${name}.lock`), "a", 0o600);
+  return { fd, close: () => closeSync(fd) };
 }
 
 // cli/src에서 파일을 만드는 곳은 이 파일 하나다(정적 시험). subdirs는 그 안에 빈 폴더로 만든다.

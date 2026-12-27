@@ -236,6 +236,9 @@ const MARKERS: readonly BotMarker[] = ["subscription", "api", "unset"];
 // 토큰 발급 기록(olive-token.ts의 TOKEN_ISSUE 칸). 비밀이 아닌 글이고, 이 꼴이 아니면 쓰지 않아 다른 값이 섞이지 않는다.
 const ISO = String.raw`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z`;
 const ISSUE_NOTE = new RegExp(`(started|issued|none) ${ISO}|stored issued=${ISO} stored=${ISO}`);
+export type IssueNote = "started" | "issued" | "none" | "stored";
+// 읽은 기록의 종류. 쓸 때와 같은 꼴만 알아보고, 아니면 null이다.
+export const issueNoteOf = (note: string): IssueNote | null => (fullMatch(ISSUE_NOTE, note) ? (note.split(" ")[0] as IssueNote) : null);
 
 export function infisicalWrite(raw: Exec, project: ReturnType<typeof projectResolver>, place: InfisicalPlace = PLACES.prod): InfisicalWrite & { setIssueNote(path: string, key: string, note: string): void } {
   const exec = sessionChecked(raw);
@@ -268,7 +271,7 @@ export function infisicalWrite(raw: Exec, project: ReturnType<typeof projectReso
     setIssueNote(path, key, note) {
       checkFolder(path);
       checkKey(key);
-      if (!fullMatch(ISSUE_NOTE, note)) throw new Error(`Infisical ${path}/${key}: 발급 기록의 꼴이 아니다`);
+      if (issueNoteOf(note) === null) throw new Error(`Infisical ${path}/${key}: 발급 기록의 꼴이 아니다`);
       setPlain(path, key, note);
     },
     createFolder(path) {

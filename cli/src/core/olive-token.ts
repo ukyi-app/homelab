@@ -4,15 +4,15 @@
 // - 발급은 되돌릴 수 없고 관리자의 승인이 든다. 그래서 막힐 것은 발급 앞에서 모두 보고, 발급한 뒤의 실패는 같은 토큰으로 이어 간다.
 // - 덮어쓰기, 지우기, 토큰 끊기는 하지 않는다.
 import type { OliveTokenRead, OliveTokenTarget, OliveTokenWrite } from "./command";
-import { TOKEN_CLAUDE_DIRS, TOKEN_COLS, TOKEN_ROWS, makeTokenClaude, type Exec, type TokenClaude } from "./exec";
-import { LOGIN_NEXT, PLACES, infisicalRead, infisicalWrite, projectResolver } from "./infisical";
+import { TOKEN_CLAUDE_DIRS, TOKEN_COLS, TOKEN_ROWS, makeTokenClaude, tryLock, type Exec, type TokenClaude } from "./exec";
+import { LOGIN_NEXT, PLACES, infisicalRead, infisicalWrite, issueNoteOf, projectResolver } from "./infisical";
 import { openKeys, type Keys } from "./input";
 import { jsonParse } from "./intrinsics";
 import { botAccountFolder, kst, kstSeconds } from "./names";
 import { writeStderr } from "./output";
 import { CliError, StopError } from "./result";
 import { Secret, armTokenGate, revealSecret, watchToken } from "./secret";
-import { beforeCleanup, removeTempDir, tempDir } from "./temp";
+import { beforeCleanup, beforeSignalExit, openLockFile, removeTempDir, tempDir } from "./temp";
 import { Screen } from "./token-screen";
 
 const KEY = "CLAUDE_CODE_OAUTH_TOKEN";
@@ -25,6 +25,7 @@ export const TOKEN_EXIT = { prepare: 10, session: 12, exists: 13, abandoned: 20,
 
 const REPORT = "담당에게 알린다";
 const NONE_MADE = "토큰은 만들지 않았다";
+const NO_REISSUE = "다시 발급하지 마세요";
 
 const say = (text: string): void => writeStderr(`${text.replace(/\n/g, "\r\n")}\r\n`);
 const utc = (d: Date) => `${d.toISOString().slice(0, 19)}Z`;
@@ -56,8 +57,11 @@ function look(read: Read, folder: string): Folder {
 function vacant(read: Read, t: OliveTokenTarget): Folder {
   const f = preparing(() => look(read, botAccountFolder(t.alias)));
   if (f.token !== null) throw new StopError(`${placeName(t)} 자리에 값이 이미 있다(길이 ${revealSecret(f.token).length}). 덮어쓰지 않는다. ${NONE_MADE}`, "별칭을 다시 본다. 있는 토큰을 바꾸는 일이면 docs/runbooks-public/olive-prod.md 4절을 따른다", TOKEN_EXIT.exists);
-  // 모르는 글도 끝나지 않은 것으로 본다. 두 번 발급하는 쪽보다 멈추는 쪽이 낫다.
-  if (f.note !== null && !/^(stored|none) /.test(f.note) && !t.checked)
+  if (f.note === null) return f;
+  const kind = issueNoteOf(f.note);
+  // 모르는 글은 --checked로도 지나지 않는다. 누가 왜 적었는지 모르는 기록을 덮어쓰게 된다. 원문은 내지 않는다.
+  if (kind === null) throw new StopError(`${botAccountFolder(t.alias)}/${NOTE} 의 글을 알아보지 못했다. 앞에서 토큰이 생겼는지 알 수 없어 멈췄고, 그 글은 그대로 뒀다. ${NONE_MADE}`, `${REPORT}. 그 칸을 보고 정리한 뒤 같은 명령을 다시 실행한다`, TOKEN_EXIT.prepare);
+  if ((kind === "started" || kind === "issued") && !t.checked)
     throw new StopError("앞 실행이 발급을 시작하고 끝내지 못했다. 토큰이 이미 생겼을 수 있어 새로 만들지 않는다", "그 계정의 claude.ai 표에서 그때 생긴 줄을 확인하고 정리한 뒤에만 --checked 를 붙여 다시 실행한다", TOKEN_EXIT.pending);
   return f;
 }
@@ -73,7 +77,7 @@ export function oliveTokenRead(exec: Exec, projectFor: ProjectFor): OliveTokenRe
   };
 }
 
-type Verdict = "ok" | "auth" | "limit" | "net" | "odd";
+type Verdict = "ok" | "auth" | "limit" | "net" | "odd" | "failed";
 function verdictOf(r: { code: number | null; signal?: string; stdout: string }): Verdict {
   let v: { type?: string; is_error?: boolean; result?: string; api_error_status?: number | null; terminal_reason?: string } | null;
   try {
@@ -87,7 +91,20 @@ function verdictOf(r: { code: number | null; signal?: string; stdout: string }):
   if (v.api_error_status === 429) return "limit";
   return v.terminal_reason === "api_error" ? "net" : "odd";
 }
-const NOT_PROBED: Record<"limit" | "net" | "odd", string> = { limit: "계정이 사용 한도에 걸려", net: "Claude 서버에 닿지 못해", odd: "답을 읽지 못해" };
+const NOT_PROBED: Record<"limit" | "net" | "odd" | "failed", string> = { limit: "계정이 사용 한도에 걸려", net: "Claude 서버에 닿지 못해", odd: "답을 읽지 못해", failed: "확인용 claude를 띄우거나 읽지 못해" };
+
+// 같은 기기에서 같은 자리의 발급은 하나만 한다. 다른 기기와는 겹칠 수 있다(Infisical CLI에 "없을 때만 쓰기"가 없다).
+function lockPlace(env: Record<string, string | undefined>, project: string, place: string, alias: string): () => void {
+  const id = new Bun.CryptoHasher("sha256").update(`${project} ${place} ${alias}`).digest("hex").slice(0, 12);
+  const file = openLockFile(env.HOME ?? "", `olive-token-${alias}-${id}`);
+  const lock = tryLock(file.fd, env);
+  if (lock === "held") return file.close;
+  file.close();
+  // --checked는 그 창이 시작하기 전의 확인이라, 그 창이 끝난 뒤에는 근거가 되지 못한다.
+  if (lock === "busy") throw new CliError("다른 창에서 같은 별칭의 토큰을 발급하고 있다", "그 창이 끝난 뒤 --checked 없이 다시 실행한다");
+  if (lock === "no-flock") throw new CliError("flock이 이 기기의 PATH에 없어 두 창의 발급이 겹치는 것을 막지 못한다", "flock(util-linux)이 있는 기기에서 다시 실행한다");
+  throw new Error("발급 잠금을 걸지 못했다");
+}
 
 export type TokenOpts = {
   env: Record<string, string | undefined>;
@@ -97,18 +114,21 @@ export type TokenOpts = {
   isTTY: boolean;
   // 발급한 뒤 화면이 이만큼 조용하면 자식이 스스로 끝나지 않아도 끝낸다.
   quietMs: number;
-  // 로그인 주소를 기다리는 상한.
+  // 로그인 주소를 기다리는 상한. 발급됐다는 안내 뒤 값을 기다리는 상한이기도 하다.
   urlMs: number;
+  // 시험만 준다: 프로세스 표의 자리(exec.ts processTable).
+  proc?: string;
 };
 const LOGIN_WAIT_MS = 600_000;
 // 주소는 이만큼 조용해진 뒤에 읽는다(그리는 중의 앞 조각을 주소로 보지 않게).
 const DRAWN_MS = 200;
 
-// 자식을 띄우고 화면을 메모리에 그린다.
-function watch(claude: TokenClaude, onIssued: () => void) {
+// 자식을 띄우고 화면을 메모리에 그린다. onMayExist는 토큰이 생겼을 수 있게 된 때 한 번 부른다(값이 보이기 전일 수 있다).
+function watch(claude: TokenClaude, onMayExist: () => void) {
   const screen = new Screen(TOKEN_COLS, TOKEN_ROWS);
   let last = Date.now();
   let issued: Date | null = null;
+  let mayExist: Date | null = null;
   let broken = false;
   const child = claude.login((text) => {
     last = Date.now();
@@ -118,12 +138,13 @@ function watch(claude: TokenClaude, onIssued: () => void) {
       // 읽지 못한 화면은 알아보지 못한 것이다. 원문이 든 오류를 밖으로 던지지 않는다.
       broken = true;
     }
-    if (issued === null && screen.issued()) {
-      issued = new Date();
-      onIssued();
+    if (issued === null && screen.issued()) issued = new Date();
+    if (mayExist === null && screen.mayExist()) {
+      mayExist = new Date();
+      onMayExist();
     }
   });
-  return { screen, child, quiet: () => Date.now() - last, issuedAt: () => issued, broken: () => broken };
+  return { screen, child, quiet: () => Date.now() - last, issuedAt: () => issued, mayExistAt: () => mayExist, broken: () => broken };
 }
 
 export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectFor, o: TokenOpts): OliveTokenWrite {
@@ -131,7 +152,7 @@ export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectF
   const open = (): { dir: string; claude: TokenClaude } => {
     armTokenGate();
     const dir = tempDir("olive-token", TOKEN_CLAUDE_DIRS);
-    const claude = makeTokenClaude({ env: o.env, live: o.live, dir });
+    const claude = makeTokenClaude({ env: o.env, live: o.live, dir, proc: o.proc });
     if (claude === null) {
       removeTempDir(dir);
       throw new StopError(`claude(Claude Code CLI)가 이 기기의 PATH에 없다. ${NONE_MADE}`, "Claude Code CLI를 설치한 기기에서 다시 실행한다", TOKEN_EXIT.prepare);
@@ -147,7 +168,7 @@ export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectF
       let url: string | null = null;
       const w = watch(claude, () => {});
       const started = Date.now();
-      while (url === null && !w.screen.headShown() && !w.broken() && Date.now() - started < o.urlMs) {
+      while (url === null && !w.screen.mayExist() && !w.broken() && Date.now() - started < o.urlMs) {
         await Bun.sleep(50);
         if (w.quiet() < DRAWN_MS) continue;
         url = w.screen.loginUrl();
@@ -156,8 +177,9 @@ export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectF
       const left = await w.child.end();
       const folderLeft = !removeTempDir(dir);
       const host = url === null ? null : new URL(url).hostname;
-      say(`남은 것 확인: 자식 프로세스 ${left > 0 ? `${left}개 남음` : "없음"}, 임시 폴더 ${folderLeft ? "남음" : "없음"}`);
-      if (w.screen.headShown()) throw new StopError("연습 중에 토큰 꼴이 화면에 보였다. 값은 내지 않았다", `진짜 발급을 하지 않고 ${REPORT}`, TOKEN_EXIT.rehearseToken);
+      say(`남은 것 확인: 자식 프로세스 ${left === null ? "확인하지 못함" : left > 0 ? `${left}개 남음` : "없음"}, 임시 폴더 ${folderLeft ? "남음" : "없음"}`);
+      if (w.screen.mayExist()) throw new StopError(`연습 중에 ${w.screen.headShown() ? "토큰 꼴이" : "토큰이 발급됐다는 안내가"} 화면에 보였다. 값은 내지 않았다`, `진짜 발급을 하지 않고 ${REPORT}`, TOKEN_EXIT.rehearseToken);
+      if (left === null) throw new StopError(`연습이 자식 프로세스를 남겼는지 확인하지 못했다${folderLeft ? `. 임시 폴더(${dir})도 남았다` : ""}`, `이 기기의 프로세스 목록을 보고 ${REPORT}. /proc이 있는 Linux에서 다시 연습한다`, TOKEN_EXIT.rehearseLeft);
       if (left > 0 || folderLeft) throw new StopError(`연습이 ${[left > 0 ? "자식 프로세스" : "", folderLeft ? `임시 폴더(${dir})` : ""].filter(Boolean).join("와 ")}를 남겼다`, `남은 것을 치우고 ${REPORT}`, TOKEN_EXIT.rehearseLeft);
       if (host === null) throw new StopError("로그인 주소를 알아보지 못했다. 진짜 발급도 여기서 멈춘다", `진짜 발급을 하지 않고 ${REPORT}`, TOKEN_EXIT.screen);
       say(`주소를 알아봤습니다(호스트 ${host}). 주소는 내지 않습니다. 로그인하지 않아 토큰은 생기지 않았습니다.`);
@@ -187,13 +209,21 @@ export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectF
       const aborting = new Promise<null>((ok) => (abort = () => ok(null)));
       const { dir, claude } = open();
       let keys: Keys;
+      let unlock = () => {};
       const forget = beforeCleanup(() => keys?.close());
+      // 토큰이 생겼을 수 있는지. 주소를 보여 준 뒤부터는 사람이 언제 승인했는지 모른다.
+      const mayHaveToken = () => stage === "shown" || stage === "issued";
+      const CHECK = `${NO_REISSUE}. 그 계정의 claude.ai 표에 새 줄이 있는지 보고 ${REPORT}`;
+      // 사람이 멈춘 때의 판단. 터미널의 Ctrl+C와 밖에서 온 신호가 함께 쓴다.
       const stopped = () =>
-        stage === "issued"
-          ? new StopError("멈췄다. 만든 토큰은 넣지 않았다", `다시 만들지 말고 ${REPORT}`, TOKEN_EXIT.abandoned)
-          : stage === "shown"
-            ? new StopError("멈췄다. 주소를 승인했으면 토큰이 생겼을 수 있다", `그 계정의 claude.ai 표에 새 줄이 있는지 보고 ${REPORT}`, TOKEN_EXIT.abandoned)
-            : new StopError(`멈췄다. ${NONE_MADE}`, "하려면 같은 명령을 다시 실행한다", TOKEN_EXIT.cancelled);
+        mayHaveToken()
+          ? new StopError(stage === "issued" ? "멈췄다. 만든 토큰은 넣지 않았다" : "멈췄다. 주소를 승인했으면 토큰이 생겼을 수 있다", CHECK, TOKEN_EXIT.abandoned)
+          : new StopError(`멈췄다. ${NONE_MADE}`, "하려면 같은 명령을 다시 실행한다", TOKEN_EXIT.cancelled);
+      const forgetSignal = beforeSignalExit((sig) => {
+        const e = stopped();
+        if (mayHaveToken()) say(`\n${e.message}. ${e.next}`);
+        return sig === "SIGINT" ? e.code : undefined;
+      });
       const during = async <T>(p: Promise<T>): Promise<T> => {
         const r = await Promise.race([p.then((value) => ({ value })), aborting]);
         if (r === null) throw stopped();
@@ -216,19 +246,30 @@ export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectF
       });
       try {
         preparing(() => {
+          unlock = lockPlace(o.env, projectFor(t.cluster).id(), place.env, t.alias);
           if (!read.folderExists(folder)) write.createFolder(folder);
         });
         await ask(`준비됐습니다. 넣을 자리: ${placeName(t)}\n토큰은 하나만 만듭니다. 시작하려면 Enter를 누르세요.`);
-        // 물음에서 오래 기다렸을 수 있어 다시 본다.
+        // 계획이 읽은 것은 잠금을 잡기 전의 것이고, 물음에서도 오래 기다렸을 수 있어 다시 본다.
         vacant(read, t);
         // 먼저 써서, 쓰기가 막혔으면 발급 앞에서 드러나고 끊긴 뒤의 다음 실행이 새로 만들지 않는다.
+        const mine = `started ${utc(new Date())}`;
         try {
-          preparing(() => write.setIssueNote(folder, NOTE, `started ${utc(new Date())}`));
+          preparing(() => write.setIssueNote(folder, NOTE, mine));
         } catch (e) {
-          // 시간 초과면 적혔을 수 있다. 발급한 적이 없으니 다음 실행이 막히지 않게 덮는다.
-          note(`none ${utc(new Date())}`);
-          throw e;
+          // 시간 초과면 적혔을 수 있다. 되돌려 적지 않는다: 그 칸에 다른 기기의 실행이 적은 기록이 있을 수 있다.
+          const { message, next, code } = e as StopError;
+          throw new StopError(`${message}. 발급을 시작한다는 기록이 적혔는지는 모른다`, `${next}. 그때 ${TOKEN_EXIT.pending}으로 멈추면 claude.ai 표를 확인한 뒤 --checked 를 붙인다`, code);
         }
+        // 이 실행이 적은 시작 기록일 때만 끝난 것으로 바꾼다.
+        const closeMine = (): boolean => {
+          try {
+            const now = read.getValue(folder, NOTE);
+            return now !== null && revealSecret(now) === mine && note(`none ${utc(new Date())}`);
+          } catch {
+            return false;
+          }
+        };
         stage = "started";
 
         // ---- 로그인과 발급
@@ -241,7 +282,7 @@ export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectF
           for (;;) {
             await Bun.sleep(50);
             if (aborted || w.broken()) break;
-            if (shownAt === null && w.issuedAt() === null && w.quiet() >= DRAWN_MS) {
+            if (shownAt === null && w.mayExistAt() === null && w.quiet() >= DRAWN_MS) {
               const url = w.screen.loginUrl();
               if (url !== null) {
                 shownAt = new Date();
@@ -261,24 +302,27 @@ export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectF
               }
             }
             if (w.child.ended() && w.quiet() >= DRAWN_MS) break;
-            if (w.issuedAt() !== null && w.quiet() >= o.quietMs) break;
-            if (shownAt === null && w.issuedAt() === null && Date.now() - started >= o.urlMs) break;
+            // 안내만 나오고 값이 아직이면 더 기다린다. 일찍 끝내면 곧 나올 값을 잃는다.
+            if (w.mayExistAt() !== null && w.quiet() >= (w.issuedAt() !== null ? o.quietMs : o.urlMs)) break;
+            if (shownAt === null && w.mayExistAt() === null && Date.now() - started >= o.urlMs) break;
             if (Date.now() - started >= LOGIN_WAIT_MS) break;
           }
         } finally {
           listening = false;
           keys.drop();
-          if ((await w.child.end()) > 0) say("끝나지 않은 자식 프로세스가 있습니다. 담당에게 알려 주세요.");
+          const left = await w.child.end();
+          if (left !== 0) say(`끝나지 않은 자식 프로세스가 ${left === null ? "있는지 확인하지 못했습니다" : "있습니다"}. 담당에게 알려 주세요.`);
         }
         w.screen.pieces().forEach(watchToken);
         const issuedAt = w.issuedAt();
         if (issuedAt === null) {
           // 주소가 나오지 않았으면 승인할 수 없었으므로 토큰도 없다. 다음 실행이 막히지 않게 적어 둔다.
-          const none = shownAt === null && !w.screen.headShown() && note(`none ${utc(new Date())}`);
+          const none = shownAt === null && !w.screen.mayExist();
+          const closed = none && closeMine();
           if (aborted) throw stopped();
-          if (none) throw new StopError(`로그인 주소를 알아보지 못했다. ${NONE_MADE}`, REPORT, TOKEN_EXIT.screen);
-          if (shownAt === null && !w.screen.headShown()) throw new StopError(`로그인 주소를 알아보지 못했다. ${NONE_MADE}. 끝난 것을 적지 못해 다음 실행은 ${TOKEN_EXIT.pending}으로 멈춘다`, `${REPORT}. 다시 할 때는 --checked 를 붙인다`, TOKEN_EXIT.screen);
-          throw new StopError("토큰을 받지 못했다. 이미 만들어졌을 수 있다", `그 계정의 claude.ai 표에 ${kst(utc(shownAt ?? new Date()))} 뒤에 생긴 줄이 있는지 보고 ${REPORT}. 다시 만들지 않는다`, TOKEN_EXIT.unread);
+          if (closed) throw new StopError(`로그인 주소를 알아보지 못했다. ${NONE_MADE}`, REPORT, TOKEN_EXIT.screen);
+          if (none) throw new StopError(`로그인 주소를 알아보지 못했다. ${NONE_MADE}. 끝난 것을 적지 못해 다음 실행은 ${TOKEN_EXIT.pending}으로 멈춘다`, `${REPORT}. 다시 할 때는 claude.ai 표를 확인한 뒤에만 --checked 를 붙인다`, TOKEN_EXIT.screen);
+          throw new StopError("토큰을 받지 못했다. 이미 만들어졌을 수 있다", `${NO_REISSUE}. 그 계정의 claude.ai 표에 ${kst(utc(shownAt ?? w.mayExistAt() ?? new Date()))} 뒤에 생긴 줄이 있는지 보고 ${REPORT}`, TOKEN_EXIT.unread);
         }
         const issued = utc(issuedAt);
         const about = `${kst(issued)} 쯤(앞뒤 1분)`;
@@ -294,7 +338,8 @@ export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectF
           let verdict: Verdict = "odd";
           for (;;) {
             say("이 토큰으로 답이 오는지 확인합니다. 보통 10초, 길어도 1분입니다.");
-            verdict = verdictOf(await during(claude.probe(v)));
+            // 띄우거나 읽지 못한 것도 값이 틀렸다는 뜻이 아니다. 같은 토큰으로 다시 확인하게 한다.
+            verdict = await during(claude.probe(v).then(verdictOf, (): Verdict => "failed"));
             if (verdict === "ok" || verdict === "auth") break;
             const skip = candidates.length === 1;
             const answer = await ask(`${NOT_PROBED[verdict]} 확인하지 못했습니다. 토큰은 이 창에만 있으니 창을 닫지 마세요.\n다시 확인하려면 Enter${skip ? ", 확인하지 않고 넣으려면 put 을 치고 Enter" : ""}를 누르세요.`);
@@ -333,9 +378,17 @@ export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectF
         const length = revealSecret(token).length;
         say(`\n넣었습니다: ${placeName(t)}, 길이 ${length}\n만든 시각: ${kstSeconds(issued)}\n넣은 시각: ${kstSeconds(stored)}\n${kept ? "" : "시각을 Infisical에 적지 못했습니다. 위 두 시각을 담당에게 알려 주세요.\n"}${about}에 생긴 줄은 끊지 마세요. 이제 가셔도 됩니다.\n`);
         return { length };
+      } catch (e) {
+        if (e instanceof StopError || !mayHaveToken()) throw e;
+        // 여기까지 온 예외는 이어 갈 수 없다. 그대로 올리면 엔진이 같은 명령(--checked 포함)을 다시 하라고 안내한다.
+        // 원문에는 무엇이 들었는지 몰라 종류만 말한다.
+        const kind = (e as NodeJS.ErrnoException).code ?? (e as Error).name;
+        throw new StopError(`주소를 보여 준 뒤 도구가 실패했다(${kind}). 토큰이 이미 만들어졌을 수 있다`, CHECK, TOKEN_EXIT.unread);
       } finally {
         keys.close();
+        unlock();
         forget();
+        forgetSignal();
         if (!removeTempDir(dir)) say(`임시 폴더를 지우지 못했습니다(${dir}). 담당에게 알려 주세요.`);
       }
     },
