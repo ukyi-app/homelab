@@ -5872,7 +5872,8 @@ function reviewerTests(base: OliveInput): string[] {
     return helmTemplate("olive", OLIVE_CHART, "olive-control", [`${OLIVE_CHART}/ci/${file}.yaml`, f]);
   };
   const [off, without] = [chart("reviewer", "off", { reviewer: { enabled: false, assign: false, pulls: { enabled: false, assign: false } } }), chart("author", "without", {})];
-  // 배정만 끈 렌더: 감독이 대기 리뷰를 닫는 동안 도는 리뷰가 끝까지 가려면 실행기, 프록시, 중계가 그대로여야 한다.
+  // 배정만 끈 렌더: 새로 뜬 감독이 대기 리뷰를 닫고 남은 리뷰의 끝을 확인하려면 실행기, 프록시, 중계가 그대로여야 한다.
+  // 함정: 실행기가 그대로여도 도는 리뷰는 남은 임대까지만 간다. 새 감독이 그 실행의 임대를 이어 주지 않는다.
   const full = chart("reviewer", "full", {});
   for (const [name, reviewer, names] of [
     ["reviewer.assign", { assign: false }, ["OLIVE_REVIEW_ASSIGN_DEADLINE_MS", "OLIVE_REVIEW_RUN_TOKENS"]],

@@ -5,7 +5,7 @@
 - **리뷰(3절)는 3.1의 조건이 채워지기 전에는 켜지 않는다.** `platform/olive/values.yaml` 의 `reviewer.image.digest` 가 비어 있으면 올린 리뷰 이미지가 없는 것이고, 켠 렌더가 멈춘다.
 - **리뷰의 통과는 안전하다는 보증이 아니다.** 모델은 다르지만 같은 회사의 것이라 같은 실수를 함께 놓칠 수 있다. 병합 전에 사람이 보는 일을 줄이지 않는다.
 - **작성도 1절의 조건이 모두 맞아야 시작한다.** 하나라도 모르면 "아니오"로 친다.
-- **진행 중인 대화가 끊긴다.** 켜기 네 단계와 끄기 모두 감독이나 세션 파드가 다시 뜬다. 대화가 없는 때에 한다.
+- **진행 중인 대화가 끊긴다.** 켜기 네 단계와 끄기 모두 감독이나 세션 파드가 다시 뜬다. 대화가 없는 때에 한다. **감독이 다시 뜨는 단계는 도는 작업까지 실패로 끝내므로** 그때마다 [직전 확인](#감독을-다시-띄우기-직전에)을 한다.
 - **작성만 켜면 결과는 보관한 변경 묶음까지다.** 대상 저장소는 시험용 하나(`ukyi-app/homelab-smoke`)이고 PR은 만들지 않는다. **본체에 자체 리뷰의 도구를 주면 초안 PR을 부탁하는 길도 함께 열린다**(3.1의 6).
 - 값 하나하나의 뜻과 함정은 `platform/olive/values.yaml` 의 `author`, `reviewer` 주석에 있다. 올리브 자체를 켜고 끄기, 토큰 바꾸기, 자리 풀기는 [olive-prod.md](olive-prod.md), 시험 클러스터의 세션은 [olive-session.md](olive-session.md)다.
 
@@ -30,6 +30,22 @@ kubectl -n argocd get application olive -o jsonpath='{range .status.resources[*]
 - **다른 줄이 하나라도 있으면 멈춘다.** 켜져 있는 대상의 네임스페이스나 PVC도 다른 줄이다. 병합 직후라 지우는 중일 수 있으니 잠시 뒤 다시 보고, 그대로면 다음 단계로 가지 않는다. 아무 줄도 없으면 차이를 읽지 못한 것이니 역시 멈춘다.
 
 **아직 실제로 해 보지 않았다.** 6절의 블록은 가짜 `infisical`, `kubectl` 로만 돌려 봤다. 작성을 켜고 끄는 전체 순서도 클러스터에서 해 본 적이 없다. 시험 클러스터에서 먼저 하고, 다르게 된 것이 있으면 이 문서부터 고친다.
+
+## 감독을 다시 띄우기 직전에
+
+**작업자가 도는 동안 감독이 다시 뜨면 그 작업은 실패로 끝난다.** 새로 뜬 감독은 앞에서 돌던 실행의 임대를 이어 주지 않고, 실행기는 임대(최대 30초)가 끝나면 그 실행을 멈춘다. 자리가 하나라 리뷰의 값만 바꿔도 돌고 있던 작성, 진단, 격리 읽기가 끊긴다.
+
+**할 것:** 이 문서가 "직전 확인"이라고 적은 병합과 재시작의 바로 앞에서 한다. 감독을 바꾼 PR을 되돌릴 때도 같다.
+
+1. 새 부탁을 멈추고, 보낸 말마다 최종 답이 온 것을 본다. "시작했다"는 알림은 최종 답이 아니다. 자동 진단을 쓰는 클러스터는 `homelab bot auto-diagnosis off --apply` 로 잠시 끈다(`cli/README.md`).
+2. 4.2의 두 명령을 그 차례로 부른다.
+3. 통과하면 **바로** 병합하거나 다시 띄운다. 새 감독이 뜰 때까지 부탁을 보내지 않는다. 껐던 자동 진단은 그 뒤에 켠다.
+
+**바로 볼 것:** 첫 명령의 감독 줄에 `대기 0`, 둘째 명령의 머리 줄에 `작업자 자리 사용 가능: 예` 가 있다. 4.2와 달리 역할을 가리지 않는다. 종료 코드로는 알 수 없다. 작업이 돌고 있어도 0이다.
+
+**이상하면 할 것:** 명령이 실패했거나, `목록이 잘렸다` 는 줄이 있거나, `아니오` 나 `모름` 이면 **병합도 재시작도 하지 않는다.** 기다렸다가 둘 다 다시 부른다. 자리가 비었는데 `대기` 가 줄지 않으면 만료된 부탁일 수 있으니 관리자에게 묻는다.
+
+**남는 틈:** 확인한 뒤 감독이 바뀔 때까지(PR은 Argo CD가 반영할 때까지) 시작한 작업은 끊긴다. 교체 뒤에 답이 없는 말은 다시 부탁한다. **이 틈을 막으려고 올리브를 정지하지 않는다.** 정지는 감독과 실행기를 함께 내려 도는 작업을 똑같이 끊고, `sandbox` 까지 잠그고, 감독이 없어 이 확인도 다시 할 수 없게 한다. 다른 까닭으로 이미 정지했거나 감독이 0이면 이 확인을 건너뛴다.
 
 ## 1. 켜기 전 조건
 
@@ -84,6 +100,8 @@ kubectl -n argocd get application olive -o jsonpath='{range .status.resources[*]
 
 시험 클러스터만 켤 때는 감독, 본체, 세션 판을 공용 값에 적지 않는다. `platform/root/values-vm.yaml` 의 `cluster.olive.imageDigests` (`olive`, `body`)와 `profileRevisions.session` 에 적는다. 공용 값을 바꾸면 켜지 않은 클러스터도 다시 뜬다. `author.image.digest` 는 켠 클러스터에만 렌더되므로 공용 값에 적는다. 같은 이미지를 운영에도 올릴 때 이 덮어쓰기를 비운다. 이미 적혀 있던 작성 이미지를 바꿀 때는 `diagnosis.profileRevision` 도 올리고, 시험 클러스터의 `roleProfiles.isolated_reader.revision` 을 같은 값으로 맞춘다.
 
+**병합 직전:** 감독이 다시 뜬다. [직전 확인](#감독을-다시-띄우기-직전에)을 한다.
+
 **바로 볼 것:** 두 명령이 모두 `successfully rolled out` 으로 끝나고, 짧은 대화 한 번에 답이 온다.
 
 ```bash
@@ -102,6 +120,8 @@ kubectl -n olive-session rollout status deploy/session --timeout=10m
 3. `tools/olive-pki/status.sh` 의 `approved_secrets` 에서 켜는 클러스터에 `olive-author/olive-tls` 를 더한다. 관리자가 승인하는 읽기 목록이다.
 4. 경보 규칙(`platform/observability/stack/vmalert/rules/olive.yaml`, 시험 `tests/olive.test.yaml`)과 CLI 시험(`cli/test/commands/olive.test.ts` 의 대상 목록과 정지 대상 수)을 새 줄에 맞춘다.
 5. `cluster.olive.author: true`. **`authorBodyTools` 는 `false` 그대로 둔다.**
+
+**병합 직전:** 감독이 다시 뜬다. [직전 확인](#감독을-다시-띄우기-직전에)을 한다.
 
 병합한 뒤 관리자 CLI를 `cli/README.md` 머리의 명령으로 다시 설치한다. 옛 CLI는 새 대상을 켜지도 멈추지도 못한다.
 
@@ -122,7 +142,7 @@ kubectl -n olive-author-relay get externalsecret author-relay-credential -o json
 
 1. `homelab olive start --only author` 로 계획을 보고, `--apply` 를 붙여 켠다. 0은 켜짐, 3은 아직 준비 전(같은 명령을 다시 부른다)이다. 1은 출력의 까닭부터 본다. "켠 적이 있다"는 표식만 남았으면 15분 뒤 경보가 운다.
 2. 6.3 블록을 `TARGET=author OP=add` 로 돌린다. 감독의 대상 표와 진단 등록을 확인하고, 저장소 ID를 읽어 등록표에 줄을 넣고, 동기화까지 본다.
-3. 마지막 줄이 `등록표 끝:` 일 때만 감독을 다시 띄운다. 감독은 등록표를 뜰 때 한 번만 읽는다.
+3. 마지막 줄이 `등록표 끝:` 일 때만, [직전 확인](#감독을-다시-띄우기-직전에)을 하고 감독을 다시 띄운다. 감독은 등록표를 뜰 때 한 번만 읽는다.
 
 ```bash
 kubectl -n olive-control rollout restart deploy/supervisor
@@ -188,13 +208,13 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 ### 3.2 실행기 띄우고 등록하기 [Infisical] [PR] [쓰기]
 
-**할 것:** 2.1에서 2.3까지와 같은 차례다. **`author` 와 `authorBodyTools` 는 `true` 그대로 둔다.** 2.2의 "`authorBodyTools` 는 `false`"를 따라 하면 작성이 꺼진다. **3.3과 3.4의 값도 아직 켜지 않는다.** 다른 것만 적는다.
+**할 것:** 2.1에서 2.3까지와 같은 차례다. **`author` 와 `authorBodyTools` 는 `true` 그대로 둔다.** 2.2의 "`authorBodyTools` 는 `false`"를 따라 하면 작성이 꺼진다. **3.3과 3.4의 값도 아직 켜지 않는다.** **실행기 PR의 병합과 등록 뒤의 재시작마다 감독이 다시 뜬다.** 그때마다 [직전 확인](#감독을-다시-띄우기-직전에)을 한다. 이미지 PR도 감독 이미지(`image.digest`)를 함께 올리면 같다. 다른 것만 적는다.
 
 - 비밀: `/olive/executors/reviewer/EFFECT_SIGNING_KEY` (6.1, `TARGET=reviewer`) 하나다. 작성과 같은 계정이면 중계는 이미 있는 `/bot-accounts/<별칭>/CLAUDE_CODE_OAUTH_TOKEN` 을 읽으므로 넣을 토큰이 없다.
 - 이미지 PR: `reviewer.image.digest` 를 더한다. 다른 올리브 이미지와 같은 커밋이다.
 - 실행기 PR: `reviewer-target.yaml` 의 줄을 `targets.yaml` 의 **author 줄 바로 뒤**로 옮겨 `start: true` 로 바꾸고 원래 파일은 지운다. 함께 채울 것은 `reviewer.relay.image.digest` (작성 중계와 같은 값), 승인 목록 `olive-reviewer/olive-tls`, `cluster.olive.reviewer: true`, **공개 PR 리뷰도 쓸 것이면 `cluster.olive.pullReview: true`**. 경보와 CLI 시험도 같이 고치고 CLI를 다시 설치한다. 렌더가 `must be a different model` 로 멈추면 작성과 리뷰의 모델이 같은 것이다. 모델은 `reviewer.relay.model` 한 곳에서 바꾸고 리뷰 이미지도 그 모델로 지은 것이어야 한다.
 - 첫 동기화: ns `olive-reviewer` 의 `olive-effect-signing-key`, ns `olive-reviewer-relay` 의 `reviewer-relay-credential`.
-- 등록: `homelab olive start --only reviewer --apply`, 6.3을 `TARGET=reviewer OP=add` 로, 감독 다시 띄우기.
+- 등록: `homelab olive start --only reviewer --apply`, 6.3을 `TARGET=reviewer OP=add` 로, 직전 확인, 감독 다시 띄우기.
 
 **바로 볼 것:** 6.3이 낸 목록에 `reviewer pr_review active=true` 가 있고, 마지막 `worker_executors` 줄의 `missing`, `policyMismatch` 에 `executor/pr_review/` 가 없다.
 
@@ -206,6 +226,8 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 - 자체 리뷰: `cluster.olive.reviewerAssign: true`, `cluster.olive.reviewerRunTokens`.
 - 공개 PR 리뷰: `cluster.olive.pullReviewAssign: true`, `cluster.olive.pullReviewRunTokens`.
+
+**병합 직전:** 감독이 다시 뜬다. [직전 확인](#감독을-다시-띄우기-직전에)을 한다. 하나를 켜 둔 채 다른 하나를 켤 때는 돌고 있던 리뷰도 끊긴다.
 
 **바로 볼 것:** 켠 리뷰의 줄이 `linked=true reviewExecutors=1` 이다. 자체 리뷰는 `review_tools`, 공개 PR 리뷰는 `pull_review_tools` 다. 끈 리뷰의 줄은 없다.
 
@@ -256,7 +278,9 @@ for e in review_tools pull_review_tools worker_executors; do grep " $e " <<<"$lo
 
 작성을 끌 때는 건너뛴다. 작성에는 배정만 끄는 값이 없다.
 
-**할 것:** `cluster.olive.reviewerAssign: false`, `cluster.olive.pullReviewAssign: false` 만 바꾼다. 감독의 리뷰 환경만 빠지고 감독이 같은 이미지로 다시 뜬다. **`reviewer` 와 `pullReview` 는 `true` 그대로 둔다.** 실행기, 등록 줄, 중계가 남아야 도는 리뷰가 끝까지 간다.
+**할 것:** `cluster.olive.reviewerAssign: false`, `cluster.olive.pullReviewAssign: false` 만 바꾼다. 감독의 리뷰 환경만 빠지고 감독이 같은 이미지로 다시 뜬다. **`reviewer` 와 `pullReview` 는 지금 값 그대로 둔다.** 실행기와 등록 줄이 남아야 감독이 남은 리뷰의 끝을 확인한다. **자체 리뷰만 썼으면 `pullReview` 는 `false` 그대로다.** 여기서 `true` 로 바꾸면 실행기 파드까지 다시 뜬다.
+
+**병합 직전:** 4.1의 배포가 끝난 뒤 [직전 확인](#감독을-다시-띄우기-직전에)을 한다. **실행기를 남겨 두어도 도는 리뷰는 감독이 다시 뜨면 실패로 끝난다.** 4.1에서 본 `대기 0` 으로 대신하지 않는다. 이미 도는 작업은 `대기` 에 세지 않는다.
 
 **바로 볼 것:** 배포가 끝나고 끈 리뷰의 줄이 `꺼짐` 이다.
 
@@ -285,7 +309,7 @@ homelab olive status --apply
 homelab olive release --apply --verbose
 ```
 
-**바로 볼 것:** 첫 명령의 감독 줄이 `대기 0` 이다. 대기에는 진단 같은 다른 부탁도 함께 들어간다. 둘째 명령이 0으로 끝나고 "목록이 잘렸다"는 줄이 없으며, **실행과 점유 관측 양쪽에** 끄려는 역할의 이름이 없다. 다른 역할의 실행은 있어도 된다.
+**바로 볼 것:** 첫 명령의 감독 줄이 `대기 0` 이다. 대기에는 진단 같은 다른 부탁도 함께 들어간다. 둘째 명령이 0으로 끝나고 "목록이 잘렸다"는 줄이 없으며, **실행과 점유 관측 양쪽에** 끄려는 역할의 이름이 없다. 다른 역할의 실행은 있어도 된다. 다만 이어서 감독을 다시 띄울 때는 자리 전체가 비어야 한다([직전 확인](#감독을-다시-띄우기-직전에)).
 
 **이상하면 할 것:** 끝날 때까지 기다렸다가 둘 다 다시 부른다. 실행이나 점유가 스스로 풀리지 않으면 olive-prod.md 7절로 푼다. **`대기` 만 남고 실행과 점유가 0이면 그 절로 풀 수 없다.** 배정되지 않은 부탁이 남은 것이고, 까닭은 감독 로그의 `assign_held` 줄에 있을 수 있다. 등록표와 실행기를 그대로 두고 여기서 멈춘다. 어떻게 할지는 관리자가 정한다. 상관없는 진단의 결과를 버려서 0을 만들지 않는다. 명령이 실패했거나 목록이 잘렸으면 0으로 치지 않는다. **남은 채로 등록표 줄이나 실행기를 없애면 끝을 확인할 길이 사라져 진단까지 막히고, 점유 관측은 CLI로 풀 수 없게 된다.**
 
@@ -294,12 +318,12 @@ homelab olive release --apply --verbose
 **할 것:** 차례를 바꾸지 않는다.
 
 1. 6.3 블록을 `OP=remove` 로 돌린다. `active` 를 `false` 로 바꾸는 것으로는 안 된다. 줄을 뺀다.
-2. 마지막 줄이 `등록표 끝:` 일 때만 2.3의 명령으로 감독을 다시 띄운다.
+2. 마지막 줄이 `등록표 끝:` 일 때만, [직전 확인](#감독을-다시-띄우기-직전에)을 하고 2.3의 명령으로 감독을 다시 띄운다. 기다리는 동안 떠 있는 감독은 옛 등록표로 그대로 돈다.
 3. 4.2를 **한 번 더** 한다. 두 조회 사이에 시작한 실행을 여기서 잡는다.
 
 **바로 볼 것:** 6.3이 낸 목록에 그 대상이 없고, 다시 뜬 감독이 정상이고, 4.2가 다시 0이다. 작성을 끌 때는 `author_tools` 줄도 `authorExecutors=0` 이다. 이 숫자는 활성 줄만 세므로 줄을 뺐다는 증거는 6.3의 목록이다.
 
-**이상하면 할 것:** 블록이 중간에 멈췄으면 같은 명령을 다시 돌린다. **확인 전에는 감독을 다시 띄우지 않는다.** 옛 등록표를 읽고 뜨면 4.4에서 대상이 빠질 때 감독이 93으로 끝난다. 3번에서 새 점유가 보이면 실행기를 내리지 않는다. `OP=add` 로 줄을 되돌리고 감독을 다시 띄운 뒤 실행이 끝나는 것부터 확인한다.
+**이상하면 할 것:** 블록이 중간에 멈췄으면 같은 명령을 다시 돌린다. **확인 전에는 감독을 다시 띄우지 않는다.** 옛 등록표를 읽고 뜨면 4.4에서 대상이 빠질 때 감독이 93으로 끝난다. 3번에서 새 점유가 보이면 실행기를 내리지 않는다. `OP=add` 로 줄을 되돌리고 감독을 다시 띄운 뒤 실행이 끝나는 것부터 확인한다. **이때만 자리가 비기를 기다리지 않는다.** 줄이 없는 감독은 그 실행의 끝을 확인하지 못하고, 그 실행의 임대는 2번의 재시작에서 이미 끊겼다. 자리를 쥔 작업자가 끄려는 역할의 것뿐인지만 4.2의 둘째 명령으로 본다.
 
 ### 4.4 대상 끄기 [PR]
 
@@ -307,6 +331,8 @@ homelab olive release --apply --verbose
 
 - **다른 클러스터가 아직 켜져 있으면** `targets.yaml` 의 줄, 경보 규칙, CLI 시험을 그대로 둔다. CLI도 다시 설치하지 않는다.
 - **마지막 클러스터면** 같은 PR에서 `targets.yaml` 의 줄을 원래 파일(`<대상>-target.yaml`, `start: false`)로 되돌리고, 경보 규칙과 CLI 시험도 되돌린다. 원래 파일을 살리지 않으면 다음에 켤 때 렌더가 멈춘다. **배포가 사라진 것을 본 뒤** CLI를 다시 설치한다. 먼저 설치하면 아직 있는 실행기를 멈출 수 없다.
+
+**병합 직전:** 감독이 다시 뜬다. [직전 확인](#감독을-다시-띄우기-직전에)을 한다. 4.3의 3번은 끄려는 역할만 본 것이라 도는 진단을 놓칠 수 있다.
 
 **바로 볼 것:** 첫 명령에 실행기가 없고, 둘째 명령이 모두 NotFound이고, 셋째 명령이 정상으로 끝나고, 짧은 대화에 답이 온다. **이 단계부터 Application이 `OutOfSync` 로 남을 수 있다.** 이 문서 머리의 둘째 명령으로 남은 차이가 일부러 남긴 둘뿐인지 본다.
 

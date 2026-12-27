@@ -743,7 +743,9 @@ author:
 #     함정: 이 값은 실행기만 띄운다. 배정은 아래 assign과 pulls.assign이 켠다. 감독 이미지의 역할 표(ukyi-app/olive src/supervisor/roles/policy.ts의
 #       pr_review)에 자격 방식이 비어 있는 판이면 배정을 켜도 부탁이 모두 account_not_allowed다.
 #   assign: 감독이 자체 리뷰를 받아 배정한다(감독의 env OLIVE_REVIEW_* 둘). 기본 false. root는 클러스터 값 cluster.olive.reviewerAssign이 true일 때만 true를
-#     넘긴다. enabled가 꺼져 있으면 렌더가 멈춘다. enabled와 나눈 까닭은 reader.assign과 같다: 이 값만 끄면 감독이 대기 리뷰를 닫고, 도는 리뷰는 끝까지 간다.
+#     넘긴다. enabled가 꺼져 있으면 렌더가 멈춘다. enabled와 나눈 까닭: 이 값만 끄면 실행기는 다시 뜨지 않고, 새로 뜬 감독이 대기 리뷰를 닫고 남은 리뷰의 끝을
+#     확인한다. 함정: 켤 때도 끌 때도 감독이 다시 뜬다. 새 감독은 돌고 있던 실행의 임대를 이어 주지 않아, 어느 역할이든 남은 임대 안에 끝나지 않은 실행은 실패한다.
+#     바꾸기 전에 볼 것은 docs/runbooks-public/olive-author.md "감독을 다시 띄우기 직전에"에 있다. pulls.assign도 같다.
 #   bodyTools: 본체에게 자체 리뷰와 초안 PR을 부탁하는 도구를 준다(본체 init의 다섯째 인자가 author에서 publish로 바뀐다). 기본 false. root는 클러스터 값
 #     cluster.olive.reviewerBodyTools가 true일 때만 true를 넘긴다. assign, author.bodyTools, frontDoor.live 가운데 하나라도 꺼져 있으면 렌더가 멈춘다.
 #     함정: 리뷰만 여는 인자는 없다. 켜면 초안 PR의 부탁도 함께 열린다. 이 인자를 모르는 본체 이미지는 81로 끝난다.
