@@ -46,7 +46,7 @@ flowchart TB
 - `platform/`, `apps/<앱>/`, `data/<앱>/`: 플랫폼 구성 요소, 앱 배포, 앱 데이터. Argo CD가 적용한다.
 - `infra/`: Terraform. 관리자가 로컬에서 apply한다.
 - `cli/`: 앱 추가, 복구, 자격 회전에 쓰는 `homelab` CLI.
-- `tools/`: `ci` 검사 코드. `bun tools/olive-map/generate.ts`는 앱·데이터·경보의 지도를 JSON으로 낸다.
+- `tools/`: `ci` 검사 코드. `bun tools/olive-map/generate.ts`는 앱·데이터·경보의 지도를 JSON으로 낸다. `bun tools/olive-map/compare.ts`는 그 지도를 클러스터에서 읽은 목록과 견준다.
 
 ## 문서
 

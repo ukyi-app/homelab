@@ -1,6 +1,9 @@
 // 올리브의 지도(tools/olive-map/generate.ts)가 저장소에서 만들어지고, 허용한 칸만 담고, 저장소와 같은지.
 // 지도는 커밋하지 않으므로 맞출 사본이 없다. 대신 만든 지도를 여기서 따로 뽑은 것(렌더된 Application과 렌더 대상, vmalert ConfigMap)과 클러스터마다 견준다.
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { type Report, compareMap } from "../olive-map/compare";
 import { type MapInput, type OliveMap, appLabel, attribute, buildMap, clustersOf, evidence, mapText, repoInput, severityOf, shapeErrors } from "../olive-map/generate";
 import { type Violation, effectiveSources, parseAll, readText } from "./lib";
 import { expand } from "./policy";
@@ -109,7 +112,88 @@ function edited(map: OliveMap, e: Edit): OliveMap {
   return copy;
 }
 
-// repo.yaml은 작은 가짜 저장소와 그 지도의 기대값, cases.yaml은 그 저장소에서 경보의 앱을 정하는 사례, 지도를 하나씩 망가뜨린 사례, 입력을 바꾼 사례다.
+// 대조의 결과를 한 줄에 하나로 편다. 칸이 늘어도 빠뜨리지 않게 이름 뒤의 칸은 있는 그대로 잇는다.
+function reportLines({ version: _version, cluster: _cluster, verdict, compared, ...lists }: Report): string[] {
+  const rows = Object.entries(lists).flatMap(([section, list]) => list.map((e: any) => {
+    const { kind, namespace, name, ...rest } = e;
+    const tail = Object.entries(rest).map(([k, v]) => (k === "map" || k === "cluster" ? JSON.stringify(v) : String(v)));
+    return [section, kind, ...("name" in e ? [`${namespace}/${name}`] : []), ...tail].join(" ");
+  }));
+  return [`verdict ${verdict}`, ...compared.map((c) => `compared ${c.kind} ${c.map} ${c.cluster}`), ...rows];
+}
+
+// cluster.yaml: 가짜 클러스터의 목록을 repo.yaml의 prod 지도와 견준다. 실제 클러스터에는 붙지 않는다.
+function clusterErrors(map: OliveMap): string[] {
+  const { lists, absent, want, cases } = parseAll(readText(`${FIXTURES}/cluster.yaml`))[0];
+  const out: string[] = [];
+  // 같은 줄이 둘일 수 있어 개수까지 센다.
+  const minus = (a: string[], b: string[]) => b.reduce((left, x) => (left.includes(x) ? left.toSpliced(left.indexOf(x), 1) : left), a);
+  const expectLines = (at: string, got: string[], expected: string[]) => {
+    const [extra, lost] = [minus(got, expected), minus(expected, got)];
+    if (extra.length + lost.length > 0) out.push(`cluster ${at}: 더 나온 줄 [${extra.join(" / ")}], 나오지 않은 줄 [${lost.join(" / ")}]`);
+  };
+  const leaks = (at: string, text: string, hidden: string[]) => {
+    for (const s of hidden) if (text.includes(s)) out.push(`cluster ${at}: 결과에 ${s}가 실렸다`);
+  };
+  for (const s of absent) if (!JSON.stringify(lists).includes(s)) out.push(`cluster absent의 ${s}가 목록에 없다. 새는지 보지 못한다`);
+  const base = compareMap(map, "prod", lists);
+  expectLines("대조군", reportLines(base), want);
+  leaks("대조군", JSON.stringify(base), absent);
+  const changedOf = (c: any) => {
+    const copy = JSON.parse(JSON.stringify(lists));
+    for (const e of c.edits) {
+      const parent = e.at.slice(0, -1).reduce((o: any, k: string | number) => o[k], copy);
+      const last = e.at.at(-1);
+      if (e.remove) parent.splice(last, 1);
+      else if (e.push) parent[last].push(e.push);
+      else parent[last] = e.set;
+    }
+    return copy;
+  };
+  for (const c of cases) {
+    let text: string;
+    try {
+      const report = compareMap(map, "prod", changedOf(c));
+      text = JSON.stringify(report);
+      const lines = reportLines(report);
+      if (c.throws) out.push(`cluster ${c.name}: 멈추지 않았다`);
+      else expectLines(c.name, [...minus(lines, want), ...minus(want, lines).map((l) => `-${l}`)], c.want);
+    } catch (x) {
+      text = (x as Error).message;
+      if (!c.throws || !text.includes(c.throws)) out.push(`cluster ${c.name}: ${text}`);
+    }
+    leaks(c.name, text, [...absent, ...[c.hide ?? []].flat()]);
+  }
+  // 부르는 쪽은 종료 코드로 판정을 가른다.
+  const dir = mkdtempSync(join(tmpdir(), "olive-map-"));
+  try {
+    const mapFile = join(dir, "map.json");
+    writeFileSync(mapFile, mapText(map));
+    const named = (name: string) => JSON.stringify(changedOf(cases.find((c: any) => c.name === name)));
+    const runs: [string, number, string[], string][] = [
+      ["일치", 0, [mapFile, "prod"], JSON.stringify(lists)],
+      ["어긋남", 3, [mapFile, "prod"], named("지도에만 있음")],
+      ["모름", 4, [mapFile, "prod"], named("종류가 빠짐")],
+      ["JSON이 아닌 목록", 4, [mapFile, "prod"], "{ broken-input"],
+      ["지도에 없는 클러스터", 4, [mapFile, "gone"], JSON.stringify(lists)],
+      ["모르는 인자", 2, [mapFile, "prod", "--all"], ""],
+    ];
+    for (const [name, code, args, stdin] of runs) {
+      const p = Bun.spawnSync(["bun", "tools/olive-map/compare.ts", ...args], { stdin: new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
+      // 판정이 없을 때는 표준 출력에 아무것도 내지 않는다.
+      const verdict = p.stdout.length === 0 ? undefined : JSON.parse(p.stdout.toString()).verdict;
+      const wantVerdict = ({ 일치: "match", 어긋남: "mismatch", 모름: "unknown" } as Record<string, string>)[name];
+      if (p.exitCode !== code || verdict !== wantVerdict) out.push(`cluster 진입점 ${name}: 종료 ${p.exitCode}, 판정 ${verdict}(기대 ${code}, ${wantVerdict})`);
+      if (p.stderr.toString().includes("broken-input")) out.push(`cluster 진입점 ${name}: 오류 글에 입력이 실렸다`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  console.log(`클러스터 대조 사례 ${cases.length}건`);
+  return out;
+}
+
+// repo.yaml은 작은 가짜 저장소와 그 지도의 기대값, cases.yaml은 그 저장소에서 경보의 앱을 정하는 사례, 지도를 하나씩 망가뜨린 사례, 입력을 바꾼 사례다. cluster.yaml은 clusterErrors가 읽는다.
 export function checkOliveMapFixtures(): Violation[] {
   const repo = parseAll(readText(`${FIXTURES}/repo.yaml`))[0];
   const cases = parseAll(readText(`${FIXTURES}/cases.yaml`))[0] as { applications: { expr: string; want: string }[]; shape: Edit[]; compare: Edit[]; inputs: InputEdit[] };
@@ -160,6 +244,7 @@ export function checkOliveMapFixtures(): Violation[] {
     if (e.throws ? !got.includes(e.throws) : got !== e.want) out.push(`${at}: ${got}(기대 ${e.throws ?? e.want})`);
     if (e.hide && got.includes(e.hide)) out.push(`${at}: 오류 글에 걸린 값이 실렸다`);
   }
+  out.push(...clusterErrors(map));
   console.log(`경보의 앱 사례 ${cases.applications.length}건, 망가뜨린 지도 ${cases.shape.length + cases.compare.length}건, 바꾼 입력 ${cases.inputs.length}건`);
   return bad(FIXTURES, out);
 }
