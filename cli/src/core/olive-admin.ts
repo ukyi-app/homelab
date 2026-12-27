@@ -32,6 +32,11 @@ import type {
   OliveReleaseAnswer,
   OliveReleaseCall,
   OliveReleaseOutcome,
+  OliveRunEnd,
+  OliveRunLine,
+  OliveRunRole,
+  OliveRuns,
+  OliveRunsOutcome,
   OliveRunState,
   OliveSupervisorMissing,
   OliveSupervisorStatus,
@@ -67,6 +72,7 @@ export const OLIVE_ADMIN_TEST_JOB_SCHEMA = "olive-test-job/v1";
 export const OLIVE_ADMIN_HOLDS_SCHEMA = "olive-holds/v2";
 // 감독 이미지가 v2로 바뀌기 전의 판. 칸 checkingSince가 없다(읽으면 null). 감독 이미지가 모두 v2가 된 뒤에 뺀다.
 export const OLIVE_ADMIN_HOLDS_SCHEMA_V1 = "olive-holds/v1";
+export const OLIVE_ADMIN_RUNS_SCHEMA = "olive-runs/v1";
 export const OLIVE_ADMIN_RELEASE_SCHEMA = "olive-release/v1";
 export const OLIVE_ADMIN_ACCOUNTS_SCHEMA = "olive-accounts/v1";
 export const OLIVE_ADMIN_ACCOUNT_ACTION_SCHEMA = "olive-account-action/v1";
@@ -81,7 +87,7 @@ const MAX_COUNT = 1_000_000;
 const STATUS_FIELDS = ["schema", "alive", "queued", "running", "diagnosis", "stop", "stopGeneration", "intakeOpen"];
 const TEST_JOB_FIELDS = ["schema", "outcome", "ref"];
 const REF = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const ACTION_WORDS: Record<OliveAdminAction, string[]> = { status: ["status"], "test-job": ["test-job"], holds: ["holds"] };
+const ACTION_WORDS: Record<OliveAdminAction, string[]> = { status: ["status"], "test-job": ["test-job"], holds: ["holds"], runs: ["runs"] };
 // 자리 풀기 쓰기의 칸과 차례(olive protocol.ts RELEASE_FIELDS). 진입점 argv는 명령 이름 뒤에 이 차례의 값이다.
 const RELEASE_FIELDS = {
   "close-unconfirmed": ["runId", "fromState", "podName", "podStartedAt"],
@@ -129,6 +135,10 @@ const MAX_TIME = 8_000_000_000_000_000;
 const REQUEST_MAX_BYTES = 1_024;
 const RUN_STATES: readonly OliveRunState[] = ["queued", "preparing", "running", "stopping", "checking", "ready_result", "finalized", "not_started", "failed_stopped", "unknown_running", "cleanup_pending"];
 const HOLD_ACTIONS: readonly OliveHoldAction[] = ["close_unconfirmed", "abandon_result", "wait_cleanup", "close_store_reset", "release_hold", "none"];
+// 실행 목록의 닫힌 이름들(olive protocol.ts RUN_ROLES·ENDED_STATES·RUN_END_REASONS).
+const RUN_ROLES: readonly OliveRunRole[] = ["session", "diagnosis", "isolated_reader", "code_author", "pr_review", "memory_curator"];
+const ENDED_STATES: readonly OliveRunState[] = ["finalized", "not_started"];
+const RUN_ENDS: readonly OliveRunEnd[] = ["completed", "cancelled", "deadline", "failed", "unknown"];
 const ABANDON_REASONS = ["no_answer", "not_known", "unstorable"] as const;
 // 확정 멈춤의 확인 방법(olive 장부 FINALIZE_WAIVER_CHECKS). 장부가 늘리면 이 목록도 같은 판에서 늘린다.
 const WAIVER_CHECKS = ["store_reset"] as const;
@@ -164,7 +174,7 @@ const ACCOUNT_REFUSALS: readonly string[] = [
 // 진입점(olive client.ts exitFor)이 0이 아닐 때 stderr에 쓰는 한 줄. 문구가 바뀌면 사유는 null이 되고 종료 코드만으로 말한다.
 // 자리 풀기와 계정은 낱말 뒤에 :<detail>이 붙을 수 있다(ledger_refused:<장부의 거절 이름>, write_unknown:<까닭>).
 const REFUSED_LINE = /^olive admin: 감독이 요청을 거절했다\(([a-z_]+)(?::([a-z_]+))?\)$/;
-const UNKNOWN_LINE = /^olive admin: (?:상태|시험 작업|자리 목록|자리 풀기) 모름: ([^()]*)\(([a-z_]+)(?::([a-z_]+))?\)$/;
+const UNKNOWN_LINE = /^olive admin: (?:상태|시험 작업|자리 목록|실행 목록|자리 풀기) 모름: ([^()]*)\(([a-z_]+)(?::([a-z_]+))?\)$/;
 const ACCOUNT_UNKNOWN_LINE = /^olive admin: 계정 모름: ([^()]*)\(([a-z_]+)(?::([a-z_]+))?\)$/;
 const UNREACHED_HEAD = "감독에 닿지 못했다";
 const NO_REPLY_HEAD = "감독의 답을 받지 못했다";
@@ -191,15 +201,15 @@ function timedOut(r: ExecResult): boolean {
 }
 
 function wordsOf(action: OliveAdminAction): string[] {
-  if (typeof action !== "string" || !Object.hasOwn(ACTION_WORDS, action)) throw new Error("감독 관리 동작은 status, test-job, holds만");
+  if (typeof action !== "string" || !Object.hasOwn(ACTION_WORDS, action)) throw new Error("감독 관리 동작은 status, test-job, holds, runs만");
   return ACTION_WORDS[action];
 }
 
-// 진입점 뒤의 인자. status·holds는 인자가 없고 test-job은 값 여섯을 정해진 차례로 옮긴다(받은 객체를 펼치지 않는다).
+// 진입점 뒤의 인자. status·holds·runs는 인자가 없고 test-job은 값 여섯을 정해진 차례로 옮긴다(받은 객체를 펼치지 않는다).
 // 꼴이 아니면 값을 되찍지 않고 던진다. 명령의 인자 검사를 지난 값만 오지만, argv는 이 파일이 만들므로 여기서도 본다.
 function entryArgs(action: OliveAdminAction, job: unknown): string[] {
   const words = wordsOf(action);
-  if (action === "status" || action === "holds") return words;
+  if (action !== "test-job") return words;
   const values = typeof job === "object" && job !== null ? OLIVE_TEST_JOB_FIELDS.map((f) => (Object.hasOwn(job, f) ? (job as Record<string, unknown>)[f] : undefined)) : [];
   if (!oliveTestJobFits(values as string[])) throw new Error("시험 작업 값이 정해진 꼴이 아니다");
   return [...words, ...(values as string[])];
@@ -547,6 +557,21 @@ export function parseHolds(stdout: string): OliveHolds {
   return { slotFree: doc.slotFree, runs, slotHolds, truncated: doc.truncated };
 }
 
+// 실행 목록 한 줄(olive-runs/v1). 칸·꼴은 olive protocol.ts runsOf와 같다. 까닭은 끝난 줄에만, 끝난 줄에는 반드시 있다.
+export function parseRuns(stdout: string): OliveRuns {
+  const fail = () => new Error("감독 관리 진입점 출력이 정해진 꼴이 아니다");
+  const doc = strictLine(stdout);
+  if (!exactKeys(doc, ["schema", "runs", "truncated"]) || doc.schema !== OLIVE_ADMIN_RUNS_SCHEMA || typeof doc.truncated !== "boolean" || !isArray(doc.runs)) throw fail();
+  const runs: OliveRunLine[] = doc.runs.map((run: any) => {
+    if (!exactKeys(run, ["runId", "role", "executorId", "state", "changedAt", "reason"])) throw fail();
+    if (typeof run.runId !== "string" || !REF.test(run.runId) || !oneOf(run.role, RUN_ROLES) || typeof run.executorId !== "string" || !EXECUTOR_REF.test(run.executorId)) throw fail();
+    if (!oneOf(run.state, RUN_STATES) || !isInt(run.changedAt, 1) || !(run.reason === null || oneOf(run.reason, RUN_ENDS))) throw fail();
+    if (oneOf(run.state, ENDED_STATES) !== (run.reason !== null)) throw fail();
+    return { runId: run.runId, role: run.role, executorId: run.executorId, state: run.state, changedAt: run.changedAt, reason: run.reason };
+  });
+  return { runs, truncated: doc.truncated };
+}
+
 // 자리 풀기 한 줄(olive-release/v1). 칸 다섯, slotFree만 null을 받는다.
 export function parseRelease(stdout: string): OliveReleaseAnswer {
   const fail = () => new Error("감독 관리 진입점 출력이 정해진 꼴이 아니다");
@@ -790,6 +815,30 @@ export function oliveAdminRead(readExec: Exec): OliveAdminRead {
 
 // alive: 끝난 apply의 쓰기 문맥이면 던진다. target은 읽기 exec만 쓰고 run도 파드 조회 뒤에야 쓰기 exec의 막기에 닿으므로 두 입구에서 먼저 본다.
 export function oliveAdminWrite(exec: Exec, readExec: Exec, alive: () => void): OliveAdminWrite {
+  // 감독 쪽은 읽기다. 파드 찾기의 시간 초과와 실행의 시간 초과·꼴이 다른 출력은 모름(unknown), 원격 코드가 확인되지 않은 kubectl 실패는 failed다.
+  const readList = <T>(action: "holds" | "runs", parse: (stdout: string) => T): { state: "reported"; pod: string; value: T } | Exclude<OliveHoldsOutcome, { state: "reported" }> => {
+    alive();
+    const args = entryArgs(action, undefined);
+    let target: ReturnType<typeof findPod>;
+    try {
+      target = findPod(readExec);
+    } catch (e) {
+      if (e instanceof ExecTimeout) return { state: "unknown", pod: null };
+      throw e;
+    }
+    if (target.state !== "ready") return { state: "no-target", target };
+    // 함정: kubectl exec에는 UID 조건이 없어 대조와 실행 사이에 같은 이름의 파드로 바뀌는 경쟁은 남는다.
+    const r = exec(adminArgv(target.pod, args), { timeoutMs: EXEC_TIMEOUT_MS });
+    if (timedOut(r)) return { state: "unknown", pod: target.pod };
+    const code = remoteCode(r);
+    if (code !== null) return exitOf(target.pod, r, code);
+    if (r.code !== 0) return { state: "failed", pod: target.pod, kind: "kubectl" };
+    try {
+      return { state: "reported", pod: target.pod, value: parse(r.stdout) };
+    } catch {
+      return { state: "unknown", pod: target.pod };
+    }
+  };
   return {
     // 쓰기 exec와 읽기 exec에 같은 문맥을 붙인다. 감독 파드 찾기·exec와 작업자 파드·소유 객체 읽기가 한 클러스터로 간다.
     pin() {
@@ -856,29 +905,13 @@ export function oliveAdminWrite(exec: Exec, readExec: Exec, alive: () => void): 
         return { state: "unknown", pod: target.pod };
       }
     },
-    // 감독 쪽은 읽기다. 파드 찾기의 시간 초과와 실행의 시간 초과·꼴이 다른 출력은 모름(unknown), 원격 코드가 확인되지 않은 kubectl 실패는 failed다.
     holds(): OliveHoldsOutcome {
-      alive();
-      const args = entryArgs("holds", undefined);
-      let target: ReturnType<typeof findPod>;
-      try {
-        target = findPod(readExec);
-      } catch (e) {
-        if (e instanceof ExecTimeout) return { state: "unknown", pod: null };
-        throw e;
-      }
-      if (target.state !== "ready") return { state: "no-target", target };
-      // 함정: kubectl exec에는 UID 조건이 없어 대조와 실행 사이에 같은 이름의 파드로 바뀌는 경쟁은 남는다.
-      const r = exec(adminArgv(target.pod, args), { timeoutMs: EXEC_TIMEOUT_MS });
-      if (timedOut(r)) return { state: "unknown", pod: target.pod };
-      const code = remoteCode(r);
-      if (code !== null) return exitOf(target.pod, r, code);
-      if (r.code !== 0) return { state: "failed", pod: target.pod, kind: "kubectl" };
-      try {
-        return { state: "reported", pod: target.pod, holds: parseHolds(r.stdout) };
-      } catch {
-        return { state: "unknown", pod: target.pod };
-      }
+      const r = readList("holds", parseHolds);
+      return r.state === "reported" ? { state: r.state, pod: r.pod, holds: r.value } : r;
+    },
+    runs(): OliveRunsOutcome {
+      const r = readList("runs", parseRuns);
+      return r.state === "reported" ? { state: r.state, pod: r.pod, runs: r.value } : r;
     },
     // 실행 전 실패(값의 꼴, 파드 목록·소유 사슬을 읽지 못함, 그 시간 초과)는 던진다: 아무것도 보내지 않았다.
     // 실행 뒤 결과를 확인하지 못하면(시간 초과, 원격 코드가 확인되지 않은 실패, 꼴이 다르거나 요청과 맞지 않는 답) unknown이다: 적혔을 수 있다.

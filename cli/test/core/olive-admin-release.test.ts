@@ -1,11 +1,11 @@
-// 올리브 감독 관리 진입점 어댑터의 자리 풀기 쪽(core/olive-admin.ts): holds·release의 답 파서, 쓰기 argv, 사유 낱말, 작업자 파드 읽기.
+// 올리브 감독 관리 진입점 어댑터의 자리 풀기 쪽(core/olive-admin.ts): holds·runs·release의 답 파서, 쓰기 argv, 사유 낱말, 작업자 파드 읽기.
 // 실제 클러스터·감독에 닿지 않는다: kubectl은 PATH 스텁이다.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OliveReleaseCall } from "../../src/core/command";
 import { kubectlArgv } from "../../src/core/kubectl";
-import { OLIVE_ADMIN_HOLDS_SCHEMA, OLIVE_ADMIN_HOLDS_SCHEMA_V1, OLIVE_ADMIN_RELEASE_SCHEMA, OLIVE_LEDGER_REFUSALS, OLIVE_WORKER_CONTAINER, parseHolds, parseRelease } from "../../src/core/olive-admin";
+import { OLIVE_ADMIN_HOLDS_SCHEMA, OLIVE_ADMIN_HOLDS_SCHEMA_V1, OLIVE_ADMIN_RELEASE_SCHEMA, OLIVE_LEDGER_REFUSALS, OLIVE_WORKER_CONTAINER, parseHolds, parseRelease, parseRuns } from "../../src/core/olive-admin";
 import { applyWith, rule, testCtx, type Resp } from "../harness";
 
 const REPO = join(import.meta.dir, "..", "..", "..");
@@ -260,6 +260,69 @@ describe("자리 풀기 쓰기 argv와 답 대조", () => {
       const { value } = await applyWith(ctx, (w) => w.oliveAdmin.release(call));
       expect(value).toEqual({ state: "exit", pod: POD, code: 1, reason: { kind: "refused", word: "ledger_refused", detail: name } } as any);
     }
+  });
+});
+
+describe("실행 목록(olive-runs/v1)", () => {
+  const RUNNING = { runId: RUN, role: "diagnosis", executorId: EXECUTOR, state: "running", changedAt: 1764227300000, reason: null };
+  const ENDED = { ...RUNNING, runId: STOP, state: "finalized", reason: "completed" };
+  const runsDoc = (o: Record<string, unknown> = {}) => ({ schema: "olive-runs/v1", runs: [RUNNING, ENDED], truncated: false, ...o });
+  const one = (o: Record<string, unknown>) => line(runsDoc({ runs: [{ ...RUNNING, ...o }] }));
+  const thrown = (stdout: string) => {
+    try {
+      parseRuns(stdout);
+    } catch (e) {
+      return (e as Error).message;
+    }
+    return "던지지 않았다";
+  };
+
+  test("칸 여섯을 그대로 옮긴다", () => {
+    expect(parseRuns(line(runsDoc()))).toEqual({ runs: [RUNNING, ENDED] as any, truncated: false });
+    expect(parseRuns(line(runsDoc({ runs: [], truncated: true })))).toEqual({ runs: [], truncated: true });
+  });
+
+  test("까닭은 끝난 상태의 줄에만 있고, 그 줄에는 늘 있다", () => {
+    const ended = ["finalized", "not_started"];
+    for (const state of ["queued", "preparing", "running", "stopping", "checking", "ready_result", "failed_stopped", "unknown_running", "cleanup_pending", ...ended]) {
+      const [fits, clashes] = ended.includes(state) ? ["unknown", null] : [null, "unknown"];
+      expect([state, parseRuns(one({ state, reason: fits })).runs[0]!.reason]).toEqual([state, fits as any]);
+      expect([state, thrown(one({ state, reason: clashes }))]).toEqual([state, FIXED]);
+    }
+  });
+
+  test("모르는 판·칸·꼴은 원문 없이 던진다", () => {
+    const bad: [string, string][] = [
+      ["판 v2", line(runsDoc({ schema: "olive-runs/v2" }))],
+      ["모르는 칸", line(runsDoc({ extra: 1 }))],
+      ["빠진 칸", line({ schema: "olive-runs/v1", runs: [] })],
+      ["truncated 문자열", line(runsDoc({ truncated: "no" }))],
+      ["줄의 모르는 칸", one({ purpose: CANARY })],
+      ["줄의 빠진 칸", line(runsDoc({ runs: [Object.fromEntries(Object.entries(RUNNING).filter(([k]) => k !== "role"))] }))],
+      ["대문자 실행 ID", one({ runId: RUN.toUpperCase() })],
+      ["모르는 종류", one({ role: CANARY })],
+      ["틀린 실행기 ID", one({ executorId: "-x" })],
+      ["모르는 상태", one({ state: "zombie" })],
+      ["시각 0", one({ changedAt: 0 })],
+      ["시각 문자열", one({ changedAt: "1764227300000" })],
+      ["모르는 까닭", one({ state: "finalized", reason: CANARY })],
+      ["두 줄", line(runsDoc()) + line(runsDoc())],
+      ["4096바이트 넘음", line(runsDoc({ runs: Array.from({ length: 30 }, () => RUNNING) }))],
+    ];
+    for (const [name, stdout] of bad) expect([name, thrown(stdout)]).toEqual([name, FIXED]);
+  });
+
+  test("감독 파드에 runs 한 번이고, 옛 감독의 64는 꼴이 다른 답과 다른 값이다", async () => {
+    const RUNS = [...ENTRY, "runs"];
+    const read = async (resp: Resp) => {
+      const { ctx, calls } = testCtx("apply", [...supervisor(), rule(RUNS, resp)]);
+      const { value } = await applyWith(ctx, (w) => w.oliveAdmin.runs());
+      expect(calls().calls.filter((c) => c.argv.includes("exec")).map((c) => c.argv)).toEqual([RUNS]);
+      return value as unknown;
+    };
+    expect(await read({ stdout: line(runsDoc()) })).toEqual({ state: "reported", pod: POD, runs: { runs: [RUNNING, ENDED], truncated: false } });
+    expect(await read({ code: 64, stderr: "usage\ncommand terminated with exit code 64\n" })).toEqual({ state: "exit", pod: POD, code: 64, reason: null });
+    expect(await read({ stdout: line(runsDoc({ schema: "olive-runs/v2" })) })).toEqual({ state: "unknown", pod: POD });
   });
 });
 
