@@ -248,7 +248,7 @@ for e in review_tools pull_review_tools worker_executors; do grep " $e " <<<"$lo
 **바로 볼 것:** 2.4의 명령에서 인자를 보고, 실제로 하나씩 부탁해 본다.
 
 - **자체 리뷰:** `65532` 바로 뒤의 인자가 `publish` 다. **시험 저장소의 작은 변경 하나를 PR로 올려 달라고 부탁해 리뷰 결과가 실제로 왔다.** PR을 부탁하지 않은 변경은 본체가 리뷰에 맡기지 않는다. 리뷰가 통과하면 초안 PR이 생길 수 있다.
-- **공개 PR 리뷰:** 맨 끝 인자가 `pull-review` 다(지난 일 찾기도 켰으면 맨 끝은 `search-memory` 이고 그 바로 앞이다). 허용된 저장소의 PR 하나를 리뷰해 달라고 부탁해 결과가 왔다.
+- **공개 PR 리뷰:** 인자에 `pull-review` 가 있다(차례는 `platform/olive/templates/session-deployment.yaml` 의 본체 `command` 주석). 허용된 저장소의 PR 하나를 리뷰해 달라고 부탁해 결과가 왔다.
 
 등록표에서 줄이 빠져도 앞의 로그는 정상으로 보이므로 실제 부탁이 진짜 확인이다.
 

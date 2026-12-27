@@ -831,7 +831,7 @@ reviewer:
 #     실행기의 보고로 도는 읽기의 끝을 확인한다. 한 번에 끄면 기한이 지난 대기가 닫히지 않거나 도는 읽기의 끝을 확인하지 못한다.
 #     함정: 실행기가 남아 있어도 도는 읽기는 끝까지 가지 못한다. 새 감독은 앞 실행의 임대를 이어 주지 않아(ukyi-app/olive src/supervisor/runtime/boot.md "도는
 #     작업자 실행"), 남은 임대 안에 끝나지 않은 읽기는 실패한다. 도는 읽기가 없을 때 바꾼다.
-#   bodyTools: 본체에게 읽기를 맡기는 도구와 지시를 준다(본체 init의 맨 끝 인자 reading). author.bodyTools와 따로 켠다. 기본 false. root는 클러스터 값
+#   bodyTools: 본체에게 읽기를 맡기는 도구와 지시를 준다(본체 init의 인자 reading). author.bodyTools와 따로 켠다. 기본 false. root는 클러스터 값
 #     cluster.olive.readerBodyTools가 true일 때만 true를 넘긴다. assign이나 session.enabled가 꺼져 있으면 렌더가 멈춘다.
 #     함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다.
 #   image: ukyi-app/olive images/reader/Containerfile의 빌드. digest가 비면 켠 렌더가 멈춘다. 사람 PR로만 바꾼다(위 image와 같은 이유).
@@ -897,13 +897,26 @@ reader:
 #     session.supervisorTarget이나 frontDoor.live가 꺼져 있으면 렌더가 멈춘다. 감독은 둘이 모두 있을 때만 도구를 잇고, 없으면 오류 없이 뜬다.
 #     keep이 "on"이 아니면 장애 색인(진단의 때와 결과)만 찾고, 메모를 물으면 보관하지 않는다고 답한다. 메모를 지우는 동안에도 쓸 수 있게 둘을 묶지 않는다.
 #     함정: 켜면 대화의 답 글도 비밀 검사를 지난다. 진단을 켠 감독은 이미 그렇다.
-#   bodyTools: 본체에게 그 도구와 지시를 준다(본체 init의 맨 끝 인자 search-memory). root는 cluster.olive.memoBodyTools가 true일 때만 true를 넘긴다.
+#   bodyTools: 본체에게 그 도구와 지시를 준다(본체 init의 인자 search-memory). root는 cluster.olive.memoBodyTools가 true일 때만 true를 넘긴다.
 #     search가 꺼져 있으면 렌더가 멈춘다. 켜고 끌 때 session.profileRevision도 올린다.
 #     함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다. 본체 이미지를 되돌리기 전에 이 값부터 끈다.
 memo:
   keep: "off"
   search: false
   bodyTools: false
+
+# 시작 알림의 목적. 맡긴 일이 끝나기 전에 보내는 첫 알림을 감독이 현관에 목적 start로 내, 현관이 답으로 세지 않게 한다(ukyi-app/olive README "시작 알림의 목적").
+# 둘 다 켜야 start가 나간다. 하나만 켜면 나가는 글은 모두 answer다. 켜고 끄는 차례와 볼 기록은 docs/runbooks-public/olive-prod.md 13절이다.
+# 여기를 켜면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts replyStartTests)가 기본값을 본다. 이 env와 인자를 읽는 이미지인지는 CI가 보지 않는다.
+#   send: 감독이 본체가 적은 목적을 따른다(감독 env OLIVE_REPLY_START). root는 클러스터 값 cluster.olive.replyStartSend가 true일 때만 true를 넘긴다.
+#     session.supervisorTarget이나 frontDoor.live가 꺼져 있으면 렌더가 멈춘다. 감독은 둘이 모두 있을 때만 답 도구를 잇는데, 로그의 reply_start는 없어도 mode=on이다.
+#     함정: start를 받지 않는 현관은 그 알림을 거절하고, 알림은 사람에게 가지 않는다. 감독은 현관이 받는지 모른다. 현관을 되돌리기 전에 이 값부터 끈다.
+#   body: 본체가 시작 알림에 목적을 적는다(본체 init의 인자 reply-start). root는 클러스터 값 cluster.olive.replyStartBody가 true일 때만 true를 넘긴다.
+#     session.enabled가 꺼져 있으면 렌더가 멈춘다. send가 꺼진 채 켠 것은 받는다: 끌 때 감독만 먼저 끄는 단계가 그 모양이다. 켜고 끌 때 session.profileRevision도 올린다.
+#     함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다. 본체 이미지를 되돌리기 전에 이 값부터 끈다.
+replyStart:
+  send: false
+  body: false
 
 # 복구 스위치(설계 C.6.4 "클러스터 유실 + Infisical 장애"). root가 cluster.restore.externalSecrets: false일 때만 false로 넘긴다.
 # 끄면 이 차트의 ExternalSecret과 Store를 내지 않는다. 같은 이름의 Secret은 사람이 손으로 만든다(restore.md 3절 U40).
