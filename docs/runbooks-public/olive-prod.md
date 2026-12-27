@@ -1135,11 +1135,11 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 - **경보가 풀리는 것도 늦을 수 있다.** `정상으로 끝난 턴의 보고를 받아들였다`를 잃으면 다음 정상 턴까지(길게는 24시간) 계속 운다. 말을 한 번 더 걸면 풀린다.
 - 수집기가 멈췄거나 다시 떴으면 경보가 없어도 위 "확인(읽기)"의 명령으로 제어의 `경보:` 줄을 직접 본다.
 
-## 11. 구독 계정 더하기, 상태 적기, 떼기
+## 11. 구독 계정 더하기, 상태 적기, 떼기, 바꾸기
 
-**계정을 더해도 쓰는 계정은 바뀌지 않는다.** 본체와 작업자의 배정은 그대로 고정 계정(`supervisor.account`)으로 돌고, 더한 계정은 관리 명령의 목록에 보이기만 한다. 계정 바꾸기(`cluster.olive.accountSwitching`)는 `true` 면 렌더가 멈춘다. 본체의 계정 교체(O17)가 온 뒤에 연다.
+**계정을 더하고 상태를 적어도 쓰는 계정은 바뀌지 않는다.** 본체와 작업자의 배정은 그대로 고정 계정(`supervisor.account`)으로 돌고, 더한 계정은 관리 명령의 목록에 보이기만 한다. 계정 바꾸기(`cluster.olive.accountSwitching`)까지 켜야 본체의 새 대화와 진단이 고른 계정을 쓴다. **켜는 것은 관리자가 정한다**(11.4).
 
-- **값의 자리:** `platform/root/values-<클러스터>.yaml` 의 `cluster.olive.extraAccounts`(별칭과 판), `accountOrders`(역할의 차례), `accountRecord`(적기). 칸의 뜻과 멈추는 조합은 `platform/olive/values.yaml` 의 `supervisor.extraAccounts` 주석이다.
+- **값의 자리:** `platform/root/values-<클러스터>.yaml` 의 `cluster.olive.extraAccounts`(별칭과 판), `accountOrders`(역할의 차례), `accountRecord`(적기), `accountSwitching`(바꾸기). 칸의 뜻과 멈추는 조합은 `platform/olive/values.yaml` 의 `supervisor.extraAccounts` 주석이다.
 - **경고: 이 절의 값 PR은 모두 감독을 다시 띄워 진행 중 대화를 끊는다(D-274).** 5절 "세션 파드만 바꾸는 PR 병합하기"의 감독 줄처럼 도는 진단이 없을 때 병합하고, 병합한 뒤 확인은 4절 5번과 같다.
 
 ### 11.1 더하기
@@ -1159,6 +1159,8 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 
 **볼륨은 그 계정으로 배정된 실행이 모두 끝난 뒤에 뗀다.** 먼저 떼면 시작을 기다리던 실행이 자격을 받지 못한다. 그래서 PR이 둘이다.
 
+**계정 바꾸기가 켜져 있고 더한 계정이 이것 하나거나, 끄면 진단의 차례에 켜진 계정이 남지 않으면** 11.4의 끄기부터 한다. 그대로 두면 렌더가 멈춘다.
+
 1. **끄기 [PR]:** 그 계정의 줄에 `enabled: false` 를 더한다. 자격은 붙은 채 등록에서만 꺼진다.
 2. **끝난 것 보기(읽기):** `homelab olive status --apply && homelab olive release --apply` 의 감독 줄에 `대기 0` 과 `작업자 자리 사용 가능: 예` 가 모두 나올 때까지 기다린다. 역할이나 계정을 가리지 않고 모두 비었다는 뜻이다.
 3. **그 계정에 걸린 기다림 풀기 [쓰기]:** `homelab olive account list --apply` 에서 그 계정이 어느 역할을 기다리게 하고 있으면 `homelab olive account resume` 으로 먼저 푼다(`cli/README.md`). 등록에서 뺀 계정의 거절도 그 역할을 계속 기다리게 한다.
@@ -1166,6 +1168,45 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 5. **원본과 토큰 (관리자):** `kubectl -n olive-control get secret olive-account-<별칭>` 이 NotFound인 것을 본 뒤 Infisical의 값을 지우고 공급자 쪽에서 토큰을 철회한다. 그 별칭을 쓰는 중계가 있으면(`platform/olive/values.yaml` 의 `*.relay.account`) 지우지 않는다.
 
 **토큰이 샜으면** 이 차례를 기다리지 않는다. 먼저 정지하고(5절) 철회한다.
+
+### 11.4 계정 바꾸기 켜고 끄기
+
+**켜는 것은 관리자가 정한다.** 켜면 대화가 다른 구독으로 넘어갈 수 있다.
+
+- **본체:** 새 대화를 열 때 `accountOrders.orchestrator` 의 차례와 장부의 계정 상태로 고른다. 쓰던 계정이 자기 실패로 막히면 감독이 그 대화를 끝내고 다른 계정으로 새로 연다. **앞 대화의 문맥은 넘어가지 않는다.** 저절로 바뀌는 것은 60분에 한 번이다.
+- **진단:** 다음 배정부터 `accountOrders.diagnosis` 의 차례로 고른다. 도는 진단은 그대로다.
+- **쓸 계정이 없으면** 관리자의 말마다 "지금은 답할 수 없어요."로 시작하는 안내가 하나 나간다. **안내한 말은 계정이 풀려도 처리하지 않으니 다시 보낸다.**
+
+**켜기**
+
+1. **앞 단계(읽기):** 11.1과 11.2가 끝나 `homelab olive account list --apply` 에 계정이 둘 이상 보이고 감독 로그에 `account_recording` 이 있다. **감독 이미지도 본다:** 그 이미지의 커밋에서 올리브 README의 감독 환경 표를 열어 `OLIVE_ACCOUNT_SWITCHING` 줄에 "아직 켜지 않는다"가 없어야 한다. 있으면 모두 막혔을 때 답 없이 기다리거나, 막힌 대화가 바로 넘어가지 않는 판이다. 렌더는 이것을 모른다.
+2. **추가 과금 (관리자):** `accountOrders.orchestrator` 에 적은 계정 **모두**에서 추가 과금(usage credits)이 꺼져 있는지 공급자의 화면에서 직접 본다. **하나라도 켜져 있거나 보지 못했으면 켜지 않는다.** 감독은 추가 과금이 켜진 구독을 가려내지 못해, 넘어간 계정이 한도 뒤에도 돈을 내며 돌 수 있다.
+3. **남은 기록:** 1번의 목록에서 역할 줄을 본다. 적기만 켠 동안에는 쓰이지 않던 기록이 켜자마자 쓰인다.
+   - 본체나 진단에 `직접 고름` 이나 `직접 고른 …` 이 있으면 `homelab olive account auto main --apply`(진단은 `diagnosis`)로 지운다 [쓰기]. 그 선택이 필요하면 켠 뒤에 다시 고른다.
+   - 본체나 진단이 `기다림` 이나 `멈춤` 이면 켜지 않는다. 켜면 그 역할이 시작하지 않는다. 잠금과 거절은 목록이 알려 주는 명령으로 풀고, 한도는 목록의 시각까지 기다린다.
+4. **직전 확인(읽기):** 5절 "세션 파드만 바꾸는 PR 병합하기"의 감독 줄대로 `대기 0`, `작업자 자리 사용 가능: 예`, 게시를 기다리는 답 0을 본다. 도는 진단과 기다리는 말이 없다는 뜻이다.
+5. **값 PR [PR]:** 그 클러스터의 값 파일에서 `accountSwitching: true` 한 줄. 렌더가 멈추면 글에 까닭이 있다: 적기가 꺼짐, 더한 계정이 없음, 본체의 차례 맨 앞이 고정 계정이 아님, 진단의 차례에 켜진 계정이 없음.
+   - **읽기의 배정(`readerAssign`)도 켠 클러스터면** `accountOrders.isolated_reader` 에 중계의 계정이 켜진 채 있는지 직접 본다. 없으면 감독이 91로 끝나는데 렌더는 막지 않는다.
+6. **확인(읽기):** 병합한 뒤 확인(5절)에 더해 아래 둘을 본다.
+   - 새로 뜬 감독의 로그에 `account_switching` 이 `mode=on` 으로 한 줄 있다. 감독이 91로 끝나면 로그의 `accountSwitching:<역할>:<까닭>` 을 본다.
+   - `homelab olive account list --apply` 의 "역할마다 다음 실행에 쓸 계정" 아래에 본체와 진단이 있고, 고정 계정이 막혀 있지 않으면 본체는 고정 계정이다. "기록만 하는 역할"이나 "실행에는 반영하지 않는다"에 본체와 진단이 걸리면 스위치가 반영되지 않았거나, 역할마다 가르지 못하는 앞 이미지다.
+
+```bash
+kubectl config current-context
+logs="$(kubectl -n olive-control logs deploy/supervisor -c supervisor)"
+grep -E ' account_(registry|recording|switching) ' <<<"$logs"
+```
+
+**끄기**
+
+1. **고정 계정부터 본다(읽기).** 끄면 본체와 진단이 모두 고정 계정으로 돌아간다. **`homelab olive account list --apply` 에서 고정 계정이 잠겼거나 쉬는 중이면 끄자마자 대화가 멈춘다.** 토큰을 고치거나 풀리는 시각까지 기다린 뒤 끈다.
+2. **직전 확인(읽기):** 켜기 4번과 같다.
+3. **값 PR [PR]:** `accountSwitching: false` 한 줄. 계정과 적기는 그대로 둔다. 적기까지 끄려면 같은 PR이나 그 뒤에 한다. 적기를 먼저 끄면 렌더가 멈춘다.
+4. **확인(읽기):** 새 감독의 로그에 `account_switching` 이 없고, 목록이 "실행에는 반영하지 않는다"고 말한다. 직접 고른 계정은 장부에 남아, 기한 안에 다시 켜면 쓰인다.
+
+**경고: 한 번 켠 뒤에는 위의 안내를 모르는 앞 감독 이미지로 되돌리지 않는다.** 안내하고 닫은 말이 뒤늦게 처리될 수 있다. 값을 끄는 것은 안전하다.
+
+**미확인:** 켜기와 끄기를 어느 클러스터에서도 해 보지 않았다. 올리브의 코드와 문서, 차트의 렌더로만 확인했다.
 
 ## 12. 진단 메모 30일 보관과 지난 일 찾기
 
