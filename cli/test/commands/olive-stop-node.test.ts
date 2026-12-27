@@ -3,13 +3,14 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ReadCtx } from "../../src/core/command";
+import type { NodeRead, ReadCtx } from "../../src/core/command";
 import { makeExec } from "../../src/core/exec";
 import { pinned } from "../../src/core/kube-context";
 import { nodeRead, podCgroupDirs } from "../../src/core/node";
 import { oliveTargets } from "../../src/core/names";
 import { EXIT } from "../../src/core/result";
 import { stopVerify } from "../../src/commands/olive-stop";
+import { checkNode } from "../../src/commands/olive-stop-node";
 import { expectPlanReadOnly, kubectlRule, rule, stubSandbox, testCtx, testRoot, type Resp, type Rule } from "../harness";
 
 const HOST_ID = "0123456789abcdef0123456789abcdef";
@@ -21,15 +22,17 @@ const RELAY = "3d7f4ff5-0a52-4b1f-9db2-60b5244668a0";
 const PIN = "--context=here";
 
 const json = (x: unknown): Resp => ({ stdout: JSON.stringify(x) });
+const ROOT = join(import.meta.dir, "../../..");
+const notFound: Resp = { code: 1, stderr: "Error from server (NotFound): not found\n" };
 const denied: Resp = { code: 1, stderr: "Error from server (Forbidden): denied\n" };
 const nodes = (...ids: string[]) => json({ items: ids.map((id, i) => ({ metadata: { name: `n${i}` }, status: { nodeInfo: { machineID: id } } })) });
 const pod = (namespace: string, uid: string, labels: Record<string, string>, phase = "Running") => ({ metadata: { name: "p", namespace, uid, labels }, status: { phase } });
 const dns = pod("kube-system", DNS, { "k8s-app": "kube-dns" });
 
-// oddDir: kubepods.slice 아래에 더 두는 폴더. appear: 노드의 파드 목록을 읽을 때마다, 그 읽기가 끝난 직후 생기는 cgroup.
+// noDeployment: Deployment가 없는(네임스페이스는 있는) 대상의 id. oddDir: kubepods.slice 아래에 더 두는 폴더. appear: 노드의 파드 목록을 읽을 때마다, 그 읽기가 끝난 직후 생기는 cgroup.
 type Cg = [uid: string, qos: 0 | 1 | 2, events: string | null];
 const RUNNING: Cg = [DNS, 1, "populated 1\n"];
-type Node = { cgroups?: Cg[]; machineId?: string; nodes?: Resp; allPods?: Resp | Resp[]; context?: Resp; noTree?: boolean; brokenQos?: boolean; oddDir?: string; targetPods?: Resp; appear?: Cg[][] };
+type Node = { cgroups?: Cg[]; machineId?: string; nodes?: Resp; allPods?: Resp | Resp[]; context?: Resp; noTree?: boolean; brokenQos?: boolean; oddDir?: string; targetPods?: Resp; appear?: Cg[][]; noDeployment?: string };
 
 function verify(o: Node) {
   const targets = oliveTargets().filter((t) => t.stop);
@@ -39,9 +42,9 @@ function verify(o: Node) {
   both(["get", "pods", "-A", "-o", "json"], o.allPods ?? json({ items: [dns] }));
   for (const t of targets) {
     both(["get", "namespaces", t.namespace, "-o", "json"], json({ kind: "Namespace", metadata: { name: t.namespace } }));
-    both(["-n", t.namespace, "get", "deployments.apps", t.deployment, "-o", "json"], json({ kind: "Deployment", metadata: { name: t.deployment, namespace: t.namespace }, spec: { replicas: 0, selector: { matchLabels: { app: t.id } } } }));
+    both(["-n", t.namespace, "get", "deployments.apps", t.deployment, "-o", "json"], t.id === o.noDeployment ? notFound : json({ kind: "Deployment", metadata: { name: t.deployment, namespace: t.namespace }, spec: { replicas: 0, selector: { matchLabels: { app: t.id } } } }));
     both(["-n", t.namespace, "get", "resourcequotas", "olive-stop", "-o", "json"], json({ kind: "ResourceQuota", metadata: { name: "olive-stop", namespace: t.namespace, labels: { "homelab.ukyi.app/olive-stop": "lock" } }, spec: { hard: { pods: "0" } } }));
-    both(["-n", t.namespace, "get", "pods", "-l", `app=${t.id}`, "-o", "json"], o.targetPods ?? json({ kind: "List", metadata: {}, items: [] }));
+    both(["-n", t.namespace, "get", "pods", "-l", t.id === o.noDeployment ? `homelab.ukyi.app/olive-target=${t.id}` : `app=${t.id}`, "-o", "json"], o.targetPods ?? json({ kind: "List", metadata: {}, items: [] }));
   }
   const root = mkdtempSync(join(testRoot(), "node-"));
   const paths = { cgroup: join(root, "cgroup"), machineId: join(root, "machine-id") };
@@ -135,6 +138,59 @@ describe("stop verify의 노드 단계", () => {
     expect([other.code, other.label]).toEqual([0, "정지 완료(노드 확인)"]);
     const churn = verify({ appear: [GONE, RELAY, OLIVE].map((uid): Cg[] => [[uid, 1, "populated 0\n"]]) });
     expect([churn.code, churn.label, churn.node]).toEqual([0, "정지됨(노드 미확인)", "노드: 확인하지 못함(파드가 계속 새로 생겨 클러스터 목록과 맞추지 못했다)"]);
+  });
+
+  test("올리브 네임스페이스의 파드는 Deployment가 없어도, 라벨을 잃어도 올리브 파드다: 돌고 있으면 기다리고, 끝난 것으로 나와도 프로세스가 남았으면 3이다", () => {
+    const rows: Record<string, string>[] = [{ "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": "session" }, { "homelab.ukyi.app/olive-target": "session" }, {}];
+    for (const noDeployment of ["session", undefined]) {
+      for (const labels of rows) {
+        const at = (phase: string) => verify({ noDeployment, cgroups: [RUNNING, [OLIVE, 1, "populated 1\n"]], allPods: json({ items: [dns, pod("olive-session", OLIVE, labels, phase)] }) });
+        const running = at("Running");
+        expect([noDeployment, labels, running.code, running.node]).toEqual([noDeployment, labels, 3, `노드: 판정하지 않음(대상별 조회에 없던 올리브 파드가 아직 끝나지 않았다: olive-session/p(UID ${OLIVE}))`]);
+        const ended = at("Failed");
+        expect([noDeployment, labels, ended.code, ended.node]).toEqual([noDeployment, labels, 3, `노드: n0에 프로세스가 남아 있다. 올리브 파드 UID ${OLIVE}`]);
+      }
+    }
+    const gone = verify({ noDeployment: "session" });
+    expect([gone.code, gone.label]).toEqual([0, "정지 완료(노드 확인)"]);
+  });
+
+  test("성공한 목록보다 먼저 노드에 있던 UID의 잔류는 뒤에 목록을 다시 읽지 못해도 3이고, 방금 뜬 UID만으로는 3이 아니다", () => {
+    const listed = (...uids: string[]) => json({ items: [dns, ...uids.map((u) => pod("sandbox", u, { app: "relay" }))] });
+    const late: Cg = [RELAY, 1, "populated 1\n"];
+    // 둘째 줄은 첫 바퀴에서 cgroup.events를 읽지 못했고 다음 바퀴에서 읽힌 것이다.
+    const early: Node[] = [{ cgroups: [RUNNING, [GONE, 1, "populated 1\n"]], appear: [[late]] }, { cgroups: [RUNNING, [GONE, 1, null]], appear: [[late], [[GONE, 1, "populated 1\n"]]] }];
+    for (const [i, o] of early.entries()) {
+      const left = verify({ ...o, allPods: [listed(), denied] });
+      expect([i, left.code, left.node]).toEqual([i, 3, `노드: n0에 프로세스가 남아 있다. 클러스터 목록에 없는 파드 UID ${GONE}(올리브의 것인지 모른다)`]);
+    }
+    const unread = verify({ appear: [[late]], allPods: [listed(), denied] });
+    expect([unread.code, unread.node]).toEqual([0, "노드: 확인하지 못함(클러스터의 전체 파드 목록을 읽지 못했다)"]);
+    const busy = verify({ appear: [RELAY, GONE, OLIVE].map((uid): Cg[] => [[uid, 1, "populated 1\n"]]), allPods: [listed(), listed(RELAY), listed(RELAY, GONE)] });
+    expect([busy.code, busy.node]).toEqual([0, "노드: 확인하지 못함(파드가 계속 새로 생겨 클러스터 목록과 맞추지 못했다)"]);
+  });
+
+  test("차트가 렌더하는 파드 가운데 정지 대상만 올리브 파드로 본다(Deployment를 읽지 못하는 상태에서)", () => {
+    const render = (chart: string, values: string): { ns: string; name: string; labels: Record<string, string> }[] => {
+      const r = Bun.spawnSync(["helm", "template", chart, join(ROOT, "platform", chart), "--namespace", chart, "-f", join(ROOT, "platform", chart, "ci", values)]);
+      expect([chart, r.exitCode, r.stderr.toString()]).toEqual([chart, 0, ""]);
+      return (Bun.YAML.parse(r.stdout.toString()) as any[])
+        .filter((d) => d?.kind === "Deployment")
+        .map((d) => ({ ns: d.metadata.namespace ?? chart, name: d.metadata.name, labels: d.spec.template.metadata.labels }));
+    };
+    const views = oliveTargets().filter((t) => t.stop).map((target) => ({ target, namespace: "present" as const, deployment: { state: "absent" as const }, lock: "same" as const, pods: [], blind: false }));
+    const node: NodeRead = { host: () => ({ state: "node", node: "n", nodes: 1 }), podUids: () => [], podCgroup: () => "absent" };
+    const mine = (chart: string, values: string) => {
+      const all = render(chart, values);
+      const olive = all.filter((p) => checkNode({ k8s: { list: () => [pod(p.ns, OLIVE, p.labels)] } as any, node }, views).state === "running");
+      return { olive: olive.map((p) => `${p.ns}/${p.name}`).sort(), rest: all.length - olive.length };
+    };
+    const olive = mine("olive", "session.yaml");
+    expect(olive.olive).toEqual(["olive-control/supervisor", "olive-diagnosis/executor", "olive-reader/executor", "olive-session/session"]);
+    const sandbox = mine("sandbox", "task-enabled.yaml");
+    expect(sandbox.olive).toEqual(["sandbox/worker-task"]);
+    // 대상이 아닌 파드(출구 프록시, 모델 중계)도 렌더돼 있어야 위 대조가 뜻이 있다.
+    expect([olive.rest > 0, sandbox.rest > 0]).toEqual([true, true]);
   });
 
   test("노드가 아니거나 문맥이 다른 클러스터(시험 VM)를 가리키면 이 기계의 cgroup을 보지 않는다", () => {
