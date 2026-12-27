@@ -1,6 +1,7 @@
 // homelab olive account의 화면 문구. 감독이 답한 값을 쉬운 말로 옮긴다. 원래 낱말(state·cause·manual)은 details에만 둔다.
-// 함정: 고른 계정을 다음 실행에 쓰는 것은 switching이 참이고 effect가 used일 때뿐이다. switching이 거짓이면 감독은 기록만 하고, blocked면 다른 계정을
-// 고르거나 기다린다. 감독이 지금 어느 계정으로 도는지(고정 계정이 있는지도)는 답에 없으므로 말하지 않는다.
+// 함정: 고른 계정을 다음 실행에 쓰는 것은 그 역할의 switching이 참이고 effect가 used일 때뿐이다. switching이 거짓이면 감독은 기록만 하고, blocked면
+// 다른 계정을 고르거나 기다린다. 본체는 새 대화를 열 때만 계정을 고르므로 "다음 실행부터"라고 하지 않는다.
+// 감독이 지금 어느 계정으로 도는지(고정 계정이 있는지도)는 답에 없으므로 말하지 않는다.
 import type { OliveAccountAnswer, OliveAccountMethod, OliveAccountRef, OliveAccountRow, OliveAccounts, OliveAccountSeat, OliveAccountSeatRow, OliveAccountWriteCall, OliveAdminExit, OliveSupervisorMissing, OliveAccountCall } from "../core/command";
 import { kst, kstSeconds } from "../core/names";
 import type { Status } from "../core/result";
@@ -43,6 +44,12 @@ const auto = (seat: OliveAccountSeat) => `${SELF} auto ${ROLES[seat].word} --app
 
 const NOT_SWITCHING = "지금 감독은 직접 고른 계정을 기록만 하고 실행에는 반영하지 않는다";
 const KEEPS_RUNNING = "이미 시작한 대화나 진단은 그대로다";
+const RECORD_ONLY_ROLES = "기록만 하는 역할(계정은 계산한 값, 직접 고른 계정을 실행에는 반영하지 않는다)";
+const MAIN_LATER = "지금 대화는 그대로다. 계정이 막혀 멈춘 대화면 곧, 아니면 늦어도 다음 새벽 4시 교체 뒤에 넘어간다";
+const MAIN_REPICK = "지금 대화는 그대로다. 다음 새 대화를 열 때 계정을 다시 고르고, 본체에 거절이 남아 있으면 계속 기다린다";
+// 감독은 저절로 바뀐 계정을 한동안 다시 바꾸지 않는다. 자동 순서로 되돌린 것도 저절로 바뀌는 쪽이라 이 제한을 받는다
+// (olive src/supervisor/accounts/account-judge.md "앞 계정으로 돌아가는 때").
+const MAIN_MAY_STAY = "쓰던 계정이 멀쩡하면 이번 업무일이 끝날 때까지 그대로일 수 있고, 교체 직전에 바뀐 계정이면 하루 더 갈 수 있다";
 
 // ---- 보기 ----
 
@@ -100,7 +107,9 @@ function listNext(list: OliveAccounts): string | null {
 
 // only가 있으면 그 계정 하나를 본 것이다. 역할은 그 계정이 걸린 줄만 보인다.
 export function listed(list: OliveAccounts, only: string | null): Outcome {
-  const { accounts, omitted, switching } = list;
+  const { accounts, omitted } = list;
+  // 계정 하나만 볼 때도 모든 역할로 정한다. 보이는 역할만 보면 다른 역할은 바꾸는 감독을 "기록만 한다"고 말하게 된다.
+  const recordOnly = !(list.switching ?? list.seats.some((row) => row.switching));
   const touches = (row: OliveAccountSeatRow) => row.next?.account === only || row.pick?.account === only || accounts.some(({ waits }) => waits.some((wait) => wait.seat === row.seat));
   const seats = only === null ? list.seats : list.seats.filter(touches);
   // 후보가 없는 역할은 이름만 한 줄로 모은다.
@@ -108,9 +117,17 @@ export function listed(list: OliveAccounts, only: string | null): Outcome {
   const shown = seats.filter((row) => !unused.includes(row));
   const lines = accounts.map((row) => `${named(row)}: ${accountWords(row, list)}`);
   if (omitted > 0) lines.push(`답이 길어 계정 ${omitted}줄이 빠졌다. 빠진 계정은 이름으로 본다: ${SELF} status <계정> --apply`);
-  if (shown.length > 0) lines.push(switching ? "역할마다 다음 실행에 쓸 계정" : "역할마다 고를 차례인 계정(계산한 값)", ...shown.map((row) => `  ${role(row.seat)}: ${seatWords(row, list.at)}`));
+  const group = (title: string, rows: OliveAccountSeatRow[]) => {
+    if (rows.length > 0) lines.push(title, ...rows.map((row) => `  ${role(row.seat)}: ${seatWords(row, list.at)}`));
+  };
+  group("역할마다 다음 실행에 쓸 계정", shown.filter((row) => row.switching));
+  // 감독의 목록은 본체가 쓰던 계정을 이어 쓰는 규칙과 한동안 다시 바꾸지 않는 규칙을 세지 않는다(olive src/supervisor/accounts/account-judge.md).
+  // 직접 고른 계정은 두 규칙보다 앞서고, 후보가 없으면 본체는 기다린다.
+  const main = list.switching === null ? shown.find((row) => row.seat === "orchestrator" && row.switching && row.next !== null) : undefined;
+  if (main !== undefined) lines.push(main.manual === "used" ? "  본체에 직접 고른 계정은 기한 안에 새 대화가 열릴 때 쓰인다" : "  본체는 쓰던 계정을 이어 쓰거나, 계정을 바꾼 지 얼마 안 되면 잠시 기다릴 수 있다");
+  group(recordOnly ? "역할마다 고를 차례인 계정(계산한 값)" : RECORD_ONLY_ROLES, shown.filter((row) => !row.switching));
   if (unused.length > 0) lines.push(`정해 둔 계정이 없는 역할: ${unused.map((row) => role(row.seat)).join(", ")}`);
-  if (!switching) lines.push(NOT_SWITCHING);
+  if (recordOnly) lines.push(NOT_SWITCHING);
   // 계정은 이름으로, 상태는 방식(구독, API 크레딧)마다의 줄로 센다. 단위가 달라 상태 쪽에는 "방식"을 붙인다.
   const count = new Set(accounts.map((row) => row.account)).size;
   const counted = (word: string, rows: OliveAccountRow[]) => (rows.length === 0 ? "" : `, ${word} 방식 ${rows.length}개`);
@@ -122,12 +139,15 @@ export function listed(list: OliveAccounts, only: string | null): Outcome {
 }
 
 function listDetails(list: OliveAccounts): string[] {
+  // 감독의 답에 있던 자리에만 보인다: v1은 맨 위, v2는 역할 줄.
+  const top = list.switching === null ? "" : ` switching=${list.switching}`;
+  const own = (row: OliveAccountSeatRow) => (list.switching === null ? ` switching=${row.switching}` : "");
   const time = (ms: number | null) => (ms === null ? "none" : atMs(ms));
   const ref = (r: OliveAccountRef | null) => (r === null ? "none" : `${r.account}/${r.method}`);
   return [
-    `감독의 답: at=${atMs(list.at)} source=${list.source} switching=${list.switching} creditsEnabled=${list.creditsEnabled} omitted=${list.omitted}`,
+    `감독의 답: at=${atMs(list.at)} source=${list.source}${top} creditsEnabled=${list.creditsEnabled} omitted=${list.omitted}`,
     ...list.accounts.map((r) => `계정 ${ref(r)}: registered=${r.registered} enabled=${r.enabled} state=${r.state} cause=${r.cause ?? "none"} seen=${time(r.seenAt)} recheck=${time(r.recheckAt)} lastSuccess=${time(r.lastSuccessAt)}${r.waits.map((w) => ` wait=${w.seat}/${w.cause}/${atMs(w.since)}`).join("")}`),
-    ...list.seats.map((r) => `역할 ${r.seat}: next=${ref(r.next)} idle=${r.idle ?? "none"} manual=${r.manual} pick=${ref(r.pick)}${r.pick === null ? "" : ` picked=${atMs(r.pick.pickedAt)} until=${atMs(r.pick.until)}`}`),
+    ...list.seats.map((r) => `역할 ${r.seat}: next=${ref(r.next)} idle=${r.idle ?? "none"} manual=${r.manual} pick=${ref(r.pick)}${r.pick === null ? "" : ` picked=${atMs(r.pick.pickedAt)} until=${atMs(r.pick.until)}`}${own(r)}`),
   ];
 }
 
@@ -178,24 +198,26 @@ export function written(call: OliveAccountWriteCall, answer: OliveAccountAnswer)
   const details = [`감독의 답: outcome=${answer.outcome} effect=${answer.effect ?? "none"} until=${answer.until === null ? "none" : atMs(answer.until)} switching=${answer.switching}`];
   const done = (label: string, head: string, lines: string[], next: string | null): Outcome => ({ status: "done", label, head, lines, details, next });
   const nothing = (head: string) => done("바꾼 것 없음", `${head}. 바꾼 것은 없다`, [], LIST);
+  const mainSwitches = answer.switching && "seat" in call && call.seat === "orchestrator";
   switch (call.command) {
     case "account-use": {
       const blocked = answer.effect === "blocked";
       const used = answer.switching && !blocked;
-      const lines = [used ? `다음 실행부터 쓴다. ${KEEPS_RUNNING}` : answer.switching ? "주의: 그 계정은 지금 한도 등으로 막혀 있어 쓸 수 없다. 그동안은 자동 순서를 따르고, 거절당해 기다리는 역할이면 계속 기다린다" : NOT_SWITCHING];
+      const lines = [used ? (mainSwitches ? MAIN_LATER : `다음 실행부터 쓴다. ${KEEPS_RUNNING}`) : answer.switching ? "주의: 그 계정은 지금 한도 등으로 막혀 있어 쓸 수 없다. 그동안은 자동 순서를 따르고, 거절당해 기다리는 역할이면 계속 기다린다" : NOT_SWITCHING];
       if (blocked && !answer.switching) lines.push("주의: 그 계정은 지금 한도 등으로 막혀 있다");
       if (answer.until !== null) lines.push(used ? `${at(answer.until)}가 지나면 자동 순서로 돌아간다` : `고른 것은 ${at(answer.until)}에 끝난다`);
+      if (used && mainSwitches) lines.push("그때까지 새 대화가 열리지 않으면 고른 계정은 쓰이지 않는다");
       return done("적음", `${role(call.seat)} 계정으로 ${named(call)}을 골라 적었다`, lines, `지금 되돌리려면: ${auto(call.seat)}`);
     }
     case "account-auto":
       if (answer.outcome === "nothing_to_clear") return nothing(`${role(call.seat)}에는 직접 고른 계정이 없다`);
-      return done("되돌림", `${role(call.seat)}에 직접 고른 계정을 지웠다`, [answer.switching ? `다음 실행부터 자동 순서를 따른다. ${KEEPS_RUNNING}` : NOT_SWITCHING], null);
+      return done("되돌림", `${role(call.seat)}에 직접 고른 계정을 지웠다`, mainSwitches ? [MAIN_REPICK, MAIN_MAY_STAY] : [answer.switching ? `다음 실행부터 자동 순서를 따른다. ${KEEPS_RUNNING}` : NOT_SWITCHING], mainSwitches ? LIST : null);
     case "account-unlock":
       if (answer.outcome === "nothing_to_unlock") return nothing(`${call.account}의 구독은 잠겨 있지 않다`);
       return done("풀음", `${call.account}의 구독 잠금을 풀었다`, ["다음에 그 계정을 쓰는 일에서 또 인증에 실패하면 다시 잠긴다", UNLOCK_LIMITS], LIST);
     case "account-resume":
       if (answer.outcome === "nothing_to_resume") return nothing(`${call.account}에서 거절당해 기다리는 ${role(call.seat)} 일이 없다`);
-      return done("풀음", `${call.account}에서 거절당해 기다리던 ${role(call.seat)} 일을 풀었다`, ["까닭이 그대로면 다음 일에서 다시 거절당해 기다린다", RESUME_LIMITS], LIST);
+      return done("풀음", `${call.account}에서 거절당해 기다리던 ${role(call.seat)} 일을 풀었다`, [...(mainSwitches ? [MAIN_REPICK] : []), "까닭이 그대로면 다음 일에서 다시 거절당해 기다린다", RESUME_LIMITS], LIST);
   }
 }
 
