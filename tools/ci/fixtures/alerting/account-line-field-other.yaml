@@ -1,0 +1,5 @@
+# match: olive_accounts가 받는 줄의 꼴이 olive의 상태 줄과 다르다
+# 감독이 내는 칸의 이름과 한 글자만 달라도 줄이 통째로 버려져 계정 경보 셋이 모두 조용하다.
+vector:
+  - from: "refused_main=(?P<refused_main>[01])"
+    to: "refused_body=(?P<refused_main>[01])"

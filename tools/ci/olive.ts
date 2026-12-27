@@ -1525,6 +1525,24 @@ function extraAccountTests(base: OliveInput): string[] {
     const r = chart(name, { supervisor: over });
     if (r.ok || !r.out.includes(match)) bad.push(`${name}: 차트 렌더가 "${match}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 400)}`);
   }
+  // 계정 상태 줄에서 hidden으로 합쳐지는 별칭(values.schema.json의 maskedAlias). 길이는 앞머리 뒤의 글자 수이고, 하나 짧으면 받는다.
+  // 앞머리의 목록은 ukyi-app/olive src/secret-scan/scan.ts의 PREFIXED에서 별칭의 글자로 적을 수 있는 것이다.
+  const prefixes: [string, number][] = [["glpat-", 16], ["sk-", 16], ...[..."abeoprs"].map((k): [string, number] => [`xox${k}-`, 8]), ["xapp-", 8], ["tskey-", 8]];
+  const masked = ["hidden", "task-diagnosis-north01", ...prefixes.flatMap(([head, n]) => [head + "a".repeat(n), `x${head}${"0".repeat(n)}`])];
+  const rejects = (name: string, over: unknown, at: string) => {
+    const r = chart(name, over);
+    if (r.ok || !r.out.includes(`at '${at}': 'not' failed`)) bad.push(`${name}: 상태 줄에서 가려지는 별칭을 ${at}가 거절하지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 400)}`);
+  };
+  for (const name of masked) rejects(`masked-${name}`, { supervisor: { extraAccounts: [{ ...second, name }], accountOrders: orders } }, "/supervisor/extraAccounts/0/name");
+  rejects("masked-fixed", { supervisor: { account: { name: "hidden" } } }, "/supervisor/account/name");
+  rejects("masked-order", { supervisor: { extraAccounts: [second], accountOrders: { ...orders, diagnosis: ["hidden"] } } }, "/supervisor/accountOrders/diagnosis/0");
+  for (const role of ["author", "reviewer", "reader"]) rejects(`masked-relay-${role}`, { [role]: { relay: { account: "hidden" } } }, `/${role}/relay/account`);
+  const plain = ["hidden-2", "unhidden", "xoxc-aaaaaaaa", "desk-north", ...prefixes.map(([head, n]) => head + "a".repeat(n - 1))];
+  for (let i = 0; i < plain.length; i += 7) {
+    const names = plain.slice(i, i + 7);
+    const r = chart(`plain-${i}`, { supervisor: { extraAccounts: names.map((name) => ({ ...second, name })), accountOrders: orders } });
+    if (!r.ok) bad.push(`가려지지 않는 별칭 ${names.join(", ")}을 차트가 거절했다: ${r.out.trim().slice(0, 400)}`);
+  }
   const readerOff = chart("reader-off", { supervisor, reader: { enabled: false, assign: false } });
   if (readerOff.ok || !readerOff.out.includes("(reader.enabled false)")) bad.push(`읽기를 끄고 격리 읽기의 차례를 남긴 렌더가 멈추지 않았다: ${readerOff.ok ? "렌더됨" : readerOff.out.trim().slice(0, 400)}`);
 

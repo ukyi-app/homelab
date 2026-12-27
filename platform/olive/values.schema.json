@@ -1,7 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
   "definitions": {
-    "accountAlias": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$" },
+    "maskedAlias": {
+      "$comment": "감독이 계정 상태 줄에 이름 대신 hidden으로 싣는 별칭. 둘이면 한 줄로 합쳐져 둘째 계정의 잠김이 알려지지 않으므로 계정 이름으로 받지 않는다. 앞머리와 길이는 ukyi-app/olive src/secret-scan/scan.ts의 PREFIXED에서 별칭의 글자로 적을 수 있는 것이고, 앞에 다른 글자가 붙어도 걸리는 것은 같은 저장소 src/supervisor/accounts/watch.ts의 looksSecret을 따른다. 더 넓게 거절하는 쪽은 감독이다: 여기를 지난 별칭도 감독이 거절할 수 있다.",
+      "pattern": "^hidden$|(glpat|sk)-[a-z0-9-]{16}|(xox[abeoprs]|xapp|tskey)-[a-z0-9-]{8}"
+    },
+    "accountAlias": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$", "not": { "$ref": "#/definitions/maskedAlias" } },
     "accountOrder": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/definitions/accountAlias" } },
     "staticClusterIP": {
       "$comment": "서비스 대역의 정적 구간(앞 256개) 주소. 거부 목록은 대역 첫 주소와 남이 고정한 주소다: k3s의 kubernetes·kube-dns, platform/sandbox의 proxy.clusterIP와 modelRelay chat·task(그 스키마의 const). 이 차트 안의 주소끼리와 렌더 전체의 겹침은 CI tools/ci/cluster-ip.ts가 본다.",
@@ -214,7 +218,7 @@
           "additionalProperties": false,
           "required": ["name", "key", "revision"],
           "properties": {
-            "name": { "type": "string", "pattern": "^([a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?)?$" },
+            "name": { "type": "string", "pattern": "^([a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?)?$", "not": { "$ref": "#/definitions/maskedAlias" } },
             "key": { "const": "CLAUDE_CODE_OAUTH_TOKEN" },
             "revision": { "type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9._-]{0,63})?$" }
           }
@@ -597,7 +601,7 @@
             },
             "clusterIP": { "$ref": "#/definitions/staticClusterIP" },
             "port": { "$comment": "중계 코드가 여는 포트로 고정이다(ukyi-app/homelab-bot src/http.ts PORTS.modelRelay).", "const": 8083 },
-            "account": { "type": "string", "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?$" },
+            "account": { "type": "string", "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?$", "not": { "$ref": "#/definitions/maskedAlias" } },
             "model": { "type": "string", "pattern": "^claude-[a-z0-9-]+$" }
           }
         }

@@ -1,0 +1,5 @@
+# match: olive_accounts가 받는 줄의 꼴이 olive의 상태 줄과 다르다
+# 별칭의 꼴을 넓히면 이메일이나 토큰이 든 글이 라벨이 되어 Telegram까지 간다.
+vector:
+  - from: "(?P<account>[a-z0-9][a-z0-9-]{0,31})"
+    to: "(?P<account>[^ ]+)"
