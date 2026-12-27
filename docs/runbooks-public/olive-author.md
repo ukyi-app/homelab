@@ -73,11 +73,14 @@ kubectl -n argocd get application olive -o jsonpath='{range .status.resources[*]
 
 **바로 볼 것:** 셋에 모두 "예"라고 답하고, 근거로 삼은 커밋과 시험 결과를 켜는 PR 본문에 적었다. 아니면 시작하지 않는다. 기준 조회가 안 되는 채로 켜면 작성 부탁마다 `base_unavailable` 로 끝난다.
 
-### 1.3 앞 대화와 입력 판
+### 1.3 앞 대화, 입력 판, 잊기
 
-**할 것:** `platform/root/values-<클러스터>.yaml` 에서 `frontHistory` 와 `frontInputVersion` 을 본다. 값만 바꾸면 떠 있는 봇은 옛 값으로 돌므로, olive-prod.md 9절 켜기 4번의 봇 로그로 **떠 있는 봇의 값**도 본다. 켠 스위치마다 한 줄이 있고, 줄이 없으면 꺼짐(판 1)이다.
+**할 것:** `platform/root/values-<클러스터>.yaml` 에서 `frontHistory`, `frontInputVersion`, `frontForget` 을 본다. 값만 바꾸면 떠 있는 봇은 옛 값으로 돌므로, olive-prod.md 9절 켜기 4번의 봇 로그로 **떠 있는 봇의 값**도 본다. 켠 스위치마다 한 줄이 있고, 줄이 없으면 꺼짐(판 1)이다.
 
-**바로 볼 것:** **`frontHistory: true` 에 `frontInputVersion: 1` 인 조합만 안 된다.** 나머지는 된다.
+**바로 볼 것:** 둘 다 "아니오"여야 한다.
+
+- **`frontHistory: true` 에 `frontInputVersion: 1` 인가.** 앞 대화와 입력 판에서는 이 조합만 안 된다.
+- **`frontForget: true` 인가("잊어 줘"를 켠 클러스터).** 그러면 멈추고 관리자에게 묻는다. 잊은 말로 만든 변경 묶음은 감독이 지우지만, 같은 세션의 다른 말로 만든 묶음에 옮겨진 내용은 PR로 나갈 수 있다(olive-prod.md 9.1).
 
 **이상하면 할 것:** 앞 대화를 끄거나 판을 2로 올린 뒤 다시 온다(olive-prod.md 9절). **렌더와 CI는 금지 조합을 막지 않는다.** 판 1은 앞 대화를 인용 칸에 섞어, 본체가 옛말과 이번 말을 가르지 못한다.
 
