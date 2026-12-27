@@ -15,7 +15,7 @@
 1. **관리자가 정할 것:** 켜는 승인, 읽을 저장소, 중계가 쓸 구독 계정 별칭, 실행 하나의 토큰 예산(200000 이상. 작으면 렌더가 멈춘다).
 2. **이미지:** 감독, 본체, 읽기 이미지가 읽기 배정과 본체의 읽기 도구를 담은 **같은 olive 커밋**의 빌드이고, 읽기 이미지가 레지스트리에 올라가 있다.
 3. **비밀 [Infisical]:** `/olive/executors/reader/EFFECT_SIGNING_KEY` (olive-author.md 6.1, `TARGET=reader`)와 `/bot-accounts/<별칭>/CLAUDE_CODE_OAUTH_TOKEN` (olive-author.md 6.2). 등록표에 이미 `reader` 줄이 있는 클러스터는 서명 키를 새로 넣지 않는다. 그 줄의 공개 키 파일이 남아 있는지 먼저 본다(2.3).
-4. **계정 등록 설정:** 감독에 계정을 더 붙였으면(`cluster.olive.extraAccounts`) `accountOrders` 의 `isolated_reader` 에는 중계가 쥔 계정(`reader.relay.account`) 하나만 적거나 비워 둔다. 다른 계정을 적거나 읽기를 끈 채 남기면 olive 렌더가 멈춘다. 더하는 차례는 olive-prod.md 11절이다.
+4. **계정 등록 설정:** 감독에 계정을 더 붙였으면(`cluster.olive.extraAccounts`) `accountOrders` 의 `isolated_reader` 에는 중계가 쥔 계정(`reader.relay.account`) 하나만 적거나 비워 둔다. 계정 바꾸기(`accountSwitching`)를 켠 클러스터에서는 비워 둘 수 없다(렌더가 멈춘다). 다른 계정을 적거나 읽기를 끈 채 남기면 olive 렌더가 멈춘다. 더하는 차례는 olive-prod.md 11절이다.
 5. **재시작 점검:** 운영의 `workerExecutors` 에 `reader` 를 더하기 전에, 시험 클러스터에서 [olive-restart-check.md](olive-restart-check.md)의 2절(재시작 순서)과 4절(메모리 초과 재시작)을 끝내고 결과를 남긴다. 떠 있는 `olive-reader/executor` 에 종료 코드 94의 규칙이 들어 있는지도 그 문서 1절의 조회로 본다. 까닭은 olive-prod.md 1.8이다.
 
 **이상하면 할 것:** 비밀이 없는 채로 2.2를 병합하면 olive Application이 멈춰 감독과 세션의 새 변경까지 기다린다. 비밀을 넣으면 풀린다.
