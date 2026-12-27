@@ -29,12 +29,20 @@ const PAIRS: Pair[] = [
     reads: { "reviewer.profileRevision": "string", "diagnosis.profileRevision": "string", "diagnosis.enabled": "boolean" },
     revision: (v, where) => reviewerRevision(where === CHART_VALUES ? mergeValues(v, { diagnosis: { enabled: true } }) : v),
   },
+  {
+    name: "읽기 이미지",
+    digest: "reader.image.digest",
+    reads: { "reader.profileRevision": "string", "diagnosis.profileRevision": "string", "diagnosis.enabled": "boolean" },
+    revision: (v, where) => readerRevision(where === CHART_VALUES ? mergeValues(v, { diagnosis: { enabled: true } }) : v),
+  },
 ];
 
-// 작성·리뷰 실행기의 판. 차트 helper olive.author.profile·olive.reviewer.profile과 같은 차례다(tools/ci/olive.ts authorTests·reviewerTests가 렌더된 프로필과 견준다).
+// 작성·리뷰·읽기 실행기의 판. 차트 helper olive.author.profile·olive.reviewer.profile·olive.reader.profile과 같은 차례다(tools/ci/olive.ts authorTests·reviewerTests·readerTests가
+// 렌더된 프로필과 견준다).
 // undefined면 차트가 렌더를 멈춘다.
 export const authorRevision = (v: Values) => switchedRevision(v, "author");
 export const reviewerRevision = (v: Values) => switchedRevision(v, "reviewer");
+export const readerRevision = (v: Values) => switchedRevision(v, "reader");
 function switchedRevision(v: Values, id: string): Revision | undefined {
   const pick = (path: string) => ({ path, value: text(at(v, path)) });
   const mine = pick(`${id}.profileRevision`);

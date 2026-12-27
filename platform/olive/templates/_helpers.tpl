@@ -170,7 +170,7 @@ ImagePullBackOff로 Degraded가 되므로 렌더에서 막는다(모양은 value
 
 {{/*
 작업자 실행기 역할 컨테이너의 이미지(D-103 역할별 이미지). 받는 값: root, role(v1 역할 이름). olive.image와 같은 이유로 비면 렌더를 멈춘다.
-진단 역할은 diagnosis.enabled일 때 diagnosis.image를, 작성 역할은 author.image를, 리뷰 역할은 reviewer.image를 쓴다. 고를 때의 조건은 values.yaml roleImages 주석에 있다.
+진단 역할은 diagnosis.enabled일 때 diagnosis.image를, 읽기 역할은 reader.enabled일 때 reader.image를, 작성 역할은 author.image를, 리뷰 역할은 reviewer.image를 쓴다. 고를 때의 조건은 values.yaml roleImages 주석에 있다.
 */}}
 {{- define "olive.roleImage" -}}
 {{- $diagnosis := "" -}}
@@ -179,6 +179,9 @@ ImagePullBackOff로 Degraded가 되므로 렌더에서 막는다(모양은 value
 {{- if $diagnosis -}}
 {{- $img = .root.Values.diagnosis.image -}}
 {{- $_ := required "diagnosis.image.digest is required when diagnosis.enabled is true (sha256:<64 hex> of the ukyi-app/olive diagnosis image; keep cluster.olive.diagnosis off until it is published)" $img.digest -}}
+{{- else if and (eq .role "isolated_reader") (include "olive.reader.enabled" .root) -}}
+{{- $img = .root.Values.reader.image -}}
+{{- $_ := required "reader.image.digest is required when reader.enabled is true (sha256:<64 hex> of the ukyi-app/olive reader image; keep cluster.olive.reader off until it is published)" $img.digest -}}
 {{- else if eq .role "code_author" -}}
 {{- $img = .root.Values.author.image -}}
 {{- $_ := required "author.image.digest is required when author.enabled is true (sha256:<64 hex> of the ukyi-app/olive author image; keep cluster.olive.author off until it is published)" $img.digest -}}
@@ -193,12 +196,13 @@ ImagePullBackOff로 Degraded가 되므로 렌더에서 막는다(모양은 value
 
 {{/*
 작업자 실행기의 역할 프로필 JSON(ukyi-app/olive src/executor/runtime.ts parseProfile). 받는 값: root, role(v1 역할 이름).
-칸은 일곱(argv·credentialEnv·cwd·env·program·revision·role)에 진단은 stdin이, 작성은 stdin과 artifact가, 리뷰는 stdin과 inputFile이 더 있다. role은 키에서 채운다. 실행기는 칸이 빠지거나 모르는 칸이
-있으면 82로 끝난다. 진단 역할은 diagnosis.enabled일 때 roleProfiles 대신 olive.diagnosis.profile을, 작성·리뷰 역할은 늘 olive.author.profile·olive.reviewer.profile을 쓴다. 비어서는 안 되는 칸이 비면 렌더를 멈춘다. toJson은 키를 정렬한다. ConfigMap 내용과 파드의 지문이 이 결과 하나에서 나온다.
+칸은 일곱(argv·credentialEnv·cwd·env·program·revision·role)에 진단과 읽기는 stdin이, 작성은 stdin과 artifact가, 리뷰는 stdin과 inputFile이 더 있다. role은 키에서 채운다. 실행기는 칸이 빠지거나 모르는 칸이
+있으면 82로 끝난다. 진단 역할은 diagnosis.enabled일 때 roleProfiles 대신 olive.diagnosis.profile을, 읽기 역할은 reader.enabled일 때 olive.reader.profile을, 작성·리뷰 역할은 늘 olive.author.profile·olive.reviewer.profile을 쓴다. 비어서는 안 되는 칸이 비면 렌더를 멈춘다. toJson은 키를 정렬한다. ConfigMap 내용과 파드의 지문이 이 결과 하나에서 나온다.
 */}}
 {{- define "olive.roleProfile" -}}
 {{- $p := index .root.Values.roleProfiles .role | default dict -}}
 {{- if eq .role "diagnosis" }}{{ if include "olive.diagnosis.enabled" .root }}{{ $p = include "olive.diagnosis.profile" .root | fromYaml }}{{ end }}{{ end -}}
+{{- if eq .role "isolated_reader" }}{{ if include "olive.reader.enabled" .root }}{{ $p = include "olive.reader.profile" .root | fromYaml }}{{ end }}{{ end -}}
 {{- if eq .role "code_author" }}{{ $p = include "olive.author.profile" .root | fromYaml }}{{ end -}}
 {{- if eq .role "pr_review" }}{{ $p = include "olive.reviewer.profile" .root | fromYaml }}{{ end -}}
 {{- $out := dict "role" .role "argv" ($p.argv | default list) "env" ($p.env | default dict) -}}
@@ -1218,7 +1222,7 @@ true
 {{- define "olive.author.workDir" -}}/work{{- end }}
 
 {{/*
-작성 실행기의 출구 프록시(templates/author-egress.yaml)의 이름·라벨과, 작성·리뷰 역할의 모델 중계(templates/model-relays.yaml)의 이름·라벨. 이름은 값이 아니다.
+작성 실행기의 출구 프록시(templates/author-egress.yaml)의 이름·라벨과, 작성·리뷰·읽기 역할의 모델 중계(templates/model-relays.yaml)의 이름·라벨. 이름은 값이 아니다.
 olive.modelRelay.*가 받는 값은 실행기 id다. path만 id와 relay(값의 relay 칸)를 받고, 결과는 계정 하나의 폴더다.
 */}}
 {{- define "olive.authorEgress.namespace" -}}olive-author-egress{{- end }}
@@ -1309,6 +1313,126 @@ templates/networkpolicy-executors.yaml의 함정이다: 노드 로컬 경로를 
     - name: role-mqueue
       mountPath: /dev/mqueue
       readOnly: true
+{{- end }}
+
+{{/*
+격리 읽기 역할의 실제 모양(values.yaml reader). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 출구 프록시, 모델 중계, 읽기 ns의 egress, fetch init,
+역할 이미지와 프로필이 모두 이 결과 하나로 갈린다. 감독의 읽기 env만 olive.reader.assign이 따로 가른다. 켬인데 아래가 맞지 않으면 렌더를 멈춘다. 나머지 빈 값은 그 값을 쓰는 자리의 required가 멈춘다.
+  - diagnosis.enabled: 감독은 진단이 이은 작업자 도구 위에만 읽기를 더하고, 진단 없이 읽기의 env를 받으면 91로 끝난다.
+  - 읽기 실행기가 workerExecutors로 켜져 있음: 꺼져 있으면 쓸 파드 없이 프록시와 중계만 뜬다.
+  - 두 문의 포트가 다름: 같으면 Envoy가 뜨지 못한다.
+*/}}
+{{- define "olive.reader.enabled" -}}
+{{- $r := .Values.reader -}}
+{{- if $r.enabled -}}
+{{- if not .Values.diagnosis.enabled -}}
+{{- fail "reader.enabled needs diagnosis.enabled (the supervisor adds isolated reading only on top of the diagnosis tools and exits 91 without them)" -}}
+{{- end -}}
+{{- $on := false -}}
+{{- range (include "olive.targets" . | fromYaml).items }}{{ if eq (toString .role) "isolated_reader" }}{{ $on = true }}{{ end }}{{ end -}}
+{{- if not $on -}}
+{{- fail "reader.enabled needs the executor reader in workerExecutors.enabled (without it only the egress proxy and the model relay would run)" -}}
+{{- end -}}
+{{- if eq (int $r.egress.port) (int $r.egress.releasePort) -}}
+{{- fail "reader.egress.port and reader.egress.releasePort must differ (two listeners of one Envoy)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/* 읽기 역할을 맡은 실행기 한 줄. 받는 값: root. 감독은 대상 표에서 id reader를 글자로 찾는다. 프록시와 중계의 ingress가 이 줄의 파드만 받는다. */}}
+{{- define "olive.readerTarget" -}}
+{{- $rows := list -}}
+{{- range (include "olive.targets" . | fromYaml).items }}{{ if eq (toString .role) "isolated_reader" }}{{ $rows = append $rows . }}{{ end }}{{ end -}}
+{{- if or (ne (len $rows) 1) (ne (toString (first $rows).id) "reader") -}}
+{{- fail (printf "targets.yaml: reader.enabled needs exactly one executor target with role isolated_reader and id reader, got %s (the supervisor exits 91)" (toJson $rows)) -}}
+{{- end -}}
+{{- toYaml (first $rows) -}}
+{{- end }}
+
+{{/*
+감독이 읽기를 배정하는지(values.yaml reader.assign). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독 템플릿이 늘 부르므로 맞지 않는 조합은 여기서 멈춘다.
+*/}}
+{{- define "olive.reader.assign" -}}
+{{- if .Values.reader.assign -}}
+{{- if not (include "olive.reader.enabled" .) -}}
+{{- fail "reader.assign needs reader.enabled (the supervisor would accept isolated reads that no executor can run)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+감독의 읽기 env 둘(values.yaml reader.limits). 받는 값: root. 배정(reader.assign)이 끔이면 빈 결과다. 감독은 하나만 있거나 기한이 7분보다 짧으면 91로 끝난다
+(ukyi-app/olive src/supervisor/runtime/reader-assign.ts). 그때 대화까지 멈추므로 렌더에서 먼저 멈춘다. 읽기의 기대 프로필이 진단과 같음은
+olive.diagnosis.supervisorEnv가 본다. 함정: 숫자는 그 helper와 같은 이유로 int64와 %d로 적는다.
+*/}}
+{{- define "olive.reader.supervisorEnv" -}}
+{{- if include "olive.reader.assign" . -}}
+{{- $l := .Values.reader.limits -}}
+{{- $_ := include "olive.readerTarget" . -}}
+{{- $deadline := required "reader.limits.assignDeadlineMs is required when reader.assign is true (milliseconds from assignment to the run deadline)" $l.assignDeadlineMs -}}
+{{- $tokens := required "reader.limits.runTokens is required when reader.assign is true (token budget of one isolated read; an administrator decides it in cluster.olive.readerRunTokens)" $l.runTokens -}}
+{{- if lt (int64 $deadline) 420000 -}}
+{{- fail "reader.limits.assignDeadlineMs must be at least 420000 (the supervisor exits 91)" -}}
+{{- end -}}
+{{- if lt (int64 $tokens) 200000 -}}
+{{- fail "reader.limits.runTokens must be at least 200000 (the fixed cap of the reader program; the supervisor exits 91)" -}}
+{{- end -}}
+- name: OLIVE_READER_ASSIGN_DEADLINE_MS
+  value: {{ printf "%d" (int64 $deadline) | quote }}
+- name: OLIVE_READER_RUN_TOKENS
+  value: {{ printf "%d" (int64 $tokens) | quote }}
+{{- end -}}
+{{- end }}
+
+{{/*
+본체 init의 맨 끝 인자 reading(values.yaml reader.bodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 멈추는 까닭과 감독 템플릿도 부르는
+까닭은 olive.author.bodyTools와 같다.
+*/}}
+{{- define "olive.reader.bodyTools" -}}
+{{- if .Values.reader.bodyTools -}}
+{{- if not .Values.reader.assign -}}
+{{- fail "reader.bodyTools needs reader.assign (a body that offers isolated reading is always refused by a supervisor without it)" -}}
+{{- end -}}
+{{- if not .Values.session.enabled -}}
+{{- fail "reader.bodyTools needs session.enabled (it is an argument of the body init in the session pod)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+읽기 역할의 프로필 원본(roleProfiles.<역할>과 같은 꼴에 stdin). 받는 값: root. 경로와 인자는 읽기 이미지와 fetch 마운트의 약속이라 값이 아니다
+(ukyi-app/olive src/reader/role.md).
+  - argv: 붙인 Claude Code와 작업 폴더. 작업 폴더는 역할 프로그램이 새로 만든다. 미리 만들어 두면 거절한다.
+  - env: 주소 둘은 중계와 출구 프록시의 값에서 만든다. 함정: NO_PROXY는 빈 값으로도 두지 않는다. 있으면 역할 프로그램이 130으로 끝난다.
+  - revision: 비면 진단의 판이다. 까닭은 olive.author.profile과 같다.
+  - credentialEnv: 감독이 실행마다 주는 값의 이름이다. 이 역할에는 가짜 값이 오고, 중계가 그 값을 버리고 자기 자격을 넣는다. 함정: 감독이 가짜 값을
+    보내는지는 매니페스트에 보이지 않는다. 켜는 PR의 image.digest는 읽기를 배정하는 판이어야 한다(ukyi-app/olive src/supervisor/roles/policy.ts).
+*/}}
+{{- define "olive.reader.profile" -}}
+{{- $r := .Values.reader -}}
+{{- $env := dict "OLIVE_READER_AUTH" "subscription" "OLIVE_MODEL_RELAY_URL" (printf "http://%s:%d" $r.relay.clusterIP (int $r.relay.port)) "HTTPS_PROXY" (printf "http://%s:%d" $r.egress.clusterIP (int $r.egress.port)) -}}
+{{- toYaml (dict "revision" ($r.profileRevision | default .Values.diagnosis.profileRevision) "program" "/opt/olive/olive-reader" "argv" (list "/opt/claude/claude" "/tmp/reader") "cwd" "/tmp" "env" $env "credentialEnv" "CLAUDE_CODE_OAUTH_TOKEN" "stdin" "brief") -}}
+{{- end }}
+
+{{/* 읽기 전용 출구 프록시(values.yaml reader.egress, templates/reader-egress.yaml)의 이름·라벨과 배포본 문. 이름은 값이 아니다. */}}
+{{- define "olive.readerEgress.namespace" -}}olive-reader-egress{{- end }}
+{{- define "olive.readerEgress.name" -}}reader-egress{{- end }}
+{{- define "olive.readerEgress.labels" -}}
+app.kubernetes.io/name: olive
+app.kubernetes.io/component: reader-egress
+{{- end }}
+{{- define "olive.readerEgress.releasePath" -}}/claude-code-releases/{{ .Values.reader.fetch.claude.version }}/linux-x64/claude{{- end }}
+{{- define "olive.readerEgress.releaseURL" -}}
+{{- $e := .Values.reader.egress -}}
+http://{{ $e.clusterIP }}:{{ $e.releasePort }}{{ include "olive.readerEgress.releasePath" . }}
+{{- end }}
+{{- define "olive.readerEgress.envoy" -}}
+{{- $e := .Values.reader.egress -}}
+{{- $release := dict "port" $e.releasePort "host" "downloads.claude.ai" "path" (include "olive.readerEgress.releasePath" .) -}}
+{{- include "olive.egress.envoy" (dict "client" "읽기" "port" $e.port "names" $e.allowedDomains "release" $release) -}}
 {{- end }}
 
 {{/* 역할 컨테이너의 resources. 받는 값: root, target(실행기 한 줄). 파드와 ResourceQuota가 같은 값을 쓴다. */}}

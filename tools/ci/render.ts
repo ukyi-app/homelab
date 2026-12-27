@@ -353,15 +353,16 @@ export type RootOverlay = { cluster?: { restore?: Record<string, unknown>; olive
 // rootText: 시험용. root 파일 경로 → 저장소 파일 대신 읽을 내용(tools/ci/olive.ts renderSelfTests가 root 파일 자체의 목록을 넣는다).
 // clusterOverlay: 시험용. 클러스터 이름 → 그 클러스터의 root에만 rootOverlay 위에 더 얹는 값(tools/ci/olive.ts 클러스터 배선 시험이
 // 한 클러스터만 켠 렌더를 만든다). rootOverlay는 모든 root에 같은 값을 얹으므로 클러스터 값의 분리를 보이지 못한다.
+// clusterBase: 시험용. rootOverlay와 clusterOverlay 사이에 얹는 클러스터별 값이다. clusterOverlay를 통째로 갈아 끼우는 시험에도 남는다(tools/ci/olive.ts readerOffBase).
 // clusterText: 시험용. 클러스터 이름 → 그 root의 값 파일 바로 뒤에 글자 그대로 얹는 YAML. 덧씌우기는 JSON으로 넘어가 따옴표 없는 on처럼
 // Helm과 CI 파서가 다르게 읽는 표기를 만들지 못한다. root 렌더에만 닿고, 값 파일을 따로 읽는 검사(clusterRestore 등)에는 닿지 않는다.
-export type RenderOptions = { rootOverlay?: RootOverlay; clusterOverlay?: Record<string, RootOverlay>; chartOverlay?: Record<string, unknown>; fill?: Record<string, Record<string, unknown>>; rootText?: Record<string, string>; clusterText?: Record<string, string> };
+export type RenderOptions = { rootOverlay?: RootOverlay; clusterBase?: Record<string, RootOverlay>; clusterOverlay?: Record<string, RootOverlay>; chartOverlay?: Record<string, unknown>; fill?: Record<string, Record<string, unknown>>; rootText?: Record<string, string>; clusterText?: Record<string, string> };
 
 // 그 클러스터의 root에 얹을 값. Helm 값 합치기처럼 맵은 깊게, 나머지는 뒤 값이 이긴다.
 function rootOverlayFor(opts: RenderOptions, cluster: string): RootOverlay | undefined {
-  const extra = opts.clusterOverlay?.[cluster];
-  if (!extra) return opts.rootOverlay;
-  return mergeValues(structuredClone(opts.rootOverlay ?? {}), structuredClone(extra)) as RootOverlay;
+  const layers = [opts.clusterBase?.[cluster], opts.clusterOverlay?.[cluster]].filter((x) => x !== undefined);
+  if (layers.length === 0) return opts.rootOverlay;
+  return layers.reduce<Record<string, unknown>>((a, b) => mergeValues(a, structuredClone(b)), structuredClone(opts.rootOverlay ?? {})) as RootOverlay;
 }
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -688,7 +689,7 @@ const cache = new Map<string, { ok: boolean; out: string }>();
 let defaultResult: RenderResult | undefined;
 
 export function renderAll(opts: RenderOptions = {}): RenderResult {
-  const plain = !opts.rootOverlay && !opts.clusterOverlay && !opts.chartOverlay && !opts.fill && !opts.rootText && !opts.clusterText;
+  const plain = !opts.rootOverlay && !opts.clusterBase && !opts.clusterOverlay && !opts.chartOverlay && !opts.fill && !opts.rootText && !opts.clusterText;
   if (plain && defaultResult) return defaultResult;
   const res: RenderResult = { targets: [], docs: [], violations: [], skipped: [], valueFiles: [] };
   const tmp = tempDir("render");
