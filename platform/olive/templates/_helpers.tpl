@@ -236,12 +236,18 @@ ImagePullBackOff로 Degraded가 되므로 렌더에서 막는다(모양은 value
   revisions: 감독 env OLIVE_ACCOUNT_REVISIONS의 글. 고정 계정의 판은 OLIVE_ACCOUNT_REVISION이라 싣지 않는다.
   registry: 등록 설정 파일의 글. 꼴은 ukyi-app/olive src/supervisor/accounts/registry.ts가 정하고, 어긋나면 감독이 91로 끝난다.
 고정 계정은 늘 켜진 채 등록의 첫 줄이다. 값으로 빼거나 끌 자리가 없고, 끈 줄을 더하려 하면 거듭된 별칭으로 멈춘다.
-accountSwitching도 여기서 막는다. 감독 템플릿이 늘 부르므로 더한 계정이 없어도 걸린다.
+accountSwitching의 짝도 여기서 본다. 감독 템플릿이 늘 부르므로 더한 계정이 없어도 걸린다. 막는 것은 감독이 91로 끝나거나(ukyi-app/olive
+src/main/supervisor.ts, src/supervisor/accounts/select.ts switchRefusal) 뜨고도 뜻과 다르게 도는 조합이다.
 */}}
 {{- define "olive.extraAccounts" -}}
 {{- $s := .Values.supervisor -}}
 {{- if $s.accountSwitching -}}
-{{- fail "supervisor.accountSwitching must stay false: the supervisor would switch only the diagnosis worker while the main session stays on supervisor.account, and homelab olive account list would still say picks are not applied. Open it together with the main session switch (O17)" -}}
+{{- if not $s.accountRecord -}}
+{{- fail "supervisor.accountSwitching needs supervisor.accountRecord: without recorded failures a blocked account stays the pick (the supervisor exits 91 on OLIVE_ACCOUNT_SWITCHING)" -}}
+{{- end -}}
+{{- if not $s.extraAccounts -}}
+{{- fail "supervisor.accountSwitching needs supervisor.extraAccounts: with the fixed account alone there is no account to switch to" -}}
+{{- end -}}
 {{- end -}}
 {{- $out := dict -}}
 {{- $orders := $s.accountOrders -}}
@@ -249,13 +255,22 @@ accountSwitching도 여기서 막는다. 감독 템플릿이 늘 부르므로 �
 {{- $names := list -}}
 {{- $revisions := dict -}}
 {{- $rows := list (dict "name" $s.account.name "enabled" true "methods" (list "subscription")) -}}
+{{- $diagnosable := has $s.account.name $orders.diagnosis -}}
+{{- $readable := has $s.account.name $orders.isolated_reader -}}
 {{- range $s.extraAccounts -}}
 {{- if or (eq .name $s.account.name) (has .name $names) -}}
 {{- fail (printf "supervisor.extraAccounts lists %s twice or repeats supervisor.account.name (the fixed account is always registered and on; list only the others, once each)" .name) -}}
 {{- end -}}
 {{- $names = append $names .name -}}
 {{- $_ := set $revisions .name .revision -}}
-{{- $rows = append $rows (dict "name" .name "enabled" (ne (toJson .enabled) "false") "methods" (list "subscription")) -}}
+{{- $enabled := ne (toJson .enabled) "false" -}}
+{{- $rows = append $rows (dict "name" .name "enabled" $enabled "methods" (list "subscription")) -}}
+{{- if and $enabled (has .name $orders.diagnosis) -}}
+{{- $diagnosable = true -}}
+{{- end -}}
+{{- if and $enabled (has .name $orders.isolated_reader) -}}
+{{- $readable = true -}}
+{{- end -}}
 {{- end -}}
 {{- range $seat, $order := $orders -}}
 {{- range $order -}}
@@ -269,6 +284,19 @@ accountSwitching도 여기서 막는다. 감독 템플릿이 늘 부르므로 �
 {{- end -}}
 {{- if not $orders.diagnosis -}}
 {{- fail "supervisor.accountOrders.diagnosis is required when supervisor.extraAccounts is not empty (without it the account list shows no candidate for the diagnosis worker that is running)" -}}
+{{- end -}}
+{{- if $s.accountSwitching -}}
+{{- /* 장부에 막힌 기록이 없으면 본체는 차례의 맨 앞 계정으로 연다. 고정 계정이 뒤에 있으면 켜자마자 대화가 다른 구독으로 옮겨 간다. */ -}}
+{{- if ne (first $orders.orchestrator) $s.account.name -}}
+{{- fail (printf "supervisor.accountSwitching needs supervisor.account.name (%s) first in supervisor.accountOrders.orchestrator (now %s): the main session opens on the first account that is not blocked, so it would leave the fixed account as soon as switching is on" $s.account.name (toJson $orders.orchestrator)) -}}
+{{- end -}}
+{{- /* 감독은 진단을 껐어도 진단의 차례를 보고, 읽기의 차례는 읽기를 배정할 때만 본다(ukyi-app/olive src/supervisor/runtime/boot.ts). */ -}}
+{{- if not $diagnosable -}}
+{{- fail (printf "supervisor.accountSwitching needs an enabled account in supervisor.accountOrders.diagnosis (now %s, all enabled: false): the supervisor exits 91 with accountSwitching:diagnosis:no_candidate" (toJson $orders.diagnosis)) -}}
+{{- end -}}
+{{- if and (include "olive.reader.assign" .) (not $readable) -}}
+{{- fail (printf "supervisor.accountSwitching needs an enabled account in supervisor.accountOrders.isolated_reader while reader.assign (cluster.olive.readerAssign) is on (now %s, empty or all enabled: false): the supervisor exits 91 with accountSwitching:isolated_reader:no_candidate" (toJson $orders.isolated_reader)) -}}
+{{- end -}}
 {{- end -}}
 {{- $registryOrders := dict "orchestrator" (dict "subscriptions" $orders.orchestrator) "diagnosis" (dict "credits" list "subscriptions" $orders.diagnosis) -}}
 {{- if $orders.isolated_reader -}}

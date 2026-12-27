@@ -1498,8 +1498,28 @@ function extraAccountTests(base: OliveInput): string[] {
   const recorded = recordOnly.ok ? parseAll(recordOnly.out) : [];
   if (accountEnv(recorded).OLIVE_ACCOUNT_RECORD !== "on" || registryOf(recorded) !== undefined) bad.push(`계정을 더하지 않고 적기만 켠 렌더: env ${show(accountEnv(recorded))}, 등록 설정 ${show(registryOf(recorded))}(기대 OLIVE_ACCOUNT_RECORD "on"과 등록 설정 없음)`);
 
+  // 계정 바꾸기를 켜면 감독의 env 한 줄만 는다. 진단의 차례는 꺼진 계정 뒤에 고정 계정이 아닌 켜진 계정이 오는 모양이다: 켜진 것이 하나면 받는다.
+  const recording = { extraAccounts, accountOrders: { ...accountOrders, diagnosis: ["registry", "ci-reader-account"] }, accountRecord: true };
+  const [kept, switched] = [false, true].map((accountSwitching) => chart(`switching-${accountSwitching}`, { supervisor: { ...recording, accountSwitching } }));
+  if (!kept.ok || !switched.ok) bad.push(`계정 바꾸기를 끄고 켠 렌더가 멈췄다: ${[kept, switched].filter((r) => !r.ok).map((r) => r.out.trim().slice(0, 400)).join("; ")}`);
+  else {
+    const [before, after] = [parseAll(kept.out), parseAll(switched.out)];
+    const env = supervisorOf(after).spec.template.spec.containers[0].env;
+    const added = env.filter((e: any) => e.name === "OLIVE_ACCOUNT_SWITCHING");
+    supervisorOf(after).spec.template.spec.containers[0].env = env.filter((e: any) => e.name !== "OLIVE_ACCOUNT_SWITCHING");
+    if (!same(added, [{ name: "OLIVE_ACCOUNT_SWITCHING", value: "on" }]) || !same(after, before)) bad.push(`계정 바꾸기를 켠 렌더가 끈 렌더에 OLIVE_ACCOUNT_SWITCHING "on" 한 줄을 더한 것과 다르다: 그 env ${show(added)}`);
+  }
+
   const second = { name: "ci-second", revision: "second-1" };
   const orders = { orchestrator: ["ci-account"], diagnosis: ["ci-account"] };
+  // 계정 바꾸기를 켰을 때만 막는 차례. 끈 채로는 선다.
+  const bodyFirst = { extraAccounts: [second], accountOrders: { ...orders, orchestrator: ["ci-second", "ci-account"] }, accountRecord: true };
+  const diagnosisOff = { extraAccounts: [{ ...second, enabled: false }], accountOrders: { ...orders, diagnosis: ["ci-second"] }, accountRecord: true };
+  const readerIdle = { extraAccounts: [{ ...extraAccounts[0], enabled: false }], accountOrders: { ...orders, isolated_reader: ["ci-reader-account"] }, accountRecord: true };
+  for (const [name, over] of Object.entries({ bodyFirst, diagnosisOff, readerIdle })) {
+    const r = chart(`unswitched-${name}`, { supervisor: over });
+    if (!r.ok) bad.push(`${name}: 계정 바꾸기를 끈 차트 렌더가 멈췄다: ${r.out.trim().slice(0, 400)}`);
+  }
   for (const [name, over, match] of [
     ["fixed-again", { extraAccounts: [{ name: "ci-account", revision: "r", enabled: false }], accountOrders: orders }, "supervisor.extraAccounts lists ci-account twice or repeats supervisor.account.name"],
     ["twice", { extraAccounts: [second, { ...second, revision: "second-2" }], accountOrders: orders }, "supervisor.extraAccounts lists ci-second twice or repeats supervisor.account.name"],
@@ -1519,12 +1539,20 @@ function extraAccountTests(base: OliveInput): string[] {
     ["orders-alone", { accountOrders: orders }, "is set but supervisor.extraAccounts is empty"],
     ["reader-not-relay", { extraAccounts: [second], accountOrders: { ...orders, isolated_reader: ["ci-second"] } }, 'supervisor.accountOrders.isolated_reader is ["ci-second"] but the model relay of the reader holds reader.relay.account "ci-reader-account"'],
     ["reader-more", { extraAccounts, accountOrders: { ...orders, isolated_reader: ["ci-reader-account", "ci-account"] } }, "supervisor.accountOrders.isolated_reader is"],
-    ["switching", { ...supervisor, accountRecord: true, accountSwitching: true }, "supervisor.accountSwitching must stay false"],
-    ["switching-alone", { accountSwitching: true }, "supervisor.accountSwitching must stay false"],
+    ["switching-no-record", { extraAccounts: [second], accountOrders: orders, accountSwitching: true }, "supervisor.accountSwitching needs supervisor.accountRecord"],
+    ["switching-alone", { accountRecord: true, accountSwitching: true }, "supervisor.accountSwitching needs supervisor.extraAccounts"],
+    ["switching-body-first", { ...bodyFirst, accountSwitching: true }, 'supervisor.accountSwitching needs supervisor.account.name (ci-account) first in supervisor.accountOrders.orchestrator (now ["ci-second","ci-account"])'],
+    ["switching-no-diagnosis", { ...diagnosisOff, accountSwitching: true }, 'supervisor.accountSwitching needs an enabled account in supervisor.accountOrders.diagnosis (now ["ci-second"]'],
+    ["switching-no-reader", { ...readerIdle, accountSwitching: true }, 'supervisor.accountSwitching needs an enabled account in supervisor.accountOrders.isolated_reader while reader.assign (cluster.olive.readerAssign) is on (now ["ci-reader-account"]'],
   ] as [string, Record<string, unknown>, string][]) {
     const r = chart(name, { supervisor: over });
     if (r.ok || !r.out.includes(match)) bad.push(`${name}: 차트 렌더가 "${match}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 400)}`);
   }
+  // 진단을 꺼도 감독은 진단의 차례를 본다. 읽기는 진단에 기대므로 함께 끈다.
+  const noDiagnosis = { diagnosis: { enabled: false }, reader: { enabled: false, assign: false } };
+  const [idle, refused] = [false, true].map((accountSwitching) => chart(`no-diagnosis-${accountSwitching}`, { ...noDiagnosis, supervisor: { ...diagnosisOff, accountSwitching } }));
+  if (!idle.ok) bad.push(`진단과 계정 바꾸기를 끈 차트 렌더가 멈췄다: ${idle.out.trim().slice(0, 400)}`);
+  if (refused.ok || !refused.out.includes("supervisor.accountSwitching needs an enabled account in supervisor.accountOrders.diagnosis")) bad.push(`진단을 끄고 계정 바꾸기를 켠 차트 렌더가 진단의 차례로 멈추지 않았다: ${refused.ok ? "렌더됨" : refused.out.trim().slice(0, 400)}`);
   // 계정 상태 줄에서 hidden으로 합쳐지는 별칭(values.schema.json의 maskedAlias). 길이는 앞머리 뒤의 글자 수이고, 하나 짧으면 받는다.
   // 앞머리의 목록은 ukyi-app/olive src/secret-scan/scan.ts의 PREFIXED에서 별칭의 글자로 적을 수 있는 것이다.
   const prefixes: [string, number][] = [["glpat-", 16], ["sk-", 16], ...[..."abeoprs"].map((k): [string, number] => [`xox${k}-`, 8]), ["xapp-", 8], ["tskey-", 8]];
@@ -1549,7 +1577,7 @@ function extraAccountTests(base: OliveInput): string[] {
   // root 배선과 감독 표. 표(checkSupervisorEnv)는 Application이 받은 값에서 기대를 얻으므로, root가 값을 버리는 것은 아래 글자 대조가 잡는다.
   for (const c of clusterNames()) {
     if (getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.olive.enabled") !== true) continue;
-    const olive = { extraAccounts: [second], accountOrders: { orchestrator: ["claude-olive", "ci-second"], diagnosis: ["claude-olive", "ci-second"] }, accountRecord: true };
+    const olive = { extraAccounts: [second], accountOrders: { orchestrator: ["claude-olive", "ci-second"], diagnosis: ["claude-olive", "ci-second"] }, accountRecord: true, accountSwitching: true };
     const label = `${c}에 계정을 더 붙인 root 렌더`;
     const r = renderAll({ ...authorOffOptions(base), clusterOverlay: { [c]: { cluster: { olive, restore: { externalSecrets: true } } } } });
     const keySwitch = renderedKeySwitch(r.docs);
@@ -1561,7 +1589,7 @@ function extraAccountTests(base: OliveInput): string[] {
     const own = (d: Doc) => sourceOf(d.origin).cluster === c && sourceOf(d.origin).path === OLIVE_CHART;
     const objs = r.docs.filter(own).map((d) => d.obj);
     const env = accountEnv(objs);
-    if (env.OLIVE_ACCOUNT_REVISIONS !== '{"ci-second":"second-1"}' || env.OLIVE_ACCOUNT_RECORD !== "on") bad.push(`${label}: 감독의 계정 env가 ${show(env)}다`);
+    if (env.OLIVE_ACCOUNT_REVISIONS !== '{"ci-second":"second-1"}' || env.OLIVE_ACCOUNT_RECORD !== "on" || env.OLIVE_ACCOUNT_SWITCHING !== "on") bad.push(`${label}: 감독의 계정 env가 ${show(env)}다`);
     const accounts = JSON.parse(registryOf(objs)?.["accounts.json"] ?? "{}").accounts;
     if (!same(accounts, [row("claude-olive"), row("ci-second")])) bad.push(`${label}: 등록의 계정이 ${show(accounts)}다`);
 
@@ -1579,6 +1607,7 @@ function extraAccountTests(base: OliveInput): string[] {
       ["더한 계정의 ExternalSecret 없음", (ds) => ds.splice(ds.indexOf(pick(ds, "ExternalSecret", "olive-control", "olive-account-ci-second")), 1), '빠짐 ["olive-account-ci-second"]'],
       ["더한 계정의 볼륨 없음", (ds) => { sup(ds).spec.volumes = sup(ds).spec.volumes.filter((v: any) => v.name !== "account-ci-second"); }, '빠짐 ["account-ci-second"]'],
       ["더한 계정의 판이 다름", (ds) => { sup(ds).spec.containers[0].env.find((e: any) => e.name === "OLIVE_ACCOUNT_REVISIONS").value = '{"ci-second":"second-2"}'; }, "env OLIVE_ACCOUNT_REVISIONS("],
+      ["계정 바꾸기 env 없음", (ds) => { const c = sup(ds).spec.containers[0]; c.env = c.env.filter((e: any) => e.name !== "OLIVE_ACCOUNT_SWITCHING"); }, '빠짐 ["OLIVE_ACCOUNT_SWITCHING"], 표 밖 []'],
       ["등록 설정의 지문 없음", (ds) => { delete sup(ds).metadata.annotations; }, "등록이 바뀌어도 감독이 다시 뜨지 않는다"],
       ["등록 설정 없음", (ds) => ds.splice(ds.indexOf(pick(ds, "ConfigMap", "olive-control", SUP_ACCOUNT_REGISTRY)), 1), "계정 등록 설정 ConfigMap olive-account-registry가 0개다"],
     ] as [string, (ds: Doc[]) => unknown, string][]) {
@@ -1593,8 +1622,6 @@ function extraAccountTests(base: OliveInput): string[] {
       const v = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, f]);
       if (v.ok || !v.out.includes(`cluster.olive.${k}는 true 또는 false다`)) bad.push(`${c}: 문자열 "false"인 cluster.olive.${k}를 root 렌더가 막지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
     }
-    const switching = renderAll({ ...authorOffOptions(base), clusterOverlay: { [c]: { cluster: { olive: { accountSwitching: true } } } } });
-    if (!switching.violations.some((v) => v.message.includes("supervisor.accountSwitching must stay false"))) bad.push(`${c}: cluster.olive.accountSwitching true가 olive 렌더를 멈추지 않았다: ${switching.violations.map(fmt).join("; ").slice(0, 300) || "위반 없음"}`);
   }
   return bad;
 }
@@ -2271,7 +2298,7 @@ function clusterWiringTests(base: OliveInput): string[] {
 //     진단 메모는 memo.keep이 "off"가 아니면 OLIVE_MEMO_KEEP(그 값)이, memo.search면 OLIVE_SEARCH_MEMORY가 더해지고, 끔이면 없어야 한다.
 //     시작 알림의 목적(replyStart.send)이면 OLIVE_REPLY_START("on")가 더해지고, 끔이면 없어야 한다.
 //     계정을 더 붙이면(supervisor.extraAccounts) OLIVE_ACCOUNT_REVISIONS·OLIVE_ACCOUNT_REGISTRY_FILE, 계정마다의 마운트·볼륨·생산자, 등록 설정 ConfigMap과 그 지문
-//     주석이 더해지고, 없으면 모두 없어야 한다. 적기(supervisor.accountRecord)면 OLIVE_ACCOUNT_RECORD가 더해진다. 등록 설정의 내용은 extraAccountTests가 글자로 본다.
+//     주석이 더해지고, 없으면 모두 없어야 한다. 적기(supervisor.accountRecord)면 OLIVE_ACCOUNT_RECORD가, 계정 바꾸기(supervisor.accountSwitching)면 OLIVE_ACCOUNT_SWITCHING이 더해진다. 등록 설정의 내용은 extraAccountTests가 글자로 본다.
 //     계정의 Secret(olive-account-*)과 계정별 원본의 절대 키는 이 차트의 다른 문서에 없어야 한다: 진짜 토큰 여럿이 감독 밖으로 나가는 길이다.
 //   마운트: 목록 전체가 표와 같다. 항목의 칸은 name·mountPath·readOnly(생략은 false)뿐이고 subPath는 결과 마운트의 results만 받는다
 //     (subPathExpr 등은 폴더 자리를 파일 하나로 바꾸거나 필수 파일을 가린다).
@@ -2319,7 +2346,7 @@ const CI_TRUST_PEM = "-----BEGIN CERTIFICATE-----\nY2ktdHJ1c3QtYnVuZGxl\n-----EN
 const SUP_MOUNT_KEYS = ["name", "mountPath", "readOnly", "subPath"];
 const SUP_INIT_KEYS = ["name", "image", "command", "env", "securityContext", "resources", "volumeMounts"];
 const SUP_INIT_SECURITY = { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } };
-type SupValues = { registryKey: unknown; environment: unknown; ledgerDir: unknown; account: unknown; accountKey: unknown; accountRevision: unknown; extraAccounts: { name: string; revision: string }[]; accountRecord: boolean; signingKey: unknown; pki: boolean; trust: boolean; tlsSecret: unknown; externalSecrets: boolean; test: Record<TestKey, unknown>; frontDoor: { live: boolean; namespace: unknown; v2Key: unknown }; sessionTarget: boolean; workerExecutors: unknown; author: Record<string, string> | undefined; reviewer: boolean; review: Record<string, string> | undefined; pullReview: Record<string, string> | undefined; reader: Record<string, string> | undefined; ledgerCopy: boolean; diagnosis: Record<string, string> | undefined; memo: Record<string, string>; replyStart: boolean };
+type SupValues = { registryKey: unknown; environment: unknown; ledgerDir: unknown; account: unknown; accountKey: unknown; accountRevision: unknown; extraAccounts: { name: string; revision: string }[]; accountRecord: boolean; accountSwitching: boolean; signingKey: unknown; pki: boolean; trust: boolean; tlsSecret: unknown; externalSecrets: boolean; test: Record<TestKey, unknown>; frontDoor: { live: boolean; namespace: unknown; v2Key: unknown }; sessionTarget: boolean; workerExecutors: unknown; author: Record<string, string> | undefined; reviewer: boolean; review: Record<string, string> | undefined; pullReview: Record<string, string> | undefined; reader: Record<string, string> | undefined; ledgerCopy: boolean; diagnosis: Record<string, string> | undefined; memo: Record<string, string>; replyStart: boolean };
 // 렌더(출처)에 넣은 값을 Helm처럼 겹쳐 읽는다. 차트 ci 렌더는 values.yaml + ci 파일, root 렌더는 values.yaml + Application의
 // valueFiles·valuesObject + RENDER_FILL(빈 칸만). variant는 Application을 읽을 root 렌더(기본은 켠 root 렌더 FORCED)다. 실제·강제 렌더를
 // 함께 도는 검사는 지금 보는 렌더를 넘긴다(두 렌더의 Application 값이 다를 수 있다). 그 렌더에 소유 Application이 없으면 undefined다
@@ -2382,6 +2409,7 @@ function supervisorValues(origin: string, deployed: Record<string, Doc[]>, keySw
     accountRevision: get("supervisor.account.revision"),
     extraAccounts: asList(get("supervisor.extraAccounts")) as { name: string; revision: string }[],
     accountRecord: get("supervisor.accountRecord") === true,
+    accountSwitching: get("supervisor.accountSwitching") === true,
     signingKey: get("supervisor.signingKey.key"),
     pki,
     trust: pki && on(get("pki.trustBundlePem")),
@@ -2424,6 +2452,7 @@ function supervisorTable(v: SupValues) {
       ? { OLIVE_ACCOUNT_REVISIONS: JSON.stringify(sortKeys(Object.fromEntries(v.extraAccounts.map((a) => [a.name, a.revision])))), OLIVE_ACCOUNT_REGISTRY_FILE: `${SUP_ACCOUNT_REGISTRY_DIR}/${SUP_ACCOUNT_REGISTRY_KEY}` }
       : {}),
     ...(v.accountRecord ? { OLIVE_ACCOUNT_RECORD: "on" } : {}),
+    ...(v.accountSwitching ? { OLIVE_ACCOUNT_SWITCHING: "on" } : {}),
     OLIVE_PROFILE_REVISIONS: undefined,
     // 실제 현관 넷(frontDoor.live일 때만, templates/supervisor-deployment.yaml). 꺼진 렌더에서는 표 밖이라 위반이다.
     ...(v.frontDoor.live
@@ -2572,7 +2601,7 @@ function checkSupervisorEnv(targets: Target[], charts: Record<string, Doc[]>, de
     // 시험 값 둘은 켤 때만 있고 olive-test-values가 본다. 이름의 대소문자 변형은 여기서 표 밖으로 걸린다.
     const extraEnv = [...new Set(envNames.filter((n) => !wantNames.includes(n) && !TEST_ENV_NAMES.includes(n)))];
     if (missingEnv.length > 0 || extraEnv.length > 0) {
-      push(`env 이름이 감독 표(진입점 필수 열한 개와 배정 값 OLIVE_ACCOUNT_NAME·OLIVE_PROFILE_REVISIONS, 계정 판이 있으면 OLIVE_ACCOUNT_REVISION, 더한 계정이 있으면 OLIVE_ACCOUNT_REVISIONS·OLIVE_ACCOUNT_REGISTRY_FILE, 적기 켬이면 OLIVE_ACCOUNT_RECORD, 현관 켬이면 실제 현관 넷, 장부 사본 켬이면 OLIVE_LEDGER_COPY_NAMESPACE, 진단 켬이면 OLIVE_DIAGNOSIS_* 일곱, 작성 켬이면 OLIVE_AUTHOR_* 둘, 메모 보관이 off가 아니면 OLIVE_MEMO_KEEP, 지난 일 찾기 켬이면 OLIVE_SEARCH_MEMORY, 시작 알림의 목적 켬이면 OLIVE_REPLY_START. 시험 값 둘 제외)와 다르다: 빠짐 ${JSON.stringify(missingEnv)}, 표 밖 ${JSON.stringify(extraEnv)}`);
+      push(`env 이름이 감독 표(진입점 필수 열한 개와 배정 값 OLIVE_ACCOUNT_NAME·OLIVE_PROFILE_REVISIONS, 계정 판이 있으면 OLIVE_ACCOUNT_REVISION, 더한 계정이 있으면 OLIVE_ACCOUNT_REVISIONS·OLIVE_ACCOUNT_REGISTRY_FILE, 적기 켬이면 OLIVE_ACCOUNT_RECORD, 계정 바꾸기 켬이면 OLIVE_ACCOUNT_SWITCHING, 현관 켬이면 실제 현관 넷, 장부 사본 켬이면 OLIVE_LEDGER_COPY_NAMESPACE, 진단 켬이면 OLIVE_DIAGNOSIS_* 일곱, 작성 켬이면 OLIVE_AUTHOR_* 둘, 메모 보관이 off가 아니면 OLIVE_MEMO_KEEP, 지난 일 찾기 켬이면 OLIVE_SEARCH_MEMORY, 시작 알림의 목적 켬이면 OLIVE_REPLY_START. 시험 값 둘 제외)와 다르다: 빠짐 ${JSON.stringify(missingEnv)}, 표 밖 ${JSON.stringify(extraEnv)}`);
     }
     for (const [name, wantValue] of Object.entries(want.env)) {
       const list = envOf(c, name);
@@ -3037,9 +3066,12 @@ const OLIVE_SWITCHES: Record<string, { off: unknown; needs: string[] }> = {
   pullReviewAssign: { off: false, needs: ["pullReview"] },
   pullReviewBodyTools: { off: false, needs: ["pullReviewAssign", "session", "frontDoor"] },
   reader: { off: false, needs: ["pki.enabled", "diagnosis"] },
-  readerAssign: { off: false, needs: ["reader"] },
+  // 읽기의 차례에는 계정 바꾸기를 함께 켰을 때만 기댄다. 표는 모두 켠 값에서 하나씩 끄므로 늘 기대는 것으로 적는다.
+  readerAssign: { off: false, needs: ["reader", "accountOrders.isolated_reader"] },
   readerBodyTools: { off: false, needs: ["readerAssign", "session"] },
   "accountOrders.isolated_reader": { off: [], needs: ["reader"] },
+  accountRecord: { off: false, needs: [] },
+  accountSwitching: { off: false, needs: ["accountRecord"] },
   frontDoor: { off: false, needs: ["enabled", "pki.enabled"] },
   frontHistory: { off: false, needs: ["frontDoor"] },
   frontHistoryReplies: { off: false, needs: ["frontHistory"] },
@@ -3063,7 +3095,7 @@ export function oliveOff(...names: string[]): Record<string, unknown> {
   return [...off].reduce<Record<string, unknown>>((a, k) => mergeValues(a, atPath(k, structuredClone(OLIVE_SWITCHES[k].off))), {});
 }
 // 클러스터 c에서 표의 값을 모두 켠 cluster.olive 덧씌우기. 값 파일의 지금 상태와 상관없이, 켜는 PR이 모두 들어간 뒤의 값 파일을 흉내 낸다.
-// test는 끈다(진단, 실제 현관과 함께 켤 수 없다). accountSwitching은 켤 수 없는 값이라, 운영의 frontHistoryReplies는 허락되지 않은 값이라 켜지 않는다.
+// test는 끈다(진단, 실제 현관과 함께 켤 수 없다). 운영의 frontHistoryReplies는 허락되지 않은 값이라 켜지 않는다.
 export function oliveAllOn(c: string): Record<string, unknown> {
   const values = loadValues(readText(`platform/root/values-${c}.yaml`));
   const readerAccount = getPath(readValues(`${OLIVE_CHART}/values.yaml`), "reader.relay.account") || RENDER_FILL[OLIVE_CHART]["reader.relay.account"];
@@ -3075,6 +3107,7 @@ export function oliveAllOn(c: string): Record<string, unknown> {
     extraAccounts: [{ name: "ci-extra-account", revision: "ci-extra-1" }, ...(readerAccount === fixedAccount ? [] : [{ name: readerAccount, revision: "ci-reader-1" }])],
     accountOrders: { orchestrator: [fixedAccount], diagnosis: [fixedAccount], isolated_reader: [readerAccount] },
     accountRecord: true,
+    accountSwitching: true,
     test: { jobs: false, frontDoor: false },
     workerExecutors: ["diagnosis", "reader"],
     sessionEgress: true,
@@ -3112,7 +3145,7 @@ export function oliveAllOn(c: string): Record<string, unknown> {
   };
 }
 // cluster.olive의 최상위 칸 가운데 켜고 끄는 값이 아닌 것과, 위 까닭으로 켜 보지 않는 것. 새 칸은 여기나 OLIVE_SWITCHES에 있어야 한다.
-const OLIVE_PLAIN_KEYS = ["trustBundlePem", "supervisorSigningPublicKeyPem", "frontDoorSigningPublicKeyPem", "supervisorV2SigningPublicKeyPem", "registryEnvironment", "accountRevision", "extraAccounts", "accountRecord", "accountSwitching", "test", "imageDigests", "profileRevisions", "roleImages", "roleProfiles", "ledgerCopyBucket", "reviewerRunTokens", "pullReviewRunTokens", "readerRunTokens"];
+const OLIVE_PLAIN_KEYS = ["trustBundlePem", "supervisorSigningPublicKeyPem", "frontDoorSigningPublicKeyPem", "supervisorV2SigningPublicKeyPem", "registryEnvironment", "accountRevision", "extraAccounts", "test", "imageDigests", "profileRevisions", "roleImages", "roleProfiles", "ledgerCopyBucket", "reviewerRunTokens", "pullReviewRunTokens", "readerRunTokens"];
 // OLIVE_SWITCHES가 차트의 거절과 같은지. 모두 켠 값에서 하나씩 꺼 root와 올리브 차트를 실제로 렌더한다.
 //   - 하나를 oliveOff로 끈 렌더는 선다. 차트가 새 짝을 거절하기 시작했는데 표에 없으면 여기서 멈춘다.
 //   - 거기서 기대는 값 하나만 다시 켜면 그 값을 대며 멈춘다. 차트가 놓은 짝이 표에 남거나, 실제 값의 틀린 조합을 거절하지 않게 되면 걸린다.
@@ -6354,7 +6387,8 @@ function reviewSwitchTests(base: OliveInput, targets: Target[], c: string, fill:
   const command = ["/opt/olive/olive-body-init", "/run/olive/relay", "/b", "/opt/claude/claude", "65532"];
   const selfEnv = { OLIVE_REVIEW_ASSIGN_DEADLINE_MS: "1500000", OLIVE_REVIEW_RUN_TOKENS: "1500000" };
   const pullEnv = { OLIVE_PULL_REVIEW_ASSIGN_DEADLINE_MS: "1320000", OLIVE_PULL_REVIEW_RUN_TOKENS: "1600000" };
-  const reader = { workerExecutors: ["diagnosis", "reader"], reader: true, readerAssign: true, readerRunTokens: 200000, readerBodyTools: true };
+  // 계정 바꾸기는 끈다. 값 파일이 켜 두고 읽기의 차례를 비웠으면 읽기를 배정하는 렌더가 멈춘다.
+  const reader = { workerExecutors: ["diagnosis", "reader"], reader: true, readerAssign: true, readerRunTokens: 200000, readerBodyTools: true, accountSwitching: false };
   for (const [name, over, wantCommand, wantEnv, wantInput, cuts] of [
     ["실행기만", {}, [...command, "author"], {}, "bundle", []],
     ["자체 리뷰의 본체 도구까지", { ...self, reviewerBodyTools: true }, [...command, "publish"], selfEnv, "bundle", [["OLIVE_REVIEW_RUN_TOKENS", "publish"]]],
@@ -6660,7 +6694,8 @@ function readerTests(base: OliveInput): string[] {
   const command = ["/opt/olive/olive-body-init", "/run/olive/relay", "/b", "/opt/claude/claude", "65532"];
   for (const c of clusterNames()) {
     if (getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.olive.enabled") !== true) continue;
-    const olive = { workerExecutors: ["diagnosis", "reader"], sessionEgress: true, session: true, reader: true, readerAssign: true, readerRunTokens: 1500000 };
+    // 계정 바꾸기는 끈다. 값 파일이 켜 두고 읽기의 차례를 비웠으면 읽기를 배정하는 렌더가 멈춘다.
+    const olive = { workerExecutors: ["diagnosis", "reader"], sessionEgress: true, session: true, reader: true, readerAssign: true, readerRunTokens: 1500000, accountSwitching: false };
     for (const [name, over, match] of [
       ["no-diagnosis", { author: false, authorBodyTools: false, reviewer: false, diagnosis: false }, "cluster.olive.reader는 cluster.olive.diagnosis와 pki.enabled가 true일 때만 켠다"],
       ["no-executor", { workerExecutors: ["diagnosis"] }, "cluster.olive.reader는 workerExecutors에 reader가 있을 때만 켠다"],

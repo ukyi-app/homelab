@@ -68,7 +68,7 @@ tests:
               account: claude-work
             exp_annotations:
               summary: claude-work 구독이 사용 한도에 걸렸어요.
-              description: 쓸 수 있는 다음 계정이 있으면 그 계정으로 이어요. 다음에 쓸 계정과 다시 확인할 시각은 homelab olive account list --apply 로 봐요. 한도가 풀린 것을 확인하거나 다시 확인할 시각에서 하루가 지나면 해소 글이 와요.
+              description: 쓸 수 있는 다음 계정이 있으면 그 계정으로 이어요. 다음에 쓸 계정과 다시 확인할 시각은 homelab olive account list --apply 로 봐요. 한도가 풀린 것을 확인하거나 다시 확인할 시각에서 하루가 지나면 해소 글이 와요. 직접 고른 계정이면 고른 기한이 끝나도 와요.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 39m
         groupname: olive-account
@@ -352,7 +352,7 @@ tests:
               account: claude-sub
             exp_annotations:
               summary: claude-sub 구독이 사용 한도에 걸렸어요.
-              description: 쓸 수 있는 다음 계정이 있으면 그 계정으로 이어요. 다음에 쓸 계정과 다시 확인할 시각은 homelab olive account list --apply 로 봐요. 한도가 풀린 것을 확인하거나 다시 확인할 시각에서 하루가 지나면 해소 글이 와요.
+              description: 쓸 수 있는 다음 계정이 있으면 그 계정으로 이어요. 다음에 쓸 계정과 다시 확인할 시각은 homelab olive account list --apply 로 봐요. 한도가 풀린 것을 확인하거나 다시 확인할 시각에서 하루가 지나면 해소 글이 와요. 직접 고른 계정이면 고른 기한이 끝나도 와요.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 29m
         groupname: olive-account

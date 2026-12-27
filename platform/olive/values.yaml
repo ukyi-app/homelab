@@ -135,7 +135,7 @@ supervisor:
     key: CLAUDE_CODE_OAUTH_TOKEN
     revision: ""
   # 고정 계정 말고 감독에 더 붙이는 구독 계정. 비면 아래 값이 모두 렌더에 나타나지 않는다. 클러스터마다 토큰이 달라 root가 values-<클러스터>.yaml
-  # cluster.olive.extraAccounts·accountOrders·accountRecord에서 넘긴다. 여기에 값을 넣지 않는다(까닭은 위 revision과 같다).
+  # cluster.olive.extraAccounts·accountOrders·accountRecord·accountSwitching에서 넘긴다. 여기에 값을 넣지 않는다(까닭은 위 revision과 같다).
   # 더하고 떼는 차례는 docs/runbooks-public/olive-prod.md 11절이다.
   # extraAccounts: [{ name, revision, enabled }]. 계정마다 Infisical /bot-accounts/<name>/CLAUDE_CODE_OAUTH_TOKEN을 옮기는 ExternalSecret 하나와 감독 컨테이너의
   #   볼륨 하나가 생긴다. enabled는 생략하면 true이고, false면 자격은 붙은 채 등록에서만 꺼진다(떼기의 앞 단계).
@@ -145,9 +145,13 @@ supervisor:
   # accountOrders: 역할마다 계정을 쓰는 차례(별칭 목록). 계정을 더하면 orchestrator(본체)와 diagnosis는 꼭 적고, orchestrator에는 고정 계정이 있어야 한다.
   #   isolated_reader에는 그 역할의 중계가 쥔 계정(reader.relay.account) 하나만 적는다. 읽기의 모델 호출은 중계의 토큰으로 나가, 다른 계정을 적으면
   #   실행 줄의 계정이 실제로 쓴 계정과 다르다.
-  #   이 차례는 관리 명령의 목록에 보이기만 한다. 본체와 배정은 위 고정 계정으로 돈다.
+  #   accountSwitching이 false면 이 차례는 관리 명령의 목록에 보이기만 하고, 본체와 배정은 위 고정 계정으로 돈다.
   # accountRecord: 모델의 실패와 회복을 계정 상태로 장부에 적는다(감독 env OLIVE_ACCOUNT_RECORD). 계정을 더하지 않아도 켤 수 있다.
-  # accountSwitching: 자리만 있다. true면 렌더가 멈춘다. 감독은 진단만 바꾸고 본체는 고정 계정에 남아, 본체의 계정 교체(O17)와 함께 연다.
+  # accountSwitching: 진단의 배정과 본체의 새 세션이 위 차례와 장부의 계정 상태로 고른 계정을 쓴다(감독 env OLIVE_ACCOUNT_SWITCHING). 도는 세션과 진단은 그대로다.
+  #   accountRecord가 꺼졌거나, extraAccounts가 비었거나, 고정 계정이 orchestrator의 맨 앞이 아니거나, diagnosis에(reader.assign을 켰으면
+  #   isolated_reader에도) 켜진 계정이 없으면 렌더가 멈춘다. diagnosis는 진단을 껐어도 본다.
+  #   함정: 감독은 추가 과금(usage credits)이 켜진 구독을 가려내지 못한다. 넘어간 계정이 한도 뒤에도 돈을 내며 돌 수 있어, orchestrator의 계정 모두에서
+  #   꺼진 것을 사람이 먼저 본다. 이미지가 이 env를 읽는지도 렌더는 모른다. 켜고 끄는 차례는 docs/runbooks-public/olive-prod.md 11.4다.
   extraAccounts: []
   accountOrders:
     orchestrator: []

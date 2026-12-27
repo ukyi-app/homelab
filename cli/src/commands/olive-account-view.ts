@@ -44,7 +44,7 @@ const auto = (seat: OliveAccountSeat) => `${SELF} auto ${ROLES[seat].word} --app
 
 const NOT_SWITCHING = "지금 감독은 직접 고른 계정을 기록만 하고 실행에는 반영하지 않는다";
 const KEEPS_RUNNING = "이미 시작한 대화나 진단은 그대로다";
-const RECORD_ONLY_ROLES = "기록만 하는 역할(계정은 계산한 값, 직접 고른 계정을 실행에는 반영하지 않는다)";
+const RECORD_ONLY_ROLES = "모델 계정이 바뀌지 않는 역할(계정은 계산한 값이고, 직접 골라도 모델의 자격은 그대로다)";
 const MAIN_LATER = "지금 대화는 그대로다. 계정이 막혀 멈춘 대화면 곧, 아니면 늦어도 다음 새벽 4시 교체 뒤에 넘어간다";
 const MAIN_REPICK = "지금 대화는 그대로다. 다음 새 대화를 열 때 계정을 다시 고르고, 본체에 거절이 남아 있으면 계속 기다린다";
 // 감독은 저절로 바뀐 계정을 한동안 다시 바꾸지 않는다. 자동 순서로 되돌린 것도 저절로 바뀌는 쪽이라 이 제한을 받는다

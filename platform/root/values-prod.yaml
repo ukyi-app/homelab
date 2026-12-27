@@ -121,7 +121,8 @@ cluster:
   #   함정: Infisical /bot-accounts/<별칭>/에 토큰을 넣기 전에 적으면 olive Application 전체가 멈춘다. 떼는 것도 차례가 있다(docs/runbooks-public/olive-prod.md 11절).
   # accountOrders: 역할마다 계정을 쓰는 차례(같은 파일 supervisor.accountOrders). extraAccounts가 비면 함께 비운다.
   # accountRecord: 모델의 실패와 회복을 계정 상태로 장부에 적는다. 쓰는 계정은 바뀌지 않는다. 따옴표 없는 true·false만 받는다(templates/cluster-check.yaml).
-  # accountSwitching: 켤 수 없다. true면 olive 렌더가 멈춘다(platform/olive/templates/_helpers.tpl olive.extraAccounts).
+  # accountSwitching: 본체의 새 대화와 진단이 accountOrders의 차례와 장부의 계정 상태로 고른 계정을 쓴다(같은 파일 supervisor.accountSwitching). accountRecord와
+  #   extraAccounts가 있어야 하고, 켜는 것은 관리자가 정한다. 켜기 전에 볼 것과 끄는 차례는 docs/runbooks-public/olive-prod.md 11.4다. 따옴표 없는 true·false만 받는다.
   # test: 시험 클러스터 전용 감독 길 둘(platform/olive/values.yaml supervisor.test, D-98·D-101·D-109). jobs는 시험 작업 넣기,
   #   frontDoor는 시험 현관 대역이다. 운영은 늘 false다. 켤 수 있는 클러스터는 vm뿐이고, 운영에서 켜면 root 렌더
   #   (templates/cluster-check.yaml)와 CI(tools/ci/olive.ts olive-test-values)가 거절한다. 키는 jobs·frontDoor 둘이고 따옴표 없는 true·false만 받는다.
