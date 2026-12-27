@@ -4603,6 +4603,16 @@ const VMAUTH_PORT = 8427;
 const OBSERVATION_CLIENT = { ns: "olive-diagnosis", deployment: "executor", labels: { "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": "executor" } };
 const peer = (ns: string, labels: Record<string, string>) => ({ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": ns } }, podSelector: { matchLabels: labels } });
 const tcp = (port: number) => [{ protocol: "TCP", port }];
+// 실행기 파드의 라벨(차트 helper olive.selectorLabels). 허용 정책의 선택자와 실제 파드를 모두 이 값에 견준다.
+const executorLabels = (kind: string) => ({ "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": kind });
+// 실행기 ns의 허용 정책 가운데 실행기 파드의 egress에 걸리지 않는 것. 그런 정책의 길은 열리지 않고 전체 거부만 남는데, 규칙만 모아 견주면 드러나지 않는다.
+const strayEgress = (nps: Doc[], kind: string) =>
+  nps.filter((d) => (d.obj.spec?.egress ?? []).length > 0 && !(same(d.obj.spec.podSelector, { matchLabels: executorLabels(kind) }) && same(d.obj.spec.policyTypes, ["Egress"])));
+const strayWords = (d: Doc) => `실행기 파드의 출구 정책이 아니다(podSelector ${show(d.obj.spec?.podSelector)}, policyTypes ${show(d.obj.spec?.policyTypes)}). 이 정책의 길이 열리지 않는다`;
+// 정책은 그대로인데 파드의 라벨만 바뀌면 strayEgress에 걸리지 않고 그 파드에는 전체 거부만 남는다. Deployment가 없거나 거듭되면 olive-chart-targets가 낸다.
+const missedPods = (docs: Doc[], t: Target) =>
+  docs.filter((d) => d.obj.kind === "Deployment" && nsOf(d) === t.namespace && d.obj.metadata?.name === t.deployment && !selects({ matchLabels: executorLabels(t.kind) }, podLabelsOf(d.obj)));
+const missedWords = (d: Doc) => `출구 정책이 고르는 라벨이 실행기 파드와 맞지 않는다(${show(podLabelsOf(d.obj))}). 이 파드에는 전체 거부만 걸린다`;
 const OBSERVATION_API_DIR = "/run/olive/kubernetes-api";
 const OBSERVATION_ENV = [
   { name: "OLIVE_OBSERVATION_PORT", value: String(OBSERVATION_PORT) },
@@ -5236,6 +5246,8 @@ export function checkAuthor(
     const nps = u.others.filter((d) => d.obj.kind === "NetworkPolicy" && nsOf(d) === t.namespace);
     if (nps.filter((d) => same(d.obj.spec, DENY_ALL_SPEC)).length !== 1) push(u.where, `작성 ns ${t.namespace}에 전체 거부 정책이 하나가 아니다`);
     if (nps.some((d) => (d.obj.spec?.ingress ?? []).length > 0)) push(u.where, `작성 ns ${t.namespace}에 ingress 허용이 있다. 실행기 파드는 듣지 않는다`);
+    for (const d of strayEgress(nps, t.kind)) push(id(d), strayWords(d));
+    for (const d of missedPods(u.olive, t)) push(id(d), missedWords(d));
     const egress = nps.flatMap((d) => d.obj.spec?.egress ?? []);
     const wantEgress = [
       { to: [peer(sup.namespace, { "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": sup.kind })], ports: tcp(SUPERVISOR_PORT) },
@@ -5315,6 +5327,8 @@ function authorTests(base: OliveInput): string[] {
   const cases: [string, (i: OliveInput) => void, string][] = [
     ["터널 문에 모델 API 이름", (i) => { const cm = pick(i, "ConfigMap", "olive-author-egress", "author-egress"); cm.data["envoy.yaml"] = cm.data["envoy.yaml"].replaceAll("codeload.github.com", "api.anthropic.com"); }, "허용 이름"],
     ["실행기 ns에 DNS", (i) => { pick(i, "NetworkPolicy", "olive-author", "executor-to-author").spec.egress.push({ to: [peer("kube-system", { "k8s-app": "kube-dns" })], ports: [{ protocol: "UDP", port: 53 }] }); }, "의 egress가 감독, 출구 프록시의 두 문, 모델 중계가 아니다"],
+    ["바깥 길의 정책이 다른 파드를 고름", (i) => { pick(i, "NetworkPolicy", "olive-author", "executor-to-author").spec.podSelector.matchLabels["app.kubernetes.io/component"] = "supervisor"; }, "실행기 파드의 출구 정책이 아니다"],
+    ["파드의 라벨만 바뀜", (i) => { const s = pick(i, "Deployment", "olive-author", "executor").spec; for (const l of [s.selector.matchLabels, s.template.metadata.labels]) l["app.kubernetes.io/component"] = "worker"; }, "출구 정책이 고르는 라벨이 실행기 파드와 맞지 않는다"],
     ["실행기 ns에 전체 거부 없음", (i) => { pick(i, "NetworkPolicy", "olive-author", "default-deny").spec.policyTypes = ["Ingress"]; }, "전체 거부 정책이 하나가 아니다"],
     ["중계를 다른 ns에 엶", (i) => { pick(i, "NetworkPolicy", "olive-author-relay", "author-relay").spec.ingress[0].from.push({ namespaceSelector: {} }); }, "중계 문서가 표와 다르다: ingress"],
     ["중계에 API 키도 옮김", (i) => { pick(i, "ExternalSecret", "olive-author-relay", "author-relay-credential").spec.data.push({ secretKey: "ANTHROPIC_API_KEY", remoteRef: { key: "ANTHROPIC_API_KEY" } }); }, "중계 문서가 표와 다르다: data"],
@@ -5582,6 +5596,7 @@ function authorTests(base: OliveInput): string[] {
 // 자체 리뷰 실행기(values.yaml reviewer, reviewer-target.yaml). 표는 checkAuthor처럼 차트에서 읽지 않고 글자로 적는다.
 //   - 끈 렌더에는 실행기 ns, 중계 ns, 중계 store가 없다. 작성 출구 프록시의 수신 허용이 켬과 맞는지는 checkAuthor(tunnelOnly)가 본다.
 //   - 실행기 ns의 egress는 감독, 작성 출구 프록시의 터널 문, 자기 중계뿐이다. 작성의 중계로 가는 길이 있으면 이 역할이 Claude 구독으로 모델을 부른다.
+//     길마다 그 정책이 실행기 파드의 egress에 걸리는지도 본다(strayEgress).
 //   - 역할의 메모리 상한은 역할 프로그램이 적은 하한 이상이다. /tmp가 메모리 볼륨이라 모자라면 큰 저장소에서 OOM으로 끝난다.
 //   - 실제 클러스터에서 켜려면 그 줄이 targets.yaml에 있어야 한다(checkAuthor와 같은 이유).
 // 파드의 모양은 olive-executor-split(SPLIT_CONTAINERS·REVIEWER_VOLUMES)이, 작성에만 허용한 완화가 이 파드로 오지 않는지는 policy.ts checkSandbox와
@@ -5640,6 +5655,8 @@ export function checkReviewer(
     const nps = inNs.filter((d) => d.obj.kind === "NetworkPolicy");
     if (nps.filter((d) => same(d.obj.spec, DENY_ALL_SPEC)).length !== 1) push(u.where, `리뷰 ns ${t.namespace}에 전체 거부 정책이 하나가 아니다`);
     if (nps.some((d) => (d.obj.spec?.ingress ?? []).length > 0)) push(u.where, `리뷰 ns ${t.namespace}에 ingress 허용이 있다. 실행기 파드는 듣지 않는다`);
+    for (const d of strayEgress(nps, t.kind)) push(id(d), strayWords(d));
+    for (const d of missedPods(inNs, t)) push(id(d), missedWords(d));
     const olive = (component: string) => ({ "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": component });
     const wantEgress = [
       { to: [peer(sup.namespace, olive(sup.kind))], ports: tcp(SUPERVISOR_PORT) },
@@ -5710,6 +5727,9 @@ function reviewerTests(base: OliveInput): string[] {
     ["역할의 메모리가 하한 아래", (i) => { role(i).resources.limits.memory = "767Mi"; }, ["메모리 상한(\"767Mi\")이", "ResourceQuota limits.memory"]],
     ["작성의 중계로 길을 냄", (i) => egressTo(i, peer("olive-author-relay", { "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": "author-relay" }), 8083), [EGRESS]],
     ["배포본 문으로 길을 냄", (i) => { pick(i, "NetworkPolicy", "olive-reviewer", "executor-to-reviewer").spec.egress[0].ports.push(...tcp(3129)); }, [EGRESS]],
+    ["바깥 길의 정책이 다른 파드를 고름", (i) => { pick(i, "NetworkPolicy", "olive-reviewer", "executor-to-reviewer").spec.podSelector.matchLabels["app.kubernetes.io/component"] = "supervisor"; }, ["실행기 파드의 출구 정책이 아니다"]],
+    ["파드의 라벨만 바뀜", (i) => { const s = pick(i, "Deployment", "olive-reviewer", "executor").spec; for (const l of [s.selector.matchLabels, s.template.metadata.labels]) l["app.kubernetes.io/component"] = "worker"; }, ["출구 정책이 고르는 라벨이 실행기 파드와 맞지 않는다"]],
+    ["감독으로 가는 정책이 Ingress만 봄", (i) => { pick(i, "NetworkPolicy", "olive-reviewer", "executor-to-supervisor").spec.policyTypes = ["Ingress"]; }, ["실행기 파드의 출구 정책이 아니다"]],
     ["작성 출구 프록시가 배포본 문도 엶", (i) => { pick(i, "NetworkPolicy", "olive-author-egress", "author-egress").spec.ingress[1].ports.push(...tcp(3129)); }, ["와 ns olive-reviewer의 3128가 아니다"]],
     ["작성의 중계가 리뷰 ns에도 열림", (i) => { pick(i, "NetworkPolicy", "olive-author-relay", "author-relay").spec.ingress[0].from.push(peer("olive-reviewer", {})); }, ["중계 문서가 표와 다르다: ingress"]],
     ["리뷰 중계에 Claude 토큰", (i) => { pick(i, "ExternalSecret", "olive-reviewer-relay", "reviewer-relay-credential").spec.data[0].remoteRef.key = "CLAUDE_CODE_OAUTH_TOKEN"; }, ["중계 문서가 표와 다르다: data"]],
@@ -5743,7 +5763,11 @@ function reviewerTests(base: OliveInput): string[] {
   const [off, without] = [chart("reviewer", "off", { reviewer: { enabled: false } }), chart("author", "without", {})];
   if (!off.ok || !without.ok || off.out !== without.out) bad.push("ci/reviewer.yaml에서 reviewer.enabled만 끈 렌더가 ci/author.yaml 렌더와 다르다(스위치 밖에 남은 문서나 두 ci 값의 다른 칸)");
   const values = mergeValues(loadValues(readText(`${OLIVE_CHART}/values.yaml`)), loadValues(readText(`${OLIVE_CHART}/ci/reviewer.yaml`)));
-  const revision = [JSON.parse(pick(small, "ConfigMap", "olive-reviewer", "olive-role-profile").data["profile.json"]).revision, reviewerRevision(values)?.value];
+  const text = pick(small, "ConfigMap", "olive-reviewer", "olive-role-profile").data["profile.json"];
+  const hash = createHash("sha256").update(text).digest("hex");
+  const ann = pick(small, "Deployment", "olive-reviewer", "executor").spec.template.metadata.annotations?.["checksum/role-profile"];
+  if (ann !== hash) bad.push(`리뷰 파드의 checksum/role-profile(${show(ann)})이 profile.json의 sha256(${hash})이 아니다. 프로필이 바뀌어도 실행기가 다시 뜨지 않는다`);
+  const revision = [JSON.parse(text).revision, reviewerRevision(values)?.value];
   if (!same(revision, ["ci-profile", "ci-profile"])) bad.push(`리뷰 판이 ci-profile이 아니다: 렌더 ${show(revision[0])}, tools/ci/image-revision.ts reviewerRevision ${show(revision[1])}`);
   for (const [name, overlay, match] of [
     ["no-author", { author: { enabled: false } }, "reviewer.enabled needs author.enabled"],

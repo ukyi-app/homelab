@@ -1,0 +1,364 @@
+# 올리브 작성과 자체 리뷰: 켜고 끄기
+
+작성(`author`, 코드 변경을 만드는 작업자)과 자체 리뷰(`reviewer`, 그 변경을 다른 회사 모델이 한 번 보는 작업자)를 켜고 끄는 순서다. 앞에서부터 한 단계씩 따라 하고, 한 단계의 "바로 볼 것"이 맞을 때만 다음으로 간다.
+
+- **자체 리뷰(3절)는 지금 켤 수 없다.** 올리브 코드에 리뷰를 배정하는 길과 리뷰용 자격이 아직 없다. 3절 첫머리의 조건이 채워지기 전에는 그 절을 시작하지 않는다.
+- **작성도 1절의 조건이 모두 맞아야 시작한다.** 하나라도 모르면 "아니오"로 친다.
+- **진행 중인 대화가 끊긴다.** 켜기 네 단계와 끄기 모두 감독이나 세션 파드가 다시 뜬다. 대화가 없는 때에 한다.
+- **작성의 결과는 보관한 변경 묶음까지다.** 대상 저장소는 시험용 하나(`ukyi-app/homelab-smoke`)이고 PR은 만들지 않는다.
+- 값 하나하나의 뜻과 함정은 `platform/olive/values.yaml` 의 `author`, `reviewer` 주석에 있다. 올리브 자체를 켜고 끄기, 토큰 바꾸기, 자리 풀기는 [olive-prod.md](olive-prod.md), 시험 클러스터의 세션은 [olive-session.md](olive-session.md)다.
+
+표시: **[PR]** 관리자가 검토하고 병합한다. **[Infisical]** 비밀 저장소에 쓴다. **[쓰기]** 클러스터를 바꾼다. 셋 다 관리자가 하고, 병합과 쓰기는 `approvals.md` 에 줄로 남긴다. 표시가 없으면 읽기다.
+
+클러스터: 운영은 `CLUSTER=prod`, kubectl 문맥 `homelab`. 시험 클러스터는 `CLUSTER=vm`, 문맥 `homelab-vm`. `kubectl` 이나 `homelab` 을 부르기 전에 `kubectl config current-context` 로 확인한다.
+
+**PR을 병합할 때마다 반영부터 본다.** 병합 직후의 `Synced` 와 `successfully rolled out` 은 옛 커밋의 것이다. 아래 출력이 `Synced`, `Succeeded` 이고 두 커밋이 모두 병합 커밋(또는 그 뒤의 main)일 때 "바로 볼 것"으로 간다.
+
+```bash
+kubectl -n argocd get application olive -o jsonpath='{.status.sync.status} {.status.sync.revision} {.status.operationState.phase} {.status.operationState.syncResult.revision}{"\n"}'
+```
+
+**아직 실제로 해 보지 않았다.** 6절의 블록은 가짜 `infisical`, `kubectl` 로만 돌려 봤다. 작성을 켜고 끄는 전체 순서도 클러스터에서 해 본 적이 없다. 시험 클러스터에서 먼저 하고, 다르게 된 것이 있으면 이 문서부터 고친다.
+
+## 1. 켜기 전 조건
+
+### 1.1 관리자가 먼저 정할 것
+
+**할 것:** 다섯을 정해 켜는 PR 본문에 적는다.
+
+1. **작성을 켜는 승인.** 올리브를 켠 승인에 들어 있지 않다.
+2. **중계가 쓸 계정 별칭.** 감독과 같은 별칭(`platform/olive/values.yaml` 의 `supervisor.account.name`)이면 새로 발급할 것이 없다. 대신 구독 사용량을 함께 쓴다. 중계만의 별칭은 아직 만들 길이 없다(6.2).
+3. **실행 하나의 토큰 예산**(`author.limits.runTokens`). 도는 동안의 사용량은 감독이 막지 않는다.
+4. **시험 클러스터에 넣을 진짜 자격.** `accountRevision` 이 `vm-fake-` 로 시작하면 가짜 토큰이라 **대화에도 작성에도 답이 오지 않는다.** 이번에 쓸 자격의 승인, 넣는 길(6.2), 새 판 이름, 거둘 때를 정한다. 앞 회차의 승인은 끝났다. 정하기 전에는 시험 클러스터에서 2.1의 대화 확인을 통과할 수 없다.
+5. **한 클러스터에서만 끌 때 우는 경보를 어떻게 할지**(4.4).
+
+하나라도 정하지 못했으면 시작하지 않는다.
+
+### 1.2 이미지와 승인 방식
+
+**할 것:** 아래를 하나씩 확인한다.
+
+1. **올리브 이미지.** 감독, 본체, 작성 이미지가 작성 배정을 담은 **같은 olive 커밋**의 빌드다. 커밋이 달라 검증 명령의 판이 갈리면 작성 결과가 `unverified`(까닭 `commands_changed`)로 끝난다. 그 커밋의 `src/supervisor/roles/policy.ts` 에서 `code_author` 의 대상 이름이 `author` 여야 한다.
+2. **현관(봇) 이미지.** 지금 떠 있는 봇이 저장소 기준(`base_lookup`)에 답하는 판이고, 봇의 변경 기능이 켜져 있으며 정책이 대상 저장소를 허용한다.
+3. **승인 방식.** 봇의 코드가 변경 승인을 관리자의 **이번 메시지 ID나 버튼**에 묶는다. 앞 대화나 인용만으로는 실행되지 않는다는 시험 결과도 있어야 한다. 올리브는 입력의 ID와 출처만 보므로, 본체가 인용 속의 옛 부탁을 이번 부탁으로 잘못 옮기는 것은 막지 못한다.
+
+**바로 볼 것:** 셋에 모두 "예"라고 답하고, 근거로 삼은 커밋과 시험 결과를 켜는 PR 본문에 적었다. 아니면 시작하지 않는다. 기준 조회가 안 되는 채로 켜면 작성 부탁마다 `base_unavailable` 로 끝난다.
+
+### 1.3 앞 대화와 입력 판
+
+**할 것:** `platform/root/values-<클러스터>.yaml` 에서 `frontHistory` 와 `frontInputVersion` 을 본다. 값만 바꾸면 떠 있는 봇은 옛 값으로 돌므로, olive-prod.md 9절 켜기 4번의 봇 로그로 **떠 있는 봇의 값**도 본다. 켠 스위치마다 한 줄이 있고, 줄이 없으면 꺼짐(판 1)이다.
+
+**바로 볼 것:** **`frontHistory: true` 에 `frontInputVersion: 1` 인 조합만 안 된다.** 나머지는 된다.
+
+**이상하면 할 것:** 앞 대화를 끄거나 판을 2로 올린 뒤 다시 온다(olive-prod.md 9절). **렌더와 CI는 금지 조합을 막지 않는다.** 판 1은 앞 대화를 인용 칸에 섞어, 본체가 옛말과 이번 말을 가르지 못한다.
+
+### 1.4 비밀 두 자리 [Infisical]
+
+**할 것:** 2.2 PR을 병합하기 **전에** 둘 다 있어야 한다.
+
+- `/olive/executors/author/EFFECT_SIGNING_KEY`: 작성 실행기만 쓰는 서명 키. 6.1 블록을 `TARGET=author` 로 돌린다. **껐다가 다시 켤 때는 돌리지 않는다.** 있던 키와 보관한 공개 키 파일을 그대로 쓴다.
+- `/bot-accounts/<별칭>/CLAUDE_CODE_OAUTH_TOKEN`: 모델 중계가 쥘 계정의 토큰. 1.1의 2에서 정한 대로 6.2를 따른다.
+
+**바로 볼 것:** 6.1의 마지막 줄이 `서명 키 끝:` 이다. 공개 키 파일은 2.3에서 쓰고 다시 켤 때도 쓰므로 지우지 않는다.
+
+**이상하면 할 것:** 블록이 낸 까닭을 고치고 다시 한다. 비밀이 없는 채로 병합하면 olive Application이 멈춰 **감독과 세션의 새 변경까지** 기다린다. 폴더가 없으면 ClusterSecretStore에서, 키만 없으면 ExternalSecret에서 멈춘다. 이미 떠 있는 대화 파드는 내려가지 않는다. 비밀을 넣으면 풀린다. 첫 동기화는 2.2를 병합한 뒤에 확인한다.
+
+## 2. 작성 켜기
+
+네 단계다. 2.1, 2.2, 2.4는 **PR 하나씩**이고 2.3은 클러스터에서 한다. 앞 단계가 클러스터에 반영된 뒤 다음으로 간다.
+
+### 2.1 이미지 올리기 [PR]
+
+**할 것:** `platform/olive/values.yaml` 에서 넷을 함께 바꾼다: `image.digest`, `session.body.image.digest`, `author.image.digest`, `session.profileRevision`.
+
+시험 클러스터만 켤 때는 감독, 본체, 세션 판을 공용 값에 적지 않는다. `platform/root/values-vm.yaml` 의 `cluster.olive.imageDigests` (`olive`, `body`)와 `profileRevisions.session` 에 적는다. 공용 값을 바꾸면 켜지 않은 클러스터도 다시 뜬다. `author.image.digest` 는 켠 클러스터에만 렌더되므로 공용 값에 적는다. 같은 이미지를 운영에도 올릴 때 이 덮어쓰기를 비운다. 이미 적혀 있던 작성 이미지를 바꿀 때는 `diagnosis.profileRevision` 도 올리고, 시험 클러스터의 `roleProfiles.isolated_reader.revision` 을 같은 값으로 맞춘다.
+
+**바로 볼 것:** 두 명령이 모두 `successfully rolled out` 으로 끝나고, 짧은 대화 한 번에 답이 온다.
+
+```bash
+kubectl -n olive-control rollout status deploy/supervisor --timeout=10m
+kubectl -n olive-session rollout status deploy/session --timeout=10m
+```
+
+**이상하면 할 것:** PR을 되돌린다. 2.2로 가지 않는다. 작성을 모르는 감독은 오류 없이 작성만 꺼진 채 뜨므로, 여기서 멀쩡해 보여도 커밋(1.2의 1)을 다시 본다.
+
+### 2.2 감독과 실행기 [PR]
+
+**할 것:** 한 PR에서 함께 바꾼다. **다른 클러스터가 이미 켜져 있으면 1과 4는 끝나 있다.** 2, 3, 5만 본다.
+
+1. `platform/olive/author-target.yaml` 의 줄을 `targets.yaml` 의 **session 줄 바로 뒤**로 옮기고 `start: true` 로 바꾼다. 원래 파일은 지운다.
+2. `author.limits.runTokens`, `author.relay.account`, `author.relay.image.digest` 를 채운다. 중계 digest는 `platform/sandbox/values.yaml` 의 `task.image` 에서 `@` 뒤의 `sha256:…` 만 옮긴다.
+3. `tools/olive-pki/status.sh` 의 `approved_secrets` 에서 켜는 클러스터에 `olive-author/olive-tls` 를 더한다. 관리자가 승인하는 읽기 목록이다.
+4. 경보 규칙(`platform/observability/stack/vmalert/rules/olive.yaml`, 시험 `tests/olive.test.yaml`)과 CLI 시험(`cli/test/commands/olive.test.ts` 의 대상 목록과 정지 대상 수)을 새 줄에 맞춘다.
+5. `cluster.olive.author: true`. **`authorBodyTools` 는 `false` 그대로 둔다.**
+
+병합한 뒤 관리자 CLI를 `cli/README.md` 머리의 명령으로 다시 설치한다. 옛 CLI는 새 대상을 켜지도 멈추지도 못한다.
+
+**바로 볼 것:** 감독이 `successfully rolled out` 이고, 다음 줄에 `"target":"author"` 가 있고, 나머지 두 줄의 끝이 `SecretSynced` 다. 실행기가 0개인 것은 정상이다.
+
+```bash
+kubectl -n olive-control rollout status deploy/supervisor --timeout=10m
+kubectl -n olive-control get deploy supervisor -o jsonpath='{..env[?(@.name=="OLIVE_TARGETS")].value}{"\n"}'
+kubectl -n olive-author get externalsecret olive-effect-signing-key -o jsonpath='{.status.refreshTime} {.status.conditions[?(@.type=="Ready")].reason}{"\n"}'
+kubectl -n olive-author-relay get externalsecret author-relay-credential -o jsonpath='{.status.refreshTime} {.status.conditions[?(@.type=="Ready")].reason}{"\n"}'
+```
+
+**이상하면 할 것:** 1.4의 폴더와 키 이름을 본다. 감독의 대상 표에 `author` 가 없으면 2.3으로 가지 않는다. 줄부터 넣으면 감독이 93으로 끝난다. 이 확인은 **처음 한 번**에만 맞다. 한 번 동기화된 뒤에는 원본이 사라져도 Application이 Healthy일 수 있고 마지막 값이 남는다. 값을 바꾼 때에는 앞의 시각이 바꾼 뒤인지까지 본다.
+
+### 2.3 실행기 띄우고 등록하기 [쓰기] [Infisical]
+
+**할 것:** 차례를 바꾸지 않는다.
+
+1. `homelab olive start --only author` 로 계획을 보고, `--apply` 를 붙여 켠다. 0은 켜짐, 3은 아직 준비 전(같은 명령을 다시 부른다)이다. 1은 출력의 까닭부터 본다. "켠 적이 있다"는 표식만 남았으면 15분 뒤 경보가 운다.
+2. 6.3 블록을 `TARGET=author OP=add` 로 돌린다. 감독의 대상 표와 진단 등록을 확인하고, 저장소 ID를 읽어 등록표에 줄을 넣고, 동기화까지 본다.
+3. 마지막 줄이 `등록표 끝:` 일 때만 감독을 다시 띄운다. 감독은 등록표를 뜰 때 한 번만 읽는다.
+
+```bash
+kubectl -n olive-control rollout restart deploy/supervisor
+kubectl -n olive-control rollout status deploy/supervisor --timeout=10m
+logs="$(kubectl -n olive-control logs deploy/supervisor -c supervisor)"
+for e in author_tools worker_executors; do grep " $e " <<<"$logs" | tail -1; done
+```
+
+**바로 볼 것:** 둘 다 맞아야 한다. `author_tools` 줄이 `linked=true authorExecutors=1` 이고, **마지막** `worker_executors` 줄의 `missing` 과 `policyMismatch` 에 `executor/code_author/` 가 없다. `linked` 는 등록됐다는 뜻일 뿐이라 실행기가 붙었는지는 뒤의 줄로 본다. 그 줄이 아직 없으면 복원이 끝날 때까지 기다린다.
+
+**이상하면 할 것:** 2.4로 가지 않는다. 감독이 뜨지 않으면 5절의 "감독이 93"을 본다. `missing` 에 있으면 작성 실행기 파드와 로그를, `policyMismatch` 에 있으면 실행기와 감독의 이미지와 프로필 판을 본다.
+
+### 2.4 본체에게 도구 주기 [PR]
+
+**할 것:** `cluster.olive.authorBodyTools: true` 로 바꾸고 세션 판을 올린다(공용 `session.profileRevision`, 시험 클러스터만이면 `profileRevisions.session`). **2.2와 한 PR에 넣지 않는다.** 2.3이 끝나기 전에 켜면 본체가 변경을 맡길 수 있다고 말하고 늘 거절당한다.
+
+**바로 볼 것:** 배포가 끝나고, 출력의 마지막 인자가 `author` 다. 그다음 시험 저장소에 작은 변경 하나를 부탁해 변경 묶음이 보관됐다는 답을 받는다.
+
+```bash
+kubectl -n olive-session rollout status deploy/session --timeout=10m
+kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.containers[?(@.name=="body")].command}{"\n"}'
+```
+
+**이상하면 할 것:** 본체가 81로 끝나면 다섯째 인자를 모르는 이미지다. 이 PR을 되돌리고 2.1의 본체 digest를 본다. 답이 거절이면 감독 로그의 `author_base` 를 본다. 작성이 도는 동안(길면 45분) 진단은 기다린다. 고장이 아니다.
+
+### 2.5 한 클러스터에서만 켰을 때
+
+**할 것:** 켜지 않은 클러스터의 올리브를 켤 때는 `homelab olive start --only <대상> --apply` 로 감독, 진단, 세션을 하나씩 켠다.
+
+**바로 볼 것:** 대상마다 0으로 끝난 뒤 다음 대상으로 간다. **`--apply` 를 빼도 0이 나오지만 아무것도 켜지 않는다.**
+
+**이상하면 할 것:** 3이면 같은 명령을 다시 부르고, 1이면 출력의 까닭부터 본다. `--only` 없이 부르면 "켤 수 없음: 네임스페이스나 Deployment가 없거나…(author)"로 아무것도 켜지 않는다. 고장이 아니라 CLI의 대상 표를 두 클러스터가 함께 쓰기 때문이다.
+
+## 3. 자체 리뷰 켜기
+
+### 3.1 시작해도 되는지
+
+**셋이 모두 채워지기 전에는 3.2로 가지 않는다.** 지금은 1번이 채워지지 않았다.
+
+**할 것:**
+
+1. **올리브 코드.** 올릴 olive 커밋의 `src/supervisor/roles/policy.ts` 에서 `pr_review` 의 대상이 `reviewer` 이고 자격 방식이 비어 있지 않다. 감독이 리뷰 프로그램이 받는 대체 자격을 보낸다. 지금의 공통 대체 자격은 리뷰 프로그램이 `auth_not_subscription` 으로 거절한다.
+2. **봇 이미지.** 중계가 `POST /backend-api/codex/responses` 를 여는 판이다. 모르는 판이면 중계가 뜨지 않는다.
+3. **토큰을 새로 넣는 길.** `CODEX_ACCESS_TOKEN` 은 수명이 짧다. 다 되기 전에 새 값을 넣는 방법과 맡을 사람을 정했다.
+
+**바로 볼 것:** 작성이 2.4까지 끝나 잘 돌고, 위 셋이 모두 "예"다.
+
+**이상하면 할 것:** 켜지 않는다. 배정하는 길 없이 켜면 리뷰는 모두 `no_fixed_target` 으로 보류된다. **로그의 `linked=true` 는 리뷰가 된다는 뜻이 아니다.**
+
+### 3.2 켜기 [Infisical] [PR] [쓰기]
+
+**할 것:** 2.1에서 2.3까지와 같은 차례다. **`author` 와 `authorBodyTools` 는 `true` 그대로 둔다.** 2.2의 "`authorBodyTools` 는 `false`"를 따라 하면 작성이 꺼진다. 다른 것만 적는다.
+
+- 비밀: `/olive/executors/reviewer/EFFECT_SIGNING_KEY` (6.1, `TARGET=reviewer`)와 `/bot-accounts/<별칭>/CODEX_ACCESS_TOKEN`. 뒤의 것을 넣는 블록은 이 문서에 없다. 3.1의 3에서 정한 길로 넣는다. Claude 토큰을 넣지 않는다.
+- 이미지 PR: `reviewer.image.digest` 를 더한다. 다른 올리브 이미지와 같은 커밋이다.
+- 실행기 PR: `reviewer-target.yaml` 의 줄을 `targets.yaml` 의 **author 줄 바로 뒤**로 옮겨 `start: true` 로 바꾸고 원래 파일은 지운다. 함께 채울 것은 `reviewer.relay.account`, `reviewer.relay.image.digest` (작성 중계와 같은 값), 승인 목록 `olive-reviewer/olive-tls`, `cluster.olive.reviewer: true`. 경보와 CLI 시험도 같이 고치고 CLI를 다시 설치한다.
+- 첫 동기화: ns `olive-reviewer` 의 `olive-effect-signing-key`, ns `olive-reviewer-relay` 의 `reviewer-relay-credential`.
+- 등록: `homelab olive start --only reviewer --apply`, 6.3을 `TARGET=reviewer OP=add` 로, 감독 다시 띄우기.
+
+**바로 볼 것:** 따로 셋을 본다. 6.3이 낸 목록에 `reviewer pr_review active=true` 가 있다. 마지막 `worker_executors` 줄의 `missing`, `policyMismatch` 에 `executor/pr_review/` 가 없다. **작은 변경 하나를 부탁해 리뷰 결과가 실제로 왔다.** 등록표에서 줄이 빠져도 앞의 로그는 정상으로 보이므로 셋째가 진짜 확인이다.
+
+**이상하면 할 것:** 4절의 끄기를 `reviewer` 만 한다. 작성은 그대로 둔다.
+
+## 4. 끄기
+
+**자체 리뷰를 켰으면 리뷰를 먼저 끄고, 반영된 것을 본 뒤 작성을 끈다.** 4.1에서 4.4까지를 `reviewer` 로 한 번, `author` 로 한 번 한다. 로그와 목록에서 볼 이름은 작성이 `executor/code_author/`, 리뷰가 `executor/pr_review/` 다.
+
+올리브 전체를 먼저 내리지 않는다. 딸린 리소스가 추적 없이 남을 수 있다.
+
+### 4.1 새 부탁 멈추기 [PR]
+
+**할 것:** 먼저 4.2의 첫 명령에서 `대기 0` 을 본다. 대기가 있으면 본체가 그 부탁에 답할 때까지 기다린다. **배정되지 않은 부탁은 본체만 거둘 수 있고 CLI로는 풀 수 없다.** 그다음 `cluster.olive.authorBodyTools: false` 로 바꾸고 세션 판을 올린다. 리뷰만 끌 때도 먼저 한다. 새 작성이 새 리뷰를 부르기 때문이다. 리뷰를 다 끈 뒤 2.4로 다시 켠다. 둘 다 끌 때는 이 단계를 한 번만 한다.
+
+**바로 볼 것:** 2.4의 두 명령에서 배포가 끝나고, 마지막 인자가 `author` 가 아니라 `65532` 다.
+
+**이상하면 할 것:** 옛 세션 파드가 남아 있으면 새 부탁이 더 들어온다. 배포가 끝날 때까지 4.2로 가지 않는다.
+
+### 4.2 대기와 점유가 0인지 보기
+
+**할 것:** 이 차례로 부른다. 대기 중인 부탁은 목록을 본 직후에도 시작할 수 있어 **대기를 먼저** 본다.
+
+```bash
+homelab olive status --apply
+homelab olive release --apply --verbose
+```
+
+**바로 볼 것:** 첫 명령의 감독 줄이 `대기 0` 이다. 대기에는 진단 같은 다른 부탁도 함께 들어간다. 둘째 명령이 0으로 끝나고 "목록이 잘렸다"는 줄이 없으며, **실행과 점유 관측 양쪽에** 끄려는 역할의 이름이 없다. 다른 역할의 실행은 있어도 된다.
+
+**이상하면 할 것:** 끝날 때까지 기다렸다가 둘 다 다시 부른다. 실행이나 점유가 스스로 풀리지 않으면 olive-prod.md 7절로 푼다. **`대기` 만 남고 실행과 점유가 0이면 그 절로 풀 수 없다.** 배정되지 않은 부탁이 남은 것이고, 까닭은 감독 로그의 `assign_held` 줄에 있을 수 있다. 등록표와 실행기를 그대로 두고 여기서 멈춘다. 어떻게 할지는 관리자가 정한다. 상관없는 진단의 결과를 버려서 0을 만들지 않는다. 명령이 실패했거나 목록이 잘렸으면 0으로 치지 않는다. **남은 채로 등록표 줄이나 실행기를 없애면 끝을 확인할 길이 사라져 진단까지 막히고, 점유 관측은 CLI로 풀 수 없게 된다.**
+
+### 4.3 등록표에서 줄 빼기 [Infisical] [쓰기]
+
+**할 것:** 차례를 바꾸지 않는다.
+
+1. 6.3 블록을 `OP=remove` 로 돌린다. `active` 를 `false` 로 바꾸는 것으로는 안 된다. 줄을 뺀다.
+2. 마지막 줄이 `등록표 끝:` 일 때만 2.3의 명령으로 감독을 다시 띄운다.
+3. 4.2를 **한 번 더** 한다. 두 조회 사이에 시작한 실행을 여기서 잡는다.
+
+**바로 볼 것:** 6.3이 낸 목록에 그 대상이 없고, 다시 뜬 감독이 정상이고, 4.2가 다시 0이다. 작성을 끌 때는 `author_tools` 줄도 `authorExecutors=0` 이다. 이 숫자는 활성 줄만 세므로 줄을 뺐다는 증거는 6.3의 목록이다.
+
+**이상하면 할 것:** 블록이 중간에 멈췄으면 같은 명령을 다시 돌린다. **확인 전에는 감독을 다시 띄우지 않는다.** 옛 등록표를 읽고 뜨면 4.4에서 대상이 빠질 때 감독이 93으로 끝난다. 3번에서 새 점유가 보이면 실행기를 내리지 않는다. `OP=add` 로 줄을 되돌리고 감독을 다시 띄운 뒤 실행이 끝나는 것부터 확인한다.
+
+### 4.4 대상 끄기 [PR]
+
+**할 것:** `cluster.olive.<대상>: false` 로 바꾸고, 그 클러스터의 `approved_secrets` 에서 `olive-<대상>/olive-tls` 를 뺀다. 나머지는 다른 클러스터가 아직 쓰는지에 따라 다르다.
+
+- **다른 클러스터가 아직 켜져 있으면** `targets.yaml` 의 줄, 경보 규칙, CLI 시험을 그대로 둔다. CLI도 다시 설치하지 않는다.
+- **마지막 클러스터면** 같은 PR에서 `targets.yaml` 의 줄을 원래 파일(`<대상>-target.yaml`, `start: false`)로 되돌리고, 경보 규칙과 CLI 시험도 되돌린다. 원래 파일을 살리지 않으면 다음에 켤 때 렌더가 멈춘다. **배포가 사라진 것을 본 뒤** CLI를 다시 설치한다. 먼저 설치하면 아직 있는 실행기를 멈출 수 없다.
+
+**바로 볼 것:** 첫 명령에 실행기가 없고, 둘째 명령이 정상으로 끝나고, 짧은 대화에 답이 온다.
+
+```bash
+kubectl -n olive-author get deploy
+kubectl -n olive-control rollout status deploy/supervisor --timeout=10m
+```
+
+리뷰를 끌 때는 첫 명령의 ns를 `olive-reviewer` 로 바꾼다.
+
+**이상하면 할 것:** 감독이 93이면 5절. 네임스페이스와 저장 공간(PVC)은 일부러 남긴다. 지우지 않는다. 남은 Secret은 `tools/secret-gone.sh --cluster <클러스터> olive-<대상>/olive-tls olive-<대상>/olive-effect-signing-key olive-<대상>-relay/<대상>-relay-credential` 로 본다(이 대상으로는 해 보지 않았다). 0과 `결과: 모두 없음` 만 없어진 것이고, 3은 남음, 11은 모름이다. 한 클러스터에서만 껐으면 켠 적이 있다는 표식이 남아 **15분 뒤 `OliveDownWhileEnabled` 가 운다.** 표식을 지우는 CLI 명령은 없다. 그 경보를 어떻게 할지 끄기 전에 정한다. 올리브를 켤 때는 2.5처럼 한다. 서명 키의 원본(Infisical)과 공개 키 파일은 다시 켤 때 쓰므로 둔다.
+
+## 5. 막혔을 때
+
+**감독이 93으로 끝난다.** 등록표를 거절했다. `kubectl -n olive-control logs deploy/supervisor -c supervisor --previous` 에서 까닭을 본다. `unknown_target` 은 감독이 모르는 대상의 줄이 있다는 뜻이다. 켜는 중이면 2.2가 반영되기 전에 줄을 넣은 것이고, 끄는 중이면 줄이 남았거나 옛 등록표를 읽은 것이다. 어느 쪽이든 6.3을 `OP=remove` 로 돌리고(이미 빠졌으면 동기화만 한다), 끝난 것을 본 뒤 감독을 다시 띄운다. 비활성 줄도 같은 까닭으로 거절된다. **`unknown_target` 이 아닌 까닭이면 줄부터 빼지 않는다.** 뜻은 olive-session.md 4절을 본다.
+
+**감독이 91로 끝난다.** 환경 변수를 거절했다. 로그에 변수 이름이 나온다. 2.2에서 채운 값을 본다.
+
+**olive Application이 멈춰 있다.** 새 비밀이 없는 것이 흔한 까닭이다. 1.4와 2.2의 확인을 다시 한다. 감독과 세션의 새 변경도 함께 기다린다.
+
+**작성이 `base_unavailable` 로 거절된다.** 현관이 저장소 기준을 주지 못했거나, 답한 저장소의 번호가 부탁과 다르다. 앞의 것은 감독 로그 `author_base` 줄의 `why` 에 까닭이 있고, 뒤의 것은 그 줄이 없을 수 있다. 1.2의 2와 대상 저장소를 본다. `kind=unknown why=disconnected` 는 현관과의 연결이 끊긴 것이라 연결부터 본다.
+
+**모델 호출이 모두 403이다.** 중계의 `author.relay.model` 이 올리브의 작성 프로그램이 쓰는 모델(`src/author/claude.ts`)과 다르다.
+
+**작성이 끊겼는데 경보가 없다.** `olive-worker.yaml` 의 경보는 진단만 본다. 작성은 2.3의 `worker_executors` 줄과 4.2의 두 명령으로 직접 본다.
+
+**작업자 자리가 풀리지 않는다.** olive-prod.md 7절. 실행기를 지우는 것으로 풀지 않는다.
+
+**급히 멈춰야 한다 [쓰기].** 운영은 olive-prod.md 5절 첫머리의 블록을 돌려 `운영 정지 끝` 을 본다. 시험 클러스터는 그 블록이 거절하므로, 문맥을 확인하고 `homelab olive stop on --apply` 와 `homelab olive stop verify` 를 차례로 부른다. **둘 다 0일 때만 멈춘 것이다.** 3은 파드가 아직 끝나는 중이니 다시 부른다. 작성 실행기는 2.2 뒤에 CLI를 다시 설치했을 때만 함께 멈춘다. 모델 중계 파드는 남고, 봇 작업자의 `sandbox` 에도 새 파드가 뜨지 못한다.
+
+## 6. 명령 블록
+
+한 번에 하나씩, 저장소 최상위 폴더에서 돌린다. 첫 줄의 `<…>` 를 채운다. 채우지 않으면 아무것도 하지 않고 멈춘다. 먼저 `infisical login` (사람 계정)을 하고, **같은 기기에서 다른 `infisical` 명령이 돌고 있지 않은지** 본다. 블록이 CLI의 백업 폴더를 잠그기 때문이다. 비밀 값은 화면, 명령줄, 파일에 남지 않는다.
+
+프로젝트 ID는 운영이 `HOMELAB_INFISICAL_PROJECT_ID`, 시험 클러스터가 `HOMELAB_DEV_PROJECT_ID` 다. `OLIVE_PUB_DIR` 은 공개 키를 둘 **저장소 밖**의 폴더다. 미리 만든다. 파일 이름에 클러스터가 들어가므로 두 클러스터가 같은 폴더를 써도 된다.
+
+### 6.1 서명 키 넣기 [Infisical]
+
+있는 키는 덮어쓰지 않는다. **키가 들어갔는지 모르거나 공개 키 파일을 잃었으면 짝을 확인할 길이 없다.** 등록표에 그 대상의 줄이 없을 때만, 관리자가 콘솔에서 그 키를 지우고 파일도 지운 뒤 다시 돌린다.
+
+```bash
+CLUSTER='<prod 또는 vm>' TARGET='<author 또는 reviewer>' bash -euo pipefail <<'EOF'
+set +x +a; unset key pub
+die() { echo "$1. 멈춘다"; exit 1; }
+case "$CLUSTER" in
+  prod) env=prod; pid="${HOMELAB_INFISICAL_PROJECT_ID:-}" ;;
+  vm) env=dev; pid="${HOMELAB_DEV_PROJECT_ID:-}" ;;
+  *) die "CLUSTER는 prod나 vm이다" ;;
+esac
+[[ "$pid" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ ]] || die "${CLUSTER}의 Infisical 프로젝트 ID가 없거나 꼴이 다르다"
+case "$TARGET" in author|reviewer) ;; *) die "TARGET은 author나 reviewer다" ;; esac
+out="${OLIVE_PUB_DIR:?공개 키를 둘 폴더(저장소 밖)를 정한다}/$CLUSTER-$TARGET.b64u"; p="/olive/executors/$TARGET"
+[ -d "$OLIVE_PUB_DIR" ] && [ ! -e "$out" ] || die "폴더가 없거나 $out 파일이 이미 있다. 쓰지 않았다"
+b=~/.infisical/secrets-backup; [ ! -L "$b" ] || die "$b 자리가 링크다"
+mkdir -p "$b"; chmod 0500 "$b"
+[ -z "$(ls -A "$b")" ] || die "$b 폴더에 남은 파일이 있다. 안의 파일을 지우고 다시 한다"
+if touch "$b/.probe" 2>/dev/null; then rm -f "$b/.probe"; die "백업 폴더가 쓰기 가능하다"; fi
+trap '[ -z "$(ls -A "$b")" ] || echo "Infisical 백업 파일이 생겼다. 지운다: $b"' EXIT
+infisical secrets folders create --env "$env" --projectId "$pid" --path /olive/executors --name "$TARGET" </dev/null >/dev/null 2>&1 || echo "폴더를 만들지 못했다(이미 있으면 정상)"
+have="$(infisical secrets --env "$env" --projectId "$pid" --path "$p" --silent -o json --include-imports=false --expand=false --secret-overriding=false </dev/null | jq -r '(. // [])[].secretKey')" || die "$p 폴더를 읽지 못했다. 쓰지 않았다"
+! grep -qx EFFECT_SIGNING_KEY <<<"$have" || die "$p 자리에 키가 이미 있다. 덮어쓰지 않았다"
+key="$(openssl genpkey -algorithm ed25519)"
+pub="$(printf '%s\n' "$key" | openssl pkey -pubout -outform DER | tail -c 32 | basenc --base64url | tr -d '=')"
+[[ "$pub" =~ ^[A-Za-z0-9_-]{43}$ ]] || die "공개 키가 43자가 아니다. 쓰지 않았다"
+(set -C; printf '%s\n' "$pub" >"$out") || die "공개 키 파일을 만들지 못했다. 키를 넣지 않았다"
+printf '%s\n' "$key" | infisical secrets set --env "$env" --projectId "$pid" --path "$p" --type shared --silent 'EFFECT_SIGNING_KEY=@/dev/stdin' >/dev/null || die "키가 들어갔는지 모른다. $out 파일로 등록하지 않는다. 6.1 머리의 정리를 한다"
+unset key
+echo "서명 키 끝: $CLUSTER $p, 공개 키 파일 $out"
+EOF
+```
+
+### 6.2 작성 중계의 토큰 [Infisical]
+
+**감독과 같은 별칭이면 할 것이 없다.** 그 자리의 토큰을 중계도 읽는다. 나중에 olive-prod.md 4절로 그 토큰을 바꾸면 중계도 새 값을 받아야 하므로, 2.2의 `author-relay-credential` 동기화 시각이 바꾼 뒤인지까지 본다. 그 절은 운영의 그 별칭에만 쓴다. **그 절의 발급 단계도 토큰을 화면에 남긴다.** 넣은 뒤 발급한 터미널의 스크롤을 지우고 닫는다.
+
+**중계만의 별칭은 아직 만들 길이 없다. 길이 생기기 전에는 하지 않는다.** 여기서 멈추고 1.1의 2를 다시 정한다. **`claude setup-token` 을 직접 띄우지 않는다.** 발급된 토큰이 터미널 화면과 스크롤에 남는다. 화면을 가리고 발급받는 명령은 `homelab bot account add` 하나인데(`cli/src/core/input.ts`), 봇의 계정 자리와 봇 DB 기록까지 쓰므로 이 용도로 부르지 않는다. 시험 클러스터에 진짜 토큰을 넣는 것도 같은 까닭으로, 넣는 길을 정하기 전에는 하지 않는다.
+
+### 6.3 등록표 줄 넣기와 빼기 [Infisical] [쓰기]
+
+**등록표는 한 번에 한 사람만 고친다.** 다른 기기와 콘솔도 포함한다. 블록이 쓰기 직전에 다시 읽어 견주지만, 그 뒤의 짧은 틈까지 막지는 못한다.
+
+`OP` 는 `add` 나 `remove` 다. **중간에 멈췄거나 결과를 모르면 같은 명령을 다시 돌린다.** 이미 들어갔거나 이미 빠진 줄이면 쓰지 않고 동기화만 확인한다.
+
+```bash
+CLUSTER='<prod 또는 vm>' TARGET='<author 또는 reviewer>' OP='<add 또는 remove>' bash -euo pipefail <<'EOF'
+set +x +a; unset cur new now pub
+die() { echo "$1. 멈춘다"; exit 1; }
+case "$CLUSTER" in
+  prod) ctx=homelab; env=prod; pid="${HOMELAB_INFISICAL_PROJECT_ID:-}" ;;
+  vm) ctx=homelab-vm; env=dev; pid="${HOMELAB_DEV_PROJECT_ID:-}" ;;
+  *) die "CLUSTER는 prod나 vm이다" ;;
+esac
+[[ "$pid" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ ]] || die "${CLUSTER}의 Infisical 프로젝트 ID가 없거나 꼴이 다르다"
+case "$TARGET" in author) role=code_author ;; reviewer) role=pr_review ;; *) die "TARGET은 author나 reviewer다" ;; esac
+case "$OP" in add|remove) ;; *) die "OP는 add나 remove다" ;; esac
+[ "$(kubectl config current-context)" = "$ctx" ] || die "kubectl 문맥이 다르다(기대 $ctx)"
+k() { kubectl --context "$ctx" "$@" </dev/null; }
+b=~/.infisical/secrets-backup; [ ! -L "$b" ] || die "$b 자리가 링크다"
+mkdir -p "$b"; chmod 0500 "$b"
+[ -z "$(ls -A "$b")" ] || die "$b 폴더에 남은 파일이 있다. 안의 파일을 지우고 다시 한다"
+if touch "$b/.probe" 2>/dev/null; then rm -f "$b/.probe"; die "백업 폴더가 쓰기 가능하다"; fi
+trap '[ -z "$(ls -A "$b")" ] || echo "Infisical 백업 파일이 생겼다. 지운다: $b"' EXIT
+getreg() { infisical secrets --env "$env" --projectId "$pid" --path /olive/supervisor --silent -o json --include-imports=false --expand=false --secret-overriding=false </dev/null \
+  | jq -er '[(. // [])[] | select(.secretKey == "EXECUTOR_REGISTRY") | .secretValue] | if length == 1 then .[0] else error("등록표가 하나가 아니다") end'; }
+cur="$(getreg)" || die "등록표를 읽지 못했다. 쓰지 않았다"
+jq -e --arg e "$CLUSTER" '.environment == $e and (.revision | type == "number" and . >= 1 and . == floor and . < 9007199254740991) and (.executors | type == "array")' <<<"$cur" >/dev/null || die "등록표의 환경이나 꼴이 예상과 다르다. 쓰지 않았다"
+mine="$(jq -c --arg t "$TARGET" '[.executors[] | select(.target == $t)]' <<<"$cur")"; new=
+if [ "$OP" = add ]; then
+  k -n olive-control rollout status deploy/supervisor --timeout=10m >/dev/null || die "감독의 배포가 끝나지 않았다. 쓰지 않았다"
+  k -n olive-control get deploy supervisor -o jsonpath='{..env[?(@.name=="OLIVE_TARGETS")].value}' | jq -e --arg t "$TARGET" 'any(.[]; .target == $t)' >/dev/null || die "감독의 대상 표에 $TARGET 줄이 없다. 2.2부터 본다. 쓰지 않았다"
+  jq -e 'any(.executors[]; .role == "diagnosis" and .active)' <<<"$cur" >/dev/null || die "활성 진단 줄이 없다. 진단이 없으면 작성이 이어지지 않는다. 쓰지 않았다"
+  pub="$(cat "${OLIVE_PUB_DIR:?공개 키를 둔 폴더(6.1)를 정한다}/$CLUSTER-$TARGET.b64u")" || die "공개 키 파일을 읽지 못했다. 쓰지 않았다"
+  [[ "$pub" =~ ^[A-Za-z0-9_-]{43}$ ]] && [ "$(basenc --base64url -d <<<"$pub=" | basenc --base64url | tr -d '=')" = "$pub" ] || die "공개 키가 6.1이 낸 꼴이 아니다. 쓰지 않았다"
+  logs="$(k -n "olive-$TARGET" logs deploy/executor -c executor)" || die "실행기 로그를 읽지 못했다. 쓰지 않았다"
+  line="$(grep -m1 'store_opened storage=' <<<"$logs" || true)"; id="${line##*storage=}"
+  [[ "$id" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ ]] || die "저장소 ID를 읽지 못했다. 쓰지 않았다"
+  row="$(jq -nc --arg t "$TARGET" --arg r "$role" --arg s "$id" --arg k "$pub" '{target: $t, role: $r, instance: $t, storage: $s, public_key: $k, active: true}')"
+  if jq -e --argjson r "$row" '. == [$r]' <<<"$mine" >/dev/null; then echo "같은 줄이 이미 있다. 동기화만 확인한다"
+  elif [ "$mine" != '[]' ]; then die "$TARGET 줄이 이미 있는데 내용이 다르다. 쓰지 않았다"
+  else new="$(jq -c --argjson r "$row" '.revision += 1 | .executors += [$r]' <<<"$cur")"
+    jq -e '[.executors[].public_key] | length == (unique | length)' <<<"$new" >/dev/null || die "다른 줄이 같은 공개 키를 쓴다. 쓰지 않았다"
+  fi
+elif [ "$mine" = '[]' ]; then echo "$TARGET 줄이 이미 빠져 있다. 동기화만 확인한다"
+else new="$(jq -c --arg t "$TARGET" '.revision += 1 | .executors |= map(select(.target != $t))' <<<"$cur")"
+fi
+if [ -n "$new" ]; then
+  now="$(getreg)" && [ "$now" = "$cur" ] || die "그사이 등록표가 바뀌었거나 읽지 못했다. 쓰지 않았다. 누가 고쳤는지 보고 처음부터 다시 한다"
+  printf '%s' "$new" | infisical secrets set --env "$env" --projectId "$pid" --path /olive/supervisor --type shared --silent 'EXECUTOR_REGISTRY=@/dev/stdin' >/dev/null || die "쓰기가 끝났는지 모른다. 감독을 다시 띄우지 말고 같은 명령을 다시 돌린다"
+  now="$(getreg)" && [ "$(jq -cS . <<<"$now")" = "$(jq -cS . <<<"$new")" ] || die "다시 읽은 등록표가 쓴 것과 다르다. 감독을 다시 띄우지 말고 누가 고쳤는지 본다"
+fi
+jq -r '"판 \(.revision)", (.executors[] | "  - \(.target) \(.role) active=\(.active)")' <<<"${new:-$cur}"
+changed="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; sleep 2
+k -n olive-control annotate externalsecret olive-registry force-sync="$(date +%s)" --overwrite >/dev/null
+for _ in $(seq 1 24); do
+  st="$(k -n olive-control get externalsecret olive-registry -o jsonpath='{.status.refreshTime} {.status.conditions[?(@.type=="Ready")].reason}')"
+  # 이미 동기화된 상태라 사유만 보면 옛 값을 새 값으로 착각한다. 요청한 뒤의 시각인지도 본다
+  [ "${st##* }" = SecretSynced ] && [[ "${st%% *}" > "$changed" ]] && { echo "등록표 끝: $CLUSTER $TARGET $OP"; exit 0; }
+  sleep 5
+done
+die "동기화를 확인하지 못했다. 감독을 다시 띄우지 말고 같은 명령을 다시 돌린다"
+EOF
+```

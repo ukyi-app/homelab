@@ -2,6 +2,7 @@
 # digest와 계정은 가짜다. 주소, 포트, 모델은 적지 않아 values.yaml의 실제 값이 렌더된다.
 reviewer:
   enabled: true
+  profileRevision: ""
   image:
     digest: sha256:8888888888888888888888888888888888888888888888888888888888888888
   relay:
