@@ -1576,13 +1576,20 @@ true
 {{- end }}
 
 {{/*
-감독의 진단 메모와 지난 일 찾기 env(values.yaml memo.keep·search). 받는 값: root. 둘 다 끔이면 빈 결과다. 진단 없이 보관만 켜면 새로 담을 것이 없으므로 멈춘다.
-남은 메모를 지우는 purge는 진단이 꺼져 있어도 낸다. 찾기는 감독이 세션 대상과 실제 현관이 모두 있을 때만 이어 주므로(없으면 오류 없이 지나친다) 둘 다 본다.
+감독의 진단 메모와 지난 일 찾기 env(values.yaml memo.keep·search). 받는 값: root. 둘 다 끔이면 빈 결과다. 진단이나 세션 대상 없이 보관만 켜면 새로 담을 것이 없으므로 멈춘다
+(진단은 본체의 세션만 맡긴다). 남은 메모를 지우는 purge는 진단이 꺼져 있어도 낸다. 담기와 지우기는 감독이 복원을 마친 뒤에만 돌고 복원의 첫 단계가 현관의 답을
+기다리므로, 실제 현관과 시험 현관 대역이 모두 없으면 멈춘다(감독은 오류 없이 뜬 채 둘 다 하지 않는다). 찾기는 감독이 세션 대상과 실제 현관이 모두 있을 때만 이어 주므로(없으면 오류 없이 지나친다) 둘 다 본다.
 */}}
 {{- define "olive.memo.supervisorEnv" -}}
 {{- $m := .Values.memo -}}
 {{- if and (eq $m.keep "on") (not .Values.diagnosis.enabled) -}}
 {{- fail "memo.keep on needs diagnosis.enabled (only finished diagnoses leave memos; use purge to delete the remaining ones)" -}}
+{{- end -}}
+{{- if and (eq $m.keep "on") (not .Values.session.supervisorTarget) -}}
+{{- fail "memo.keep on needs session.supervisorTarget (only the main session asks for diagnoses, so nothing new would be kept)" -}}
+{{- end -}}
+{{- if and (ne $m.keep "off") (not (or .Values.frontDoor.live .Values.supervisor.test.frontDoor)) -}}
+{{- fail (printf "memo.keep %s needs frontDoor.live or supervisor.test.frontDoor (without a front door the supervisor never finishes its restore, so it neither keeps nor deletes memos)" $m.keep) -}}
 {{- end -}}
 {{- if and $m.search (not (and .Values.session.supervisorTarget .Values.frontDoor.live)) -}}
 {{- fail "memo.search needs session.supervisorTarget and frontDoor.live (without either one the supervisor starts but never links the tool)" -}}

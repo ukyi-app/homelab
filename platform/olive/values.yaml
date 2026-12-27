@@ -886,7 +886,9 @@ reader:
 # 진단 메모 보관과 지난 일 찾기. 셋 다 끄면 감독 env와 본체 인자에 아무것도 없다. 켜고 끄는 차례와 볼 기록은 docs/runbooks-public/olive-prod.md 12절이다.
 # 여기를 켜면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts memoTests)가 기본값을 본다. 이 env와 인자를 읽는 이미지인지는 CI가 보지 않는다.
 #   keep: 끝난 진단의 메모를 부탁받은 때부터 30일 남긴다(감독 env OLIVE_MEMO_KEEP). root는 클러스터 값 cluster.olive.memoKeep이 "off"가 아닐 때만 넘긴다.
-#     "on": 담는다. diagnosis.enabled가 꺼져 있으면 렌더가 멈춘다. "purge": 담지 않고 남은 메모를 모두 지운다. 진단이 꺼져 있어도 받는다.
+#     "on": 담는다. diagnosis.enabled나 session.supervisorTarget이 꺼져 있으면 렌더가 멈춘다. "purge": 담지 않고 남은 메모를 모두 지운다. 진단이 꺼져 있어도 받는다.
+#     둘 다 frontDoor.live와 supervisor.test.frontDoor가 모두 꺼져 있으면 렌더가 멈춘다. 감독은 현관이 답해야 복원을 마치고, 담기와 지우기는 그 뒤에만 돈다.
+#     함정: 현관을 끄면 "off"에서도 기한이 지난 메모가 지워지지 않는다. 현관을 끄기 전에 "purge"로 비운다.
 #     "off": 담지 않는다. 이미 담긴 메모는 저마다의 기한까지 남는다.
 #     메모는 장부 볼륨(supervisor.ledger.size)의 결과 폴더에 있다. 상한은 하나에 16384바이트, 모두 1000개로 약 16MiB다(ukyi-app/olive src/supervisor/memos/memos.ts).
 #     함정: 따옴표를 빼면 on과 off가 참과 거짓이 되어 스키마가 거절한다.

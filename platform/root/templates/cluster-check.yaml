@@ -371,18 +371,23 @@ digest와 판의 꼴은 값을 받는 차트의 values.schema.json이 본다. */
 {{- end }}
 {{- /* 진단 메모와 지난 일 찾기. templates/olive.yaml이 memoSearch·memoBodyTools를 참·거짓으로만 읽어 bool만 받는다.
   - memoKeep은 따옴표를 붙인 "off"·"on"·"purge"다. 따옴표 없는 off와 on은 Helm이 거짓과 참으로 읽는다. 감독은 그 밖의 값이면 91로 끝난다.
+  - "on"은 진단과 세션 대상이 켜져 있을 때만 받는다. 감독은 진단을 맡기는 도구를 본체의 세션에만 잇는다.
   - "purge"는 진단이 꺼져 있어도 받는다. 진단을 끈 뒤에 남은 메모를 지우는 길이다.
+  - "on"과 "purge"는 현관(실제나 시험 대역)이 있어야 한다. 감독은 현관의 정지 기록을 받아야 복원을 마치고, 담기와 지우기는 그 뒤에만 돈다. 없으면 오류 없이 뜬 채 둘 다 하지 않는다.
   - memoSearch는 세션 대상과 실제 현관이 있을 때만 켠다. 둘 가운데 하나라도 없으면 감독은 오류 없이 도구를 잇지 않는다.
   - memoSearch는 memoKeep 없이도 받는다. 그때 감독은 장애 색인만 찾고 메모의 물음에는 보관하지 않는다고 답한다. 묶으면 메모를 지우는 동안 찾기도 꺼야 한다. */}}
 {{- $memoKeep := dig "olive" "memoKeep" "off" $cluster }}
 {{- if not (and (kindIs "string" $memoKeep) (has $memoKeep (list "off" "on" "purge"))) }}
 {{- fail (printf "cluster.olive.memoKeep은 따옴표를 붙인 \"off\", \"on\", \"purge\" 가운데 하나다(지금 %v, %s). 감독은 그 밖의 값이면 91로 끝난다" $memoKeep (kindOf $memoKeep)) }}
 {{- end }}
-{{- if and (eq $memoKeep "on") (not $diagnosis) }}
-{{- fail "cluster.olive.memoKeep \"on\"은 cluster.olive.diagnosis가 true일 때만 켠다. 담는 것은 끝난 진단의 메모뿐이다. 남은 메모를 지우려면 \"purge\"를 쓴다" }}
+{{- if and (eq $memoKeep "on") (not (and $diagnosis $sessionTarget)) }}
+{{- fail (printf "cluster.olive.memoKeep \"on\"은 cluster.olive.diagnosis·sessionTarget이 모두 true일 때만 켠다(지금 %v, %v). 담는 것은 끝난 진단의 메모뿐이고, 진단은 본체의 세션만 맡긴다. 남은 메모를 지우려면 \"purge\"를 쓴다" $diagnosis $sessionTarget) }}
 {{- end }}
 {{- if and (eq $memoKeep "purge") (not $oliveOn) }}
 {{- fail "cluster.olive.memoKeep \"purge\"는 cluster.olive.enabled가 true일 때만 쓴다. 메모를 지우는 것은 감독이다" }}
+{{- end }}
+{{- if and (ne $memoKeep "off") (not (or $frontDoor $testFrontDoor)) }}
+{{- fail (printf "cluster.olive.memoKeep %q 값은 cluster.olive.frontDoor나 test.frontDoor가 true일 때만 쓴다. 현관이 없으면 감독이 복원을 마치지 못해 메모를 담지도 지우지도 않는다" $memoKeep) }}
 {{- end }}
 {{- $memoSearch := dig "olive" "memoSearch" false $cluster }}
 {{- if not (kindIs "bool" $memoSearch) }}

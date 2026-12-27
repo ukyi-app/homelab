@@ -3022,7 +3022,7 @@ const OLIVE_SWITCHES: Record<string, { off: unknown; needs: string[] }> = {
   frontHistoryReplies: { off: false, needs: ["frontHistory"] },
   alertThreads: { off: "off", needs: ["frontDoor"] },
   frontInputVersion: { off: 1, needs: ["frontDoor"] },
-  memoKeep: { off: "off", needs: ["diagnosis"] },
+  memoKeep: { off: "off", needs: ["diagnosis", "sessionTarget", "frontDoor"] },
   memoSearch: { off: false, needs: ["sessionTarget", "frontDoor"] },
   memoBodyTools: { off: false, needs: ["memoSearch"] },
 };
@@ -6710,6 +6710,8 @@ function memoTests(base: OliveInput): string[] {
   const dir = tempDir("olive-memo");
   for (const [name, overlay, match] of [
     ["keep-no-diagnosis", { diagnosis: { enabled: false }, memo: { keep: "on" } }, "memo.keep on needs diagnosis.enabled"],
+    ["keep-no-session", { memo: { keep: "on" } }, "memo.keep on needs session.supervisorTarget"],
+    ["purge-no-front-door", { diagnosis: { enabled: false }, memo: { keep: "purge" } }, "memo.keep purge needs frontDoor.live or supervisor.test.frontDoor"],
     ["keep-unquoted", { memo: { keep: true } }, "/memo/keep"],
     ["keep-unknown", { memo: { keep: "yes" } }, "/memo/keep"],
     ["search-no-session", { memo: { search: true } }, "memo.search needs session.supervisorTarget and frontDoor.live"],
@@ -6727,7 +6729,10 @@ function memoTests(base: OliveInput): string[] {
   for (const c of clusterNames()) {
     const all = oliveAllOn(c);
     for (const [name, olive, match] of [
-      ["keep-no-diagnosis", { ...oliveOff("diagnosis"), memoKeep: "on" }, 'cluster.olive.memoKeep "on"은 cluster.olive.diagnosis가 true일 때만 켠다'],
+      ["keep-no-diagnosis", { ...oliveOff("diagnosis"), memoKeep: "on" }, 'cluster.olive.memoKeep "on"은 cluster.olive.diagnosis·sessionTarget이 모두 true일 때만 켠다(지금 false, true)'],
+      ["keep-no-session", { ...oliveOff("sessionTarget"), memoKeep: "on" }, 'cluster.olive.memoKeep "on"은 cluster.olive.diagnosis·sessionTarget이 모두 true일 때만 켠다(지금 true, false)'],
+      ["keep-no-front-door", { ...oliveOff("frontDoor"), memoKeep: "on" }, 'cluster.olive.memoKeep "on" 값은 cluster.olive.frontDoor나 test.frontDoor가 true일 때만 쓴다'],
+      ["purge-no-front-door", { ...oliveOff("frontDoor"), memoKeep: "purge" }, 'cluster.olive.memoKeep "purge" 값은 cluster.olive.frontDoor나 test.frontDoor가 true일 때만 쓴다'],
       ["purge-no-olive", { ...oliveOff("enabled"), memoKeep: "purge" }, 'cluster.olive.memoKeep "purge"는 cluster.olive.enabled가 true일 때만 쓴다'],
       ["keep-unquoted", { memoKeep: false }, 'cluster.olive.memoKeep은 따옴표를 붙인 "off", "on", "purge" 가운데 하나다(지금 false, bool)'],
       ["keep-unknown", { memoKeep: "yes" }, 'cluster.olive.memoKeep은 따옴표를 붙인 "off", "on", "purge" 가운데 하나다(지금 yes, string)'],
@@ -6742,6 +6747,8 @@ function memoTests(base: OliveInput): string[] {
     }
     for (const [name, off, over, wantCommand, wantEnv] of [
       ["진단을 끈 채 purge만", ["diagnosis", "memoSearch"], { workerExecutors: false, memoKeep: "purge" }, command, { OLIVE_MEMO_KEEP: "purge" }],
+      // 시험 현관 대역은 시험 클러스터에서만, 진단 없이만 켠다.
+      ...(c === "vm" ? [["실제 현관과 진단을 끄고 시험 현관 대역으로 purge만", ["diagnosis", "frontDoor"], { workerExecutors: false, test: { jobs: true, frontDoor: true }, memoKeep: "purge" }, command, { OLIVE_MEMO_KEEP: "purge" }]] : []),
       ["보관만", ["author", "reader", "memoSearch"], {}, command, { OLIVE_MEMO_KEEP: "on" }],
       ["보관 없이 감독의 찾기만", ["author", "reader", "memoKeep", "memoBodyTools"], {}, command, { OLIVE_SEARCH_MEMORY: "on" }],
       ["다른 본체 도구와 함께 모두", [], {}, [...command, "publish", "reading", "pull-review", "search-memory"], { OLIVE_MEMO_KEEP: "on", OLIVE_SEARCH_MEMORY: "on" }],
