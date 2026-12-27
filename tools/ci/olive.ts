@@ -6548,13 +6548,17 @@ function readerTests(base: OliveInput): string[] {
 
 // 값 파일이 작성, 리뷰, 읽기를 켠 뒤에도 이 묶음의 바탕(authorOffBase)이 서는지. 값 파일의 지금 상태에 기대지 않게 두 클러스터를 켠 값으로 덮고 시작한다.
 // 끈 렌더는 켜기 전과 같아야 하고, 고정 셸 읽기 실행기는 그 프로필이 있는 시험 클러스터에만 남아야 한다. base는 authorOffBase의 결과다.
+// 값 파일은 감독에 계정을 더 붙이고 격리 읽기의 차례까지 적은 것으로 본다. 견주는 쪽은 그 차례만 비운 것이라, 끄면서 계정이나 다른 차례까지 지우면 다르다고 나온다.
 function readerOffTests(base: OliveInput): string[] {
   const bad: string[] = [];
-  const on = (workerExecutors: unknown): RootOverlay => ({ cluster: { olive: { workerExecutors, reader: true, readerAssign: true, readerRunTokens: 200000, readerBodyTools: true, author: true, authorBodyTools: true, reviewer: true, ...Object.fromEntries(Object.keys(REVIEW_SWITCHES_OFF).map((k) => [k, true])), reviewerRunTokens: 100000, pullReviewRunTokens: 100000 } } });
+  const accounts = (isolated_reader: string[]) => ({ extraAccounts: [{ name: "ci-reader-account", revision: "ci-reader-1" }], accountOrders: { orchestrator: ["claude-olive"], diagnosis: ["claude-olive"], isolated_reader } });
+  const before = authorOffBase(base, Object.fromEntries(clusterNames().map((c) => [c, { cluster: { olive: accounts([]) } }])));
+  if (typeof before === "string") return [`계정을 더 붙인 값 파일에서 시작한 ${before}`];
+  const on = (workerExecutors: unknown): RootOverlay => ({ cluster: { olive: { ...accounts(["ci-reader-account"]), workerExecutors, reader: true, readerAssign: true, readerRunTokens: 200000, readerBodyTools: true, author: true, authorBodyTools: true, reviewer: true, ...Object.fromEntries(Object.keys(REVIEW_SWITCHES_OFF).map((k) => [k, true])), reviewerRunTokens: 100000, pullReviewRunTokens: 100000 } } });
   const off = authorOffBase(base, { prod: on(["diagnosis", "reader"]), vm: on(true) });
   if (typeof off === "string") return [`작성, 리뷰, 읽기를 켠 값 파일에서 시작한 ${off}`];
   for (const variant of [REAL, FORCED]) {
-    if (!same(off.deployed[variant], base.deployed[variant])) bad.push(`읽기를 켠 값 파일에서 시작한 끈 렌더(${variant})가 켜기 전과 다르다`);
+    if (!same(off.deployed[variant], before.deployed[variant])) bad.push(`읽기를 켠 값 파일에서 시작한 끈 렌더(${variant})가 켜기 전과 다르다`);
     for (const [c, want] of [["prod", 0], ["vm", 1]] as const) {
       const got = off.deployed[variant].filter((d) => sourceOf(d.origin).cluster === c && d.obj.kind === "Deployment" && nsOf(d) === "olive-reader").length;
       if (got !== want) bad.push(`읽기를 켠 값 파일에서 시작한 끈 렌더(${variant}): ${c}의 읽기 실행기가 ${got}개다(기대 ${want})`);
@@ -7216,13 +7220,15 @@ const forcedOptions = (declaring: string[], olive: Record<string, unknown> = {})
 const REVIEW_SWITCHES_OFF = { reviewerAssign: false, reviewerBodyTools: false, pullReview: false, pullReviewAssign: false, pullReviewBodyTools: false };
 const AUTHOR_OFF = { author: false, authorBodyTools: false, reviewer: false, ...REVIEW_SWITCHES_OFF, reader: false, readerAssign: false, readerBodyTools: false };
 // 읽기를 끄면 그 실행기는 roleProfiles의 고정 프로그램으로 돌아간다. 그 칸이 없는 클러스터가 목록에 reader를 두면 빈 프로필에서 렌더가 멈추므로 목록에서도 뺀다.
-// 칸이 있는 클러스터(시험 클러스터의 고정 셸)는 그대로 둔다. on은 시험용이다: 값 파일 위에 얹어 그 값 파일이 읽기를 켠 것으로 본다.
+// 칸이 있는 클러스터(시험 클러스터의 고정 셸)는 그대로 둔다. 격리 읽기의 계정 차례(accountOrders.isolated_reader)는 읽기를 켠 채로만 렌더되므로 함께 비운다.
+// 실제 값의 렌더(oliveInput)는 비우지 않아, 읽기를 끄고 차례를 남긴 값 파일은 거기서 멈춘다. on은 시험용이다: 값 파일 위에 얹어 그 값 파일이 읽기를 켠 것으로 본다.
 function readerOffBase(on: Record<string, RootOverlay> = {}): Record<string, RootOverlay> {
   return Object.fromEntries(clusterNames().map((c) => {
     const olive = getPath(mergeValues(loadValues(readText(`platform/root/values-${c}.yaml`)), on[c] ?? {}), "cluster.olive");
     const ids = olive?.workerExecutors;
     const drop = Array.isArray(ids) && ids.includes("reader") && !olive.roleProfiles?.isolated_reader;
-    return [c, mergeValues(on[c] ?? {}, { cluster: { olive: { ...AUTHOR_OFF, ...(drop ? { workerExecutors: ids.filter((id) => id !== "reader") } : {}) } } })];
+    const order = olive?.accountOrders?.isolated_reader?.length > 0 ? { accountOrders: { isolated_reader: [] } } : {};
+    return [c, mergeValues(on[c] ?? {}, { cluster: { olive: { ...AUTHOR_OFF, ...order, ...(drop ? { workerExecutors: ids.filter((id) => id !== "reader") } : {}) } } })];
   }));
 }
 const authorOffReal = (on?: Record<string, RootOverlay>): RenderOptions => ({ rootOverlay: { cluster: { olive: AUTHOR_OFF } }, clusterBase: readerOffBase(on) });
