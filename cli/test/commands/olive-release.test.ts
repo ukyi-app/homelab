@@ -178,6 +178,26 @@ describe("--apply 목록: 읽기만 한다", () => {
     expect(body.split("\n").filter((l) => l.includes(EXECUTOR))).toEqual([`  실행기 ID: ${EXECUTOR}(닫은 뒤 확정 멈춤을 쓰면 --executor에 그대로)`]);
   });
 
+  test("닫기를 안내하는 줄은 접수 여부와 상관없이 늦게 온 결과를 잃는다고 한 번 말한다", async () => {
+    const LOST = "(닫으면 늦게 온 결과를 잃음)";
+    const RESET = "그 실행기 저장소를 비우고 작업자 파드를 새로 띄운 뒤";
+    const rows: [Parameters<typeof run>[0], string[]][] = [
+      [{ state: "unknown_running", next: "close_unconfirmed", accepted: true }, [`  다음: 작업자 파드를 바꾼 뒤 실패로 닫는다${LOST}`]],
+      [{ state: "unknown_running", next: "close_unconfirmed", accepted: false }, [`  다음: 작업자 파드를 바꾼 뒤 실패로 닫는다${LOST}`]],
+      [{ state: "stopping", next: "close_unconfirmed" }, [`  다음: 작업자 파드를 바꾼 뒤 실패로 닫는다${LOST}`]],
+      [{ state: "checking", next: "abandon_result", stopReceiptId: STOP }, [`  실행기가 영영 돌아오지 않으면: ${RESET} --store-reset으로 닫는다${LOST}`]],
+      [{ state: "ready_result", next: "wait_cleanup" }, [`  실행기가 영영 돌아오지 않으면: ${RESET} 닫는다${LOST}`]],
+      [{ state: "failed_stopped", next: "close_store_reset" }, [`  다음: 기다려도 풀리지 않는다(확정 결과를 장부 사실로 정할 수 없다). ${RESET} 닫는다${LOST}`]],
+      // 닫기를 안내하지 않는 줄.
+      [{ state: "cleanup_pending", next: "wait_cleanup" }, []],
+      [{ state: "running", next: "none" }, []],
+    ];
+    for (const [o, lines] of rows) {
+      const r = await cli(["--apply"], [...supervisor(), rule(HOLDS_EXEC, holdsLine([run(o)]))]);
+      expect([o.state, o.accepted, r.code, r.json.body.split("\n").filter((l: string) => l.includes("늦게 온 결과"))]).toEqual([o.state, o.accepted, 0, lines]);
+    }
+  });
+
   test("자리가 없으면 한 줄, --verbose는 실행기 ID·시각을 더한다", async () => {
     const empty = await cli(["--apply"], [...supervisor(), rule(HOLDS_EXEC, holdsLine([], [], true))]);
     expect([empty.code, empty.json.body]).toEqual([0, `자리 풀기: 자리를 쥔 실행 없음. 작업자 자리 사용 가능: 예\n${TARGET}`]);
@@ -543,7 +563,7 @@ describe("쓰기 진입점의 종료 코드 옮기기", () => {
 
   test("결과 포기의 outcome_unknown·report_pending은 기다림과 저장소 비움 닫기를 안내한다", async () => {
     const runs = [run({ state: "checking", next: "abandon_result", stopReceiptId: STOP })];
-    for (const [name, next] of [["outcome_unknown", "--store-reset"], ["report_pending", "결과 검사가 그 보고를 판정하기를 기다린 뒤"]] as const) {
+    for (const [name, next] of [["outcome_unknown", "--store-reset으로 닫는다(닫으면 늦게 온 결과를 잃음)"], ["report_pending", "결과 검사가 그 보고를 판정하기를 기다린 뒤"]] as const) {
       const r = await cli([RUN, "--apply", "--abandon-result", "no_answer"], [...supervisor(), rule(HOLDS_EXEC, holdsLine(runs)), rule(ABANDON_EXEC("no_answer"), refusedLine(`ledger_refused:${name}`))]);
       expect([name, r.code]).toEqual([name, 1]);
       expect(r.json.body).toContain(`(ledger_refused:${name})`);

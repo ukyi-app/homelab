@@ -1,7 +1,7 @@
 // 입력 값 검증. 셸·파일·API로 넘기는 값은 줄바꿈(CR·LF)과 NUL을 먼저 거부하고 값 전체를 형식과 맞춘다.
 // 함정: 줄 단위 검사(grep -q, 앵커 없는 정규식)는 여러 줄 중 한 줄만 맞아도 통과한다.
 // 그래서 fullMatch는 정규식을 ^(?:...)$로 다시 감싸고 m 플래그를 버린다.
-import type { BotMethod } from "./command";
+import type { BotMethod, OliveRunState } from "./command";
 import { jsonStringify } from "./intrinsics";
 import { oliveTargets } from "./olive-targets";
 
@@ -121,6 +121,36 @@ function supervisorPlace(pod: string): string {
   return `감독 파드 ${ns === undefined ? pod : `${ns}/${pod}`}`;
 }
 export const supervisorTarget = (context: string, pod: string): string => contextTarget(context, supervisorPlace(pod));
+
+// 자리 목록(holds)의 말과 이름. homelab olive release와 homelab olive watch가 함께 쓰는 말이다. watch가 달리 적는 단계는 olive-watch.ts의 phase에 있다.
+export const OLIVE_STATE_WORD: Record<OliveRunState, string> = {
+  queued: "자리를 받기 전",
+  preparing: "준비 중",
+  running: "도는 중",
+  stopping: "멈추는 중이고 종료를 확인하지 못함",
+  checking: "종료는 확인됐고 결과를 기다림",
+  ready_result: "결과를 받았고 정리를 기다림",
+  finalized: "끝남",
+  not_started: "시작하지 않음으로 닫힘",
+  failed_stopped: "실패로 끝났고 정리를 기다림",
+  unknown_running: "끝났는지 모름",
+  cleanup_pending: "정리를 기다림",
+};
+export const OLIVE_HOLD_WORD: Record<string, string> = { outside_ledger: "장부에 없는 실행을 실행기가 쥐고 있었다", ended_in_ledger: "장부에서 끝난 실행의 시작 영수증이 늦게 왔다" };
+// 감독 시계 epoch ms를 사람이 읽는 시각으로. 홈랩의 시간대(KST)로 적는다.
+// 함정: 안전 정수라도 Date 범위(±8.64e15) 밖이면 toISOString이 던진다. 그런 값(사람이 넣은 --same-pod, 감독이 실은 시각)은 epoch ms 그대로 보인다.
+export const oliveTime = (ms: number) => {
+  const d = new Date(ms + 9 * 3_600_000);
+  return Number.isNaN(d.getTime()) ? `${ms}(epoch ms, 날짜로 나타낼 수 없음)` : `${d.toISOString().slice(0, 19).replace("T", " ")} KST`;
+};
+export const oliveShortId = (id: string) => id.slice(0, 8);
+// executor/<역할>/<인스턴스>/<저장소 ID>(olive 계약 principal). 대상 목록의 kind executor 줄과 인스턴스·역할이 같아야 한다.
+export function oliveWorkerTarget(executorId: string): { id: string; role: string; namespace: string; deployment: string } | null {
+  const m = /^executor\/([a-z_]+)\/([a-z0-9][a-z0-9-]{0,62})\/[a-z0-9][a-z0-9-]{0,62}$/.exec(executorId);
+  if (m === null || m[1] === "session") return null;
+  const t = oliveTargets().find((x) => x.kind === "executor" && x.id === m[2] && x.role === m[1]);
+  return t === undefined ? null : { id: t.id, role: m[1] as string, namespace: t.namespace, deployment: t.deployment };
+}
 
 // 계정 명령(homelab olive account)의 대상 줄. 문맥 이름은 사람이 정한 글자라 이메일이 들 수 있고, 그러면 이름 전체를 가린다.
 // @ 뒤에 점이 있으면 이메일로 본다(kubernetes-admin@kubernetes 같은 흔한 문맥 이름은 가리지 않는다).
