@@ -628,8 +628,8 @@ diagnosis:
   enabled: false
   image:
     repository: ghcr.io/ukyi-app/olive-diagnosis
-    digest: sha256:055f99c7a63af655014f9ad19122e2c99f31e0b086808e251edb23366159c603
-  profileRevision: diagnosis-5
+    digest: sha256:8c59ee89b51774eac22c5e60602e8fdd1ce4adeab8dc6c2fd2b63cdc70184c5f
+  profileRevision: diagnosis-6
   limits:
     programMs: 300000
     assignDeadlineMs: 420000

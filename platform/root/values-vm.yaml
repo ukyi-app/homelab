@@ -164,10 +164,10 @@ cluster:
     imageDigests:
       olive: ""
       body: ""
-      diagnosis: ""
+      diagnosis: "sha256:055f99c7a63af655014f9ad19122e2c99f31e0b086808e251edb23366159c603"
     profileRevisions:
       session: ""
-      diagnosis: ""
+      diagnosis: diagnosis-5
     roleImages:
       diagnosis:
         repository: docker.io/library/debian
