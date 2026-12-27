@@ -166,7 +166,7 @@ cluster:
       body: "sha256:5a4c6c50b97cdc13a7cd852dadc63a9c717c7d395603c50c90fbfbba4fd0dbdf"
       diagnosis: "sha256:055f99c7a63af655014f9ad19122e2c99f31e0b086808e251edb23366159c603"
     profileRevisions:
-      session: session-10
+      session: session-12
       diagnosis: diagnosis-5
     roleImages:
       diagnosis:
