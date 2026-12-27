@@ -88,6 +88,7 @@ tests:
               instance: host
             exp_annotations:
               summary: 노드 host 메모리 사용률이 15분 넘게 90%를 넘는다(MemAvailable 기준)
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/node-memory.md
 
   - name: NodeFilesystemAlmostFull은 읽기 전용과 tmpfs를 빼고 본다
     interval: 1m
