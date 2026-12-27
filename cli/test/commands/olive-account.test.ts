@@ -15,6 +15,7 @@ const TARGET = `대상: 문맥 homelab, 감독 파드 olive-control/${POD}`;
 const CANARY = "canary-raw-output-7f3a";
 const LIST = "homelab olive account list --apply";
 const RECORD_ONLY = "기록만 하는 역할(계정은 계산한 값, 직접 고른 계정을 실행에는 반영하지 않는다)";
+const MAY_KEEP = "  본체는 쓰던 계정이 멀쩡하면 그 계정을 이어 쓸 수 있다";
 const NOT_SWITCHING = "지금 감독은 직접 고른 계정을 기록만 하고 실행에는 반영하지 않는다";
 
 const json = (x: unknown): Resp => ({ stdout: JSON.stringify(x) });
@@ -233,6 +234,7 @@ describe("olive account 보기", () => {
       "역할마다 다음 실행에 쓸 계정",
       "  본체: claude-work(구독)",
       "  진단: claude-work(구독)",
+      MAY_KEEP,
       RECORD_ONLY,
       "  조사: claude-work(구독)",
       "  코드 작성: claude-work(구독)",
@@ -251,7 +253,7 @@ describe("olive account 보기", () => {
   test("v2: 역할이 모두 같으면 한 묶음이고, 모두 기록만 할 때만 감독 전체를 그렇게 말한다", async () => {
     const both = (switching: boolean) => ["orchestrator", "code_author"].map((name) => seat(name, { next: ref("claude-work"), idle: null, switching }));
     const rows = ["  본체: claude-work(구독)", "  코드 작성: claude-work(구독)"];
-    for (const [switching, lines] of [[true, ["역할마다 다음 실행에 쓸 계정", ...rows]], [false, ["역할마다 고를 차례인 계정(계산한 값)", ...rows, NOT_SWITCHING]]] as const) {
+    for (const [switching, lines] of [[true, ["역할마다 다음 실행에 쓸 계정", ...rows, MAY_KEEP]], [false, ["역할마다 고를 차례인 계정(계산한 값)", ...rows, NOT_SWITCHING]]] as const) {
       const r = await run(["list"], ["accounts"], line(accountsV2(both(switching))));
       expect(r.json.body.split("\n").slice(2, 2 + lines.length + 1)).toEqual([...lines, TARGET]);
     }
@@ -315,7 +317,7 @@ describe("olive account 쓰기", () => {
   test("고르기: 언제부터 쓰고 언제 돌아가는지, 되돌리는 명령을 말하고 한 번만 부른다", async () => {
     const r = await run(USE, USE_WORDS, line(picked()));
     expect([r.code, r.json.status]).toEqual([0, "done"]);
-    expect(r.json.body).toStartWith(`본체 계정으로 claude-sub(구독)을 골라 적었다\n${MAIN_LATER}\n2026-12-28 10:00 KST가 지나면 자동 순서로 돌아간다\n`);
+    expect(r.json.body).toStartWith(`본체 계정으로 claude-sub(구독)을 골라 적었다\n${MAIN_LATER}\n2026-12-28 10:00 KST가 지나면 자동 순서로 돌아간다\n그때까지 새 대화가 열리지 않으면 고른 계정은 쓰이지 않는다\n`);
     expect(r.json.body).toContain(TARGET);
     expect(r.json.next).toBe("지금 되돌리려면: homelab olive account auto main --apply");
     expect(execs(r)).toEqual([[...ENTRY, ...USE_WORDS]]);
@@ -334,7 +336,7 @@ describe("olive account 쓰기", () => {
     const resume = (outcome: string, name: string, word: string, switching: boolean): Case => [["resume", "claude-sub", word], ["account-resume", "claude-sub", name], action(outcome, { ...ref("claude-sub"), seat: name, switching })];
     const cases: [Case, string[]][] = [
       [auto("pick_cleared", "orchestrator", "main", true), [MAIN_LATER, MAY_STAY]],
-      [auto("nothing_to_clear", "orchestrator", "main", true), [MAIN_LATER, MAY_STAY]],
+      [auto("nothing_to_clear", "orchestrator", "main", true), []],
       [auto("pick_cleared", "orchestrator", "main", false), [NOT_SWITCHING]],
       [auto("nothing_to_clear", "orchestrator", "main", false), []],
       [auto("pick_cleared", "diagnosis", "diagnosis", true), [NEXT]],

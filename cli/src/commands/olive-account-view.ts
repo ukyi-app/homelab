@@ -120,6 +120,8 @@ export function listed(list: OliveAccounts, only: string | null): Outcome {
     if (rows.length > 0) lines.push(title, ...rows.map((row) => `  ${role(row.seat)}: ${seatWords(row, list.at)}`));
   };
   group("역할마다 다음 실행에 쓸 계정", shown.filter((row) => row.switching));
+  // 감독의 목록은 본체가 쓰던 계정을 이어 쓰는 규칙을 세지 않는다(olive src/supervisor/accounts/account-judge.md).
+  if (list.switching === null && shown.some((row) => row.seat === "orchestrator" && row.switching)) lines.push("  본체는 쓰던 계정이 멀쩡하면 그 계정을 이어 쓸 수 있다");
   group(recordOnly ? "역할마다 고를 차례인 계정(계산한 값)" : RECORD_ONLY_ROLES, shown.filter((row) => !row.switching));
   if (unused.length > 0) lines.push(`정해 둔 계정이 없는 역할: ${unused.map((row) => role(row.seat)).join(", ")}`);
   if (recordOnly) lines.push(NOT_SWITCHING);
@@ -192,7 +194,7 @@ export function planned(call: OliveAccountCall): Pick<Outcome, "head" | "lines">
 export function written(call: OliveAccountWriteCall, answer: OliveAccountAnswer): Outcome {
   const details = [`감독의 답: outcome=${answer.outcome} effect=${answer.effect ?? "none"} until=${answer.until === null ? "none" : atMs(answer.until)} switching=${answer.switching}`];
   const done = (label: string, head: string, lines: string[], next: string | null): Outcome => ({ status: "done", label, head, lines, details, next });
-  const nothing = (head: string, lines: string[] = []) => done("바꾼 것 없음", `${head}. 바꾼 것은 없다`, lines, LIST);
+  const nothing = (head: string) => done("바꾼 것 없음", `${head}. 바꾼 것은 없다`, [], LIST);
   const mainSwitches = answer.switching && "seat" in call && call.seat === "orchestrator";
   switch (call.command) {
     case "account-use": {
@@ -201,14 +203,12 @@ export function written(call: OliveAccountWriteCall, answer: OliveAccountAnswer)
       const lines = [used ? (mainSwitches ? MAIN_LATER : `다음 실행부터 쓴다. ${KEEPS_RUNNING}`) : answer.switching ? "주의: 그 계정은 지금 한도 등으로 막혀 있어 쓸 수 없다. 그동안은 자동 순서를 따르고, 거절당해 기다리는 역할이면 계속 기다린다" : NOT_SWITCHING];
       if (blocked && !answer.switching) lines.push("주의: 그 계정은 지금 한도 등으로 막혀 있다");
       if (answer.until !== null) lines.push(used ? `${at(answer.until)}가 지나면 자동 순서로 돌아간다` : `고른 것은 ${at(answer.until)}에 끝난다`);
+      if (used && mainSwitches) lines.push("그때까지 새 대화가 열리지 않으면 고른 계정은 쓰이지 않는다");
       return done("적음", `${role(call.seat)} 계정으로 ${named(call)}을 골라 적었다`, lines, `지금 되돌리려면: ${auto(call.seat)}`);
     }
-    case "account-auto": {
-      // 지울 것이 없었어도 감독은 본체의 다음 새 대화를 차례의 맨 앞부터 다시 고른다(olive ledger.md의 sessionSeqAtAccountAuto).
-      const main = mainSwitches ? [MAIN_LATER, MAIN_MAY_STAY] : null;
-      if (answer.outcome === "nothing_to_clear") return nothing(`${role(call.seat)}에는 직접 고른 계정이 없다`, main ?? []);
-      return done("되돌림", `${role(call.seat)}에 직접 고른 계정을 지웠다`, main ?? [answer.switching ? `다음 실행부터 자동 순서를 따른다. ${KEEPS_RUNNING}` : NOT_SWITCHING], null);
-    }
+    case "account-auto":
+      if (answer.outcome === "nothing_to_clear") return nothing(`${role(call.seat)}에는 직접 고른 계정이 없다`);
+      return done("되돌림", `${role(call.seat)}에 직접 고른 계정을 지웠다`, mainSwitches ? [MAIN_LATER, MAIN_MAY_STAY] : [answer.switching ? `다음 실행부터 자동 순서를 따른다. ${KEEPS_RUNNING}` : NOT_SWITCHING], null);
     case "account-unlock":
       if (answer.outcome === "nothing_to_unlock") return nothing(`${call.account}의 구독은 잠겨 있지 않다`);
       return done("풀음", `${call.account}의 구독 잠금을 풀었다`, ["다음에 그 계정을 쓰는 일에서 또 인증에 실패하면 다시 잠긴다", UNLOCK_LIMITS], LIST);
