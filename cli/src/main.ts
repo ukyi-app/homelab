@@ -201,7 +201,7 @@ async function main(argv: string[]): Promise<number> {
   }
   emit(result, json);
   if (cmd.kind === "delegate" && result.exitCode !== undefined) return result.exitCode;
-  return EXIT[result.status];
+  return (result.status === "failed" ? result.error?.code : undefined) ?? EXIT[result.status];
 }
 
 // process.exit()를 부르지 않는다. 파이프·느린 소비자로 낸 출력이 비워지기 전에 끝나 잘린다(Bun 1.4.3 실측: 4MB 중 64KB만 도착).

@@ -1,4 +1,4 @@
-// Infisical 어댑터. 사람의 infisical login을 쓴다. 프로젝트 homelab, 환경 prod(설계 C.6).
+// Infisical 어댑터. 사람의 infisical login을 쓴다. 프로젝트 homelab, 환경 prod(설계 C.6). 다른 자리(PLACES)는 homelab olive token add만 고른다.
 // 값은 메모리에서 Secret으로만 다룬다. 출력·argv·파일에 두지 않는다. argv는 여기서만 만든다.
 //
 // 실측(infisical 0.45.21, 로컬 가짜 API 서버):
@@ -16,6 +16,12 @@ import { MIN_SECRET, Secret, revealSecret } from "./secret";
 
 export const INFISICAL_ENV = "prod";
 export const PROJECT_ENV = "HOMELAB_INFISICAL_PROJECT_ID";
+// 클러스터마다의 자리. 시험 클러스터는 프로젝트와 환경이 모두 다르다(docs/runbooks-public/olive-author.md 6절의 CLUSTER와 같은 짝).
+export type InfisicalPlace = { env: string; projectEnv: string; project: string };
+export const PLACES: Record<"prod" | "vm", InfisicalPlace> = {
+  prod: { env: INFISICAL_ENV, projectEnv: PROJECT_ENV, project: "homelab" },
+  vm: { env: "dev", projectEnv: "HOMELAB_DEV_PROJECT_ID", project: "homelab-dev" },
+};
 // /apps/<앱>, /apps/<앱>/postgres 같은 폴더 경로.
 const FOLDER = /\/[a-z0-9]([a-z0-9-]*[a-z0-9])?(\/[a-z0-9]([a-z0-9-]*[a-z0-9])?)*/;
 
@@ -75,30 +81,31 @@ function sessionChecked(exec: Exec): Exec {
 // 프로젝트 ID 정하기. lead 결정: 환경변수, 없고 tty면 한 번 묻기, 아니면 실패 + 다음 행동. 값은 저장소에 두지 않는다.
 export type ProjectSource = { env: Record<string, string | undefined>; isTTY: boolean; ask: (q: string) => string | null };
 
-export function projectResolver(src: ProjectSource): { id: () => string; status: () => "ok" | "missing" | "invalid" } {
+export function projectResolver(src: ProjectSource, place: InfisicalPlace = PLACES.prod): { id: () => string; status: () => "ok" | "missing" | "invalid" } {
+  const name = place.projectEnv;
   let cached: string | undefined;
   // 한 실행에 한 번만 묻는다. 답이 틀려도 다시 묻지 않고 같은 실패를 낸다(단계마다 다시 물으면 사람이 같은 값을 거듭 친다).
   let answer: string | undefined;
   let asked = false;
   return {
     status() {
-      const v = src.env[PROJECT_ENV];
+      const v = src.env[name];
       if (v === undefined || v === "") return "missing";
       return fullMatch(PROJECT_ID, v) ? "ok" : "invalid";
     },
     id() {
       if (cached) return cached;
-      let v = src.env[PROJECT_ENV];
+      let v = src.env[name];
       if ((v === undefined || v === "") && src.isTTY) {
         if (!asked) {
           asked = true;
           // 값은 CLI가 저장하지 않는다(설계 C.7 자체 상태 저장소 없음). 매번 묻지 않게 하는 길은 사람의 셸 설정이다.
-          answer = src.ask(`매번 묻지 않게 하려면 셸 설정에 export ${PROJECT_ENV}=<ID>를 둔다\nInfisical homelab project ID: `) ?? undefined;
+          answer = src.ask(`매번 묻지 않게 하려면 셸 설정에 export ${name}=<ID>를 둔다\nInfisical ${place.project} project ID: `) ?? undefined;
         }
         v = answer;
       }
-      if (v === undefined || v === "") throw new CliError(`${PROJECT_ENV}가 없다`, `export ${PROJECT_ENV}=<homelab project ID> 뒤 다시 실행한다`);
-      if (!fullMatch(PROJECT_ID, v)) throw new CliError(`${PROJECT_ENV} 형식이 아니다(UUID)`, `${PROJECT_ENV}를 Infisical 프로젝트 설정의 ID로 고친다`);
+      if (v === undefined || v === "") throw new CliError(`${name}가 없다`, `export ${name}=<${place.project} project ID> 뒤 다시 실행한다`);
+      if (!fullMatch(PROJECT_ID, v)) throw new CliError(`${name} 형식이 아니다(UUID)`, `${name}를 Infisical 프로젝트 설정의 ID로 고친다`);
       cached = v;
       return v;
     },
@@ -113,18 +120,18 @@ function checkKey(key: string): void {
   if (!fullMatch(SECRET_KEY, key)) throw new Error("Infisical 키 이름 형식이 아니다");
 }
 
-function base(project: string, path: string): string[] {
-  return ["--path", path, "--env", INFISICAL_ENV, "--projectId", project, "--silent"];
+function base(project: string, path: string, env: string): string[] {
+  return ["--path", path, "--env", env, "--projectId", project, "--silent"];
 }
 
 // argv 꼴. 시험 장치(cli/test/harness.ts)도 이 함수로 스텁 규칙을 만들어 어댑터와 어긋나지 않게 한다.
 export const argvFor = {
   session: () => ["infisical", "profile", "list"],
-  list: (project: string, path: string) => ["infisical", "secrets", ...base(project, path), "-o", "json", "--include-imports=false", "--expand=false", "--secret-overriding=false"],
-  set: (project: string, path: string) => ["infisical", "secrets", "set", "--file", "/dev/stdin", ...base(project, path), "--type", "shared"],
-  remove: (project: string, path: string, key: string) => ["infisical", "secrets", "delete", key, ...base(project, path), "--type", "shared"],
-  folders: (project: string, parent: string) => ["infisical", "secrets", "folders", "get", "--path", parent, "--env", INFISICAL_ENV, "--projectId", project, "-o", "json", "--silent"],
-  createFolder: (project: string, parent: string, name: string) => ["infisical", "secrets", "folders", "create", "--name", name, "--path", parent, "--env", INFISICAL_ENV, "--projectId", project, "--silent"],
+  list: (project: string, path: string, env = INFISICAL_ENV) => ["infisical", "secrets", ...base(project, path, env), "-o", "json", "--include-imports=false", "--expand=false", "--secret-overriding=false"],
+  set: (project: string, path: string, env = INFISICAL_ENV) => ["infisical", "secrets", "set", "--file", "/dev/stdin", ...base(project, path, env), "--type", "shared"],
+  remove: (project: string, path: string, key: string, env = INFISICAL_ENV) => ["infisical", "secrets", "delete", key, ...base(project, path, env), "--type", "shared"],
+  folders: (project: string, parent: string, env = INFISICAL_ENV) => ["infisical", "secrets", "folders", "get", "--path", parent, "--env", env, "--projectId", project, "-o", "json", "--silent"],
+  createFolder: (project: string, parent: string, name: string, env = INFISICAL_ENV) => ["infisical", "secrets", "folders", "create", "--name", name, "--path", parent, "--env", env, "--projectId", project, "--silent"],
 };
 
 // /apps/x/postgres → [["/", "apps"], ["/apps", "x"], ["/apps/x", "postgres"]]. 바깥부터 만든다.
@@ -135,8 +142,8 @@ function folderPieces(path: string): [string, string][] {
 
 // 폴더 목록 JSON에서 이름만. 실측(0.45.21 바이너리 + 가짜 API, packages/cmd/folder.go): 항목은
 // {folderId, folderName, folderPath}이고 빈 목록은 null이다. 그 밖의 모양이면 던진다.
-function folderNames(exec: Exec, project: string, parent: string): string[] {
-  const r = exec(argvFor.folders(project, parent), { signals: LOGIN_SIGNALS });
+function folderNames(exec: Exec, project: string, parent: string, env: string): string[] {
+  const r = exec(argvFor.folders(project, parent, env), { signals: LOGIN_SIGNALS });
   if (r.errKind === "timeout") throw new ExecTimeout(`Infisical ${parent} 폴더 목록: 시간 초과`);
   loginExpired(r, `Infisical ${parent} 폴더 목록`);
   if (r.code !== 0) throw new Error(`Infisical ${parent} 폴더 목록: ${why(r)}`);
@@ -166,13 +173,13 @@ export function valueProblem(value: Secret): string | null {
   return null;
 }
 
-export function infisicalRead(raw: Exec, project: ReturnType<typeof projectResolver>): InfisicalRead {
+export function infisicalRead(raw: Exec, project: ReturnType<typeof projectResolver>, place: InfisicalPlace = PLACES.prod): InfisicalRead & { getValues(path: string, keys: string[]): (Secret | null)[] } {
   const exec = sessionChecked(raw);
-  // 폴더 목록을 읽어 키 이름과, 원하면 키 하나의 값을 낸다. 가져온(import) 키와 개인 덮어쓰기는 빼고 이 폴더의 shared 키만 본다.
+  // 폴더 목록을 읽어 키 이름과, 원하는 키의 값을 낸다. 가져온(import) 키와 개인 덮어쓰기는 빼고 이 폴더의 shared 키만 본다.
   // 다른 키의 값은 Secret으로도 남기지 않고 버린다(필요 없는 값을 들고 다니지 않는다).
-  const readFolder = (path: string, want?: string): { keys: string[]; value: Secret | null } => {
+  const readFolder = (path: string, want: string[] = []): { keys: string[]; values: (Secret | null)[] } => {
     checkFolder(path);
-    const r = exec(argvFor.list(project.id(), path), { secretStdout: true, signals: LOGIN_SIGNALS });
+    const r = exec(argvFor.list(project.id(), path, place.env), { secretStdout: true, signals: LOGIN_SIGNALS });
     if (r.errKind === "timeout") throw new ExecTimeout(`Infisical ${path} 목록: 시간 초과`);
     loginExpired(r, `Infisical ${path} 목록`);
     if (r.code !== 0 || !r.stdoutSecret) throw new Error(`Infisical ${path} 목록: ${why(r)}`);
@@ -186,19 +193,20 @@ export function infisicalRead(raw: Exec, project: ReturnType<typeof projectResol
     if (parsed === null) parsed = [];
     if (!Array.isArray(parsed)) throw new Error(`Infisical ${path} 목록: 배열이 아니다`);
     const keys: string[] = [];
-    let value: Secret | null = null;
+    const values: (Secret | null)[] = want.map(() => null);
     for (const item of parsed) {
       if (typeof item?.secretKey !== "string" || typeof item?.secretValue !== "string") throw new Error(`Infisical ${path} 목록: 모양이 다르다`);
       keys.push(item.secretKey);
-      if (item.secretKey === want) value = new Secret(item.secretValue);
+      const at = want.indexOf(item.secretKey);
+      if (at >= 0) values[at] = new Secret(item.secretValue);
     }
-    return { keys: keys.sort(), value };
+    return { keys: keys.sort(), values };
   };
   return {
     folderExists(path) {
       checkFolder(path);
       const [parent, name] = folderPieces(path).at(-1)!;
-      return folderNames(exec, project.id(), parent).includes(name);
+      return folderNames(exec, project.id(), parent, place.env).includes(name);
     },
     has(path, key) {
       checkKey(key);
@@ -209,11 +217,15 @@ export function infisicalRead(raw: Exec, project: ReturnType<typeof projectResol
     },
     getValue(path, key) {
       checkKey(key);
-      return readFolder(path, key).value;
+      return readFolder(path, [key]).values[0];
+    },
+    getValues(path, keys) {
+      keys.forEach(checkKey);
+      return readFolder(path, keys).values;
     },
     valueHash(path, key) {
       checkKey(key);
-      return readFolder(path, key).value?.sha256Prefix(12) ?? null;
+      return readFolder(path, [key]).values[0]?.sha256Prefix(12) ?? null;
     },
     projectStatus: () => project.status(),
   };
@@ -221,8 +233,22 @@ export function infisicalRead(raw: Exec, project: ReturnType<typeof projectResol
 
 const MARKERS: readonly BotMarker[] = ["subscription", "api", "unset"];
 
-export function infisicalWrite(raw: Exec, project: ReturnType<typeof projectResolver>): InfisicalWrite {
+// 토큰 발급 기록(olive-token.ts의 TOKEN_ISSUE 칸). 비밀이 아닌 글이고, 이 꼴이 아니면 쓰지 않아 다른 값이 섞이지 않는다.
+const ISO = String.raw`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z`;
+const ISSUE_NOTE = new RegExp(`(started|issued|none) ${ISO}|stored issued=${ISO} stored=${ISO}`);
+export type IssueNote = "started" | "issued" | "none" | "stored";
+// 읽은 기록의 종류. 쓸 때와 같은 꼴만 알아보고, 아니면 null이다.
+export const issueNoteOf = (note: string): IssueNote | null => (fullMatch(ISSUE_NOTE, note) ? (note.split(" ")[0] as IssueNote) : null);
+
+export function infisicalWrite(raw: Exec, project: ReturnType<typeof projectResolver>, place: InfisicalPlace = PLACES.prod): InfisicalWrite & { setIssueNote(path: string, key: string, note: string): void } {
   const exec = sessionChecked(raw);
+  // 비밀이 아닌 값이라 문자열 그대로 넘긴다(Secret으로 감싸면 출력 추적 목록에 들어간다). 경로는 setValue와 같다.
+  const setPlain = (path: string, key: string, value: string) => {
+    const r = exec(argvFor.set(project.id(), path, place.env), { input: `${key}=${value}\n`, signals: LOGIN_SIGNALS });
+    if (r.errKind === "timeout") throw new ExecTimeout(`Infisical ${path}/${key} 쓰기: 시간 초과(결과 미상)`);
+    loginExpired(r, `Infisical ${path}/${key} 쓰기`);
+    if (r.code !== 0) throw new Error(`Infisical ${path}/${key} 쓰기: ${why(r)}`);
+  };
   return {
     setValue(path, key, value) {
       checkFolder(path);
@@ -230,7 +256,7 @@ export function infisicalWrite(raw: Exec, project: ReturnType<typeof projectReso
       const problem = valueProblem(value);
       if (problem) throw new Error(`Infisical ${path}/${key}: ${problem}`);
       const line = new Secret(`${key}=${revealSecret(value)}\n`);
-      const r = exec(argvFor.set(project.id(), path), { input: line, signals: LOGIN_SIGNALS });
+      const r = exec(argvFor.set(project.id(), path, place.env), { input: line, signals: LOGIN_SIGNALS });
       if (r.errKind === "timeout") throw new ExecTimeout(`Infisical ${path}/${key} 쓰기: 시간 초과(결과 미상)`);
       loginExpired(r, `Infisical ${path}/${key} 쓰기`);
       // 성공 표에는 값이 가려져(******) 나오지만 쓰지 않는다.
@@ -240,17 +266,19 @@ export function infisicalWrite(raw: Exec, project: ReturnType<typeof projectReso
       checkFolder(path);
       checkKey(key);
       if (!MARKERS.includes(value)) throw new Error(`Infisical ${path}/${key}: 고정 값(${MARKERS.join("·")})만 쓴다`);
-      // 비밀이 아닌 값이라 문자열 그대로 넘긴다(Secret으로 감싸면 출력 추적 목록에 들어간다). 경로는 setValue와 같다.
-      const r = exec(argvFor.set(project.id(), path), { input: `${key}=${value}\n`, signals: LOGIN_SIGNALS });
-      if (r.errKind === "timeout") throw new ExecTimeout(`Infisical ${path}/${key} 쓰기: 시간 초과(결과 미상)`);
-      loginExpired(r, `Infisical ${path}/${key} 쓰기`);
-      if (r.code !== 0) throw new Error(`Infisical ${path}/${key} 쓰기: ${why(r)}`);
+      setPlain(path, key, value);
+    },
+    setIssueNote(path, key, note) {
+      checkFolder(path);
+      checkKey(key);
+      if (issueNoteOf(note) === null) throw new Error(`Infisical ${path}/${key}: 발급 기록의 꼴이 아니다`);
+      setPlain(path, key, note);
     },
     createFolder(path) {
       checkFolder(path);
       for (const [parent, name] of folderPieces(path)) {
-        if (folderNames(exec, project.id(), parent).includes(name)) continue;
-        const r = exec(argvFor.createFolder(project.id(), parent, name), { signals: LOGIN_SIGNALS });
+        if (folderNames(exec, project.id(), parent, place.env).includes(name)) continue;
+        const r = exec(argvFor.createFolder(project.id(), parent, name, place.env), { signals: LOGIN_SIGNALS });
         if (r.errKind === "timeout") throw new ExecTimeout(`Infisical ${parent}/${name} 폴더 만들기: 시간 초과(결과 미상)`);
         loginExpired(r, `Infisical ${parent}/${name} 폴더 만들기`);
         if (r.code !== 0) throw new Error(`Infisical ${parent}/${name} 폴더 만들기: ${why(r)}`);
@@ -259,7 +287,7 @@ export function infisicalWrite(raw: Exec, project: ReturnType<typeof projectReso
     removeKey(path, key) {
       checkFolder(path);
       checkKey(key);
-      const r = exec(argvFor.remove(project.id(), path, key), { signals: LOGIN_SIGNALS });
+      const r = exec(argvFor.remove(project.id(), path, key, place.env), { signals: LOGIN_SIGNALS });
       if (r.errKind === "timeout") throw new ExecTimeout(`Infisical ${path}/${key} 삭제: 시간 초과(결과 미상)`);
       loginExpired(r, `Infisical ${path}/${key} 삭제`);
       if (r.code !== 0) throw new Error(`Infisical ${path}/${key} 삭제: ${why(r)}`);

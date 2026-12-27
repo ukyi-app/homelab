@@ -56,7 +56,7 @@ kubectl -n argocd get application olive -o jsonpath='{range .status.resources[*]
 **할 것:** 다섯을 정해 켜는 PR 본문에 적는다.
 
 1. **작성을 켜는 승인.** 올리브를 켠 승인에 들어 있지 않다.
-2. **중계가 쓸 계정 별칭.** 감독과 같은 별칭(`platform/olive/values.yaml` 의 `supervisor.account.name`)이면 새로 발급할 것이 없다. 대신 구독 사용량을 함께 쓴다. 중계만의 별칭은 아직 만들 길이 없다(6.2).
+2. **중계가 쓸 계정 별칭.** 감독과 같은 별칭(`platform/olive/values.yaml` 의 `supervisor.account.name`)이면 새로 발급할 것이 없다. 대신 구독 사용량을 함께 쓴다. 중계만의 별칭이면 6.2로 토큰을 먼저 넣는다.
 3. **실행 하나의 토큰 예산**(`author.limits.runTokens`). 도는 동안의 사용량은 감독이 막지 않는다.
 4. **시험 클러스터에 넣을 진짜 자격.** `accountRevision` 이 `vm-fake-` 로 시작하면 가짜 토큰이라 **대화에도 작성에도 답이 오지 않는다.** 이번에 쓸 자격의 승인, 넣는 길(6.2), 새 판 이름, 거둘 때를 정한다. 앞 회차의 승인은 끝났다. 정하기 전에는 시험 클러스터에서 2.1의 대화 확인을 통과할 수 없다.
 5. **한 클러스터에서만 끌 때 우는 경보를 어떻게 할지**(4.4).
@@ -197,7 +197,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 1. **추가 과금이 꺼져 있다.** 관리자가 중계가 쓸 계정의 claude.ai 설정에서 사용량 화면의 Usage credits를 본다. **켜져 있으면 리뷰를 켜지 않는다.** 한도를 넘은 첫 요청의 과금은 코드가 막지 못한다.
 2. **올리브 코드.** 올릴 olive 커밋의 `src/supervisor/roles/policy.ts` 에서 `pr_review` 의 대상이 `reviewer`, 자격 방식이 `subscription`, 보내는 값이 `placeholder` 다. 방식이 비어 있으면 리뷰 부탁이 모두 `account_not_allowed` 로 거절된다.
 3. **이미지.** 감독, 본체, 리뷰 이미지가 **같은 olive 커밋**의 빌드다. 다르면 통과한 리뷰도 게시로 가지 않는다. 그 커밋의 값 둘이 `platform/olive/values.yaml` 과 같다: `src/claude/version.ts` 의 판과 `author.fetch.claude.version`, `src/reviewer/model.ts` 의 모델과 `reviewer.relay.model`.
-4. **계정.** `reviewer.relay.account` 를 비우면 작성과 같은 계정이다. 새 토큰이 필요 없는 대신 **한도가 차면 그 계정을 쓰는 다른 작업도 함께 멈춘다.** 다른 계정으로 나누려면 그 별칭의 토큰이 먼저 있어야 하고, 중계만의 별칭은 아직 만들 길이 없다(6.2).
+4. **계정.** `reviewer.relay.account` 를 비우면 작성과 같은 계정이다. 새 토큰이 필요 없는 대신 **한도가 차면 그 계정을 쓰는 다른 작업도 함께 멈춘다.** 다른 계정으로 나누려면 그 별칭의 토큰이 먼저 있어야 한다(6.2).
 5. **예산.** 관리자가 켤 리뷰마다 `reviewerRunTokens`, `pullReviewRunTokens` 를 정한다. 100,000 이상이고, 작거나 비면 렌더가 멈춘다. **장부에 예약하는 양이라 도는 동안의 사용량은 막지 않는다.** 응답이 끊겨 다시 물으면 136,000까지 쓸 수 있다.
 6. **현관과 승인.** 두 본체 도구는 실제 현관(`frontDoor: true`)이 켜져 있어야 렌더된다.
    - **`reviewerBodyTools` 는 초안 PR을 부탁하는 도구도 함께 연다. 리뷰만 여는 값은 없다.** 초안 PR까지 여는 관리자의 승인이 먼저 있어야 하고, 봇이 게시 후보를 받아 초안 PR을 만들 수 있어야 한다(olive `src/supervisor/frontdoor/publication-tool.md` 의 "켜기").
@@ -419,9 +419,9 @@ kubectl -n olive-reviewer-relay get externalsecret reviewer-relay-credential -o 
 
 격리 읽기도 같은 별칭이면 olive-reader.md 2.2의 `reader-relay-credential` 명령으로 함께 본다. 받은 값이 중계 파드 안의 파일로 번지는 데 시간이 더 걸리므로, 모두 확인한 뒤 몇 분 더 두고 철회한다.
 
-토큰이 샜으면 기다리지 않는다. 그 절의 6번대로 먼저 정지하고 철회한다. 그 절은 운영의 그 별칭에만 쓴다. **그 절의 발급 단계도 토큰을 화면에 남긴다.** 넣은 뒤 발급한 터미널의 스크롤을 지우고 닫는다.
+토큰이 샜으면 기다리지 않는다. 그 절의 6번대로 먼저 정지하고 철회한다. 그 절은 운영의 그 별칭에만 쓴다. **그 절에서 있는 토큰을 바꾸는 길은 토큰을 화면에 남긴다.** 넣은 뒤 발급한 터미널의 스크롤을 지우고 닫는다.
 
-**중계만의 별칭은 아직 만들 길이 없다. 길이 생기기 전에는 하지 않는다.** 여기서 멈추고 1.1의 2를 다시 정한다. **`claude setup-token` 을 직접 띄우지 않는다.** 발급된 토큰이 터미널 화면과 스크롤에 남는다. 화면을 가리고 발급받는 명령은 `homelab bot account add` 하나인데(`cli/src/core/input.ts`), 봇의 계정 자리와 봇 DB 기록까지 쓰므로 이 용도로 부르지 않는다. 시험 클러스터에 진짜 토큰을 넣는 것도 같은 까닭으로, 넣는 길을 정하기 전에는 하지 않는다.
+**중계만의 별칭이면 `homelab olive token add <별칭> --apply` 로 발급해 넣는다.** 차례와 멈췄을 때 할 일은 [olive-prod.md](olive-prod.md) 11.1의 2번이다. **`claude setup-token` 을 직접 띄우지 않는다.** 발급된 토큰이 터미널 화면과 스크롤에 남는다. `homelab bot account add` 는 봇의 계정 자리와 봇 DB 기록까지 쓰므로 이 용도로 부르지 않는다. 시험 클러스터의 자리에는 `--cluster vm` 을 붙인다. **시험 클러스터에 진짜 토큰을 넣는 것은 관리자가 따로 승인한 뒤에만 한다.**
 
 ### 6.3 등록표 줄 넣기와 빼기 [Infisical] [쓰기]
 

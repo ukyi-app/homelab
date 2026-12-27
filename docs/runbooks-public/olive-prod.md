@@ -558,8 +558,10 @@ kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m | grep -E 'olive_
 
 차례:
 
-1. **토큰 발급(관리자):** 올리브 전용 구독(D-09의 `claude-work`)으로 `claude setup-token`. 유효 1년이고 발급일을 적어 둔다(`docs/plans/2026-11-13-olive/accounts.md`).
-2. **토큰 넣기 [Infisical]:** 값은 가려진 입력으로만 받는다. 꼴은 CLI의 토큰 꼴(`cli/src/core/input.ts` `TOKEN_FORM`)과 같게 본다.
+1. **토큰 발급(관리자):** 올리브 전용 구독(D-09의 `claude-work`)으로 한다. 유효 1년이고 발급일을 적어 둔다(`docs/plans/2026-11-13-olive/accounts.md`).
+   - **그 별칭의 자리가 비어 있으면(처음 넣기)** 11.1의 2번 명령으로 발급과 넣기를 한 번에 하고 3번으로 간다. 토큰이 화면에 남지 않고, 넣은 시각도 그 명령이 알려 준다.
+   - **자리에 값이 있으면(바꾸기)** 그 명령은 덮어쓰지 않고 13으로 멈춘다. `claude setup-token` 을 직접 띄우고 2번으로 넣는다. **주의: 이 길은 토큰을 터미널 화면에 찍는다.** 화면이 다른 창이나 기록에 남지 않는 터미널에서 하고, 넣은 뒤 스크롤을 지우고 닫는다.
+2. **토큰 넣기 [Infisical] (바꾸기만):** 값은 가려진 입력으로만 받는다. 꼴은 CLI의 토큰 꼴(`cli/src/core/input.ts` `TOKEN_FORM`)과 같게 본다.
 
 ```bash
 bash -euo pipefail <<'EOF'
@@ -1145,8 +1147,20 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 ### 11.1 더하기
 
 1. **감독 이미지를 먼저 본다.** `OLIVE_ACCOUNT_REGISTRY_FILE` 과 `OLIVE_ACCOUNT_REVISIONS` 를 읽는 판이어야 한다. 옛 판은 모르는 이름을 말없이 지나친다. 올리브 README의 감독 환경 표를 그 이미지의 커밋에서 본다.
-2. **토큰 넣기 [Infisical] (관리자):** `/bot-accounts/<새 별칭>/CLAUDE_CODE_OAUTH_TOKEN`. 넣기는 4절 2번의 블록에서 `--path` 만 새 별칭의 폴더로 바꾼다. 가려진 입력이라 토큰이 화면과 명령 줄에 남지 않는다. 폴더가 없으면 먼저 만든다(1.3).
-   - **여기서 멈춘다: 새 별칭의 토큰을 화면에 남기지 않고 발급하는 길이 아직 없다**([olive-author.md](olive-author.md) 6.2). 관리자가 그 길을 정하기 전에는 더하지 않는다.
+2. **토큰 발급해 넣기 [Infisical] (관리자):** 토큰은 화면에 나오지 않고 `/bot-accounts/<새 별칭>/CLAUDE_CODE_OAUTH_TOKEN` 에 바로 들어간다. 폴더도 명령이 만든다. 발급할 계정으로 로그인한 브라우저를 먼저 열어 둔다.
+
+   ```bash
+   homelab olive token add <새 별칭> --rehearse --apply   # 담당이 먼저 하는 연습. 토큰이 생기지 않는다
+   homelab olive token add <새 별칭>                      # 자리가 비었는지 본다
+   homelab olive token add <새 별칭> --apply              # 발급하고 넣는다
+   ```
+
+   - 시험 클러스터의 자리면 `--cluster vm` 을 붙인다(연습에는 붙이지 않는다).
+   - **"넣었습니다"가 나올 때까지 창을 닫지 않는다.** 그전에는 토큰이 그 창에만 있다. 넣지 못했다고 하면 다른 창에서 `infisical login` 을 한 뒤 Enter를 누른다. 같은 토큰으로 다시 넣는다.
+   - **같은 별칭은 한 기기의 한 창에서만 한다.** 같은 기기의 다른 창은 사용자가 달라도 명령이 10으로 막지만, 다른 기기는 막지 못한다. `flock` 과 `/run/lock` 이 있는 Linux에서 한다.
+   - **0이 아닌 코드로 끝나면 같은 명령을 바로 다시 하지 않는다.** 코드마다 할 일은 `cli/README.md` 의 `olive token add` 표를 본다. 20, 35, 37, 38, 40과 신호로 끊긴 129, 143은 쓰이지 않는 토큰이 남았을 수 있다.
+   - **`--checked` 를 붙이면 앞 실행의 기록과 시각을 보여 주고 한 번 더 묻는다.** 그 자리에서 표를 새로 고쳐 그 뒤에 생긴 줄까지 정리했을 때만 `y` 를 친다. 다른 답이면 40으로 멈춘다.
+   - 알려 준 만든 시각을 적어 둔다. 나중에 claude.ai 표에서 어느 줄이 이 토큰인지 가리는 근거다.
 3. **값 PR [PR]:** `extraAccounts` 에 별칭과 새 판 이름을, `accountOrders` 에 `orchestrator` 와 `diagnosis` 의 차례를 적는다. **2번보다 먼저 병합하지 않는다.** 비밀이 없으면 새 ExternalSecret이 Degraded가 되어 olive Application 전체가 멈추고 감독과 세션의 새 변경도 기다린다. 비밀을 넣으면 풀린다.
    - `isolated_reader` 의 차례에는 읽기의 중계가 쥔 계정(`reader.relay.account`) 하나만 적는다. 다르면 렌더가 멈춘다. **그 역할을 구독으로 받지 않는 감독 이미지(olive `762a3e6` 까지)에서는 적지 않는다.** 등록을 거절해 감독이 91로 뜨지 않는다. 렌더는 이것을 모른다.
 4. **확인(읽기):** `kubectl -n olive-control get externalsecret` 에 `olive-account-<새 별칭>` 이 `SecretSynced` 이고, 새로 뜬 감독이 Running이다. `homelab olive account list --apply` 에 두 계정이 보인다. 감독이 91로 끝나면 로그의 `accountRegistry:<까닭>` 을 본다.
@@ -1277,7 +1291,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 | 경보 | 뜻 | 할 일 |
 |---|---|---|
 | `OliveAccountAllBlocked` | **본체가 쓸 계정이 없어 새 대화를 받지 못한다** | 목록에서 까닭을 본다. 잠김과 거절은 아래 두 줄대로 풀고, 한도뿐이면 다시 확인할 시각까지 기다린다 |
-| `OliveAccountLocked` | 토큰이 거절돼 그 구독만 잠겼다 | 토큰을 고친 뒤 `homelab olive account unlock <계정> --apply` [쓰기]. **토큰만 바꿔서는 잠금이 풀리지 않는다.** 고정 계정의 토큰은 4절 1~5번으로, 더한 계정은 11.1의 2번 자리와 `extraAccounts` 의 새 판 이름으로 바꾼다 |
+| `OliveAccountLocked` | 토큰이 거절돼 그 구독만 잠겼다 | 토큰을 고친 뒤 `homelab olive account unlock <계정> --apply` [쓰기]. **토큰만 바꿔서는 잠금이 풀리지 않는다.** 고정 계정의 토큰은 4절 1~5번으로 바꾼다. 더한 계정은 4절 1~2번에서 `--path` 만 그 별칭의 폴더로 바꿔 넣고 `extraAccounts` 의 판 이름을 새로 적는다(11.1의 2번 명령은 있는 값을 덮어쓰지 않는다) |
 | `OliveAccountRefused` | 접근 정책이나 결제로 거절됐고 아직 풀지 않았다. **풀 때까지 그 역할은 자동으로 다른 계정으로 넘어가지 않는다.** 직접 고른 계정으로 일하고 있을 수는 있다 | 4절 표의 `oauth_org_not_allowed`·`account_on_hold`·`billing_error` 줄대로 계정을 고친 뒤 `homelab olive account resume <계정> <역할> --apply` [쓰기]. 역할은 글의 명령에 있다 |
 | `OliveAccountMoved` | 본체 차례의 맨 앞 계정이 사용 한도에 걸렸다 | 할 일이 없다. 한도가 풀리면 스스로 돌아온다 |
 

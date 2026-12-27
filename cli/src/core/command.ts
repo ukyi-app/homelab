@@ -569,6 +569,22 @@ export type NodeRead = {
   podCgroup(uid: string): PodCgroup;
 };
 
+// homelab olive token add의 자리. checked: 앞 실행이 끊긴 뒤 claude.ai 표를 확인하고 정리했다(자리가 비어 있을 때만 듣는다).
+export type OliveTokenTarget = { alias: string; cluster: "prod" | "vm"; checked: boolean };
+// 실패는 모두 StopError(종료 코드는 core/olive-token.ts TOKEN_EXIT)다.
+export type OliveTokenRead = {
+  // 발급해도 되는 자리인지. 값이 있거나 앞 실행이 끝나지 않았으면 던진다. folder: Infisical 폴더가 이미 있는지.
+  vacant(t: OliveTokenTarget): { folder: boolean };
+  // 그 자리에 든 값의 길이. 없으면 null.
+  length(t: OliveTokenTarget): number | null;
+};
+export type OliveTokenWrite = {
+  // 로그인 주소를 알아보는 데까지만 하는 연습. Infisical을 부르지 않고 주소를 내지 않는다. 알아보지 못했으면 던진다.
+  rehearse(): Promise<void>;
+  // 사람과 물음을 주고받으며 발급하고, 한 번 써 본 뒤 빈 자리에 넣는다.
+  issue(t: OliveTokenTarget): Promise<{ length: number }>;
+};
+
 export type HttpWrite = {
   // port-forward로 앱 파드에 붙어 헬스 경로의 응답 코드. 경로는 셋만.
   appStatus(ns: string, deployment: string, port: number, path: "/healthz" | "/healthz/db" | "/healthz/cache"): Promise<number>;
@@ -666,6 +682,7 @@ export type ReadCtx = {
   olive: OliveRead;
   oliveAdmin: OliveAdminRead;
   oliveLedger: OliveLedgerRead;
+  oliveToken: OliveTokenRead;
   node: NodeRead;
   // kind delegate 명령과 wrapper 표시 명령(app new)에만 있다.
   github?: GithubDelegate;
@@ -703,6 +720,7 @@ export type WriteCtx = {
   olive: OliveRead & OliveWrite;
   oliveAdmin: OliveAdminWrite;
   oliveLedger: OliveLedgerWrite;
+  oliveToken: OliveTokenWrite;
   node: NodeRead;
   // 되풀이해 읽는 명령(olive watch)의 쉼. 앞 읽기가 끝난 뒤에 부르므로 읽기가 겹치지 않는다. 비동기라 쉬는 동안 신호를 받는다.
   pause(ms: number): Promise<void>;

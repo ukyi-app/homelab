@@ -56,7 +56,7 @@ export function importsOf(text: string): string[] {
   return transpiler.scanImports(text).map((i) => i.path);
 }
 
-// node:fs를 import해도 되는 파일과 그 이름. 파일을 바꾸는 곳은 둘뿐이다: temp.ts(임시 폴더)와
+// node:fs를 import해도 되는 파일과 그 이름. 파일을 바꾸는 곳은 둘뿐이다: temp.ts(임시 폴더, 잠금 파일)와
 // infisical-backup.ts(Infisical 로컬 백업 폴더 잠금·비우기). 나머지는 읽기만.
 const FS_WRITERS = new Set(["core/temp.ts", "core/infisical-backup.ts"]);
 const FS_IMPORTERS: Record<string, Set<string> | "any"> = {
@@ -243,6 +243,9 @@ describe("소스 규칙", () => {
 
   test("exec 생성·문맥 조립·비밀번호 생성·쓰기 문맥 내부는 정해진 core 파일만", () => {
     expect(offenders(/\b(makeExec|makePipe|makeForward|makeTerminalLogin)\b/, ["core/exec.ts", "core/runtime.ts"])).toEqual([]);
+    expect(offenders(/\bmakeTokenClaude\b/, ["core/exec.ts", "core/olive-token.ts"])).toEqual([]);
+    // 제품이 잠금의 자리를 바꾸면 두 창이 서로 다른 파일을 잠근다.
+    expect(offenders(/\bsetLockDirForTests\b/, ["core/temp.ts"])).toEqual([]);
     expect(offenders(/\bmakeRuntime\b/, ["core/runtime.ts", "main.ts"])).toEqual([]);
     expect(offenders(/\bnewPassword\b/, ["core/secret.ts", "core/runtime.ts"])).toEqual([]);
     expect(offenders(/\b(writeExecOf|registerWriteExec)\b/, ["core/runtime-internal.ts", "core/runtime.ts", "core/pr.ts"])).toEqual([]);

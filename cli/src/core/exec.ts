@@ -7,13 +7,14 @@
 // - write exec: 엔진이 Step.apply() 한 번마다 새로 만들고 끝나면 폐기한다(live). 폐기한 exec를 붙잡아 두었다가 써도 막힌다.
 //   전역 쓰기 창이 없으므로 다른 엔진·병렬 흐름의 read가 쓰기를 빌려 쓸 수 없다.
 // - 직접 stdio(inherit, stdout-to-stderr)는 github 위임만. stdout-to-stderr는 부모 stdin을 넘긴다.
-// - claude setup-token 로그인은 makeTerminalLogin(가짜 터미널, 쓰기 문맥, argv 고정)만 띄운다.
+// - claude setup-token 로그인은 makeTerminalLogin(homelab bot account add)과 makeTokenClaude(homelab olive token add)만 띄운다.
+//   둘 다 가짜 터미널, 쓰기 문맥, 고정 argv다.
 // - 값을 내는 호출은 secretStdout으로만, 민감 호출의 stderr 원문은 돌려주지 않는다.
 import { basename } from "node:path";
 import { guardInfisicalBackup } from "./infisical-backup";
 import { screenSize } from "./output";
 import { Secret, containsTracked, isSecret, revealSecret } from "./secret";
-import { ownedTemp } from "./temp";
+import { beforeCleanup, ownedTemp } from "./temp";
 import { classify } from "./writes";
 
 export type ExecOpts = {
@@ -156,6 +157,138 @@ export function makeTerminalLogin(m: { env: Record<string, string | undefined>; 
     if (rest) screen(rest);
     if (timedOut) return { code: null, errKind: "timeout" };
     return { code: p.exitCode, ...(typeof p.signalCode === "string" ? { signal: p.signalCode } : {}) };
+  };
+}
+
+// homelab olive token add의 자식 둘(setup-token, 토큰을 써 보는 -p). 화면을 내보내지 않으므로 창 너비를 사람 터미널에 맞추지 않는다:
+// 넓게 주면 토큰과 주소가 접히지 않는다.
+export const TOKEN_COLS = 1_000;
+export const TOKEN_ROWS = 60;
+const PROBE_TIMEOUT_MS = 60_000;
+// SIGKILL을 받은 자식이 끝나기를 기다리는 상한. 커널에서 멈춘 프로세스는 끝나지 않는다.
+const KILLED_MS = 5_000;
+// 자식이 끝난 뒤 이미 쓴 출력을 마저 받는 상한. 자식이 띄운 프로세스가 출력을 쥐고 있으면 끝(EOF)이 오지 않는다.
+const DRAIN_MS = 500;
+export const TOKEN_CLAUDE_DIRS = ["home", "config", "tmp"];
+
+export type HiddenLogin = {
+  ended(): boolean;
+  type(text: string): void;
+  // 자식을 끝내고, 정말 끝났는지 낸다. 자식이 따로 띄운 프로세스는 찾지 않는다.
+  end(): Promise<boolean>;
+};
+export type ProbeResult = { code: number | null; signal?: string; stdout: string };
+export type TokenClaude = {
+  login(onText: (text: string) => void): HiddenLogin;
+  probe(token: Secret): Promise<ProbeResult>;
+};
+
+// 직접 띄운 자식의 묶음에 SIGKILL을 보낸다(자식은 자기 세션의 첫 프로세스라 pid가 묶음의 번호이기도 하다).
+// 함정: 자식이 끝났으면 어떤 번호로도 보내지 않는다. 거둔 번호는 남의 프로세스가 다시 받을 수 있다. 거두는 일은 이벤트 루프에서만
+// 일어나므로 아래 확인과 신호 사이에 번호가 바뀌지 않는다. 신호 처리기에서도 부르므로 기다리지 않는다.
+type Child = ReturnType<typeof Bun.spawn>;
+const hasEnded = (p: Child) => p.exitCode !== null || p.signalCode !== null;
+function killGroup(p: Child): void {
+  if (hasEnded(p)) return;
+  try {
+    process.kill(-p.pid, "SIGKILL");
+  } catch {
+    // 그 사이 끝났다.
+  }
+}
+
+// 정한 시간 안에 되었는지. 남은 타이머는 CLI가 끝나는 것을 막으므로 치운다.
+async function within(done: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((ok) => (timer = setTimeout(() => ok(false), ms)));
+  try {
+    return await Promise.race([done.then(() => true), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 자식을 끝내고, 정말 끝났는지 낸다.
+async function finish(p: Child): Promise<boolean> {
+  killGroup(p);
+  const gone = await within(p.exited, KILLED_MS);
+  // 끝나지 않은 자식을 이벤트 루프가 기다리면 CLI도 끝나지 않는다.
+  if (!gone) p.unref();
+  return gone;
+}
+
+// 연 파일에 잠금을 건다. 이 프로세스가 파일을 닫거나 죽으면 커널이 푼다(자식은 이 파일을 물려받지 않는다). flock(1)은 걸고 바로 끝난다.
+export type Lock = "held" | "busy" | "no-flock" | "failed";
+const LOCK_BUSY = 75;
+export function tryLock(fd: number, env: Record<string, string | undefined>): Lock {
+  const flock = Bun.which("flock", { PATH: env.PATH ?? "" });
+  if (!flock) return "no-flock";
+  const code = Bun.spawnSync([flock, "-n", "-E", String(LOCK_BUSY), "0"], { env: {}, stdin: fd, stdout: "ignore", stderr: "ignore", timeout: READ_TIMEOUT_MS }).exitCode;
+  return code === 0 ? "held" : code === LOCK_BUSY ? "busy" : "failed";
+}
+
+// dir: TOKEN_CLAUDE_DIRS를 하위로 둔 core 임시 폴더. claude가 PATH에 없으면 null.
+// 함정: 부모의 환경변수를 넘기지 않는다. 지금 도는 로그인(CLAUDE_CONFIG_DIR, HOME)이나 다른 자격(ANTHROPIC_*, Infisical)이 끼면
+// 그 계정으로 발급하거나 그 로그인을 바꿀 수 있다.
+export function makeTokenClaude(m: { env: Record<string, string | undefined>; live: () => boolean; dir: string }): TokenClaude | null {
+  if (!ownedTemp(m.dir)) throw new Error("토큰 발급은 이 실행이 만든 임시 폴더에서만 한다");
+  const claude = Bun.which("claude", { PATH: m.env.PATH ?? "" });
+  if (!claude) return null;
+  const env = { PATH: m.env.PATH ?? "", HOME: `${m.dir}/home`, CLAUDE_CONFIG_DIR: `${m.dir}/config`, TMPDIR: `${m.dir}/tmp`, LANG: "C.UTF-8", TERM: "xterm-256color", DISABLE_AUTOUPDATER: "1" };
+  const cwd = env.HOME;
+  const alive = () => {
+    if (!m.live()) throw new Error(`${PLAN_WRITE_BLOCKED}: 끝난 apply의 쓰기 문맥을 다시 썼다(Step.apply 밖)`);
+  };
+  return {
+    login(onText) {
+      alive();
+      const decoder = new TextDecoder();
+      const p = Bun.spawn([claude, "setup-token"], { env, cwd, terminal: { cols: TOKEN_COLS, rows: TOKEN_ROWS, data: (_t, d) => onText(decoder.decode(d, { stream: true })) } });
+      const forget = beforeCleanup(() => killGroup(p));
+      return {
+        ended: () => hasEnded(p),
+        type: (text) => void p.terminal?.write(text),
+        async end() {
+          const gone = await finish(p);
+          // 가짜 터미널에 남은 출력(토큰이 생겼는지의 근거)을 마저 받는다.
+          await Bun.sleep(50);
+          p.terminal?.close();
+          onText(decoder.decode());
+          forget();
+          return gone;
+        },
+      };
+    },
+    async probe(token) {
+      alive();
+      // 토큰은 이 자식의 환경변수로만 간다. 그동안 같은 사용자의 프로세스가 읽을 수 있다(cli/README.md에 적은 대가).
+      const p = Bun.spawn([claude, "-p", "Reply with exactly one word: OK", "--model", "haiku", "--output-format", "json", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands"], {
+        // 자기 세션으로 띄워야 묶음째 끝낼 수 있다. 가짜 터미널이 없어 저절로 되지 않는다.
+        detached: true,
+        env: { ...env, CLAUDE_CODE_OAUTH_TOKEN: revealSecret(token), CLAUDE_CODE_MAX_RETRIES: "1" },
+        cwd,
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "ignore",
+      });
+      const forget = beforeCleanup(() => killGroup(p));
+      const reader = p.stdout.getReader();
+      const decoder = new TextDecoder();
+      let stdout = "";
+      const eof = (async () => {
+        for (let r = await reader.read(); !r.done; r = await reader.read()) stdout += decoder.decode(r.value, { stream: true });
+      })().catch(() => {
+        // 다 읽지 못한 답은 부르는 쪽이 답이 아닌 것으로 판정한다.
+      });
+      try {
+        if (!(await within(p.exited, timeoutFor(false, m.env, PROBE_TIMEOUT_MS))) && !(await finish(p))) throw new Error("확인용 claude를 끝내지 못했다");
+        await within(eof, DRAIN_MS);
+        return { code: p.exitCode, stdout, ...(typeof p.signalCode === "string" ? { signal: p.signalCode } : {}) };
+      } finally {
+        forget();
+        await reader.cancel();
+      }
+    },
   };
 }
 
