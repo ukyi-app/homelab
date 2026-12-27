@@ -21,6 +21,9 @@ type Row = { who: string; text: string };
 // ended의 열쇠는 rows와 같고, 새로 끝난 것부터다. null이면 실행 목록을 모르는 옛 감독이다. holdsCut·runsCut은 그 답이 잘렸다는 뜻이다.
 type Shot = { pod: string; head: string; rows: Map<string, Row>; ended: Map<string, Row> | null; holdsCut: boolean; runsCut: boolean };
 
+// told는 이미 다룬 끝난 실행(보였거나 더 있다고 셌다), lost는 까닭 모름으로 빠졌다고 보인 줄이다. 열쇠는 Shot과 같다.
+type Seen = { told: Set<string>; lost: Set<string> };
+
 const MISSING: Record<OliveSupervisorMissing["state"], { status: Status; label: string; why: string; next: string | null }> = {
   absent: { status: "same", label: "볼 것 없음", why: "볼 것 없음. 조회된 감독 파드 없음", next: null },
   "not-owned": { status: "failed", label: "감독 확인 실패", why: "감독 Deployment의 파드로 확인되지 않아 읽지 않았다", next: "homelab olive status로 감독 파드를 확인한다" },
@@ -51,31 +54,32 @@ function unread(r: Exclude<OliveAdminOutcome | OliveHoldsOutcome | OliveRunsOutc
 const who = (x: Pick<OliveHoldRun, "runId" | "kind" | "executorId">): string => `${oliveShortId(x.runId)} ${x.kind === "session" ? "본체" : (oliveWorkerTarget(x.executorId)?.role ?? "모르는 실행기")}`;
 
 // 단계의 말. 함정: 취소된 실행도 failed_stopped로 오고 종료 까닭은 holds에 없어, 함께 쓰는 말("실패로 끝났고")을 쓰지 않는다.
-// 종료를 확인하지 못한 작업자 실행은 실행기가 종료를 알리면 저절로 풀린다. 세션 실행은 다시 붙어도 풀리지 않는다.
+// 종료를 확인하지 못한 작업자 실행은 실행기가 종료를 알리면 저절로 풀린다. 다시 붙은 것만으로는 단계가 바뀌지 않는다. 세션 실행은 다시 붙어도 풀리지 않는다.
 function phase(run: Pick<OliveHoldRun, "kind" | "state">): string {
   if (run.state === "failed_stopped") return "종료 확인, 정리 대기";
   const word = OLIVE_STATE_WORD[run.state];
   if (run.state === "queued") return `대기 중, ${word}`;
   if (run.kind !== "worker") return word;
-  if (run.state === "unknown_running") return `${word}. 다시 연결되면 스스로 풀릴 수 있음`;
+  if (run.state === "unknown_running") return `${word}. 실행기가 다시 붙어 종료를 알리면 스스로 풀릴 수 있음`;
   return run.state === "stopping" ? `${word}. 종료가 확인되면 스스로 풀릴 수 있음` : word;
 }
 
 const END_WORD: Record<OliveRunEnd, string> = { completed: "완료", cancelled: "취소됨", deadline: "기한을 넘김", failed: "실패", unknown: "까닭 모름" };
 
-// 끝난 실행의 말. 함정: 상태 not_started에는 관리자가 실패로 닫은 실행도 든다. 그 실행은 돌았을 수 있어 "시작하지 않음"이라고 하지 않는다.
+// 끝난 실행의 말. 함정: 상태 not_started에는 관리자가 실패로 닫은 실행과, 실행기가 받지 않았다고 보고 감독이 닫은 실행(까닭 unknown)도 든다.
+// 둘 다 돌았을 수 있어 "시작하지 않음"이라고 하지 않는다. 뒤의 것은 시작 영수증이 늦게 오기도 한다.
 function ending(state: OliveRunLine["state"], reason: OliveRunEnd): string {
   if (state !== "not_started") return `끝남: ${END_WORD[reason]}`;
   if (reason === "failed") return "관리자가 실패로 닫음, 돌았을 수 있음";
-  return reason === "cancelled" ? "시작 전에 취소됨" : `시작하지 않고 닫힘: ${END_WORD[reason]}`;
+  return reason === "cancelled" ? "시작 전에 취소됨" : `장부에서 닫힘, ${END_WORD[reason]}`;
 }
 
 // 막힘은 스스로 풀리지 않는다고 아는 것만이다. 정상으로도 잠깐 지나는 단계(멈추는 중, 결과·정리 기다림)는 오래 그대로일 때 볼 곳만 알린다.
 // 세션 실행은 release가 풀지 않으므로 단계만 보인다.
 function stuck(run: OliveHoldRun): string {
   if (run.kind === "session") return "";
-  // 종료를 확인하지 못한 실행이다. 닫은 뒤 실행기가 종료와 결과를 알리면 그 결과는 버려진다. 닫을 수 없는 실행의 까닭을 release에서 보면 장부 초기화로 이어지므로 거기로 보내지 않는다.
-  if (run.next === "close_unconfirmed") return run.closableAt === null ? " | 자리 풀기로 닫을 수 없음" : ` | 오래 그대로면: ${RELEASE} 로 푸는 법 보기(닫으면 늦게 온 결과를 잃음)`;
+  // 종료를 확인하지 못한 실행이다. 감독의 세 답에는 실행기가 다시 붙었는지가 없어, 줄이 그대로인 것을 닫을 근거로 쓰지 않게 볼 곳을 먼저 적는다. 닫은 뒤 실행기가 종료와 결과를 알리면 그 결과는 버려진다. 닫을 수 없는 실행의 까닭을 release에서 보면 장부 초기화로 이어지므로 거기로 보내지 않는다.
+  if (run.next === "close_unconfirmed") return run.closableAt === null ? " | 자리 풀기로 닫을 수 없음" : ` | 다시 붙었는지는 이 화면으로 모름: 감독 로그의 worker_executors 줄과 실행기 로그를 먼저 봄. 모르면 닫지 않음. 안 붙은 것을 확인했으면: ${RELEASE} 로 푸는 법 보기(닫으면 늦게 온 결과를 잃음)`;
   if (run.next === "none" && run.state === "failed_stopped") return ` | 막힘: 자리 풀기로 풀 수 없음, ${RELEASE} 로 까닭 보기`;
   if (run.next === "close_store_reset") return ` | 막힘: ${RELEASE} 로 푸는 법 보기`;
   return run.next === "none" ? "" : ` | 오래 그대로면: ${RELEASE} 로 푸는 법 보기`;
@@ -92,9 +96,10 @@ function shotOf(pod: string, s: OliveSupervisorStatus, h: OliveHolds, r: OliveRu
     const how = hold.kind === "worker" && oliveWorkerTarget(hold.executorId) !== null ? ` | 막힘: ${RELEASE} 로 푸는 법 보기` : "";
     rows.set(`hold ${hold.observation}`, { who: `${who(hold)} 점유 관측 ${hold.observation}`, text: `${OLIVE_HOLD_WORD[hold.why] ?? "자리를 막는 관측"}${how}` });
   }
-  // runs가 나중에 읽은 답이다. 그사이 끝난 실행은 끝난 줄로만 보인다. 자리 목록에 없는 실행(대기, 그사이 자리를 받음, 자리 목록이 잘림)은
-  // 단계만 보인다: 막힘을 가를 칸이 runs에 없다.
+  // runs가 나중에 읽은 답이다. 그사이 끝난 실행은 끝난 줄로만 보인다. 자리 목록에 없는 실행(대기, 그사이 자리를 받음, 자리 목록이 잘림)과
+  // 그사이 단계가 바뀐 실행은 단계만 보인다: 막힘을 가를 칸이 runs에 없고, 자리 목록의 막힘과 시각은 앞 단계의 것이다.
   const ended = r === null ? null : new Map<string, Row>();
+  const held = new Map(h.runs.map((run) => [run.runId, run.state]));
   for (const run of r?.runs ?? []) {
     const key = `run ${run.runId}`;
     const kind = run.role === "session" ? "session" : "worker";
@@ -102,7 +107,7 @@ function shotOf(pod: string, s: OliveSupervisorStatus, h: OliveHolds, r: OliveRu
     if (run.reason !== null) {
       rows.delete(key);
       ended?.set(key, { who: name, text: `${ending(run.state, run.reason)}(${oliveTime(run.changedAt)})` });
-    } else if (!rows.has(key)) rows.set(key, { who: name, text: `${phase({ kind, state: run.state })}${run.state === "queued" ? `(${oliveTime(run.changedAt)}부터)` : ""}` });
+    } else if (held.get(run.runId) !== run.state) rows.set(key, { who: name, text: `${phase({ kind, state: run.state })}${run.state === "queued" ? `(${oliveTime(run.changedAt)}부터)` : ""}` });
   }
   // 감독의 대기 수에는 배정 전 부탁도 든다. 그 부탁은 실행 줄이 없어 수로만 안다.
   const unlisted = r !== null && s.queued > r.runs.filter((run) => run.state === "queued").length ? "(배정 전 부탁은 줄이 없음)" : "";
@@ -113,20 +118,23 @@ function shotOf(pod: string, s: OliveSupervisorStatus, h: OliveHolds, r: OliveRu
   return { pod, head: `${state} | 이어서 읽은 자리 목록: ${list}${cut}`, rows, ended, holdsCut: h.truncated, runsCut: r?.truncated ?? false };
 }
 
+const elsewhere = (r: OliveHoldsOutcome | OliveRunsOutcome, pod: string): boolean => "pod" in r && r.pod !== null && r.pod !== pod;
+
 // swapped: 답들의 감독 파드가 달라 버렸다. 합치면 서로 다른 감독의 값이 한 상태로 보인다.
+// 실패한 답도 읽은 파드를 알면 실패보다 먼저 견준다: 새로 뜬 감독은 복원 중이라 3으로 답하고, 그것은 교체이지 이 감독의 대기가 아니다.
 // before가 같은 파드의 옛 감독이면 runs를 다시 묻지 않는다. 파드가 같으면 이미지도 같아 답이 바뀌지 않는다.
 function readShot(admin: OliveAdminWrite, before: Shot | null): Shot | Outcome | "swapped" {
   try {
     const s = admin.run("status");
     if (s.state !== "reported") return unread(s);
     const h = admin.holds();
+    if (elsewhere(h, s.pod)) return "swapped";
     if (h.state !== "reported") return unread(h);
-    if (h.pod !== s.pod) return "swapped";
     if (before?.pod === s.pod && before.ended === null) return shotOf(s.pod, s.status, h.holds, null);
     const r = admin.runs();
+    if (elsewhere(r, s.pod)) return "swapped";
     const old = r.state === "exit" && r.code === 64;
     if (r.state !== "reported" && !old) return unread(r);
-    if ("pod" in r && r.pod !== s.pod) return "swapped";
     return shotOf(s.pod, s.status, h.holds, r.state === "reported" ? r.runs : null);
   } catch {
     // exec 전의 탐색 실패만 던진다. 원문에는 kubectl stderr가 섞일 수 있어 싣지 않는다.
@@ -135,27 +143,33 @@ function readShot(admin: OliveAdminWrite, before: Shot | null): Shot | Outcome |
 }
 
 // 빠진 줄의 까닭을 모를 때의 꼬리말. 실행 목록이 온전하면 끝나지 않은 실행이 모두 거기 있으므로, 자리 목록이 잘렸어도 아직 있을 수 있다고 하지 않는다.
-function maybe(key: string, now: Shot): string {
+// downgraded: 실행 목록을 내던 감독이 옛 감독으로 바뀌었다. 대기 줄은 아직 대기 중이어도 답에서 빠진다.
+function maybe(key: string, now: Shot, downgraded: boolean): string {
+  if (downgraded && key.startsWith("run ")) return "(바뀐 감독이 실행 목록을 몰라 아직 있거나 끝났을 수 있다)";
   if (now.ended === null || key.startsWith("hold ")) return now.holdsCut ? "(목록이 잘려 아직 있을 수 있다)" : "";
   return now.runsCut ? "(실행 목록이 잘려 아직 있거나 끝났을 수 있다)" : "";
 }
 
 // 앞에 보인 것과 달라진 줄만. 달라진 것이 없으면 빈 목록이다. 줄이 있으면 시각이 든 머리 줄이 늘 앞에 온다.
-// told는 이미 다룬 끝난 실행이고 여기서 더한다. 끝난 줄은 잘렸다가 다시 실릴 수 있어 앞의 한 번과만 견주면 같은 줄을 또 쓴다.
-function changes(before: Shot | null, now: Shot, at: number, told: Set<string>, all: boolean): string[] {
+// seen은 되풀이 내내 쥐고 여기서 더한다. 끝난 줄은 잘렸다가 다시 실릴 수 있어 앞의 한 번과만 견주면 같은 줄을 또 쓰거나, 지켜보던 실행을 처음 보는 것으로 센다.
+function changes(before: Shot | null, now: Shot, at: number, { told, lost }: Seen, all: boolean): string[] {
   const lines: string[] = [];
+  const downgraded = before !== null && before.ended !== null && now.ended === null;
   for (const [key, row] of now.rows) if (before?.rows.get(key)?.text !== row.text) lines.push(`  ${row.who} ${row.text}`);
   for (const [key, row] of before?.rows ?? []) {
     if (now.rows.has(key)) continue;
     const end = now.ended?.get(key);
-    if (end !== undefined) told.add(key);
-    lines.push(`  ${row.who} ${end?.text ?? `목록에서 빠짐, 까닭 모름${maybe(key, now)}`}`);
+    (end === undefined ? lost : told).add(key);
+    lines.push(`  ${row.who} ${end?.text ?? `목록에서 빠짐, 까닭 모름${maybe(key, now, downgraded)}`}`);
   }
   const fresh = [...(now.ended ?? [])].filter(([key]) => !told.has(key));
   for (const [key] of fresh) told.add(key);
-  const shown = all ? fresh : fresh.slice(0, ENDED_SHOWN);
-  for (const [, row] of shown) lines.push(`  ${row.who} ${row.text}`);
-  if (fresh.length > shown.length) lines.push(`  끝난 실행 ${fresh.length - shown.length}개 더 있음: --verbose로 보기`);
+  // 까닭 모름으로 빠졌던 실행이 돌아온 것도 지켜보던 실행이 끝난 것이라 세지 않는다.
+  const back = fresh.filter(([key]) => lost.has(key));
+  const others = fresh.filter(([key]) => !lost.has(key));
+  const shown = all ? others : others.slice(0, ENDED_SHOWN);
+  for (const [, row] of [...back, ...shown]) lines.push(`  ${row.who} ${row.text}`);
+  if (others.length > shown.length) lines.push(`  끝난 실행 ${others.length - shown.length}개 더 있음: --verbose로 보기`);
   if (lines.length === 0 && before?.head === now.head) return [];
   return [`${clock(at)} ${now.head}`, ...lines];
 }
@@ -190,7 +204,7 @@ async function applied(w: WriteCtx, once: boolean, verbose: boolean): Promise<Ou
   const p = pinned(() => w.oliveAdmin.pin());
   if ("status" in p) return p;
   let before: Shot | null = null;
-  const told = new Set<string>();
+  const seen: Seen = { told: new Set(), lost: new Set() };
   for (;;) {
     const now = readShot(p.admin, before);
     if (now === "swapped") {
@@ -201,7 +215,7 @@ async function applied(w: WriteCtx, once: boolean, verbose: boolean): Promise<Ou
     }
     if ("status" in now) return before === null ? now : { ...now, lines: [`멈춘 시각: ${oliveTime(Date.now())}`] };
     const target = supervisorTarget(p.context, now.pod);
-    const lines = changes(before, now, Date.now(), told, verbose || once);
+    const lines = changes(before, now, Date.now(), seen, verbose || once);
     if (once) return { status: "done", label: "읽음", headline: "올리브 보기: 한 번 읽었다", lines: [target, ...lines], next: null };
     if (before === null) w.progress(`${EVERY}마다 읽고 달라졌을 때만 쓴다. Ctrl-C로 끝낸다`);
     if (before?.pod !== now.pod) w.progress(target);
@@ -216,7 +230,7 @@ export default defineCommand({
   summary: "올리브 작업의 단계와 막힘 지켜보기",
   help: {
     about:
-      `올리브 감독의 상태와 도는 실행, 대기 중인 실행, 최근에 끝난 실행과 그 까닭을 ${EVERY}마다 읽고, 달라졌을 때만 새 줄을 씁니다. 보기만 하고 아무것도 바꾸지 않습니다. Ctrl-C로 끝냅니다. 감독 파드에 들어가 읽으므로 --apply를 줘야 읽고, 없으면 대상만 보입니다. 달라지지 않은 실행은 다시 쓰지 않습니다. 아직 배정되지 않은 부탁은 대기 수로만 보입니다. 끝난 실행은 새것 ${ENDED_SHOWN}개까지 보이고 나머지는 --verbose로 봅니다(지켜보던 실행이 끝나면 늘 보입니다). 까닭은 감독이 아는 만큼만 말하고, 정하지 못했거나 최근 목록에 없으면 까닭 모름이라고 씁니다. 실행 목록을 모르는 옛 감독이면 자리를 쥔 실행만 보이고, 시작 전 실행은 대기 수로만, 빠진 실행은 까닭 모름으로 보입니다. 종료를 확인하지 못한 작업자 실행은 다시 연결되거나 종료가 확인되면 스스로 풀릴 수 있고, 닫으면 늦게 온 결과를 잃습니다. 읽는 사이에 감독 파드가 바뀌면 그 결과를 버리고 다음 번에 다시 읽습니다(--json은 1로 끝납니다). 본체 화면은 보이지 않습니다. 작업자 자리는 감독 장부만 본 값입니다. --json은 한 번만 읽고 끝난 실행을 모두 싣습니다. 종료 코드는 0 볼 것 없음(조회된 감독 파드 없음)·한 번 읽음·계획, 1 읽지 못함·시간 초과, 3 대기(감독이 복원 전이거나 준비 전)입니다. 읽지 못하면 다시 시도하지 않고 끝납니다.`,
+      `올리브 감독의 상태와 도는 실행, 대기 중인 실행, 최근에 끝난 실행과 그 까닭을 ${EVERY}마다 읽고, 달라졌을 때만 새 줄을 씁니다. 보기만 하고 아무것도 바꾸지 않습니다. Ctrl-C로 끝냅니다. 감독 파드에 들어가 읽으므로 --apply를 줘야 읽고, 없으면 대상만 보입니다. 달라지지 않은 실행은 다시 쓰지 않습니다. 아직 배정되지 않은 부탁은 대기 수로만 보입니다. 끝난 실행은 새것 ${ENDED_SHOWN}개까지 보이고 나머지는 --verbose로 봅니다(지켜보던 실행이 끝나면 늘 보입니다). 까닭은 감독이 아는 만큼만 말하고, 정하지 못했거나 최근 목록에 없으면 까닭 모름이라고 씁니다. 실행 목록을 모르는 옛 감독이면 자리를 쥔 실행만 보이고, 시작 전 실행은 대기 수로만, 빠진 실행은 까닭 모름으로 보입니다. 종료를 확인하지 못한 작업자 실행은 실행기가 종료를 알리면 스스로 풀릴 수 있습니다. 실행기가 다시 붙었는지는 이 화면에 나오지 않으므로, 줄이 그대로여도 돌아왔을 수 있습니다. 작업자 파드를 바꾸거나 닫기 전에 감독 로그의 worker_executors 줄과 실행기 로그로 연결을 확인하고, 모르면 닫지 않습니다. 닫으면 늦게 온 결과를 잃습니다. 읽는 사이에 감독 파드가 바뀌면 그 결과를 버리고 다음 번에 다시 읽습니다(--json은 1로 끝납니다). 본체 화면은 보이지 않습니다. 작업자 자리는 감독 장부만 본 값입니다. --json은 한 번만 읽고 끝난 실행을 모두 싣습니다. 종료 코드는 0 볼 것 없음(조회된 감독 파드 없음)·한 번 읽음·계획, 1 읽지 못함·시간 초과, 3 대기(감독이 복원 전이거나 준비 전)입니다. 읽지 못하면 다시 시도하지 않고 끝납니다.`,
     examples: ["homelab olive watch --apply"],
     related: ["olive", "olive release"],
   },

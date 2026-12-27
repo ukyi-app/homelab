@@ -54,6 +54,7 @@ const holds = (runs: unknown[], o: { slotHolds?: unknown[]; slotFree?: boolean; 
 const entryExit = (code: number, line: string): Resp => ({ code, stderr: `${line}\ncommand terminated with exit code ${code}\n` });
 
 const OLD = entryExit(64, "usage: bun src/main/admin.ts <status|holds>");
+const RESTORING = entryExit(3, "olive admin: 실행 목록 모름: 감독이 복원을 마치지 않았다(restore_not_done)");
 // 실행 목록의 줄. 시각은 2026-12-27 10:00:00 KST에서 min분 뒤다.
 const at = (min: number) => Date.parse("2026-12-27T01:00:00Z") + min * 60_000;
 type Line = { runId?: string; role?: string; executorId?: string; state?: string; min?: number; reason?: string | null };
@@ -67,7 +68,10 @@ const asked = (r: { calls: Call[] }) => execs(r).map((a) => a.at(-1));
 // 읽는 동안 나온 줄(엔진의 단계 줄은 뺀다). 시각은 실행마다 달라 글자만 바꾼다.
 const shown = (stderr: string) => stderr.split("\n").filter((l) => l !== "" && !l.startsWith("1/1 ")).map((l) => l.replace(/^\d{2}:\d{2}:\d{2} /, "<시각> "));
 const HEAD = "<시각> 감독 살아 있음, 대기 1, 실행 2, 정지 없음 | 이어서 읽은 자리 목록: 작업자 자리 없음";
-const LOST = `끝났는지 모름. 다시 연결되면 스스로 풀릴 수 있음 | 오래 그대로면: ${HINT}(닫으면 늦게 온 결과를 잃음)`;
+// 화면이 그대로인 것은 실행기가 안 돌아왔다는 뜻이 아니다. 푸는 법보다 연결을 볼 곳이 앞에 온다.
+const CLOSE = `다시 붙었는지는 이 화면으로 모름: 감독 로그의 worker_executors 줄과 실행기 로그를 먼저 봄. 모르면 닫지 않음. 안 붙은 것을 확인했으면: ${HINT}(닫으면 늦게 온 결과를 잃음)`;
+const WAIT = "끝났는지 모름. 실행기가 다시 붙어 종료를 알리면 스스로 풀릴 수 있음";
+const LOST = `${WAIT} | ${CLOSE}`;
 
 describe("--apply 없이는 대상만 보인다", () => {
   test("exec하지 않고 대상과 보낼 줄을 보인다", async () => {
@@ -127,7 +131,7 @@ describe("되풀이해 읽기", () => {
     const STOPPING = "멈추는 중이고 종료를 확인하지 못함. 종료가 확인되면 스스로 풀릴 수 있음";
     const NO = "막힘: 자리 풀기로 풀 수 없음, homelab olive release --apply 로 까닭 보기";
     expect(r.json.body.split("\n").slice(3)).toEqual([
-      `  00000001 diagnosis ${STOPPING} | 오래 그대로면: ${HINT}(닫으면 늦게 온 결과를 잃음)`,
+      `  00000001 diagnosis ${STOPPING} | ${CLOSE}`,
       `  00000002 diagnosis ${STOPPING} | 자리 풀기로 닫을 수 없음`,
       `  00000003 diagnosis 종료 확인, 정리 대기 | 막힘: ${HINT}`,
       `  00000004 diagnosis 종료 확인, 정리 대기 | ${NO}`,
@@ -146,7 +150,7 @@ describe("되풀이해 읽기", () => {
       run({ runId: STOP, state: "unknown_running", next: "close_unconfirmed", closableAt: null }),
     ];
     const r = await watch({ holds: holds(runs) }, "--json");
-    expect(r.json.body.split("\n").slice(3)).toEqual([`  3f9a1c20 diagnosis ${LOST}`, `  81be07d4 diagnosis ${LOST}`, "  7a7a7a7a diagnosis 끝났는지 모름. 다시 연결되면 스스로 풀릴 수 있음 | 자리 풀기로 닫을 수 없음"]);
+    expect(r.json.body.split("\n").slice(3)).toEqual([`  3f9a1c20 diagnosis ${LOST}`, `  81be07d4 diagnosis ${LOST}`, `  7a7a7a7a diagnosis ${WAIT} | 자리 풀기로 닫을 수 없음`]);
   });
 
   test("종료가 확인된 실행을 실패라고 하지 않는다", async () => {
@@ -185,11 +189,13 @@ describe("되풀이해 읽기", () => {
     expect(r.code).toBe(0);
   });
 
-  test("--json은 두 답의 감독 파드가 다르면 읽지 못함으로 끝난다", async () => {
-    const r = await watch({ pods: [pods(supPod()), pods(supPod({ name: POD2 }))], holds2: holds([run({ state: "running" })]) }, "--json");
-    expect([r.code, r.json.status]).toEqual([1, "failed"]);
-    expect(r.json.body).toBe("올리브 보기: 읽지 못했다. 두 번 읽는 사이에 감독 파드가 바뀌었다(교체 중)");
-    expect(asked(r)).toEqual(["status", "holds"]);
+  test("--json은 두 답의 감독 파드가 다르면 읽지 못함으로 끝난다. 새 파드가 복원 중이라 답을 못 내도 같다", async () => {
+    for (const holds2 of [holds([run({ state: "running" })]), RESTORING]) {
+      const r = await watch({ pods: [pods(supPod()), pods(supPod({ name: POD2 }))], holds2 }, "--json");
+      expect([r.code, r.json.status]).toEqual([1, "failed"]);
+      expect(r.json.body).toBe("올리브 보기: 읽지 못했다. 두 번 읽는 사이에 감독 파드가 바뀌었다(교체 중)");
+      expect(asked(r)).toEqual(["status", "holds"]);
+    }
   });
 
   test("목록이 잘렸으면 빠진 실행이 아직 있을 수 있다고 한다", async () => {
@@ -281,11 +287,11 @@ describe("실행 목록을 아는 감독", () => {
     expect(asked(r)).toEqual(Array.from({ length: 5 }, () => ["status", "holds", "runs"]).flat());
   });
 
-  test("시작하지 않고 닫힌 실행은 까닭마다 말이 다르고, 관리자가 닫은 실행을 시작하지 않았다고 하지 않는다", async () => {
+  test("시작하지 않고 닫힌 실행은 까닭마다 말이 다르고, 돌았을 수 있는 실행을 시작하지 않았다고 하지 않는다", async () => {
     const closed = (n: number, reason: string) => ran({ runId: id(n), state: "not_started", reason });
     const r = await watch({ runs: runs([closed(1, "failed"), closed(2, "cancelled"), closed(3, "unknown"), ran({ runId: id(4), role: "session", executorId: "executor/session/session/store-1", reason: "unknown" })]) }, "--json");
     const when = "(2026-12-27 10:00:00 KST)";
-    expect(body(r)).toEqual([NOTE, `  00000001 diagnosis 관리자가 실패로 닫음, 돌았을 수 있음${when}`, `  00000002 diagnosis 시작 전에 취소됨${when}`, `  00000003 diagnosis 시작하지 않고 닫힘: 까닭 모름${when}`, `  00000004 본체 끝남: 까닭 모름${when}`]);
+    expect(body(r)).toEqual([NOTE, `  00000001 diagnosis 관리자가 실패로 닫음, 돌았을 수 있음${when}`, `  00000002 diagnosis 시작 전에 취소됨${when}`, `  00000003 diagnosis 장부에서 닫힘, 까닭 모름${when}`, `  00000004 본체 끝남: 까닭 모름${when}`]);
   });
 
   test("나중에 읽은 실행 목록에서 끝난 실행은 도는 중으로 보이지 않고, 자리 목록에 없던 실행은 단계만 보인다", async () => {
@@ -298,8 +304,44 @@ describe("실행 목록을 아는 감독", () => {
     expect(shown(r.stderr).slice(-2)).toEqual([`${NOTE} | 실행 목록이 길어 빠진 실행이 있음`, "  3f9a1c20 diagnosis 목록에서 빠짐, 까닭 모름(실행 목록이 잘려 아직 있거나 끝났을 수 있다)"]);
   });
 
-  test("실행 목록만 다른 감독 파드의 답이면 버린다. 옛 감독의 64도 같다", async () => {
-    for (const runs2 of [runs([]), OLD]) {
+  test("나중에 읽은 실행 목록의 단계가 자리 목록과 다르면 그 단계만 보이고, 앞 단계의 막힘과 시각을 붙이지 않는다", async () => {
+    const lost = holds([run({ state: "unknown_running", next: "close_unconfirmed" })]);
+    const checking = run({ state: "checking", next: "abandon_result", checkingSince: at(2) });
+    const line = (state: string) => runs([ran({ state })]);
+    const r = await watch({ pods: upForRuns(4), holds: [lost, lost, holds([checking]), holds([checking])], runs: [line("unknown_running"), line("checking"), line("checking"), line("ready_result")] });
+    expect(shown(r.stderr).slice(2)).toEqual([
+      NOTE,
+      `  3f9a1c20 diagnosis ${LOST}`,
+      NOTE,
+      "  3f9a1c20 diagnosis 종료는 확인됐고 결과를 기다림",
+      NOTE,
+      `  3f9a1c20 diagnosis 종료는 확인됐고 결과를 기다림(2026-12-27 10:02:00 KST부터) | 오래 그대로면: ${HINT}`,
+      NOTE,
+      "  3f9a1c20 diagnosis 결과를 받았고 정리를 기다림",
+    ]);
+  });
+
+  test("잘려서 까닭 모름으로 빠진 실행이 끝난 줄로 돌아오면, 처음 보는 끝난 실행의 수 제한에 밀리지 않는다", async () => {
+    const others = [1, 2, 3, 4].map((n) => ran({ runId: id(n), min: 9 - n, reason: "completed" }));
+    const r = await watch({ pods: upForRuns(4), runs: [runs([ran({ state: "queued" })]), runs([], true), runs([...others, ran({ min: 1, reason: "failed" })]), runs([...others, ran({ min: 1, reason: "failed" })])] });
+    expect(shown(r.stderr).slice(-6)).toEqual([
+      NOTE,
+      "  3f9a1c20 diagnosis 끝남: 실패(2026-12-27 10:01:00 KST)",
+      "  00000001 diagnosis 끝남: 완료(2026-12-27 10:08:00 KST)",
+      "  00000002 diagnosis 끝남: 완료(2026-12-27 10:07:00 KST)",
+      "  00000003 diagnosis 끝남: 완료(2026-12-27 10:06:00 KST)",
+      "  끝난 실행 1개 더 있음: --verbose로 보기",
+    ]);
+  });
+
+  test("보는 중에 옛 감독으로 바뀌면, 빠진 대기 줄이 아직 있을 수 있다고 한다", async () => {
+    const [one, two] = [pods(supPod()), pods(supPod({ name: POD2 }))];
+    const r = await watch({ pods: [one, one, one, two, two, two, pods()], runs: runs([ran({ state: "queued" })]) });
+    expect(shown(r.stderr).slice(-2)).toEqual([HEAD, "  3f9a1c20 diagnosis 목록에서 빠짐, 까닭 모름(바뀐 감독이 실행 목록을 몰라 아직 있거나 끝났을 수 있다)"]);
+  });
+
+  test("실행 목록만 다른 감독 파드의 답이면 버린다. 옛 감독의 64와 복원 중의 3도 같다", async () => {
+    for (const runs2 of [runs([]), OLD, RESTORING]) {
       const r = await watch({ pods: [pods(supPod()), pods(supPod()), pods(supPod({ name: POD2 }))], runs2 }, "--json");
       expect([r.code, r.json.body]).toEqual([1, "올리브 보기: 읽지 못했다. 두 번 읽는 사이에 감독 파드가 바뀌었다(교체 중)"]);
     }
