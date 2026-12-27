@@ -28,6 +28,7 @@ import type {
   OliveHoldRun,
   OliveHolds,
   OliveHoldsOutcome,
+  OlivePinnedRead,
   OliveReleaseAnswer,
   OliveReleaseCall,
   OliveReleaseOutcome,
@@ -44,6 +45,7 @@ import { entries, isArray, jsonParse, jsonStringify } from "./intrinsics";
 import { currentContext, pinned } from "./kube-context";
 import { kubeRead, kubectlArgv } from "./kubectl";
 import { fullMatch, OLIVE_ACCOUNT_NAME, OLIVE_PICK_MAX_MINUTES, OLIVE_TEST_JOB_FIELDS, oliveTestJobFits } from "./names";
+import { nodeRead } from "./node";
 import { POD_UID, oliveRead, oliveWrite } from "./olive";
 import { oliveTargets } from "./olive-targets";
 import { botWrite } from "./podops";
@@ -766,6 +768,12 @@ function targetWith(readExec: Exec, args: string[]): OliveSupervisorTarget {
 }
 const targetOf = (readExec: Exec, action: OliveAdminAction, job: unknown) => targetWith(readExec, entryArgs(action, job));
 
+// 조회만 쓴다. 기다림 간격(KubeOpts.pollMs)을 쓰는 호출이 없어 기본값으로 만든다.
+function pinnedRead(readAt: Exec): OlivePinnedRead {
+  const node = nodeRead(readAt);
+  return { k8s: kubeRead(readAt), olive: oliveRead(readAt), node };
+}
+
 export function oliveAdminRead(readExec: Exec): OliveAdminRead {
   return {
     target: (action: OliveAdminAction, job?: OliveTestJob) => targetOf(readExec, action, job),
@@ -773,7 +781,9 @@ export function oliveAdminRead(readExec: Exec): OliveAdminRead {
     workerPod: (targetId: string) => findWorkerPod(readExec, targetId),
     pin() {
       const context = currentContext(readExec);
-      return context === null ? null : { context, admin: oliveAdminRead(pinned(readExec, context)) };
+      if (context === null) return null;
+      const readAt = pinned(readExec, context);
+      return { context, admin: oliveAdminRead(readAt), read: pinnedRead(readAt) };
     },
   };
 }
@@ -782,14 +792,13 @@ export function oliveAdminRead(readExec: Exec): OliveAdminRead {
 export function oliveAdminWrite(exec: Exec, readExec: Exec, alive: () => void): OliveAdminWrite {
   return {
     // 쓰기 exec와 읽기 exec에 같은 문맥을 붙인다. 감독 파드 찾기·exec와 작업자 파드·소유 객체 읽기가 한 클러스터로 간다.
-    // read는 대상별 읽기(get)만 쓴다. 기다림 간격(KubeOpts.pollMs)을 쓰는 호출이 없어 기본값으로 만든다.
     pin() {
       alive();
       const context = currentContext(readExec);
       if (context === null) return null;
       const readAt = pinned(readExec, context);
       const writeAt = pinned(exec, context);
-      const read = { k8s: kubeRead(readAt), olive: oliveRead(readAt) };
+      const read = pinnedRead(readAt);
       return { context, admin: oliveAdminWrite(writeAt, readAt, alive), read, write: { olive: oliveWrite(writeAt, readAt) }, bot: { frontStop: () => (alive(), botWrite(writeAt, read.k8s).frontStop()), frontStopSet: (action) => (alive(), botWrite(writeAt, read.k8s).frontStopSet(action)) } };
     },
     target(action: OliveAdminAction, job?: OliveTestJob) {
