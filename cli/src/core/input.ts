@@ -45,7 +45,8 @@ export function readHiddenLine(readByte: () => number | null): string {
 export type Keys = {
   // Enter까지의 한 줄. 물음이 없을 때 친 Enter는 버린다(쌓아 두면 다음 물음의 답이 된다).
   // filled: 빈 줄을 답으로 보지 않는다. 앞에 줄바꿈이 붙은 글을 붙여 넣으면 Enter와 글이 한 덩어리로 온다.
-  line(filled?: boolean): Promise<string>;
+  // eof: Ctrl+D를 빈 답으로 본다. raw 모드에서는 입력의 끝이 글자(0x04)로 오고, 다른 물음은 그것을 버린다.
+  line(mode?: "filled" | "eof"): Promise<string>;
   // 기다리던 줄을 버린다.
   drop(): void;
   close(): void;
@@ -55,7 +56,12 @@ export function openKeys(onInterrupt: () => void): Keys {
   const stdin = process.stdin;
   let typed = "";
   let waiting: ((line: string) => void) | null = null;
-  let needText = false;
+  let mode: "filled" | "eof" | undefined;
+  const answer = (line: string) => {
+    const w = waiting;
+    waiting = null;
+    w?.(line);
+  };
   const onData = (d: Buffer) => {
     // 화살표 같은 키의 escape를 걷지 않으면 "[A"가 답에 섞인다.
     for (const ch of d.toString("utf8").replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")) {
@@ -63,10 +69,12 @@ export function openKeys(onInterrupt: () => void): Keys {
       else if (ch === "\r" || ch === "\n") {
         const line = typed.trim();
         typed = "";
-        if (needText && line === "") continue;
-        const w = waiting;
-        waiting = null;
-        w?.(line);
+        if (mode === "filled" && line === "") continue;
+        answer(line);
+      } else if (ch === "\x04" && mode === "eof") {
+        // 치다 만 글은 답이 아니다.
+        typed = "";
+        answer("");
       } else if (ch === "\x7f" || ch === "\b") typed = typed.slice(0, -1);
       else if (ch >= " ") typed += ch;
     }
@@ -75,9 +83,9 @@ export function openKeys(onInterrupt: () => void): Keys {
   stdin.on("data", onData);
   stdin.resume();
   return {
-    line(filled = false) {
+    line(next) {
       typed = "";
-      needText = filled;
+      mode = next;
       return new Promise((ok) => (waiting = ok));
     },
     drop() {

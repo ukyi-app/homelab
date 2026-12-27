@@ -1,7 +1,7 @@
 // homelab olive token add. 가짜 claude와 가짜 infisical로만 돈다(fixtures/olive-token/kit.ts).
 // 발급하는 시험은 모두 residue로 끝난다: 밖으로 나간 바이트 전체에 토큰의 10자 조각이 없고 폴더와 프로세스가 남지 않는다.
 import { describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { argvFor } from "../../src/core/infisical";
 import { OLIVE_MASKED_ALIAS, OLIVE_TOKEN_ALIAS } from "../../src/core/names";
@@ -9,7 +9,7 @@ import { TOKEN_EXIT, oliveTokenWrite } from "../../src/core/olive-token";
 import { OutputBlocked, render, writeStderr, writeStdout } from "../../src/core/output";
 import { armTokenGate, resetTrackedForTests, watchToken } from "../../src/core/secret";
 import { safeLoginUrl } from "../../src/core/token-screen";
-import { CLEAN, CODE, FOLDER, OTHER, PROD_ID, SLOT, START, TOKEN, VM_ID, YES, calls, kit, leaked, logged, marks, notes, play, puts, read, residue, running, value } from "../fixtures/olive-token/kit";
+import { CLEAN, CLEARED, CODE, FOLDER, OTHER, PROD_ID, SLOT, START, TOKEN, VM_ID, YES, calls, kit, leaked, logged, marks, notes, play, puts, read, residue, running, value } from "../fixtures/olive-token/kit";
 import { FAKE_PROJECT, expectPlanReadOnly, infisicalList, infisicalSession, rule, runCli } from "../harness";
 
 const REPO = join(import.meta.dir, "..", "..", "..");
@@ -263,7 +263,7 @@ describe("알아보지 못하거나 끊기면 아무것도 내지 않고 멈춘�
 
   test.concurrent("주소를 보여 준 뒤 도구가 실패함: 35, --checked로 시작했어도 그 명령을 다시 하라고 하지 않는다", async () => {
     const k = kit({ shape: "stubborn", note: "issued 2026-01-01T00:00:00Z", preload: "fail-after-url.ts" });
-    const r = await play(k, [...ISSUE, "--checked"]);
+    const r = await play(k, [...ISSUE, "--checked"], 80, [CLEARED, YES]);
     expect([r.code, r.screen.includes("다시 발급하지 마세요"), r.screen.includes("--checked"), marks(k)]).toEqual([35, true, false, ["started"]]);
     expect(residue(k, r)).toEqual(CLEAN);
   }, LIMIT);
@@ -296,7 +296,7 @@ describe("한 번 발급한 토큰을 버리지 않는다", () => {
     const k = kit({ shape: "vanish", note: "issued 2026-01-01T00:00:00Z" });
     const claude = join(k.dir, "bin", "claude");
     let back = false;
-    const r = await play(k, [...ISSUE, "--checked"], 80, [START, YES], (screen, p) => {
+    const r = await play(k, [...ISSUE, "--checked"], 80, [CLEARED, YES], (screen, p) => {
       if (back || !screen.includes("확인하지 못했습니다")) return;
       back = true;
       renameSync(`${claude}.gone`, claude);
@@ -440,11 +440,58 @@ describe("넣지 않고 멈춘다", () => {
     expect(residue(k, r)).toEqual(CLEAN);
   }, LIMIT);
 
-  test.concurrent("앞 실행의 줄을 정리한 뒤 --checked를 주면 다시 발급한다", async () => {
+  test.concurrent("앞 실행의 줄을 정리한 뒤 --checked를 주고, 보여 준 기록에 y라고 답하면 다시 발급한다", async () => {
     const k = kit({ note: "issued 2026-01-01T00:00:00Z" });
-    const r = await play(k, [...ISSUE, "--checked"]);
+    const r = await play(k, [...ISSUE, "--checked"], 80, [CLEARED, YES]);
     expect([r.code, value(k) === TOKEN, setupTokens(k), marks(k)]).toEqual([0, true, 1, ["started", "issued", "stored"]]);
+    expect([r.screen.includes("토큰을 받았다(issued), 2026-01-01 09:00:00"), r.screen.includes("시작하려면 Enter")]).toEqual([true, false]);
     expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+
+  test.concurrent("--checked의 물음에 y가 아닌 답: 40, 발급하지 않고 기록을 그대로 둔다", async () => {
+    // 빈 입력, 다른 글, 입력의 끝(Ctrl+D), y를 치다 만 입력의 끝.
+    for (const keys of ["\r", "n\r", "\x04", "y\x04"]) {
+      const k = kit({ note: "started 2026-01-01T00:00:00Z" });
+      const r = await play(k, [...ISSUE, "--checked"], 80, [[CLEARED[0], keys]]);
+      expect([keys, r.code, setupTokens(k), marks(k), r.screen.includes("발급을 시작했다(started), 2026-01-01 09:00:00")]).toEqual([keys, 40, 0, [], true]);
+      expect(residue(k, r)).toEqual(CLEAN);
+    }
+  }, LIMIT);
+
+  test.concurrent("--checked의 물음에 답하는 사이 기록이 바뀜: 40, 발급하지 않고 그 기록을 덮지 않는다", async () => {
+    // 비어 있던 자리에 다른 기기의 시작 기록이 생긴 경우도 --checked로 지나지 않는다.
+    for (const [before, after] of [["issued 2026-01-01T00:00:00Z", "issued 2026-01-01T00:00:01Z"], ["started 2026-01-01T00:00:00Z", "none 2026-01-01T00:00:01Z"], [undefined, "started 2026-01-01T00:00:01Z"]] as const) {
+      const k = kit({ note: before });
+      const slotName = SLOT.replace("CLAUDE_CODE_OAUTH_TOKEN", "TOKEN_ISSUE");
+      const [seen, keys] = before ? CLEARED : START;
+      let changed = false;
+      const r = await play(k, [...ISSUE, "--checked"], 80, [], (screen, p) => {
+        if (changed || !screen.includes(seen)) return;
+        changed = true;
+        const s = JSON.parse(read(k.storeFile));
+        s.values[slotName] = after;
+        writeFileSync(k.storeFile, JSON.stringify(s));
+        p.terminal?.write(keys);
+      });
+      expect([before, r.code, setupTokens(k), marks(k), value(k, slotName)]).toEqual([before, 40, 0, [], after]);
+      expect(residue(k, r)).toEqual(CLEAN);
+    }
+  }, LIMIT);
+
+  // 한 창이 다른 창을 기다리므로 함께 도는 수를 나눠 쓰는 시험들과 섞지 않는다.
+  test("--checked로 먼저 띄워 둔 창이 있는 사이 다른 창이 토큰을 받고 멈춤: 그 기록을 보여 주고, 확인이 없으면 다시 발급하지 않고 40", async () => {
+    const k = kit({ note: "started 2026-01-01T00:00:00Z", probe: ["slow"] });
+    const { HOMELAB_INFISICAL_PROJECT_ID: _, ...noId } = k.env;
+    let first: ReturnType<typeof play> | undefined;
+    const second = await play({ ...k, env: noId }, [...ISSUE, "--checked"], 80, [START, [CLEARED[0], "\r"], YES], (screen, p) => {
+      if (first || !screen.includes("project ID: ")) return;
+      first = play(k, [...ISSUE, "--checked"], 80, [START, CLEARED, ["답이 오는지", "\x03"], ["한 번 더 누르세요", "\x03"]]);
+      void first.then(() => p.terminal?.write(`${PROD_ID}\r`));
+    });
+    const stopped = await first!;
+    expect([setupTokens(k), stopped.code, second.code, marks(k)]).toEqual([1, 20, 40, ["started", "issued"]]);
+    expect([second.screen.includes("토큰을 받았다(issued)"), second.screen.includes("발급을 시작했다(started)")]).toEqual([true, false]);
+    expect(residue(k, stopped, second)).toEqual(CLEAN);
   }, LIMIT);
 });
 

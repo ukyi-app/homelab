@@ -53,16 +53,17 @@ function look(read: Read, folder: string): Folder {
   return { exists: true, token, note: note === null ? null : revealSecret(note) };
 }
 
+const pending = (why: string) => new StopError(`${why}. 토큰이 이미 생겼을 수 있어 새로 만들지 않는다`, "그 계정의 claude.ai 표에서 그때 생긴 줄을 확인하고 정리한 뒤에만 --checked 를 붙여 다시 실행한다", TOKEN_EXIT.pending);
+const unfinished = (note: string): boolean => ["started", "issued"].includes(issueNoteOf(note) ?? "");
+
 // 발급해도 되는 자리인지. 값은 견주지 않고 있는지와 길이만 말한다.
 function vacant(read: Read, t: OliveTokenTarget): Folder {
   const f = preparing(() => look(read, botAccountFolder(t.alias)));
   if (f.token !== null) throw new StopError(`${placeName(t)} 자리에 값이 이미 있다(길이 ${revealSecret(f.token).length}). 덮어쓰지 않는다. ${NONE_MADE}`, "별칭을 다시 본다. 있는 토큰을 바꾸는 일이면 docs/runbooks-public/olive-prod.md 4절을 따른다", TOKEN_EXIT.exists);
   if (f.note === null) return f;
-  const kind = issueNoteOf(f.note);
   // 모르는 글은 --checked로도 지나지 않는다. 누가 왜 적었는지 모르는 기록을 덮어쓰게 된다. 원문은 내지 않는다.
-  if (kind === null) throw new StopError(`${botAccountFolder(t.alias)}/${NOTE} 의 글을 알아보지 못했다. 앞에서 토큰이 생겼는지 알 수 없어 멈췄고, 그 글은 그대로 뒀다. ${NONE_MADE}`, `${REPORT}. 그 칸을 보고 정리한 뒤 같은 명령을 다시 실행한다`, TOKEN_EXIT.prepare);
-  if ((kind === "started" || kind === "issued") && !t.checked)
-    throw new StopError("앞 실행이 발급을 시작하고 끝내지 못했다. 토큰이 이미 생겼을 수 있어 새로 만들지 않는다", "그 계정의 claude.ai 표에서 그때 생긴 줄을 확인하고 정리한 뒤에만 --checked 를 붙여 다시 실행한다", TOKEN_EXIT.pending);
+  if (issueNoteOf(f.note) === null) throw new StopError(`${botAccountFolder(t.alias)}/${NOTE} 의 글을 알아보지 못했다. 앞에서 토큰이 생겼는지 알 수 없어 멈췄고, 그 글은 그대로 뒀다. ${NONE_MADE}`, `${REPORT}. 그 칸을 보고 정리한 뒤 같은 명령을 다시 실행한다`, TOKEN_EXIT.prepare);
+  if (unfinished(f.note) && !t.checked) throw pending("앞 실행이 발급을 시작하고 끝내지 못했다");
   return f;
 }
 
@@ -233,9 +234,9 @@ export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectF
         if (r === null) throw stopped();
         return r.value;
       };
-      const ask = (question: string): Promise<string> => {
+      const ask = (question: string, mode?: "eof"): Promise<string> => {
         say(question);
-        return during(keys.line());
+        return during(keys.line(mode));
       };
 
       keys = openKeys(() => {
@@ -253,9 +254,19 @@ export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectF
           unlock = lockPlace(o.env, projectFor(t.cluster).id(), place.env, t.alias);
           if (!read.folderExists(folder)) write.createFolder(folder);
         });
-        await ask(`준비됐습니다. 넣을 자리: ${placeName(t)}\n토큰은 하나만 만듭니다. 시작하려면 Enter를 누르세요.`);
-        // 계획이 읽은 것은 잠금을 잡기 전의 것이고, 물음에서도 오래 기다렸을 수 있어 다시 본다.
-        vacant(read, t);
+        // --checked는 명령을 친 때의 확인이라, 그 뒤 잠금을 잡기까지 다른 창이 만든 토큰을 모른다. 그래서 잠금을 쥔 채 기록을 읽어 보여 주고 다시 확인받는다.
+        const left = t.checked ? vacant(read, t).note : null;
+        const shown = left !== null && unfinished(left) ? left : null;
+        if (shown === null) await ask(`준비됐습니다. 넣을 자리: ${placeName(t)}\n토큰은 하나만 만듭니다. 시작하려면 Enter를 누르세요.`);
+        else {
+          const [kind, at] = shown.split(" ") as [string, string];
+          // issued의 시각은 화면에서 알아본 때라 표의 줄이 그보다 조금 앞설 수 있다.
+          const question = `앞 실행이 끝내지 못한 기록이 있습니다: ${kind === "issued" ? "토큰을 받았다" : "발급을 시작했다"}(${kind}), ${kstSeconds(at)}. 넣을 자리: ${placeName(t)}\n그 계정의 claude.ai 표(설정 → 계정 → 로그인된 위치)를 새로 고치세요. 이 기록 뒤에 생긴 줄까지(1분쯤 앞의 줄도) 지금 표에서 확인하고 정리했으면 y 를 치고 Enter를 누르세요. 토큰을 하나 새로 만듭니다.\n그 밖의 답에는 아무것도 적지 않고 멈춥니다.`;
+          if ((await ask(question, "eof")) !== "y") throw pending("보여 준 기록 뒤까지 표를 정리했다는 답을 받지 못해 멈췄다");
+        }
+        // 계획이 읽은 것은 잠금을 잡기 전의 것이고, 물음에서도 오래 기다렸을 수 있어 다시 본다. 확인은 보여 준 기록에만 통한다.
+        const now = vacant(read, { ...t, checked: shown !== null });
+        if (shown !== null && now.note !== shown) throw pending("물음에 답하는 사이 발급 기록이 바뀌었다");
         // 먼저 써서, 쓰기가 막혔으면 발급 앞에서 드러나고 끊긴 뒤의 다음 실행이 새로 만들지 않는다.
         const mine = `started ${utc(new Date())}`;
         try {
@@ -294,7 +305,7 @@ export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectF
                 say(`\n아래 주소를 토큰을 만들 계정으로 로그인한 브라우저에서 열고 승인하세요. 다른 계정으로 로그인한 브라우저에서 열지 마세요.\n\n${url}\n\n브라우저가 코드를 보여 주면 붙여 넣고 Enter를 누르세요(화면에 보이지 않습니다). 코드가 없으면 그대로 두세요.`);
                 void (async () => {
                   while (listening) {
-                    const code = await keys.line(true);
+                    const code = await keys.line("filled");
                     if (w.child.ended()) return;
                     w.child.type(w.screen.bracketedPaste ? `\x1b[200~${code}\x1b[201~` : code);
                     // 붙여 넣은 글과 Enter가 한 덩어리로 가면 자식이 Enter까지 글로 볼 수 있다.

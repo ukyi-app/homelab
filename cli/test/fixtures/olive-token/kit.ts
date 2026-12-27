@@ -80,6 +80,8 @@ async function slot<T>(fn: () => Promise<T>): Promise<T> {
 export type Reply = [seen: string, keys: string];
 export const START: Reply = ["시작하려면 Enter", "\r"];
 export const YES: Reply = ["있으면 y", "y\r"];
+// --checked로 시작했고 끝나지 않은 발급 기록이 있을 때만 나오는 물음.
+export const CLEARED: Reply = ["정리했으면 y", "y\r"];
 export type Played = { code: number | null; screen: string };
 type Outer = ReturnType<typeof Bun.spawn>;
 
