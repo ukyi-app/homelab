@@ -319,7 +319,7 @@ const orNull = (s: Shape): Shape => (v, c) => (v === null ? undefined : walk(s, 
 export const NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const NAME = text(NAME_RE, "점 없는 자원 이름");
 // 점은 마지막 확장자 앞 하나뿐이다. 그래서 이메일(@), tailnet 이름과 다른 호스트 이름, IPv4(점 여럿), IPv6(:)이 경로에 들지 못한다.
-export const PATH_RE = /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*(\.(ya?ml|json|md))?$/;
+const PATH_RE = /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*(\.(ya?ml|json|md))?$/;
 const PATH: Shape = (v, c) => (typeof v !== "string" || !PATH_RE.test(v) ? "경로에 허용한 글자 꼴이 아니다" : c.paths === null || c.paths.has(v) ? undefined : "저장소에 추적된 경로가 아니다");
 const APP: Shape = (v, c) => (c.apps.has(v as string) ? undefined : "지도에 없는 Application이다");
 // 같은 자리에 올 수 있는 모양들을 칸 하나(key)의 값으로 가른다.
@@ -368,7 +368,8 @@ function walk(s: Shape, v: unknown, c: Ctx, at: string): string[] {
 export function shapeErrors(map: unknown, files: string[] | null): string[] {
   const paths = files && new Set(files);
   for (const f of files ?? []) for (let d = dirname(f); d !== "."; d = dirname(d)) paths!.add(d);
-  const apps = new Set<string>(((map as any)?.applications ?? []).map((a: any) => a?.application));
+  const listed = (map as any)?.applications;
+  const apps = new Set<string>(Array.isArray(listed) ? listed.map((a: any) => a?.application) : []);
   return walk(MAP, map, { paths, apps }, "");
 }
 

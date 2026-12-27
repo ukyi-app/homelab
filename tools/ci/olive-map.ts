@@ -139,9 +139,9 @@ function clusterErrors(map: OliveMap): string[] {
   const base = compareMap(map, "prod", lists);
   expectLines("대조군", reportLines(base), want);
   leaks("대조군", JSON.stringify(base), absent);
-  const changedOf = (c: any) => {
-    const copy = JSON.parse(JSON.stringify(lists));
-    for (const e of c.edits) {
+  const changed = (from: unknown, edits: any[]) => {
+    const copy = JSON.parse(JSON.stringify(from));
+    for (const e of edits) {
       const parent = e.at.slice(0, -1).reduce((o: any, k: string | number) => o[k], copy);
       const last = e.at.at(-1);
       if (e.remove) parent.splice(last, 1);
@@ -153,7 +153,7 @@ function clusterErrors(map: OliveMap): string[] {
   for (const c of cases) {
     let text: string;
     try {
-      const report = compareMap(map, "prod", changedOf(c));
+      const report = compareMap(changed(map, c.map ?? []), "prod", changed(lists, c.edits));
       text = JSON.stringify(report);
       const lines = reportLines(report);
       if (c.throws) out.push(`cluster ${c.name}: 멈추지 않았다`);
@@ -164,27 +164,37 @@ function clusterErrors(map: OliveMap): string[] {
     }
     leaks(c.name, text, [...absent, ...[c.hide ?? []].flat()]);
   }
-  // 부르는 쪽은 종료 코드로 판정을 가른다.
+  // 부르는 쪽은 종료 코드로 판정을 가른다. 종료 코드 하나에 까닭이 여럿이라 글까지 보고, 거부의 글은 입력이 덧붙지 않게 전체를 견준다.
   const dir = mkdtempSync(join(tmpdir(), "olive-map-"));
   try {
-    const mapFile = join(dir, "map.json");
-    writeFileSync(mapFile, mapText(map));
-    const named = (name: string) => JSON.stringify(changedOf(cases.find((c: any) => c.name === name)));
-    const runs: [string, number, string[], string][] = [
-      ["일치", 0, [mapFile, "prod"], JSON.stringify(lists)],
-      ["어긋남", 3, [mapFile, "prod"], named("지도에만 있음")],
-      ["모름", 4, [mapFile, "prod"], named("종류가 빠짐")],
-      ["JSON이 아닌 목록", 4, [mapFile, "prod"], "{ broken-input"],
-      ["지도에 없는 클러스터", 4, [mapFile, "gone"], JSON.stringify(lists)],
-      ["모르는 인자", 2, [mapFile, "prod", "--all"], ""],
+    const file = (name: string, text: string) => {
+      writeFileSync(join(dir, name), text);
+      return join(dir, name);
+    };
+    const mapFile = file("map.json", mapText(map));
+    const all = JSON.stringify(lists);
+    const named = (name: string) => JSON.stringify(changed(lists, cases.find((c: any) => c.name === name).edits));
+    const runs: { name: string; code: number; args: string[]; stdin: string; verdict?: string; says: string }[] = [
+      { name: "일치", code: 0, args: [mapFile, "prod"], stdin: all, verdict: "match", says: "일치: 지도에만 0, 클러스터에만 0, 값이 다름 0, 따로 센 것 8, 읽지 못한 종류 0" },
+      { name: "어긋남", code: 3, args: [mapFile, "prod"], stdin: named("지도에만 있음"), verdict: "mismatch", says: "어긋남: 지도에만 1, 클러스터에만 0, 값이 다름 0, 따로 센 것 8, 읽지 못한 종류 0" },
+      { name: "모름", code: 4, args: [mapFile, "prod"], stdin: named("종류가 빠짐"), verdict: "unknown", says: "모름: 지도에만 0, 클러스터에만 0, 값이 다름 0, 따로 센 것 7, 읽지 못한 종류 1" },
+      { name: "JSON이 아닌 목록", code: 4, args: [mapFile, "prod"], stdin: "{ broken-input", says: "모름: 목록을 JSON으로 읽지 못했다" },
+      { name: "객체가 아닌 목록", code: 4, args: [mapFile, "prod"], stdin: "[]", says: "모름: 목록이 종류를 열쇠로 하는 JSON 객체가 아니다" },
+      { name: "읽지 않는 종류", code: 4, args: [mapFile, "prod"], stdin: named("읽지 않는 종류"), says: "모름: 목록에 읽지 않는 종류가 있다. 받는 종류: Application, Deployment, StatefulSet, DaemonSet, CronJob, PersistentVolumeClaim, Cluster, Database" },
+      { name: "JSON이 아닌 지도", code: 4, args: [file("broken.json", "{ broken-input"), "prod"], stdin: all, says: "모름: 지도 파일을 JSON으로 읽지 못했다" },
+      { name: "모르는 칸이 있는 지도", code: 4, args: [file("extra.json", JSON.stringify({ ...map, "host.internal.example": 0 })), "prod"], stdin: all, says: "모름: 지도가 허용한 모양이 아니다(1건)" },
+      { name: "목록이 아닌 지도의 칸", code: 4, args: [file("shape.json", JSON.stringify({ version: 1, applications: {}, alerts: [] })), "prod"], stdin: all, says: "모름: 지도가 허용한 모양이 아니다(1건)" },
+      { name: "지도에 없는 클러스터", code: 4, args: [mapFile, "gone"], stdin: all, says: "모름: 지도에 없는 클러스터다" },
+      { name: "모르는 인자", code: 2, args: [mapFile, "prod", "--all"], stdin: "", says: "사용: bun tools/olive-map/compare.ts <지도 파일> <클러스터> [<목록 파일>]" },
     ];
-    for (const [name, code, args, stdin] of runs) {
+    for (const { name, code, args, stdin, verdict, says } of runs) {
       const p = Bun.spawnSync(["bun", "tools/olive-map/compare.ts", ...args], { stdin: new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
       // 판정이 없을 때는 표준 출력에 아무것도 내지 않는다.
-      const verdict = p.stdout.length === 0 ? undefined : JSON.parse(p.stdout.toString()).verdict;
-      const wantVerdict = ({ 일치: "match", 어긋남: "mismatch", 모름: "unknown" } as Record<string, string>)[name];
-      if (p.exitCode !== code || verdict !== wantVerdict) out.push(`cluster 진입점 ${name}: 종료 ${p.exitCode}, 판정 ${verdict}(기대 ${code}, ${wantVerdict})`);
-      if (p.stderr.toString().includes("broken-input")) out.push(`cluster 진입점 ${name}: 오류 글에 입력이 실렸다`);
+      const got = p.stdout.length === 0 ? undefined : JSON.parse(p.stdout.toString()).verdict;
+      if (p.exitCode !== code || got !== verdict) out.push(`cluster 진입점 ${name}: 종료 ${p.exitCode}, 판정 ${got}(기대 ${code}, ${verdict})`);
+      // 사용법은 뒤에 목록을 만드는 명령이 이어져 첫 줄만 본다.
+      const said = code === 2 ? p.stderr.toString().split("\n")[0] : p.stderr.toString().trimEnd();
+      if (said !== says) out.push(`cluster 진입점 ${name}: 표준 오류가 "${said}"다(기대 "${says}")`);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
