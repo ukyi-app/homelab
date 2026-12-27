@@ -5813,8 +5813,17 @@ function reviewerTests(base: OliveInput): string[] {
   if (!same(revision, ["ci-profile", "ci-profile"])) bad.push(`리뷰 판이 ci-profile이 아니다: 렌더 ${show(revision[0])}, tools/ci/image-revision.ts reviewerRevision ${show(revision[1])}`);
   // 계정을 따로 적으면 리뷰의 중계만 옮겨 간다. 비운 것(작성의 계정)은 위의 대조 렌더가 본다.
   const moved = chart("reviewer", "own-account", { reviewer: { relay: { account: "ci-reviewer-account" } } });
-  const paths = [...moved.out.matchAll(/\/bot-accounts\/[-a-z]+/g)].map((m) => m[0]).sort();
-  if (!moved.ok || !same(paths, ["/bot-accounts/ci-account", "/bot-accounts/ci-author-account", "/bot-accounts/ci-reviewer-account"])) bad.push(`리뷰의 계정만 바꾼 렌더의 계정 폴더가 감독, 작성, 리뷰 하나씩이 아니다: ${moved.ok ? show(paths) : moved.out.trim().slice(0, 400)}`);
+  // 폴더의 목록만 견주면 작성과 리뷰의 계정이 뒤바뀌어도 같다. 그래서 store 이름마다 본다. 감독은 store가 아니라 절대 키로 계정을 고른다.
+  const folders = (moved.ok ? parseAll(moved.out) : []).flatMap((d): [string, string][] => {
+    const paths = d.kind === "ClusterSecretStore" ? [d.spec.provider.infisical.secretsScope.secretsPath] : d.kind === "ExternalSecret" ? d.spec.data.map((e: any) => e.remoteRef.key) : [];
+    return paths.filter((p: string) => p.startsWith("/bot-accounts/")).map((p: string) => [d.metadata.name, p]);
+  });
+  const wantFolders = [
+    ["infisical-olive-author-relay", "/bot-accounts/ci-author-account"],
+    [REVIEWER_RELAY.store, "/bot-accounts/ci-reviewer-account"],
+    ["olive-account-ci-account", "/bot-accounts/ci-account/CLAUDE_CODE_OAUTH_TOKEN"],
+  ];
+  if (!same(folders.sort(), wantFolders)) bad.push(`리뷰의 계정만 바꾼 렌더의 계정 폴더가 표와 다르다: ${moved.ok ? show(folders) : moved.out.trim().slice(0, 400)}`);
   for (const [name, overlay, match] of [
     ["no-author", { author: { enabled: false } }, "reviewer.enabled needs author.enabled"],
     ["no-digest", { reviewer: { image: { digest: "" } } }, "reviewer.image.digest is required when reviewer.enabled is true"],
