@@ -190,9 +190,11 @@ homelab olive start --only session --apply    # 0 켜짐, 3 준비 전(잠시 �
 
 차례가 중요하다. 거꾸로 하면 감독이 93으로 끝나거나 olive 동기화가 멈춘다.
 
+**메모 보관이나 찾기([olive-prod.md](olive-prod.md) 12절)를 켰으면 1번 앞에서 그 문서의 12.2를 끝까지 한다.** 메모를 지우는 것은 떠 있는 감독이라 정지한 뒤에는 지울 수 없다. **급하거나 이미 정지했으면 지우기를 미루고** 3번의 PR에서 `memoBodyTools: false`, `memoSearch: false`, `memoKeep: "off"` 를 함께 둔다. 켠 채면 root 렌더가 멈춘다(`cluster-check.yaml`). 남은 메모는 현관과 감독이 다시 돌 때 `memoKeep: "purge"` 로 지운다.
+
 1. **세션 파드를 내린다 [쓰기]:** 세션 파드만 0으로 내리는 CLI 길은 없다. 비상 정지 `homelab olive stop on --apply`가 `stop: true`인 대상 전부(세션 포함)에 자물쇠와 replicas 0을 건다(`cli/src/commands/olive-stop-write.ts`). 다시 켤 때는 `homelab olive stop off --apply` 뒤 `homelab olive start --apply`다.
 2. **등록표의 세션 줄을 뺀다 [Infisical]:** 3번에서 `sessionTarget`을 끌 거면 줄을 **지운다.** `"active": false`로 남긴 줄도 대상 표와 대조되어, 세션 자리가 빠지면 `unknown_target`으로 문서 전체가 거절되고 감독이 93으로 끝난다(1.3). 세션 자리를 남길 거면 `"active": false`로 둔다. `revision`을 1 올리고 4절 4번처럼 동기화를 확인한다. 감독은 다음 기동에 이 판을 읽는다.
-3. **스위치를 끄는 PR:** `values-vm.yaml`의 `sessionTarget` 등을 끄는 PR은 2번 뒤에만 병합한다. 메모 보관이나 찾기를 켰으면 [olive-prod.md](olive-prod.md) 12.2를 먼저 끝낸다(`memoKeep: "on"` 이나 `memoSearch: true` 인 채면 렌더가 멈춘다). 등록표에 세션 줄이 남은 채 대상 표에서 세션 자리가 빠지면 감독이 93으로 끝난다. **`session`을 꺼도 네임스페이스 `olive-session`과 PVC `executor-store`는 남는다.** 둘 다 `Prune=false,Delete=false`이고(`platform/olive/templates/namespaces.yaml`·`executor-pvc.yaml`), Deployment `session`과 ResourceQuota `olive-limits` 등 나머지는 prune된다. 남은 네임스페이스에서는 `homelab olive stop status`·`verify`가 세션 Deployment를 찾지 못해 1로 끝난다(`targets.yaml` 세션 줄 주석).
+3. **스위치를 끄는 PR:** `values-vm.yaml`의 `sessionTarget` 등을 끄는 PR은 2번 뒤에만 병합한다. 등록표에 세션 줄이 남은 채 대상 표에서 세션 자리가 빠지면 감독이 93으로 끝난다. **`session`을 꺼도 네임스페이스 `olive-session`과 PVC `executor-store`는 남는다.** 둘 다 `Prune=false,Delete=false`이고(`platform/olive/templates/namespaces.yaml`·`executor-pvc.yaml`), Deployment `session`과 ResourceQuota `olive-limits` 등 나머지는 prune된다. 남은 네임스페이스에서는 `homelab olive stop status`·`verify`가 세션 Deployment를 찾지 못해 1로 끝난다(`targets.yaml` 세션 줄 주석).
 4. **서명 키를 지운다 [Infisical]:** `session`이 꺼진 렌더가 동기화된 뒤에만 지운다. 켜진 채 지우면 ExternalSecret이 `SecretSyncedError`가 된다(Secret은 `deletionPolicy: Retain`이라 남는다).
 5. **저장소를 비울 때:** 세션 실행기 저장소는 [olive-ledger.md](olive-ledger.md) 2.3절로 보관 폴더에 옮긴다. 3번 뒤 Deployment가 없어도 PVC가 남아 있으면 그 절의 "Deployment 없이 PVC만 남음"으로 옮긴다. 옮기지 않고 다시 켜면 세션 실행기는 옛 저장소와 옛 저장소 ID로 뜬다. 옮겼으면 새 저장소 ID라 4절을 다시 한다.
 
