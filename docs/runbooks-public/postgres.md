@@ -14,6 +14,8 @@
 
 로그에는 SQL과 데이터, R2 주소가 섞일 수 있다. 관리자의 터미널에서만 읽고, 공개 기록에는 오류의 종류와 응답 코드만 옮긴다.
 
+아래 첫 줄은 운영 클러스터를 고른다. 시험 클러스터에서 난 경보면 [vm.md](vm.md) 3절의 `~/.kube/homelab-vm.yaml` 로 바꾸고, `kubectl config current-context` 가 `homelab-vm` 인지 먼저 본다.
+
 ```sh
 export KUBECONFIG=~/.kube/homelab.yaml
 kubectl -n database get cluster pg                              # 정상이면 Cluster in healthy state

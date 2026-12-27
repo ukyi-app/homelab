@@ -15,6 +15,8 @@
 
 경보의 `namespace` 와 `name` 을 넣는다.
 
+아래 첫 줄은 운영 클러스터를 고른다. 시험 클러스터에서 난 경보면 [vm.md](vm.md) 3절의 `~/.kube/homelab-vm.yaml` 로 바꾸고, `kubectl config current-context` 가 `homelab-vm` 인지 먼저 본다.
+
 ```sh
 export KUBECONFIG=~/.kube/homelab.yaml
 kubectl get certificates -A                                    # 하나만 그런가, 여럿이 그런가

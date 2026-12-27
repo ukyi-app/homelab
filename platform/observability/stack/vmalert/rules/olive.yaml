@@ -48,6 +48,7 @@ groups:
         annotations:
           summary: "올리브 {{ $labels.namespace }}의 실행 파드가 켜 둔 상태인데 15분 넘게 준비되지 않았다"
           description: "kubectl -n {{ $labels.namespace }} get deploy,pods로 상태를 보고 파드 로그를 확인한다. 일부러 멈추려면 homelab olive stop on을 쓴다."
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
 
       # 정지 대상(stop: true) Deployment의 파드만 센다. sandbox에는 정지 대상이 아닌 worker·egress 쪽 파드도 있어 네임스페이스 전체를 세면 거짓으로 운다.
       # ReplicaSet 이름은 <Deployment>-<해시>이고 해시에 대시가 없다. 그래서 worker-[a-z0-9]+는 worker-task의 파드에 맞지 않는다.
@@ -80,6 +81,7 @@ groups:
         annotations:
           summary: "올리브 정지 중인데 {{ $labels.namespace }}/{{ $labels.pod }} 파드가 떠 있다"
           description: "자물쇠는 새 파드만 막고 이미 뜬 파드는 내리지 못한다. homelab olive stop status로 상태를 보고 homelab olive stop on을 다시 실행한다. 강제 삭제는 쓰지 않는다."
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
 
       # 일부러 건 정지를 시작과 끝에 한 번씩 알린다. 네임스페이스 라벨을 없애 다섯 곳의 자물쇠가 메시지 하나로 묶인다.
       # 한 곳만 잠겨도 켜지므로 전체 차단을 뜻하지 않는다. 문구도 그만큼만 말한다.
@@ -101,3 +103,4 @@ groups:
         annotations:
           summary: 올리브 대상 네임스페이스 한 곳 이상에 정지 자물쇠가 걸렸다
           description: "전체 차단과 파드 소멸은 homelab olive stop status로 확인한다. 풀려면 homelab olive stop off를 실행한다."
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md

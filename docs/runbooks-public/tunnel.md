@@ -28,6 +28,8 @@ up{job="cloudflared"}
 
 파드가 되풀이해 다시 뜨면 연결 수가 0인 때와 없는 때가 번갈아 나온다. 같은 장애다.
 
+아래 첫 줄은 운영 클러스터를 고른다. 시험 클러스터에서 난 경보면 [vm.md](vm.md) 3절의 `~/.kube/homelab-vm.yaml` 로 바꾸고, `kubectl config current-context` 가 `homelab-vm` 인지 먼저 본다.
+
 ```sh
 export KUBECONFIG=~/.kube/homelab.yaml
 kubectl -n cloudflared get deploy,pods -o wide
