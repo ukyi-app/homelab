@@ -46,6 +46,7 @@ const NOT_SWITCHING = "지금 감독은 직접 고른 계정을 기록만 하고
 const KEEPS_RUNNING = "이미 시작한 대화나 진단은 그대로다";
 const RECORD_ONLY_ROLES = "기록만 하는 역할(계정은 계산한 값, 직접 고른 계정을 실행에는 반영하지 않는다)";
 const MAIN_LATER = "지금 대화는 그대로다. 계정이 막혀 멈춘 대화면 곧, 아니면 늦어도 다음 새벽 4시 교체 뒤에 넘어간다";
+const MAIN_REPICK = "지금 대화는 그대로다. 다음 새 대화를 열 때 계정을 다시 고르고, 본체에 거절이 남아 있으면 계속 기다린다";
 // 감독은 저절로 바뀐 계정을 한동안 다시 바꾸지 않는다. 자동 순서로 되돌린 것도 저절로 바뀌는 쪽이라 이 제한을 받는다
 // (olive src/supervisor/accounts/account-judge.md "앞 계정으로 돌아가는 때").
 const MAIN_MAY_STAY = "쓰던 계정이 멀쩡하면 이번 업무일이 끝날 때까지 그대로일 수 있고, 교체 직전에 바뀐 계정이면 하루 더 갈 수 있다";
@@ -120,8 +121,10 @@ export function listed(list: OliveAccounts, only: string | null): Outcome {
     if (rows.length > 0) lines.push(title, ...rows.map((row) => `  ${role(row.seat)}: ${seatWords(row, list.at)}`));
   };
   group("역할마다 다음 실행에 쓸 계정", shown.filter((row) => row.switching));
-  // 감독의 목록은 본체가 쓰던 계정을 이어 쓰는 규칙을 세지 않는다(olive src/supervisor/accounts/account-judge.md).
-  if (list.switching === null && shown.some((row) => row.seat === "orchestrator" && row.switching)) lines.push("  본체는 쓰던 계정이 멀쩡하면 그 계정을 이어 쓸 수 있다");
+  // 감독의 목록은 본체가 쓰던 계정을 이어 쓰는 규칙과 한동안 다시 바꾸지 않는 규칙을 세지 않는다(olive src/supervisor/accounts/account-judge.md).
+  // 직접 고른 계정은 두 규칙보다 앞서고, 후보가 없으면 본체는 기다린다.
+  const main = list.switching === null ? shown.find((row) => row.seat === "orchestrator" && row.switching && row.next !== null) : undefined;
+  if (main !== undefined) lines.push(main.manual === "used" ? "  본체에 직접 고른 계정은 기한 안에 새 대화가 열릴 때 쓰인다" : "  본체는 쓰던 계정을 이어 쓰거나, 계정을 바꾼 지 얼마 안 되면 잠시 기다릴 수 있다");
   group(recordOnly ? "역할마다 고를 차례인 계정(계산한 값)" : RECORD_ONLY_ROLES, shown.filter((row) => !row.switching));
   if (unused.length > 0) lines.push(`정해 둔 계정이 없는 역할: ${unused.map((row) => role(row.seat)).join(", ")}`);
   if (recordOnly) lines.push(NOT_SWITCHING);
@@ -208,13 +211,13 @@ export function written(call: OliveAccountWriteCall, answer: OliveAccountAnswer)
     }
     case "account-auto":
       if (answer.outcome === "nothing_to_clear") return nothing(`${role(call.seat)}에는 직접 고른 계정이 없다`);
-      return done("되돌림", `${role(call.seat)}에 직접 고른 계정을 지웠다`, mainSwitches ? [MAIN_LATER, MAIN_MAY_STAY] : [answer.switching ? `다음 실행부터 자동 순서를 따른다. ${KEEPS_RUNNING}` : NOT_SWITCHING], null);
+      return done("되돌림", `${role(call.seat)}에 직접 고른 계정을 지웠다`, mainSwitches ? [MAIN_REPICK, MAIN_MAY_STAY] : [answer.switching ? `다음 실행부터 자동 순서를 따른다. ${KEEPS_RUNNING}` : NOT_SWITCHING], mainSwitches ? LIST : null);
     case "account-unlock":
       if (answer.outcome === "nothing_to_unlock") return nothing(`${call.account}의 구독은 잠겨 있지 않다`);
       return done("풀음", `${call.account}의 구독 잠금을 풀었다`, ["다음에 그 계정을 쓰는 일에서 또 인증에 실패하면 다시 잠긴다", UNLOCK_LIMITS], LIST);
     case "account-resume":
       if (answer.outcome === "nothing_to_resume") return nothing(`${call.account}에서 거절당해 기다리는 ${role(call.seat)} 일이 없다`);
-      return done("풀음", `${call.account}에서 거절당해 기다리던 ${role(call.seat)} 일을 풀었다`, [...(mainSwitches ? [MAIN_LATER] : []), "까닭이 그대로면 다음 일에서 다시 거절당해 기다린다", RESUME_LIMITS], LIST);
+      return done("풀음", `${call.account}에서 거절당해 기다리던 ${role(call.seat)} 일을 풀었다`, [...(mainSwitches ? [MAIN_REPICK] : []), "까닭이 그대로면 다음 일에서 다시 거절당해 기다린다", RESUME_LIMITS], LIST);
   }
 }
 
