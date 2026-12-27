@@ -369,6 +369,35 @@ digest와 판의 꼴은 값을 받는 차트의 values.schema.json이 본다. */
 {{- if and $frontHistoryReplies (ne $name "vm") }}
 {{- fail (printf "cluster.olive.frontHistoryReplies는 시험 클러스터 vm에서만 켠다(지금 %s). 올리브의 답 글이 봇의 원문 보관소에 사본으로 남는 것을 관리자가 허락하지 않았다" $name) }}
 {{- end }}
+{{- /* 진단 메모와 지난 일 찾기. templates/olive.yaml이 memoSearch·memoBodyTools를 참·거짓으로만 읽어 bool만 받는다.
+  - memoKeep은 따옴표를 붙인 "off"·"on"·"purge"다. 따옴표 없는 off와 on은 Helm이 거짓과 참으로 읽는다. 감독은 그 밖의 값이면 91로 끝난다.
+  - "purge"는 진단이 꺼져 있어도 받는다. 진단을 끈 뒤에 남은 메모를 지우는 길이다.
+  - memoSearch는 세션 대상과 실제 현관이 있을 때만 켠다. 둘 가운데 하나라도 없으면 감독은 오류 없이 도구를 잇지 않는다.
+  - memoSearch는 memoKeep 없이도 받는다. 그때 감독은 장애 색인만 찾고 메모의 물음에는 보관하지 않는다고 답한다. 묶으면 메모를 지우는 동안 찾기도 꺼야 한다. */}}
+{{- $memoKeep := dig "olive" "memoKeep" "off" $cluster }}
+{{- if not (and (kindIs "string" $memoKeep) (has $memoKeep (list "off" "on" "purge"))) }}
+{{- fail (printf "cluster.olive.memoKeep은 따옴표를 붙인 \"off\", \"on\", \"purge\" 가운데 하나다(지금 %v, %s). 감독은 그 밖의 값이면 91로 끝난다" $memoKeep (kindOf $memoKeep)) }}
+{{- end }}
+{{- if and (eq $memoKeep "on") (not $diagnosis) }}
+{{- fail "cluster.olive.memoKeep \"on\"은 cluster.olive.diagnosis가 true일 때만 켠다. 담는 것은 끝난 진단의 메모뿐이다. 남은 메모를 지우려면 \"purge\"를 쓴다" }}
+{{- end }}
+{{- if and (eq $memoKeep "purge") (not $oliveOn) }}
+{{- fail "cluster.olive.memoKeep \"purge\"는 cluster.olive.enabled가 true일 때만 쓴다. 메모를 지우는 것은 감독이다" }}
+{{- end }}
+{{- $memoSearch := dig "olive" "memoSearch" false $cluster }}
+{{- if not (kindIs "bool" $memoSearch) }}
+{{- fail (printf "cluster.olive.memoSearch는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $memoSearch (kindOf $memoSearch)) }}
+{{- end }}
+{{- if and $memoSearch (not (and $sessionTarget $frontDoor)) }}
+{{- fail (printf "cluster.olive.memoSearch는 cluster.olive.sessionTarget·frontDoor가 모두 true일 때만 켠다(지금 %v, %v). 감독은 하나라도 없으면 오류 없이 도구를 잇지 않는다" $sessionTarget $frontDoor) }}
+{{- end }}
+{{- $memoBodyTools := dig "olive" "memoBodyTools" false $cluster }}
+{{- if not (kindIs "bool" $memoBodyTools) }}
+{{- fail (printf "cluster.olive.memoBodyTools는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $memoBodyTools (kindOf $memoBodyTools)) }}
+{{- end }}
+{{- if and $memoBodyTools (not $memoSearch) }}
+{{- fail "cluster.olive.memoBodyTools는 cluster.olive.memoSearch가 true일 때만 켠다. 본체만 켜면 지난 일을 찾을 수 있다고 말하고 늘 거절당한다" }}
+{{- end }}
 {{- if ne $name "prod" }}
 {{- /* 사용자 승인(2026-11-06)이 운영뿐이다. 봇 env는 클러스터 공용이라 VM 경로를 열면 서명 환경 값도 운영(prod)과 같다. */}}
 {{- if $r08 }}

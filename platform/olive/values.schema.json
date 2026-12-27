@@ -95,7 +95,7 @@
   },
   "type": "object",
   "additionalProperties": false,
-  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "workerExecutors", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "observationRelay", "diagnosis", "author", "reviewer", "reader", "externalSecrets"],
+  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "workerExecutors", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "observationRelay", "diagnosis", "author", "reviewer", "reader", "memo", "externalSecrets"],
   "if": {
     "required": ["pki"],
     "properties": { "pki": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } }
@@ -658,6 +658,16 @@
         "fetch": { "$ref": "#/properties/author/properties/fetch" },
         "egress": { "$ref": "#/properties/author/properties/egress" },
         "relay": { "$ref": "#/properties/author/properties/relay" }
+      }
+    },
+    "memo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["keep", "search", "bodyTools"],
+      "properties": {
+        "keep": { "type": "string", "enum": ["off", "on", "purge"] },
+        "search": { "type": "boolean" },
+        "bodyTools": { "type": "boolean" }
       }
     },
     "externalSecrets": {
