@@ -11,7 +11,8 @@ import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import { type Doc, type Violation, ROOT, effectiveSources, fmt, gitFiles, parseAll, podObjectRefs, readText, sameRepo, tempDir } from "./lib";
 import { authorRevision, reviewerRevision } from "./image-revision";
 import { AUTHOR_ALLOW, OBSERVATION, WORKLOAD_KINDS, checkOliveAuthorPod, checkReadonlyRbac, checkSandbox, context, expand, id, podSpec } from "./policy";
-import { type RenderOptions, type RootOverlay, clusterRestore, fillEmpty, filledValuesObject, helmTemplate, listShapeErrors, listedArgoApps, loadValues, mergeValues, parseRendered, renderAll } from "./render";
+import { type RenderOptions, type RootOverlay, clusterRestore, fillEmpty, filledValuesObject, helmTemplate, listShapeErrors, listedArgoApps, loadValues, mergeValues, parseRendered, readValues, renderAll } from "./render";
+import { balance } from "./parallel";
 import { FRONT_RAW_ENV_CM } from "./volume";
 
 export const OLIVE_TARGETS_FILE = "platform/olive/targets.yaml";
@@ -74,8 +75,15 @@ const idInNs = (d: Doc) => id({ ...d, obj: { ...d.obj, metadata: { ...d.obj.meta
 const isString = (v: unknown): v is string => typeof v === "string";
 
 // 렌더 출처에서 그 문서를 낸 Application·클러스터·source path. cluster가 없으면 배포되지 않는 렌더(차트 시험 값, 남은 kustomization)다.
-type Source = { app?: string; cluster?: string; path: string };
+type Source = { readonly app?: string; readonly cluster?: string; readonly path: string };
+// 검사마다 문서 전부의 출처를 다시 푼다. 답이 출처 글자로만 정해져 한 번 푼 것을 다시 쓴다.
+const sources = new Map<string, Source>();
 function sourceOf(origin: string): Source {
+  const s = sources.get(origin) ?? parseSource(origin);
+  sources.set(origin, s);
+  return s;
+}
+function parseSource(origin: string): Source {
   let m = origin.match(/^(.+)\[([a-z0-9-]+)\]:(.+)$/);
   if (m) return { app: m[1], cluster: m[2], path: m[3] };
   m = origin.match(/^(app|data):(.+)\[([a-z0-9-]+)\]$/);
@@ -894,7 +902,7 @@ function renderedKeySwitch(rendered: Doc[]): Record<string, boolean> {
 // 값 파일 하나의 층. valueLayers는 Helm처럼 파일 안의 문서를 먼저 합친 층 하나이고 최종 값(lastValue)에 쓴다. valueDocs는 문서마다
 // 층 하나이고 "어느 문서든 켠 적이 있는가"를 보는 데만 쓴다. 문서를 앞 파일 위에 하나씩 겹치면 최종 값이 Helm과 갈린다.
 function valueLayers(path: string): unknown[] {
-  return existsSync(join(ROOT, path)) ? [loadValues(readText(path))] : [];
+  return existsSync(join(ROOT, path)) ? [readValues(path)] : [];
 }
 function valueDocs(path: string): unknown[] {
   return existsSync(join(ROOT, path)) ? parseAll(readText(path)) : [];
@@ -906,7 +914,7 @@ const appLayers = (s: any, read: (path: string) => unknown[]): unknown[] => [...
 const passedLayers = (s: any): unknown[] => appLayers(s, valueDocs);
 const sourceLayers = (s: any): unknown[] => [...chartLayer(), ...appLayers(s, valueLayers)];
 // 차트 기본값. 여러 문서여도 층 하나로 읽는다(lastValue가 첫 층을 기본값으로 본다).
-const chartLayer = (): unknown[] => [loadValues(readText(`${OLIVE_CHART}/values.yaml`))];
+const chartLayer = (): unknown[] => [readValues(`${OLIVE_CHART}/values.yaml`)];
 // Helm이 층을 겹친 최종 값. 첫 층은 차트 기본값이다. Helm은 넘긴 층끼리 먼저 합치고 남은 빈자리를 기본값으로 채운다.
 // 함정: 경로 끝의 값을 층마다 따로 찾아 마지막 것을 고르면, 중간 층이 상위 맵을 비워(frontDoor: null) 사라진 값이 남는다.
 function lastValue(layers: unknown[], path: string): unknown {
@@ -1316,8 +1324,8 @@ const FAKE_REVISION_PREFIX = "vm-fake-";
 export function checkAccountRevision(
   docs: Doc[],
   clusters: string[],
-  chartValues: unknown = loadValues(readText(`${OLIVE_CHART}/values.yaml`)),
-  clusterValues: Record<string, unknown> = Object.fromEntries(clusters.map((c) => [c, loadValues(readText(`platform/root/values-${c}.yaml`))])),
+  chartValues: unknown = readValues(`${OLIVE_CHART}/values.yaml`),
+  clusterValues: Record<string, unknown> = Object.fromEntries(clusters.map((c) => [c, readValues(`platform/root/values-${c}.yaml`)])),
 ): Violation[] {
   const out: Violation[] = [];
   const push = (where: string, message: string) => out.push({ rule: ACCOUNT_REVISION_RULE, where, message });
@@ -1491,8 +1499,8 @@ export function checkClusterEnable(
   targets: Target[],
   clusters: string[],
   state: Record<string, { olive: boolean; pki: boolean }> = OLIVE_CLUSTER_STATE,
-  chartValues: unknown = loadValues(readText(`${OLIVE_CHART}/values.yaml`)),
-  clusterValues: Record<string, unknown> = Object.fromEntries(clusters.map((c) => [c, loadValues(readText(`platform/root/values-${c}.yaml`))])),
+  chartValues: unknown = readValues(`${OLIVE_CHART}/values.yaml`),
+  clusterValues: Record<string, unknown> = Object.fromEntries(clusters.map((c) => [c, readValues(`platform/root/values-${c}.yaml`)])),
 ): Violation[] {
   const out: Violation[] = [];
   const push = (where: string, message: string) => out.push({ rule: OLIVE_CLUSTER_RULE, where, message });
@@ -1682,8 +1690,8 @@ export function checkPkiPolicy(targets: Target[], groups: Map<string, Doc[]>, de
 export function checkPkiApprover(
   deployed: Record<string, Doc[]>,
   clusters: string[],
-  rootValues: unknown = loadValues(readText("platform/root/values.yaml")),
-  clusterValues: Record<string, unknown> = Object.fromEntries(clusters.map((c) => [c, loadValues(readText("platform/root/values-" + c + ".yaml"))])),
+  rootValues: unknown = readValues("platform/root/values.yaml"),
+  clusterValues: Record<string, unknown> = Object.fromEntries(clusters.map((c) => [c, readValues("platform/root/values-" + c + ".yaml")])),
 ): Violation[] {
   const out: Violation[] = [];
   const push = (where: string, message: string) => out.push({ rule: PKI_APPROVER_RULE, where, message });
@@ -1896,7 +1904,7 @@ function olivePkiTests(base: OliveInput): string[] {
 
   // olive-pki-approver: 값 파일 자리는 합성 값, 렌더는 지금 root·켠 root의 사본이다.
   const rootOn = { components: { certManagerApproverPolicy: { enabled: true } } };
-  const files = (over: Record<string, unknown> = {}) => ({ ...Object.fromEntries(clusters.map((c) => [c, loadValues(readText("platform/root/values-" + c + ".yaml"))])), ...over });
+  const files = (over: Record<string, unknown> = {}) => ({ ...Object.fromEntries(clusters.map((c) => [c, readValues("platform/root/values-" + c + ".yaml")])), ...over });
   const deployed = () => structuredClone(base.deployed);
   const appIn = (dep: Record<string, Doc[]>, render: string, c: string, chart: string) => (dep[render] ?? []).find((d) => d.obj.kind === "Application" && sourceOf(d.origin).cluster === c && effectiveSources(d.obj.spec).some((s: any) => s?.chart === chart));
   const helmOf = (app: Doc | undefined, chart: string) => effectiveSources(app?.obj.spec).find((s: any) => s?.chart === chart)?.helm?.valuesObject;
@@ -2030,7 +2038,7 @@ function clusterWiringTests(base: OliveInput): string[] {
   const testTrust = CI_TRUST_PEM;
   for (const [i, on] of clusters.entries()) {
     const tag = `${on}만 켠 렌더`;
-    const trust = i === 0 ? testTrust : getPath(loadValues(readText(`platform/root/values-${on}.yaml`)), "cluster.olive.trustBundlePem");
+    const trust = i === 0 ? testTrust : getPath(readValues(`platform/root/values-${on}.yaml`), "cluster.olive.trustBundlePem");
     const pkiWant = { enabled: true, ca: { generations: [1, 2], activeGeneration: 2 }, ...(trust === undefined || trust === null || trust === "" ? {} : { trustBundlePem: trust }) };
     const onValues = { enabled: true, pki: { enabled: true, generations: [1, 2], activeGeneration: 2 }, ...(i === 0 ? { trustBundlePem: testTrust } : {}) };
     const r = renderAll({
@@ -2594,9 +2602,9 @@ const isMapValue = (v: unknown) => typeof v === "object" && v !== null && !Array
 export function checkTestValueFiles(
   clusters: string[] = clusterNames(),
   testClusters: string[] = OLIVE_TEST_CLUSTERS,
-  chartValues: unknown = loadValues(readText(`${OLIVE_CHART}/values.yaml`)),
-  rootValues: unknown = loadValues(readText("platform/root/values.yaml")),
-  clusterValues: Record<string, unknown> = Object.fromEntries(clusters.map((c) => [c, loadValues(readText(`platform/root/values-${c}.yaml`))])),
+  chartValues: unknown = readValues(`${OLIVE_CHART}/values.yaml`),
+  rootValues: unknown = readValues("platform/root/values.yaml"),
+  clusterValues: Record<string, unknown> = Object.fromEntries(clusters.map((c) => [c, readValues(`platform/root/values-${c}.yaml`)])),
 ): Violation[] {
   const out: Violation[] = [];
   const push = (where: string, message: string) => out.push({ rule: OLIVE_TEST_RULE, where, message });
@@ -2847,7 +2855,7 @@ function podRefs(spec: any): string[] {
 // 없음과 "off"·빈 값만 끔이다(감독과 봇의 읽기). valueFrom처럼 값을 확정할 수 없으면 켬으로 본다.
 const envOn = (list: any[]) => list.length > 0 && !(list.length === 1 && (plainOne(list) === "off" || plainOne(list) === ""));
 
-export function checkFrontDoorDefault(chartValues: unknown = loadValues(readText(`${OLIVE_CHART}/values.yaml`))): Violation[] {
+export function checkFrontDoorDefault(chartValues: unknown = readValues(`${OLIVE_CHART}/values.yaml`)): Violation[] {
   const out: Violation[] = [];
   const push = (message: string) => out.push({ rule: FRONT_DOOR_RULE, where: `${OLIVE_CHART}/values.yaml`, message });
   const v = getPath(chartValues, "frontDoor.live");
@@ -3574,7 +3582,7 @@ function egressProxyDocs(px: EgressProxy, u: EgressUnit, push: (where: string, m
   return mine;
 }
 
-export function checkSessionEgress(targets: Target[], charts: Record<string, Doc[]>, deployed: Record<string, Doc[]>, chartValues: unknown = loadValues(readText(`${OLIVE_CHART}/values.yaml`))): Violation[] {
+export function checkSessionEgress(targets: Target[], charts: Record<string, Doc[]>, deployed: Record<string, Doc[]>, chartValues: unknown = readValues(`${OLIVE_CHART}/values.yaml`)): Violation[] {
   const out: Violation[] = [];
   const push = (where: string, message: string) => out.push({ rule: SESSION_EGRESS_RULE, where, message });
   const def = getPath(chartValues, "sessionEgress.enabled");
@@ -3748,14 +3756,14 @@ function ledgerCopyUnits(charts: Record<string, Doc[]>, deployed: Record<string,
 }
 
 // 값 파일(platform/root/values-<클러스터>.yaml)의 사본 스위치. root는 이 값이 true일 때만 차트에 ledgerCopy.enabled를 넘긴다.
-const ledgerCopyClusterValue = (c: string) => getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.olive.ledgerCopy");
+const ledgerCopyClusterValue = (c: string) => getPath(readValues(`platform/root/values-${c}.yaml`), "cluster.olive.ledgerCopy");
 
 export function checkLedgerCopy(
   targets: Target[],
   charts: Record<string, Doc[]>,
   deployed: Record<string, Doc[]>,
   keySwitch: Record<string, boolean>,
-  chartValues: unknown = loadValues(readText(`${OLIVE_CHART}/values.yaml`)),
+  chartValues: unknown = readValues(`${OLIVE_CHART}/values.yaml`),
   clusterValue: (c: string) => unknown = ledgerCopyClusterValue,
 ): Violation[] {
   const out: Violation[] = [];
@@ -4039,7 +4047,7 @@ function ledgerCopyTests(base: OliveInput): string[] {
   // 그래도 이 검사를 지난다. 그 렌더를 스위치 켬으로 읽으면 store를 요구해야 한다(스위치 값이 store 요구를 가른다).
   // 올리브가 꺼진 클러스터에서 켜면 root 렌더(templates/cluster-check.yaml)가 멈춘다.
   for (const c of clusterNames()) {
-    const cv = loadValues(readText(`platform/root/values-${c}.yaml`));
+    const cv = readValues(`platform/root/values-${c}.yaml`);
     const ready = getPath(cv, "cluster.olive.enabled") === true && getPath(cv, "cluster.olive.pki.enabled") === true;
     const valueOn = (x: string) => (x === c ? true : ledgerCopyClusterValue(x));
     // 덧씌우지 않은 렌더의 복구 스위치는 값 파일의 것이다(복구 PR이면 이미 끔).
@@ -4155,14 +4163,14 @@ function fetchEnvProblems(fetch: any, proxy: string, allowed: unknown): string[]
 const SESSION_BODY_ENV = ["BUN_BE_BUN", "BUN_OPTIONS", "HTTPS_PROXY", "LD_PRELOAD"];
 // 값 파일(platform/root/values-<클러스터>.yaml)의 세션 스위치. root는 cluster.olive.session이 켜진 클러스터에서 이 둘이 true일 때만 넘긴다.
 type SessionSwitch = "sessionBody" | "sessionTarget";
-const sessionClusterValue = (c: string, key: SessionSwitch) => getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), `cluster.olive.${key}`);
+const sessionClusterValue = (c: string, key: SessionSwitch) => getPath(readValues(`platform/root/values-${c}.yaml`), `cluster.olive.${key}`);
 const overlapsPath = (a: string, b: string) => a === b || a.startsWith(b.endsWith("/") ? b : b + "/") || b.startsWith(a.endsWith("/") ? a : a + "/");
 
 export function checkSessionPod(
   targets: Target[],
   charts: Record<string, Doc[]>,
   deployed: Record<string, Doc[]>,
-  chartValues: unknown = loadValues(readText(`${OLIVE_CHART}/values.yaml`)),
+  chartValues: unknown = readValues(`${OLIVE_CHART}/values.yaml`),
   clusterValue: (c: string, key: SessionSwitch) => unknown = sessionClusterValue,
 ): Violation[] {
   const out: Violation[] = [];
@@ -4354,7 +4362,7 @@ function sessionSwitchTests(base: OliveInput): string[] {
   };
   const SESSION_STOP = "cluster.olive.session은 cluster.olive.enabled·pki.enabled·sessionEgress가 모두 true일 때만 켠다";
   for (const c of clusterNames()) {
-    const cv = loadValues(readText(`platform/root/values-${c}.yaml`));
+    const cv = readValues(`platform/root/values-${c}.yaml`);
     const ready = getPath(cv, "cluster.olive.enabled") === true && getPath(cv, "cluster.olive.pki.enabled") === true;
     const stops: [string, Record<string, boolean>, string][] = ready
       ? [
@@ -4545,7 +4553,7 @@ function sessionPodTests(base: OliveInput): string[] {
   if (!run(off).some((v) => v.message.includes("세션 ns olive-session의 Deployment"))) bad.push("켠 ci 렌더에서 세션 문서가 빠진 것을 거절하지 않았다");
   // ci/session.yaml은 ci/enabled.yaml에 세션 칸(session)만 더한 사본이다. 나머지가 갈라지면 세션 렌더가 다른 값 묶음을 검사하게 된다.
   const strip = (f: string) => {
-    const v: any = loadValues(readText(`${OLIVE_CHART}/ci/${f}`));
+    const v: any = structuredClone(readValues(`${OLIVE_CHART}/ci/${f}`));
     delete v?.session;
     return v;
   };
@@ -4668,18 +4676,18 @@ function observationUnits(charts: Record<string, Doc[]>, deployed: Record<string
   for (const [variant, raw] of Object.entries(deployed)) {
     const docs = expand(raw);
     for (const c of [...new Set(docs.map((d) => sourceOf(d.origin).cluster).filter(isString))]) {
-      units.push({ where: `${variant}[${c}]`, cluster: c, docs: docs.filter((d) => sourceOf(d.origin).cluster === c), cidrs: getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.kubernetesApi.endpointCIDRs") });
+      units.push({ where: `${variant}[${c}]`, cluster: c, docs: docs.filter((d) => sourceOf(d.origin).cluster === c), cidrs: getPath(readValues(`platform/root/values-${c}.yaml`), "cluster.kubernetesApi.endpointCIDRs") });
     }
   }
   return units;
 }
-const observationClusterValue = (c: string) => getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.olive.observationRelay");
+const observationClusterValue = (c: string) => getPath(readValues(`platform/root/values-${c}.yaml`), "cluster.olive.observationRelay");
 
 export function checkObservationRelay(
   targets: Target[],
   charts: Record<string, Doc[]>,
   deployed: Record<string, Doc[]>,
-  chartValues: unknown = loadValues(readText(`${OLIVE_CHART}/values.yaml`)),
+  chartValues: unknown = readValues(`${OLIVE_CHART}/values.yaml`),
   clusterValue: (c: string) => unknown = observationClusterValue,
 ): Violation[] {
   const out: Violation[] = [];
@@ -4877,7 +4885,7 @@ function observationRelayTests(base: OliveInput): string[] {
   // root 배선: 클러스터 값만 켜면 그 클러스터의 API 서버 주소로 중계 문서가 나오고 이 검사와 readonly-rbac을 지난다. 다른 클러스터에는 나오지 않는다.
   // 올리브가 꺼진 클러스터에서 켜면 root 렌더(templates/cluster-check.yaml)가 멈춘다.
   for (const c of clusterNames()) {
-    const cv = loadValues(readText(`platform/root/values-${c}.yaml`));
+    const cv = readValues(`platform/root/values-${c}.yaml`);
     const label = `${c}에서 관측 중계를 켠 root 렌더`;
     const res = renderAll({ ...AUTHOR_OFF_REAL, clusterOverlay: { [c]: { cluster: { olive: { observationRelay: true } } } }, fill: renderFill() });
     if (getPath(cv, "cluster.olive.enabled") !== true) {
@@ -4968,13 +4976,13 @@ function diagnosisEnvProblems(ctr: any): string[] {
   return out;
 }
 const diagnosisReleasePath = (version: unknown) => `/claude-code-releases/${String(version)}/linux-x64/claude`;
-const diagnosisClusterValue = (c: string) => getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.olive.diagnosis");
+const diagnosisClusterValue = (c: string) => getPath(readValues(`platform/root/values-${c}.yaml`), "cluster.olive.diagnosis");
 
 export function checkDiagnosis(
   targets: Target[],
   charts: Record<string, Doc[]>,
   deployed: Record<string, Doc[]>,
-  chartValues: unknown = loadValues(readText(`${OLIVE_CHART}/values.yaml`)),
+  chartValues: unknown = readValues(`${OLIVE_CHART}/values.yaml`),
   clusterValue: (c: string) => unknown = diagnosisClusterValue,
 ): Violation[] {
   const out: Violation[] = [];
@@ -5183,14 +5191,14 @@ function authorEnvProblems(ctr: any): string[] {
   if (Object.keys(DIAGNOSIS_ENV_VALUES).every((name) => envOf(ctr, name).length === 0)) out.push("작성을 켠 감독에 진단 env(OLIVE_DIAGNOSIS_*)가 없다. 감독이 91로 끝난다");
   return out;
 }
-const authorClusterValue = (c: string) => getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.olive.author");
-const sandboxBotImage = () => getPath(loadValues(readText(`${SANDBOX_CHART}/values.yaml`)), "task.image");
+const authorClusterValue = (c: string) => getPath(readValues(`platform/root/values-${c}.yaml`), "cluster.olive.author");
+const sandboxBotImage = () => getPath(readValues(`${SANDBOX_CHART}/values.yaml`), "task.image");
 
 export function checkAuthor(
   targets: Target[],
   charts: Record<string, Doc[]>,
   deployed: Record<string, Doc[]>,
-  chartValues: unknown = loadValues(readText(`${OLIVE_CHART}/values.yaml`)),
+  chartValues: unknown = readValues(`${OLIVE_CHART}/values.yaml`),
   clusterValue: (c: string) => unknown = authorClusterValue,
   stopTargets: Target[] = targetList(readOliveTargets()),
 ): Violation[] {
@@ -5374,7 +5382,7 @@ function authorTests(base: OliveInput): string[] {
   const alone = chart("author", "alone", aloneValues);
   if (!alone.ok || !alone.out.includes("namespace: olive-author\n") || alone.out.includes("namespace: olive-reader\n")) bad.push(`작성과 진단만 켠 렌더가 다른 실행기에 기댄다: ${alone.ok ? "문서가 다름" : alone.out.trim().slice(0, 400)}`);
   // 단계 image revision이 값에서 읽는 판(authorRevision)은 차트 helper의 사본이다. 판을 비운 렌더, 적은 렌더, 차트가 멈추는 값(아래 no-diagnosis)에서 견준다.
-  const values = mergeValues(loadValues(readText(`${OLIVE_CHART}/values.yaml`)), loadValues(readText(`${OLIVE_CHART}/ci/author.yaml`)));
+  const values = mergeValues(readValues(`${OLIVE_CHART}/values.yaml`), readValues(`${OLIVE_CHART}/ci/author.yaml`));
   if (alone.ok) {
     const docs = parseAll(alone.out);
     const at = (kind: string, name: string) => docs.find((d) => d?.kind === kind && d.metadata?.namespace === "olive-author" && d.metadata?.name === name);
@@ -5540,7 +5548,7 @@ function authorTests(base: OliveInput): string[] {
     const label = `${c}에서 작성 실행기를 켠 root 렌더`;
     const text = renderAll({ ...AUTHOR_OFF_REAL, clusterOverlay: { [c]: { cluster: { olive: { author: "false" } } } } });
     if (!text.violations.some((v) => v.message.includes("cluster.olive.author는 true 또는 false다"))) bad.push(`${c}의 문자열 "false"를 거절하지 않았다`);
-    if (getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.olive.enabled") !== true) continue;
+    if (getPath(readValues(`platform/root/values-${c}.yaml`), "cluster.olive.enabled") !== true) continue;
     const r = renderAll({ ...authorOffOptions(base), clusterOverlay, fill });
     if (r.violations.length > 0) {
       bad.push(`${label}가 실패했다: ${r.violations.map(fmt).join("; ")}`);
@@ -5615,13 +5623,13 @@ const REVIEWER_PROFILE = {
   inputFile: "bundle",
 };
 const REVIEWER_MEMORY_MIN = "768Mi";
-const reviewerClusterValue = (c: string) => getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.olive.reviewer");
+const reviewerClusterValue = (c: string) => getPath(readValues(`platform/root/values-${c}.yaml`), "cluster.olive.reviewer");
 
 export function checkReviewer(
   targets: Target[],
   charts: Record<string, Doc[]>,
   deployed: Record<string, Doc[]>,
-  chartValues: unknown = loadValues(readText(`${OLIVE_CHART}/values.yaml`)),
+  chartValues: unknown = readValues(`${OLIVE_CHART}/values.yaml`),
   clusterValue: (c: string) => unknown = reviewerClusterValue,
   stopTargets: Target[] = targetList(readOliveTargets()),
 ): Violation[] {
@@ -5762,7 +5770,7 @@ function reviewerTests(base: OliveInput): string[] {
   };
   const [off, without] = [chart("reviewer", "off", { reviewer: { enabled: false } }), chart("author", "without", {})];
   if (!off.ok || !without.ok || off.out !== without.out) bad.push("ci/reviewer.yaml에서 reviewer.enabled만 끈 렌더가 ci/author.yaml 렌더와 다르다(스위치 밖에 남은 문서나 두 ci 값의 다른 칸)");
-  const values = mergeValues(loadValues(readText(`${OLIVE_CHART}/values.yaml`)), loadValues(readText(`${OLIVE_CHART}/ci/reviewer.yaml`)));
+  const values = mergeValues(readValues(`${OLIVE_CHART}/values.yaml`), readValues(`${OLIVE_CHART}/ci/reviewer.yaml`));
   const text = pick(small, "ConfigMap", "olive-reviewer", "olive-role-profile").data["profile.json"];
   const hash = createHash("sha256").update(text).digest("hex");
   const ann = pick(small, "Deployment", "olive-reviewer", "executor").spec.template.metadata.annotations?.["checksum/role-profile"];
@@ -5797,7 +5805,7 @@ function reviewerTests(base: OliveInput): string[] {
       const v = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, f]);
       if (v.ok || !v.out.includes(match)) bad.push(`${c} ${name}: root 렌더가 "${match}"로 멈추지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
     }
-    if (getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.olive.enabled") !== true) continue;
+    if (getPath(readValues(`platform/root/values-${c}.yaml`), "cluster.olive.enabled") !== true) continue;
     const r = renderAll({ ...authorOffOptions(base), clusterOverlay: { [c]: { cluster: { olive: { author: true, reviewer: true }, restore: { externalSecrets: true } } } }, fill });
     if (r.violations.length > 0) {
       bad.push(`${label}가 실패했다: ${r.violations.map(fmt).join("; ")}`);
@@ -5926,7 +5934,7 @@ function diagnosisTests(base: OliveInput): string[] {
     ["fetch 판이 latest", (i) => { fetchEnv(i, "CLAUDE_VERSION").value = "latest"; fetchEnv(i, "CLAUDE_URL").value = fetchEnv(i, "CLAUDE_URL").value.replace(/releases\/[^/]+/, "releases/latest"); }, "x.y.z로 고정되지 않았다"],
     ["fetch 판만 올림(필터를 재지 않은 판)", (i) => { fetchEnv(i, "CLAUDE_VERSION").value = "2.1.359"; fetchEnv(i, "CLAUDE_URL").value = fetchEnv(i, "CLAUDE_URL").value.replace("2.1.358", "2.1.359"); }, 'CLAUDE_VERSION("2.1.359")이 대리의 필터를 잰 판 2.1.358이 아니다'],
     ["fetch 주소가 musl", (i) => { fetchEnv(i, "CLAUDE_URL").value = fetchEnv(i, "CLAUDE_URL").value.replace("linux-x64", "linux-x64-musl"); }, "glibc 배포본"],
-    ["fetch sha256이 본체의 musl 값", (i) => { fetchEnv(i, "CLAUDE_SHA256").value = getPath(loadValues(readText(`${OLIVE_CHART}/values.yaml`)), "session.fetch.claude.sha256"); }, "본체가 받는 musl 배포본의 값"],
+    ["fetch sha256이 본체의 musl 값", (i) => { fetchEnv(i, "CLAUDE_SHA256").value = getPath(readValues(`${OLIVE_CHART}/values.yaml`), "session.fetch.claude.sha256"); }, "본체가 받는 musl 배포본의 값"],
     ["fetch sha256이 빔", (i) => { fetchEnv(i, "CLAUDE_SHA256").value = ""; }, "64자 소문자 hex가 아니다"],
     ["fetch 크기 지수 표기", (i) => { fetchEnv(i, "CLAUDE_SIZE").value = "3.2646008e+08"; }, "양의 정수가 아니다"],
     ["fetch에 프록시 env", (i) => { fetch(i).env.push({ name: "HTTPS_PROXY", value: "http://10.43.0.35:3128" }); }, "env 이름("],
@@ -6006,7 +6014,7 @@ function diagnosisTests(base: OliveInput): string[] {
   cpSync(join(ROOT, OLIVE_CHART), moved, { recursive: true });
   const table = readText(OLIVE_TARGETS_FILE);
   const renamed = join(dir, "renamed.json");
-  writeFileSync(renamed, JSON.stringify({ executors: { diag: getPath(loadValues(readText(`${OLIVE_CHART}/values.yaml`)), "executors.diagnosis") } }));
+  writeFileSync(renamed, JSON.stringify({ executors: { diag: getPath(readValues(`${OLIVE_CHART}/values.yaml`), "executors.diagnosis") } }));
   for (const [name, from, to, match] of [
     ["대상 id", "  - id: diagnosis\n", "  - id: diag\n", "diagnosis.enabled needs the target id diagnosis"],
     ["대상 roles", "    roles: [diagnosis]\n", "    roles: [isolated_reader]\n", "executor diagnosis needs role, one v1 role name from its roles"],
@@ -6026,12 +6034,12 @@ function diagnosisTests(base: OliveInput): string[] {
     const olive = { workerExecutors: ["diagnosis"], observationRelay: true, diagnosis: true, test: { jobs: false, frontDoor: false } };
     const clusterOverlay = { [c]: { cluster: { olive } } };
     const label = `${c}에서 진단을 켠 root 렌더`;
-    if (getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.olive.enabled") !== true) {
+    if (getPath(readValues(`platform/root/values-${c}.yaml`), "cluster.olive.enabled") !== true) {
       const r = renderAll({ clusterOverlay });
       if (!r.violations.some((v) => v.message.includes("true일 때만 켠다"))) bad.push(`${label}(올리브 꺼짐)가 멈추지 않았다: ${r.violations.map(fmt).join("; ") || "통과"}`);
       continue;
     }
-    if (getPath(loadValues(readText(`${OLIVE_CHART}/values.yaml`)), "diagnosis.image.digest") === "") {
+    if (getPath(readValues(`${OLIVE_CHART}/values.yaml`), "diagnosis.image.digest") === "") {
       const r = renderAll({ clusterOverlay });
       if (!r.violations.some((v) => v.message.includes("diagnosis.image.digest is required"))) bad.push(`${label}가 이미지 digest 없이 멈추지 않았다: ${r.violations.map(fmt).join("; ") || "통과"}`);
     }
@@ -8392,7 +8400,7 @@ const WORKER_SWITCHES: { value: boolean | string[]; ids: string[]; noFill: strin
   { value: ["diagnosis"], ids: ["diagnosis"], noFill: ["isolated_reader"], revisions: '{"diagnosis":"ci-profile"}' },
   { value: false, ids: [], noFill: ["diagnosis", "isolated_reader"], revisions: "{}" },
 ];
-function workerExecutorTests(base: OliveInput): string[] {
+function workerExecutorTests(base: OliveInput, stages = PROD_STAGES): string[] {
   const bad: string[] = [];
   const targets = targetList(base.targets);
   const workers = targets.filter((t) => t.kind === EXECUTOR_KIND && t.declaredBy === OLIVE_CHART && !switchOf(t));
@@ -8403,7 +8411,7 @@ function workerExecutorTests(base: OliveInput): string[] {
   const key = (d: Doc) => JSON.stringify(sortKeys({ origin: d.origin, ns: d.ns ?? null, obj: d.obj }));
   const others = (docs: Doc[]) => docs.filter((d) => sourceOf(d.origin).cluster !== "prod").map(key).sort();
   const forcedOthers = others(base.deployed[FORCED] ?? []);
-  for (const [stage, olive] of PROD_STAGES) {
+  for (const [stage, olive] of stages) {
     const session = olive.sessionTarget === true;
     const ledger = olive.ledgerCopy === true;
     // 켬을 먼저 렌더한다. 끈 렌더와 목록 렌더의 변이 시험이 켠 렌더의 실행기 문서를 옮겨 넣는다.
@@ -9086,69 +9094,142 @@ function workerOffMutationTests(base: OliveInput, tag: string, docs: Doc[], onPr
   return bad;
 }
 
-export function checkOliveFixtures(input: OliveInput): Violation[] {
+// 단계 olive fixtures의 일 전부. 한 프로세스로는 몇 분이 걸려 main.ts가 이 목록을 나눠 여러 프로세스에 맡긴다(checkOliveFixtures가 받는 units).
+// 이름이 목록이고, 합치는 쪽(mergeOliveFixtures)이 목록의 일이 저마다 한 번씩 돌았는지 본다.
+// 함수를 그대로 넣지 않는다. 둘째 매개변수가 선택인 시험(imageOverrideTests)이 fixtures를 제 옵션으로 받는다.
+const SELF_TESTS: Record<string, (base: OliveInput, fixtures: Fixture[]) => string[]> = {
+  renderSelfTests: (base) => renderSelfTests(base),
+  listShapeTests: (base) => listShapeTests(base),
+  namespaceRegexTests: () => namespaceRegexTests(),
+  executorKeyTests: (base) => executorKeyTests(base),
+  clusterEnableTests: (base) => clusterEnableTests(base),
+  clusterWiringTests: (base) => clusterWiringTests(base),
+  accountRevisionTests: (base) => accountRevisionTests(base),
+  fakeMarkTests: (base) => fakeMarkTests(base),
+  // 한 시험이 나머지를 합친 만큼 걸려 운영 단계마다 나눈다.
+  ...Object.fromEntries(PROD_STAGES.map((s) => [`workerExecutorTests(${s[0]})`, (base: OliveInput) => workerExecutorTests(base, [s])])),
+  workerSwitchValueTests: (base) => workerSwitchValueTests(base),
+  imageOverrideTests: (base) => imageOverrideTests(base),
+  supervisorPolicyTests: (base) => supervisorPolicyTests(base),
+  olivePkiTests: (base) => olivePkiTests(base),
+  testValueTests: (base) => testValueTests(base),
+  frontDoorTests: (base) => frontDoorTests(base),
+  frontDoorLinkTests: (base) => frontDoorLinkTests(base),
+  frontSwitchTests: (base) => frontSwitchTests(base),
+  supervisorAdminTests: (base) => supervisorAdminTests(base),
+  supervisorInitTests: (base) => supervisorInitTests(base),
+  roleProfileTests: (base) => roleProfileTests(base),
+  sessionEgressTests: (base) => sessionEgressTests(base),
+  sessionPodTests: (base) => sessionPodTests(base),
+  sessionSwitchTests: (base) => sessionSwitchTests(base),
+  ledgerCopyTests: (base) => ledgerCopyTests(base),
+  observationRelayTests: (base) => observationRelayTests(base),
+  diagnosisTests: (base) => diagnosisTests(base),
+  authorTests: (base) => authorTests(base),
+  reviewerTests: (base) => reviewerTests(base),
+  listedSessionTest,
+  sessionOnlyClientTests,
+};
+const fixtureFiles = (): string[] => gitFiles(`${FIXTURE_DIR}/*.yaml`);
+const fixtureUnit = (control: string, file: string) => `${control} ${file}`;
+export const oliveFixtureUnits = (): string[] => [...Object.keys(SELF_TESTS), ...EXPECTED_CONTROLS.flatMap((c) => fixtureFiles().map((f) => fixtureUnit(c, f)))];
+
+// 일의 목록을 n묶음으로 나눈다. 시간은 이름 있는 시험의 어림(초)과 fixture 짝 하나의 어림이다. 틀리면 묶음의 끝나는 때만 어긋난다.
+const UNIT_SECONDS: Record<string, number> = { ...Object.fromEntries(PROD_STAGES.map(([s]) => [`workerExecutorTests(${s})`, 16])), frontDoorTests: 15, frontDoorLinkTests: 8, authorTests: 7, testValueTests: 5, imageOverrideTests: 5, roleProfileTests: 4 };
+export const oliveFixtureParts = (n: number): string[][] => balance(oliveFixtureUnits(), n, (u) => UNIT_SECONDS[u] ?? (Object.hasOwn(SELF_TESTS, u) ? 2 : 0.1));
+
+// ran: 실제로 돈 일. covered: 음성 fixture가 돈 규칙. ms: 이름 있는 시험마다 걸린 시간.
+export type OliveFixturePart = { violations: Violation[]; ran: string[]; covered: string[]; ms: Record<string, number> };
+
+export function checkOliveFixtures(input: OliveInput, units: string[]): OliveFixturePart {
+  const part: OliveFixturePart = { violations: [], ran: [], covered: [], ms: {} };
+  const out = part.violations;
   const base = authorOffBase(input);
-  if (typeof base === "string") return [{ rule: "fixture", where: "tools/ci/olive.ts authorOffBase", message: base }];
-  const out: Violation[] = [];
-  for (const m of renderSelfTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts renderSelfTests", message: m });
-  for (const m of listShapeTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts listShapeTests", message: m });
-  for (const m of namespaceRegexTests()) out.push({ rule: "fixture", where: "tools/ci/olive.ts namespaceRegexTests", message: m });
-  for (const m of executorKeyTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts executorKeyTests", message: m });
-  for (const m of clusterEnableTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts clusterEnableTests", message: m });
-  for (const m of clusterWiringTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts clusterWiringTests", message: m });
-  for (const m of accountRevisionTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts accountRevisionTests", message: m });
-  for (const m of fakeMarkTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts fakeMarkTests", message: m });
-  for (const m of workerExecutorTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts workerExecutorTests", message: m });
-  for (const m of workerSwitchValueTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts workerSwitchValueTests", message: m });
-  for (const m of imageOverrideTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts imageOverrideTests", message: m });
-  for (const m of supervisorPolicyTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts supervisorPolicyTests", message: m });
-  for (const m of olivePkiTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts olivePkiTests", message: m });
-  for (const m of testValueTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts testValueTests", message: m });
-  for (const m of frontDoorTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts frontDoorTests", message: m });
-  for (const m of frontDoorLinkTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts frontDoorLinkTests", message: m });
-  for (const m of frontSwitchTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts frontSwitchTests", message: m });
-  for (const m of supervisorAdminTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts supervisorAdminTests", message: m });
-  for (const m of supervisorInitTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts supervisorInitTests", message: m });
-  for (const m of roleProfileTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts roleProfileTests", message: m });
-  for (const m of sessionEgressTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts sessionEgressTests", message: m });
-  for (const m of sessionPodTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts sessionPodTests", message: m });
-  for (const m of sessionSwitchTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts sessionSwitchTests", message: m });
-  for (const m of ledgerCopyTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts ledgerCopyTests", message: m });
-  for (const m of observationRelayTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts observationRelayTests", message: m });
-  for (const m of diagnosisTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts diagnosisTests", message: m });
-  for (const m of authorTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts authorTests", message: m });
-  for (const m of reviewerTests(base)) out.push({ rule: "fixture", where: "tools/ci/olive.ts reviewerTests", message: m });
-  const files = gitFiles(`${FIXTURE_DIR}/*.yaml`);
+  if (typeof base === "string") {
+    out.push({ rule: "fixture", where: "tools/ci/olive.ts authorOffBase", message: base });
+    return part;
+  }
   const fixtures: Fixture[] = [];
-  for (const f of files) {
+  for (const f of fixtureFiles()) {
     const fx = readFixture(f);
     if (typeof fx === "string") out.push({ rule: "fixture", where: f, message: fx });
     else fixtures.push(fx);
   }
-  for (const m of listedSessionTest(base, fixtures)) out.push({ rule: "fixture", where: "tools/ci/olive.ts listedSessionTest", message: m });
-  for (const m of sessionOnlyClientTests(base, fixtures)) out.push({ rule: "fixture", where: "tools/ci/olive.ts sessionOnlyClientTests", message: m });
+  for (const [name, test] of Object.entries(SELF_TESTS)) {
+    if (!units.includes(name)) continue;
+    const t0 = performance.now();
+    for (const m of test(base, fixtures)) out.push({ rule: "fixture", where: `tools/ci/olive.ts ${name}`, message: m });
+    part.ran.push(name);
+    part.ms[name] = Math.round(performance.now() - t0);
+  }
+  if (units.every((u) => Object.hasOwn(SELF_TESTS, u))) return part;
   const off = prodFrontDoorOff(base);
-  if (typeof off === "string") return [...out, { rule: "fixture", where: FIXTURE_DIR, message: off }];
+  if (typeof off === "string") {
+    out.push({ rule: "fixture", where: FIXTURE_DIR, message: off });
+    return part;
+  }
   const { controls, errors } = buildControls(off, fixtures);
   out.push(...errors);
-  const ran = controls.map(([n]) => n);
-  if (JSON.stringify(ran) !== JSON.stringify(EXPECTED_CONTROLS)) out.push({ rule: "fixture", where: FIXTURE_DIR, message: `대조군이 ${EXPECTED_CONTROLS.length}개(${EXPECTED_CONTROLS.join("·")})가 아니다: ${ran.join("·")}` });
-  const run = runFixtures(controls, fixtures);
+  const got = controls.map(([n]) => n);
+  if (JSON.stringify(got) !== JSON.stringify(EXPECTED_CONTROLS)) out.push({ rule: "fixture", where: FIXTURE_DIR, message: `대조군이 ${EXPECTED_CONTROLS.length}개(${EXPECTED_CONTROLS.join("·")})가 아니다: ${got.join("·")}` });
+  const t0 = performance.now();
+  const run = runFixtures(controls, fixtures, new Set(units));
+  part.ms.fixtures = Math.round(performance.now() - t0);
   out.push(...run.out);
-  for (const r of OLIVE_RULES) if (!run.covered.has(r)) out.push({ rule: "fixture", where: FIXTURE_DIR, message: `규칙 ${r}의 음성 fixture가 없다` });
-  console.log(`olive fixture ${files.length}개 × 대조군 ${controls.length}개(${controls.map(([n]) => n).join("·")})`);
+  part.ran.push(...run.ran);
+  part.covered.push(...run.covered);
+  return part;
+}
+
+// 나눠 돌린 결과를 합친다. 목록의 일이 하나라도 돌지 않았거나 두 번 돌았으면 실패다. 묶음 하나가 조용히 빠지면 그 사례의 검사가 사라진다.
+export function mergeOliveFixtures(parts: OliveFixturePart[], units: string[] = oliveFixtureUnits()): Violation[] {
+  // 입력을 만드는 실패는 묶음마다 똑같이 난다. 한 번만 보인다.
+  const out = [...new Map(parts.flatMap((p) => p.violations).map((v) => [fmt(v), v])).values()];
+  const ran = parts.flatMap((p) => p.ran);
+  const counts = new Map<string, number>();
+  for (const u of ran) counts.set(u, (counts.get(u) ?? 0) + 1);
+  const wrong = [...units.filter((u) => counts.get(u) !== 1).map((u) => `${u}(${counts.get(u) ?? 0}번)`), ...[...counts.keys()].filter((u) => !units.includes(u)).map((u) => `${u}(목록에 없음)`)];
+  if (wrong.length > 0) out.push({ rule: "fixture", where: FIXTURE_DIR, message: `한 번씩 돌아야 할 일 ${units.length}개 가운데 ${wrong.length}개가 어긋났다: ${wrong.slice(0, 10).join(", ")}${wrong.length > 10 ? " …" : ""}` });
+  const covered = new Set(parts.flatMap((p) => p.covered));
+  for (const r of OLIVE_RULES) if (!covered.has(r)) out.push({ rule: "fixture", where: FIXTURE_DIR, message: `규칙 ${r}의 음성 fixture가 없다` });
+  console.log(`olive fixture ${fixtureFiles().length}개 × 대조군 ${EXPECTED_CONTROLS.length}개(${EXPECTED_CONTROLS.join("·")}), 자체 시험 ${Object.keys(SELF_TESTS).length}개, 묶음 ${parts.length}개, 돈 일 ${ran.length}개`);
   return out;
 }
 
-// 대조군마다 fixture를 얹어 본다.
-function runFixtures(controls: [string, OliveInput][], fixtures: Fixture[]): { out: Violation[]; covered: Set<string> } {
+// mergeOliveFixtures의 음성 사례. hush: 합치는 함수의 요약 줄을 가린다(cli-tests.ts quietly).
+export function checkOliveFixtureMerge(hush: <T>(fn: () => T) => T): Violation[] {
+  const units = ["t", "c f1", "c f2"];
+  const part = (ran: string[], over: Partial<OliveFixturePart> = {}): OliveFixturePart => ({ violations: [], ran, covered: OLIVE_RULES, ms: {}, ...over });
+  const broken: Violation = { rule: "fixture", where: "x", message: "x" };
+  const wrong = (n: number, what: string) => `한 번씩 돌아야 할 일 3개 가운데 ${n}개가 어긋났다: ${what}`;
+  const cases: [string, OliveFixturePart[], string[]][] = [
+    ["모두 돎", [part(["t"]), part(["c f1", "c f2"])], []],
+    ["묶음 하나가 빠짐", [part(["t"])], [wrong(2, "c f1(0번), c f2(0번)")]],
+    ["두 번 돎", [part(["t"]), part(["c f1", "c f2", "t"])], [wrong(1, "t(2번)")]],
+    ["목록 밖의 일", [part([...units, "z"])], [wrong(1, "z(목록에 없음)")]],
+    ["묶음의 위반", [part(["t"]), part(["c f1", "c f2"], { violations: [broken] })], ["x"]],
+    ["두 묶음의 같은 위반", [part(["t"], { violations: [broken] }), part(["c f1", "c f2"], { violations: [broken] })], ["x"]],
+    ["규칙 하나의 음성 fixture가 없음", [part(units, { covered: OLIVE_RULES.slice(1) })], [`규칙 ${OLIVE_RULES[0]}의 음성 fixture가 없다`]],
+  ];
+  return cases.flatMap(([name, parts, want]) => {
+    const got = hush(() => mergeOliveFixtures(parts, units)).map((v) => v.message);
+    return JSON.stringify(got) === JSON.stringify(want) ? [] : [{ rule: "ci-runner", where: `olive fixtures 합치기: ${name}`, message: `${JSON.stringify(got)}다(기대 ${JSON.stringify(want)})` }];
+  });
+}
+
+// 대조군마다 fixture를 얹어 본다. units에 없는 짝은 지나간다. 대조군 자체의 위반은 그 대조군의 fixture를 하나라도 맡은 묶음이 본다.
+function runFixtures(controls: [string, OliveInput][], fixtures: Fixture[], units: Set<string>): { out: Violation[]; covered: Set<string>; ran: string[] } {
   const out: Violation[] = [];
   const covered = new Set<string>();
+  const ran: string[] = [];
   for (const [name, control] of controls) {
+    const mine = fixtures.filter((fx) => units.has(fixtureUnit(name, fx.file)));
+    if (mine.length === 0) continue;
     const where = (f: string) => `${f} (대조군 ${name})`;
     const hits = allChecks(control);
     if (hits.length > 0) out.push({ rule: "fixture", where: `${FIXTURE_DIR} (대조군 ${name})`, message: `대조군이 걸렸다: ${hits.map(fmt).join("; ")}` });
-    for (const fx of fixtures) {
+    for (const fx of mine) {
+      ran.push(fixtureUnit(name, fx.file));
       const input = structuredClone(control);
       const err = applyPatch(input, fx.ops);
       if (err) {
@@ -9170,7 +9251,7 @@ function runFixtures(controls: [string, OliveInput][], fixtures: Fixture[]): { o
       for (const r of fx.also) if (!got.some((v) => v.rule === r)) out.push({ rule: "fixture", where: where(fx.file), message: `# also의 ${r}가 걸리지 않았다(낡은 줄이면 지운다)` });
     }
   }
-  return { out, covered };
+  return { out, covered, ran };
 }
 
 // namespaceRegexOpens의 문법 경계. 기대 값은 Go regexp.MatchString(ESO가 쓰는 엔진)의 결과이고, undefined는 풀지 않는 문법이다.
