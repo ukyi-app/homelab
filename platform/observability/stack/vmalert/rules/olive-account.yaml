@@ -53,14 +53,12 @@ groups:
 
       # 여기만 max_over_time이다. 풀리는 시각을 모르는 한도는 30분마다 다시 확인할 때가 되어 값이 잠깐 0이 된다. 마지막 값을 보면 그때마다 해소 글과 새 글이 나간다.
       # 대가: 해소 글이 마지막으로 막힌 때의 24시간 뒤에 오고, 그 안에 다시 막히면 새 글이 없다.
-      # 가짜 자격인 때의 값은 최댓값을 구하기 전에 뺀다. 구한 뒤에 빼면 진짜 자격으로 바꾼 뒤에도 24시간 동안 옛 막힘이 새 장애로 운다.
-      # 1m은 감독이 줄을 내는 간격이다. 함정: 표식이 10분 넘게 끊긴 동안의 막힘은 진짜 자격의 것으로 본다.
+      # 함정: 가짜 자격으로 막혔던 시험 클러스터를 진짜 자격으로 바꾸면 24시간까지 옛 막힘이 새 장애처럼 운다.
+      # 최댓값을 구하기 전에 가짜인 때를 빼면 이 거짓 글은 없어지지만, 한 번만 수집된 막힘과 바꾼 직후의 진짜 막힘을 놓친다.
       - alert: OliveAccountAllBlocked
         expr: |
-          max(max_over_time((
-            olive_supervisor_account_main_blocked
-            unless on () last_over_time(kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_model_credential="fake"}[10m])
-          )[24h:1m])) == 1
+          max(max_over_time(olive_supervisor_account_main_blocked[24h])) == 1
+          unless on () last_over_time(kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_model_credential="fake"}[10m])
         labels:
           severity: critical
           olive_self: "true"

@@ -481,34 +481,38 @@ tests:
         alertname: OliveAccountAllBlocked
         exp_alerts: []
 
-  # 19분까지 가짜 자격이고 본체가 막혔다. 진짜 자격으로 바꾼 뒤 120분부터 129분까지만 다시 막힌다. 표식의 10분 창은 29분에 끝난다.
-  - name: 가짜 자격일 때의 막힘은 진짜 자격으로 바꾼 뒤에도 조용하고, 그 뒤의 막힘은 운다
-    interval: 1m
+  # 수집은 30초마다라, 감독이 1분에 한 번 낸 줄이 늦게 닿으면 막힘이 한 번만 잡힌다.
+  - name: 한 번만 수집된 막힘도 운다
+    interval: 30s
     input_series:
-      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true", annotation_homelab_ukyi_app_olive_model_credential="fake"}'
-        values: "1x19 _x180"
-      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
-        values: "_x20 1x180"
       - series: 'olive_supervisor_account_main_blocked{instance="homelab", job="vector", namespace="observability"}'
-        values: "1x19 0x99 1x9 0x70"
+        values: "0x20 1 0x40"
     alert_rule_test:
       - eval_time: 10m
         groupname: olive-account
         alertname: OliveAccountAllBlocked
         exp_alerts: []
-      - eval_time: 31m
-        groupname: olive-account
-        alertname: OliveAccountAllBlocked
-        exp_alerts: []
-      - eval_time: 119m
-        groupname: olive-account
-        alertname: OliveAccountAllBlocked
-        exp_alerts: []
-      - eval_time: 120m
+      - eval_time: 11m
         groupname: olive-account
         alertname: OliveAccountAllBlocked
         exp_alerts: *a6
-      - eval_time: 180m
+
+  # 19분까지 가짜 자격이다. 진짜 자격으로 바꾼 뒤 22분부터 25분까지 막히고, 표식의 10분 창은 29분에 끝난다.
+  - name: 진짜 자격으로 바꾼 직후의 막힘은 10분 안에 풀려도 운다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true", annotation_homelab_ukyi_app_olive_model_credential="fake"}'
+        values: "1x19 _x40"
+      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "_x20 1x40"
+      - series: 'olive_supervisor_account_main_blocked{instance="homelab", job="vector", namespace="observability"}'
+        values: "0x21 1x3 0x40"
+    alert_rule_test:
+      - eval_time: 21m
+        groupname: olive-account
+        alertname: OliveAccountAllBlocked
+        exp_alerts: []
+      - eval_time: 31m
         groupname: olive-account
         alertname: OliveAccountAllBlocked
         exp_alerts: *a6
