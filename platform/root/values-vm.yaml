@@ -209,7 +209,7 @@ cluster:
     frontHistoryReplies: false
     alertThreads: "off"
     frontInputVersion: 2
-    frontForget: false
+    frontForget: true
     frontDoorSigningPublicKeyPem: |
       -----BEGIN PUBLIC KEY-----
       MCowBQYDK2VwAyEAxxbR9WBSntdNFvQXnzpU34DJ+7ygxNbo+humIZxZA0M=
