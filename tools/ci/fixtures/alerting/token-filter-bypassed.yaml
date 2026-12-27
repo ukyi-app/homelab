@@ -1,0 +1,5 @@
+# match: olive_token_metrics의 inputs는 olive_token_checks 하나여야 한다
+# 거르는 변환을 건너뛰면 의심과 모름도 0으로 나가 울던 경보가 거짓으로 풀린다.
+vector:
+  - from: "inputs: [olive_token_checks]"
+    to: "inputs: [olive_auth_checks]"
