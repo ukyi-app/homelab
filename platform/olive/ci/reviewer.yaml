@@ -1,5 +1,5 @@
 # 자체 리뷰 실행기를 켠 모양의 렌더(values.yaml reviewer). 작성 없이는 켜지지 않으므로 나머지 칸은 ci/author.yaml과 같다.
-# digest와 계정은 가짜다. 주소, 포트, 모델은 적지 않아 values.yaml의 실제 값이 렌더된다.
+# digest는 가짜다. 주소, 포트, 모델은 적지 않아 values.yaml의 실제 값이, 계정도 적지 않아 작성의 계정이 렌더된다.
 reviewer:
   enabled: true
   profileRevision: ""
@@ -8,7 +8,6 @@ reviewer:
   relay:
     image:
       digest: sha256:9999999999999999999999999999999999999999999999999999999999999999
-    account: ci-reviewer-account
 author:
   enabled: true
   profileRevision: ""

@@ -1,11 +1,12 @@
 # 올리브 작성과 자체 리뷰: 켜고 끄기
 
-작성(`author`, 코드 변경을 만드는 작업자)과 자체 리뷰(`reviewer`, 그 변경을 다른 회사 모델이 한 번 보는 작업자)를 켜고 끄는 순서다. 앞에서부터 한 단계씩 따라 하고, 한 단계의 "바로 볼 것"이 맞을 때만 다음으로 간다.
+작성(`author`, 코드 변경을 만드는 작업자)과 자체 리뷰(`reviewer`, 그 변경을 작성과 다른 Claude 모델이 도구 없이 한 번 보는 작업자)를 켜고 끄는 순서다. 앞에서부터 한 단계씩 따라 하고, 한 단계의 "바로 볼 것"이 맞을 때만 다음으로 간다.
 
-- **자체 리뷰(3절)는 지금 켤 수 없다.** 올리브 코드에 리뷰를 배정하는 길과 리뷰용 자격이 아직 없다. 3절 첫머리의 조건이 채워지기 전에는 그 절을 시작하지 않는다.
+- **자체 리뷰(3절)는 지금 켤 수 없다.** 감독이 리뷰를 배정하지 않고, 본체도 리뷰를 부탁하지 못하며, 올린 리뷰 이미지도 없다. 3.1의 조건이 채워지기 전에는 3.2를 시작하지 않는다.
+- **자체 리뷰의 통과는 안전하다는 보증이 아니다.** 모델은 다르지만 같은 회사의 것이라 같은 실수를 함께 놓칠 수 있다. 병합 전에 사람이 보는 일을 줄이지 않는다.
 - **작성도 1절의 조건이 모두 맞아야 시작한다.** 하나라도 모르면 "아니오"로 친다.
 - **진행 중인 대화가 끊긴다.** 켜기 네 단계와 끄기 모두 감독이나 세션 파드가 다시 뜬다. 대화가 없는 때에 한다.
-- **작성의 결과는 보관한 변경 묶음까지다.** 대상 저장소는 시험용 하나(`ukyi-app/homelab-smoke`)이고 PR은 만들지 않는다.
+- **작성만 켜면 결과는 보관한 변경 묶음까지다.** 대상 저장소는 시험용 하나(`ukyi-app/homelab-smoke`)이고 PR은 만들지 않는다. **자체 리뷰를 켜면 초안 PR을 부탁하는 길도 함께 열린다**(3.1의 6).
 - 값 하나하나의 뜻과 함정은 `platform/olive/values.yaml` 의 `author`, `reviewer` 주석에 있다. 올리브 자체를 켜고 끄기, 토큰 바꾸기, 자리 풀기는 [olive-prod.md](olive-prod.md), 시험 클러스터의 세션은 [olive-session.md](olive-session.md)다.
 
 표시: **[PR]** 관리자가 검토하고 병합한다. **[Infisical]** 비밀 저장소에 쓴다. **[쓰기]** 클러스터를 바꾼다. 셋 다 관리자가 하고, 병합과 쓰기는 `approvals.md` 에 줄로 남긴다. 표시가 없으면 읽기다.
@@ -17,6 +18,16 @@
 ```bash
 kubectl -n argocd get application olive -o jsonpath='{.status.sync.status} {.status.sync.revision} {.status.operationState.phase} {.status.operationState.syncResult.revision}{"\n"}'
 ```
+
+**4.4로 꺼 둔 대상이 있으면 `OutOfSync` 로 남을 수 있다.** 그 대상의 네임스페이스와 저장 공간(PVC)을 일부러 남기기 때문이다. `Succeeded` 와 두 커밋이 맞는데 `OutOfSync` 이면 남은 차이를 본다.
+
+```bash
+kubectl -n argocd get application olive -o jsonpath='{range .status.resources[*]}{.status} {.kind} {.namespace}/{.name}{"\n"}{end}' \
+  | grep -v '^Synced '
+```
+
+- **성공 모양:** 꺼 둔 대상의 `OutOfSync Namespace /olive-<대상>` 과 `OutOfSync PersistentVolumeClaim olive-<대상>/executor-store` 뿐이다. 그러면 `Synced` 로 치고 "바로 볼 것"으로 간다. 이 둘은 지우지 않는다.
+- **다른 줄이 하나라도 있으면 멈춘다.** 켜져 있는 대상의 네임스페이스나 PVC도 다른 줄이다. 병합 직후라 지우는 중일 수 있으니 잠시 뒤 다시 보고, 그대로면 다음 단계로 가지 않는다. 아무 줄도 없으면 차이를 읽지 못한 것이니 역시 멈춘다.
 
 **아직 실제로 해 보지 않았다.** 6절의 블록은 가짜 `infisical`, `kubectl` 로만 돌려 봤다. 작성을 켜고 끄는 전체 순서도 클러스터에서 해 본 적이 없다. 시험 클러스터에서 먼저 하고, 다르게 된 것이 있으면 이 문서부터 고친다.
 
@@ -149,31 +160,36 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 ### 3.1 시작해도 되는지
 
-**셋이 모두 채워지기 전에는 3.2로 가지 않는다.** 지금은 1번이 채워지지 않았다.
+**일곱이 모두 채워지기 전에는 3.2로 가지 않는다.** 지금은 1, 2, 3, 6, 7번이 채워지지 않았다.
 
 **할 것:**
 
-1. **올리브 코드.** 올릴 olive 커밋의 `src/supervisor/roles/policy.ts` 에서 `pr_review` 의 대상이 `reviewer` 이고 자격 방식이 비어 있지 않다. 감독이 리뷰 프로그램이 받는 대체 자격을 보낸다. 지금의 공통 대체 자격은 리뷰 프로그램이 `auth_not_subscription` 으로 거절한다.
-2. **봇 이미지.** 중계가 `POST /backend-api/codex/responses` 를 여는 판이다. 모르는 판이면 중계가 뜨지 않는다.
-3. **토큰을 새로 넣는 길.** `CODEX_ACCESS_TOKEN` 은 수명이 짧다. 다 되기 전에 새 값을 넣는 방법과 맡을 사람을 정했다.
+1. **올리브 코드.** 올릴 olive 커밋의 `src/supervisor/roles/policy.ts` 에서 `pr_review` 의 대상이 `reviewer`, 자격 방식이 `subscription`, 보내는 값이 `placeholder` 다. 방식이 비어 있으면 리뷰 부탁이 모두 `account_not_allowed` 로 거절된다.
+2. **감독의 리뷰 설정.** 차트가 감독에 `OLIVE_REVIEW_ASSIGN_DEADLINE_MS` (20분보다 길게)와 `OLIVE_REVIEW_RUN_TOKENS` 를 넘긴다. 없으면 감독이 리뷰를 받지 않는다.
+3. **이미지.** 감독과 리뷰 이미지가 **같은 olive 커밋**의 빌드다. 다르면 통과한 리뷰도 게시로 가지 않는다. 그 커밋의 값 둘이 `platform/olive/values.yaml` 과 같다: `src/claude/version.ts` 의 판과 `author.fetch.claude.version`, `src/reviewer/model.ts` 의 모델과 `reviewer.relay.model`.
+4. **계정.** `reviewer.relay.account` 를 비우면 작성과 같은 계정이다. 새 토큰이 필요 없는 대신 **한도가 차면 그 계정을 쓰는 다른 작업도 함께 멈춘다.** 다른 계정으로 나누려면 그 별칭의 토큰이 먼저 있어야 하고, 중계만의 별칭은 아직 만들 길이 없다(6.2).
+5. **추가 과금이 꺼져 있다.** 관리자가 그 계정의 claude.ai 설정에서 사용량 화면의 Usage credits를 본다. **켜져 있으면 리뷰를 켜지 않는다.** 한도를 넘은 첫 요청의 과금은 코드가 막지 못한다.
+6. **본체의 부탁과 초안 PR.** 본체는 다섯째 인자가 `publish` 일 때만 자체 리뷰를 감독에 부탁한다(olive `src/body/mcp.ts`). 지금 차트가 주는 `author` 로는 본체가 그 부탁을 모르는 도구로 거절한다. **`publish` 는 초안 PR을 부탁하는 도구도 함께 연다. 리뷰만 여는 인자는 없다.** 그래서 셋이 먼저 있어야 한다: 초안 PR까지 여는 관리자의 승인, 차트가 `publish` 를 주는 스위치, 끌 때 `author` 로 되돌리는 순서(4.1과 2.4에 적는다). 켜기 전에 볼 것은 olive `src/supervisor/frontdoor/publication-tool.md` 의 "켜기"에 있다.
+7. **네트워크 차단.** 모델을 돌리기 전에 정하기로 한 차단 방법(`platform/olive/templates/networkpolicy-executors.yaml` 머리 주석)을 리뷰 실행기에 대해 정했고, 켜는 PR에 들어 있다.
 
-**바로 볼 것:** 작성이 2.4까지 끝나 잘 돌고, 위 셋이 모두 "예"다.
+**바로 볼 것:** 작성이 2.4까지 끝나 잘 돌고, 위 일곱이 모두 "예"다.
 
-**이상하면 할 것:** 켜지 않는다. 배정하는 길 없이 켜면 리뷰는 모두 `no_fixed_target` 으로 보류된다. **로그의 `linked=true` 는 리뷰가 된다는 뜻이 아니다.**
+**이상하면 할 것:** 켜지 않는다. 1번, 2번, 6번 가운데 하나라도 없이 켜면 리뷰는 하나도 돌지 않고 실행기와 자격을 쥔 중계만 뜬다. **로그의 `linked=true` 는 리뷰가 된다는 뜻이 아니다.**
 
 ### 3.2 켜기 [Infisical] [PR] [쓰기]
 
 **할 것:** 2.1에서 2.3까지와 같은 차례다. **`author` 와 `authorBodyTools` 는 `true` 그대로 둔다.** 2.2의 "`authorBodyTools` 는 `false`"를 따라 하면 작성이 꺼진다. 다른 것만 적는다.
 
-- 비밀: `/olive/executors/reviewer/EFFECT_SIGNING_KEY` (6.1, `TARGET=reviewer`)와 `/bot-accounts/<별칭>/CODEX_ACCESS_TOKEN`. 뒤의 것을 넣는 블록은 이 문서에 없다. 3.1의 3에서 정한 길로 넣는다. Claude 토큰을 넣지 않는다.
+- 비밀: `/olive/executors/reviewer/EFFECT_SIGNING_KEY` (6.1, `TARGET=reviewer`) 하나다. 작성과 같은 계정이면 중계는 이미 있는 `/bot-accounts/<별칭>/CLAUDE_CODE_OAUTH_TOKEN` 을 읽으므로 넣을 토큰이 없다.
 - 이미지 PR: `reviewer.image.digest` 를 더한다. 다른 올리브 이미지와 같은 커밋이다.
-- 실행기 PR: `reviewer-target.yaml` 의 줄을 `targets.yaml` 의 **author 줄 바로 뒤**로 옮겨 `start: true` 로 바꾸고 원래 파일은 지운다. 함께 채울 것은 `reviewer.relay.account`, `reviewer.relay.image.digest` (작성 중계와 같은 값), 승인 목록 `olive-reviewer/olive-tls`, `cluster.olive.reviewer: true`. 경보와 CLI 시험도 같이 고치고 CLI를 다시 설치한다.
+- 실행기 PR: `reviewer-target.yaml` 의 줄을 `targets.yaml` 의 **author 줄 바로 뒤**로 옮겨 `start: true` 로 바꾸고 원래 파일은 지운다. 함께 채울 것은 `reviewer.relay.image.digest` (작성 중계와 같은 값), 승인 목록 `olive-reviewer/olive-tls`, `cluster.olive.reviewer: true`. 경보와 CLI 시험도 같이 고치고 CLI를 다시 설치한다. 렌더가 `must be a different model` 로 멈추면 작성과 리뷰의 모델이 같은 것이다. 모델은 `reviewer.relay.model` 한 곳에서 바꾸고 리뷰 이미지도 그 모델로 지은 것이어야 한다.
 - 첫 동기화: ns `olive-reviewer` 의 `olive-effect-signing-key`, ns `olive-reviewer-relay` 의 `reviewer-relay-credential`.
 - 등록: `homelab olive start --only reviewer --apply`, 6.3을 `TARGET=reviewer OP=add` 로, 감독 다시 띄우기.
+- 본체 PR: 등록까지 끝난 뒤 본체의 인자를 `publish` 로 바꾼다(3.1의 6). 2.4처럼 따로 내고 세션 판을 올린다. **이때부터 초안 PR도 부탁할 수 있다.**
 
-**바로 볼 것:** 따로 셋을 본다. 6.3이 낸 목록에 `reviewer pr_review active=true` 가 있다. 마지막 `worker_executors` 줄의 `missing`, `policyMismatch` 에 `executor/pr_review/` 가 없다. **작은 변경 하나를 부탁해 리뷰 결과가 실제로 왔다.** 등록표에서 줄이 빠져도 앞의 로그는 정상으로 보이므로 셋째가 진짜 확인이다.
+**바로 볼 것:** 따로 넷을 본다. 2.4의 명령에서 `65532` 바로 뒤의 인자가 `publish` 다. 6.3이 낸 목록에 `reviewer pr_review active=true` 가 있다. 마지막 `worker_executors` 줄의 `missing`, `policyMismatch` 에 `executor/pr_review/` 가 없다. **시험 저장소의 작은 변경 하나를 PR로 올려 달라고 부탁해 리뷰 결과가 실제로 왔다.** PR을 부탁하지 않은 변경은 본체가 리뷰에 맡기지 않는다. 리뷰가 통과하면 초안 PR이 생길 수 있다. 등록표에서 줄이 빠져도 앞의 로그는 정상으로 보이므로 넷째가 진짜 확인이다.
 
-**이상하면 할 것:** 4절의 끄기를 `reviewer` 만 한다. 작성은 그대로 둔다.
+**이상하면 할 것:** 리뷰가 `mismatch_version` 이면 받은 Claude Code의 판이, `request_forbidden` 이면 중계의 모델이 리뷰 이미지와 다르다(3.1의 3). 바로 고칠 수 없으면 4절의 끄기를 `reviewer` 만 한다. 작성은 그대로 둔다.
 
 ## 4. 끄기
 
@@ -221,14 +237,15 @@ homelab olive release --apply --verbose
 - **다른 클러스터가 아직 켜져 있으면** `targets.yaml` 의 줄, 경보 규칙, CLI 시험을 그대로 둔다. CLI도 다시 설치하지 않는다.
 - **마지막 클러스터면** 같은 PR에서 `targets.yaml` 의 줄을 원래 파일(`<대상>-target.yaml`, `start: false`)로 되돌리고, 경보 규칙과 CLI 시험도 되돌린다. 원래 파일을 살리지 않으면 다음에 켤 때 렌더가 멈춘다. **배포가 사라진 것을 본 뒤** CLI를 다시 설치한다. 먼저 설치하면 아직 있는 실행기를 멈출 수 없다.
 
-**바로 볼 것:** 첫 명령에 실행기가 없고, 둘째 명령이 정상으로 끝나고, 짧은 대화에 답이 온다.
+**바로 볼 것:** 첫 명령에 실행기가 없고, 둘째 명령이 모두 NotFound이고, 셋째 명령이 정상으로 끝나고, 짧은 대화에 답이 온다. **이 단계부터 Application이 `OutOfSync` 로 남을 수 있다.** 이 문서 머리의 둘째 명령으로 남은 차이가 일부러 남긴 둘뿐인지 본다. 리뷰만 껐으면 그다음 2.4로 작성을 다시 켠다.
 
 ```bash
 kubectl -n olive-author get deploy
+kubectl get ns olive-author-relay olive-author-egress
 kubectl -n olive-control rollout status deploy/supervisor --timeout=10m
 ```
 
-리뷰를 끌 때는 첫 명령의 ns를 `olive-reviewer` 로 바꾼다.
+리뷰를 끌 때는 첫 명령의 ns를 `olive-reviewer` 로, 둘째 명령을 `kubectl get ns olive-reviewer-relay` 로 바꾼다. 리뷰는 작성의 출구 프록시를 함께 쓰므로 `olive-author-egress` 는 남아 있어야 한다.
 
 **이상하면 할 것:** 감독이 93이면 5절. 네임스페이스와 저장 공간(PVC)은 일부러 남긴다. 지우지 않는다. 남은 Secret은 `tools/secret-gone.sh --cluster <클러스터> olive-<대상>/olive-tls olive-<대상>/olive-effect-signing-key olive-<대상>-relay/<대상>-relay-credential` 로 본다(이 대상으로는 해 보지 않았다). 0과 `결과: 모두 없음` 만 없어진 것이고, 3은 남음, 11은 모름이다. 한 클러스터에서만 껐으면 켠 적이 있다는 표식이 남아 **15분 뒤 `OliveDownWhileEnabled` 가 운다.** 표식을 지우는 CLI 명령은 없다. 그 경보를 어떻게 할지 끄기 전에 정한다. 올리브를 켤 때는 2.5처럼 한다. 서명 키의 원본(Infisical)과 공개 키 파일은 다시 켤 때 쓰므로 둔다.
 
@@ -293,7 +310,17 @@ EOF
 
 ### 6.2 작성 중계의 토큰 [Infisical]
 
-**감독과 같은 별칭이면 할 것이 없다.** 그 자리의 토큰을 중계도 읽는다. 나중에 olive-prod.md 4절로 그 토큰을 바꾸면 중계도 새 값을 받아야 하므로, 2.2의 `author-relay-credential` 동기화 시각이 바꾼 뒤인지까지 본다. 그 절은 운영의 그 별칭에만 쓴다. **그 절의 발급 단계도 토큰을 화면에 남긴다.** 넣은 뒤 발급한 터미널의 스크롤을 지우고 닫는다.
+**감독과 같은 별칭이면 할 것이 없다.** 그 자리의 토큰을 중계도 읽는다. 나중에 olive-prod.md 4절로 그 토큰을 바꾸면 **그 계정을 쓰는 중계가 모두 새 값을 받은 뒤에 옛 값을 철회한다.** 중계마다 따로, 한 시간 간격으로 받으므로 하나를 보고 나머지를 짐작하지 않는다. 철회된 값을 쥔 중계도 Ready로 보인다. 켜 둔 것마다 동기화 시각이 토큰을 바꾼 뒤이고 끝이 `SecretSynced` 인지 본다.
+
+```bash
+kubectl -n olive-author-relay get externalsecret author-relay-credential -o jsonpath='{.status.refreshTime} {.status.conditions[?(@.type=="Ready")].reason}{"\n"}'
+# 자체 리뷰를 켰고 reviewer.relay.account가 비었거나 같은 별칭일 때
+kubectl -n olive-reviewer-relay get externalsecret reviewer-relay-credential -o jsonpath='{.status.refreshTime} {.status.conditions[?(@.type=="Ready")].reason}{"\n"}'
+```
+
+격리 읽기도 같은 별칭이면 olive-reader.md 2.2의 `reader-relay-credential` 명령으로 함께 본다. 받은 값이 중계 파드 안의 파일로 번지는 데 시간이 더 걸리므로, 모두 확인한 뒤 몇 분 더 두고 철회한다.
+
+토큰이 샜으면 기다리지 않는다. 그 절의 6번대로 먼저 정지하고 철회한다. 그 절은 운영의 그 별칭에만 쓴다. **그 절의 발급 단계도 토큰을 화면에 남긴다.** 넣은 뒤 발급한 터미널의 스크롤을 지우고 닫는다.
 
 **중계만의 별칭은 아직 만들 길이 없다. 길이 생기기 전에는 하지 않는다.** 여기서 멈추고 1.1의 2를 다시 정한다. **`claude setup-token` 을 직접 띄우지 않는다.** 발급된 토큰이 터미널 화면과 스크롤에 남는다. 화면을 가리고 발급받는 명령은 `homelab bot account add` 하나인데(`cli/src/core/input.ts`), 봇의 계정 자리와 봇 DB 기록까지 쓰므로 이 용도로 부르지 않는다. 시험 클러스터에 진짜 토큰을 넣는 것도 같은 까닭으로, 넣는 길을 정하기 전에는 하지 않는다.
 

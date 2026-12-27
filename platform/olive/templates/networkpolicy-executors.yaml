@@ -7,7 +7,7 @@ DNS(CoreDNS 53)는 열지 않는다. 실행기 파드에서는 모델 프로세�
 역할 컨테이너와 init을 가르지 못한다. 역할 컨테이너가 배포처에 닿지 않게 하는 것은 그 프록시의 배포본 문이다.
 읽기 실행기는 reader.enabled일 때만 자기 출구 프록시(templates/reader-egress.yaml)의 두 문과 자기 모델 중계로 더 나간다. 끄면 감독 밖의 길이 없다.
 작성 실행기(author.enabled)는 자기 출구 프록시(templates/author-egress.yaml)의 두 문과 모델 중계(templates/model-relays.yaml)로 더 나간다.
-리뷰 실행기(reviewer.enabled)는 작성 출구 프록시의 터널 문과 자기 모델 중계로만 더 나간다. 배포본 문은 열지 않는다: Codex가 이미지에 들어 있어 받을 것이 없다.
+리뷰 실행기(reviewer.enabled)는 작성 출구 프록시의 두 문과 자기 모델 중계로만 더 나간다.
 
 함정: NetworkPolicy는 노드 로컬 경로(노드 IP의 6443·10250·22)를 막지 못하고(설계 P19), kube-router가 새 파드 규칙을 수 초 늦게
 건다(B.8 E4). sandbox는 NET_ADMIN init 방화벽으로 둘을 막는다. 이 ns들은 restricted라 그 방식을 쓸 수 없다. 모델 프로세스를
@@ -136,7 +136,7 @@ spec:
 {{- end }}
 {{- if and (eq .role "pr_review") (include "olive.reviewer.enabled" $) }}
 ---
-# 리뷰 역할의 바깥 길. 원본을 받는 이름과 모델은 이 두 곳만 지난다. 역할 프로그램은 다른 길을 막지 않아 여기서 막는다. DNS는 열지 않는다(둘 다 고정 주소로 부른다).
+# 리뷰 역할의 바깥 길. 원본과 Claude Code를 받는 이름과 모델은 이 두 곳만 지난다. 역할 프로그램은 다른 길을 막지 않아 여기서 막는다. DNS는 열지 않는다(둘 다 고정 주소로 부른다).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -161,6 +161,8 @@ spec:
       ports:
         - protocol: TCP
           port: {{ $.Values.author.egress.port }}
+        - protocol: TCP
+          port: {{ $.Values.author.egress.releasePort }}
     - to:
         - namespaceSelector:
             matchLabels:
