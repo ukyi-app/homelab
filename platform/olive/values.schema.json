@@ -1,6 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
   "definitions": {
+    "accountAlias": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$" },
+    "accountOrder": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/definitions/accountAlias" } },
     "staticClusterIP": {
       "$comment": "서비스 대역의 정적 구간(앞 256개) 주소. 거부 목록은 대역 첫 주소와 남이 고정한 주소다: k3s의 kubernetes·kube-dns, platform/sandbox의 proxy.clusterIP와 modelRelay chat·task(그 스키마의 const). 이 차트 안의 주소끼리와 렌더 전체의 겹침은 CI tools/ci/cluster-ip.ts가 본다.",
       "type": "string",
@@ -161,7 +163,7 @@
     "supervisor": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["port", "clusterIP", "resources", "ledger", "signingKey", "v2SigningKey", "account", "registry", "extraClientNamespaces", "tls", "test"],
+      "required": ["port", "clusterIP", "resources", "ledger", "signingKey", "v2SigningKey", "account", "extraAccounts", "accountOrders", "accountRecord", "accountSwitching", "registry", "extraClientNamespaces", "tls", "test"],
       "properties": {
         "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
         "clusterIP": { "$ref": "#/definitions/staticClusterIP" },
@@ -217,6 +219,33 @@
             "revision": { "type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9._-]{0,63})?$" }
           }
         },
+        "extraAccounts": {
+          "$comment": "maxItems는 고정 계정을 더한 수가 ukyi-app/olive src/supervisor/accounts/registry.ts ACCOUNT_REGISTRY_LIMITS.maxAccounts를 넘지 않게 한다.",
+          "type": "array",
+          "maxItems": 7,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "revision"],
+            "properties": {
+              "name": { "$ref": "#/definitions/accountAlias" },
+              "revision": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+              "enabled": { "type": "boolean" }
+            }
+          }
+        },
+        "accountOrders": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["orchestrator", "diagnosis", "isolated_reader"],
+          "properties": {
+            "orchestrator": { "$ref": "#/definitions/accountOrder" },
+            "diagnosis": { "$ref": "#/definitions/accountOrder" },
+            "isolated_reader": { "$ref": "#/definitions/accountOrder" }
+          }
+        },
+        "accountRecord": { "type": "boolean" },
+        "accountSwitching": { "type": "boolean" },
         "extraClientNamespaces": { "type": "array", "items": { "$ref": "#/definitions/namespace" } },
         "tls": { "$ref": "#/definitions/tls" },
         "test": {

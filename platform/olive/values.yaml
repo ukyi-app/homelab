@@ -134,6 +134,26 @@ supervisor:
     name: claude-olive
     key: CLAUDE_CODE_OAUTH_TOKEN
     revision: ""
+  # 고정 계정 말고 감독에 더 붙이는 구독 계정. 비면 아래 값이 모두 렌더에 나타나지 않는다. 클러스터마다 토큰이 달라 root가 values-<클러스터>.yaml
+  # cluster.olive.extraAccounts·accountOrders·accountRecord에서 넘긴다. 여기에 값을 넣지 않는다(까닭은 위 revision과 같다).
+  # 더하고 떼는 차례는 docs/runbooks-public/olive-prod.md 11절이다.
+  # extraAccounts: [{ name, revision, enabled }]. 계정마다 Infisical /bot-accounts/<name>/CLAUDE_CODE_OAUTH_TOKEN을 옮기는 ExternalSecret 하나와 감독 컨테이너의
+  #   볼륨 하나가 생긴다. enabled는 생략하면 true이고, false면 자격은 붙은 채 등록에서만 꺼진다(떼기의 앞 단계).
+  #   개수의 상한(values.schema.json)은 고정 계정까지 여덟이다(ukyi-app/olive src/supervisor/accounts/registry.ts ACCOUNT_REGISTRY_LIMITS).
+  #   함정: Infisical에 값이 없으면 그 ExternalSecret이 Degraded라 olive Application 전체가 wave 1에서 멈춘다. 비밀을 먼저 넣는다.
+  # accountOrders: 역할마다 계정을 쓰는 차례(별칭 목록). 계정을 더하면 orchestrator(본체)와 diagnosis는 꼭 적고, orchestrator에는 고정 계정이 있어야 한다.
+  #   isolated_reader에는 그 역할의 중계가 쥔 계정(reader.relay.account) 하나만 적는다. 읽기의 모델 호출은 중계의 토큰으로 나가, 다른 계정을 적으면
+  #   실행 줄의 계정이 실제로 쓴 계정과 다르다.
+  #   이 차례는 관리 명령의 목록에 보이기만 한다. 본체와 배정은 위 고정 계정으로 돈다.
+  # accountRecord: 모델의 실패와 회복을 계정 상태로 장부에 적는다(감독 env OLIVE_ACCOUNT_RECORD). 계정을 더하지 않아도 켤 수 있다.
+  # accountSwitching: 자리만 있다. true면 렌더가 멈춘다. 감독은 진단만 바꾸고 본체는 고정 계정에 남아, 본체의 계정 교체(O17)와 함께 연다.
+  extraAccounts: []
+  accountOrders:
+    orchestrator: []
+    diagnosis: []
+    isolated_reader: []
+  accountRecord: false
+  accountSwitching: false
   # 실행기 등록표(D-63·D-70). key: Infisical /olive/supervisor 아래 문서의 키 이름. environment: 그 문서의 environment와 같아야 하는
   # 클러스터 이름(env OLIVE_ENVIRONMENT). 둘 다 비면 렌더가 실패한다. 키 이름은 EXECUTOR_REGISTRY다(D-131). environment는 클러스터마다 달라
   # 여기는 빈 자리이고 root가 values-<클러스터>.yaml cluster.olive.registryEnvironment에서 넘긴다. 시험 값은 ci/enabled.yaml과 tools/ci/olive.ts RENDER_FILL의 가짜다.

@@ -231,6 +231,68 @@ ImagePullBackOff로 Degraded가 되므로 렌더에서 막는다(모양은 value
 {{- end }}
 
 {{/*
+고정 계정 말고 감독에 더 붙이는 계정(values.yaml supervisor.extraAccounts·accountOrders). 받는 값: root. 결과는 JSON 객체이고 더한 계정이 없으면 빈 객체다.
+  names: 더한 별칭. 계정마다 ExternalSecret·볼륨·마운트 하나씩이 여기서 나온다.
+  revisions: 감독 env OLIVE_ACCOUNT_REVISIONS의 글. 고정 계정의 판은 OLIVE_ACCOUNT_REVISION이라 싣지 않는다.
+  registry: 등록 설정 파일의 글. 꼴은 ukyi-app/olive src/supervisor/accounts/registry.ts가 정하고, 어긋나면 감독이 91로 끝난다.
+고정 계정은 늘 켜진 채 등록의 첫 줄이다. 값으로 빼거나 끌 자리가 없고, 끈 줄을 더하려 하면 거듭된 별칭으로 멈춘다.
+accountSwitching도 여기서 막는다. 감독 템플릿이 늘 부르므로 더한 계정이 없어도 걸린다.
+*/}}
+{{- define "olive.extraAccounts" -}}
+{{- $s := .Values.supervisor -}}
+{{- if $s.accountSwitching -}}
+{{- fail "supervisor.accountSwitching must stay false: the supervisor would switch only the diagnosis worker while the main session stays on supervisor.account, and homelab olive account list would still say picks are not applied. Open it together with the main session switch (O17)" -}}
+{{- end -}}
+{{- $out := dict -}}
+{{- $orders := $s.accountOrders -}}
+{{- if $s.extraAccounts -}}
+{{- $names := list -}}
+{{- $revisions := dict -}}
+{{- $rows := list (dict "name" $s.account.name "enabled" true "methods" (list "subscription")) -}}
+{{- range $s.extraAccounts -}}
+{{- if or (eq .name $s.account.name) (has .name $names) -}}
+{{- fail (printf "supervisor.extraAccounts lists %s twice or repeats supervisor.account.name (the fixed account is always registered and on; list only the others, once each)" .name) -}}
+{{- end -}}
+{{- $names = append $names .name -}}
+{{- $_ := set $revisions .name .revision -}}
+{{- $rows = append $rows (dict "name" .name "enabled" (ne (toJson .enabled) "false") "methods" (list "subscription")) -}}
+{{- end -}}
+{{- range $seat, $order := $orders -}}
+{{- range $order -}}
+{{- if not (has . (prepend $names $s.account.name)) -}}
+{{- fail (printf "supervisor.accountOrders.%s names %s, which is neither supervisor.account.name nor in supervisor.extraAccounts (the supervisor exits 91)" $seat .) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if not (has $s.account.name $orders.orchestrator) -}}
+{{- fail (printf "supervisor.accountOrders.orchestrator must include supervisor.account.name (%s): the main session runs on it, and an order without it would show another account as the one in use" $s.account.name) -}}
+{{- end -}}
+{{- if not $orders.diagnosis -}}
+{{- fail "supervisor.accountOrders.diagnosis is required when supervisor.extraAccounts is not empty (without it the account list shows no candidate for the diagnosis worker that is running)" -}}
+{{- end -}}
+{{- $registryOrders := dict "orchestrator" (dict "subscriptions" $orders.orchestrator) "diagnosis" (dict "credits" list "subscriptions" $orders.diagnosis) -}}
+{{- if $orders.isolated_reader -}}
+{{- if or (not .Values.reader.enabled) (ne (toJson $orders.isolated_reader) (toJson (list .Values.reader.relay.account))) -}}
+{{- fail (printf "supervisor.accountOrders.isolated_reader is %s but the model relay of the reader holds reader.relay.account %s (reader.enabled %v): list exactly that account, or the run records an account it did not use" (toJson $orders.isolated_reader) (toJson .Values.reader.relay.account) .Values.reader.enabled) -}}
+{{- end -}}
+{{- $_ := set $registryOrders "isolated_reader" (dict "subscriptions" $orders.isolated_reader) -}}
+{{- end -}}
+{{- $registry := dict "schema" "olive-account-registry/v1" "creditsEnabled" false "accounts" $rows "orders" $registryOrders -}}
+{{- $out = dict "names" $names "revisions" (toJson $revisions) "registry" (toJson $registry) -}}
+{{- else -}}
+{{- range $seat, $order := $orders -}}
+{{- if $order -}}
+{{- fail (printf "supervisor.accountOrders.%s is set but supervisor.extraAccounts is empty: with the fixed account alone the supervisor gets no registry file and the order would be ignored" $seat) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end }}
+{{- define "olive.accountRegistry.name" -}}olive-account-registry{{- end }}
+{{- define "olive.accountRegistry.dir" -}}/run/olive/account-registry{{- end }}
+{{- define "olive.accountRegistry.file" -}}accounts.json{{- end }}
+
+{{/*
 수량을 더하려고 같은 단위로 바꾼다. 받는 값: 수량 문자열. CPU는 밀리코어, 메모리는 MiB 정수.
 values.schema.json이 실행기 limits를 이 꼴(CPU 정수 또는 m, 메모리 Mi·Gi)로만 받는다. 다른 꼴은 sprig int가 0으로 바꿔 합이 조용히 틀린다.
 */}}
