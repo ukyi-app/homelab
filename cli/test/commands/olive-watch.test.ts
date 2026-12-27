@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { expectPlanReadOnly, kubectlRule, rule, runCli, stubSandbox, type Call, type Resp, type Rule } from "../harness";
 
 const POD = "supervisor-7c9d8f6b5-x2k4q";
+// 교체 뒤의 감독 파드.
+const POD2 = "supervisor-7c9d8f6b5-q8w3z";
 const RS = "supervisor-7c9d8f6b5";
 const DEPLOY_UID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const RS_UID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -25,8 +27,9 @@ const pods = (...items: unknown[]): Resp => json({ kind: "List", metadata: {}, i
 // 감독이 n번 읽힌 뒤 사라진다.
 const upFor = (n: number): Resp[] => [...Array.from({ length: n * 2 }, () => pods(supPod())), pods()];
 
-function rules(o: { pods?: Resp | Resp[]; status?: Resp | Resp[]; holds?: Resp | Resp[]; context?: Resp }): Rule[] {
+function rules(o: { pods?: Resp | Resp[]; status?: Resp | Resp[]; holds?: Resp | Resp[]; status2?: Resp; holds2?: Resp; context?: Resp }): Rule[] {
   const at = ["--context=homelab", "-n", "olive-control", "get"];
+  const entry2 = ENTRY.map((a) => (a === POD ? POD2 : a));
   return [
     rule(["kubectl", "config", "current-context"], o.context ?? { stdout: "homelab\n" }),
     kubectlRule([...at, "pods", "-l", SELECTOR, "-o", "json"], o.pods ?? pods(supPod())),
@@ -34,11 +37,13 @@ function rules(o: { pods?: Resp | Resp[]; status?: Resp | Resp[]; holds?: Resp |
     kubectlRule([...at, "replicasets.apps", RS, "-o", "json"], json({ apiVersion: "apps/v1", kind: "ReplicaSet", metadata: { name: RS, namespace: "olive-control", uid: RS_UID, ownerReferences: [{ apiVersion: "apps/v1", kind: "Deployment", name: "supervisor", uid: DEPLOY_UID, controller: true }] } })),
     rule([...ENTRY, "status"], o.status ?? status()),
     rule([...ENTRY, "holds"], o.holds ?? holds([])),
+    rule([...entry2, "status"], o.status2 ?? status()),
+    rule([...entry2, "holds"], o.holds2 ?? holds([])),
   ];
 }
 const status = (o: Record<string, unknown> = {}): Resp => ({ stdout: `${JSON.stringify({ schema: "olive-supervisor-status/v1", alive: true, queued: 1, running: 2, diagnosis: "active", stop: "none", stopGeneration: 3, intakeOpen: true, ...o })}\n` });
-type Run = { runId?: string; kind?: string; executorId?: string; state: string; next?: string; closableAt?: number | null; checkingSince?: number | null };
-const run = (o: Run) => ({ runId: o.runId ?? A, kind: o.kind ?? "worker", state: o.state, executorId: o.executorId ?? EXECUTOR, runGeneration: 1, accepted: true, finalizeSent: false, closableAt: o.closableAt === undefined ? 1_798_000_000_000 : o.closableAt, checkingSince: o.checkingSince ?? null, stopReceiptId: o.state === "checking" ? STOP : null, next: o.next ?? "none" });
+type Run = { runId?: string; kind?: string; executorId?: string; state: string; next?: string; accepted?: boolean; closableAt?: number | null; checkingSince?: number | null };
+const run = (o: Run) => ({ runId: o.runId ?? A, kind: o.kind ?? "worker", state: o.state, executorId: o.executorId ?? EXECUTOR, runGeneration: 1, accepted: o.accepted ?? true, finalizeSent: false, closableAt: o.closableAt === undefined ? 1_798_000_000_000 : o.closableAt, checkingSince: o.checkingSince ?? null, stopReceiptId: o.state === "checking" ? STOP : null, next: o.next ?? "none" });
 const hold = (o: Record<string, unknown> = {}) => ({ observation: 4, executorId: EXECUTOR, runId: B, kind: "worker", runGeneration: 2, why: "outside_ledger", heldAt: 1_798_000_000_000, next: "release_hold", ...o });
 const holds = (runs: unknown[], o: { slotHolds?: unknown[]; slotFree?: boolean; truncated?: boolean } = {}): Resp => ({ stdout: `${JSON.stringify({ schema: "olive-holds/v2", slotFree: o.slotFree ?? false, runs, slotHolds: o.slotHolds ?? [], truncated: o.truncated ?? false })}\n` });
 const entryExit = (code: number, line: string): Resp => ({ code, stderr: `${line}\ncommand terminated with exit code ${code}\n` });
@@ -48,7 +53,8 @@ const execs = (r: { calls: Call[] }) => r.calls.filter((c) => c.argv.includes("e
 const asked = (r: { calls: Call[] }) => execs(r).map((a) => a.at(-1));
 // 읽는 동안 나온 줄(엔진의 단계 줄은 뺀다). 시각은 실행마다 달라 글자만 바꾼다.
 const shown = (stderr: string) => stderr.split("\n").filter((l) => l !== "" && !l.startsWith("1/1 ")).map((l) => l.replace(/^\d{2}:\d{2}:\d{2} /, "<시각> "));
-const HEAD = "<시각> 감독 살아 있음, 대기 1, 실행 2, 정지 없음, 작업자 자리 없음";
+const HEAD = "<시각> 감독 살아 있음, 대기 1, 실행 2, 정지 없음 | 이어서 읽은 자리 목록: 작업자 자리 없음";
+const LOST = `끝났는지 모름. 다시 연결되면 스스로 풀릴 수 있음 | 오래 그대로면: ${HINT}(닫으면 늦게 온 결과를 잃음)`;
 
 describe("--apply 없이는 대상만 보인다", () => {
   test("exec하지 않고 대상과 보낼 줄을 보인다", async () => {
@@ -70,7 +76,7 @@ describe("되풀이해 읽기", () => {
       TARGET,
       HEAD,
       "  3f9a1c20 diagnosis 도는 중",
-      `  81be07d4 diagnosis 끝났는지 모름 | 막힘: ${HINT}`,
+      `  81be07d4 diagnosis ${LOST}`,
       HEAD,
       `  3f9a1c20 diagnosis 종료는 확인됐고 결과를 기다림(2026-12-27 10:12:00 KST부터) | 오래 그대로면: ${HINT}`,
       HEAD,
@@ -79,7 +85,7 @@ describe("되풀이해 읽기", () => {
     // 여섯 번 읽고, 감독이 사라지자 띄우지 않고 끝났다.
     expect(asked(r)).toEqual(Array.from({ length: 6 }, () => ["status", "holds"]).flat());
     expect(r.code).toBe(0);
-    expect(r.stdout).toContain("올리브 보기: 볼 것 없음. 감독이 꺼져 있다(파드 없음)");
+    expect(r.stdout).toContain("올리브 보기: 볼 것 없음. 조회된 감독 파드 없음");
     expect(`${r.stdout}${r.stderr}`).not.toMatch(/완료|취소|끝남/);
   });
 
@@ -88,8 +94,8 @@ describe("되풀이해 읽기", () => {
     expect(shown(r.stderr).slice(2)).toEqual([
       HEAD,
       "  3f9a1c20 diagnosis 도는 중",
-      "<시각> 감독 응답했지만 살아 있지 않음, 대기 0, 실행 0, 정지하는 중, 작업자 자리 비어 있음",
-      "<시각> 감독 살아 있음, 대기 1, 실행 2, 정지됨, 작업자 자리 비어 있음",
+      "<시각> 감독 응답했지만 살아 있지 않음, 대기 0, 실행 0, 정지하는 중 | 이어서 읽은 자리 목록: 작업자 자리 비어 있음",
+      "<시각> 감독 살아 있음, 대기 1, 실행 2, 정지됨 | 이어서 읽은 자리 목록: 작업자 자리 비어 있음",
     ]);
   });
 
@@ -109,13 +115,65 @@ describe("되풀이해 읽기", () => {
     expect(r.json.body.split("\n").slice(3)).toEqual([
       `  00000001 diagnosis 멈추는 중이고 종료를 확인하지 못함 | 오래 그대로면: ${HINT}`,
       `  00000002 diagnosis 멈추는 중이고 종료를 확인하지 못함 | ${NO}`,
-      `  00000003 diagnosis 실패로 끝났고 정리를 기다림 | 막힘: ${HINT}`,
-      `  00000004 diagnosis 실패로 끝났고 정리를 기다림 | ${NO}`,
+      `  00000003 diagnosis 종료 확인, 정리 대기 | 막힘: ${HINT}`,
+      `  00000004 diagnosis 종료 확인, 정리 대기 | ${NO}`,
       `  00000005 diagnosis 정리를 기다림 | 오래 그대로면: ${HINT}`,
       "  00000006 본체 끝났는지 모름",
       "  00000007 모르는 실행기 준비 중",
       `  81be07d4 diagnosis 점유 관측 4 장부에 없는 실행을 실행기가 쥐고 있었다 | 막힘: ${HINT}`,
     ]);
+  });
+
+  test("끝났는지 모르는 작업자 실행은 접수 여부와 상관없이 막힘이 아니고, 닫을 때 잃는 것을 함께 말한다", async () => {
+    const runs = [
+      run({ state: "unknown_running", next: "close_unconfirmed" }),
+      run({ runId: B, state: "unknown_running", next: "close_unconfirmed", accepted: false }),
+      run({ runId: STOP, state: "unknown_running", next: "close_unconfirmed", closableAt: null }),
+    ];
+    const r = await watch({ holds: holds(runs) }, "--json");
+    expect(r.json.body.split("\n").slice(3)).toEqual([`  3f9a1c20 diagnosis ${LOST}`, `  81be07d4 diagnosis ${LOST}`, "  7a7a7a7a diagnosis 끝났는지 모름. 다시 연결되면 스스로 풀릴 수 있음 | 자리 풀기로 닫을 수 없음"]);
+  });
+
+  test("종료가 확인된 실행을 실패라고 하지 않는다", async () => {
+    const r = await watch({ holds: holds([run({ state: "failed_stopped", next: "wait_cleanup" })]) }, "--json");
+    expect(r.json.body.split("\n").slice(3)).toEqual([`  3f9a1c20 diagnosis 종료 확인, 정리 대기 | 오래 그대로면: ${HINT}`]);
+  });
+
+  test("점유 관측의 푸는 법은 대상 목록에서 찾은 작업자에만 붙는다", async () => {
+    const slotHolds = [hold(), hold({ observation: 5, kind: "session", executorId: "executor/session/session/store-1" }), hold({ observation: 6, executorId: "executor/diagnosis/other/store-1" })];
+    const r = await watch({ holds: holds([], { slotHolds }) }, "--json");
+    const WHY = "장부에 없는 실행을 실행기가 쥐고 있었다";
+    expect(r.json.body.split("\n").slice(3)).toEqual([`  81be07d4 diagnosis 점유 관측 4 ${WHY} | 막힘: ${HINT}`, `  81be07d4 본체 점유 관측 5 ${WHY}`, `  81be07d4 모르는 실행기 점유 관측 6 ${WHY}`]);
+  });
+
+  test("역할 칸은 실행기 이름이 아니라 역할이다", async () => {
+    const r = await watch({ holds: holds([run({ state: "running", executorId: "executor/isolated_reader/reader/store-1" })]) }, "--json");
+    expect(r.json.body.split("\n").slice(3)).toEqual(["  3f9a1c20 isolated_reader 도는 중"]);
+  });
+
+  test("두 답의 감독 파드가 다르면 그 결과를 버리고 다음 번에 다시 읽는다", async () => {
+    const [one, two] = [supPod(), supPod({ name: POD2 })];
+    const r = await watch({ pods: [one, one, one, two, two, two].map((p) => pods(p)).concat(pods()), status: [status(), status({ queued: 9 })], holds: holds([run({ state: "running" })]), status2: status({ queued: 0, running: 1 }), holds2: holds([run({ runId: B, state: "running" })]) });
+    expect(shown(r.stderr)).toEqual([
+      INTRO,
+      TARGET,
+      HEAD,
+      "  3f9a1c20 diagnosis 도는 중",
+      "<시각> 감독 파드가 교체 중이라 이번에 읽은 것을 버림. 다음 번에 다시 읽음",
+      TARGET.replace(POD, POD2),
+      "<시각> 감독 살아 있음, 대기 0, 실행 1, 정지 없음 | 이어서 읽은 자리 목록: 작업자 자리 없음",
+      "  81be07d4 diagnosis 도는 중",
+      "  3f9a1c20 diagnosis 목록에서 빠짐, 까닭 모름",
+    ]);
+    expect(asked(r)).toEqual(["status", "holds", "status", "holds", "status", "holds"]);
+    expect(r.code).toBe(0);
+  });
+
+  test("--json은 두 답의 감독 파드가 다르면 읽지 못함으로 끝난다", async () => {
+    const r = await watch({ pods: [pods(supPod()), pods(supPod({ name: POD2 }))], holds2: holds([run({ state: "running" })]) }, "--json");
+    expect([r.code, r.json.status]).toEqual([1, "failed"]);
+    expect(r.json.body).toBe("올리브 보기: 읽지 못했다. 두 번 읽는 사이에 감독 파드가 바뀌었다(교체 중)");
+    expect(asked(r)).toEqual(["status", "holds"]);
   });
 
   test("목록이 잘렸으면 빠진 실행이 아직 있을 수 있다고 한다", async () => {

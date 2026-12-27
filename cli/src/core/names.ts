@@ -122,7 +122,7 @@ function supervisorPlace(pod: string): string {
 }
 export const supervisorTarget = (context: string, pod: string): string => contextTarget(context, supervisorPlace(pod));
 
-// 자리 목록(holds)의 말과 이름. homelab olive release와 homelab olive watch가 같은 실행을 같은 말로 부르게 여기 둔다.
+// 자리 목록(holds)의 말과 이름. homelab olive release와 homelab olive watch가 함께 쓰는 말이다. watch가 달리 적는 단계는 olive-watch.ts의 phase에 있다.
 export const OLIVE_STATE_WORD: Record<OliveRunState, string> = {
   queued: "자리를 받기 전",
   preparing: "준비 중",
@@ -145,11 +145,11 @@ export const oliveTime = (ms: number) => {
 };
 export const oliveShortId = (id: string) => id.slice(0, 8);
 // executor/<역할>/<인스턴스>/<저장소 ID>(olive 계약 principal). 대상 목록의 kind executor 줄과 인스턴스·역할이 같아야 한다.
-export function oliveWorkerTarget(executorId: string): { id: string; namespace: string; deployment: string } | null {
+export function oliveWorkerTarget(executorId: string): { id: string; role: string; namespace: string; deployment: string } | null {
   const m = /^executor\/([a-z_]+)\/([a-z0-9][a-z0-9-]{0,62})\/[a-z0-9][a-z0-9-]{0,62}$/.exec(executorId);
   if (m === null || m[1] === "session") return null;
   const t = oliveTargets().find((x) => x.kind === "executor" && x.id === m[2] && x.role === m[1]);
-  return t === undefined ? null : { id: t.id, namespace: t.namespace, deployment: t.deployment };
+  return t === undefined ? null : { id: t.id, role: m[1] as string, namespace: t.namespace, deployment: t.deployment };
 }
 
 // 계정 명령(homelab olive account)의 대상 줄. 문맥 이름은 사람이 정한 글자라 이메일이 들 수 있고, 그러면 이름 전체를 가린다.
