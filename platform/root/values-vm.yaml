@@ -167,12 +167,12 @@ cluster:
       jobs: false
       frontDoor: false
     imageDigests:
-      olive: ""
-      body: ""
-      diagnosis: ""
+      olive: sha256:dee83a92814be769478311175b1b3ab3e4330f30c7337fdb2f54ba2aed3ecc75
+      body: sha256:7dd3a9417f898e6fa3d8a11bf03a1a3781b50259ad33c3c2210a2af806193066
+      diagnosis: sha256:714b10ac29db293d360b1f97d53e794421accf89feff51440b358967aa44af29
     profileRevisions:
-      session: ""
-      diagnosis: ""
+      session: session-13
+      diagnosis: diagnosis-6
     roleImages:
       diagnosis:
         repository: docker.io/library/debian
@@ -190,7 +190,7 @@ cluster:
           FIXED_RESULT: '{"role":"diagnosis","outcome":"completed","summary":"T1 고정 시험 프로그램의 결과(모델 없음, D-118)","items":[],"refs":[]}'
         credentialEnv: CLAUDE_CODE_OAUTH_TOKEN
       isolated_reader:
-        revision: diagnosis-5
+        revision: diagnosis-6
         program: /bin/sh
         argv: ["-c", "printf '%s\\n' \"$FIXED_RESULT\""]
         cwd: /tmp
