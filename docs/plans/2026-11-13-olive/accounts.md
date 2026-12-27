@@ -348,7 +348,7 @@ O03의 인계 시험에서 위 목록만으로 두 도구, 세 계정 사이에�
 |---|---|---|
 | `OliveAccountLocked` | 구독 인증 실패로 그 구독이 잠겼다 | warning |
 | `OliveAccountMoved` | 본체 차례의 맨 앞 계정이 한도에 걸렸고 다른 후보가 있다 | info |
-| `OliveAccountRefused` | 접근 정책이나 결제로 거절돼 본체나 진단이 기다린다 | warning |
+| `OliveAccountRefused` | 본체나 진단에 접근 정책이나 결제로 난 거절이 풀리지 않은 채 있다 | warning |
 | `OliveAccountAllBlocked` | 본체가 쓸 계정이 하나도 없다 | critical |
 
 - **"한 번"의 뜻:** 걸릴 때 한 번, 풀릴 때 해소 글 한 번이다. **5일 넘게 이어지면 5일마다 한 번 더 온다.** Alertmanager가 다시 뜨면 울리던 글이 한 번 더 온다.
@@ -366,10 +366,10 @@ O03의 인계 시험에서 위 목록만으로 두 도구, 세 계정 사이에�
 감독의 로그 줄 → Vector가 만든 지표 → vmalert → Alertmanager → Telegram이다. 감독에는 새 네트워크도 새 장부 표도 없다. §4의 "알림 발송함"은 이 경로에서 쓰지 않는다.
 
 - **왜 발송함이 아닌가:** 감독이 Alertmanager에 직접 보내면 감독의 첫 바깥 통신을 열어야 하고, Alertmanager에는 인증이 없어 뚫린 감독이 가짜 경보를 넣거나 다른 경보를 끌 수 있다 [추론]. 사건을 한 번만 내는 길은 그 한 번을 잃으면 끝이지만, 상태 줄은 다음 1분이 메운다.
-- **줄의 꼴은 두 저장소가 함께 지킨다.** 원본은 `ukyi-app/olive` 의 `src/supervisor/accounts/watch.ts` 이고, 받는 쪽은 `platform/observability/stack/vector/vector.yaml` 의 `olive_accounts`·`olive_account_main` 이다. 줄에는 별칭과 0·1만 있고, 별칭의 꼴이 아니면 줄째 버린다.
+- **줄의 꼴은 두 저장소가 함께 지킨다.** 원본은 `ukyi-app/olive` 의 `src/supervisor/accounts/watch.ts` 이고, 받는 쪽은 `platform/observability/stack/vector/vector.yaml` 의 `olive_accounts`·`olive_account_main` 이다. 줄에는 별칭과 0·1만 있고, 별칭의 꼴이 아니면 줄째 버린다. 비밀로 보이는 별칭은 감독이 `hidden` 한 줄로 합쳐 계정을 가를 수 없으므로 등록에서 거절한다.
 - **Telegram으로만 간다(D-28).** 네 경보에 `olive_self` 라벨이 있어 봇 수신 경로로 가지 않는다. ci 단계 `alerting` 이 route를 본다.
-- **`OliveModelAuthFailed`(D-320)와 겹치지 않게** 상태 줄이 오는 동안에는 그 경보를 뺀다. 줄이 10분 넘게 끊기면 돌아온다.
-- **놓치는 경우:** 장부에 적지 못한 실패, 1분 안에 걸리고 풀린 상태, 줄의 꼴이 갈라진 것. 올리브를 24시간 넘게 정지하면 거짓 해소 글이 오고 켜면 다시 운다.
+- **`OliveModelAuthFailed`(D-320)와 겹칠 수 있다.** 같은 일로 글이 둘 올 수 있지만 빼지 않는다. 이미 답한 턴의 결제 오류처럼 감독의 장부에 적히지 않는 실패는 그 경보만 알린다.
+- **놓치는 경우:** 장부에 적지 못한 실패, 1분 안에 걸리고 풀렸거나 풀리고 다시 걸린 상태, 줄의 꼴이 갈라진 것. 올리브를 24시간 넘게 정지하면 거짓 해소 글이 오고 켜면 다시 운다.
 - O17이 실제 전환에서 확인할 것: 글이 위의 "한 번"대로 오는지, 재시작에서 빠지거나 겹치지 않는지. 실제 줄과 Telegram 글은 아직 보지 못했다.
 
 ### 8.3 Discord

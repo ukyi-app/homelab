@@ -2,7 +2,7 @@
 # 가짜 자격은 늘 거절돼, 빼는 조건이 없으면 시험 클러스터에서 계정 바꾸기를 켠 동안 내내 운다.
 replace:
   - from: |2
-                max(max_over_time(olive_supervisor_account_main_blocked[24h])) == 1
-                unless on () last_over_time(kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_model_credential="fake"}[10m])
+                  olive_supervisor_account_main_blocked
+                  unless on () last_over_time(kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_model_credential="fake"}[10m])
     to: |2
-                max(max_over_time(olive_supervisor_account_main_blocked[24h])) == 1
+                  olive_supervisor_account_main_blocked

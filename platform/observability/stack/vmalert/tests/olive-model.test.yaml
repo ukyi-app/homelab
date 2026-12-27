@@ -189,45 +189,6 @@ tests:
         alertname: OliveModelAuthFailed
         exp_alerts: *failed
 
-  # 켠 감독은 막힌 것이 없어도 본체의 줄을 1분마다 0으로 낸다. 10분에 실패하고 30분부터 줄이 끊긴다.
-  - name: 계정 바꾸기를 켠 감독이 상태 줄을 내는 동안 조용하고, 줄이 끊기면 10분 뒤에 돌아온다
-    interval: 1m
-    input_series:
-      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
-        values: "1x120"
-      - series: 'olive_session_model_auth_failed{kind="login", reason="authentication_failed", instance="homelab", job="vector", namespace="observability"}'
-        values: "_x10 1 1 _x108"
-      - series: 'olive_supervisor_account_main_blocked{instance="homelab", job="vector", namespace="observability"}'
-        values: "0x29 _x90"
-    alert_rule_test:
-      - eval_time: 10m
-        groupname: olive-model
-        alertname: OliveModelAuthFailed
-        exp_alerts: []
-      - eval_time: 38m
-        groupname: olive-model
-        alertname: OliveModelAuthFailed
-        exp_alerts: []
-      - eval_time: 41m
-        groupname: olive-model
-        alertname: OliveModelAuthFailed
-        exp_alerts: *failed
-
-  - name: 모두 막힌 값이어도 상태 줄이 있으면 조용하다
-    interval: 1m
-    input_series:
-      - series: 'kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_started="true"}'
-        values: "1x120"
-      - series: 'olive_session_model_auth_failed{kind="login", reason="authentication_failed", instance="homelab", job="vector", namespace="observability"}'
-        values: "_x10 1 1 _x108"
-      - series: 'olive_supervisor_account_main_blocked{instance="homelab", job="vector", namespace="observability"}'
-        values: "1x120"
-    alert_rule_test:
-      - eval_time: 10m
-        groupname: olive-model
-        alertname: OliveModelAuthFailed
-        exp_alerts: []
-
   # 턴이 10분마다 하나씩, 까닭을 바꿔 가며 실패하다가 60분 무렵 정상으로 끝난다.
   - name: 까닭마다 글이 다르고, 까닭이 바뀌거나 나으면 옛 까닭의 경보는 남지 않는다
     interval: 1m

@@ -331,7 +331,6 @@ transforms:
           account: "{{ account }}"
           role: diagnosis
   # 같은 감독이 1분마다 하나 남기는 본체의 줄(account_watch_main). 본체가 쓸 계정이 하나도 없으면 1이다. 원본 파일과 대조, 시험은 olive_accounts와 같다.
-  # 이 지표가 있다는 것이 곧 계정 바꾸기가 켜졌다는 뜻이다. vmalert/rules/olive-model.yaml의 OliveModelAuthFailed가 그렇게 읽는다.
   # 계정의 줄과 한 변환에 두지 않는다. log_to_metric은 없는 칸마다 오류를 남긴다.
   olive_account_main:
     type: remap

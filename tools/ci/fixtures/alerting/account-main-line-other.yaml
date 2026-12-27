@@ -1,5 +1,5 @@
 # match: olive_account_main가 받는 줄의 꼴이 olive의 상태 줄과 다르다
-# 본체의 줄이 끊기면 모두 막힘이 조용하고, OliveModelAuthFailed가 계정 경보와 함께 운다.
+# 본체의 줄이 끊기면 본체가 쓸 계정이 하나도 없어도 조용하다.
 vector:
   - from: "account_watch_main blocked="
     to: "account_watch_main all_blocked="
