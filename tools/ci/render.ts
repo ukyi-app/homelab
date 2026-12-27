@@ -10,9 +10,9 @@
 // 3. 위에서 안 다룬 추적 kustomization도 모두 build한다(꺼진 구성 요소도 깨지지 않게).
 // 4. 차트의 시험 values(platform/charts/<차트>/ci/*.yaml)로 렌더한다. 공유 차트 PR은 어느 앱에도 바로 적용되지 않으므로
 //    이것이 그 PR의 렌더 검사다(설계 C.4.5).
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, effectiveSources, gitFiles, parseAll, run, sameRepo, tempDir, toolVersion } from "./lib";
+import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, deepFreeze, effectiveSources, gitFetch, gitFiles, parseAll, readText, run, sameRepo, tempDir, toolVersion } from "./lib";
 import { UPSTREAM, UPSTREAM_UPDATE, isPinnedBase, schemaLocations, upstreamFiles } from "./upstream";
 
 export type Rendered = { origin: string; text: string };
@@ -36,9 +36,91 @@ export function helmTemplate(release: string, chartDir: string, namespace: strin
   // 시험 Pod가 그 예다. 렌더에 남기면 클러스터에 생기지 않는 Pod를 정책이 검사한다.
   const args = ["helm", "template", release, chartDir, "--include-crds", "--skip-tests", "--kube-version", kubeVersion()];
   if (namespace) args.push("--namespace", namespace);
-  for (const f of valueFiles) args.push("-f", f);
-  const r = run(args);
-  return { ok: r.code === 0, out: r.code === 0 ? r.stdout : r.stderr || r.stdout };
+  const key = helmKey(args, chartDir, valueFiles);
+  const hit = key === undefined ? undefined : helmResults.get(key);
+  if (hit) return { ...hit };
+  const r = run([...args, ...valueFiles.flatMap((f) => ["-f", f])]);
+  const res = { ok: r.code === 0, out: r.code === 0 ? r.stdout : r.stderr || r.stdout };
+  // 실패는 담지 않는다. 오류 문구에 값 파일의 경로가 들어가, 내용이 같은 다른 파일의 이름으로 보고된다.
+  if (key !== undefined && res.ok) helmResults.set(key, res);
+  return { ...res };
+}
+
+// helm template 결과를 이 프로세스 안에서 다시 쓴다. 클러스터 하나의 값만 바꾼 렌더도 앱·데이터 차트를 모두 다시 렌더하기 때문이다.
+// 열쇠에는 결과를 바꾸는 입력이 모두 든다: 인자, 차트 폴더의 모든 파일(경로와 내용), 값 파일의 내용과 순서. 경로만 넣으면 시험이 같은
+// 자리에서 고친 차트나 값 파일이 고치기 전 결과를 받는다. 시험: checkHelmReuse.
+// 읽지 못하는 것(없는 값 파일, 폴더를 가리키는 링크)이 있으면 undefined다. 그때는 다시 쓰지 않고 helm이 판단한다.
+// 값 파일 경로에 쉼표·큰따옴표·CR·LF가 있어도 그렇다. helm은 -f의 값을 CSV로 나눠 읽어, 여기서 읽은 파일이 아닌 것을 열거나 거절한다.
+const helmResults = new Map<string, { ok: boolean; out: string }>();
+function helmKey(args: string[], chartDir: string, valueFiles: string[]): string | undefined {
+  if (valueFiles.some((f) => /[,"\r\n]/.test(f))) return undefined;
+  const h = new Bun.CryptoHasher("sha256");
+  // 길이를 함께 넣는다. 이어 붙이기만 하면 경계가 다른 두 입력이 같은 열쇠가 된다.
+  const add = (label: string, body: string | Uint8Array) => h.update(`${label}\0${body.length}\0`).update(body);
+  try {
+    add("args", JSON.stringify(args));
+    const dir = resolve(ROOT, chartDir);
+    for (const f of walkFiles(dir).sort()) add(`chart ${relative(dir, f)}`, readFileSync(f));
+    for (const f of valueFiles) add("values", readFileSync(resolve(ROOT, f)));
+  } catch {
+    return undefined;
+  }
+  return h.digest("hex");
+}
+
+// helmKey의 시험. 결과를 바꾸는 입력을 하나씩 바꾸면 새로 렌더하고, 내용이 같으면 경로가 달라도 다시 쓴다.
+export function checkHelmReuse(): Violation[] {
+  const out: Violation[] = [];
+  const chart = join(tempDir("helm-reuse"), "chart");
+  const put = (f: string, text: string) => {
+    mkdirSync(dirname(join(chart, f)), { recursive: true });
+    writeFileSync(join(chart, f), text);
+    return join(chart, f);
+  };
+  const vals = tempDir("helm-reuse-values");
+  const val = (f: string, text: string) => {
+    writeFileSync(join(vals, f), text);
+    return join(vals, f);
+  };
+  put("Chart.yaml", "apiVersion: v2\nname: reuse\nversion: 0.0.1\n");
+  put("values.yaml", "a: chart\nb: chart\n");
+  put("files/x.txt", "file-1");
+  put("templates/cm.yaml", 'kind: ConfigMap\ndata:\n  got: "{{ .Release.Name }}/{{ .Release.Namespace }}/{{ .Values.a }}/{{ .Values.b }}/{{ .Files.Get "files/x.txt" }}"\n');
+  const [one, two] = [val("one.yaml", "a: one\n"), val("two.yaml", "a: two\n")];
+  // [바꾼 것, 렌더 전에 할 일, 인자, 기대 값, 새로 렌더해야 하는지]
+  const cases: [string, () => void, [string, string | undefined, string[]], string, boolean][] = [
+    ["첫 렌더", () => {}, ["r", "ns", [one]], "r/ns/one/chart/file-1", true],
+    ["같은 입력", () => {}, ["r", "ns", [one]], "r/ns/one/chart/file-1", false],
+    ["내용이 같은 다른 값 파일", () => val("copy.yaml", "a: one\n"), ["r", "ns", [join(vals, "copy.yaml")]], "r/ns/one/chart/file-1", false],
+    ["릴리스 이름", () => {}, ["r2", "ns", [one]], "r2/ns/one/chart/file-1", true],
+    ["네임스페이스", () => {}, ["r", "ns2", [one]], "r/ns2/one/chart/file-1", true],
+    ["값 파일 더하기", () => {}, ["r", "ns", [one, two]], "r/ns/two/chart/file-1", true],
+    ["값 파일 순서", () => {}, ["r", "ns", [two, one]], "r/ns/one/chart/file-1", true],
+    ["같은 경로의 값 파일 내용", () => val("one.yaml", "a: one\nb: one\n"), ["r", "ns", [one]], "r/ns/one/one/file-1", true],
+    ["차트 기본값", () => put("values.yaml", "a: chart\nb: chart2\n"), ["r", "ns", [two]], "r/ns/two/chart2/file-1", true],
+    ["차트의 다른 파일", () => put("files/x.txt", "file-2"), ["r", "ns", [two]], "r/ns/two/chart2/file-2", true],
+    ["내용이 같은 파일의 이름", () => renameSync(join(chart, "files/x.txt"), join(chart, "files/y.txt")), ["r", "ns", [two]], "r/ns/two/chart2/", true],
+    ["템플릿", () => put("templates/cm.yaml", 'kind: ConfigMap\ndata:\n  got: "changed"\n'), ["r", "ns", [two]], "changed", true],
+  ];
+  for (const [name, prepare, [release, ns, files], want, fresh] of cases) {
+    prepare();
+    const before = helmResults.size;
+    const r = helmTemplate(release, chart, ns, files);
+    const got = r.ok ? (parseAll(r.out)[0] as any)?.data?.got : r.out.trim();
+    if (got !== want) out.push({ rule: "helm-reuse", where: name, message: `렌더가 ${JSON.stringify(got)}다(기대 ${JSON.stringify(want)})` });
+    if (helmResults.size - before !== (fresh ? 1 : 0)) out.push({ rule: "helm-reuse", where: name, message: fresh ? "바뀐 입력을 새로 렌더하지 않았다" : "같은 입력을 다시 렌더했다" });
+  }
+  const missing = join(vals, "missing.yaml");
+  if (helmTemplate("r", chart, "ns", [missing]).ok) out.push({ rule: "helm-reuse", where: "없는 값 파일", message: "helm이 거절하지 않았다" });
+  writeFileSync(missing, "a: late\n");
+  if (!helmTemplate("r", chart, "ns", [missing]).ok) out.push({ rule: "helm-reuse", where: "뒤에 생긴 값 파일", message: "앞의 실패를 다시 썼다" });
+  // 이미 렌더한 값과 내용이 같아도 helm은 이 이름들을 열지 못한다. 다시 쓰면 통과로 보인다.
+  const split = [",", '"', "\r", "\n"];
+  for (const c of split) {
+    if (helmTemplate("r", chart, "ns", [val(`split.yaml${c}`, readFileSync(two, "utf8"))]).ok) out.push({ rule: "helm-reuse", where: `값 파일 경로의 ${JSON.stringify(c)}`, message: "helm이 거절할 경로에 앞의 렌더를 다시 썼다" });
+  }
+  console.log(`helm 렌더 다시 쓰기 ${cases.length + 2 + split.length}건`);
+  return out;
 }
 
 // kustomize가 주소를 받아 다른 매니페스트를 끌어오는 목록. bases는 옛 이름이지만 아직 resources처럼 읽는다.
@@ -124,7 +206,7 @@ export function pathAtRevision(tag: string, path: string, tmp: string): string {
   if (hit) return hit;
   if (!/^[a-z-]+-v\d+\.\d+\.\d+$/.test(tag)) throw new Error(`차트 태그 형식이 아니다: ${tag}`);
   if (run(["git", "rev-parse", "--verify", "--quiet", `refs/tags/${tag}`]).code !== 0) {
-    const f = run(["git", "fetch", "--depth=1", "--no-tags", "origin", `refs/tags/${tag}:refs/tags/${tag}`]);
+    const f = gitFetch(ROOT, "--depth=1", "--no-tags", "origin", `refs/tags/${tag}:refs/tags/${tag}`);
     if (f.code !== 0) throw new Error(`태그 ${tag}가 없다: ${f.stderr.trim()}`);
   }
   const dst = join(tmp, "rev", tag);
@@ -330,6 +412,16 @@ export function loadValues(text: string): Record<string, unknown> {
   let out: Record<string, unknown> = {};
   for (const doc of parseAll(text)) if (isMap(doc)) out = mergeValues(out, doc);
   return out;
+}
+
+// 저장소 값 파일 하나를 loadValues로 읽은 값. 검사마다 같은 파일을 읽으므로 파싱을 다시 쓴다. 열쇠가 내용이라 파일이 바뀌면 다시 파싱한다.
+// 돌려주는 값은 얼려 둔다. 고쳐 쓸 때는 structuredClone한다.
+const parsedValues = new Map<string, Record<string, unknown>>();
+export function readValues(path: string): Record<string, unknown> {
+  const text = readText(path);
+  const v = parsedValues.get(text) ?? deepFreeze(loadValues(text));
+  parsedValues.set(text, v);
+  return v;
 }
 
 // 로컬 차트 source의 최종 valuesObject. fill이 있으면 차트 values.yaml → valueFiles(files) → valuesObject 순서의 최종 값이 빈 잎만

@@ -1,7 +1,7 @@
 // ci 검사 공통 도구. 외부 패키지 없이 Bun 내장 기능만 쓴다(의존성 설치가 필수 검사를 막지 않게).
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 export const REPO_URL = "https://github.com/ukyi-app/homelab";
 export const ROOT = join(import.meta.dir, "..", "..");
@@ -67,9 +67,25 @@ export function readText(path: string): string {
 // helm.parameters 등) 위에 합친다. ci는 그 합치기를 재현하지 않으므로 파일 자체를 막는다(작업 트리는 main.ts tracked files, 태그 트리는 render.ts).
 export const ARGOCD_SOURCE_OVERRIDE = /^\.argocd-source(-.+)?\.ya?ml$/;
 
+// 답은 이 프로세스 안에서 다시 쓴다. 렌더마다 같은 목록을 수십 번 묻는다. 실행 도중 index를 바꾸는 검사는 ROOT가 아닌 가짜 저장소(fakeGit)를 쓴다.
+const listed = new Map<string, string[]>();
 export function gitFiles(...pathspecs: string[]): string[] {
-  const out = mustRun(["git", "ls-files", "-z", "--", ...pathspecs]);
-  return out.split("\0").filter(Boolean).sort();
+  const key = JSON.stringify(pathspecs);
+  let files = listed.get(key);
+  if (!files) {
+    files = mustRun(["git", "ls-files", "-z", "--", ...pathspecs]).split("\0").filter(Boolean).sort();
+    listed.set(key, files);
+  }
+  return [...files];
+}
+
+// 여럿이 나눠 쓰는 값을 얼린다. 한 검사가 고치면 다음 검사가 고친 값을 읽는 대신 그 자리에서 TypeError가 난다.
+export function deepFreeze<T>(v: T): T {
+  if (v && typeof v === "object" && !Object.isFrozen(v)) {
+    Object.freeze(v);
+    for (const x of Object.values(v)) deepFreeze(x);
+  }
+  return v;
 }
 
 // 이 실행이 만든 임시 폴더. 끝날 때 모두 지운다(정상, 실패 exit, 잡히지 않은 예외, SIGINT·SIGTERM·SIGHUP).
@@ -110,6 +126,14 @@ export function tempDir(prefix: string): string {
   return d;
 }
 
+// origin에서 받는다. 단계가 여러 프로세스로 함께 도는데(main.ts), 얕은 사본에서 fetch 둘이 겹치면 shallow.lock을 잡지 못한 쪽이 실패한다.
+// 자물쇠는 사본의 git 폴더에 두고 flock이 쥔다. 쥔 프로세스가 죽으면 커널이 푼다. flock이 없는 기계에서는 그냥 받는다.
+export function gitFetch(root: string, ...args: string[]): RunResult {
+  const dir = run(["git", "rev-parse", "--git-common-dir"], { cwd: root });
+  const lock = dir.code === 0 && Bun.which("flock") ? ["flock", join(resolve(root, dir.stdout.trim()), "homelab-ci-fetch.lock")] : [];
+  return run([...lock, "git", "fetch", ...args], { cwd: root });
+}
+
 export type Env = Record<string, string | undefined>;
 export type Base = { ok: true; commit: string } | { ok: false; reason: string };
 
@@ -132,7 +156,7 @@ export function baseCommit(root: string, env: Env): Base {
     if (parents.length === 0) return { ok: false, reason: "HEAD에 부모 커밋이 없다" };
     const commit = parents[0];
     if (git("cat-file", "-e", `${commit}^{commit}`).code !== 0) {
-      const f = git("fetch", "--depth=1", "--no-tags", "origin", commit);
+      const f = gitFetch(root, "--depth=1", "--no-tags", "origin", commit);
       if (f.code !== 0) return { ok: false, reason: `기준 커밋 ${commit}을 origin에서 받지 못했다: ${f.stderr.trim()}` };
     }
     return { ok: true, commit };
