@@ -1,8 +1,9 @@
 # 올리브 작성과 자체 리뷰: 켜고 끄기
 
-작성(`author`, 코드 변경을 만드는 작업자)과 자체 리뷰(`reviewer`, 그 변경을 다른 회사 모델이 한 번 보는 작업자)를 켜고 끄는 순서다. 앞에서부터 한 단계씩 따라 하고, 한 단계의 "바로 볼 것"이 맞을 때만 다음으로 간다.
+작성(`author`, 코드 변경을 만드는 작업자)과 자체 리뷰(`reviewer`, 그 변경을 작성과 다른 Claude 모델이 도구 없이 한 번 보는 작업자)를 켜고 끄는 순서다. 앞에서부터 한 단계씩 따라 하고, 한 단계의 "바로 볼 것"이 맞을 때만 다음으로 간다.
 
-- **자체 리뷰(3절)는 지금 켤 수 없다.** 올리브 코드에 리뷰를 배정하는 길과 리뷰용 자격이 아직 없다. 3절 첫머리의 조건이 채워지기 전에는 그 절을 시작하지 않는다.
+- **자체 리뷰(3절)는 지금 켤 수 없다.** 감독이 리뷰를 배정하지 않고, 올린 리뷰 이미지도 없다. 3.1의 조건이 채워지기 전에는 3.2를 시작하지 않는다.
+- **자체 리뷰의 통과는 안전하다는 보증이 아니다.** 모델은 다르지만 같은 회사의 것이라 같은 실수를 함께 놓칠 수 있다. 병합 전에 사람이 보는 일을 줄이지 않는다.
 - **작성도 1절의 조건이 모두 맞아야 시작한다.** 하나라도 모르면 "아니오"로 친다.
 - **진행 중인 대화가 끊긴다.** 켜기 네 단계와 끄기 모두 감독이나 세션 파드가 다시 뜬다. 대화가 없는 때에 한다.
 - **작성의 결과는 보관한 변경 묶음까지다.** 대상 저장소는 시험용 하나(`ukyi-app/homelab-smoke`)이고 PR은 만들지 않는다.
@@ -149,31 +150,33 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 ### 3.1 시작해도 되는지
 
-**셋이 모두 채워지기 전에는 3.2로 가지 않는다.** 지금은 1번이 채워지지 않았다.
+**다섯이 모두 채워지기 전에는 3.2로 가지 않는다.** 지금은 1, 2, 3번이 채워지지 않았다.
 
 **할 것:**
 
-1. **올리브 코드.** 올릴 olive 커밋의 `src/supervisor/roles/policy.ts` 에서 `pr_review` 의 대상이 `reviewer` 이고 자격 방식이 비어 있지 않다. 감독이 리뷰 프로그램이 받는 대체 자격을 보낸다. 지금의 공통 대체 자격은 리뷰 프로그램이 `auth_not_subscription` 으로 거절한다.
-2. **봇 이미지.** 중계가 `POST /backend-api/codex/responses` 를 여는 판이다. 모르는 판이면 중계가 뜨지 않는다.
-3. **토큰을 새로 넣는 길.** `CODEX_ACCESS_TOKEN` 은 수명이 짧다. 다 되기 전에 새 값을 넣는 방법과 맡을 사람을 정했다.
+1. **올리브 코드.** 올릴 olive 커밋의 `src/supervisor/roles/policy.ts` 에서 `pr_review` 의 대상이 `reviewer`, 자격 방식이 `subscription`, 보내는 값이 `placeholder` 다. 방식이 비어 있으면 리뷰 부탁이 모두 `account_not_allowed` 로 거절된다.
+2. **감독의 리뷰 설정.** 차트가 감독에 `OLIVE_REVIEW_ASSIGN_DEADLINE_MS` (20분보다 길게)와 `OLIVE_REVIEW_RUN_TOKENS` 를 넘긴다. 없으면 감독이 리뷰를 받지 않는다.
+3. **이미지.** 감독과 리뷰 이미지가 **같은 olive 커밋**의 빌드다. 다르면 통과한 리뷰도 게시로 가지 않는다. 그 커밋의 값 둘이 `platform/olive/values.yaml` 과 같다: `src/claude/version.ts` 의 판과 `author.fetch.claude.version`, `src/reviewer/model.ts` 의 모델과 `reviewer.relay.model`.
+4. **계정.** `reviewer.relay.account` 를 비우면 작성과 같은 계정이다. 새 토큰이 필요 없는 대신 **한도가 차면 그 계정을 쓰는 다른 작업도 함께 멈춘다.** 다른 계정으로 나누려면 그 별칭의 토큰이 먼저 있어야 하고, 중계만의 별칭은 아직 만들 길이 없다(6.2).
+5. **추가 과금이 꺼져 있다.** 관리자가 그 계정의 claude.ai 설정에서 사용량 화면의 Usage credits를 본다. **켜져 있으면 리뷰를 켜지 않는다.** 한도를 넘은 첫 요청의 과금은 코드가 막지 못한다.
 
-**바로 볼 것:** 작성이 2.4까지 끝나 잘 돌고, 위 셋이 모두 "예"다.
+**바로 볼 것:** 작성이 2.4까지 끝나 잘 돌고, 위 다섯이 모두 "예"다.
 
-**이상하면 할 것:** 켜지 않는다. 배정하는 길 없이 켜면 리뷰는 모두 `no_fixed_target` 으로 보류된다. **로그의 `linked=true` 는 리뷰가 된다는 뜻이 아니다.**
+**이상하면 할 것:** 켜지 않는다. 1번이나 2번 없이 켜면 리뷰는 하나도 돌지 않고 실행기와 자격을 쥔 중계만 뜬다. **로그의 `linked=true` 는 리뷰가 된다는 뜻이 아니다.**
 
 ### 3.2 켜기 [Infisical] [PR] [쓰기]
 
 **할 것:** 2.1에서 2.3까지와 같은 차례다. **`author` 와 `authorBodyTools` 는 `true` 그대로 둔다.** 2.2의 "`authorBodyTools` 는 `false`"를 따라 하면 작성이 꺼진다. 다른 것만 적는다.
 
-- 비밀: `/olive/executors/reviewer/EFFECT_SIGNING_KEY` (6.1, `TARGET=reviewer`)와 `/bot-accounts/<별칭>/CODEX_ACCESS_TOKEN`. 뒤의 것을 넣는 블록은 이 문서에 없다. 3.1의 3에서 정한 길로 넣는다. Claude 토큰을 넣지 않는다.
+- 비밀: `/olive/executors/reviewer/EFFECT_SIGNING_KEY` (6.1, `TARGET=reviewer`) 하나다. 작성과 같은 계정이면 중계는 이미 있는 `/bot-accounts/<별칭>/CLAUDE_CODE_OAUTH_TOKEN` 을 읽으므로 넣을 토큰이 없다.
 - 이미지 PR: `reviewer.image.digest` 를 더한다. 다른 올리브 이미지와 같은 커밋이다.
-- 실행기 PR: `reviewer-target.yaml` 의 줄을 `targets.yaml` 의 **author 줄 바로 뒤**로 옮겨 `start: true` 로 바꾸고 원래 파일은 지운다. 함께 채울 것은 `reviewer.relay.account`, `reviewer.relay.image.digest` (작성 중계와 같은 값), 승인 목록 `olive-reviewer/olive-tls`, `cluster.olive.reviewer: true`. 경보와 CLI 시험도 같이 고치고 CLI를 다시 설치한다.
+- 실행기 PR: `reviewer-target.yaml` 의 줄을 `targets.yaml` 의 **author 줄 바로 뒤**로 옮겨 `start: true` 로 바꾸고 원래 파일은 지운다. 함께 채울 것은 `reviewer.relay.image.digest` (작성 중계와 같은 값), 승인 목록 `olive-reviewer/olive-tls`, `cluster.olive.reviewer: true`. 경보와 CLI 시험도 같이 고치고 CLI를 다시 설치한다. 렌더가 `must be a different model` 로 멈추면 작성과 리뷰의 모델이 같은 것이다. 모델은 `reviewer.relay.model` 한 곳에서 바꾸고 리뷰 이미지도 그 모델로 지은 것이어야 한다.
 - 첫 동기화: ns `olive-reviewer` 의 `olive-effect-signing-key`, ns `olive-reviewer-relay` 의 `reviewer-relay-credential`.
 - 등록: `homelab olive start --only reviewer --apply`, 6.3을 `TARGET=reviewer OP=add` 로, 감독 다시 띄우기.
 
 **바로 볼 것:** 따로 셋을 본다. 6.3이 낸 목록에 `reviewer pr_review active=true` 가 있다. 마지막 `worker_executors` 줄의 `missing`, `policyMismatch` 에 `executor/pr_review/` 가 없다. **작은 변경 하나를 부탁해 리뷰 결과가 실제로 왔다.** 등록표에서 줄이 빠져도 앞의 로그는 정상으로 보이므로 셋째가 진짜 확인이다.
 
-**이상하면 할 것:** 4절의 끄기를 `reviewer` 만 한다. 작성은 그대로 둔다.
+**이상하면 할 것:** 리뷰가 `mismatch_version` 이면 받은 Claude Code의 판이, `request_forbidden` 이면 중계의 모델이 리뷰 이미지와 다르다(3.1의 3). 바로 고칠 수 없으면 4절의 끄기를 `reviewer` 만 한다. 작성은 그대로 둔다.
 
 ## 4. 끄기
 

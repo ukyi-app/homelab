@@ -590,18 +590,7 @@
           }
         },
         "profileRevision": { "$ref": "#/properties/author/properties/profileRevision" },
-        "relay": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["image", "clusterIP", "port", "account", "model"],
-          "properties": {
-            "image": { "$ref": "#/properties/author/properties/relay/properties/image" },
-            "clusterIP": { "$ref": "#/definitions/staticClusterIP" },
-            "port": { "$ref": "#/properties/author/properties/relay/properties/port" },
-            "account": { "$ref": "#/properties/author/properties/relay/properties/account" },
-            "model": { "type": "string", "pattern": "^gpt-[a-z0-9.-]+$" }
-          }
-        }
+        "relay": { "$ref": "#/properties/author/properties/relay" }
       }
     },
     "reader": {

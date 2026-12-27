@@ -9,7 +9,7 @@
 읽기 실행기는 reader.enabled일 때 같은 init과 마운트가 있고, 그 밖의 보안 문맥은 켜든 끄든 기본 모양 그대로다(values.yaml reader).
 작성 실행기(author.enabled)는 init fetch와 출력 차단 init이 더 있고, 역할 컨테이너가 bwrap으로 명령을 가둘 수 있게 그 컨테이너에만 전용 seccomp·AppArmor와
 가리지 않은 /proc을 준다(values.yaml author). 그 조합은 CI(tools/ci/policy.ts olive-author-pod)가 이 파드에만 허용하고 빠짐없이 있는지 본다.
-리뷰 실행기(reviewer.enabled)는 컨테이너와 init이 기본 모양 그대로다. 모델에 셸도 파일 도구도 없어 가둘 명령이 없으므로 위의 완화를 하나도 받지 않는다. 다른 것은
+리뷰 실행기(reviewer.enabled)는 읽기와 같은 init과 마운트가 있다. 모델에 셸도 파일 도구도 없어 가둘 명령이 없으므로 작성의 완화를 하나도 받지 않는다. 더 다른 것은
 역할의 /tmp가 메모리 볼륨인 것 하나다.
 경계는 마운트와 PID 공간이다. 비밀·PVC 볼륨은 executor에만 붙이고 shareProcessNamespace를 두지 않는다. 한 파드라 네트워크 공간은
 같다: 역할 쪽에서도 감독 주소에 닿지만 mTLS 키가 executor에만 있어 감독이 받지 않는다. CI(tools/ci/olive.ts olive-executor-split)가 렌더를
@@ -42,6 +42,8 @@ D-91(관리자 닫기)로 넘긴다.
 {{- if eq $role "code_author" }}{{ $author = include "olive.author.enabled" $ }}{{ end }}
 {{- $reader := "" }}
 {{- if eq $role "isolated_reader" }}{{ $reader = include "olive.reader.enabled" $ }}{{ end }}
+{{- $reviewer := "" }}
+{{- if eq $role "pr_review" }}{{ $reviewer = include "olive.reviewer.enabled" $ }}{{ end }}
 {{- /*
 역할 프로필(OLIVE_PROFILE_FILE). 내용은 values.yaml roleProfiles의 그 대상 role 칸이다(olive.roleProfile, 클러스터마다 root가 넘긴다).
 비밀이 아니다: 자격 값은 실행마다 감독이 연결로 넘기고, 이 파일에는 그 값을 넣을 환경 이름만 있다. 제어 컨테이너(executor)에만 붙인다.
@@ -121,10 +123,10 @@ spec:
             - name: role-mqueue
               mountPath: /dev/mqueue
               readOnly: true
-        {{- if or $diagnosis $author $reader }}
+        {{- if or $diagnosis $author $reader $reviewer }}
         {{- $fetch := $.Values.diagnosis.fetch }}
         {{- $releaseURL := include "olive.diagnosisEgress.releaseURL" $ }}
-        {{- if $author }}
+        {{- if or $author $reviewer }}
         {{- $fetch = $.Values.author.fetch }}
         {{- $releaseURL = include "olive.authorEgress.releaseURL" $ }}
         {{- else if $reader }}
@@ -132,7 +134,7 @@ spec:
         {{- $releaseURL = include "olive.readerEgress.releaseURL" $ }}
         {{- end }}
         {{- $claude := $fetch.claude }}
-        # 고정 Claude Code(glibc linux-x64)를 이 실행기의 출구 프록시의 배포본 문에서 받아 대조한다. 파드 전체 재시작(94)에는 남은 파일을 다시 대조만 한다.
+        # 고정 Claude Code(glibc linux-x64)를 이 실행기가 쓰는 출구 프록시의 배포본 문에서 받아 대조한다. 파드 전체 재시작(94)에는 남은 파일을 다시 대조만 한다.
         # 문까지는 평문 HTTP다(TLS는 프록시가 배포처와 맺는다). 바뀐 파일은 아래 sha256 대조가 거른다.
         # uid 10001: 제어(65532)도 역할(10002)도 아닌 uid가 파일을 소유하고, 역할 컨테이너에는 읽기 전용으로만 붙는다.
         # 이 init은 Claude를 실행하지 않는다. 판은 받는 경로와 sha256이 정한다.
@@ -342,10 +344,10 @@ spec:
             - name: role-work
               mountPath: {{ include "olive.author.workDir" $ }}
             {{- end }}
-            {{- if or $diagnosis $author $reader }}
+            {{- if or $diagnosis $author $reader $reviewer }}
             # init fetch가 대조한 Claude Code. 읽기 전용이라 역할 프로그램과 모델이 바꾸거나 옆에 다른 파일을 두지 못한다.
             - name: claude-bin
-              mountPath: {{ if $author }}{{ include "olive.author.claudeDir" $ }}{{ else }}{{ include "olive.diagnosis.claudeDir" $ }}{{ end }}
+              mountPath: {{ if or $author $reviewer }}{{ include "olive.author.claudeDir" $ }}{{ else }}{{ include "olive.diagnosis.claudeDir" $ }}{{ end }}
               readOnly: true
             {{- end }}
       volumes:
@@ -398,12 +400,13 @@ spec:
             sizeLimit: 64Mi
         # 역할 컨테이너의 /tmp. 실행마다 빈 HOME·작업 공간을 만들 자리. 모델 CLI의 임시 사용량을 아직 몰라 512Mi [가정]이다.
         # 넘으면 kubelet이 파드를 쫓아낸다. 제어의 /tmp와 나누는 이유: 같은 폴더면 역할 쪽이 제어의 임시 파일을 읽거나 바꿀 수 있다.
-        {{- if eq $role "pr_review" }}
-        # 리뷰 역할은 여기에 로그인 파일을 쓴다. 메모리가 아니면 역할 프로그램이 시작하지 않는다(state_not_memory). 쓴 만큼 역할의 메모리 상한에 든다.
+        {{- if $reviewer }}
+        # 리뷰 역할의 Claude Code 설정 폴더가 여기 놓인다. 무엇이 적히는지 역할 프로그램이 정하지 못하고 강제로 끝나면 지우지도 못한다.
+        # 메모리가 아니면 역할 프로그램이 시작하지 않는다(state_not_memory). 쓴 만큼 역할의 메모리 상한에 든다.
         {{- end }}
         - name: role-tmp
           emptyDir:
-            {{- if eq $role "pr_review" }}
+            {{- if $reviewer }}
             medium: Memory
             {{- end }}
             sizeLimit: 512Mi
@@ -436,8 +439,8 @@ spec:
             medium: Memory
             sizeLimit: 1Mi
         {{- end }}
-        {{- if or $diagnosis $author $reader }}
-        # 받은 Claude Code 하나(각 실행기 값의 fetch.claude.size). 다시 받을 때는 옛 파일을 먼저 지운다. 디스크 매체다: Memory면 메모리 상한에 든다.
+        {{- if or $diagnosis $author $reader $reviewer }}
+        # 받은 Claude Code 하나(위 init fetch의 CLAUDE_SIZE). 다시 받을 때는 옛 파일을 먼저 지운다. 디스크 매체다: Memory면 메모리 상한에 든다.
         - name: claude-bin
           emptyDir:
             sizeLimit: 384Mi

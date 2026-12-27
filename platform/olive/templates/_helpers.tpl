@@ -1173,12 +1173,18 @@ true
 
 {{/*
 리뷰 실행기(values.yaml reviewer). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 작성이 꺼져 있으면 렌더를 멈춘다: 이 역할이 볼 변경 묶음은 작성만 내고,
-원본을 받는 길도 작성의 출구 프록시다. 작성 없이 켜면 배정될 일이 없는 파드와 자격을 쥔 중계만 뜬다.
+원본과 Claude Code를 받는 길도 작성의 출구 프록시다. 작성 없이 켜면 배정될 일이 없는 파드와 자격을 쥔 중계만 뜬다.
+작성과 같은 모델이어도 멈춘다: 만든 모델이 제 변경을 보면 같은 실수를 놓치기 쉽다. 역할 프로그램도 같은 검사를 하지만(ukyi-app/olive src/reviewer/model.ts isSameModel)
+제 이미지에 적힌 두 이름만 견줘, 작성 이미지의 판이 다른 것은 여기서만 보인다. 날짜가 붙은 이름(claude-x-20260101)도 같은 모델이다.
 */}}
 {{- define "olive.reviewer.enabled" -}}
 {{- if .Values.reviewer.enabled -}}
 {{- if not .Values.author.enabled -}}
 {{- fail "reviewer.enabled needs author.enabled (it reviews only the change bundles of the author executor and leaves through its egress proxy)" -}}
+{{- end -}}
+{{- $dated := "-[0-9]{8}$" -}}
+{{- if eq (regexReplaceAll $dated .Values.reviewer.relay.model "") (regexReplaceAll $dated .Values.author.relay.model "") -}}
+{{- fail (printf "reviewer.relay.model (%s) must be a different model from author.relay.model (%s): a model must not review its own change" .Values.reviewer.relay.model .Values.author.relay.model) -}}
 {{- end -}}
 true
 {{- end -}}
@@ -1186,18 +1192,19 @@ true
 
 {{/*
 리뷰 역할의 프로필 원본. 받는 값: root. 경로와 인자는 리뷰 이미지와의 약속이라 값이 아니다(ukyi-app/olive src/reviewer/role.md).
-  - argv: 이미지에 든 Codex와 작업 폴더. 작업 폴더는 메모리 볼륨인 /tmp 아래여야 한다. 아니면 역할 프로그램이 시작하지 않는다.
+  - argv: 붙인 Claude Code와 작업 폴더. 작업 폴더는 메모리 볼륨인 /tmp 아래여야 한다. 아니면 역할 프로그램이 시작하지 않는다.
   - env: NO_PROXY는 두지 않는다. 있으면 역할 프로그램이 시작하지 않는다.
   - revision: 작성(olive.author.profile)과 같은 이유로 비면 진단의 판이다.
   - credentialEnv: 중계는 그 값을 버리고 자기 자격을 넣는다. 감독은 이 역할에 가짜를 보내야 한다. 함정: 역할을 가르지 않는 감독은 Claude 구독의 진짜
     토큰을 이 이름으로 보낸다. 매니페스트에는 보이지 않아 CI가 잡지 못한다.
-  - inputFile: 볼 변경 묶음을 역할의 /tmp에 파일로 놓는다. 함정: 이 칸을 모르는 앞 판 실행기는 82로 끝난다. 켜는 PR의 image.digest가 읽는 판이어야 한다.
+  - inputFile: 볼 변경 묶음을 역할의 /tmp에 파일로 놓고, 묶음 없는 공개 PR 리뷰도 띄운다(ukyi-app/olive src/executor/bundle-inbox.md). 함정: 이 값을 모르는 앞 판
+    실행기는 82로 끝난다. 켜는 PR의 image.digest가 읽는 판이어야 한다.
 */}}
 {{- define "olive.reviewer.profile" -}}
 {{- $r := .Values.reviewer -}}
 {{- $e := .Values.author.egress -}}
 {{- $env := dict "OLIVE_REVIEWER_AUTH" "subscription" "OLIVE_MODEL_RELAY_URL" (printf "http://%s:%d" $r.relay.clusterIP (int $r.relay.port)) "HTTPS_PROXY" (printf "http://%s:%d" $e.clusterIP (int $e.port)) -}}
-{{- toYaml (dict "revision" ($r.profileRevision | default .Values.diagnosis.profileRevision) "program" "/opt/olive/olive-reviewer" "argv" (list "/opt/codex/codex" "/tmp/review") "cwd" "/tmp" "env" $env "credentialEnv" "OLIVE_REVIEWER_TOKEN" "stdin" "brief" "inputFile" "bundle") -}}
+{{- toYaml (dict "revision" ($r.profileRevision | default .Values.diagnosis.profileRevision) "program" "/opt/olive/olive-reviewer" "argv" (list (printf "%s/claude" (include "olive.author.claudeDir" .)) "/tmp/review") "cwd" "/tmp" "env" $env "credentialEnv" "OLIVE_REVIEWER_TOKEN" "stdin" "brief" "inputFile" "bundle_or_pull_request") -}}
 {{- end }}
 
 {{/*

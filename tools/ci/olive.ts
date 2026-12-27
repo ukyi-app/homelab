@@ -508,10 +508,10 @@ const AUTHOR_VOLUMES: Record<string, VolumeRule> = {
   [AUTHOR_WORK.volume]: { type: "emptyDir", emptyDir: { sizeLimit: "1Gi" }, what: "디스크 emptyDir(sizeLimit 1Gi)", why: "메모리 매체면 받은 원본이 메모리 상한에 든다" },
   "firewall-run": { type: "emptyDir", emptyDir: { medium: "Memory", sizeLimit: "1Mi" }, what: "메모리 emptyDir(sizeLimit 1Mi)", why: "iptables의 잠금 파일 하나만 두는 자리다" },
 };
-// 리뷰 실행기(값 reviewer.enabled)의 컨테이너는 SPLIT_CONTAINERS 그대로다. 작성의 완화가 하나라도 들어오면 표와 달라 걸린다. 볼륨은 역할의 /tmp만 다르다.
+// 리뷰 실행기(값 reviewer.enabled)의 컨테이너는 DIAGNOSIS_CONTAINERS 그대로다. 작성의 완화가 하나라도 들어오면 표와 달라 걸린다. 볼륨은 역할의 /tmp만 다르다.
 const REVIEWER_VOLUMES: Record<string, VolumeRule> = {
-  ...SPLIT_VOLUMES,
-  "role-tmp": { type: "emptyDir", emptyDir: { medium: "Memory", sizeLimit: "512Mi" }, what: "메모리 emptyDir(sizeLimit 512Mi)", why: "리뷰 역할은 여기에 로그인 파일을 쓴다. 디스크 매체면 역할 프로그램이 시작하지 않는다" },
+  ...DIAGNOSIS_VOLUMES,
+  "role-tmp": { type: "emptyDir", emptyDir: { medium: "Memory", sizeLimit: "512Mi" }, what: "메모리 emptyDir(sizeLimit 512Mi)", why: "리뷰 역할의 Claude Code 설정 폴더가 여기 놓인다. 디스크 매체면 역할 프로그램이 시작하지 않는다" },
 };
 // 볼륨 하나가 표의 emptyDir인지. 문제 문장을 낸다(맞으면 undefined).
 function emptyDirProblem(v: any, name: string, vr: VolumeRule): string | undefined {
@@ -638,7 +638,7 @@ function executorPodViolations(t: Target, dep: Doc, quota: Doc, supRevision: str
   const containers: any[] = spec.containers ?? [];
   const inits: any[] = spec.initContainers ?? [];
   const names = (list: any[]) => list.map((c) => String(c?.name)).sort();
-  const [containerRules, volumeRules] = isAuthor(t) ? [AUTHOR_CONTAINERS, AUTHOR_VOLUMES] : isReviewer(t) ? [SPLIT_CONTAINERS, REVIEWER_VOLUMES] : diagnosisOn(get, t.role) || readerOn(get, t.role) ? [DIAGNOSIS_CONTAINERS, DIAGNOSIS_VOLUMES] : [SPLIT_CONTAINERS, SPLIT_VOLUMES];
+  const [containerRules, volumeRules] = isAuthor(t) ? [AUTHOR_CONTAINERS, AUTHOR_VOLUMES] : isReviewer(t) ? [DIAGNOSIS_CONTAINERS, REVIEWER_VOLUMES] : diagnosisOn(get, t.role) || readerOn(get, t.role) ? [DIAGNOSIS_CONTAINERS, DIAGNOSIS_VOLUMES] : [SPLIT_CONTAINERS, SPLIT_VOLUMES];
   const initNames = Object.keys(containerRules).filter((n) => n !== EXECUTOR_CONTAINER && n !== ROLE_CONTAINER).sort();
   if (JSON.stringify(names(containers)) !== JSON.stringify([EXECUTOR_CONTAINER, ROLE_CONTAINER]) || JSON.stringify(names(inits)) !== JSON.stringify(initNames) || (spec.ephemeralContainers ?? []).length > 0) {
     push(where, `대상 ${t.id}의 파드 구성이 일반 컨테이너 ${EXECUTOR_CONTAINER}·${ROLE_CONTAINER}, init ${initNames.length === 1 ? `${INIT_CONTAINER} 하나` : initNames.join("·")}가 아니다(일반 ${JSON.stringify(names(containers))}, init ${JSON.stringify(names(inits))}, 임시 ${(spec.ephemeralContainers ?? []).length}개)`);
@@ -2435,6 +2435,7 @@ const ROLE_PROFILE_RULE = "olive-role-profile";
 const PROFILE_FIELDS = ["argv", "credentialEnv", "cwd", "env", "program", "revision", "role"];
 // 있어도 되고 없어도 되는 칸. 있으면 이 값만 받는다(olive parseProfile).
 const PROFILE_STDIN = "brief";
+const PROFILE_INPUT_FILES = ["bundle", "bundle_or_pull_request"];
 const PROFILE_ENV_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
 const PROFILE_MAX_ARGV = 256;
 const PROFILE_MAX_ENV = 128;
@@ -2452,7 +2453,7 @@ function profileProblems(text: unknown, role: unknown): { revision?: string; pro
   const keys = Object.keys(p).sort();
   if (p.stdin !== undefined && p.stdin !== PROFILE_STDIN) problems.push(`stdin(${show(p.stdin)})이 "${PROFILE_STDIN}"가 아니다. 실행기는 다른 값이면 82로 끝난다`);
   if (p.artifact !== undefined && !(p.artifact === "bytes" && role === "code_author")) problems.push(`artifact(${show(p.artifact)})는 역할 code_author의 "bytes"만 받는다. 실행기는 아니면 82로 끝난다`);
-  if (p.inputFile !== undefined && !(p.inputFile === "bundle" && role === "pr_review" && p.stdin === PROFILE_STDIN)) problems.push(`inputFile(${show(p.inputFile)})은 역할 pr_review의 "bundle"만, stdin "${PROFILE_STDIN}"와 함께만 받는다. 실행기는 아니면 82로 끝난다`);
+  if (p.inputFile !== undefined && !(PROFILE_INPUT_FILES.includes(p.inputFile) && role === "pr_review" && p.stdin === PROFILE_STDIN)) problems.push(`inputFile(${show(p.inputFile)})은 역할 pr_review의 ${PROFILE_INPUT_FILES.map((n) => `"${n}"`).join("·")}만, stdin "${PROFILE_STDIN}"와 함께만 받는다. 실행기는 아니면 82로 끝난다`);
   if (!same(keys.filter((k) => k !== "stdin" && k !== "artifact" && k !== "inputFile"), PROFILE_FIELDS)) problems.push(`칸이 ${PROFILE_FIELDS.join("·")} 일곱 그대로가 아니다(${keys.join("·")}). 실행기는 칸이 빠지거나 stdin 밖의 칸이 더 있으면 82로 끝난다`);
   if (p.role !== role) problems.push(`role(${show(p.role)})이 그 실행기의 OLIVE_ROLE(${show(role)})이 아니다. 실행기는 다르면 82로 끝난다`);
   if (!isString(p.revision) || !POLICY_REVISION.test(p.revision)) problems.push(`revision(${show(p.revision)})이 계약 v1 revision 꼴이 아니다`);
@@ -3450,8 +3451,8 @@ type EgressProxy = {
   why: string;
   client?: { what: string; namespace: string; kind: string };
   release?: { host: string; path: string };
-  // client 다음 줄로 터널 문의 포트만 여는 다른 실행기.
-  tunnelOnly?: { namespace: string; kind: string };
+  // client 다음 줄로 같은 포트를 여는 다른 실행기.
+  also?: { namespace: string; kind: string };
 };
 // 배포본 문. 이름으로 가는 터널은 없고, 파일 하나를 프록시가 TLS로 받아 평문으로 내준다. 이 표를 넓히면 같은 파드의 역할 컨테이너가 닿는 곳이 넓어진다.
 function releaseDoor(host: string, path: string, port: unknown): { listeners: unknown[]; clusters: unknown[] } {
@@ -3577,10 +3578,10 @@ function egressProxyDocs(px: EgressProxy, u: EgressUnit, push: (where: string, m
     // 부르는 쪽 대상이 하나가 아니면 호출자가 낸다.
     if (px.client) {
       const s = px.client;
-      const only = px.tunnelOnly;
-      const rule = (c: { namespace: string; kind: string }, ports: unknown[]) => ({ from: [{ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": c.namespace } }, podSelector: { matchLabels: { "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": c.kind } } }], ports: ports.map((port) => ({ protocol: "TCP", port })) });
-      const want = [rule(s, svcPorts), ...(only ? [rule(only, svcPorts.slice(0, 1))] : [])];
-      if (!same(np.obj.spec?.ingress, want)) push(id(np), `ingress가 ${s.what}(ns ${s.namespace}, component ${s.kind})의 프록시 포트 ${svcPorts.join("·")}${only ? `와 ns ${only.namespace}의 ${svcPorts[0]}` : ""}가 아니다(지금 ${show(np.obj.spec?.ingress)})`);
+      const also = px.also;
+      const rule = (c: { namespace: string; kind: string }) => ({ from: [{ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": c.namespace } }, podSelector: { matchLabels: { "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": c.kind } } }], ports: svcPorts.map((port: unknown) => ({ protocol: "TCP", port })) });
+      const want = [rule(s), ...(also ? [rule(also)] : [])];
+      if (!same(np.obj.spec?.ingress, want)) push(id(np), `ingress가 ${s.what}(ns ${s.namespace}, component ${s.kind})의 프록시 포트 ${svcPorts.join("·")}${also ? `와 ns ${also.namespace}의 ${svcPorts.join("·")}` : ""}가 아니다(지금 ${show(np.obj.spec?.ingress)})`);
     }
     if (!same(np.obj.spec?.policyTypes, ["Ingress", "Egress"])) push(id(np), `policyTypes가 Ingress·Egress가 아니다(${show(np.obj.spec?.policyTypes)})`);
     if (!same(np.obj.spec?.egress, refNp[0].obj.spec?.egress)) push(id(np), "egress(DNS와 인터넷 443, except)가 sandbox 프록시 정책과 다르다. 두 사본을 같은 PR에서 함께 바꾼다");
@@ -5103,10 +5104,11 @@ function fetchScriptTests(script: string): string[] {
 }
 
 // 모델 중계(templates/model-relays.yaml) 하나. 중계 ns에는 아래 want의 문서만 둔다: 중계는 부르는 쪽을 확인하지 않아 수신 정책이 자격을 쓸 수 있는 파드를
-// 정하고, ExternalSecret은 구독 토큰 하나만 옮긴다. 상대 회사가 다른 두 역할의 자격이 섞이지 않는지도 이 표(key·store·ns)로 본다.
-type ModelRelay = { id: string; ns: string; name: string; ip: string; store: string; secret: string; key: string; lane: string; model: string };
+// 정하고, ExternalSecret은 구독 토큰 하나만 옮긴다. 만든 모델이 제 변경을 리뷰하지 않도록 중계마다 모델이 하나뿐인지도 이 표(model)로 본다.
+// accountElse는 그 중계의 계정 값이 비었을 때 쓰는 값의 자리다.
+type ModelRelay = { id: string; ns: string; name: string; ip: string; store: string; secret: string; key: string; lane: string; model: string; accountElse?: string };
 const MODEL_RELAY_PORT = 8083;
-const relayDocsOf = (r: ModelRelay, u: EgressUnit) => u.others.filter((d) => nsOf(d) === r.ns || [r.ns, r.store].includes(d.obj.metadata?.name));
+const relayDocsOf = (r: Pick<ModelRelay, "ns" | "store">, u: EgressUnit) => u.others.filter((d) => nsOf(d) === r.ns || [r.ns, r.store].includes(d.obj.metadata?.name));
 function checkModelRelay(r: ModelRelay, t: Target, u: EgressUnit, get: ((p: string) => unknown) | undefined, push: (where: string, message: string) => void) {
   const relayDocs = relayDocsOf(r, u);
   const labels = { "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": r.name };
@@ -5146,7 +5148,7 @@ function checkModelRelay(r: ModelRelay, t: Target, u: EgressUnit, get: ((p: stri
       data: [{ secretKey: r.key, remoteRef: { key: r.key } }],
     };
     const stores = relayDocs.filter((d) => d.obj.kind === "ClusterSecretStore");
-    const path = `/bot-accounts/${get?.(`${r.id}.relay.account`)}`;
+    const path = `/bot-accounts/${get?.(`${r.id}.relay.account`) || (r.accountElse && get?.(r.accountElse))}`;
     if (stores.length !== 1 || !same(stores[0].obj.spec?.conditions, [{ namespaces: [r.ns] }]) || stores[0].obj.spec?.provider?.infisical?.secretsScope?.secretsPath !== path) push(u.where, `중계 store ${r.store}가 ns ${r.ns}에만 열린 ${path} 하나가 아니다`);
   }
   const nsDoc = relayDocs.filter((d) => d.obj.kind === "Namespace");
@@ -5229,7 +5231,7 @@ export function checkAuthor(
       why: "역할 컨테이너가 이 문으로 나간다. 모델은 중계로만 부른다. 더 여는 것은 관리자 결정이다",
       client: { what: "작성 실행기", namespace: t.namespace, kind: t.kind },
       release: { host: DIAGNOSIS_RELEASE_HOST, path: diagnosisReleasePath(get?.("author.fetch.claude.version")) },
-      tunnelOnly: get?.("reviewer.enabled") === true ? targets.find((x) => x.declaredBy === OLIVE_CHART && isReviewer(x)) : undefined,
+      also: get?.("reviewer.enabled") === true ? targets.find((x) => x.declaredBy === OLIVE_CHART && isReviewer(x)) : undefined,
     };
     const proxy = egressProxyDocs(px, u, push);
     const relayDocs = relayDocsOf(AUTHOR_RELAY, u);
@@ -5609,25 +5611,28 @@ function authorTests(base: OliveInput): string[] {
 }
 
 // 자체 리뷰 실행기(values.yaml reviewer, reviewer-target.yaml). 표는 checkAuthor처럼 차트에서 읽지 않고 글자로 적는다.
-//   - 끈 렌더에는 실행기 ns, 중계 ns, 중계 store가 없다. 작성 출구 프록시의 수신 허용이 켬과 맞는지는 checkAuthor(tunnelOnly)가 본다.
-//   - 실행기 ns의 egress는 감독, 작성 출구 프록시의 터널 문, 자기 중계뿐이다. 작성의 중계로 가는 길이 있으면 이 역할이 Claude 구독으로 모델을 부른다.
+//   - 끈 렌더에는 실행기 ns, 중계 ns, 중계 store가 없다. 작성 출구 프록시의 수신 허용이 켬과 맞는지는 checkAuthor(also)가 본다.
+//   - 실행기 ns의 egress는 감독, 작성 출구 프록시의 두 문, 자기 중계뿐이다. 작성의 중계로 가는 길이 있으면 이 역할이 변경을 만든 모델을 부를 수 있다.
 //     길마다 그 정책이 실행기 파드의 egress에 걸리는지도 본다(strayEgress).
 //   - 역할의 메모리 상한은 역할 프로그램이 적은 하한 이상이다. /tmp가 메모리 볼륨이라 모자라면 큰 저장소에서 OOM으로 끝난다.
+//   - fetch init은 작성의 값(author.fetch)으로 받고, 그 판은 역할 프로그램이 받는 판이다.
 //   - 실제 클러스터에서 켜려면 그 줄이 targets.yaml에 있어야 한다(checkAuthor와 같은 이유).
-// 파드의 모양은 olive-executor-split(SPLIT_CONTAINERS·REVIEWER_VOLUMES)이, 작성에만 허용한 완화가 이 파드로 오지 않는지는 policy.ts checkSandbox와
+// 파드의 모양은 olive-executor-split(DIAGNOSIS_CONTAINERS·REVIEWER_VOLUMES)이, 작성에만 허용한 완화가 이 파드로 오지 않는지는 policy.ts checkSandbox와
 // checkOliveIsolation이 본다.
 const REVIEWER_RULE = "olive-reviewer";
-// model은 역할 프로그램이 부르는 모델이다(ukyi-app/olive src/reviewer/codex-config.ts REVIEW_MODEL).
-const REVIEWER_RELAY: ModelRelay = { id: "reviewer", ns: REVIEWER_RELAY_NS, name: REVIEWER_RELAY_NAME, ip: "10.43.0.38", store: "infisical-olive-reviewer-relay", secret: "reviewer-relay-credential", key: "CODEX_ACCESS_TOKEN", lane: "review", model: "gpt-6.3-astra" };
+// model은 여기 적지 않고 차트 값에서 읽는다(checkReviewer): 리뷰의 모델을 값 한 곳에서만 바꾸기 위해서다. 작성과 같은 모델은 차트가 거절하고 reviewerTests가 그것을 본다.
+const REVIEWER_RELAY: Omit<ModelRelay, "model"> = { id: "reviewer", ns: REVIEWER_RELAY_NS, name: REVIEWER_RELAY_NAME, ip: "10.43.0.38", store: "infisical-olive-reviewer-relay", secret: "reviewer-relay-credential", key: "CLAUDE_CODE_OAUTH_TOKEN", lane: "task", accountElse: "author.relay.account" };
+// 역할 프로그램이 받는 판(ukyi-app/olive src/claude/version.ts CLAUDE_VERSION).
+const REVIEWER_CLAUDE_VERSION = "2.1.358";
 const REVIEWER_PROFILE = {
   role: "pr_review",
   program: "/opt/olive/olive-reviewer",
-  argv: ["/opt/codex/codex", "/tmp/review"],
+  argv: ["/opt/claude/claude", "/tmp/review"],
   cwd: "/tmp",
   env: { OLIVE_REVIEWER_AUTH: "subscription", OLIVE_MODEL_RELAY_URL: `http://${REVIEWER_RELAY.ip}:${MODEL_RELAY_PORT}`, HTTPS_PROXY: `http://${AUTHOR_EGRESS_IP}:${DIAGNOSIS_PROXY_PORT}` },
   credentialEnv: "OLIVE_REVIEWER_TOKEN",
   stdin: "brief",
-  inputFile: "bundle",
+  inputFile: "bundle_or_pull_request",
 };
 const REVIEWER_MEMORY_MIN = "768Mi";
 const reviewerClusterValue = (c: string) => getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.olive.reviewer");
@@ -5675,14 +5680,14 @@ export function checkReviewer(
     const olive = (component: string) => ({ "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": component });
     const wantEgress = [
       { to: [peer(sup.namespace, olive(sup.kind))], ports: tcp(SUPERVISOR_PORT) },
-      { to: [peer(AUTHOR_EGRESS_NS, AUTHOR_EGRESS_LABELS)], ports: tcp(DIAGNOSIS_PROXY_PORT) },
+      { to: [peer(AUTHOR_EGRESS_NS, AUTHOR_EGRESS_LABELS)], ports: [...tcp(DIAGNOSIS_PROXY_PORT), ...tcp(DIAGNOSIS_RELEASE_PORT)] },
       { to: [peer(REVIEWER_RELAY.ns, olive(REVIEWER_RELAY.name))], ports: tcp(MODEL_RELAY_PORT) },
     ];
     const egress = nps.flatMap((d) => d.obj.spec?.egress ?? []);
     const sorted = (l: unknown[]) => l.map((x) => JSON.stringify(sortKeys(x))).sort();
-    if (!same(sorted(egress), sorted(wantEgress))) push(u.where, `리뷰 ns ${t.namespace}의 egress가 감독, 작성 출구 프록시의 터널 문, 자기 모델 중계가 아니다(지금 ${show(egress)})`);
+    if (!same(sorted(egress), sorted(wantEgress))) push(u.where, `리뷰 ns ${t.namespace}의 egress가 감독, 작성 출구 프록시의 두 문, 자기 모델 중계가 아니다(지금 ${show(egress)})`);
 
-    checkModelRelay(REVIEWER_RELAY, t, u, get, push);
+    checkModelRelay({ ...REVIEWER_RELAY, model: String(getPath(chartValues, "reviewer.relay.model")) }, t, u, get, push);
 
     // 문서가 없거나 거듭되면 olive-role-profile·olive-chart-targets가, JSON이 아니면 olive-role-profile이 낸다. revision도 거기서 본다.
     const cm = inNs.find((d) => d.obj.kind === "ConfigMap" && d.obj.metadata?.name === PROFILE_CONFIGMAP);
@@ -5695,6 +5700,17 @@ export function checkReviewer(
     const dep = inNs.find((d) => d.obj.kind === "Deployment" && d.obj.metadata?.name === t.deployment);
     const memory = (podSpec(dep?.obj ?? {})?.containers ?? []).find((c: any) => c?.name === ROLE_CONTAINER)?.resources?.limits?.memory;
     if (dep && !(memBytes(memory) >= memBytes(REVIEWER_MEMORY_MIN))) push(`${id(dep)} container ${ROLE_CONTAINER}`, `메모리 상한(${show(memory)})이 역할 프로그램의 하한 ${REVIEWER_MEMORY_MIN}보다 작다`);
+    const fetch = (podSpec(dep?.obj ?? {})?.initContainers ?? []).find((c: any) => c?.name === DIAGNOSIS_FETCH);
+    if (!dep || !fetch) continue;
+    const env = Object.fromEntries((fetch.env ?? []).map((e: any) => [e?.name, e?.value]));
+    const wantEnv = {
+      HOME: "/cl",
+      CLAUDE_VERSION: REVIEWER_CLAUDE_VERSION,
+      CLAUDE_URL: `http://${AUTHOR_EGRESS_IP}:${DIAGNOSIS_RELEASE_PORT}${diagnosisReleasePath(REVIEWER_CLAUDE_VERSION)}`,
+      CLAUDE_SHA256: get?.("author.fetch.claude.sha256"),
+      CLAUDE_SIZE: String(get?.("author.fetch.claude.size")),
+    };
+    if (!same(env, wantEnv)) push(`${id(dep)} container ${DIAGNOSIS_FETCH}`, `fetch의 env(${show(env)})가 리뷰 역할이 받는 판 ${REVIEWER_CLAUDE_VERSION}의 표(${show(wantEnv)})와 다르다. 판은 리뷰 이미지와 함께 올리고 tools/ci/olive.ts REVIEWER_CLAUDE_VERSION을 고친다`);
   }
   if (onInCi === 0) push(`${OLIVE_CHART}/ci`, "리뷰 실행기를 켠 차트 ci 렌더가 없다. 그 문서를 확인할 수 없다");
   return out;
@@ -5733,7 +5749,7 @@ function reviewerTests(base: OliveInput): string[] {
   const cases: [string, (i: OliveInput) => void, string[]][] = [
     ["작성 역할의 보안 조합을 그대로 옮김", (i) => { role(i).securityContext = structuredClone(role(i, "olive-author").securityContext); }, ["procMount: Unmasked는", "Localhost 프로필은", "securityContext.procMount", "securityContext.seccompProfile", "securityContext.appArmorProfile"]],
     ["작성 파드의 hostUsers를 옮김", (i) => { pod(i).hostUsers = false; }, ["hostUsers: false는"]],
-    ["작성의 방화벽 init을 옮김", (i) => { pod(i).initContainers.unshift(structuredClone(pod(i, "olive-author").initContainers[0])); }, ["init olive-init 하나가 아니다", "capability NET_ADMIN를 더하지 않는다"]],
+    ["작성의 방화벽 init을 옮김", (i) => { pod(i).initContainers.unshift(structuredClone(pod(i, "olive-author").initContainers[0])); }, ["init fetch·olive-init가 아니다", "capability NET_ADMIN를 더하지 않는다"]],
     ["ns가 작성처럼 privileged", (i) => { pick(i, "Namespace", "", "olive-reviewer").metadata.labels["pod-security.kubernetes.io/enforce"] = "privileged"; }, ["olive-reviewer에 pod-security.kubernetes.io/enforce: restricted가 없다"]],
     ["루트가 쓰기 가능", (i) => { delete role(i).securityContext.readOnlyRootFilesystem; }, ["securityContext.readOnlyRootFilesystem"]],
     ["새 권한 허용", (i) => { role(i).securityContext.allowPrivilegeEscalation = true; }, ["securityContext.allowPrivilegeEscalation", "allowPrivilegeEscalation: false가 아니다"]],
@@ -5741,14 +5757,17 @@ function reviewerTests(base: OliveInput): string[] {
     ["역할의 /tmp가 디스크", (i) => { delete pod(i).volumes.find((v: any) => v.name === "role-tmp").emptyDir.medium; }, ["볼륨 role-tmp이 표의 메모리 emptyDir"]],
     ["역할의 메모리가 하한 아래", (i) => { role(i).resources.limits.memory = "767Mi"; }, ["메모리 상한(\"767Mi\")이", "ResourceQuota limits.memory"]],
     ["작성의 중계로 길을 냄", (i) => egressTo(i, peer("olive-author-relay", { "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": "author-relay" }), 8083), [EGRESS]],
-    ["배포본 문으로 길을 냄", (i) => { pick(i, "NetworkPolicy", "olive-reviewer", "executor-to-reviewer").spec.egress[0].ports.push(...tcp(3129)); }, [EGRESS]],
+    ["배포본 문으로 가는 길이 없음", (i) => { pick(i, "NetworkPolicy", "olive-reviewer", "executor-to-reviewer").spec.egress[0].ports.pop(); }, [EGRESS]],
     ["바깥 길의 정책이 다른 파드를 고름", (i) => { pick(i, "NetworkPolicy", "olive-reviewer", "executor-to-reviewer").spec.podSelector.matchLabels["app.kubernetes.io/component"] = "supervisor"; }, ["실행기 파드의 출구 정책이 아니다"]],
     ["파드의 라벨만 바뀜", (i) => { const s = pick(i, "Deployment", "olive-reviewer", "executor").spec; for (const l of [s.selector.matchLabels, s.template.metadata.labels]) l["app.kubernetes.io/component"] = "worker"; }, ["출구 정책이 고르는 라벨이 실행기 파드와 맞지 않는다"]],
     ["감독으로 가는 정책이 Ingress만 봄", (i) => { pick(i, "NetworkPolicy", "olive-reviewer", "executor-to-supervisor").spec.policyTypes = ["Ingress"]; }, ["실행기 파드의 출구 정책이 아니다"]],
-    ["작성 출구 프록시가 배포본 문도 엶", (i) => { pick(i, "NetworkPolicy", "olive-author-egress", "author-egress").spec.ingress[1].ports.push(...tcp(3129)); }, ["와 ns olive-reviewer의 3128가 아니다"]],
+    ["작성 출구 프록시가 배포본 문을 열지 않음", (i) => { pick(i, "NetworkPolicy", "olive-author-egress", "author-egress").spec.ingress[1].ports.pop(); }, ["와 ns olive-reviewer의 3128·3129가 아니다"]],
+    ["받는 Claude Code의 판이 다름", (i) => { pod(i).initContainers.find((c: any) => c.name === "fetch").env.find((e: any) => e.name === "CLAUDE_VERSION").value = "2.1.359"; }, ["리뷰 역할이 받는 판 2.1.358의 표"]],
+    ["역할의 claude-bin 쓰기", (i) => { delete role(i).volumeMounts.find((m: any) => m.name === "claude-bin").readOnly; }, ["claude-bin을 readOnly: true로 붙이지 않았다"]],
     ["작성의 중계가 리뷰 ns에도 열림", (i) => { pick(i, "NetworkPolicy", "olive-author-relay", "author-relay").spec.ingress[0].from.push(peer("olive-reviewer", {})); }, ["중계 문서가 표와 다르다: ingress"]],
-    ["리뷰 중계에 Claude 토큰", (i) => { pick(i, "ExternalSecret", "olive-reviewer-relay", "reviewer-relay-credential").spec.data[0].remoteRef.key = "CLAUDE_CODE_OAUTH_TOKEN"; }, ["중계 문서가 표와 다르다: data"]],
-    ["리뷰 중계가 작성의 레인", (i) => { pick(i, "Deployment", "olive-reviewer-relay", "reviewer-relay").spec.template.spec.containers[0].env[0].value = "task"; }, ["중계 문서가 표와 다르다: template"]],
+    ["리뷰 중계에 Codex 토큰", (i) => { pick(i, "ExternalSecret", "olive-reviewer-relay", "reviewer-relay-credential").spec.data[0].remoteRef.key = "CODEX_ACCESS_TOKEN"; }, ["중계 문서가 표와 다르다: data"]],
+    ["리뷰 중계가 Codex의 레인", (i) => { pick(i, "Deployment", "olive-reviewer-relay", "reviewer-relay").spec.template.spec.containers[0].env[0].value = "review"; }, ["중계 문서가 표와 다르다: template"]],
+    ["리뷰 중계가 작성의 모델도 받음", (i) => { pick(i, "Deployment", "olive-reviewer-relay", "reviewer-relay").spec.template.spec.containers[0].env[2].value += ",claude-opus-5-5"; }, ["중계 문서가 표와 다르다: template"]],
     ["프로필에 NO_PROXY", (i) => profile(i, (p) => { p.env.NO_PROXY = "10.43.0.38"; }), ["리뷰 프로필의 env"]],
     ["프로필이 묶음을 받지 않음", (i) => profile(i, (p) => { delete p.inputFile; }), ["리뷰 프로필의 inputFile"]],
   ];
@@ -5764,7 +5783,7 @@ function reviewerTests(base: OliveInput): string[] {
   if (!checkReviewer(targets, base.charts, {}, { reviewer: { enabled: true } }).some((v) => v.message.includes("reviewer.enabled 기본값은 false"))) bad.push("차트 기본값 true를 거절하지 않았다");
   if (!checkReviewer(targets, { ...base.charts, [OLIVE_CHART]: base.charts[OLIVE_CHART].filter((d) => d.origin !== CI_REVIEWER) }, {}).some((v) => v.message.includes("켠 차트 ci 렌더가 없다"))) bad.push("리뷰를 켠 ci 렌더가 없는데 빈 통과로 두었다");
   // 다른 역할이거나 부탁을 받지 않는 프로필에 묶음 칸이 있으면 실행기가 82로 끝난다.
-  for (const [role, over, ok] of [["pr_review", {}, true], ["pr_review", { inputFile: "bytes" }, false], ["pr_review", { stdin: undefined }, false], ["code_author", {}, false]] as const) {
+  for (const [role, over, ok] of [["pr_review", {}, true], ["pr_review", { inputFile: "bundle" }, true], ["pr_review", { inputFile: "bytes" }, false], ["pr_review", { stdin: undefined }, false], ["code_author", {}, false]] as const) {
     const got = profileProblems(JSON.stringify({ ...REVIEWER_PROFILE, role, revision: "ci-profile", ...over }), role).problems;
     if (ok ? got.length > 0 : got.length !== 1 || !got[0].startsWith("inputFile(")) bad.push(`역할 ${role}의 프로필(${show(over)})을 ${ok ? "거절했다" : "inputFile 문제 하나로 거절하지 않았다"}: ${show(got)}`);
   }
@@ -5784,12 +5803,19 @@ function reviewerTests(base: OliveInput): string[] {
   if (ann !== hash) bad.push(`리뷰 파드의 checksum/role-profile(${show(ann)})이 profile.json의 sha256(${hash})이 아니다. 프로필이 바뀌어도 실행기가 다시 뜨지 않는다`);
   const revision = [JSON.parse(text).revision, reviewerRevision(values)?.value];
   if (!same(revision, ["ci-profile", "ci-profile"])) bad.push(`리뷰 판이 ci-profile이 아니다: 렌더 ${show(revision[0])}, tools/ci/image-revision.ts reviewerRevision ${show(revision[1])}`);
+  // 계정을 따로 적으면 리뷰의 중계만 옮겨 간다. 비운 것(작성의 계정)은 위의 대조 렌더가 본다.
+  const moved = chart("reviewer", "own-account", { reviewer: { relay: { account: "ci-reviewer-account" } } });
+  const paths = [...moved.out.matchAll(/\/bot-accounts\/[-a-z]+/g)].map((m) => m[0]).sort();
+  if (!moved.ok || !same(paths, ["/bot-accounts/ci-account", "/bot-accounts/ci-author-account", "/bot-accounts/ci-reviewer-account"])) bad.push(`리뷰의 계정만 바꾼 렌더의 계정 폴더가 감독, 작성, 리뷰 하나씩이 아니다: ${moved.ok ? show(paths) : moved.out.trim().slice(0, 400)}`);
   for (const [name, overlay, match] of [
     ["no-author", { author: { enabled: false } }, "reviewer.enabled needs author.enabled"],
     ["no-digest", { reviewer: { image: { digest: "" } } }, "reviewer.image.digest is required when reviewer.enabled is true"],
     ["no-relay-digest", { reviewer: { relay: { image: { digest: "" } } } }, "reviewer.relay.image.digest is required when reviewer.enabled is true"],
-    ["no-account", { reviewer: { relay: { account: "" } } }, "reviewer.relay.account is required when reviewer.enabled is true"],
-    ["claude-model", { reviewer: { relay: { model: "claude-opus-5-5" } } }, "/reviewer/relay/model"],
+    ["no-account", { author: { relay: { account: "" } } }, "author.relay.account is required when author.enabled is true"],
+    ["gpt-model", { reviewer: { relay: { model: "gpt-6.3-astra" } } }, "/reviewer/relay/model"],
+    ["no-model", { reviewer: { relay: { model: "" } } }, "/reviewer/relay/model"],
+    ["same-model", { author: { relay: { model: "claude-x-1" } }, reviewer: { relay: { model: "claude-x-1" } } }, "must be a different model from author.relay.model"],
+    ["same-model-dated", { author: { relay: { model: "claude-x-1" } }, reviewer: { relay: { model: "claude-x-1-20260101" } } }, "must be a different model from author.relay.model"],
     ["other-revision", { reviewer: { profileRevision: "other-1" } }, "roleProfiles.pr_review.revision is other-1 but diagnosis.profileRevision is ci-profile"],
     ["via-workers", { workerExecutors: { enabled: ["diagnosis", "reviewer"] } }, "workerExecutors.enabled: reviewer is not the id of an executor target"],
   ] as [string, unknown, string][]) {
@@ -6754,7 +6780,6 @@ const RENDER_FILL: Record<string, Record<string, string | number>> = {
     "author.limits.runTokens": 150000,
     "reviewer.image.digest": `sha256:${"8".repeat(64)}`,
     "reviewer.relay.image.digest": `sha256:${"9".repeat(64)}`,
-    "reviewer.relay.account": "ci-reviewer-account",
     "reader.image.digest": `sha256:${"a".repeat(64)}`,
     "reader.relay.image.digest": `sha256:${"b".repeat(64)}`,
     "reader.relay.account": "ci-reader-account",
