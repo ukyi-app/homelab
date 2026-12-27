@@ -27,12 +27,14 @@ function allPods(k8s: Pick<KubeRead, "list">): any[] | null {
   }
 }
 
-// 판정의 차례. 한 바퀴는 노드의 UID(before) → 클러스터의 전체 파드 목록 → cgroup → 노드의 UID(after) 순서로 읽는다.
+// 판정의 차례. 한 바퀴는 노드의 UID(before) → 클러스터의 전체 파드 목록 → 노드의 UID(after) → cgroup 순서로 읽는다.
 //   1. 목록에 끝나지 않은 올리브 파드가 있으면 running이다. 올리브 파드는 ownsPod가 맞거나 이미 올리브로 아는 UID다.
-//   2. 올리브 UID와, before에 있었는데 목록이 설명하지 못하는 UID를 그 자리에서 읽는다. 하나라도 차 있으면 left다. 뒤에 무엇을 못 읽어도 바뀌지 않는다.
+//   2. 올리브 UID와, before에 있었는데 목록이 설명하지 못하는 UID를 그 자리에서 읽는다. 하나라도 차 있으면 left다. 목록이나 after를 못 읽었어도 바뀌지 않는다.
 //   3. 목록이나 노드의 UID를 읽지 못했으면 unknown이다.
 //   4. after에서 처음 본 UID는 방금 뜬 다른 앱의 파드일 수 있어 남은 것으로 치지 않고, after를 before로 삼아 한 바퀴 더 돈다. 목록이 설명하면 풀리고 아니면 2에 걸린다.
 //   5. 못 읽은 cgroup이 있거나, ROUNDS 안에 4가 끝나지 않거나, 도는 다른 앱의 파드가 cgroup에서 하나도 안 보이면 unknown이고, 나머지가 gone이다.
+// 함정: cgroup은 after보다 나중에 읽는다. 폴더 이름만으로는 빈 cgroup이 다시 찬 것이 보이지 않아, 먼저 읽은 "비었다"로 gone을 말하면 그사이 든 프로세스를 놓친다.
+// gone은 마지막 after 뒤에 한 번 읽은 cgroup까지만 말한다. 그 읽기 뒤에 다시 차거나 새로 생긴 것은 보장하지 않는다.
 // 함정: 목록은 before보다 나중에 읽는다. 파드는 API에 먼저 생기고 cgroup이 나중에 생기므로, before에 있는데 목록에 없으면 API에서 지워진 파드다.
 // seen: 내리기 전에 본 올리브 파드의 UID. 라벨이나 목록에서 사라져도 올리브의 것으로 본다.
 export function checkNode(c: { k8s: Pick<KubeRead, "list">; node: NodeRead }, views: TargetView[], seen: string[] = []): NodeCheck {
@@ -62,12 +64,12 @@ export function checkNode(c: { k8s: Pick<KubeRead, "list">; node: NodeRead }, vi
       for (const p of pods) if (!olive.has(p?.metadata?.uid)) others.add(p?.metadata?.uid);
       if (before !== "unreadable") for (const u of before) older.add(u);
     }
+    const after = c.node.podUids();
     // 목록을 읽지 못한 바퀴에서도 올리브 UID와 앞 바퀴에서 설명되지 않은 UID는 읽는다.
     const now = [...olive, ...[...older].filter(unexplained)].map((uid) => ({ uid, cgroup: c.node.podCgroup(uid) }));
     const left = now.filter((x) => x.cgroup === "populated").map((x) => x.uid);
     if (left.length > 0) return { state: "left", node: host.node, olive: left.filter((u) => olive.has(u)), stray: left.filter((u) => !olive.has(u)) };
     if (pods === null) return unknown("클러스터의 전체 파드 목록을 읽지 못했다");
-    const after = c.node.podUids();
     if (after === "unreadable") return unknown("노드의 파드 cgroup 목록을 읽지 못했다");
     const fresh = after.some((u) => unexplained(u) && !older.has(u));
     if (fresh && round < ROUNDS) {

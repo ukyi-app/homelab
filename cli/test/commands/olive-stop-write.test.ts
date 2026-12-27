@@ -307,6 +307,19 @@ describe("stop on", () => {
     }
   });
 
+  test("내리기 전에 본 UID의 폴더가 노드의 목록을 마지막으로 읽을 때 새로 나타나 차 있으면 대기(3)다", () => {
+    const mine = pod("x", 0).uid;
+    const OTHER = "11111111-1111-4111-8111-111111111111";
+    let reads = 0;
+    const node: NodeRead = {
+      host: () => ({ state: "node", node: "n", nodes: 1 }),
+      podUids: () => (++reads < 2 ? [OTHER] : [OTHER, mine]),
+      podCgroup: (u) => (u === mine && reads < 2 ? "absent" : "populated"),
+    };
+    const o = on({ spaces: freshSpaces({ pods: 1 }), front: ledgerFront(), podsLeaveOnZero: true, node, allPods: () => [{ metadata: { namespace: "kube-system", uid: OTHER, labels: {} } }], log: [] });
+    expect([EXIT[o.status], o.label, o.lines.includes(`노드: n에 프로세스가 남아 있다. 올리브 파드 UID ${mine}`)]).toEqual([3, "종료 대기", true]);
+  });
+
   test("다른 앱의 파드가 끝나는 중이라 목록에 없는 UID가 남아도 대기(3)이고, 끝난 뒤 다시 걸면 0이다. 노드를 읽지 못한 것은 0이다", () => {
     const OTHER = "11111111-1111-4111-8111-111111111111";
     const STRAY = "22222222-2222-4222-8222-222222222222";
