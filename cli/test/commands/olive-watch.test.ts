@@ -1,0 +1,223 @@
+// homelab olive watch(작업의 단계와 막힘 보기). 실제 클러스터·감독에 닿지 않는다: kubectl은 PATH 스텁이고 감독 진입점의 답은 가짜다.
+// 되풀이의 끝은 감독 파드 목록이 비는 것으로 만든다. 한 번 읽을 때 목록을 두 번 부른다(status, holds가 저마다 파드를 다시 찾는다).
+import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { expectPlanReadOnly, kubectlRule, rule, runCli, stubSandbox, type Call, type Resp, type Rule } from "../harness";
+
+const POD = "supervisor-7c9d8f6b5-x2k4q";
+const RS = "supervisor-7c9d8f6b5";
+const DEPLOY_UID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const RS_UID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const POD_UID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const SELECTOR = "app.kubernetes.io/name=olive,app.kubernetes.io/component=supervisor,homelab.ukyi.app/olive-target=supervisor";
+const ENTRY = ["kubectl", "--context=homelab", "-n", "olive-control", "exec", POD, "-c", "supervisor", "--request-timeout=20s", "--", "bun", "src/main/admin.ts"];
+const TARGET = `대상: 문맥 homelab, 감독 파드 olive-control/${POD}`;
+const INTRO = "10초마다 읽고 달라졌을 때만 쓴다. Ctrl-C로 끝낸다";
+const HINT = "homelab olive release --apply 로 푸는 법 보기";
+const EXECUTOR = "executor/diagnosis/diagnosis/store-1a2b3c";
+const A = "3f9a1c20-5b6d-4e7f-8a9b-0c1d2e3f4a5b";
+const B = "81be07d4-5b6d-4e7f-8a9b-0c1d2e3f4a5b";
+const STOP = "7a7a7a7a-0000-4000-8000-000000000007";
+
+const json = (x: unknown): Resp => ({ stdout: JSON.stringify(x) });
+const supPod = (o: { name?: string; deleting?: boolean } = {}) => ({ apiVersion: "v1", kind: "Pod", metadata: { name: o.name ?? POD, namespace: "olive-control", uid: POD_UID, ...(o.deleting ? { deletionTimestamp: "2026-12-27T01:00:00Z" } : {}), labels: { "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": "supervisor", "homelab.ukyi.app/olive-target": "supervisor" }, ownerReferences: [{ apiVersion: "apps/v1", kind: "ReplicaSet", name: RS, uid: RS_UID, controller: true }] }, spec: { containers: [{ name: "supervisor" }] }, status: { phase: "Running", conditions: [{ type: "Ready", status: "True" }] } });
+const pods = (...items: unknown[]): Resp => json({ kind: "List", metadata: {}, items });
+// 감독이 n번 읽힌 뒤 사라진다.
+const upFor = (n: number): Resp[] => [...Array.from({ length: n * 2 }, () => pods(supPod())), pods()];
+
+function rules(o: { pods?: Resp | Resp[]; status?: Resp | Resp[]; holds?: Resp | Resp[]; context?: Resp }): Rule[] {
+  const at = ["--context=homelab", "-n", "olive-control", "get"];
+  return [
+    rule(["kubectl", "config", "current-context"], o.context ?? { stdout: "homelab\n" }),
+    kubectlRule([...at, "pods", "-l", SELECTOR, "-o", "json"], o.pods ?? pods(supPod())),
+    kubectlRule([...at, "deployments.apps", "supervisor", "-o", "json"], json({ apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "supervisor", namespace: "olive-control", uid: DEPLOY_UID } })),
+    kubectlRule([...at, "replicasets.apps", RS, "-o", "json"], json({ apiVersion: "apps/v1", kind: "ReplicaSet", metadata: { name: RS, namespace: "olive-control", uid: RS_UID, ownerReferences: [{ apiVersion: "apps/v1", kind: "Deployment", name: "supervisor", uid: DEPLOY_UID, controller: true }] } })),
+    rule([...ENTRY, "status"], o.status ?? status()),
+    rule([...ENTRY, "holds"], o.holds ?? holds([])),
+  ];
+}
+const status = (o: Record<string, unknown> = {}): Resp => ({ stdout: `${JSON.stringify({ schema: "olive-supervisor-status/v1", alive: true, queued: 1, running: 2, diagnosis: "active", stop: "none", stopGeneration: 3, intakeOpen: true, ...o })}\n` });
+type Run = { runId?: string; kind?: string; executorId?: string; state: string; next?: string; closableAt?: number | null; checkingSince?: number | null };
+const run = (o: Run) => ({ runId: o.runId ?? A, kind: o.kind ?? "worker", state: o.state, executorId: o.executorId ?? EXECUTOR, runGeneration: 1, accepted: true, finalizeSent: false, closableAt: o.closableAt === undefined ? 1_798_000_000_000 : o.closableAt, checkingSince: o.checkingSince ?? null, stopReceiptId: o.state === "checking" ? STOP : null, next: o.next ?? "none" });
+const hold = (o: Record<string, unknown> = {}) => ({ observation: 4, executorId: EXECUTOR, runId: B, kind: "worker", runGeneration: 2, why: "outside_ledger", heldAt: 1_798_000_000_000, next: "release_hold", ...o });
+const holds = (runs: unknown[], o: { slotHolds?: unknown[]; slotFree?: boolean; truncated?: boolean } = {}): Resp => ({ stdout: `${JSON.stringify({ schema: "olive-holds/v2", slotFree: o.slotFree ?? false, runs, slotHolds: o.slotHolds ?? [], truncated: o.truncated ?? false })}\n` });
+const entryExit = (code: number, line: string): Resp => ({ code, stderr: `${line}\ncommand terminated with exit code ${code}\n` });
+
+const watch = (o: Parameters<typeof rules>[0], ...more: string[]) => runCli(["olive", "watch", "--apply", ...more], rules(o));
+const execs = (r: { calls: Call[] }) => r.calls.filter((c) => c.argv.includes("exec")).map((c) => c.argv);
+const asked = (r: { calls: Call[] }) => execs(r).map((a) => a.at(-1));
+// 읽는 동안 나온 줄(엔진의 단계 줄은 뺀다). 시각은 실행마다 달라 글자만 바꾼다.
+const shown = (stderr: string) => stderr.split("\n").filter((l) => l !== "" && !l.startsWith("1/1 ")).map((l) => l.replace(/^\d{2}:\d{2}:\d{2} /, "<시각> "));
+const HEAD = "<시각> 감독 살아 있음, 대기 1, 실행 2, 정지 없음, 작업자 자리 없음";
+
+describe("--apply 없이는 대상만 보인다", () => {
+  test("exec하지 않고 대상과 보낼 줄을 보인다", async () => {
+    const r = await runCli(["olive", "watch", "--json"], rules({}));
+    expect(r.code).toBe(0);
+    expectPlanReadOnly(r);
+    expect(execs(r)).toEqual([]);
+    expect(r.json.body.split("\n").slice(1)).toEqual([TARGET, `실행(위 문맥으로): ${[ENTRY[0], ...ENTRY.slice(2)].join(" ")} status`, "이어서 같은 꼴로 holds를 읽는다"]);
+    expect(r.json.next).toBe("homelab olive watch --apply");
+  });
+});
+
+describe("되풀이해 읽기", () => {
+  test("달라졌을 때만 줄이 늘고, 줄마다 짧은 ID·역할·단계·막힘이 있고, 사라진 실행을 끝났다고 하지 않는다", async () => {
+    const both = [run({ state: "running" }), run({ runId: B, state: "unknown_running", next: "close_unconfirmed" })];
+    const r = await watch({ pods: upFor(6), holds: [holds(both), holds(both), holds(both), holds([{ ...both[0], state: "checking", next: "abandon_result", stopReceiptId: STOP, checkingSince: Date.parse("2026-12-27T01:12:00Z") }, both[1]]), holds([both[1]]), holds([both[1]])] });
+    expect(shown(r.stderr)).toEqual([
+      INTRO,
+      TARGET,
+      HEAD,
+      "  3f9a1c20 diagnosis 도는 중",
+      `  81be07d4 diagnosis 끝났는지 모름 | 막힘: ${HINT}`,
+      HEAD,
+      `  3f9a1c20 diagnosis 종료는 확인됐고 결과를 기다림(2026-12-27 10:12:00 KST부터) | 오래 그대로면: ${HINT}`,
+      HEAD,
+      "  3f9a1c20 diagnosis 목록에서 빠짐, 까닭 모름",
+    ]);
+    // 여섯 번 읽고, 감독이 사라지자 띄우지 않고 끝났다.
+    expect(asked(r)).toEqual(Array.from({ length: 6 }, () => ["status", "holds"]).flat());
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain("올리브 보기: 볼 것 없음. 감독이 꺼져 있다(파드 없음)");
+    expect(`${r.stdout}${r.stderr}`).not.toMatch(/완료|취소|끝남/);
+  });
+
+  test("머리 값(감독, 대기, 실행, 정지, 자리)이 바뀌면 머리 줄만 는다", async () => {
+    const r = await watch({ pods: upFor(3), status: [status(), status({ alive: false, queued: 0, running: 0, stop: "stopping" }), status({ stop: "stopped" })], holds: [holds([run({ state: "running" })]), holds([run({ state: "running" })], { slotFree: true })] });
+    expect(shown(r.stderr).slice(2)).toEqual([
+      HEAD,
+      "  3f9a1c20 diagnosis 도는 중",
+      "<시각> 감독 응답했지만 살아 있지 않음, 대기 0, 실행 0, 정지하는 중, 작업자 자리 비어 있음",
+      "<시각> 감독 살아 있음, 대기 1, 실행 2, 정지됨, 작업자 자리 비어 있음",
+    ]);
+  });
+
+  test("막힘은 스스로 풀리지 않는 단계에만 붙고, 본체·모르는 실행기·점유 관측도 이름이 있다", async () => {
+    const id = (n: number) => `0000000${n}-5b6d-4e7f-8a9b-0c1d2e3f4a5b`;
+    const runs = [
+      run({ runId: id(1), state: "stopping", next: "close_unconfirmed" }),
+      run({ runId: id(2), state: "stopping", next: "close_unconfirmed", closableAt: null }),
+      run({ runId: id(3), state: "failed_stopped", next: "close_store_reset" }),
+      run({ runId: id(4), state: "failed_stopped", next: "none" }),
+      run({ runId: id(5), state: "cleanup_pending", next: "wait_cleanup" }),
+      run({ runId: id(6), kind: "session", executorId: "executor/session/session/store-1", state: "unknown_running", next: "none" }),
+      run({ runId: id(7), executorId: "executor/diagnosis/other/store-1", state: "preparing" }),
+    ];
+    const r = await watch({ holds: holds(runs, { slotHolds: [hold()] }) }, "--json");
+    const NO = "막힘: 자리 풀기로 풀 수 없음, homelab olive release --apply 로 까닭 보기";
+    expect(r.json.body.split("\n").slice(3)).toEqual([
+      `  00000001 diagnosis 멈추는 중이고 종료를 확인하지 못함 | 오래 그대로면: ${HINT}`,
+      `  00000002 diagnosis 멈추는 중이고 종료를 확인하지 못함 | ${NO}`,
+      `  00000003 diagnosis 실패로 끝났고 정리를 기다림 | 막힘: ${HINT}`,
+      `  00000004 diagnosis 실패로 끝났고 정리를 기다림 | ${NO}`,
+      `  00000005 diagnosis 정리를 기다림 | 오래 그대로면: ${HINT}`,
+      "  00000006 본체 끝났는지 모름",
+      "  00000007 모르는 실행기 준비 중",
+      `  81be07d4 diagnosis 점유 관측 4 장부에 없는 실행을 실행기가 쥐고 있었다 | 막힘: ${HINT}`,
+    ]);
+  });
+
+  test("목록이 잘렸으면 빠진 실행이 아직 있을 수 있다고 한다", async () => {
+    const r = await watch({ pods: upFor(2), holds: [holds([run({ state: "running" })]), holds([], { truncated: true })] });
+    expect(shown(r.stderr).slice(-2)).toEqual([`${HEAD}, 목록이 길어 앞쪽만 보임`, "  3f9a1c20 diagnosis 목록에서 빠짐, 까닭 모름(목록이 잘려 아직 있을 수 있다)"]);
+  });
+
+  test("앞 읽기가 끝나야 다음을 읽고, exec에 입력·단말 플래그가 없고, 다른 파드로 가지 않는다", async () => {
+    // holds가 읽기 간격(시험에서 20ms)보다 오래 걸린다. 겹쳐 읽으면 status가 잇달아 온다.
+    const r = await watch({ pods: upFor(3), holds: { ...holds([]), sleepMs: 120 } });
+    expect(asked(r)).toEqual(["status", "holds", "status", "holds", "status", "holds"]);
+    for (const argv of execs(r)) expect(argv.slice(0, -1)).toEqual(ENTRY);
+    expect(r.calls.flatMap((c) => c.argv).filter((a) => /^(-[a-z]*[it][a-z]*|--stdin.*|--tty.*|hc|attach)$/.test(a))).toEqual([]);
+    expect(r.calls.filter((c) => c.stdinLength > 0)).toEqual([]);
+    expect(r.unmatched).toEqual([]);
+  });
+
+  test("--json은 한 번만 읽고 줄을 결과에 싣는다", async () => {
+    const r = await watch({ holds: holds([run({ state: "running" })]) }, "--json");
+    expect([r.code, r.json.status]).toEqual([0, "done"]);
+    expect(asked(r)).toEqual(["status", "holds"]);
+    expect(shown(r.json.body)).toEqual(["올리브 보기: 한 번 읽었다", TARGET, HEAD, "  3f9a1c20 diagnosis 도는 중"]);
+  });
+
+  test("Ctrl-C(SIGINT)로 끝나고 그 뒤로 읽지 않는다", async () => {
+    const s = stubSandbox(rules({ holds: holds([run({ state: "running" })]) }));
+    const p = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, "..", "..", "src", "main.ts"), "olive", "watch", "--apply"], { env: s.env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const decoder = new TextDecoder();
+    let text = "";
+    for await (const chunk of p.stderr) {
+      text += decoder.decode(chunk, { stream: true });
+      if (text.includes("도는 중")) p.kill("SIGINT");
+    }
+    await p.exited;
+    expect(p.signalCode).toBe("SIGINT");
+    expect(await new Response(p.stdout).text()).toBe("");
+    // 신호가 닿을 때 이미 떠 있던 kubectl 하나가 원장에 늦게 적힐 수 있어, 그것이 끝난 뒤부터 센다.
+    await Bun.sleep(300);
+    const before = s.calls().calls.length;
+    await Bun.sleep(300);
+    expect(s.calls().calls.length).toBe(before);
+  });
+});
+
+describe("읽지 못한 때", () => {
+  const cases: [string, Parameters<typeof rules>[0], number, string, number][] = [
+    ["감독 없음", { pods: pods() }, 0, "볼 것 없음", 0],
+    ["감독이 내려가는 중", { pods: pods(supPod({ deleting: true })) }, 3, "내려가는 중", 0],
+    ["파드 목록 실패", { pods: { code: 1, stderr: "Unable to connect to the server: canary-raw\n" } }, 1, "감독 파드를 읽지 못했거나", 0],
+    ["문맥 없음", { context: { code: 1, stderr: "error: current-context is not set\n" } }, 1, "kubectl 문맥을 정하지 못했다", 0],
+    ["status 실패", { status: entryExit(1, "olive admin: 감독에 닿지 못했다") }, 1, "감독이 답을 내지 못했다(종료 코드 1)", 1],
+    ["holds 실패", { holds: entryExit(1, "olive admin: 자리 목록 모름: 감독에 닿지 못했다(no_socket)") }, 1, "감독이 답을 내지 못했다(no_socket)", 2],
+    ["시간 초과", { holds: { ...holds([]), sleepMs: 6_000 } }, 1, "시간 초과이거나 답의 꼴이 다르다", 2],
+    ["복원 전", { status: entryExit(3, "olive admin: 상태 모름: 감독이 복원을 마치지 않았다(restore_not_done)") }, 3, "복원을 마치지 않아", 1],
+    ["옛 감독", { holds: entryExit(64, "usage") }, 1, "판이 다를 수 있다", 2],
+  ];
+  for (const [name, o, code, text, count] of cases) {
+    test(`${name}: 종료 ${code}, exec ${count}번`, async () => {
+      const r = await watch(o);
+      expect([r.code, execs(r).length]).toEqual([code, count]);
+      expect(r.stdout).toContain(text);
+      expect(`${r.stdout}${r.stderr}`).not.toContain("canary-raw");
+    });
+  }
+
+  test("읽던 중에 실패하면 다시 시도하지 않고 1로 끝난다", async () => {
+    const r = await watch({ status: [status(), entryExit(1, "olive admin: 감독에 닿지 못했다")] });
+    expect(r.code).toBe(1);
+    expect(asked(r)).toEqual(["status", "holds", "status"]);
+    expect(r.stdout).toMatch(/멈춘 시각: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} KST/);
+  });
+});
+
+describe("답에 심은 제어 문자", () => {
+  // 제목 변경(OSC 0), 클립보드 쓰기(OSC 52), C1의 OSC(U+009D), 양방향 글자(U+202E).
+  const planted = ["\x1b]0;pwn\x07", "\x1b]52;c;cHdu\x07", "\u009d0;pwn\u009c", "\u202epwn"];
+  const RAW = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+  const good = holds([run({ state: "running" })]);
+  const places: [string, (p: string) => Parameters<typeof rules>[0]][] = [
+    ["실행 ID", (p) => ({ holds: [good, holds([run({ runId: `${A}${p}`, state: "running" })])] })],
+    ["실행기 ID", (p) => ({ holds: [good, holds([run({ executorId: `${EXECUTOR}${p}`, state: "running" })])] })],
+    ["단계", (p) => ({ holds: [good, holds([run({ state: `running${p}` })])] })],
+    ["관측 까닭", (p) => ({ holds: [good, holds([], { slotHolds: [hold({ why: `outside_ledger${p}` })] })] })],
+    ["정지 상태", (p) => ({ holds: good, status: [status(), status({ stop: `none${p}` })] })],
+    ["진입점 stderr", (p) => ({ holds: good, status: [status(), entryExit(1, `olive admin: 감독이 요청을 거절했다(busy${p})`)] })],
+    ["파드 이름", (p) => ({ holds: good, pods: [pods(supPod()), pods(supPod()), pods(supPod({ name: `${POD}${p}` }))] })],
+  ];
+  for (const [name, make] of places) {
+    test(`${name}: 단말에 그대로 나가지 않고 1로 끝난다`, async () => {
+      for (const p of planted) {
+        const r = await watch(make(p));
+        expect([p, r.code]).toEqual([p, 1]);
+        expect(shown(r.stderr)).toContain("  3f9a1c20 diagnosis 도는 중");
+        expect([p, RAW.test(`${r.stdout}${r.stderr}`)]).toEqual([p, false]);
+      }
+    });
+  }
+
+  test("문맥 이름의 양방향 글자는 글자로 바꿔 보인다", async () => {
+    const r = await runCli(["olive", "watch"], rules({ context: { stdout: "home\u202elab\n" } }).map((x) => ({ ...x, argv: x.argv.map((a) => (a === "--context=homelab" ? "--context=home\u202elab" : a)) })));
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain('문맥 "home\\u{202e}lab"');
+    expect(RAW.test(r.stdout)).toBe(false);
+  });
+});

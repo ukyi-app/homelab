@@ -9,7 +9,7 @@
 // 함정: 감독의 "자리 사용 가능"은 감독 장부만 본다. 실행기 저장소에 남은 기록 때문에 실행기가 새 시작을 거절하는 것은 보이지 않는다.
 // 관리 기능이라 이 CLI에만 있다(Discord에서 하지 않는다).
 import { defineCommand, type OliveAdminExit, type OliveAdminWrite, type OliveHoldObservation, type OliveHoldRun, type OliveHolds, type OliveReleaseCall, type OliveSupervisorMissing, type OliveSupervisorTarget, type OliveWorkerPod, type ReadCtx, type Step, type WriteCtx } from "../core/command";
-import { oliveTargets, shellWord, supervisorTarget } from "../core/names";
+import { OLIVE_HOLD_WORD, OLIVE_STATE_WORD, oliveTime as at, oliveWorkerTarget as workerTarget, shellWord, supervisorTarget } from "../core/names";
 import { UsageError, type Result, type Status } from "../core/result";
 
 type Outcome = { status: Status; label: string; headline: string; lines: string[]; next?: string | null };
@@ -71,21 +71,6 @@ const abandonWarning = (run: OliveHoldRun): string[] => [...ABANDON_WARNING, run
 
 const REASON_WORD: Record<string, string> = { no_answer: "실행기가 답하지 않는다", not_known: "실행기가 그 실행을 모른다고 답했다", unstorable: "결과가 왔지만 감독이 보관하지 못한다" };
 
-const STATE_WORD: Record<string, string> = {
-  queued: "자리를 받기 전",
-  preparing: "준비 중",
-  running: "도는 중",
-  stopping: "멈추는 중이고 종료를 확인하지 못함",
-  checking: "종료는 확인됐고 결과를 기다림",
-  ready_result: "결과를 받았고 정리를 기다림",
-  finalized: "끝남",
-  not_started: "시작하지 않음으로 닫힘",
-  failed_stopped: "실패로 끝났고 정리를 기다림",
-  unknown_running: "끝났는지 모름",
-  cleanup_pending: "정리를 기다림",
-};
-const WHY_WORD: Record<string, string> = { outside_ledger: "장부에 없는 실행을 실행기가 쥐고 있었다", ended_in_ledger: "장부에서 끝난 실행의 시작 영수증이 늦게 왔다" };
-
 // 장부의 거절 이름(olive ledger REFUSALS) 가운데 자리 풀기 쓰기가 낼 수 있는 것의 쉬운 말. 목록 밖은 "장부가 거절했다"와 원래 낱말이다.
 const REFUSAL: Record<string, { why: string; next?: string }> = {
   unknown_run: { why: "장부에 그 실행이 없다" },
@@ -139,24 +124,10 @@ const MISSING_WORD: Record<OliveSupervisorMissing["state"], string> = {
   multiple: "감독 파드가 여럿이라 고르지 않았다",
 };
 
-// 감독 시계 epoch ms를 사람이 읽는 시각으로. 홈랩의 시간대(KST)로 적는다.
-// 함정: 안전 정수라도 Date 범위(±8.64e15) 밖이면 toISOString이 던진다. 그런 값(사람이 넣은 --same-pod, 감독이 실은 시각)은 epoch ms 그대로 보인다.
-const at = (ms: number) => {
-  const d = new Date(ms + 9 * 3_600_000);
-  return Number.isNaN(d.getTime()) ? `${ms}(epoch ms, 날짜로 나타낼 수 없음)` : `${d.toISOString().slice(0, 19).replace("T", " ")} KST`;
-};
 // 파드 근거처럼 밀리초까지 대조하는 값은 초 단위 표시만으로는 다른 두 값이 같아 보여 원래 밀리초를 함께 보인다.
 const atMs = (ms: number) => (at(ms).endsWith(" KST") ? `${at(ms)}(${ms})` : at(ms));
 const yesNo = (v: boolean | null) => (v === true ? "예" : v === false ? "아니오" : "모름");
-const short = (id: string) => id.slice(0, 8);
 
-// executor/<역할>/<인스턴스>/<저장소 ID>(olive 계약 principal). 대상 목록의 kind executor 줄과 인스턴스·역할이 같아야 한다.
-function workerTarget(executorId: string): { id: string; namespace: string; deployment: string } | null {
-  const m = /^executor\/([a-z_]+)\/([a-z0-9][a-z0-9-]{0,62})\/[a-z0-9][a-z0-9-]{0,62}$/.exec(executorId);
-  if (m === null || m[1] === "session") return null;
-  const t = oliveTargets().find((x) => x.kind === "executor" && x.id === m[2] && x.role === m[1]);
-  return t === undefined ? null : { id: t.id, namespace: t.namespace, deployment: t.deployment };
-}
 const workerName = (executorId: string) => workerTarget(executorId)?.id ?? "모르는";
 // 확정 멈춤의 실행기는 사람이 장부 실행기 ID 전체로 준다(대상 실행이 holds에 없어 읽을 곳이 없다). 대상 목록 id만으로는 저장소 ID를
 // 알 수 없어(저장소를 비우면 바뀐다) 장부 값을 만들 수 없다. 닫기 결과와 자리 목록 안내가 그 값을 그대로 보인다.
@@ -171,8 +142,8 @@ function replaceSteps(executorId: string, after: number | null, what: "close" | 
 }
 
 // 실행 줄 하나의 안내. 명령 줄(cmd)은 그대로 붙여 쓸 수 있는 꼴이다.
-const runHead = (run: OliveHoldRun) => `실행 ${run.runId}(${workerName(run.executorId)} 실행기): ${STATE_WORD[run.state] ?? run.state}(${run.state})`;
-const holdHead = (hold: OliveHoldObservation) => `점유 관측 ${hold.observation}(${workerName(hold.executorId)} 실행기, 실행 ${hold.runId}): ${WHY_WORD[hold.why] ?? "자리를 막는 관측"}(${hold.why})`;
+const runHead = (run: OliveHoldRun) => `실행 ${run.runId}(${workerName(run.executorId)} 실행기): ${OLIVE_STATE_WORD[run.state] ?? run.state}(${run.state})`;
+const holdHead = (hold: OliveHoldObservation) => `점유 관측 ${hold.observation}(${workerName(hold.executorId)} 실행기, 실행 ${hold.runId}): ${OLIVE_HOLD_WORD[hold.why] ?? "자리를 막는 관측"}(${hold.why})`;
 
 function runGuide(run: OliveHoldRun, verbose: boolean): string[] {
   const head = runHead(run);
