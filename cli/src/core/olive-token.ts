@@ -234,7 +234,9 @@ export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectF
       };
       const ask = async (question: string, mode?: "eof"): Promise<string> => {
         // 물음 앞의 잠금과 infisical 호출은 이벤트 루프를 멈춘다. 그동안 친 글은 터미널에 쌓여, 루프를 돌려 버리지 않으면 이 물음의 답이 된다.
+        // 깨어났을 때 50ms가 이미 지났으면 타이머가 입력보다 먼저 돌아, 한 번 더 돈다.
         await during(Bun.sleep(50));
+        await during(Bun.sleep(1));
         say(question);
         return during(keys.line(mode));
       };
