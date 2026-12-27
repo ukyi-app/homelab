@@ -282,6 +282,77 @@ transforms:
         name: stalled
         tags:
           state: error
+  # 계정 바꾸기를 켠 올리브 감독이 1분마다 구독 계정마다 하나씩 남기는 상태 줄(account_watch)을 지표로 바꾼다. 경보는 vmalert/rules/olive-account.yaml이다.
+  # 줄의 꼴은 ukyi-app/olive 저장소의 src/supervisor/accounts/watch.ts가 정한다. 그쪽 글이 바뀌면 이 지표는 조용히 끊긴다. 아래 식과 칸의 이름은 tools/ci/alerting.ts가 대조한다.
+  # 계정 이름만은 줄에서 읽어 라벨로 옮긴다. 경보 글이 어느 계정을 풀지 말해야 한다. 대신 별칭의 꼴만 받아 이메일이나 토큰이 든 줄은 통째로 버린다. 이 꼴을 넓히지 않는다.
+  # 120초: 까닭은 olive_watch와 같다. 버린 줄은 다음 1분의 줄이 메운다.
+  # 시험: vector/olive-accounts.test.yaml(ci에서 돌지 않는 까닭과 돌리는 법은 그 파일 머리에 있다).
+  olive_accounts:
+    type: remap
+    inputs: [fields]
+    drop_on_error: true
+    drop_on_abort: true
+    source: |
+      if .namespace != "olive-control" || .container != "supervisor" { abort }
+      at, err = to_unix_timestamp(.timestamp)
+      if err != null || to_unix_timestamp(now()) - at > 120 { abort }
+      line, err = parse_regex(.message, r'^olive supervisor: account_watch account=(?P<account>[a-z0-9][a-z0-9-]{0,31}) locked=(?P<locked>[01]) moved=(?P<moved>[01]) refused_main=(?P<refused_main>[01]) refused_diagnosis=(?P<refused_diagnosis>[01])$')
+      if err != null { abort }
+      . = {"timestamp": .timestamp, "account": line.account, "locked": to_int!(line.locked), "moved": to_int!(line.moved), "refused_main": to_int!(line.refused_main), "refused_diagnosis": to_int!(line.refused_diagnosis)}
+  # 경보 글이 role의 값을 homelab olive account resume 명령의 역할 인자로 그대로 옮긴다. 다른 낱말로 바꾸면 그 명령이 사용법 오류로 끝난다.
+  olive_account_metrics:
+    type: log_to_metric
+    inputs: [olive_accounts]
+    metrics:
+      - type: gauge
+        field: locked
+        namespace: olive_supervisor
+        name: account_locked
+        tags:
+          account: "{{ account }}"
+      - type: gauge
+        field: moved
+        namespace: olive_supervisor
+        name: account_moved
+        tags:
+          account: "{{ account }}"
+      - type: gauge
+        field: refused_main
+        namespace: olive_supervisor
+        name: account_refused
+        tags:
+          account: "{{ account }}"
+          role: main
+      - type: gauge
+        field: refused_diagnosis
+        namespace: olive_supervisor
+        name: account_refused
+        tags:
+          account: "{{ account }}"
+          role: diagnosis
+  # 같은 감독이 1분마다 하나 남기는 본체의 줄(account_watch_main). 본체가 쓸 계정이 하나도 없으면 1이다. 원본 파일과 대조, 시험은 olive_accounts와 같다.
+  # 이 지표가 있다는 것이 곧 계정 바꾸기가 켜졌다는 뜻이다. vmalert/rules/olive-model.yaml의 OliveModelAuthFailed가 그렇게 읽는다.
+  # 계정의 줄과 한 변환에 두지 않는다. log_to_metric은 없는 칸마다 오류를 남긴다.
+  olive_account_main:
+    type: remap
+    inputs: [fields]
+    drop_on_error: true
+    drop_on_abort: true
+    source: |
+      if .namespace != "olive-control" || .container != "supervisor" { abort }
+      at, err = to_unix_timestamp(.timestamp)
+      if err != null || to_unix_timestamp(now()) - at > 120 { abort }
+      line, err = parse_regex(.message, r'^olive supervisor: account_watch_main blocked=(?P<blocked>[01])$')
+      if err != null { abort }
+      . = {"timestamp": .timestamp, "blocked": to_int!(line.blocked)}
+  olive_account_main_metrics:
+    type: log_to_metric
+    inputs: [olive_account_main]
+    metrics:
+      - type: gauge
+        field: blocked
+        namespace: olive_supervisor
+        name: account_main_blocked
 sinks:
   victorialogs:
     type: elasticsearch
@@ -298,7 +369,7 @@ sinks:
       _stream_fields: namespace,pod,container,stream
   metrics:
     type: prometheus_exporter
-    inputs: [internal, olive_metrics, olive_turn_metrics, olive_token_metrics, olive_known_metrics, olive_stall_metrics]
+    inputs: [internal, olive_metrics, olive_turn_metrics, olive_token_metrics, olive_known_metrics, olive_stall_metrics, olive_account_metrics, olive_account_main_metrics]
     address: 0.0.0.0:9598
     # 새 값이 이 시간 동안 없는 지표를 지운다. 지우는 일도 이 간격으로 돌아 감독의 줄이 끊기면 60~120초 뒤에 지표가 사라진다.
     # 줄이 약 61초마다 와서 그 사이에 지표가 잠깐 빠질 수 있지만 경보 규칙의 5분 창이 잇는다. 늘리면 옛 값이 남아 OliveWorkerWatchMissing이 늦는다.
