@@ -476,6 +476,8 @@ export type OliveAccountOutcome =
   | { state: "unknown"; pod: string }
   | OliveAdminExit;
 
+export type OlivePinnedRead = { k8s: KubeRead; olive: OliveRead; node: NodeRead };
+
 export type OliveAdminRead = {
   // 대상 파드와 그 파드의 표시용 argv. exec하지 않는다. 읽지 못하면 던지고, 시간 초과는 ExecTimeout이다.
   target(action: "status"): OliveSupervisorTarget;
@@ -487,7 +489,8 @@ export type OliveAdminRead = {
   workerPod(targetId: string): OliveWorkerPod;
   // kubectl 문맥을 한 번 읽어 모든 kubectl 호출에 그 문맥을 붙인 같은 어댑터. 문맥을 정하지 못하면 null이고 다른 것은 부르지 않았다.
   // kubectl이 없으면 던진다.
-  pin(): { context: string; admin: OliveAdminRead } | null;
+  // read는 같은 문맥을 붙인 클러스터·노드 읽기다(stop verify가 파드 소멸과 노드 대조를 한 클러스터로 묶는다).
+  pin(): { context: string; admin: OliveAdminRead; read: OlivePinnedRead } | null;
 };
 
 // 쓰기 문맥만: kubectl exec는 바꾸는 것이 없어도 쓰기로 판정한다(설계 C.7).
@@ -495,7 +498,7 @@ export type OliveAdminWrite = Omit<OliveAdminRead, "pin"> & {
   // read: 같은 문맥을 붙인 클러스터 읽기(대상별 replicas·자물쇠·파드). 감독 호출과 대상별 읽기를 한 클러스터로 묶을 때 쓴다.
   // write.olive는 homelab olive start의 표식·replicas 쓰기가 같은 문맥으로 가는 길이다.
   // bot은 같은 문맥의 현관(봇) 원장 보기다(status --apply의 접수 줄).
-  pin(): { context: string; admin: OliveAdminWrite; read: { k8s: KubeRead; olive: OliveRead }; write: { olive: OliveWrite }; bot: Pick<BotWrite, "frontStop" | "frontStopSet"> } | null;
+  pin(): { context: string; admin: OliveAdminWrite; read: OlivePinnedRead; write: { olive: OliveWrite }; bot: Pick<BotWrite, "frontStop" | "frontStopSet"> } | null;
   // 파드를 다시 찾아 고정 argv를 한 번 실행한다. 재시도하지 않는다. exec 뒤의 실패(꼴이 다른 출력 포함)는 원문 없이 failed로 돌려준다.
   run(action: "status"): OliveAdminOutcome;
   // 시험 작업 한 줄을 넣는다. 같은 규칙으로 파드를 다시 찾아 한 번 실행하고 재시도하지 않는다.
@@ -538,13 +541,16 @@ export type OliveLedgerRead = {
 export type OliveLedgerWrite = OliveLedgerRead & { run(): OliveLedgerOutcome };
 
 // 이 프로세스가 클러스터 노드 위인지. /etc/machine-id와 Node의 status.nodeInfo.machineID가 하나만 맞아야 node다.
-export type NodeHost = { state: "node"; node: string } | { state: "not-node" } | { state: "unknown"; reason: string };
+// nodes는 그 클러스터의 Node 수다. 둘 이상이면 이 기계만 보고 클러스터 전체를 말할 수 없다.
+export type NodeHost = { state: "node"; node: string; nodes: number } | { state: "not-node" } | { state: "unknown"; reason: string };
 // 파드 UID의 cgroup(kubepods.slice 아래 고정 꼴)의 cgroup.events. absent는 그 경로가 없음, empty는 populated 0.
 export type PodCgroup = "absent" | "empty" | "populated" | "unreadable";
 
 // 컨테이너 런타임 목록(stop verify --deep)은 없다. 이유는 core/node.ts 머리 주석.
 export type NodeRead = {
   host(): NodeHost;
+  // 이 노드에 cgroup 폴더가 있는 모든 파드의 UID(올리브가 아닌 파드도). 못 읽거나 모르는 꼴이 섞였으면 unreadable이다.
+  podUids(): string[] | "unreadable";
   // uid는 소문자 UUID만(아니면 던진다). sudo 없이 읽는다.
   podCgroup(uid: string): PodCgroup;
 };

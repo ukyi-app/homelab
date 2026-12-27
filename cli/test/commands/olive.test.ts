@@ -98,6 +98,9 @@ const frontReport = (result: string, extra: object = {}) => ({ stdout: `${JSON.s
 const ledger = (stop: object): Resp => frontReport("stop_status", { stop });
 const recorded = (generation: number, phase: string) => ledger({ state: "recorded", generation, phase, stopped: phase !== "released" });
 
+// 시험을 돌리는 기계의 machine-id와 같을 수 없는 값이라, 실제 하위 프로세스로 도는 stop verify는 언제나 "노드가 아님"이다.
+const otherNode = json({ items: [{ metadata: { name: "other" }, status: { nodeInfo: { machineID: "f".repeat(32) } } }] });
+
 function world(o: World = {}): Rule[] {
   const pin = `--context=${o.ctx ?? CTX}`;
   const rules: Rule[] = [...(o.extra ?? []), rule(CURRENT, { stdout: `${CTX}\n` })];
@@ -105,6 +108,7 @@ function world(o: World = {}): Rule[] {
   if (o.front !== undefined) rules.push(rule(frontExecAt(pin), o.front));
   // 같은 답을 기본 문맥(plan)과 고정 문맥(--apply) 양쪽에 둔다. 응답 차례(Resp[])는 규칙마다 따로 센다.
   const both = (args: (string | RegExp)[], resp: Resp | Resp[]) => rules.push(kubectlRule(args, resp), kubectlRule([pin, ...args], resp));
+  both(["get", "nodes", "-o", "json"], otherNode);
   for (const t of TARGETS) {
     both(["get", "namespaces", t.ns, "-o", "json"], o.noNs?.includes(t.ns) ? notFound : json({ kind: "Namespace", metadata: { name: t.ns } }));
     both(["-n", t.ns, "get", "deployments.apps", t.dep, "-o", "json"], o.noDep?.includes(t.id) ? notFound : (o.replicas?.[t.id] ?? [depDoc(t, 1), depDoc(t, 0)]));
@@ -170,7 +174,7 @@ describe("plan", () => {
     }
   });
 
-  test("노드 확인, 런타임 대조는 없는 플래그라 사용법 오류이고 아무것도 읽지 않는다", async () => {
+  test("런타임 대조는 없는 플래그라 사용법 오류이고 아무것도 읽지 않는다", async () => {
     for (const args of [["stop", "off", "--deep"], ["stop", "verify", "--deep"], ["stop", "verify", "--uids", UID_A]]) {
       const r = await runCli(["olive", ...args, "--json"], []);
       expect([args, r.code]).toEqual([args, 64]);
@@ -240,12 +244,13 @@ describe("stop status", () => {
 describe("stop verify", () => {
   const held = () => world({ locks: heldLocks(), replicas: zeroed() });
 
-  test("기본 단계를 모두 확인하면 정지됨(노드 미확인)이고 노드 확인이 없다고 말한다", async () => {
+  test("기본 단계를 모두 확인했지만 노드가 아니면 정지됨(노드 미확인)이고, 읽기를 모두 한 문맥으로 한다", async () => {
     const r = await runCli(["olive", "stop", "verify", "--json"], held());
     expect(r.code).toBe(0);
     expectPlanReadOnly(r);
     expect(r.json.body).toContain("정지됨(노드 미확인)");
-    expect(r.json.body).toContain("노드에서의 확인은 이 CLI에 아직 없다");
+    expect(r.json.body).toContain("노드: 보지 않음(이 기계는 이 클러스터의 노드가 아니다)");
+    expect(r.calls.map(line).filter((l) => l !== CURRENT.join(" ") && !l.startsWith(`kubectl ${PIN} `))).toEqual([]);
     expect(r.json.body).toContain(INTAKE_HINT);
     expect(r.json.body).not.toContain("관리 진입점이 아직 없다");
     expect(r.json.body).not.toContain("정지 완료");
@@ -267,11 +272,12 @@ describe("stop verify", () => {
     expect([unread.code, unread.body.includes("확인 실패")]).toEqual([1, true]);
   });
 
-  test("강제 삭제 중인 파드를 보면 1이고 그 파드를 적은 채 노드에서 직접 확인하라고 한다", async () => {
+  test("강제 삭제 중인 파드를 보면 1이고 그 파드를 적은 채 목록에서 사라진 뒤 노드에서 다시 보라고 한다", async () => {
     const r = await runCli(["olive", "stop", "verify", "--json"], world({ locks: heldLocks(), replicas: zeroed(), pods: { "olive-control": [podList(podDoc("olive-control", { forced: true }))] } }));
     expect(r.code).toBe(1);
     expect(r.json.body).toContain(`강제 삭제 중인 파드: olive-control/${SUP_POD}(UID ${UID_A})`);
-    expect(r.json.next).toContain("이 CLI에는 아직 노드에서의 확인이 없다. 노드에서 직접 확인한다");
+    expect(r.json.next).toContain("파드가 목록에서 사라진 뒤 노드에서 다시: homelab olive stop verify");
+    expect(r.json.body).toContain("노드: 보지 않음(Kubernetes에서 정지를 확인한 뒤에만 본다)");
     expect(r.json.body).not.toContain("정지됨");
   });
 

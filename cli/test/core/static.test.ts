@@ -66,8 +66,8 @@ const FS_IMPORTERS: Record<string, Set<string> | "any"> = {
   "core/github.ts": new Set(["existsSync", "readFileSync", "realpathSync"]),
   "core/tools.ts": new Set(["realpathSync"]),
   "core/input.ts": new Set(["readFileSync", "readSync"]),
-  // 노드 정지 확인: /etc/machine-id와 파드 cgroup의 cgroup.events(sudo 없이 읽기).
-  "core/node.ts": new Set(["readFileSync", "statSync"]),
+  // 노드 정지 확인: /etc/machine-id, 파드 cgroup 폴더 목록과 cgroup.events(sudo 없이 읽기).
+  "core/node.ts": new Set(["readFileSync", "readdirSync", "statSync"]),
   "main.ts": new Set(["readSync"]),
 };
 // 어디서도 import하지 않는 모듈(프로세스·네트워크·Bun 내장 API. 실행은 exec.ts의 전역 Bun.spawnSync 하나로만).
@@ -259,9 +259,10 @@ describe("소스 규칙", () => {
     expect(offenders(/["'`]scale["'`]/, ["core/olive.ts"])).toEqual([]);
     // k3s 런처는 crictl을 부르기 전에 호스트의 도구·링크를 바꿀 수 있다(core/node.ts 머리 주석). 읽기 경로가 확인되기 전까지 없다.
     expect(offenders(/["'`](sudo|crictl)["'`]|\/usr\/local\/bin\/(k3s|crictl)/, [])).toEqual([]);
-    // 노드 경로 뿌리를 바꾸는 인자는 시험만 준다(runtime.ts는 기본값으로 부른다).
+    // 노드 경로 뿌리를 바꾸는 인자는 시험만 준다(core는 기본값으로 부른다).
     expect(body(join(SRC, "core", "runtime.ts"))).toContain("nodeRead(readExec)");
-    expect(body(join(SRC, "core", "runtime.ts"))).not.toMatch(/nodeRead\([^)]*,/);
+    expect(body(join(SRC, "core", "olive-admin.ts"))).toContain("nodeRead(readAt)");
+    expect(offenders(/\bnodeRead\([^)]*,/, ["core/node.ts"])).toEqual([]);
   });
 
   test("정적: 명령 파일이 이 어댑터를 문맥으로만 쓰고 외부 명령을 직접 부르지 못한다", () => {
