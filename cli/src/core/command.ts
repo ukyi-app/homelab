@@ -579,8 +579,8 @@ export type OliveTokenRead = {
   length(t: OliveTokenTarget): number | null;
 };
 export type OliveTokenWrite = {
-  // 로그인 주소를 알아보는 데까지만 하는 연습. Infisical을 부르지 않고 주소를 내지 않는다.
-  rehearse(): Promise<{ host: string }>;
+  // 로그인 주소를 알아보는 데까지만 하는 연습. Infisical을 부르지 않고 주소를 내지 않는다. 알아보지 못했으면 던진다.
+  rehearse(): Promise<void>;
   // 사람과 물음을 주고받으며 발급하고, 한 번 써 본 뒤 빈 자리에 넣는다.
   issue(t: OliveTokenTarget): Promise<{ length: number }>;
 };

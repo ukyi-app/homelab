@@ -3,7 +3,7 @@ import { appendFileSync, chmodSync, mkdirSync, readFileSync, readdirSync, rename
 import { dirname, join } from "node:path";
 
 const [cfgPath, ...argv] = process.argv.slice(2);
-const cfg = JSON.parse(readFileSync(cfgPath!, "utf8")) as { token: string; shape: string; code?: string; probe?: string[]; log: string; self: string };
+const cfg = JSON.parse(readFileSync(cfgPath!, "utf8")) as { token: string; shape: string; url: string; code?: string; probe?: string[]; log: string; self: string };
 const T = cfg.token;
 const HEAD = " ✓ Long-lived authentication token created successfully!\r\n\r\n Your OAuth token (valid for 1 year):\r\n\r\n";
 const TAIL = "\r\n\r\n Store this token securely. You won't be able to see it again.\r\n";
@@ -49,10 +49,11 @@ process.stdin.on("data", (d) => {
   got += d.toString();
   note(`typed ${d.length}`);
 });
-w("\x1b[?2004h\x1b[?25l Opening browser to sign in…\r\n");
+// 주소까지의 글과 줄의 차례는 claude 2.1.358의 화면을 따른다.
+w("\x1b[?2004h\x1b[?25lWelcome to Claude Code v2.1.358\r\n\r\n   ▐▛███▜▌\r\n  ▝▜█████▛▘\r\n    ▘▘ ▝▝\r\n\r\n This will guide you through long-lived (1-year) auth token setup for your Claude account. Claude subscription required.\r\n\r\n");
 if (cfg.shape === "noUrl") await Bun.sleep(60_000);
 if (cfg.shape === "otherHost") {
-  w(" https://claude.ai.example.invalid/oauth/authorize?code=true&client_id=fake&state=fakestate\r\n");
+  w(`${cfg.url.replace("claude.ai", "claude.ai.example.invalid")}\r\n`);
   await Bun.sleep(60_000);
 }
 if (cfg.shape === "tokenEarly") w(frame(` ${T}`));
@@ -64,7 +65,7 @@ if (cfg.shape === "locked") {
   writeFileSync(join(config, "locked", "x"), "");
   chmodSync(join(config, "locked"), 0o500);
 }
-const LOGIN = " Browser didn't open? Use the url below to sign in:\r\n\r\n https://claude.ai/oauth/authorize?code=true&client_id=fake&state=fakestate\r\n\r\n Paste code here if prompted > ";
+const LOGIN = ` Browser didn't open? Use the URL below to sign in (c to copy)\r\n${cfg.url}\r\n\r\n Paste code here if prompted > `;
 // 발급이 끝났다는 안내까지만 오고 값은 오지 않는다.
 if (cfg.shape === "announced") w(`${LOGIN}\r\n${HEAD}`);
 else if (cfg.shape === "announcedErased") w(`${LOGIN}\r\n ✓ Long-lived\x1b[1Cauthentication\x1b[1Ctoken\x1b[1Ccreated\x1b[2J\x1b[H`);

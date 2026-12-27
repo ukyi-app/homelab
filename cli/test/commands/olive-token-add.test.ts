@@ -8,8 +8,8 @@ import { OLIVE_MASKED_ALIAS, OLIVE_TOKEN_ALIAS } from "../../src/core/names";
 import { TOKEN_EXIT, oliveTokenWrite } from "../../src/core/olive-token";
 import { OutputBlocked, render, writeStderr, writeStdout } from "../../src/core/output";
 import { armTokenGate, resetTrackedForTests, watchToken } from "../../src/core/secret";
-import { safeLoginUrl } from "../../src/core/token-screen";
-import { CLEAN, CLEARED, CODE, FOLDER, OTHER, PROD_ID, SLOT, START, TOKEN, VM_ID, YES, calls, kit, leaked, logged, marks, notes, play, puts, read, residue, running, value } from "../fixtures/olive-token/kit";
+import { Screen, safeLoginUrl } from "../../src/core/token-screen";
+import { CLEAN, CLEARED, CODE, FOLDER, LOGIN_CODE, LONG_URL, OTHER, PROD_ID, SLOT, START, TOKEN, URL_LINE, VM_ID, YES, calls, kit, leaked, logged, marks, notes, play, puts, read, residue, running, value } from "../fixtures/olive-token/kit";
 import { FAKE_PROJECT, expectPlanReadOnly, infisicalList, infisicalSession, rule, runCli } from "../harness";
 
 const REPO = join(import.meta.dir, "..", "..", "..");
@@ -17,7 +17,6 @@ const LIMIT = 120_000;
 const ISSUE = ["claude-second", "--apply"];
 const REHEARSE = ["claude-second", "--rehearse", "--apply"];
 const setupTokens = (k: Parameters<typeof calls>[0]) => calls(k, 'claude ["setup-token"]').length;
-const URL_LINE = "https://claude.ai/oauth/authorize?code=true&client_id=fake&state=fakestate";
 
 describe("계획", () => {
   const folders = (names: string[], project = FAKE_PROJECT, env = "prod") => rule(argvFor.folders(project, "/bot-accounts", env), { stdout: JSON.stringify(names.map((folderName) => ({ folderName }))) });
@@ -129,14 +128,32 @@ test("출력 관문은 토큰의 머리나 조각이 섞인 글을 통째로 버
   }
 });
 
-test("로그인 주소는 정한 호스트의 https만 받는다", () => {
+test("이름 있는 주소는 호스트와 길이 정한 짝일 때만 받는다", () => {
   const q = "?client_id=a&state=b";
-  for (const host of ["claude.ai", "claude.com", "anthropic.com", "console.anthropic.com"]) expect(safeLoginUrl(`https://${host}/oauth/authorize${q}`)).toBe(`https://${host}/oauth/authorize${q}`);
+  for (const at of ["claude.ai/oauth/authorize", "claude.com/cai/oauth/authorize"]) expect(safeLoginUrl(`https://${at}${q}`)).toBe(`https://${at}${q}`);
+  for (const at of ["claude.com/oauth/authorize", "claude.ai/cai/oauth/authorize", "www.claude.ai/oauth/authorize", "console.anthropic.com/oauth/authorize", "claude.ai/x/oauth/authorize"]) expect([at, safeLoginUrl(`https://${at}${q}`)]).toEqual([at, null]);
   for (const bad of [`http://claude.ai/oauth/authorize${q}`, `https://claude.ai.example.invalid/oauth/authorize${q}`, `https://notclaude.ai/oauth/authorize${q}`, `https://claude.ai@example.invalid/oauth/authorize${q}`, `https://u:p@claude.ai/oauth/authorize${q}`, `https://claude.ai:8443/oauth/authorize${q}`, `https://claude.ai/other${q}`, "https://claude.ai/oauth/authorize?client_id=a", `https://claude.ai/oauth/authorize${q}&x=${["sk", "ant", "x"].join("-")}`, "claude.ai"]) expect([bad, safeLoginUrl(bad)]).toEqual([bad, null]);
 });
 
+test("이름 없는 주소는 물음표 뒤가 43자일 때만 화면의 글 그대로 받는다", () => {
+  const seen = (url: string, cols = 1_000) => {
+    const screen = new Screen(cols, 50);
+    screen.feed(` Use the URL below to sign in (c to copy)\r\n${url}\r\n\r\n Paste code here if prompted > `);
+    return screen.loginUrl();
+  };
+  const at = "https://claude.ai/oauth/authorize?";
+  expect(LOGIN_CODE.length).toBe(43);
+  expect(seen(URL_LINE)).toBe(`${at}${LOGIN_CODE}`);
+  for (const bad of [
+    URL_LINE.slice(0, -1), `${URL_LINE}x`, `${URL_LINE}=`, `${URL_LINE.slice(0, -1)}=`, `${URL_LINE.slice(0, -1)}.`, `${URL_LINE}#x`, `${at}${LOGIN_CODE}&${LOGIN_CODE}`,
+    URL_LINE.replace("https:", "http:"), URL_LINE.replace("claude.ai", "claude.ai.example.invalid"), URL_LINE.replace("claude.ai", "www.claude.ai"), URL_LINE.replace("claude.ai/", "claude.com/cai/"), URL_LINE.replace("/oauth/authorize", "/oauth/other"), URL_LINE.replace("/oauth/authorize", "/x/oauth/authorize"),
+  ]) expect([bad, seen(bad)]).toEqual([bad, null]);
+  // 접힌 주소는 잇지 않는다.
+  expect(seen(URL_LINE, 60)).toBe(null);
+});
+
 describe("화면의 모양", () => {
-  for (const shape of ["one", "bytes", "chunks", "lines", "box", "color", "cursor", "redraw", "erased", "follow", "renamed", "osc", "hang"])
+  for (const shape of ["one", "bytes", "chunks", "lines", "box", "color", "cursor", "redraw", "erased", "follow", "renamed", "osc", "hang", "longUrl"])
     for (const cols of [20, 80])
       test.concurrent(`${shape}, 창 너비 ${cols}: 한 번 발급해 온전한 값을 넣고 조각을 내지 않는다`, async () => {
         const k = kit({ shape });
@@ -144,9 +161,12 @@ describe("화면의 모양", () => {
         expect([r.code, value(k) === TOKEN, setupTokens(k), marks(k)]).toEqual([0, true, 1, ["started", "issued", "stored"]]);
         // 끊기 안내에 쓸 만든 시각과 넣은 시각이 초까지 남는다.
         expect(notes(k).at(-1)).toMatch(/^stored issued=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ stored=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
-        expect(r.screen).toContain(URL_LINE);
+        const url = shape === "longUrl" ? LONG_URL : URL_LINE;
+        expect(r.screen).toContain(`\n${url}\r`);
+        // 물음표 뒤의 값은 그 한 번만 나온다.
+        expect(r.screen.split(url.slice(url.indexOf("?") + 1)).length).toBe(2);
         // 자식의 글은 한 줄도 나오지 않는다.
-        for (const text of ["Opening browser", "Paste code", "OAuth token", "열쇠"]) expect([text, r.screen.includes(text)]).toEqual([text, false]);
+        for (const text of ["Welcome to", "This will guide", "Browser didn't open", "Paste code", "OAuth token", "열쇠"]) expect([text, r.screen.includes(text)]).toEqual([text, false]);
         expect(residue(k, r)).toEqual(CLEAN);
       }, LIMIT);
 });
@@ -272,7 +292,7 @@ describe("알아보지 못하거나 끊기면 아무것도 내지 않고 멈춘�
     test.concurrent(`로그인 주소를 알아보지 못함(${shape}): 36, 다시 해도 된다`, async () => {
       const k = kit({ shape, urlMs: 4_000 });
       const r = await play(k, ISSUE);
-      expect([r.code, marks(k), r.screen.includes("https://")]).toEqual([36, ["started", "none"], false]);
+      expect([r.code, marks(k), r.screen.includes("https://"), r.screen.includes(LOGIN_CODE.slice(0, 10))]).toEqual([36, ["started", "none"], false, false]);
       expect(residue(k, r)).toEqual(CLEAN);
     }, LIMIT);
 });
@@ -479,30 +499,37 @@ describe("넣지 않고 멈춘다", () => {
   }, LIMIT);
 
   // 한 창이 다른 창을 기다리므로 함께 도는 수를 나눠 쓰는 시험들과 섞지 않는다.
-  test("--checked로 먼저 띄워 둔 창이 있는 사이 다른 창이 토큰을 받고 멈춤: 그 기록을 보여 주고, 확인이 없으면 다시 발급하지 않고 40", async () => {
+  for (const early of [false, true]) test(`--checked로 먼저 띄워 둔 창이 있는 사이 다른 창이 토큰을 받고 멈춤${early ? ", 물음이 나오기 전에 y를 미리 침" : ""}: 그 기록을 보여 주고, 확인이 없으면 다시 발급하지 않고 40`, async () => {
     const k = kit({ note: "started 2026-01-01T00:00:00Z", probe: ["slow"] });
     const { HOMELAB_INFISICAL_PROJECT_ID: _, ...noId } = k.env;
     let first: ReturnType<typeof play> | undefined;
+    let typed = false;
     const second = await play({ ...k, env: noId }, [...ISSUE, "--checked"], 80, [START, [CLEARED[0], "\r"], YES], (screen, p) => {
+      // 이 줄과 물음 사이에 잠금과 infisical 호출이 이벤트 루프를 멈춘 채 돈다.
+      if (early && !typed && screen.includes("1/1 olive-token")) {
+        typed = true;
+        p.terminal?.write("y\r");
+      }
       if (first || !screen.includes("project ID: ")) return;
       first = play(k, [...ISSUE, "--checked"], 80, [START, CLEARED, ["답이 오는지", "\x03"], ["한 번 더 누르세요", "\x03"]]);
       void first.then(() => p.terminal?.write(`${PROD_ID}\r`));
     });
     const stopped = await first!;
     expect([setupTokens(k), stopped.code, second.code, marks(k)]).toEqual([1, 20, 40, ["started", "issued"]]);
+    expect(typed).toBe(early);
     expect([second.screen.includes("토큰을 받았다(issued)"), second.screen.includes("발급을 시작했다(started)")]).toEqual([true, false]);
     expect(residue(k, stopped, second)).toEqual(CLEAN);
   }, LIMIT);
 });
 
 describe("연습", () => {
-  test.concurrent("주소를 알아보면 호스트만 말하고 끝낸다. 주소를 내지 않고, 자식에게 치지 않고, Infisical을 부르지 않는다", async () => {
+  test.concurrent("주소를 알아보면 그 사실만 말하고 끝낸다. 주소와 호스트를 내지 않고, 자식에게 치지 않고, Infisical을 부르지 않는다", async () => {
     // 끝내라는 신호를 듣지 않는 자식과, 자식의 묶음에 있는 프로세스도 끝낸다.
     for (const shape of ["waits", "stubborn", "grandchild"]) {
       const k = kit({ shape });
       const r = await play(k, REHEARSE);
-      expect([shape, r.code, r.screen.includes("호스트 claude.ai"), r.screen.includes("이 명령이 띄운 claude는 끝났습니다. 그 claude가 따로 띄운 프로세스까지는 보지 않습니다."), r.screen.includes("임시 폴더는 지웠습니다.")]).toEqual([shape, 0, true, true, true]);
-      for (const part of ["https://", "client_id", "fakestate"]) expect([shape, part, r.screen.includes(part)]).toEqual([shape, part, false]);
+      expect([shape, r.code, r.screen.includes("주소를 알아봤습니다."), r.screen.includes("이 명령이 띄운 claude는 끝났습니다. 그 claude가 따로 띄운 프로세스까지는 보지 않습니다."), r.screen.includes("임시 폴더는 지웠습니다.")]).toEqual([shape, 0, true, true, true]);
+      for (const part of ["https://", "claude.ai", LOGIN_CODE.slice(0, 10)]) expect([shape, part, r.screen.includes(part)]).toEqual([shape, part, false]);
       expect([shape, calls(k, "infisical"), calls(k, "typed")]).toEqual([shape, [], []]);
       if (shape === "grandchild") expect([logged(k, shape) > 0, running(logged(k, shape))]).toEqual([true, false]);
       expect(residue(k, r)).toEqual(CLEAN);
@@ -513,7 +540,7 @@ describe("연습", () => {
     test.concurrent(`주소를 알아보지 못함(${shape}): 36`, async () => {
       const k = kit({ shape, urlMs: 4_000 });
       const r = await play(k, REHEARSE);
-      expect([r.code, r.screen.includes("https://"), calls(k, "infisical")]).toEqual([36, false, []]);
+      expect([r.code, r.screen.includes("https://"), r.screen.includes(LOGIN_CODE.slice(0, 10)), calls(k, "infisical")]).toEqual([36, false, false, []]);
       expect(residue(k, r)).toEqual(CLEAN);
     }, LIMIT);
 

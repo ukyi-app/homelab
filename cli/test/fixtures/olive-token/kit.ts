@@ -9,6 +9,11 @@ const MAIN = join(import.meta.dir, "..", "..", "..", "src", "main.ts");
 export const TOKEN = ["sk", "ant", "oat01", "FAKE".repeat(24).slice(0, 95)].join("-");
 export const OTHER = ["sk", "ant", "oat01", "OTHR".repeat(24).slice(0, 90)].join("-");
 export const CODE = "fakecode-1234#fakestate";
+// claude 2.1.358이 낸 주소의 꼴: 물음표 뒤에 이름과 = 없이 43자 하나.
+export const LOGIN_CODE = "fake-login_".repeat(4).slice(0, 43);
+export const URL_LINE = `https://claude.ai/oauth/authorize?${LOGIN_CODE}`;
+// 이름이 있는 꼴. 어느 꼴이 나올지는 claude가 정하므로 둘 다 받는다.
+export const LONG_URL = "https://claude.ai/oauth/authorize?code=true&client_id=fake&state=fakestate";
 export const PROD_ID = "00000000-0000-4000-8000-000000000000";
 export const VM_ID = "00000000-0000-4000-8000-000000000001";
 export const FOLDER = "/bot-accounts/claude-second";
@@ -40,7 +45,7 @@ export function kit(s: Setup = {}): Kit {
   const at = `${PROD_ID} prod ${FOLDER}/`;
   const values = { ...(s.note ? { [`${at}TOKEN_ISSUE`]: s.note } : {}), ...(s.value ? { [`${at}CLAUDE_CODE_OAUTH_TOKEN`]: s.value } : {}) };
   writeFileSync(storeFile, JSON.stringify({ folders: s.folder || s.note || s.value ? ["claude-olive", "claude-second"] : ["claude-olive"], values, notes: [], puts: 0 }));
-  writeFileSync(join(dir, "claude.json"), JSON.stringify({ token: s.token ?? TOKEN, shape: s.shape ?? "one", code: s.code, probe: s.probe, log, self: join(bin, "claude") }));
+  writeFileSync(join(dir, "claude.json"), JSON.stringify({ token: s.token ?? TOKEN, shape: s.shape ?? "one", url: s.shape === "longUrl" ? LONG_URL : URL_LINE, code: s.code, probe: s.probe, log, self: join(bin, "claude") }));
   writeFileSync(join(dir, "infisical.json"), JSON.stringify({ log, store: storeFile, session: s.session, putFails: s.putFails, noteFails: s.noteFails, race: s.race, noteLost: s.noteLost, foreignNote: s.foreignNote, together: s.together }));
   symlinkSync(Bun.which("flock")!, join(bin, "flock"));
   for (const name of ["claude", "infisical"]) {

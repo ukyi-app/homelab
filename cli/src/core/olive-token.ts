@@ -170,25 +170,23 @@ export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectF
     async rehearse() {
       o.alive();
       const { dir, claude } = open();
-      let url: string | null = null;
+      let found = false;
       const w = watch(claude, () => {});
       const started = Date.now();
-      while (url === null && !w.screen.mayExist() && !w.broken() && Date.now() - started < o.urlMs) {
+      while (!found && !w.screen.mayExist() && !w.broken() && Date.now() - started < o.urlMs) {
         await Bun.sleep(50);
         if (w.quiet() < DRAWN_MS) continue;
-        url = w.screen.loginUrl();
+        found = w.screen.loginUrl() !== null;
         if (w.child.ended()) break;
       }
       const gone = await w.child.end();
       const folderLeft = !removeTempDir(dir);
-      const host = url === null ? null : new URL(url).hostname;
       if (gone) say("이 명령이 띄운 claude는 끝났습니다. 그 claude가 따로 띄운 프로세스까지는 보지 않습니다.");
       if (!folderLeft) say("임시 폴더는 지웠습니다.");
       if (w.screen.mayExist()) throw new StopError(`연습 중에 ${w.screen.headShown() ? "토큰 꼴이" : "토큰이 발급됐다는 안내가"} 화면에 보였다. 값은 내지 않았다`, `진짜 발급을 하지 않고 ${REPORT}`, TOKEN_EXIT.rehearseToken);
       if (!gone || folderLeft) throw new StopError([gone ? "" : "띄운 claude를 끝내지 못했다", folderLeft ? `임시 폴더(${dir})를 지우지 못했다` : ""].filter(Boolean).join(". "), `남은 것을 치우고 ${REPORT}`, TOKEN_EXIT.rehearseLeft);
-      if (host === null) throw new StopError("로그인 주소를 알아보지 못했다. 진짜 발급도 여기서 멈춘다", `진짜 발급을 하지 않고 ${REPORT}`, TOKEN_EXIT.screen);
-      say(`주소를 알아봤습니다(호스트 ${host}). 주소는 내지 않습니다. 로그인하지 않아 토큰은 생기지 않았습니다.`);
-      return { host };
+      if (!found) throw new StopError("로그인 주소를 알아보지 못했다. 진짜 발급도 여기서 멈춘다", `진짜 발급을 하지 않고 ${REPORT}`, TOKEN_EXIT.screen);
+      say("주소를 알아봤습니다. 주소는 내지 않습니다. 로그인하지 않아 토큰은 생기지 않았습니다.");
     },
 
     async issue(t) {
@@ -234,7 +232,9 @@ export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectF
         if (r === null) throw stopped();
         return r.value;
       };
-      const ask = (question: string, mode?: "eof"): Promise<string> => {
+      const ask = async (question: string, mode?: "eof"): Promise<string> => {
+        // 물음 앞의 잠금과 infisical 호출은 이벤트 루프를 멈춘다. 그동안 친 글은 터미널에 쌓여, 루프를 돌려 버리지 않으면 이 물음의 답이 된다.
+        await during(Bun.sleep(50));
         say(question);
         return during(keys.line(mode));
       };

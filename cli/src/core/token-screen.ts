@@ -222,7 +222,10 @@ export class Screen {
   }
 }
 
-// 사람에게 보여 줄 수 있는 유일한 자식 글이다. 주소로 풀어 확인한 값을 그대로 낸다.
+const LOGIN_PLACE = "https://claude.ai/oauth/authorize";
+const LONG_PLACES = [LOGIN_PLACE, "https://claude.com/cai/oauth/authorize"];
+
+// 사람에게 보여 줄 수 있는 유일한 자식 글이다. 물음표 뒤의 값도 비밀이라 발급 때 한 번 보여 주는 것 말고는 어디에도 내지 않는다.
 export function safeLoginUrl(raw: string): string | null {
   let u: URL;
   try {
@@ -230,8 +233,9 @@ export function safeLoginUrl(raw: string): string | null {
   } catch {
     return null;
   }
-  const host = /(^|\.)(claude\.ai|claude\.com|anthropic\.com)$/.test(u.hostname);
-  if (u.protocol !== "https:" || !host || u.port || u.username || u.password || !u.pathname.endsWith("/oauth/authorize")) return null;
+  // claude 2.1.358이 내는 꼴: 물음표 뒤가 이름과 = 없이 43자 하나다. 길이가 다르면 덜 그려졌거나 모르는 주소다.
+  if (/^\?[A-Za-z0-9_-]{43}$/.test(u.search) && raw === `${LOGIN_PLACE}${u.search}`) return raw.includes(TOKEN_HEAD) ? null : raw;
+  if (!LONG_PLACES.includes(`${u.origin}${u.pathname}`) || u.username || u.password) return null;
   // state가 마지막에 올 때 덜 그려진 주소를 내지 않게 둘 다 있어야 한다.
   if (!u.searchParams.get("client_id") || !u.searchParams.get("state")) return null;
   try {
