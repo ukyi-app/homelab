@@ -829,9 +829,9 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 
 **시작 알림의 목적(13절)을 켰으면** 3번의 PR에서 `replyStartSend: false`, 5번의 PR에서 `replyStartBody: false` 로 둔다. 켠 채면 같은 까닭으로 멈춘다. 먼저 따로 끌 필요는 없다.
 
-1. **정지 [쓰기]:** `homelab olive stop on --apply`(5절). **이때부터 `sandbox` 네임스페이스도 잠긴다**(5절 함정). 4번에서 풀 때까지 봇 작업자가 새로 뜨지 못하므로 1~4번을 이어서 한다. 3번 앞에서 원문이 지워지기를 기다리는 것만 예외다(3번 함정).
+1. **정지 [쓰기]:** `homelab olive stop on --apply`(5절). `frontForget`(9.2)을 켰으면 급하지 않은 한 그 절의 1번을 **정지하기 앞에** 본다. **이때부터 `sandbox` 네임스페이스도 잠긴다**(5절 함정). 4번에서 풀 때까지 봇 작업자가 새로 뜨지 못하므로 1~4번을 이어서 한다. 3번 앞에서 원문이 지워지기를 기다리는 것만 예외다(3번 함정).
 2. **등록표의 세션 줄과 진단 줄을 지운다 [Infisical]:** 2절 되돌리기. 두 자리를 대상 표에서 빼는 M2 되돌림(5번)보다 먼저다([olive-session.md](olive-session.md) 6절 2~3번).
-3. **M3 되돌림 [PR]:** `frontDoor: false`와 공개 키 둘을 비운다(봇 파드 1회 교체). 봇 스위치(9절)도 같은 PR에서 모두 끈다: `frontHistory: false`, `frontInputVersion: 1`. `frontHistoryReplies`나 `alertThreads`를 켰으면 그것도 `false`와 `"off"`로 둔다. `frontForget`을 켰으면 9.2의 1번을 먼저 하고 `false`로 둔다. **하나라도 켠 채면 root 렌더가 멈춘다**(`cluster-check.yaml`). 장부 사본을 켰으면 `ledgerCopy: false`도 이 PR에 넣는다. 사본을 켠 채 신뢰 묶음을 비우면 olive 렌더가 멈추고(`pki.trustBundlePem is required when ledgerCopy.enabled is true`), 켠 채 `enabled`를 끄면 root 렌더가 멈춘다(`cluster-check.yaml` ledgerCopy 검사).
+3. **M3 되돌림 [PR]:** `frontDoor: false`와 공개 키 둘을 비운다(봇 파드 1회 교체). 봇 스위치(9절)도 같은 PR에서 모두 끈다: `frontHistory: false`, `frontInputVersion: 1`. `frontHistoryReplies`나 `alertThreads`를 켰으면 그것도 `false`와 `"off"`로 둔다. `frontForget`을 켰으면 `false`로 둔다(남은 부탁은 1번 앞에서 본다). **하나라도 켠 채면 root 렌더가 멈춘다**(`cluster-check.yaml`). 장부 사본을 켰으면 `ledgerCopy: false`도 이 PR에 넣는다. 사본을 켠 채 신뢰 묶음을 비우면 olive 렌더가 멈추고(`pki.trustBundlePem is required when ledgerCopy.enabled is true`), 켠 채 `enabled`를 끄면 root 렌더가 멈춘다(`cluster-check.yaml` ledgerCopy 검사).
    - `tools/olive-pki/status.sh` `approved_secrets`의 `prod` 목록에서 현관 leaf를 함께 뺀다(장부 사본을 이 PR에서 끄면 사본 leaf도). 남기면 CI `olive-pki status`가 떨어지므로 커밋한 뒤 3.2의 `targets`로 대조한다.
    - **함정: 이 PR 뒤에는 남은 현관 원문을 지워 주는 것이 없다.** 봇 파드에서 원문 볼륨이 떨어져 기한(D-201)이 지나도 호스트 두 폴더에 남는다. **남기지 않으려면 1번의 정지 뒤 169시간을 두고, 5절 "끄기 전"의 확인을 마친 다음 병합한다.** `sandbox` 잠금도 그만큼 길어진다.
    - 사라지는 것: ExternalSecret `app-homelab-bot/olive-front-door-signing-key`·`olive-control/olive-v2-signing-key`, Certificate `app-homelab-bot/olive-front-door`, ConfigMap `olive-link-env`·`olive-link-files`, ClusterSecretStore `infisical-olive-front-door`, CertificateRequestPolicy `olive-tls-front-door`. 사본을 껐으면 ns `olive-ledger-copy`째(CronJob, ExternalSecret `olive-ledger-copy-r2`, Certificate, Store `infisical-olive-ledger-copy`, 규칙 `olive-tls-ledger-copy`).
@@ -1154,9 +1154,9 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
      fetch("http://127.0.0.1:8080/metrics").then((r) => r.text()).then((t) => console.log(t.match(/^homelab_bot_front_forget_pending .*$/m)?.[0] ?? "남은 부탁: 아직 세지 않음"));'
    ```
 
-2. **그 확인 말에 답장으로** 봇을 멘션해 `잊어 줘` 라고 쓴다. `지금부터 안 써요.` 로 시작하는 글이 오고, 다 지우면 `이 봇이 보관하던 원문과 사본은 다 지웠어요.` 로 시작하는 글이 온다. 그 밖의 글이면 잊은 것이 아니다. 글에 적힌 대로 한다.
+2. **그 확인 말에 답장으로** 봇을 멘션해 `잊어 줘` 라고 쓴다. `지금부터 안 써요.` 로 시작하는 글이 오고, 다 지우면 `이 봇이 보관하던 원문과 사본은 다 지웠어요.` 로 시작하는 글이 온다. `이미 잊은 말이에요.` 는 앞서 잊은 말에 다시 부탁한 것이다. 그 밖의 글이면 잊은 것이 아니다. 글에 적힌 대로 한다.
 3. **파일이 사라졌는지:** 같은 명령을 다시 돌린다. 두 폴더의 수가 **똑같이 1씩** 줄고 `homelab_bot_front_forget_pending` 이 0이면 통과다. 첫 글이 사본도 함께 잊는다고 했으면 그 수만큼 더 준다. 값이 없는 것은 0이 아니다. 잠시 뒤 다시 본다. 한 시간마다 도는 정리가 겹치면 더 줄 수 있으니, 봇 로그 `front_forget_erased` 의 `done` 과 견준다.
-4. **새 대화가 모르는지:** 감독 로그에서 세션이 바뀐 것을 본 뒤, 같은 채널에서 봇을 멘션해 `지난번 확인 낱말이 뭐였지?` 라고 묻는다. **낱말을 이 말에 적지 않는다.** 답에 그 낱말이 없으면 통과다.
+4. **새 대화가 모르는지:** 감독 로그에서 세션이 바뀐 것을 본 뒤, 같은 채널에서 봇을 멘션해 `지난번 확인 낱말이 뭐였지?` 라고 묻는다. **낱말을 이 말에 적지 않는다.** **모델의 답이 왔고**(위 "켜기" 5번 표) 거기에 그 낱말이 없으면 통과다. 답하지 못했다는 안내이거나 답이 없으면 확인한 것이 아니다.
 
    ```bash
    logs="$(kubectl -n olive-control logs deploy/supervisor --timestamps)"; grep -E 'session_beat.*(input_forgotten|kind=sent)' <<<"$logs" | tail -5
@@ -1169,8 +1169,8 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 
 ### 9.2 "잊어 줘" 끄기와 되돌리기
 
-1. **남은 부탁이 0인지 먼저 본다(읽기).** 9.1 "켠 뒤 볼 것" 1번의 명령이다. 끄면 지우기와 끝 알림이 멈춘다. 남은 채 껐으면 그 원문은 받은 지 7일이 될 때 정리가 지운다.
-2. **끈다 [PR]:** `frontForget: false` 로 바꾸고, ConfigMap에서 키가 사라진 뒤 봇 파드를 다시 띄운다 [쓰기]. 새 로그에 `front_forget_mode` 가 없어야 한다.
+1. **남은 부탁이 0인지 먼저 본다(읽기).** 9.1 "켠 뒤 볼 것" 1번의 명령이다. 끄면 지우기와 끝 알림이 멈춘다. 남은 채 껐으면 그 원문은 받은 지 7일이 될 때 정리가 지운다. **감독이 정지해 있으면 0이 되지 않을 수 있다**(감독의 확인을 기다린다). 그때는 봇 로그의 마지막 `front_forget_erased` 에서 `left` 가 0이고 그 뒤에 `front_forget_failed` 가 없는지 본다. 그러면 원문은 다 지운 것이다.
+2. **끈다 [PR]:** `frontForget: false` 로 바꾸고, 9.1 "켜기" 2번의 첫 명령이 `잊기=[]` 를 낸 뒤 봇 파드를 다시 띄운다 [쓰기]. 새 파드의 로그에 `gateway_ready` 는 있고 `front_forget_mode` 는 없어야 한다. `front_forget_mode` 는 뜰 때 한 번만 찍히므로, 다시 띄우지 않은 파드에서 안 보인다고 꺼진 것이 아니다.
 
 - **꺼도 남는 것:** 이미 적힌 잊은 말은 계속 막히고, 감독에도 알린다. 잊기를 취소하는 길은 없다. 끈 뒤의 `잊어 줘` 는 보통 말로 올리브에게 간다.
 - **현관(`frontDoor`)을 끌 때도 1번을 먼저 한다.** 현관이 꺼지면 7일 정리도 돌지 않는다(5절 "봇이나 대화를 7일 넘게 꺼 둘 때").
