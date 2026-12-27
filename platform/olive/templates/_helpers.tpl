@@ -256,6 +256,7 @@ src/main/supervisor.ts, src/supervisor/accounts/select.ts switchRefusal) 뜨고�
 {{- $revisions := dict -}}
 {{- $rows := list (dict "name" $s.account.name "enabled" true "methods" (list "subscription")) -}}
 {{- $diagnosable := has $s.account.name $orders.diagnosis -}}
+{{- $readable := has $s.account.name $orders.isolated_reader -}}
 {{- range $s.extraAccounts -}}
 {{- if or (eq .name $s.account.name) (has .name $names) -}}
 {{- fail (printf "supervisor.extraAccounts lists %s twice or repeats supervisor.account.name (the fixed account is always registered and on; list only the others, once each)" .name) -}}
@@ -266,6 +267,9 @@ src/main/supervisor.ts, src/supervisor/accounts/select.ts switchRefusal) 뜨고�
 {{- $rows = append $rows (dict "name" .name "enabled" $enabled "methods" (list "subscription")) -}}
 {{- if and $enabled (has .name $orders.diagnosis) -}}
 {{- $diagnosable = true -}}
+{{- end -}}
+{{- if and $enabled (has .name $orders.isolated_reader) -}}
+{{- $readable = true -}}
 {{- end -}}
 {{- end -}}
 {{- range $seat, $order := $orders -}}
@@ -286,8 +290,12 @@ src/main/supervisor.ts, src/supervisor/accounts/select.ts switchRefusal) 뜨고�
 {{- if ne (first $orders.orchestrator) $s.account.name -}}
 {{- fail (printf "supervisor.accountSwitching needs supervisor.account.name (%s) first in supervisor.accountOrders.orchestrator (now %s): the main session opens on the first account that is not blocked, so it would leave the fixed account as soon as switching is on" $s.account.name (toJson $orders.orchestrator)) -}}
 {{- end -}}
-{{- if and .Values.diagnosis.enabled (not $diagnosable) -}}
+{{- /* 감독은 진단을 껐어도 진단의 차례를 보고, 읽기의 차례는 읽기를 배정할 때만 본다(ukyi-app/olive src/supervisor/runtime/boot.ts). */ -}}
+{{- if not $diagnosable -}}
 {{- fail (printf "supervisor.accountSwitching needs an enabled account in supervisor.accountOrders.diagnosis (now %s, all enabled: false): the supervisor exits 91 with accountSwitching:diagnosis:no_candidate" (toJson $orders.diagnosis)) -}}
+{{- end -}}
+{{- if and (include "olive.reader.assign" .) (not $readable) -}}
+{{- fail (printf "supervisor.accountSwitching needs an enabled account in supervisor.accountOrders.isolated_reader while reader.assign (cluster.olive.readerAssign) is on (now %s, empty or all enabled: false): the supervisor exits 91 with accountSwitching:isolated_reader:no_candidate" (toJson $orders.isolated_reader)) -}}
 {{- end -}}
 {{- end -}}
 {{- $registryOrders := dict "orchestrator" (dict "subscriptions" $orders.orchestrator) "diagnosis" (dict "credits" list "subscriptions" $orders.diagnosis) -}}

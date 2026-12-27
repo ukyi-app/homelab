@@ -147,7 +147,8 @@ supervisor:
   #   accountSwitching이 false면 이 차례는 관리 명령의 목록에 보이기만 하고, 본체와 배정은 위 고정 계정으로 돈다.
   # accountRecord: 모델의 실패와 회복을 계정 상태로 장부에 적는다(감독 env OLIVE_ACCOUNT_RECORD). 계정을 더하지 않아도 켤 수 있다.
   # accountSwitching: 진단의 배정과 본체의 새 세션이 위 차례와 장부의 계정 상태로 고른 계정을 쓴다(감독 env OLIVE_ACCOUNT_SWITCHING). 도는 세션과 진단은 그대로다.
-  #   accountRecord가 꺼졌거나, extraAccounts가 비었거나, 고정 계정이 orchestrator의 맨 앞이 아니거나, 진단을 켰는데 diagnosis에 켜진 계정이 없으면 렌더가 멈춘다.
+  #   accountRecord가 꺼졌거나, extraAccounts가 비었거나, 고정 계정이 orchestrator의 맨 앞이 아니거나, diagnosis에(reader.assign을 켰으면
+  #   isolated_reader에도) 켜진 계정이 없으면 렌더가 멈춘다. diagnosis는 진단을 껐어도 본다.
   #   함정: 감독은 추가 과금(usage credits)이 켜진 구독을 가려내지 못한다. 넘어간 계정이 한도 뒤에도 돈을 내며 돌 수 있어, orchestrator의 계정 모두에서
   #   꺼진 것을 사람이 먼저 본다. 이미지가 이 env를 읽는지도 렌더는 모른다. 켜고 끄는 차례는 docs/runbooks-public/olive-prod.md 11.4다.
   extraAccounts: []

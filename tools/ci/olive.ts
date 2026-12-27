@@ -1515,7 +1515,8 @@ function extraAccountTests(base: OliveInput): string[] {
   // 계정 바꾸기를 켰을 때만 막는 차례. 끈 채로는 선다.
   const bodyFirst = { extraAccounts: [second], accountOrders: { ...orders, orchestrator: ["ci-second", "ci-account"] }, accountRecord: true };
   const diagnosisOff = { extraAccounts: [{ ...second, enabled: false }], accountOrders: { ...orders, diagnosis: ["ci-second"] }, accountRecord: true };
-  for (const [name, over] of Object.entries({ bodyFirst, diagnosisOff })) {
+  const readerIdle = { extraAccounts: [{ ...extraAccounts[0], enabled: false }], accountOrders: { ...orders, isolated_reader: ["ci-reader-account"] }, accountRecord: true };
+  for (const [name, over] of Object.entries({ bodyFirst, diagnosisOff, readerIdle })) {
     const r = chart(`unswitched-${name}`, { supervisor: over });
     if (!r.ok) bad.push(`${name}: 계정 바꾸기를 끈 차트 렌더가 멈췄다: ${r.out.trim().slice(0, 400)}`);
   }
@@ -1542,10 +1543,16 @@ function extraAccountTests(base: OliveInput): string[] {
     ["switching-alone", { accountRecord: true, accountSwitching: true }, "supervisor.accountSwitching needs supervisor.extraAccounts"],
     ["switching-body-first", { ...bodyFirst, accountSwitching: true }, 'supervisor.accountSwitching needs supervisor.account.name (ci-account) first in supervisor.accountOrders.orchestrator (now ["ci-second","ci-account"])'],
     ["switching-no-diagnosis", { ...diagnosisOff, accountSwitching: true }, 'supervisor.accountSwitching needs an enabled account in supervisor.accountOrders.diagnosis (now ["ci-second"]'],
+    ["switching-no-reader", { ...readerIdle, accountSwitching: true }, 'supervisor.accountSwitching needs an enabled account in supervisor.accountOrders.isolated_reader while reader.assign (cluster.olive.readerAssign) is on (now ["ci-reader-account"]'],
   ] as [string, Record<string, unknown>, string][]) {
     const r = chart(name, { supervisor: over });
     if (r.ok || !r.out.includes(match)) bad.push(`${name}: 차트 렌더가 "${match}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 400)}`);
   }
+  // 진단을 꺼도 감독은 진단의 차례를 본다. 읽기는 진단에 기대므로 함께 끈다.
+  const noDiagnosis = { diagnosis: { enabled: false }, reader: { enabled: false, assign: false } };
+  const [idle, refused] = [false, true].map((accountSwitching) => chart(`no-diagnosis-${accountSwitching}`, { ...noDiagnosis, supervisor: { ...diagnosisOff, accountSwitching } }));
+  if (!idle.ok) bad.push(`진단과 계정 바꾸기를 끈 차트 렌더가 멈췄다: ${idle.out.trim().slice(0, 400)}`);
+  if (refused.ok || !refused.out.includes("supervisor.accountSwitching needs an enabled account in supervisor.accountOrders.diagnosis")) bad.push(`진단을 끄고 계정 바꾸기를 켠 차트 렌더가 진단의 차례로 멈추지 않았다: ${refused.ok ? "렌더됨" : refused.out.trim().slice(0, 400)}`);
   const readerOff = chart("reader-off", { supervisor, reader: { enabled: false, assign: false } });
   if (readerOff.ok || !readerOff.out.includes("(reader.enabled false)")) bad.push(`읽기를 끄고 격리 읽기의 차례를 남긴 렌더가 멈추지 않았다: ${readerOff.ok ? "렌더됨" : readerOff.out.trim().slice(0, 400)}`);
 
@@ -3041,7 +3048,8 @@ const OLIVE_SWITCHES: Record<string, { off: unknown; needs: string[] }> = {
   pullReviewAssign: { off: false, needs: ["pullReview"] },
   pullReviewBodyTools: { off: false, needs: ["pullReviewAssign", "session", "frontDoor"] },
   reader: { off: false, needs: ["pki.enabled", "diagnosis"] },
-  readerAssign: { off: false, needs: ["reader"] },
+  // 읽기의 차례에는 계정 바꾸기를 함께 켰을 때만 기댄다. 표는 모두 켠 값에서 하나씩 끄므로 늘 기대는 것으로 적는다.
+  readerAssign: { off: false, needs: ["reader", "accountOrders.isolated_reader"] },
   readerBodyTools: { off: false, needs: ["readerAssign", "session"] },
   "accountOrders.isolated_reader": { off: [], needs: ["reader"] },
   accountRecord: { off: false, needs: [] },
@@ -6361,7 +6369,8 @@ function reviewSwitchTests(base: OliveInput, targets: Target[], c: string, fill:
   const command = ["/opt/olive/olive-body-init", "/run/olive/relay", "/b", "/opt/claude/claude", "65532"];
   const selfEnv = { OLIVE_REVIEW_ASSIGN_DEADLINE_MS: "1500000", OLIVE_REVIEW_RUN_TOKENS: "1500000" };
   const pullEnv = { OLIVE_PULL_REVIEW_ASSIGN_DEADLINE_MS: "1320000", OLIVE_PULL_REVIEW_RUN_TOKENS: "1600000" };
-  const reader = { workerExecutors: ["diagnosis", "reader"], reader: true, readerAssign: true, readerRunTokens: 200000, readerBodyTools: true };
+  // 계정 바꾸기는 끈다. 값 파일이 켜 두고 읽기의 차례를 비웠으면 읽기를 배정하는 렌더가 멈춘다.
+  const reader = { workerExecutors: ["diagnosis", "reader"], reader: true, readerAssign: true, readerRunTokens: 200000, readerBodyTools: true, accountSwitching: false };
   for (const [name, over, wantCommand, wantEnv, wantInput, cuts] of [
     ["실행기만", {}, [...command, "author"], {}, "bundle", []],
     ["자체 리뷰의 본체 도구까지", { ...self, reviewerBodyTools: true }, [...command, "publish"], selfEnv, "bundle", [["OLIVE_REVIEW_RUN_TOKENS", "publish"]]],
@@ -6667,7 +6676,8 @@ function readerTests(base: OliveInput): string[] {
   const command = ["/opt/olive/olive-body-init", "/run/olive/relay", "/b", "/opt/claude/claude", "65532"];
   for (const c of clusterNames()) {
     if (getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.olive.enabled") !== true) continue;
-    const olive = { workerExecutors: ["diagnosis", "reader"], sessionEgress: true, session: true, reader: true, readerAssign: true, readerRunTokens: 1500000 };
+    // 계정 바꾸기는 끈다. 값 파일이 켜 두고 읽기의 차례를 비웠으면 읽기를 배정하는 렌더가 멈춘다.
+    const olive = { workerExecutors: ["diagnosis", "reader"], sessionEgress: true, session: true, reader: true, readerAssign: true, readerRunTokens: 1500000, accountSwitching: false };
     for (const [name, over, match] of [
       ["no-diagnosis", { author: false, authorBodyTools: false, reviewer: false, diagnosis: false }, "cluster.olive.reader는 cluster.olive.diagnosis와 pki.enabled가 true일 때만 켠다"],
       ["no-executor", { workerExecutors: ["diagnosis"] }, "cluster.olive.reader는 workerExecutors에 reader가 있을 때만 켠다"],
