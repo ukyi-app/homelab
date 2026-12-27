@@ -343,8 +343,8 @@ export type OliveWrite = {
 };
 
 // 올리브 감독 파드의 고정 관리 진입점(D-60). 동작 이름만 넘기고 ns·파드 라벨·컨테이너·진입점은 core 상수다.
-// holds는 자리 풀기(D-149 ④)의 읽기다. 자리 풀기 쓰기 다섯은 동작 이름이 아니라 OliveReleaseCall로만 간다(값의 꼴을 어댑터가 본다).
-export type OliveAdminAction = "status" | "test-job" | "holds";
+// holds는 자리 풀기(D-149 ④)의 읽기, runs는 실행 목록의 읽기다. 자리 풀기 쓰기 다섯은 동작 이름이 아니라 OliveReleaseCall로만 간다(값의 꼴을 어댑터가 본다).
+export type OliveAdminAction = "status" | "test-job" | "holds" | "runs";
 // 시험 작업 넣기의 값 여섯(OLIVE_TEST_JOB_FIELDS). 꼴은 OLIVE_TEST_JOB_VALUE이고 뜻은 감독이 본다.
 export type OliveTestJob = { owner: string; key: string; role: string; purpose: string; sourceRef: string; inputDigest: string };
 // ready만 실행 대상이다. absent는 파드가 없는 것(꺼 둔 정상 상태일 수 있다)이고, 목록이나 소유 객체를 읽지 못한 것은 이 값이 아니라 던진다.
@@ -421,6 +421,16 @@ export type OliveReleaseAnswer = { outcome: "closed" | "abandoned" | "hold_relea
 // unknown: holds는 결과를 읽지 못함, 쓰기는 적혔는지 모름이다. 실행 전 실패(파드를 읽지 못함)는 던진다.
 // holds의 failed는 원격 코드가 확인되지 않은 kubectl 실패뿐이다(꼴이 다른 출력은 unknown).
 export type OliveHoldsOutcome = { state: "reported"; pod: string; holds: OliveHolds } | { state: "no-target"; target: OliveSupervisorMissing } | { state: "unknown"; pod: string | null } | OliveAdminExit | OliveAdminFailed;
+// 실행 목록(olive-runs/v1)의 한 줄. 끝난 까닭은 끝난 상태(finalized, not_started)의 줄에만, 그 줄에는 늘 있다. unknown은 감독의 장부로도 정하지 못한 것이다.
+// 함정: not_started이면서 failed인 줄은 관리자가 닫은 실행이라 돌았을 수 있다(olive README "실행 목록").
+export type OliveRunRole = "session" | "diagnosis" | "isolated_reader" | "code_author" | "pr_review" | "memory_curator";
+export type OliveRunEnd = "completed" | "cancelled" | "deadline" | "failed" | "unknown";
+// changedAt: 그 상태가 된 장부 시각(감독 시계 epoch ms).
+export type OliveRunLine = { runId: string; role: OliveRunRole; executorId: string; state: OliveRunState; changedAt: number; reason: OliveRunEnd | null };
+// 차례는 자리를 쥔 것, 대기, 끝난 것이고 각각 새 것부터다. 배정 전 부탁은 실행 줄이 없어 나오지 않는다. truncated: 뒤의 줄이 빠졌다.
+export type OliveRuns = { runs: OliveRunLine[]; truncated: boolean };
+// 뜻은 OliveHoldsOutcome과 같다. runs를 모르는 옛 감독이면 진입점의 종료 코드 64다.
+export type OliveRunsOutcome = { state: "reported"; pod: string; runs: OliveRuns } | Exclude<OliveHoldsOutcome, { state: "reported" }>;
 export type OliveReleaseOutcome = { state: "released"; pod: string; answer: OliveReleaseAnswer } | { state: "no-target"; target: OliveSupervisorMissing } | { state: "unknown"; pod: string | null } | OliveAdminExit;
 // 작업자 실행기 Deployment가 소유 사슬(파드 → ReplicaSet → Deployment, UID 대조)로 가진 파드 하나. createdAt은 metadata.creationTimestamp를
 // 초 단위로 내린 epoch ms다(실행기가 뜬 시각보다 늦지 않은 값이고 내림은 장부의 거절 쪽이다).
@@ -505,6 +515,8 @@ export type OliveAdminWrite = Omit<OliveAdminRead, "pin"> & {
   testJob(job: OliveTestJob): OliveTestJobOutcome;
   // 자리 목록(holds)을 읽는다. 감독 쪽은 읽기지만 exec라 쓰기 문맥에만 있다.
   holds(): OliveHoldsOutcome;
+  // 실행 목록(runs)을 읽는다. 규칙은 holds와 같다.
+  runs(): OliveRunsOutcome;
   // 자리 풀기 쓰기 하나. 같은 규칙으로 파드를 다시 찾아 한 번 실행하고 재시도하지 않는다.
   release(call: OliveReleaseCall): OliveReleaseOutcome;
   // 계정 명령 하나. 보기도 exec라 쓰기 문맥에만 있다. 같은 규칙으로 파드를 다시 찾아 한 번 실행하고 재시도하지 않는다.

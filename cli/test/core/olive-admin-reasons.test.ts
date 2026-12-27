@@ -35,7 +35,7 @@ const HEADS: ["unreached" | "no-reply" | "unknown", string, string[]][] = [
   ["no-reply", "감독의 답을 받지 못했다", ["timeout", "closed", "too_long", "malformed", "write_failed", "clock"]],
   ["unknown", "감독이 상태를 읽지 못했다", ["restore_not_done", "ledger_unreadable", "stop_unrecorded", "clock_unavailable", "out_of_range", "read_threw", "random_unavailable", "write_unknown"]],
 ];
-const SUBJECTS = ["상태", "시험 작업", "자리 목록", "자리 풀기", "계정"];
+const SUBJECTS = ["상태", "시험 작업", "자리 목록", "실행 목록", "자리 풀기", "계정"];
 
 // 진입점이 낼 수 있는 줄 전부. subject가 null이면 주어 없는 거절이다.
 type Line = { text: string; code: number; subject: string | null; kind: string; word: string };
@@ -50,12 +50,13 @@ describe("다른 명령은 계정의 낱말과 주어를 사유로 읽지 않는
   const commands: [string, (a: ReturnType<typeof admin>) => unknown][] = [
     ["status", (a) => a.run("status")],
     ["holds", (a) => a.holds()],
+    ["runs", (a) => a.runs()],
     ["release", (a) => a.release(RELEASE)],
     ["test-job", (a) => a.testJob(JOB)],
   ];
   for (const [name, call] of commands) {
     test(name, () => {
-      expect(LINES).toHaveLength(111);
+      expect(LINES).toHaveLength(128);
       for (const { text, code, subject, kind, word } of LINES) {
         const foreign = subject === "계정" || (kind === "refused" && ACCOUNT_REFUSED.includes(word));
         expect([text, call(admin(text, code))]).toEqual([text, { state: "exit", pod: POD, code, reason: foreign ? null : { kind, word } }]);

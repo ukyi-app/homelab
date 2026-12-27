@@ -83,8 +83,8 @@ const thrown = (fn: () => unknown): Error => {
 describe("감독 관리 진입점 argv", () => {
   test("argv: ns·컨테이너·진입점이 고정이고 동작은 타입으로 좁힌 값만 들어간다", () => {
     const { ctx, calls } = testCtx("plan", owned(list(pod())));
-    for (const bad of ["queue", "runs", "watch", "account", "diagnosis", "status --all", "--help", "-h", "status\n", "status\nqueue", "", " status", "toString", "__proto__", "constructor", null, undefined, 1, ["status"], { name: "status" }]) {
-      expect(() => ctx.oliveAdmin.target(bad as any)).toThrow("감독 관리 동작은 status, test-job, holds만");
+    for (const bad of ["queue", "run", "watch", "account", "diagnosis", "status --all", "--help", "-h", "status\n", "status\nqueue", "", " status", "toString", "__proto__", "constructor", null, undefined, 1, ["status"], { name: "status" }]) {
+      expect(() => ctx.oliveAdmin.target(bad as any)).toThrow("감독 관리 동작은 status, test-job, holds, runs만");
     }
     expect(calls().calls).toEqual([]);
     expect(ctx.oliveAdmin.target("status")).toEqual({ state: "ready", pod: POD, argv: ["kubectl", "-n", "olive-control", "exec", POD, "-c", "supervisor", "--request-timeout=20s", "--", "bun", "src/main/admin.ts", "status"] });
@@ -536,7 +536,7 @@ describe("쓰기 문맥의 실행", () => {
 
   test("exec: 모르는 동작은 어떤 호출도 하기 전에 거부한다", async () => {
     const { ctx, calls } = testCtx("apply", owned(list(pod())));
-    await expect(applyWith(ctx, (w) => w.oliveAdmin.run("queue" as any))).rejects.toThrow("감독 관리 동작은 status, test-job, holds만");
+    await expect(applyWith(ctx, (w) => w.oliveAdmin.run("queue" as any))).rejects.toThrow("감독 관리 동작은 status, test-job, holds, runs만");
     await expect(applyWith(ctx, (w) => w.oliveAdmin.run("test-job" as any))).rejects.toThrow("감독 관리 동작 run은 status만");
     expect(calls().calls).toEqual([]);
   });
