@@ -2985,8 +2985,150 @@ const FRONT_SWITCHES: Record<string, { env: string; on: string; isOn: (v: unknow
   "frontDoor.alertThreads": { env: "ALERT_THREADS", on: "post", isOn: (v) => v === "post" },
   "frontDoor.inputVersion": { env: "FRONT_INPUT_VERSION", on: "2", isOn: (v) => v === 2 },
 };
-// 클러스터 값에서 봇 스위치를 모두 끈 모양. 현관을 끄는 덧씌우기는 이것도 함께 얹는다. 스위치를 켠 값 파일에서 현관만 끄면 root 렌더가 멈춘다.
-export const FRONT_SWITCHES_OFF = { frontHistory: false, frontHistoryReplies: false, alertThreads: "off", frontInputVersion: 1 };
+// 클러스터 값 cluster.olive에서 켜고 끄는 값마다 끈 모양(off)과 기대는 값(needs)이다. 기대는 값이 꺼진 채 켜져 있으면 root나 올리브 차트의 렌더가 멈춘다. 그래서
+// 값 파일에서 무엇을 끄는 시험용 덧씌우기는 oliveOff로 만든다. 끄는 값만 적으면 거기에 기대는 값을 켜는 PR이 들어오는 날 그 렌더가 멈춰 필수 검사가 막힌다.
+// 규칙의 원천은 platform/root/templates/cluster-check.yaml과 platform/olive/templates/_helpers.tpl이다. 이 표가 그 거절과 갈라지면 oliveOffTests가 실패한다.
+// needs에는 바로 앞의 것만 적는다. 그 앞의 것은 oliveOff가 따라간다.
+const OLIVE_SWITCHES: Record<string, { off: unknown; needs: string[] }> = {
+  enabled: { off: false, needs: [] },
+  "pki.enabled": { off: false, needs: [] },
+  workerExecutors: { off: false, needs: [] },
+  sessionEgress: { off: false, needs: [] },
+  session: { off: false, needs: ["enabled", "pki.enabled", "sessionEgress"] },
+  sessionBody: { off: false, needs: ["session"] },
+  sessionTarget: { off: false, needs: ["sessionBody"] },
+  ledgerCopy: { off: false, needs: ["enabled", "pki.enabled"] },
+  observationRelay: { off: false, needs: ["enabled"] },
+  diagnosis: { off: false, needs: ["observationRelay", "workerExecutors"] },
+  author: { off: false, needs: ["pki.enabled", "diagnosis"] },
+  authorBodyTools: { off: false, needs: ["author", "session"] },
+  reviewer: { off: false, needs: ["author"] },
+  reviewerAssign: { off: false, needs: ["reviewer"] },
+  reviewerBodyTools: { off: false, needs: ["reviewerAssign", "authorBodyTools", "frontDoor"] },
+  pullReview: { off: false, needs: ["reviewer"] },
+  pullReviewAssign: { off: false, needs: ["pullReview"] },
+  pullReviewBodyTools: { off: false, needs: ["pullReviewAssign", "session", "frontDoor"] },
+  reader: { off: false, needs: ["pki.enabled", "diagnosis"] },
+  readerAssign: { off: false, needs: ["reader"] },
+  readerBodyTools: { off: false, needs: ["readerAssign", "session"] },
+  "accountOrders.isolated_reader": { off: [], needs: ["reader"] },
+  frontDoor: { off: false, needs: ["enabled", "pki.enabled"] },
+  frontHistory: { off: false, needs: ["frontDoor"] },
+  frontHistoryReplies: { off: false, needs: ["frontHistory"] },
+  alertThreads: { off: "off", needs: ["frontDoor"] },
+  frontInputVersion: { off: 1, needs: ["frontDoor"] },
+};
+const atPath = (path: string, value: unknown): Record<string, unknown> => path.split(".").reduceRight<unknown>((v, k) => ({ [k]: v }), value) as Record<string, unknown>;
+// names를 끄고 거기에 기대는 값까지 모두 끈 cluster.olive 덧씌우기.
+export function oliveOff(...names: string[]): Record<string, unknown> {
+  const off = new Set(names);
+  // Set은 도는 동안 더한 것도 돈다. 그래서 기대는 값에 다시 기대는 값까지 따라간다.
+  for (const name of off) {
+    if (!Object.hasOwn(OLIVE_SWITCHES, name)) throw new Error(`tools/ci/olive.ts OLIVE_SWITCHES에 없는 값이다: ${name}`);
+    for (const [k, s] of Object.entries(OLIVE_SWITCHES)) if (s.needs.includes(name)) off.add(k);
+  }
+  return [...off].reduce<Record<string, unknown>>((a, k) => mergeValues(a, atPath(k, structuredClone(OLIVE_SWITCHES[k].off))), {});
+}
+// 클러스터 c에서 표의 값을 모두 켠 cluster.olive 덧씌우기. 값 파일의 지금 상태와 상관없이, 켜는 PR이 모두 들어간 뒤의 값 파일을 흉내 낸다.
+// test는 끈다(진단, 실제 현관과 함께 켤 수 없다). accountSwitching은 켤 수 없는 값이라, 운영의 frontHistoryReplies는 허락되지 않은 값이라 켜지 않는다.
+export function oliveAllOn(c: string): Record<string, unknown> {
+  const values = loadValues(readText(`platform/root/values-${c}.yaml`));
+  const readerAccount = getPath(readValues(`${OLIVE_CHART}/values.yaml`), "reader.relay.account") || RENDER_FILL[OLIVE_CHART]["reader.relay.account"];
+  const fixedAccount = getPath(readValues(`${OLIVE_CHART}/values.yaml`), "supervisor.account.name");
+  return {
+    enabled: true,
+    pki: { enabled: true },
+    ...(getPath(values, "cluster.olive.trustBundlePem") ? {} : { trustBundlePem: CI_TRUST_PEM }),
+    extraAccounts: [{ name: "ci-extra-account", revision: "ci-extra-1" }, ...(readerAccount === fixedAccount ? [] : [{ name: readerAccount, revision: "ci-reader-1" }])],
+    accountOrders: { orchestrator: [fixedAccount], diagnosis: [fixedAccount], isolated_reader: [readerAccount] },
+    accountRecord: true,
+    test: { jobs: false, frontDoor: false },
+    workerExecutors: ["diagnosis", "reader"],
+    sessionEgress: true,
+    session: true,
+    sessionBody: true,
+    sessionTarget: true,
+    ledgerCopy: true,
+    observationRelay: true,
+    diagnosis: true,
+    author: true,
+    authorBodyTools: true,
+    reviewer: true,
+    reviewerAssign: true,
+    reviewerRunTokens: 100000,
+    reviewerBodyTools: true,
+    pullReview: true,
+    pullReviewAssign: true,
+    pullReviewRunTokens: 100000,
+    pullReviewBodyTools: true,
+    reader: true,
+    readerAssign: true,
+    readerRunTokens: 200000,
+    readerBodyTools: true,
+    frontDoor: true,
+    ...LIVE_FRONT_DOOR_KEYS,
+    frontHistory: true,
+    ...(c === "vm" ? { frontHistoryReplies: true } : {}),
+    alertThreads: "post",
+    frontInputVersion: 2,
+  };
+}
+// cluster.olive의 최상위 칸 가운데 켜고 끄는 값이 아닌 것과, 위 까닭으로 켜 보지 않는 것. 새 칸은 여기나 OLIVE_SWITCHES에 있어야 한다.
+const OLIVE_PLAIN_KEYS = ["trustBundlePem", "supervisorSigningPublicKeyPem", "frontDoorSigningPublicKeyPem", "supervisorV2SigningPublicKeyPem", "registryEnvironment", "accountRevision", "extraAccounts", "accountRecord", "accountSwitching", "test", "imageDigests", "profileRevisions", "roleImages", "roleProfiles", "ledgerCopyBucket", "reviewerRunTokens", "pullReviewRunTokens", "readerRunTokens"];
+// OLIVE_SWITCHES가 차트의 거절과 같은지. 모두 켠 값에서 하나씩 꺼 root와 올리브 차트를 실제로 렌더한다.
+//   - 하나를 oliveOff로 끈 렌더는 선다. 차트가 새 짝을 거절하기 시작했는데 표에 없으면 여기서 멈춘다.
+//   - 거기서 기대는 값 하나만 다시 켜면 그 값을 대며 멈춘다. 차트가 놓은 짝이 표에 남거나, 실제 값의 틀린 조합을 거절하지 않게 되면 걸린다.
+function oliveOffTests(): string[] {
+  const bad: string[] = [];
+  const dir = tempDir("olive-off");
+  const chartValues = readValues(`${OLIVE_CHART}/values.yaml`);
+  const fill = renderFill()[OLIVE_CHART];
+  for (const c of clusterNames()) {
+    const all = oliveAllOn(c);
+    const file = readValues(`platform/root/values-${c}.yaml`);
+    const known = new Set([...Object.keys(OLIVE_SWITCHES).map((k) => k.split(".")[0]), ...OLIVE_PLAIN_KEYS]);
+    const unknown = Object.keys(getPath(file, "cluster.olive") ?? {}).filter((k) => !known.has(k));
+    if (unknown.length > 0) bad.push(`${c}: cluster.olive의 ${unknown.join("·")}가 OLIVE_SWITCHES에도 OLIVE_PLAIN_KEYS에도 없다. 켜고 끄는 값이면 기대는 값과 함께 OLIVE_SWITCHES에 적는다`);
+    const still = Object.entries(OLIVE_SWITCHES).filter(([k, s]) => !(c !== "vm" && k === "frontHistoryReplies") && (getPath(all, k) === undefined || same(getPath(all, k), s.off))).map(([k]) => k);
+    if (still.length > 0) bad.push(`${c}: oliveAllOn이 ${still.join("·")}를 켜지 않는다`);
+    let n = 0;
+    const render = (olive: Record<string, unknown>) => {
+      const f = join(dir, `${c}-${n++}.json`);
+      writeFileSync(f, JSON.stringify({ cluster: { olive } }));
+      const root = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, f]);
+      const app = root.ok ? parseAll(root.out).find((d: any) => d?.kind === "Application" && d.metadata?.name === "olive") : undefined;
+      if (!root.ok || (!app && getPath(olive, "enabled") === false)) return root;
+      if (!app) return { ok: false, out: "root 렌더에 olive Application이 없다" };
+      const v = join(dir, `${c}-${n++}.json`);
+      writeFileSync(v, JSON.stringify(fillEmpty([chartValues], app.spec.source.helm.valuesObject, fill)));
+      return helmTemplate("olive", OLIVE_CHART, "olive-control", [v]);
+    };
+    const on = render(all);
+    if (!on.ok) {
+      bad.push(`${c}: 모두 켠 값의 렌더가 멈췄다: ${on.out.trim().slice(0, 400)}`);
+      continue;
+    }
+    for (const name of Object.keys(OLIVE_SWITCHES)) {
+      const off = mergeValues(all, oliveOff(name));
+      // 읽기를 끄면 그 실행기는 고정 프로그램(roleProfiles)을 쓴다. 그 칸이 없는 클러스터는 목록에서도 빼야 한다(readerOffBase와 같다).
+      if (off.reader === false && Array.isArray(off.workerExecutors)) off.workerExecutors = off.workerExecutors.filter((id) => id !== "reader");
+      const r = render(off);
+      if (!r.ok) {
+        bad.push(`${c}: 모두 켠 값에서 oliveOff("${name}")로 끈 렌더가 멈췄다. 함께 끌 값이 OLIVE_SWITCHES에 없다: ${r.out.trim().slice(0, 400)}`);
+        continue;
+      }
+      for (const [k, s] of Object.entries(OLIVE_SWITCHES)) {
+        const value = getPath(all, k);
+        if (!s.needs.includes(name) || value === undefined) continue;
+        // 읽기를 다시 켤 때는 그 실행기도 목록에 돌려놓는다. 빠진 채면 root가 실행기가 없다는 까닭으로 멈춰, 지금 보는 짝이 사라져도 드러나지 않는다.
+        const executors = k === "reader" ? { workerExecutors: all.workerExecutors } : {};
+        const back = render(mergeValues(off, { ...executors, ...atPath(k, value) }));
+        if (back.ok || !back.out.includes(k)) bad.push(`${c}: ${name}을 끈 채 ${k}만 켠 값이 ${k}를 대며 멈추지 않았다: ${back.ok ? "렌더됨" : back.out.trim().slice(0, 400)}`);
+      }
+    }
+  }
+  return bad;
+}
 const FRONT_DOOR_ENV_LIKE = /^(olive_link|olive_live_frontdoor$|olive_frontdoor_|olive_v2_signing_key_file$|front_history|alert_threads$|front_input_version$)/i;
 const FRONT_DOOR_DOCS: [string, string][] = [
   ["ConfigMap", FRONT_DOOR_ENV_CM],
@@ -6149,7 +6291,7 @@ function reviewSwitchTests(base: OliveInput, targets: Target[], c: string, fill:
   const olive = { author: true, authorBodyTools: true, reviewer: true, sessionEgress: true, session: true, frontDoor: true, ...LIVE_FRONT_DOOR_KEYS, ...trust };
   const self = { reviewerAssign: true, reviewerRunTokens: 1500000 };
   const pulls = { pullReview: true, pullReviewAssign: true, pullReviewRunTokens: 1600000 };
-  const noFrontDoor = { frontDoor: false, ...FRONT_SWITCHES_OFF };
+  const noFrontDoor = oliveOff("frontDoor");
   for (const [name, over, match] of [
     ["assign-no-reviewer", { ...self, reviewer: false }, "cluster.olive.reviewerAssign는 cluster.olive.reviewer가 true일 때만 켠다"],
     ["no-tokens", { ...self, reviewerRunTokens: "" }, "cluster.olive.reviewerAssign를 켜려면 reviewerRunTokens"],
@@ -6157,16 +6299,16 @@ function reviewSwitchTests(base: OliveInput, targets: Target[], c: string, fill:
     ["short-tokens", { ...self, reviewerRunTokens: 99999 }, "cluster.olive.reviewerRunTokens는 100000 이상이다"],
     ["body-no-assign", { reviewerBodyTools: true }, "cluster.olive.reviewerBodyTools는 cluster.olive.reviewerAssign·authorBodyTools·frontDoor가 모두 true일 때만 켠다(지금 false, true, true)"],
     ["body-no-author-tools", { ...self, authorBodyTools: false, reviewerBodyTools: true }, "authorBodyTools·frontDoor가 모두 true일 때만 켠다(지금 true, false, true)"],
-    ["body-no-front-door", { ...self, reviewerBodyTools: true, ...noFrontDoor }, "authorBodyTools·frontDoor가 모두 true일 때만 켠다(지금 true, true, false)"],
+    ["body-no-front-door", { ...self, ...noFrontDoor, reviewerBodyTools: true }, "authorBodyTools·frontDoor가 모두 true일 때만 켠다(지금 true, true, false)"],
     ["pulls-no-reviewer", { ...pulls, reviewer: false }, "cluster.olive.pullReview는 cluster.olive.reviewer가 true일 때만 켠다"],
     ["pulls-assign-no-pulls", { ...pulls, pullReview: false }, "cluster.olive.pullReviewAssign는 cluster.olive.pullReview가 true일 때만 켠다"],
     ["pulls-no-tokens", { ...pulls, pullReviewRunTokens: "" }, "cluster.olive.pullReviewAssign를 켜려면 pullReviewRunTokens"],
     ["pulls-short-tokens", { ...pulls, pullReviewRunTokens: 99999 }, "cluster.olive.pullReviewRunTokens는 100000 이상이다"],
     ["pulls-body-no-assign", { ...pulls, pullReviewAssign: false, pullReviewBodyTools: true }, "cluster.olive.pullReviewBodyTools는 cluster.olive.pullReviewAssign·session·frontDoor가 모두 true일 때만 켠다(지금 false, true, true)"],
-    ["pulls-body-no-front-door", { ...pulls, pullReviewBodyTools: true, ...noFrontDoor }, "pullReviewAssign·session·frontDoor가 모두 true일 때만 켠다(지금 true, true, false)"],
+    ["pulls-body-no-front-door", { ...pulls, ...noFrontDoor, pullReviewBodyTools: true }, "pullReviewAssign·session·frontDoor가 모두 true일 때만 켠다(지금 true, true, false)"],
   ] as [string, Record<string, unknown>, string][]) {
     const f = join(dir, `root-${c}-switch-${name}.json`);
-    writeFileSync(f, JSON.stringify({ cluster: { olive: { ...REVIEW_SWITCHES_OFF, ...olive, ...over } } }));
+    writeFileSync(f, JSON.stringify({ cluster: { olive: { ...oliveOff("reviewer"), ...olive, ...over } } }));
     const v = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, f]);
     if (v.ok || !v.out.includes(match)) bad.push(`${c} ${name}: root 렌더가 "${match}"로 멈추지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
   }
@@ -6554,7 +6696,7 @@ function readerOffTests(base: OliveInput): string[] {
   const accounts = (isolated_reader: string[]) => ({ extraAccounts: [{ name: "ci-reader-account", revision: "ci-reader-1" }], accountOrders: { orchestrator: ["claude-olive"], diagnosis: ["claude-olive"], isolated_reader } });
   const before = authorOffBase(base, Object.fromEntries(clusterNames().map((c) => [c, { cluster: { olive: accounts([]) } }])));
   if (typeof before === "string") return [`계정을 더 붙인 값 파일에서 시작한 ${before}`];
-  const on = (workerExecutors: unknown): RootOverlay => ({ cluster: { olive: { ...accounts(["ci-reader-account"]), workerExecutors, reader: true, readerAssign: true, readerRunTokens: 200000, readerBodyTools: true, author: true, authorBodyTools: true, reviewer: true, ...Object.fromEntries(Object.keys(REVIEW_SWITCHES_OFF).map((k) => [k, true])), reviewerRunTokens: 100000, pullReviewRunTokens: 100000 } } });
+  const on = (workerExecutors: unknown): RootOverlay => ({ cluster: { olive: { ...accounts(["ci-reader-account"]), workerExecutors, reader: true, readerAssign: true, readerRunTokens: 200000, readerBodyTools: true, author: true, authorBodyTools: true, reviewer: true, ...Object.fromEntries(Object.keys(oliveOff("reviewer")).map((k) => [k, true])), reviewerRunTokens: 100000, pullReviewRunTokens: 100000 } } });
   const off = authorOffBase(base, { prod: on(["diagnosis", "reader"]), vm: on(true) });
   if (typeof off === "string") return [`작성, 리뷰, 읽기를 켠 값 파일에서 시작한 ${off}`];
   for (const variant of [REAL, FORCED]) {
@@ -7215,20 +7357,16 @@ const forcedOptions = (declaring: string[], olive: Record<string, unknown> = {})
 // 시험이 만드는 렌더의 옵션. 작성 실행기를 모든 클러스터에서 끄고 시작한다. 값 파일이 그것을 켜면 진단을 끄는 사례의 렌더가 멈추고(작성의 판은 진단의
 // 판을 따른다) 기대 문서도 값 파일에 따라 달라진다. 켠 모양은 authorTests가 한 클러스터씩 clusterOverlay로 켜서 본다.
 // 실제 검사의 입력(oliveInput)에는 쓰지 않는다. 값 파일이 켠 것을 보지 못한다.
-// 본체의 작성 도구와 리뷰(배정과 본체 도구까지)는 작성 없이 켜지지 않아(platform/root/templates/cluster-check.yaml) 함께 끈다. 값 파일이 켠 채로 작성만 끄면 root 렌더가
-// 멈춘다. 켠 리뷰의 모양은 reviewerTests가 본다. 읽기도 진단 없이 켜지지 않아 같은 까닭으로 끈다. 켠 모양은 readerTests가 본다.
-const REVIEW_SWITCHES_OFF = { reviewerAssign: false, reviewerBodyTools: false, pullReview: false, pullReviewAssign: false, pullReviewBodyTools: false };
-const AUTHOR_OFF = { author: false, authorBodyTools: false, reviewer: false, ...REVIEW_SWITCHES_OFF, reader: false, readerAssign: false, readerBodyTools: false };
+// 작성에 기대는 본체의 작성 도구와 리뷰도 함께 꺼진다. 켠 리뷰의 모양은 reviewerTests가 본다. 읽기도 진단 없이 켜지지 않아 같은 까닭으로 끈다. 켠 모양은 readerTests가 본다.
+const AUTHOR_OFF = oliveOff("author", "reader");
 // 읽기를 끄면 그 실행기는 roleProfiles의 고정 프로그램으로 돌아간다. 그 칸이 없는 클러스터가 목록에 reader를 두면 빈 프로필에서 렌더가 멈추므로 목록에서도 뺀다.
-// 칸이 있는 클러스터(시험 클러스터의 고정 셸)는 그대로 둔다. 격리 읽기의 계정 차례(accountOrders.isolated_reader)는 읽기를 켠 채로만 렌더되므로 함께 비운다.
-// 실제 값의 렌더(oliveInput)는 비우지 않아, 읽기를 끄고 차례를 남긴 값 파일은 거기서 멈춘다. on은 시험용이다: 값 파일 위에 얹어 그 값 파일이 읽기를 켠 것으로 본다.
+// 칸이 있는 클러스터(시험 클러스터의 고정 셸)는 그대로 둔다. 값에 따라 달라져 OLIVE_SWITCHES에 적지 못하는 짝이다. on은 시험용이다: 값 파일 위에 얹어 그 값 파일이 읽기를 켠 것으로 본다.
 function readerOffBase(on: Record<string, RootOverlay> = {}): Record<string, RootOverlay> {
   return Object.fromEntries(clusterNames().map((c) => {
     const olive = getPath(mergeValues(loadValues(readText(`platform/root/values-${c}.yaml`)), on[c] ?? {}), "cluster.olive");
     const ids = olive?.workerExecutors;
     const drop = Array.isArray(ids) && ids.includes("reader") && !olive.roleProfiles?.isolated_reader;
-    const order = olive?.accountOrders?.isolated_reader?.length > 0 ? { accountOrders: { isolated_reader: [] } } : {};
-    return [c, mergeValues(on[c] ?? {}, { cluster: { olive: { ...AUTHOR_OFF, ...order, ...(drop ? { workerExecutors: ids.filter((id) => id !== "reader") } : {}) } } })];
+    return [c, mergeValues(on[c] ?? {}, { cluster: { olive: { ...AUTHOR_OFF, ...(drop ? { workerExecutors: ids.filter((id) => id !== "reader") } : {}) } } })];
   }));
 }
 const authorOffReal = (on?: Record<string, RootOverlay>): RenderOptions => ({ rootOverlay: { cluster: { olive: AUTHOR_OFF } }, clusterBase: readerOffBase(on) });
@@ -8292,7 +8430,7 @@ function testValueTests(base: OliveInput): string[] {
   // vm의 진단은 시험 작업과 함께 켤 수 없어 끈다. 진단을 켠 값 파일은 읽기 실행기의 revision을 진단에 맞춰 두므로, 끈 렌더의 두 역할 revision도
   // 여기서 하나로 맞춘다(다르면 모든 사례가 olive-role-profile에도 걸린다).
   const roleProfiles = { diagnosis: { revision: "ci-profile" }, isolated_reader: { revision: "ci-profile" } };
-  const dbl = renderAll({ ...authorOffOptions(base), clusterOverlay: { prod: { cluster: { olive: { frontDoor: false, ...FRONT_SWITCHES_OFF } } }, vm: { cluster: { olive: { frontDoor: false, ...FRONT_SWITCHES_OFF, diagnosis: false, roleProfiles, test: { jobs: true, frontDoor: true } } } } } });
+  const dbl = renderAll({ ...authorOffOptions(base), clusterOverlay: { prod: { cluster: { olive: oliveOff("frontDoor") } }, vm: { cluster: { olive: { ...oliveOff("frontDoor", "diagnosis"), roleProfiles, test: { jobs: true, frontDoor: true } } } } } });
   if (dbl.violations.length > 0) return [...bad, `vm 대역을 켠 렌더가 실패했다: ${dbl.violations.map(fmt).join("; ")}`];
   const flat = flatInput({ ...base, deployed: { ...base.deployed, [FORCED]: dbl.docs }, keySwitch: renderedKeySwitch(dbl.docs) });
   const isSup = (d: Doc) => d.obj.kind === "Deployment" && nsOf(d) === "olive-control" && d.obj.metadata?.name === "supervisor";
@@ -8430,7 +8568,7 @@ function testValueTests(base: OliveInput): string[] {
   // 차이는 olive Application과 감독 Deployment 둘뿐이고(시험 값이 그 둘에만 닿는다), 운영 렌더는 둘 다 지금 켠 root와 문서 하나까지 같다.
   // 진단은 시험 작업과 함께 켤 수 없어 두 렌더에서 모두 끈다. 값 파일이 어느 쪽을 켜 두었든 같은 두 렌더를 본다.
   const opts = authorOffOptions(base);
-  const vmTest = (jobs: boolean) => renderAll({ ...opts, clusterOverlay: { vm: { cluster: { olive: { diagnosis: false, test: { jobs, frontDoor: false } } } } } });
+  const vmTest = (jobs: boolean) => renderAll({ ...opts, clusterOverlay: { vm: { cluster: { olive: { ...oliveOff("diagnosis"), test: { jobs, frontDoor: false } } } } } });
   const [jobsOn, r] = [vmTest(true), vmTest(false)];
   if (jobsOn.violations.length > 0) return [...bad, `vm 시험 작업을 켠 렌더가 실패했다: ${jobsOn.violations.map(fmt).join("; ")}`];
   const forced = jobsOn.docs;
@@ -8475,7 +8613,7 @@ function testValueTests(base: OliveInput): string[] {
 // 지금 root·켠 root에서 운영의 실제 현관만 끈 입력. 운영 문서를 고치는 사례의 바탕이다. 렌더가 실패하면 그 문구를 준다.
 // 끔을 덧씌우는 이유: 값 파일이 운영을 켠 뒤에는 감독 이름 하나를 고쳐도 현관 짝 위반이 함께 나 기대값이 값 파일에 따라 달라진다.
 function prodFrontDoorOff(base: OliveInput): OliveInput | string {
-  const clusterOverlay = { prod: { cluster: { olive: { frontDoor: false, ...FRONT_SWITCHES_OFF } } } };
+  const clusterOverlay = { prod: { cluster: { olive: oliveOff("frontDoor") } } };
   const real = renderAll({ ...authorOffReal(), clusterOverlay });
   const forced = renderAll({ ...authorOffOptions(base), clusterOverlay });
   const violations = [...real.violations, ...forced.violations];
@@ -8670,7 +8808,7 @@ function frontDoorLinkCases(base: OliveInput, c: string, stage: Record<string, a
   const opts = authorOffOptions(base);
   const overlay = (olive: Record<string, unknown>) => ({ [c]: { cluster: { ...stage, olive: { ...stage.olive, ...olive } } } });
   // 함정: 끔 기준을 켠 root 렌더(FORCED)로 두면 값 파일이 그 클러스터를 켠 날 기준도 켬이 되어 차이가 사라진다. 끔·켬을 덧씌우기로 정한다.
-  const off = renderAll({ ...opts, clusterOverlay: overlay({ frontDoor: false, ...FRONT_SWITCHES_OFF }) });
+  const off = renderAll({ ...opts, clusterOverlay: overlay(oliveOff("frontDoor")) });
   if (off.violations.length > 0) return [`${c} 현관 끔 렌더가 실패했다: ${off.violations.map(fmt).join("; ")}`];
   const r = renderAll({ ...opts, clusterOverlay: overlay({ frontDoor: true, ...LIVE_FRONT_DOOR_KEYS }) });
   if (r.violations.length > 0) return [`${c} 현관 켬 렌더가 실패했다: ${r.violations.map(fmt).join("; ")}`];
@@ -8867,7 +9005,7 @@ function frontSwitchTests(base: OliveInput): string[] {
     const render = (values: Record<string, unknown>) =>
       renderAll({ ...opts, clusterOverlay: { [c]: { cluster: { ...stage, olive: { ...stage.olive, frontDoor: true, ...LIVE_FRONT_DOOR_KEYS, ...values } } } } });
     const replies = c === "vm";
-    const [off, on] = [render(FRONT_SWITCHES_OFF), render({ frontHistory: true, frontHistoryReplies: replies, alertThreads: "post", frontInputVersion: 2 })];
+    const [off, on] = [render({ ...oliveOff("frontDoor"), frontDoor: true }), render({ frontHistory: true, frontHistoryReplies: replies, alertThreads: "post", frontInputVersion: 2 })];
     const failed = [...off.violations, ...on.violations].map(fmt);
     if (failed.length > 0) {
       bad.push(`${c} 스위치 렌더가 실패했다: ${failed.join("; ")}`);
@@ -8905,7 +9043,8 @@ function frontSwitchTests(base: OliveInput): string[] {
     }
   }
 
-  // root의 거절. YAML 글자 그대로 넣는다: 따옴표 없는 off는 Helm이 거짓으로 읽는다.
+  // root의 거절. YAML 글자 그대로 넣는다: 따옴표 없는 off는 Helm이 거짓으로 읽는다. 모두 켠 값에서 현관에 기대는 값만 끄고 시작한다. 하나라도 켜져 있으면
+  // 현관을 끈 사례가 보려는 거절보다 그 값의 거절에 먼저 걸린다.
   const need = "는 cluster.olive.frontDoor가 true일 때만 켠다";
   for (const [i, [name, c, olive, want]] of ([
     ["앞말이 글", "vm", 'frontHistory: "false"', "cluster.olive.frontHistory는 true 또는 false다"],
@@ -8921,7 +9060,7 @@ function frontSwitchTests(base: OliveInput): string[] {
     ["현관 끔에 경보", "prod", "frontDoor: false, alertThreads: post", need],
     ["현관 끔에 판 2", "prod", "frontDoor: false, frontInputVersion: 2", need],
   ] as [string, string, string, string][]).entries()) {
-    const files = [`{frontDoor: true, ${Object.entries(FRONT_SWITCHES_OFF).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(", ")}}`, `{${olive}}`].map((text, n) => {
+    const files = [JSON.stringify(mergeValues(oliveAllOn(c), { ...oliveOff("frontDoor"), frontDoor: true })), `{${olive}}`].map((text, n) => {
       const vfile = join(dir, `root-${i}-${n}.yaml`);
       writeFileSync(vfile, `cluster:\n  olive: ${text}\n`);
       return vfile;
@@ -9136,10 +9275,7 @@ const PROD_STAGE_M1 = {
   sessionBody: false,
   sessionTarget: false,
   ledgerCopy: false,
-  frontDoor: false,
-  ...FRONT_SWITCHES_OFF,
-  observationRelay: false,
-  diagnosis: false,
+  ...oliveOff("frontDoor", "observationRelay"),
 };
 const PROD_STAGES: [string, Record<string, unknown>][] = [
   ["M1", PROD_STAGE_M1],
@@ -9891,6 +10027,7 @@ const SELF_TESTS: Record<string, (base: OliveInput, fixtures: Fixture[]) => stri
   reviewerTests: (base) => reviewerTests(base),
   readerTests: (base) => readerTests(base),
   readerOffTests: (base) => readerOffTests(base),
+  oliveOffTests: () => oliveOffTests(),
   listedSessionTest,
   sessionOnlyClientTests,
 };
@@ -9899,7 +10036,7 @@ const fixtureUnit = (control: string, file: string) => `${control} ${file}`;
 export const oliveFixtureUnits = (): string[] => [...Object.keys(SELF_TESTS), ...EXPECTED_CONTROLS.flatMap((c) => fixtureFiles().map((f) => fixtureUnit(c, f)))];
 
 // 일의 목록을 n묶음으로 나눈다. 시간은 이름 있는 시험의 어림(초)과 fixture 짝 하나의 어림이다. 틀리면 묶음의 끝나는 때만 어긋난다.
-const UNIT_SECONDS: Record<string, number> = { ...Object.fromEntries(PROD_STAGES.map(([s]) => [`workerExecutorTests(${s})`, 16])), frontDoorTests: 15, frontDoorLinkTests: 8, authorTests: 7, testValueTests: 5, imageOverrideTests: 5, reviewerTests: 9, roleProfileTests: 4 };
+const UNIT_SECONDS: Record<string, number> = { ...Object.fromEntries(PROD_STAGES.map(([s]) => [`workerExecutorTests(${s})`, 16])), frontDoorTests: 15, oliveOffTests: 12, frontDoorLinkTests: 8, authorTests: 7, testValueTests: 5, imageOverrideTests: 5, reviewerTests: 9, roleProfileTests: 4 };
 export const oliveFixtureParts = (n: number): string[][] => balance(oliveFixtureUnits(), n, (u) => UNIT_SECONDS[u] ?? (Object.hasOwn(SELF_TESTS, u) ? 2 : 0.1));
 
 // ran: 실제로 돈 일. covered: 음성 fixture가 돈 규칙. ms: 이름 있는 시험마다 걸린 시간.

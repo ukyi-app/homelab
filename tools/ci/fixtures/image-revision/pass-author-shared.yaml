@@ -1,5 +1,7 @@
 # 대조군: 작성 판을 비워 둔 채 진단의 판을 올린다. 진단을 끈 클러스터에는 작성 판이 없어 견줄 것이 없다.
 want: []
+off:
+  prod: [workerExecutors]
 before:
   chart:
     diagnosis:
@@ -8,18 +10,6 @@ before:
       profileRevision: ""
       image:
         digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
-  prod:
-    cluster:
-      olive:
-        diagnosis: false
-        workerExecutors: false
-        # 아래는 진단이 켜져 있어야 켤 수 있다. 값 파일이 켜도 진단을 끈 렌더가 멈추지 않게 끈다.
-        author: false
-        authorBodyTools: false
-        reviewer: false
-        reader: false
-        readerAssign: false
-        readerBodyTools: false
 after:
   chart:
     diagnosis:

@@ -23,10 +23,10 @@ import { checkImageRevisionFixtures, checkImageRevisions } from "./image-revisio
 import { checkOliveMap, checkOliveMapFixtures } from "./olive-map";
 import { checkModelHostValues, checkModelRelay, checkModelRelayFixtures } from "./model-relay";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
-import { FRONT_SWITCHES_OFF, type OliveFixturePart, checkOliveFixtures, checkOliveFixtureMerge, checkOliveIsolation, checkOliveTargets, frontDoorLive, mergeOliveFixtures, oliveFixtureParts, oliveInput, renderFrontDoorText, renderedValueFiles } from "./olive";
+import { type OliveFixturePart, checkOliveFixtures, checkOliveFixtureMerge, checkOliveIsolation, checkOliveTargets, frontDoorLive, mergeOliveFixtures, oliveAllOn, oliveFixtureParts, oliveInput, oliveOff, renderFill, renderFrontDoorText, renderedValueFiles } from "./olive";
 import { type Job, type JobResult, badExit, checkRunner, runJobs, workers } from "./parallel";
 import { checkAll, checkAppNames, checkAppsetGuard, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkOliveAuthorPod, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, imageMarkers, readTailnetPolicy, renovateDocker } from "./policy";
-import { appKeysError, checkHelmReuse, helmTemplate, kubeconform, kustomizeBuild, loadValues, parseRendered, pathAtRevision, renderAll } from "./render";
+import { type RenderOptions, appKeysError, checkHelmReuse, helmTemplate, kubeconform, kustomizeBuild, loadValues, mergeValues, parseRendered, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
 import { checkUpstreamCases, useUpstreamFiles } from "./upstream";
 import { checkUpstreamOrigin, checkUpstreamOriginCases } from "./upstream-origin";
@@ -66,9 +66,12 @@ const FRONT_DOOR_ON = {
   },
 };
 
-// 같은 검사의 꺼진 짝. 기본 렌더가 어느 쪽이든 꺼진 vm에서 봇에 원문이 붙지 않는지를 늘 본다.
-const FRONT_DOOR_OFF = {
-  vm: { cluster: { olive: { frontDoor: false, ...FRONT_SWITCHES_OFF, frontDoorSigningPublicKeyPem: "", supervisorV2SigningPublicKeyPem: "" } } },
+// 같은 검사의 꺼진 짝. 기본 렌더가 어느 쪽이든 꺼진 vm에서 봇에 원문이 붙지 않는지를 늘 본다. 올리브의 값을 모두 켠 vm에서 시작한다. 현관에 기대는 값을 켜는 PR이
+// 들어온 뒤의 값 파일에서도 이 렌더가 서는지를 지금 보기 위해서다. 비어 있는 이미지와 예산은 fill이 채운다.
+const FRONT_DOOR_OFF: RenderOptions = {
+  clusterBase: { vm: { cluster: { olive: oliveAllOn("vm") } } },
+  clusterOverlay: { vm: { cluster: { olive: { ...oliveOff("frontDoor"), frontDoorSigningPublicKeyPem: "", supervisorV2SigningPublicKeyPem: "" } } } },
+  fill: renderFill(),
 };
 
 // 정리 CronJob 렌더 검사. 가짜 digest다. 실제 값은 platform/root/values-vm.yaml frontRaw.purgeImage(사람 PR)다.
@@ -80,7 +83,7 @@ function frontRawRenders(): Violation[] {
   const v = (where: string, message: string) => out.push({ rule: "front-raw", where, message });
   const base = renderAll();
   const on = renderAll({ clusterOverlay: FRONT_DOOR_ON });
-  const off = renderAll({ clusterOverlay: FRONT_DOOR_OFF });
+  const off = renderAll(FRONT_DOOR_OFF);
   const purge = renderAll({ clusterOverlay: FRONT_RAW_PURGE_ON });
   for (const [name, r] of [["기본", base], ["vm 현관 켬", on], ["vm 현관 끔", off], ["vm 정리 켬", purge]] as const) {
     if (r.violations.length > 0) v(`${name} 렌더`, `렌더가 실패했다: ${r.violations.map(fmt).join("; ")}`);
@@ -889,7 +892,7 @@ const steps: Step[] = [
     name: "image revision fixtures",
     // tools/ci/fixtures/image-revision/*.yaml의 before를 커밋하고 after를 작업 트리에 둔 가짜 저장소로 위 검사를 돌린다.
     // 기준 커밋을 정하는 길(Actions의 얕은 checkout, 로컬)과 기준을 얻지 못한 경우도 본다.
-    run: checkImageRevisionFixtures,
+    run: () => checkImageRevisionFixtures(oliveOff),
   },
   {
     name: "app path",
@@ -1160,9 +1163,12 @@ const steps: Step[] = [
     name: "root fixtures",
     // root 클러스터 값의 음성 값(tools/ci/fixtures/root/*.yaml). 머리 주석 # cluster: <클러스터>의 values-<클러스터>.yaml 위에
     // 얹어 root-<클러스터>로 렌더하면 실패해야 한다. VM 격리 단언(platform/root/templates/cluster-check.yaml)이 빠지면 드러난다.
+    // # off: <값, ...>이 있으면 올리브의 값을 모두 켠 뒤 그 값과 거기에 기대는 값을 끄고(tools/ci/olive.ts oliveOff) 그 위에 얹는다. 기대는 값이 하나라도 켜져 있으면
+    // 보려는 거절보다 그 값의 거절에 먼저 걸리므로, 끄는 목록을 사례 파일에 적지 않는다.
     run: () => {
       const out: Violation[] = [];
       const files = gitFiles("tools/ci/fixtures/root/*.yaml");
+      const dir = tempDir("root-fixtures");
       for (const f of files) {
         const text = readText(f);
         const cluster = header(text, "cluster");
@@ -1171,7 +1177,13 @@ const steps: Step[] = [
           out.push({ rule: "fixture", where: f, message: "머리 주석 # expect: fail, # cluster:(values-<클러스터>.yaml이 있는 이름), # match:(기대 오류 문구 일부)가 필요하다" });
           continue;
         }
-        const r = run(["helm", "template", `root-${cluster}`, "platform/root", "--namespace", "argocd", "-f", `platform/root/values-${cluster}.yaml`, "-f", f]);
+        const off = header(text, "off");
+        const under: string[] = [];
+        if (off) {
+          under.push("-f", join(dir, `${basename(f)}.json`));
+          writeFileSync(under[1], JSON.stringify({ cluster: { olive: mergeValues(oliveAllOn(cluster), oliveOff(...off.split(",").map((x) => x.trim()))) } }));
+        }
+        const r = run(["helm", "template", `root-${cluster}`, "platform/root", "--namespace", "argocd", "-f", `platform/root/values-${cluster}.yaml`, ...under, "-f", f]);
         out.push(...unexpectedFailure(f, r, match));
       }
       if (files.length === 0) out.push({ rule: "fixture", where: "tools/ci/fixtures/root", message: "root 음성 fixture가 없다(VM 격리 단언)" });

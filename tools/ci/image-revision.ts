@@ -163,7 +163,8 @@ function observe(root: string, env: Env): { violations: Violation[]; warnings: s
 }
 
 // fixture(before를 커밋하고 after를 작업 트리에 둔 저장소)와 기준 커밋을 정하는 길의 시험.
-export function checkImageRevisionFixtures(): Violation[] {
+// off는 olive.ts의 oliveOff다. olive.ts가 이 파일을 읽으므로 여기서 가져오지 않고 받는다.
+export function checkImageRevisionFixtures(off: (...names: string[]) => Values): Violation[] {
   const out: Violation[] = [];
   const bad = (where: string, message: string) => out.push({ rule: "fixture", where, message });
   // want(위반)와 warn(경고)은 "위치: 메시지 일부"의 목록이다. 개수까지 같아야 한다(둘 다 비면 대조군).
@@ -185,6 +186,8 @@ export function checkImageRevisionFixtures(): Violation[] {
       continue;
     }
     if (c.want.length === 0 && !c.warn) controls++;
+    // off: 클러스터 값 파일이 켠 올리브 값 가운데 before 아래에서 먼저 끌 것. 거기에 기대는 값도 함께 꺼진다.
+    for (const [cluster, names] of Object.entries<string[]>(c.off ?? {})) c.before[cluster] = mergeValues({ cluster: { olive: off(...names) } }, c.before[cluster] ?? {});
     const repo = fakeRepo();
     // root의 단언은 시험 클러스터 밖의 덮어쓰기를 렌더에서 먼저 멈춘다. 그 단언이 없어도 이 검사가 거절하는지 보는 fixture가 뺀다.
     if (c.withoutClusterCheck) rmSync(join(repo.dir, ROOT_CHART, "templates/cluster-check.yaml"));
