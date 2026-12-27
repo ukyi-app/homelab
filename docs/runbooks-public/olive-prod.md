@@ -1157,7 +1157,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 
    - 시험 클러스터의 자리면 `--cluster vm` 을 붙인다(연습에는 붙이지 않는다).
    - **"넣었습니다"가 나올 때까지 창을 닫지 않는다.** 그전에는 토큰이 그 창에만 있다. 넣지 못했다고 하면 다른 창에서 `infisical login` 을 한 뒤 Enter를 누른다. 같은 토큰으로 다시 넣는다.
-   - **같은 별칭은 한 기기의 한 창에서만 한다.** 같은 기기의 다른 창은 명령이 10으로 막지만, 다른 기기는 막지 못한다. `flock` 과 `/proc` 이 있는 Linux에서 한다.
+   - **같은 별칭은 한 기기의 한 창에서만 한다.** 같은 기기의 다른 창은 사용자가 달라도 명령이 10으로 막지만, 다른 기기는 막지 못한다. `flock` 과 `/run/lock` 이 있는 Linux에서 한다.
    - **0이 아닌 코드로 끝나면 같은 명령을 바로 다시 하지 않는다.** 코드마다 할 일은 `cli/README.md` 의 `olive token add` 표를 본다. 20, 35, 37, 38, 40과 신호로 끊긴 129, 143은 쓰이지 않는 토큰이 남았을 수 있다.
    - 알려 준 만든 시각을 적어 둔다. 나중에 claude.ai 표에서 어느 줄이 이 토큰인지 가리는 근거다.
 3. **값 PR [PR]:** `extraAccounts` 에 별칭과 새 판 이름을, `accountOrders` 에 `orchestrator` 와 `diagnosis` 의 차례를 적는다. **2번보다 먼저 병합하지 않는다.** 비밀이 없으면 새 ExternalSecret이 Degraded가 되어 olive Application 전체가 멈추고 감독과 세션의 새 변경도 기다린다. 비밀을 넣으면 풀린다.

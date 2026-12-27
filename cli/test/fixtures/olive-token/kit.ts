@@ -27,14 +27,14 @@ export function leaked(raw: string, token = TOKEN): boolean {
 }
 
 export type Setup = { shape?: string; code?: string; probe?: string[]; token?: string; session?: string; putFails?: number; noteFails?: boolean; race?: string; folder?: boolean; note?: string; value?: string; urlMs?: number; noteLost?: boolean; foreignNote?: string; together?: boolean; preload?: string };
-export type Kit = { preload?: string; dir: string; env: Record<string, string>; log: string; storeFile: string; tmp: string };
+export type Kit = { preload?: string; dir: string; env: Record<string, string>; log: string; storeFile: string; tmp: string; locks: string };
 
 export function kit(s: Setup = {}): Kit {
   const dir = mkdtempSync(join(testRoot(), "token-"));
   const bin = join(dir, "bin");
   const tmp = join(dir, "tmp");
-  mkdirSync(bin);
-  mkdirSync(tmp);
+  const locks = join(dir, "locks");
+  for (const d of [bin, tmp, locks]) mkdirSync(d);
   const log = join(dir, "calls.log");
   const storeFile = join(dir, "store.json");
   const at = `${PROD_ID} prod ${FOLDER}/`;
@@ -48,10 +48,11 @@ export function kit(s: Setup = {}): Kit {
     chmodSync(join(bin, name), 0o755);
   }
   return {
-    preload: s.preload, dir, log, storeFile, tmp,
+    preload: s.preload, dir, log, storeFile, tmp, locks,
     env: {
       PATH: bin, HOME: dir, TMPDIR: tmp, LANG: "C.UTF-8", TERM: "xterm-256color",
       HOMELAB_INFISICAL_PROJECT_ID: PROD_ID, HOMELAB_DEV_PROJECT_ID: VM_ID,
+      KIT_LOCK_DIR: locks,
       HOMELAB_TEST_TIMEOUT_MS: String(s.urlMs ?? 20_000), HOMELAB_TEST_POLL_MS: "1500",
       // 자식에게 가면 안 되는 것들.
       ANTHROPIC_API_KEY: "must-not-pass", ANTHROPIC_BASE_URL: "http://127.0.0.1:9", CLAUDE_CODE_OAUTH_TOKEN: "must-not-pass", CLAUDE_CONFIG_DIR: "/must-not-pass", INFISICAL_TOKEN: "must-not-pass",
@@ -88,7 +89,7 @@ export function play(k: Kit, args: string[], cols = 80, replies: Reply[] = [STAR
     let screen = "";
     const decoder = new TextDecoder();
     const used = new Map<string, number>();
-    const p: Outer = Bun.spawn([process.execPath, "--no-env-file", ...(k.preload ? ["--preload", join(import.meta.dir, k.preload)] : []), MAIN, "olive", "token", "add", ...args], {
+    const p: Outer = Bun.spawn([process.execPath, "--no-env-file", ...["lock-dir.ts", ...(k.preload ? [k.preload] : [])].flatMap((f) => ["--preload", join(import.meta.dir, f)]), MAIN, "olive", "token", "add", ...args], {
       env: k.env,
       cwd: k.dir,
       terminal: {

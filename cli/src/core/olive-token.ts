@@ -93,10 +93,16 @@ function verdictOf(r: { code: number | null; signal?: string; stdout: string }):
 }
 const NOT_PROBED: Record<"limit" | "net" | "odd" | "failed", string> = { limit: "계정이 사용 한도에 걸려", net: "Claude 서버에 닿지 못해", odd: "답을 읽지 못해", failed: "확인용 claude를 띄우거나 읽지 못해" };
 
-// 같은 기기에서 같은 자리의 발급은 하나만 한다. 다른 기기와는 겹칠 수 있다(Infisical CLI에 "없을 때만 쓰기"가 없다).
+// 같은 기기에서 같은 자리의 발급은 사용자와 HOME이 달라도 하나만 한다. 다른 기기와는 겹칠 수 있다(Infisical CLI에 "없을 때만 쓰기"가 없다).
 function lockPlace(env: Record<string, string | undefined>, project: string, place: string, alias: string): () => void {
   const id = new Bun.CryptoHasher("sha256").update(`${project} ${place} ${alias}`).digest("hex").slice(0, 12);
-  const file = openLockFile(env.HOME ?? "", `olive-token-${alias}-${id}`);
+  let file: ReturnType<typeof openLockFile>;
+  try {
+    file = openLockFile(`olive-token-${alias}-${id}`);
+  } catch (e) {
+    const { code, path } = e as NodeJS.ErrnoException;
+    throw new CliError(`두 창의 발급이 겹치는 것을 막는 잠금 파일(${path})을 열지 못했다(${code})`, "그 폴더가 있는지, 그 파일을 읽을 수 있는지 본 뒤 같은 명령을 다시 실행한다");
+  }
   const lock = tryLock(file.fd, env);
   if (lock === "held") return file.close;
   file.close();
@@ -116,8 +122,6 @@ export type TokenOpts = {
   quietMs: number;
   // 로그인 주소를 기다리는 상한. 발급됐다는 안내 뒤 값을 기다리는 상한이기도 하다.
   urlMs: number;
-  // 시험만 준다: 프로세스 표의 자리(exec.ts processTable).
-  proc?: string;
 };
 const LOGIN_WAIT_MS = 600_000;
 // 주소는 이만큼 조용해진 뒤에 읽는다(그리는 중의 앞 조각을 주소로 보지 않게).
@@ -152,7 +156,7 @@ export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectF
   const open = (): { dir: string; claude: TokenClaude } => {
     armTokenGate();
     const dir = tempDir("olive-token", TOKEN_CLAUDE_DIRS);
-    const claude = makeTokenClaude({ env: o.env, live: o.live, dir, proc: o.proc });
+    const claude = makeTokenClaude({ env: o.env, live: o.live, dir });
     if (claude === null) {
       removeTempDir(dir);
       throw new StopError(`claude(Claude Code CLI)가 이 기기의 PATH에 없다. ${NONE_MADE}`, "Claude Code CLI를 설치한 기기에서 다시 실행한다", TOKEN_EXIT.prepare);
@@ -174,13 +178,13 @@ export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectF
         url = w.screen.loginUrl();
         if (w.child.ended()) break;
       }
-      const left = await w.child.end();
+      const gone = await w.child.end();
       const folderLeft = !removeTempDir(dir);
       const host = url === null ? null : new URL(url).hostname;
-      say(`남은 것 확인: 자식 프로세스 ${left === null ? "확인하지 못함" : left > 0 ? `${left}개 남음` : "없음"}, 임시 폴더 ${folderLeft ? "남음" : "없음"}`);
+      if (gone) say("이 명령이 띄운 claude는 끝났습니다. 그 claude가 따로 띄운 프로세스까지는 보지 않습니다.");
+      if (!folderLeft) say("임시 폴더는 지웠습니다.");
       if (w.screen.mayExist()) throw new StopError(`연습 중에 ${w.screen.headShown() ? "토큰 꼴이" : "토큰이 발급됐다는 안내가"} 화면에 보였다. 값은 내지 않았다`, `진짜 발급을 하지 않고 ${REPORT}`, TOKEN_EXIT.rehearseToken);
-      if (left === null) throw new StopError(`연습이 자식 프로세스를 남겼는지 확인하지 못했다${folderLeft ? `. 임시 폴더(${dir})도 남았다` : ""}`, `이 기기의 프로세스 목록을 보고 ${REPORT}. /proc이 있는 Linux에서 다시 연습한다`, TOKEN_EXIT.rehearseLeft);
-      if (left > 0 || folderLeft) throw new StopError(`연습이 ${[left > 0 ? "자식 프로세스" : "", folderLeft ? `임시 폴더(${dir})` : ""].filter(Boolean).join("와 ")}를 남겼다`, `남은 것을 치우고 ${REPORT}`, TOKEN_EXIT.rehearseLeft);
+      if (!gone || folderLeft) throw new StopError([gone ? "" : "띄운 claude를 끝내지 못했다", folderLeft ? `임시 폴더(${dir})를 지우지 못했다` : ""].filter(Boolean).join(". "), `남은 것을 치우고 ${REPORT}`, TOKEN_EXIT.rehearseLeft);
       if (host === null) throw new StopError("로그인 주소를 알아보지 못했다. 진짜 발급도 여기서 멈춘다", `진짜 발급을 하지 않고 ${REPORT}`, TOKEN_EXIT.screen);
       say(`주소를 알아봤습니다(호스트 ${host}). 주소는 내지 않습니다. 로그인하지 않아 토큰은 생기지 않았습니다.`);
       return { host };
@@ -310,8 +314,7 @@ export function oliveTokenWrite(exec: Exec, readExec: Exec, projectFor: ProjectF
         } finally {
           listening = false;
           keys.drop();
-          const left = await w.child.end();
-          if (left !== 0) say(`끝나지 않은 자식 프로세스가 ${left === null ? "있는지 확인하지 못했습니다" : "있습니다"}. 담당에게 알려 주세요.`);
+          if (!(await w.child.end())) say("띄운 claude를 끝내지 못했습니다. 담당에게 알려 주세요.");
         }
         w.screen.pieces().forEach(watchToken);
         const issuedAt = w.issuedAt();

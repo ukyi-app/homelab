@@ -9,6 +9,8 @@ const HEAD = " ✓ Long-lived authentication token created successfully!\r\n\r\n
 const TAIL = "\r\n\r\n Store this token securely. You won't be able to see it again.\r\n";
 const note = (line: string) => appendFileSync(cfg.log, `${line}\n`);
 note(`claude ${JSON.stringify(argv)} pid=${process.pid} env=${Object.keys(process.env).sort().join(",")}`);
+// 이 프로세스의 묶음에 남아 출력을 쥐고 있는 자손. 터미널이 닫혀도 끝나지 않는다.
+const descend = (name: string) => note(`${name} ${Bun.spawn(["/bin/sh", "-c", "trap '' HUP TERM; exec /bin/sleep 60"], { stdio: ["ignore", "inherit", "ignore"] }).pid}`);
 
 if (argv[0] === "-p") {
   const n = readFileSync(cfg.log, "utf8").split("\n").filter((l) => l.startsWith('claude ["-p"')).length - 1;
@@ -18,6 +20,8 @@ if (argv[0] === "-p") {
   };
   const forced = cfg.probe?.[n];
   if (forced === "slow") await Bun.sleep(4_000);
+  if (forced === "stuck") for (descend("stuck"); ; ) await Bun.sleep(1_000);
+  if (forced === "holds") descend("holds");
   if (forced === "net") say({ is_error: true, api_error_status: null, terminal_reason: "api_error" }, 1);
   if (forced === "limit") say({ is_error: true, api_error_status: 429 }, 1);
   if (process.env.CLAUDE_CODE_OAUTH_TOKEN === T) say({ is_error: false, result: "OK" }, 0);
@@ -54,12 +58,7 @@ if (cfg.shape === "otherHost") {
 if (cfg.shape === "tokenEarly") w(frame(` ${T}`));
 if (cfg.shape === "oscEarly") w(`\x1b]52;c;${T}\x07`);
 if (cfg.shape === "stubborn") for (const s of ["SIGTERM", "SIGHUP", "SIGINT"] as const) process.on(s, () => {});
-if (cfg.shape === "runaway") note(`runaway ${Bun.spawn(["/bin/sleep", "60"], { detached: true, stdio: ["ignore", "ignore", "ignore"] }).pid}`);
-// 세션도 폴더도 떠난 자손.
-if (cfg.shape === "escaped") note(`escaped ${Bun.spawn(["/bin/sleep", "60"], { detached: true, cwd: "/", stdio: ["ignore", "ignore", "ignore"] }).pid}`);
-// 다른 세션에서 부모가 먼저 끝난 자손. 이 폴더에서 돈다.
-if (cfg.shape === "orphaned") note(`orphaned ${(await new Response(Bun.spawn(["/bin/sh", "-c", "/bin/sleep 60 >/dev/null 2>&1 & echo $!"], { detached: true, stdio: ["ignore", "pipe", "ignore"] }).stdout).text()).trim()}`);
-if (cfg.shape === "grandchild") note(`grandchild ${Bun.spawn(["/bin/sh", "-c", "trap '' HUP TERM; /bin/sleep 60; :"], { stdio: ["ignore", "ignore", "ignore"] }).pid}`);
+if (["grandchild", "leaves"].includes(cfg.shape)) descend(cfg.shape);
 if (cfg.shape === "locked") {
   mkdirSync(join(config, "locked"));
   writeFileSync(join(config, "locked", "x"), "");
@@ -70,7 +69,7 @@ const LOGIN = " Browser didn't open? Use the url below to sign in:\r\n\r\n https
 if (cfg.shape === "announced") w(`${LOGIN}\r\n${HEAD}`);
 else if (cfg.shape === "announcedErased") w(`${LOGIN}\r\n ✓ Long-lived\x1b[1Cauthentication\x1b[1Ctoken\x1b[1Ccreated\x1b[2J\x1b[H`);
 else w(LOGIN);
-if (["stubborn", "runaway", "escaped", "orphaned", "grandchild", "locked", "waits", "announced", "announcedErased"].includes(cfg.shape)) for (;;) await Bun.sleep(1_000);
+if (["stubborn", "grandchild", "locked", "waits", "announced", "announcedErased"].includes(cfg.shape)) for (;;) await Bun.sleep(1_000);
 if (cfg.code) {
   while (!got.endsWith("\r")) await Bun.sleep(20);
   if (got !== `\x1b[200~${cfg.code}\x1b[201~\r`) {

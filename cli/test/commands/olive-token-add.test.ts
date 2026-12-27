@@ -1,7 +1,7 @@
 // homelab olive token add. 가짜 claude와 가짜 infisical로만 돈다(fixtures/olive-token/kit.ts).
 // 발급하는 시험은 모두 residue로 끝난다: 밖으로 나간 바이트 전체에 토큰의 10자 조각이 없고 폴더와 프로세스가 남지 않는다.
 import { describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { argvFor } from "../../src/core/infisical";
 import { OLIVE_MASKED_ALIAS, OLIVE_TOKEN_ALIAS } from "../../src/core/names";
@@ -306,6 +306,25 @@ describe("한 번 발급한 토큰을 버리지 않는다", () => {
     expect(residue(k, r)).toEqual(CLEAN);
   }, LIMIT);
 
+  test.concurrent("claude가 먼저 끝나고 그 자손이 출력을 쥐고 있음: 기다리지 않고 이어 가며, 끝난 claude의 묶음에 신호를 보내지 않는다", async () => {
+    const k = kit({ shape: "leaves", probe: ["holds"] });
+    const r = await play(k, ISSUE);
+    const pids = ["leaves", "holds"].map((name) => logged(k, name));
+    try {
+      expect([r.code, value(k) === TOKEN, calls(k, 'claude ["-p"').length, pids.map(running)]).toEqual([0, true, 1, [true, true]]);
+      expect(residue(k, r)).toEqual(CLEAN);
+    } finally {
+      for (const pid of pids) if (running(pid)) process.kill(pid, "SIGKILL");
+    }
+  }, LIMIT);
+
+  test.concurrent("확인용 claude가 정한 시간 안에 답하지 않음: 묶음째 끝내고 같은 토큰으로 다시 확인한다", async () => {
+    const k = kit({ probe: ["stuck"], urlMs: 8_000 });
+    const r = await play(k, ISSUE, 80, [START, YES, ["확인하지 못했습니다", "\r"]]);
+    expect([r.code, value(k) === TOKEN, setupTokens(k), calls(k, 'claude ["-p"').length, running(logged(k, "stuck"))]).toEqual([0, true, 1, 2, false]);
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+
   test.concurrent("받은 뒤의 Ctrl+C 한 번은 버리지 않고, 두 번이면 넣지 않고 20", async () => {
     for (const [times, code] of [[1, 0], [2, 20]] as const) {
       const k = kit({ probe: ["slow"] });
@@ -341,11 +360,11 @@ describe("넣지 않고 멈춘다", () => {
       expect(residue(k, r)).toEqual(CLEAN);
     }, LIMIT);
 
-  test.concurrent("같은 별칭을 두 창에서 시작함: 한 창만 발급하고 다른 창은 10", async () => {
+  test.concurrent("같은 별칭을 HOME이 다른 두 창에서 시작함: 한 창만 발급하고 다른 창은 10", async () => {
     const k = kit({ together: true });
     const outers: { exitCode: number | null; terminal?: { write(s: string): unknown } }[] = [];
     let ready = 0;
-    const one = () => {
+    const one = (HOME: string) => {
       let counted = false;
       const count = () => {
         if (counted) return;
@@ -353,15 +372,36 @@ describe("넣지 않고 멈춘다", () => {
         // 두 창이 모두 물음에 닿았거나 끝난 뒤에 Enter를 누른다.
         if (++ready === 2) for (const p of outers) if (p.exitCode === null) p.terminal?.write("\r");
       };
-      return play(k, ISSUE, 80, [YES], (screen, p) => {
+      return play({ ...k, env: { ...k.env, HOME } }, ISSUE, 80, [YES], (screen, p) => {
         if (!outers.includes(p)) outers.push(p);
         if (screen.includes("시작하려면 Enter")) count();
       }).finally(count);
     };
-    const [a, b] = await Promise.all([one(), one()]);
+    const otherHome = join(k.dir, "other-home");
+    mkdirSync(otherHome);
+    const [a, b] = await Promise.all([one(k.dir), one(otherHome)]);
     expect([setupTokens(k), [a.code, b.code].sort((x, y) => x! - y!), `${a.screen}${b.screen}`.includes("다른 창에서 같은 별칭의 토큰을 발급하고 있다")]).toEqual([1, [0, 10], true]);
     expect([value(k) === TOKEN, marks(k)]).toEqual([true, ["started", "issued", "stored"]]);
     expect(residue(k, a, b)).toEqual(CLEAN);
+  }, LIMIT);
+
+  test.concurrent("잠금 파일은 다른 사용자도 읽을 수 있고, 쓸 수 없는 파일도 잠근다. 링크이거나 폴더가 없으면 발급하지 않고 10", async () => {
+    const k = kit();
+    const cancelled = await play(k, ISSUE, 80, [["시작하려면 Enter", "\x03"]]);
+    const lock = join(k.locks, readdirSync(k.locks)[0]!);
+    expect([cancelled.code, readdirSync(k.locks).length, statSync(lock).mode & 0o777]).toEqual([130, 1, 0o644]);
+    renameSync(lock, `${lock}.real`);
+    symlinkSync(`${lock}.real`, lock);
+    const linked = await play(k, ISSUE);
+    renameSync(`${lock}.real`, lock);
+    renameSync(k.locks, `${k.locks}.gone`);
+    const missing = await play(k, ISSUE);
+    for (const r of [linked, missing]) expect([r.code, r.screen.includes("잠금 파일"), setupTokens(k), marks(k)]).toEqual([10, true, 0, []]);
+    renameSync(`${k.locks}.gone`, k.locks);
+    chmodSync(lock, 0o444);
+    const r = await play(k, ISSUE);
+    expect([r.code, value(k) === TOKEN]).toEqual([0, true]);
+    expect(residue(k, cancelled, linked, missing, r)).toEqual(CLEAN);
   }, LIMIT);
 
   test.concurrent("시작 기록을 적고도 실패로 답함: 10, 그 칸을 다른 글로 덮지 않는다", async () => {
@@ -410,14 +450,14 @@ describe("넣지 않고 멈춘다", () => {
 
 describe("연습", () => {
   test.concurrent("주소를 알아보면 호스트만 말하고 끝낸다. 주소를 내지 않고, 자식에게 치지 않고, Infisical을 부르지 않는다", async () => {
-    // 끝내라는 신호를 듣지 않는 자식과, 자식이 띄운 프로세스도 끝낸다. 세션을 떠난 것(runaway)과 폴더까지 떠난 것(escaped)도 끝낸다.
-    for (const shape of ["waits", "stubborn", "grandchild", "escaped", "runaway"]) {
+    // 끝내라는 신호를 듣지 않는 자식과, 자식의 묶음에 있는 프로세스도 끝낸다.
+    for (const shape of ["waits", "stubborn", "grandchild"]) {
       const k = kit({ shape });
       const r = await play(k, REHEARSE);
-      expect([shape, r.code, r.screen.includes("호스트 claude.ai"), r.screen.includes("자식 프로세스 없음, 임시 폴더 없음")]).toEqual([shape, 0, true, true]);
+      expect([shape, r.code, r.screen.includes("호스트 claude.ai"), r.screen.includes("이 명령이 띄운 claude는 끝났습니다. 그 claude가 따로 띄운 프로세스까지는 보지 않습니다."), r.screen.includes("임시 폴더는 지웠습니다.")]).toEqual([shape, 0, true, true, true]);
       for (const part of ["https://", "client_id", "fakestate"]) expect([shape, part, r.screen.includes(part)]).toEqual([shape, part, false]);
       expect([shape, calls(k, "infisical"), calls(k, "typed")]).toEqual([shape, [], []]);
-      if (!["waits", "stubborn"].includes(shape)) expect([shape, logged(k, shape) > 0, running(logged(k, shape))]).toEqual([shape, true, false]);
+      if (shape === "grandchild") expect([logged(k, shape) > 0, running(logged(k, shape))]).toEqual([true, false]);
       expect(residue(k, r)).toEqual(CLEAN);
     }
   }, LIMIT);
@@ -446,33 +486,36 @@ describe("연습", () => {
       expect(residue(k, r)).toEqual(CLEAN);
     }, LIMIT);
 
-  test("프로세스 목록을 읽지 못함: 남은 것이 없다고 하지 않고 39", async () => {
+  test("띄운 claude가 신호를 받고도 끝나지 않음: 39, 끝났다고 하지 않는다", async () => {
     const k = kit({ shape: "waits" });
     const none = (() => {
       throw new Error("연습은 Infisical을 부르지 않는다");
     }) as never;
-    const w = oliveTokenWrite(none, none, none, { env: k.env, live: () => true, alive: () => {}, isTTY: false, quietMs: 1_500, urlMs: 20_000, proc: join(k.dir, "no-proc") });
-    const e = await w.rehearse().then(() => null, (x: { code: number; message: string }) => x);
-    expect([e?.code, e?.message.includes("확인하지 못했다")]).toEqual([39, true]);
-    expect(residue(k).alive).toBe(0);
-  }, LIMIT);
-
-  test.concurrent("부모가 먼저 끝난 프로세스가 임시 폴더에 남음: 39", async () => {
-    const k = kit({ shape: "orphaned" });
-    const r = await play(k, REHEARSE);
-    const pid = logged(k, "orphaned");
+    const w = oliveTokenWrite(none, none, none, { env: k.env, live: () => true, alive: () => {}, isTTY: false, quietMs: 1_500, urlMs: 20_000 });
+    const out: string[] = [];
+    // 커널에서 멈춘 프로세스처럼 신호가 듣지 않게 한다.
+    const kill = spyOn(process, "kill").mockImplementation(() => true);
+    const write = spyOn(process.stderr, "write").mockImplementation((t) => (out.push(String(t)), true));
+    let e: { code: number; message: string } | null;
+    let sent: unknown[][];
     try {
-      expect([r.code, r.screen.includes("자식 프로세스 1개 남음"), running(pid)]).toEqual([39, true, true]);
-      expect(residue(k, r)).toEqual(CLEAN);
+      e = await w.rehearse().then(() => null, (x) => x);
+      sent = kill.mock.calls.map((c) => [...c]);
     } finally {
-      process.kill(pid, "SIGKILL");
+      kill.mockRestore();
+      write.mockRestore();
+      resetTrackedForTests();
     }
+    const pid = Number(/pid=(\d+)/.exec(read(k.log))![1]);
+    if (running(pid)) process.kill(pid, "SIGKILL");
+    expect([e?.code, e?.message.includes("띄운 claude를 끝내지 못했다"), out.join("").includes("끝났습니다")]).toEqual([39, true, false]);
+    expect(sent).toEqual([[-pid, "SIGKILL"]]);
   }, LIMIT);
 
   test.concurrent("폴더가 남음: 39", async () => {
     const k = kit({ shape: "locked" });
     const r = await play(k, REHEARSE);
-    expect([r.code, r.screen.includes("임시 폴더 남음"), readdirSync(k.tmp).length]).toEqual([39, true, 1]);
+    expect([r.code, r.screen.includes("를 지우지 못했다"), readdirSync(k.tmp).length]).toEqual([39, true, 1]);
     const dir = join(k.tmp, readdirSync(k.tmp)[0]!);
     chmodSync(join(dir, "config", "locked"), 0o700);
     rmSync(dir, { recursive: true });

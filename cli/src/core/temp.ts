@@ -1,6 +1,6 @@
 // 이 실행이 만든 임시 폴더. 끝날 때 모두 지운다(정상, 실패 exit, 잡히지 않은 예외, SIGINT·SIGTERM·SIGHUP).
 // tools/ci/lib.ts의 tempDir과 같은 방식이다. 함정: terraform 사본은 개당 수백 MB라 남기면 tmpfs 할당량을 넘긴다(실측).
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rmSync } from "node:fs";
+import { closeSync, constants, existsSync, fchmodSync, mkdirSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -75,13 +75,27 @@ function install(): void {
 
 // 같은 기기의 두 실행이 함께 하면 안 되는 일의 잠금 파일. 빈 파일이고 잠금은 연 파일에 건다(exec.ts tryLock).
 // 함정: 끝나도 지우지 않는다. 지우면 옛 파일을 연 실행과 새로 만든 실행이 서로 다른 파일을 잠근다.
-// 자리는 HOME 아래로 고정한다: TMPDIR이나 XDG 변수는 창마다 다를 수 있어 같은 일이 다른 파일로 갈라진다.
-export function openLockFile(home: string, name: string): { fd: number; close: () => void } {
-  if (!home.startsWith("/")) throw new Error("HOME이 절대 경로가 아니다");
+// 자리는 기기에 하나인 폴더로 고정한다: HOME이나 환경변수로 정하면 창마다 달라져 같은 일이 다른 파일로 갈라진다.
+let lockDir = "/run/lock";
+export function setLockDirForTests(dir: string): void {
+  lockDir = dir;
+}
+// 다른 사용자가 만든 파일도 열어 잠근다(flock은 읽기로 연 파일에도 걸린다). 링크는 따라가지 않는다.
+export function openLockFile(name: string): { fd: number; close: () => void } {
   if (!/^[a-z0-9-]+$/.test(name)) throw new Error("잠금 파일 이름 형식이 아니다");
-  const dir = join(home, ".local", "state", "homelab-cli");
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const fd = openSync(join(dir, `${name}.lock`), "a", 0o600);
+  const path = join(lockDir, `${name}.lock`);
+  // NONBLOCK: 그 이름이 FIFO여도 열기에서 멈추지 않는다.
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  let fd: number;
+  try {
+    fd = openSync(path, flags | constants.O_CREAT | constants.O_EXCL, 0o644);
+    // umask가 다른 사용자의 읽기를 막을 수 있다.
+    fchmodSync(fd, 0o644);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    // 함정: 있는 파일을 O_CREAT로 열면 모두가 쓰는 폴더에서는 커널(fs.protected_regular)이 남의 파일을 막는다.
+    fd = openSync(path, flags);
+  }
   return { fd, close: () => closeSync(fd) };
 }
 
