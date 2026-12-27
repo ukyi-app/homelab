@@ -1,6 +1,6 @@
 # 올리브 운영 켜기: 키, 등록표, 켜는 차례, 자격 판, 정지
 
-운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다. 진단이 켜진 뒤 지표나 로그 저장소가 OOM으로 다시 떴을 때 할 일은 8절이고, 현관 봇의 스위치(입력의 판, 앞 대화)를 켜고 끄는 순서는 9절, 세션이 까닭 모르게 멈췄다는 경보가 왔을 때 할 일은 10절, 감독에 구독 계정을 더하고 떼는 차례는 11절이다.
+운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다. 진단이 켜진 뒤 지표나 로그 저장소가 OOM으로 다시 떴을 때 할 일은 8절이고, 현관 봇의 스위치(입력의 판, 앞 대화)를 켜고 끄는 순서는 9절, 세션이 까닭 모르게 멈췄다는 경보가 왔을 때 할 일은 10절, 감독에 구독 계정을 더하고 떼는 차례는 11절, 진단 메모를 30일 보관하고 지난 일을 찾게 하는 차례는 12절이다.
 
 - **작성(`author`)과 리뷰(`reviewer`, 자체 리뷰와 공개 PR 리뷰)를 켜고 끄기는 [olive-author.md](olive-author.md)다.** 격리 읽기(`reader`)는 [olive-reader.md](olive-reader.md)다.
 - **시험 클러스터(VM)에서는 9절 말고는 이 문서를 쓰지 않는다.** VM은 [olive-session.md](olive-session.md)(Infisical dev, 세션 파드 세우기)다. 9절을 뺀 이 문서의 블록은 Infisical `prod`와 운영 kubectl 문맥만 받는다.
@@ -520,7 +520,7 @@ kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m | grep -E 'olive_
 - **성공 모양:** Application 넷 `Synced`·`Healthy`(`appset-apps`가 붙이기 칸을 넘긴다), ExternalSecret 둘 `SecretSynced`, Certificate Ready, Store Valid. 봇 1/1 Running, 로그 `olive_link` `mode: "on"`, `front_raw_ready` true, `gateway_ready`. 감독이 0이라 링크는 연결을 되풀이한다(`olive_link_closed` `ECONNREFUSED`).
 - **감독이 한 번도 뜨지 않은 채 링크를 켠 봇도 1/1로 뜬다**(운영 2026-12-24: 봇 1/1 00:09:27, 감독 첫 기동 00:11:54). 감독이 0으로 내려간 뒤 봇이 1/1로 `ECONNREFUSED` 재시도를 되풀이한 것은 VM 정지 때 보았다.
 - **실패 모양:** 봇이 `ContainerCreating`에서 멈춤 → 원문 폴더(3.3 (2)) 또는 olive가 wave 1에서 멈춰 `olive-link-env` ConfigMap이 없다(`platform/olive/templates/front-door.yaml` 머리 주석의 함정). 봇이 CrashLoopBackOff에 `config_invalid`·`OLIVE_LINK_*` 사유 → 링크 재료 꼴. `kubectl -n app-homelab-bot logs deploy/homelab-bot --previous`.
-- **되돌리기:** `frontDoor: false`와 공개 키 둘을 비우는 되돌림 PR(봇 파드 한 번 더 교체). 봇 스위치(9절)도 같은 PR에서 모두 끈다: `frontHistory: false`, `frontInputVersion: 1`. `frontHistoryReplies`나 `alertThreads`를 켰으면 그것도 `false`와 `"off"`로 둔다. **하나라도 켠 채면 root 렌더가 멈춘다**(`cluster-check.yaml`). **이 PR은 서명 키 Secret 둘(`app-homelab-bot/olive-front-door-signing-key`, `olive-control/olive-v2-signing-key`)을 지운다. 병합 전에 묻는다(3절 머리).** 감독이 떠 있으면 이 PR이 감독도 다시 띄우므로 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. **같은 PR에서 `approved_secrets`의 `prod` 목록에서 현관 leaf를 빼고** 커밋한 뒤 3.2의 `targets`로 대조한다. 신뢰 묶음, 세션, 장부 사본은 그대로 둔다. 확인은 6절 3번의 명령이고(사본을 켜 두었으면 "사본을 껐을 때만" 줄은 뺀다. 현관 Store가 NotFound인지는 언제나 본다), **이 PR 뒤에는 남은 현관 원문을 지워 주는 것이 없다. 급하지 않으면 병합 전에 5절 "봇이나 대화를 7일 넘게 꺼 둘 때"를 먼저 한다.** 급하면 되돌리고, 원문이 남았다고 관리자에게 알린다. 봇이 죽은 동안 잃는 것은 Discord 조회·관리 요청 거절·webhook 처리이고, 경보는 Telegram으로 간다. Infisical 키 3·4는 꺼진 렌더가 동기화된 뒤에만 지운다(켜진 채 지우면 `SecretSyncedError`).
+- **되돌리기:** `frontDoor: false`와 공개 키 둘을 비우는 되돌림 PR(봇 파드 한 번 더 교체). 봇 스위치(9절)도 같은 PR에서 모두 끈다: `frontHistory: false`, `frontInputVersion: 1`. `frontHistoryReplies`나 `alertThreads`를 켰으면 그것도 `false`와 `"off"`로 둔다. 메모 보관이나 찾기(12절)를 켰으면 12.2를 먼저 끝낸다. **하나라도 켠 채면 root 렌더가 멈춘다**(`cluster-check.yaml`). **이 PR은 서명 키 Secret 둘(`app-homelab-bot/olive-front-door-signing-key`, `olive-control/olive-v2-signing-key`)을 지운다. 병합 전에 묻는다(3절 머리).** 감독이 떠 있으면 이 PR이 감독도 다시 띄우므로 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. **같은 PR에서 `approved_secrets`의 `prod` 목록에서 현관 leaf를 빼고** 커밋한 뒤 3.2의 `targets`로 대조한다. 신뢰 묶음, 세션, 장부 사본은 그대로 둔다. 확인은 6절 3번의 명령이고(사본을 켜 두었으면 "사본을 껐을 때만" 줄은 뺀다. 현관 Store가 NotFound인지는 언제나 본다), **이 PR 뒤에는 남은 현관 원문을 지워 주는 것이 없다. 급하지 않으면 병합 전에 5절 "봇이나 대화를 7일 넘게 꺼 둘 때"를 먼저 한다.** 급하면 되돌리고, 원문이 남았다고 관리자에게 알린다. 봇이 죽은 동안 잃는 것은 Discord 조회·관리 요청 거절·webhook 처리이고, 경보는 Telegram으로 간다. Infisical 키 3·4는 꺼진 렌더가 동기화된 뒤에만 지운다(켜진 채 지우면 `SecretSyncedError`).
 
 ### 3.6 세션 파드 → 등록표 → 감독 [쓰기]
 
@@ -815,6 +815,8 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 **Secret이 지워졌는지는 `tools/secret-gone.sh`로만 본다.** `kubectl get secret`은 `-o name`이어도 Secret 본문을 받을 수 있어, 지워지지 않은 모델 토큰이나 서명 키가 kubectl 메모리까지 온다. 이 명령은 이름마다 메타데이터 전용 요청 하나를 보낸다([rotate.md](rotate.md) 3i 조건 7). 운영 kubeconfig를 쓰는 터미널의 저장소 최상위에서 돈다. 문맥 이름과 노드 이름이 `host/clusters/prod.env`와 다르면 Secret을 묻지 않고 10으로 멈춘다.
 
 **0과 `결과: 모두 없음`으로 끝났을 때만 지워진 것이다.** 하나라도 있으면 3, 읽지 못했으면 11이고, 그때는 다음 단계로 가지 않는다. 이름을 잘못 적어도 `없음`이 나오므로 출력의 이름을 아래와 대조한다.
+
+**메모 보관(12절)을 켠 적이 있으면 1번 앞에서 12.2를 끝까지 한다.** 메모를 지우는 것은 떠 있는 감독이라, 정지한 뒤에는 지울 수 없고 메모가 장부 볼륨에 남는다. `memoSearch` 를 켰거나 `memoKeep` 이 `"off"` 가 아닌 채로 3번의 PR을 올리면 root 렌더가 멈춰 CI가 막는다(`cluster-check.yaml`).
 
 1. **정지 [쓰기]:** `homelab olive stop on --apply`(5절). **이때부터 `sandbox` 네임스페이스도 잠긴다**(5절 함정). 4번에서 풀 때까지 봇 작업자가 새로 뜨지 못하므로 1~4번을 이어서 한다. 3번 앞에서 원문이 지워지기를 기다리는 것만 예외다(3번 함정).
 2. **등록표의 세션 줄과 진단 줄을 지운다 [Infisical]:** 2절 되돌리기. 두 자리를 대상 표에서 빼는 M2 되돌림(5번)보다 먼저다([olive-session.md](olive-session.md) 6절 2~3번).
@@ -1153,3 +1155,54 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 5. **원본과 토큰 (관리자):** `kubectl -n olive-control get secret olive-account-<별칭>` 이 NotFound인 것을 본 뒤 Infisical의 값을 지우고 공급자 쪽에서 토큰을 철회한다. 그 별칭을 쓰는 중계가 있으면(`platform/olive/values.yaml` 의 `*.relay.account`) 지우지 않는다.
 
 **토큰이 샜으면** 이 차례를 기다리지 않는다. 먼저 정지하고(5절) 철회한다.
+
+## 12. 진단 메모 30일 보관과 지난 일 찾기
+
+**켜는 것은 관리자가 정한다.** 켜면 끝난 진단의 메모가 부탁받은 때부터 30일 남아 자료 보관이 늘어난다. 원문은 7일이면 지워지지만, 모델이 바꿔 말한 글은 메모에 30일 남을 수 있다. 찾기까지 켜면 그 글이 대화에 다시 나올 수 있다.
+
+**경고: 메모 보관이 든 감독 이미지(olive #287부터)가 한 번 뜨면 앞 이미지로 되돌릴 수 없다.** `memoKeep` 을 켜지 않아도 장부가 판 21로 오르고, 앞 이미지의 감독은 `too_new`(94)로 뜨지 못한다. 값을 꺼도 풀리지 않는다. 남는 길은 새 장부로 시작하는 것뿐이고, 그러면 앞의 대화와 실행이 이어지지 않는다([olive-ledger.md](olive-ledger.md) 1~3절. 사본에서 되살리는 길은 4절 머리의 까닭으로 끝까지 갈 수 없다).
+
+값은 `platform/root/values-<클러스터>.yaml` 의 `cluster.olive` 아래에 있다. 셋 다 끄면 감독 env와 본체 인자에 아무것도 들어가지 않는다.
+
+| 값 | 켜면 | 켜는 조건 |
+|---|---|---|
+| `memoKeep: "on"` | 끝난 진단의 메모를 담는다(감독 env `OLIVE_MEMO_KEEP`) | `diagnosis`, `sessionTarget`, `frontDoor` |
+| `memoKeep: "purge"` | 새로 담지 않고 남은 메모를 모두 지운다(같은 env) | `frontDoor` |
+| `memoSearch: true` | 감독이 찾기 도구를 받는다(감독 env `OLIVE_SEARCH_MEMORY`) | `sessionTarget`, `frontDoor` |
+| `memoBodyTools: true` | 본체가 그 도구를 쓴다(본체 init의 맨 끝 인자 `search-memory`) | `memoSearch` |
+
+- **`memoKeep` 은 따옴표를 붙인다.** 따옴표 없는 `on` 과 `off` 는 참과 거짓으로 읽혀 렌더가 멈춘다.
+- **현관이 없으면 담지도 지우지도 않는다.** 감독은 현관이 답해야 복원을 마치고, 담기와 지우기는 그 뒤에만 돈다. 시험 클러스터에서는 시험 현관(`test.frontDoor`)도 된다. **현관을 끄면 `"off"` 인 메모도 30일이 지나서 지워지지 않는다.** 현관을 다시 켜야 지워진다.
+- **`memoSearch` 만 켜면 원인은 찾지 못한다.** 진단마다의 때와 결과만 찾고, 메모를 물으면 보관하지 않는다고 답한다.
+- **볼륨:** 메모 하나는 16384바이트까지, 모두 1000개까지라 많아야 약 16MiB다. 장부 볼륨 1Gi(`platform/olive/values.yaml` `supervisor.ledger.size`)의 약 1.6%이고 장부, 결과와 한 볼륨을 쓴다. 1000개가 차면 새 메모를 담지 않는다. 있던 것을 밀어내지는 않는다.
+
+### 12.1 켜기
+
+**단계마다 PR을 나눈다.** 감독이나 세션이 다시 떠 진행 중 대화가 끊기므로, 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 하고 병합한 뒤에도 그 절의 확인을 한다.
+
+1. **이미지 [PR]:** `image.digest` 와 `session.body.image.digest` 를 두 기능이 든 olive 커밋의 빌드로 함께 올린다. **같은 PR에서 `session.profileRevision` 도 새 이름으로 올린다.** 빠뜨리면 CI의 `image revision` 이 막는다. 진단 이미지(`diagnosis.image.digest`)도 바꾸면 `diagnosis.profileRevision` 도 올린다. **CI는 이미지가 이 env와 인자를 읽는지 보지 않는다.** 옛 감독은 모르는 env를 말없이 지나치고, 옛 본체는 모르는 인자에 81로 끝나 세션이 서지 않는다. 위 경고가 이 단계에서 일어난다.
+2. **메모 보관 [PR]:** `memoKeep: "on"`. 감독 로그에 `memo_keeping` 이 `mode=on` 으로 있다. 진단이 끝나면 `memo_keep` 에 `outcome=kept` 가 나온다. **처음 켜면 지난 7일 안에 끝난 진단도 담긴다.**
+3. **감독의 찾기 [PR]:** `memoSearch: true`. 로그의 `search_memory_tool` 이 `linked=true memos=true` 다. `linked=false` 면 등록표의 세션 줄을 본다. `memos=false` 면 2번이 반영되지 않은 것이다. 2번과 한 PR에 넣어도 된다.
+4. **본체의 찾기 [PR]:** `memoBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 1번에서 올린 것과 다른 새 이름으로 **다시 올린다.** 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. **3번과 한 PR에 넣지 않는다.** 감독이 도구를 잇지 못한 채 켜면 본체가 찾을 수 있다고 말하고 늘 거절당한다. 그다음 지난 진단의 원인을 물어 "검증 안 된 메모"라고 밝힌 답을 받는다.
+
+```bash
+kubectl config current-context
+logs="$(kubectl -n olive-control logs deploy/supervisor -c supervisor)"
+for e in memo_keeping memo_keep search_memory_tool; do grep " $e " <<<"$logs" | tail -3; done
+kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.containers[?(@.name=="body")].command}{"\n"}'
+```
+
+### 12.2 끄기
+
+1. **본체의 찾기 [PR]:** `memoBodyTools: false` 와 새 세션 판. 여기서도 빠뜨린 판은 CI가 막지 않는다. **본체 이미지를 되돌릴 때도 이것이 먼저다.** 이미지를 되돌리는 PR에서도 세션 판을 또 올린다(빠뜨리면 CI의 `image revision` 이 막는다). 되돌림 커밋이 판을 옛 이름으로 돌려놓으면 CI는 통과하지만, 쓴 적 없는 새 이름으로 고친다.
+2. **감독의 찾기 [PR]:** `memoSearch: false`. 찾기를 꺼도 메모는 남는다.
+3. **메모 지우기 [PR]:** `memoKeep: "purge"`. **남은 메모를 모두 지우고 되돌릴 수 없다.** 로그에 `memo_keep` 의 `outcome=purged` 가 나올 때까지 기다린다. 남은 줄과 파일이 0이라는 뜻이다. 1분에 50개씩이라 1000개면 20분쯤이고, 감독이 오래 꺼져 있었거나 시계가 뛰었으면 한 시간쯤 더 걸린다.
+4. **끄기 [PR]:** `purged` 를 본 뒤 `memoKeep: "off"`.
+
+- **`"off"` 와 `"purge"` 는 다르다.** `"off"` 는 새로 담지 않을 뿐이고, 이미 담긴 메모는 저마다의 30일까지 남는다. 3번을 건너뛰면 그렇게 된다.
+- **지운 뒤 다시 `"on"` 으로 켜면** 원문의 기한(7일)이 남은 진단의 메모는 다시 담긴다.
+- **진단을 먼저 껐어도** `"purge"` 는 쓸 수 있다. `"on"` 은 렌더가 멈춘다.
+- **현관은 4번까지 켜 둔다.** 이미 껐으면 `"purge"` 도 렌더가 멈춘다. 현관을 다시 켜는 PR에 `"purge"` 를 함께 넣는다. 급해서 현관부터 꺼야 하면 그 PR에서 `memoBodyTools`, `memoSearch`, `memoKeep` 을 모두 끄고 세션 판을 올린다. 남은 메모는 현관을 다시 켠 뒤에야 지울 수 있다.
+- **볼륨이 차서 감독이 `result_dir:unwritable`(94)로 뜨지 못하면** `"purge"` 로 띄운다. 감독이 메모부터 지우며 다시 시험한다. **장부가 같은 볼륨에 있어 풀리지 않을 수 있다.** 그때는 볼륨을 늘리거나 다른 파일을 치운다.
+
+**미확인:** 켜기와 끄기를 어느 클러스터에서도 해 보지 않았다. 올리브의 코드와 문서, 차트의 렌더로만 확인했다.

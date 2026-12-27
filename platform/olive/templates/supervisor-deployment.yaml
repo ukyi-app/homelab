@@ -11,6 +11,7 @@ olive-supervisor-env의 표, 값은 olive-ledger-copy). 진단 env 일곱(OLIVE_
 작성 env 둘(OLIVE_AUTHOR_*)은 author.enabled일 때만 렌더한다(꼴과 짝은 olive-author). 읽기 env 둘(OLIVE_READER_*)은 reader.assign일 때만 렌더한다(olive-reader).
 계정을 더 붙이면(supervisor.extraAccounts) OLIVE_ACCOUNT_REVISIONS·OLIVE_ACCOUNT_REGISTRY_FILE과 계정마다의 볼륨이, accountRecord면 OLIVE_ACCOUNT_RECORD가 더해진다(olive-supervisor-env의 표).
 리뷰 env는 자체 리뷰 둘(OLIVE_REVIEW_*)이 reviewer.assign, 공개 PR 리뷰 둘(OLIVE_PULL_REVIEW_*)이 reviewer.pulls.assign일 때만 렌더한다(olive-reviewer).
+메모 env 둘(OLIVE_MEMO_KEEP·OLIVE_SEARCH_MEMORY)은 memo.keep이 "off"가 아니거나 memo.search일 때만 렌더한다(이름과 값은 olive-supervisor-env의 표).
 */}}
 {{- $t := include "olive.supervisorTarget" . | fromYaml }}
 {{- $tls := .Values.supervisor.tls }}
@@ -29,6 +30,7 @@ olive-supervisor-env의 표, 값은 olive-ledger-copy). 진단 env 일곱(OLIVE_
 {{- $_ := include "olive.reader.bodyTools" . }}
 {{- $_ := include "olive.reviewer.bodyTools" . }}
 {{- $_ := include "olive.reviewer.pullsBodyTools" . }}
+{{- $_ := include "olive.memo.bodyTools" . }}
 {{- /* 감독은 OLIVE_TEST_JOBS가 on이 아닌데 대역이 on이면 운영 값으로 보고 91로 끝난다(D-109). 파드를 띄우기 전에 렌더에서 멈춘다. */}}
 {{- if and $test.frontDoor (not $test.jobs) }}
 {{- fail "supervisor.test.frontDoor needs supervisor.test.jobs: the supervisor reads a front-door double without test jobs as production values and exits 91" }}
@@ -201,6 +203,10 @@ spec:
             {{- end }}
             {{- /* 리뷰 배정(reviewer.assign, reviewer.pulls.assign일 때만 저마다 둘). 없으면 감독은 그 리뷰를 받지 않고, 시작하지 않은 것을 닫는다. */}}
             {{- with include "olive.reviewer.supervisorEnv" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- /* 진단 메모 보관과 지난 일 찾기(memo.keep, memo.search). 없으면 감독은 새 메모를 담지 않고 찾기 도구를 모른다. */}}
+            {{- with include "olive.memo.supervisorEnv" . }}
             {{- . | nindent 12 }}
             {{- end }}
           # 프로브는 두지 않는다. 건강 확인 포트는 아직 정하지 않았다(spec.md §5.3 "같은 파드의 공유 통로"). 감독 코드가 생긴 뒤 더한다.

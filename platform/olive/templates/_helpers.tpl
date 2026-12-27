@@ -1342,7 +1342,7 @@ true
 본체에게 리뷰의 도구를 주는 인자 둘(본체 init). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 멈추는 까닭과 감독 템플릿도 부르는 까닭은
 olive.author.bodyTools와 같다. 초안 PR과 PR의 두 커밋은 실제 현관에만 부탁할 수 있어 frontDoor.live도 본다.
   - olive.reviewer.bodyTools(reviewer.bodyTools): 다섯째 인자를 author 대신 publish로 준다. publish는 author의 일을 포함하므로 author.bodyTools 위에만 켠다.
-  - olive.reviewer.pullsBodyTools(reviewer.pulls.bodyTools): 맨 끝 인자 pull-review.
+  - olive.reviewer.pullsBodyTools(reviewer.pulls.bodyTools): 인자 pull-review.
 */}}
 {{- define "olive.reviewer.bodyTools" -}}
 {{- if .Values.reviewer.bodyTools -}}
@@ -1570,6 +1570,44 @@ olive.diagnosis.supervisorEnv가 본다. 함정: 숫자는 그 helper와 같은 
 {{- end -}}
 {{- if not .Values.session.enabled -}}
 {{- fail "reader.bodyTools needs session.enabled (it is an argument of the body init in the session pod)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+감독의 진단 메모와 지난 일 찾기 env(values.yaml memo.keep·search). 받는 값: root. 둘 다 끔이면 빈 결과다. 진단이나 세션 대상 없이 보관만 켜면 새로 담을 것이 없으므로 멈춘다
+(진단은 본체의 세션만 맡긴다). 남은 메모를 지우는 purge는 진단이 꺼져 있어도 낸다. 담기와 지우기는 감독이 복원을 마친 뒤에만 돌고 복원의 첫 단계가 현관의 답을
+기다리므로, 실제 현관과 시험 현관 대역이 모두 없으면 멈춘다(감독은 오류 없이 뜬 채 둘 다 하지 않는다). 찾기는 감독이 세션 대상과 실제 현관이 모두 있을 때만 이어 주므로(없으면 오류 없이 지나친다) 둘 다 본다.
+*/}}
+{{- define "olive.memo.supervisorEnv" -}}
+{{- $m := .Values.memo -}}
+{{- if and (eq $m.keep "on") (not .Values.diagnosis.enabled) -}}
+{{- fail "memo.keep on needs diagnosis.enabled (only finished diagnoses leave memos; use purge to delete the remaining ones)" -}}
+{{- end -}}
+{{- if and (eq $m.keep "on") (not .Values.session.supervisorTarget) -}}
+{{- fail "memo.keep on needs session.supervisorTarget (only the main session asks for diagnoses, so nothing new would be kept)" -}}
+{{- end -}}
+{{- if and (ne $m.keep "off") (not (or .Values.frontDoor.live .Values.supervisor.test.frontDoor)) -}}
+{{- fail (printf "memo.keep %s needs frontDoor.live or supervisor.test.frontDoor (without a front door the supervisor never finishes its restore, so it neither keeps nor deletes memos)" $m.keep) -}}
+{{- end -}}
+{{- if and $m.search (not (and .Values.session.supervisorTarget .Values.frontDoor.live)) -}}
+{{- fail "memo.search needs session.supervisorTarget and frontDoor.live (without either one the supervisor starts but never links the tool)" -}}
+{{- end -}}
+{{- $lines := list -}}
+{{- if ne $m.keep "off" }}{{ $lines = append $lines (dict "name" "OLIVE_MEMO_KEEP" "value" $m.keep) }}{{ end -}}
+{{- if $m.search }}{{ $lines = append $lines (dict "name" "OLIVE_SEARCH_MEMORY" "value" "on") }}{{ end -}}
+{{- with $lines }}{{ toYaml . }}{{ end -}}
+{{- end }}
+
+{{/*
+본체 init의 맨 끝 인자 search-memory(values.yaml memo.bodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 멈추는 까닭과 감독 템플릿도 부르는
+까닭은 olive.author.bodyTools와 같다.
+*/}}
+{{- define "olive.memo.bodyTools" -}}
+{{- if .Values.memo.bodyTools -}}
+{{- if not .Values.memo.search -}}
+{{- fail "memo.bodyTools needs memo.search (a body that offers past diagnoses is always refused by a supervisor without it)" -}}
 {{- end -}}
 true
 {{- end -}}

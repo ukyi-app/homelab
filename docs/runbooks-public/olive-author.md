@@ -184,7 +184,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 - **실행기:** `reviewer`. 공개 PR 리뷰까지 받으려면 `pullReview` 도 켠다. `pullReview` 를 바꾸면 실행기 파드가 다시 떠서 도는 리뷰가 끊긴다. 배정을 이미 켠 뒤에 바꿀 때는 4.2로 도는 리뷰가 없는 것부터 본다.
 - **감독의 배정:** 자체 리뷰는 `reviewerAssign` 과 `reviewerRunTokens`, 공개 PR 리뷰는 `pullReviewAssign` 과 `pullReviewRunTokens`.
-- **본체의 도구:** 자체 리뷰와 초안 PR은 `reviewerBodyTools` (인자 `publish`), 공개 PR 리뷰는 `pullReviewBodyTools` (맨 끝 인자 `pull-review`).
+- **본체의 도구:** 자체 리뷰와 초안 PR은 `reviewerBodyTools` (인자 `publish`), 공개 PR 리뷰는 `pullReviewBodyTools` (인자 `pull-review`).
 
 **공개 PR 리뷰만 쓰려 해도 작성이 켜져 있어야 한다.** 작성의 변경은 필요 없지만, 원본과 Claude Code를 작성의 출구 프록시로 받는다. 작성 없이 켜면 렌더가 멈춘다.
 
@@ -248,7 +248,7 @@ for e in review_tools pull_review_tools worker_executors; do grep " $e " <<<"$lo
 **바로 볼 것:** 2.4의 명령에서 인자를 보고, 실제로 하나씩 부탁해 본다.
 
 - **자체 리뷰:** `65532` 바로 뒤의 인자가 `publish` 다. **시험 저장소의 작은 변경 하나를 PR로 올려 달라고 부탁해 리뷰 결과가 실제로 왔다.** PR을 부탁하지 않은 변경은 본체가 리뷰에 맡기지 않는다. 리뷰가 통과하면 초안 PR이 생길 수 있다.
-- **공개 PR 리뷰:** 맨 끝 인자가 `pull-review` 다. 허용된 저장소의 PR 하나를 리뷰해 달라고 부탁해 결과가 왔다.
+- **공개 PR 리뷰:** 맨 끝 인자가 `pull-review` 다(지난 일 찾기도 켰으면 맨 끝은 `search-memory` 이고 그 바로 앞이다). 허용된 저장소의 PR 하나를 리뷰해 달라고 부탁해 결과가 왔다.
 
 등록표에서 줄이 빠져도 앞의 로그는 정상으로 보이므로 실제 부탁이 진짜 확인이다.
 

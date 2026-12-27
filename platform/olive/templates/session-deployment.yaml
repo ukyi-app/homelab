@@ -231,12 +231,16 @@ spec:
             {{- else if include "olive.author.bodyTools" $ }}
             - author
             {{- end }}
-            {{- /* 읽기 도구(reader.bodyTools)와 공개 PR 리뷰의 도구(reviewer.pulls.bodyTools). 본체 init은 이 차례만 받는다: 고치는 일, reading, pull-review. */}}
+            {{- /* 읽기 도구(reader.bodyTools), 공개 PR 리뷰의 도구(reviewer.pulls.bodyTools), 지난 일 찾기(memo.bodyTools). 본체 init은 이 차례만 받는다: 고치는 일,
+            reading, pull-review, search-memory. */}}
             {{- if include "olive.reader.bodyTools" $ }}
             - reading
             {{- end }}
             {{- if include "olive.reviewer.pullsBodyTools" $ }}
             - pull-review
+            {{- end }}
+            {{- if include "olive.memo.bodyTools" $ }}
+            - search-memory
             {{- end }}
           env:
             # 본체 쪽 바깥 길은 이 프록시 하나다(D-263). 세션 ns에는 DNS가 없어 Service 고정 주소로 준다.
