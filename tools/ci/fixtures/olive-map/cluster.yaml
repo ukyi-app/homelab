@@ -1,0 +1,371 @@
+# repo.yaml의 prod 지도와 견줄 가짜 클러스터 목록(lists), 그 대조의 결과(want), 목록을 바꾼 사례(cases). 읽는 쪽은 tools/ci/olive-map.ts다.
+# 결과는 한 줄에 하나로 편 것이다(tools/ci/olive-map.ts의 reportLines). 이름을 싣지 않은 자리는 null이다.
+lists:
+  Application:
+    kind: List
+    metadata: { resourceVersion: "" }
+    items:
+      # 주석, 라벨, env는 읽지 않는다. 결과에 실리면 absent가 잡는다.
+      - apiVersion: argoproj.io/v1alpha1
+        kind: Application
+        metadata: { name: web, namespace: argocd, annotations: { note: annotation-value }, labels: { team: label-value } }
+        spec: { source: { repoURL: "https://git.internal.example/x", path: platform/web, targetRevision: main, helm: { valueFiles: [./extra.yaml] } }, destination: { server: &here "https://kubernetes.default.svc", namespace: web } }
+        status: { resources: [{ group: apps, kind: StatefulSet, namespace: web, name: web, status: Synced }] }
+      - apiVersion: argoproj.io/v1alpha1
+        kind: Application
+        metadata: { name: shop, namespace: argocd, ownerReferences: [{ apiVersion: argoproj.io/v1alpha1, kind: ApplicationSet, name: apps, controller: true }] }
+        spec: { source: { path: platform/charts/app, targetRevision: refs/tags/app-chart-v1.0.0 }, destination: { server: *here, namespace: app-shop } }
+        status: { resources: [{ group: apps, kind: Deployment, namespace: app-shop, name: shop }] }
+      - apiVersion: argoproj.io/v1alpha1
+        kind: Application
+        metadata: { name: slot, namespace: argocd }
+        spec: { sources: [{ path: platform/slot/, targetRevision: main }, { chart: slot-base, targetRevision: 4.5.6 }], destination: { server: *here } }
+        status: { resources: [{ kind: PersistentVolumeClaim, namespace: app-shop, name: raw }, { group: batch, kind: CronJob, namespace: app-shop, name: sweep }, { group: apps, kind: Deployment, namespace: app-shop, name: slot-base }] }
+      - apiVersion: argoproj.io/v1alpha1
+        kind: Application
+        metadata: { name: root-prod, namespace: argocd }
+        spec: { source: { path: platform/root, targetRevision: main, helm: { valueFiles: [values-prod.yaml] } }, destination: { name: in-cluster, namespace: argocd } }
+        status: { resources: [{ group: argoproj.io, kind: Application, namespace: argocd, name: web }, { group: argoproj.io, kind: Application, namespace: argocd, name: slot }, { group: argoproj.io, kind: Application, namespace: argocd, name: db }, { group: argoproj.io, kind: Application, namespace: argocd, name: olive }, { group: argoproj.io, kind: Application, namespace: argocd, name: namespaces }, { group: argoproj.io, kind: Application, namespace: argocd, name: appsets }, { group: argoproj.io, kind: Application, namespace: argocd, name: operator }] }
+      - apiVersion: argoproj.io/v1alpha1
+        kind: Application
+        metadata: { name: shop-data, namespace: argocd, ownerReferences: [{ apiVersion: argoproj.io/v1alpha1, kind: ApplicationSet, name: data, controller: true }] }
+        spec: { source: { path: platform/charts/app-data, targetRevision: refs/tags/data-chart-v1.0.0 }, destination: { server: *here, namespace: app-shop } }
+        # Database 객체의 이름과 데이터베이스의 이름은 다를 수 있다. 관리 목록에는 객체의 이름이 있다.
+        status: { resources: [{ group: postgresql.cnpg.io, kind: Database, namespace: database, name: shop-object }] }
+      - apiVersion: argoproj.io/v1alpha1
+        kind: Application
+        metadata: { name: operator, namespace: argocd }
+        spec: { source: { chart: some-operator, targetRevision: 1.2.3 }, destination: { server: *here, namespace: operator } }
+        status: { resources: [{ group: apps, kind: Deployment, namespace: operator, name: operator }] }
+      - apiVersion: argoproj.io/v1alpha1
+        kind: Application
+        metadata: { name: db, namespace: argocd }
+        spec: { source: { path: platform/db, targetRevision: main }, destination: { server: *here, namespace: database } }
+        status: { resources: [{ group: postgresql.cnpg.io, kind: Cluster, namespace: database, name: pg }] }
+      - apiVersion: argoproj.io/v1alpha1
+        kind: Application
+        metadata: { name: olive, namespace: argocd }
+        spec: { source: { chart: olive, targetRevision: 0.1.0 }, destination: { server: *here, namespace: olive } }
+        status: { resources: [] }
+      - apiVersion: argoproj.io/v1alpha1
+        kind: Application
+        metadata: { name: namespaces, namespace: argocd }
+        spec: { source: { path: platform/namespaces, targetRevision: main }, destination: { server: *here } }
+        status: { resources: [] }
+      - apiVersion: argoproj.io/v1alpha1
+        kind: Application
+        metadata: { name: appsets, namespace: argocd }
+        spec: { source: { path: platform/appsets, targetRevision: main }, destination: { server: *here, namespace: argocd } }
+        status: { resources: [] }
+  # --raw로 읽은 목록은 kind가 <종류>List이고 항목에 kind가 없다.
+  Deployment:
+    kind: DeploymentList
+    apiVersion: apps/v1
+    metadata: {}
+    items:
+      - { metadata: { name: shop, namespace: app-shop }, spec: { template: { spec: { containers: [{ image: "registry.example/shop@sha256:0000", env: [{ name: KEY, value: env-value }] }] } } } }
+      - { metadata: { name: slot-base, namespace: app-shop } }
+      - { metadata: { name: operator, namespace: operator } }
+      - { metadata: { name: coredns, namespace: kube-system } }
+  StatefulSet:
+    kind: List
+    metadata: { resourceVersion: "" }
+    items:
+      - { apiVersion: apps/v1, kind: StatefulSet, metadata: { name: web, namespace: web } }
+      - { apiVersion: apps/v1, kind: StatefulSet, metadata: { name: ts-web-ab1c2, namespace: tailscale } }
+  DaemonSet:
+    kind: List
+    metadata: {}
+    items: [{ apiVersion: apps/v1, kind: DaemonSet, metadata: { name: svclb-dns-0123abcd, namespace: kube-system } }]
+  CronJob:
+    kind: List
+    metadata: {}
+    items: [{ apiVersion: batch/v1, kind: CronJob, metadata: { name: sweep, namespace: app-shop } }]
+  PersistentVolumeClaim:
+    kind: List
+    metadata: {}
+    items:
+      - { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: raw, namespace: app-shop } }
+      - { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data-web-5, namespace: web } }
+      - { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data-web-6, namespace: web } }
+      - { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: made-elsewhere, namespace: web } }
+      - { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: pg-1, namespace: database, ownerReferences: [{ apiVersion: postgresql.cnpg.io/v1, kind: Cluster, name: pg, controller: true }] } }
+  Cluster:
+    kind: List
+    metadata: {}
+    items: [{ apiVersion: postgresql.cnpg.io/v1, kind: Cluster, metadata: { name: pg, namespace: database } }]
+  Database:
+    kind: List
+    metadata: {}
+    items: [{ apiVersion: postgresql.cnpg.io/v1, kind: Database, metadata: { name: shop-object, namespace: database }, spec: { name: shop, owner: role-value, cluster: { name: pg } } }]
+
+absent: [annotation-value, label-value, env-value, role-value, git.internal.example, "sha256:0000", 4.5.6, 1.0.0]
+
+want:
+  - verdict match
+  - compared Application 10 10
+  - compared CronJob 1 1
+  - compared Cluster 1 1
+  - compared DaemonSet 0 1
+  - compared Database 1 1
+  - compared Deployment 1 4
+  - compared PersistentVolumeClaim 4 5
+  - compared StatefulSet 1 2
+  - excluded DaemonSet kube-system/svclb-dns-0123abcd k3s
+  - excluded Deployment app-shop/slot-base external_chart
+  - excluded Deployment kube-system/coredns k3s
+  - excluded Deployment operator/operator external_chart
+  - excluded Job database/acl-shop job
+  - excluded PersistentVolumeClaim database/pg-1 controller
+  - excluded Service app-shop/shop-valkey service
+  - excluded StatefulSet tailscale/ts-web-ab1c2 tailscale_operator
+
+# edits는 lists의, map은 지도의 한 자리를 바꾸거나(set) 지우거나(remove) 목록 끝에 더한다(push). want는 위의 want에서 달라진 줄 전부다. 앞의 -는 사라진 줄이다.
+# hide는 바꿔 넣은 값 가운데 결과나 오류 글에 실리면 안 되는 것, throws는 견주지 않고 멈출 때의 글이다.
+cases:
+  - name: 지도에만 있음
+    edits: [{ at: [Deployment, items, 0], remove: true }]
+    want: [-verdict match, verdict mismatch, -compared Deployment 1 4, compared Deployment 1 3, onlyInMap Deployment app-shop/shop shop]
+  - name: 클러스터에만 있음
+    edits: [{ at: [Deployment, items], push: { metadata: { name: by-hand, namespace: app-shop } } }]
+    want: [-verdict match, verdict mismatch, -compared Deployment 1 4, compared Deployment 1 5, onlyInCluster Deployment app-shop/by-hand null]
+  # 이 저장소가 렌더하는 앱이 만든 것은 지도에 있어야 한다.
+  - name: 다 아는 앱의 리소스가 지도에 없음
+    edits:
+      - { at: [Deployment, items], push: { metadata: { name: extra, namespace: web } } }
+      - { at: [Application, items, 0, status, resources], push: { group: apps, kind: Deployment, namespace: web, name: extra } }
+    want: [-verdict match, verdict mismatch, -compared Deployment 1 4, compared Deployment 1 5, onlyInCluster Deployment web/extra web]
+  - name: k3s의 이름이어도 다른 네임스페이스면 따로 세지 않음
+    edits: [{ at: [Deployment, items, 3, metadata, namespace], set: app-shop }]
+    want: [-verdict match, verdict mismatch, -excluded Deployment kube-system/coredns k3s, onlyInCluster Deployment app-shop/coredns null]
+  - name: 주인이 있는 CNPG Cluster도 선언에 없으면 어긋남
+    edits: [{ at: [Cluster, items], push: { apiVersion: postgresql.cnpg.io/v1, kind: Cluster, metadata: { name: copy, namespace: database, ownerReferences: [{ apiVersion: example.invalid/v1, kind: Maker, name: maker, controller: true }] } } }]
+    want: [-verdict match, verdict mismatch, -compared Cluster 1 1, compared Cluster 1 2, onlyInCluster Cluster database/copy null]
+  - name: 데이터베이스가 다른 Cluster에 있음
+    edits: [{ at: [Database, items, 0, spec, cluster, name], set: other }]
+    want: [-verdict match, verdict mismatch, onlyInMap Database database/pg/shop shop-data, onlyInCluster Database database/other/shop shop-data]
+  - name: Application이 클러스터에 없음
+    edits: [{ at: [Application, items, 0], remove: true }]
+    want: [-verdict match, verdict mismatch, -compared Application 10 10, compared Application 10 9, onlyInMap Application argocd/web web, 'different StatefulSet web/web owner ["web"] []']
+  - name: 지도에 없는 Application
+    edits: [{ at: [Application, items], push: { apiVersion: argoproj.io/v1alpha1, kind: Application, metadata: { name: ghost, namespace: argocd }, spec: { source: { path: platform/web } } } }]
+    want: [-verdict match, verdict mismatch, -compared Application 10 10, compared Application 10 11, onlyInCluster Application argocd/ghost null]
+  # 병합 뒤 브랜치 이름이 남은 Application이 이 꼴이다. 이름은 자유 글이라 싣지 않는다.
+  - name: source의 판이 main이 아님
+    edits: [{ at: [Application, items, 0, spec, source, targetRevision], set: feature/leftover }]
+    hide: leftover
+    want: [-verdict match, verdict mismatch, 'different Application argocd/web sources [{"type":"path","path":"platform/web","revision":"main"}] [{"type":"path","path":"platform/web","revision":"other"}]']
+  - name: source의 경로가 다르고 실을 수 있는 꼴이 아님
+    edits: [{ at: [Application, items, 0, spec, source, path], set: platform/web.internal.example }]
+    hide: internal.example
+    want: [-verdict match, verdict mismatch, 'different Application argocd/web sources [{"type":"path","path":"platform/web","revision":"main"}] [{"type":"path","path":null,"revision":"main"}]']
+  - name: source의 경로에 점 없이 옮긴 tailnet 이름이 있음
+    edits: [{ at: [Application, items, 0, spec, source, path], set: platform/host-ts-net }]
+    hide: host-ts-net
+    want: [-verdict match, verdict mismatch, 'different Application argocd/web sources [{"type":"path","path":"platform/web","revision":"main"}] [{"type":"path","path":null,"revision":"main"}]']
+  # 지도의 꼴 검사는 점 없는 tailnet 꼴을 받는다. 결과에서는 지도 쪽 값도 싣지 않는다.
+  - name: 지도 쪽 값에 점 없이 옮긴 tailnet 이름이 있음
+    edits: []
+    map:
+      - { at: [applications, 11, sources, 0, path], set: platform/host-ts-net }
+      - { at: [applications, 7, resources, workloads, 0, name], set: host-ts-net }
+    hide: host-ts-net
+    want:
+      - -verdict match
+      - verdict mismatch
+      - 'different Application argocd/web sources [{"type":"path","path":null,"revision":"main"}] [{"type":"path","path":"platform/web","revision":"main"}]'
+      - onlyInMap Deployment app-shop/null shop
+      - onlyInCluster Deployment app-shop/shop shop
+  - name: root가 다른 클러스터의 값 파일을 읽음
+    edits: [{ at: [Application, items, 3, spec, source, helm, valueFiles], set: [values-vm.yaml] }]
+    want: [-verdict match, verdict mismatch, 'different Application argocd/root-prod rootValueFiles "declared" "other"']
+  - name: root의 값 파일 위에 값을 덧씌움
+    edits: [{ at: [Application, items, 3, spec, source, helm, valuesObject], set: { cluster: { name: vm } } }]
+    want: [-verdict match, verdict mismatch, 'different Application argocd/root-prod rootValueFiles "declared" "other"']
+  # 리소스가 놓이는 네임스페이스(database)는 데이터 Application의 기본 네임스페이스가 아니다.
+  - name: 앱과 데이터의 기본 네임스페이스가 규칙과 다름
+    edits:
+      - { at: [Application, items, 1, spec, destination, namespace], set: null }
+      - { at: [Application, items, 4, spec, destination, namespace], set: database }
+    want: [-verdict match, verdict mismatch, 'different Application argocd/shop destinationNamespace ["app-shop"] []', 'different Application argocd/shop-data destinationNamespace ["app-shop"] ["database"]']
+  - name: destination이 다름
+    edits: [{ at: [Application, items, 0, spec, destination], set: { server: "https://203.0.113.7", namespace: elsewhere } }]
+    hide: 203.0.113.7
+    want: [-verdict match, verdict mismatch, 'different Application argocd/web destinationCluster "in-cluster" "other"', 'different Application argocd/web destinationNamespace ["web"] ["elsewhere"]']
+  - name: ApplicationSet이 만들지 않은 앱
+    edits: [{ at: [Application, items, 1, metadata, ownerReferences], set: [] }]
+    want: [-verdict match, verdict mismatch, 'different Application argocd/shop owner ["ApplicationSet/apps"] []']
+  - name: 제어하지 않는 ApplicationSet 참조가 앞에 있음
+    edits:
+      - { at: [Application, items, 1, metadata, ownerReferences, 0, controller], set: false }
+      - { at: [Application, items, 1, metadata, ownerReferences], push: { apiVersion: argoproj.io/v1alpha1, kind: ApplicationSet, name: other, controller: true } }
+    want: [-verdict match, verdict mismatch, 'different Application argocd/shop owner ["ApplicationSet/apps"] ["ApplicationSet/other"]']
+  # slot에는 외부 차트가 섞여 있어, 표시를 보지 않으면 external_chart로 빠진다.
+  - name: 지울 옛 작업이 남아 있음
+    edits:
+      - { at: [CronJob, items], push: { apiVersion: batch/v1, kind: CronJob, metadata: { name: sweep-old, namespace: app-shop } } }
+      - { at: [Application, items, 2, status, resources], push: { group: batch, kind: CronJob, namespace: app-shop, name: sweep-old, requiresPruning: true } }
+    want: [-verdict match, verdict mismatch, -compared CronJob 1 1, compared CronJob 1 2, onlyInCluster CronJob app-shop/sweep-old slot]
+  - name: 지도에 있는 것을 Argo CD가 지우려 함
+    edits:
+      - { at: [Application, items, 1, status, resources, 0, requiresPruning], set: true }
+      - { at: [Application, items, 3, status, resources, 0, requiresPruning], set: true }
+    want: [-verdict match, verdict mismatch, different Application argocd/web pruning false true, different Deployment app-shop/shop pruning false true]
+  - name: 다 아는 앱이 관리하는 추가 리소스에 제어 참조가 있음
+    edits:
+      - { at: [Deployment, items], push: { metadata: { name: extra, namespace: web, ownerReferences: [{ apiVersion: example.invalid/v1, kind: Maker, name: maker, controller: true }] } } }
+      - { at: [Application, items, 0, status, resources], push: { group: apps, kind: Deployment, namespace: web, name: extra } }
+    want: [-verdict match, verdict mismatch, -compared Deployment 1 4, compared Deployment 1 5, onlyInCluster Deployment web/extra web]
+  - name: StatefulSet의 이름으로 끝나지만 번호가 없는 PVC
+    map: [{ at: [applications, 11, resources, volumeClaims], push: { namespace: web, name: cache-web, declaredBy: { state: known, application: web } } }]
+    edits: [{ at: [PersistentVolumeClaim, items], push: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: cache-web, namespace: web } } }]
+    want: [-verdict match, verdict mismatch, -compared PersistentVolumeClaim 4 5, compared PersistentVolumeClaim 5 6, 'different PersistentVolumeClaim web/cache-web owner ["web"] []']
+  - name: StatefulSet의 PVC를 다른 Application이 관리함
+    edits: [{ at: [Application, items, 2, status, resources], push: { kind: PersistentVolumeClaim, namespace: web, name: data-web-5 } }]
+    want: [-verdict match, verdict mismatch, 'different PersistentVolumeClaim web/data-web-5 owner ["web"] ["slot"]']
+  - name: 다른 Application이 관리하는 PVC
+    edits:
+      - { at: [Application, items, 2, status, resources, 0], remove: true }
+      - { at: [Application, items, 0, status, resources], push: { kind: PersistentVolumeClaim, namespace: app-shop, name: raw } }
+    want: [-verdict match, verdict mismatch, 'different PersistentVolumeClaim app-shop/raw owner ["slot"] ["web"]']
+  - name: 점이 든 이름
+    edits: [{ at: [Deployment, items], push: { metadata: { name: host.internal.example, namespace: app-shop } } }]
+    hide: host.internal
+    want: [-verdict match, verdict mismatch, -compared Deployment 1 4, compared Deployment 1 5, onlyInCluster Deployment app-shop/null null]
+  - name: 점 없이 옮긴 tailnet 이름과 주소
+    edits:
+      - { at: [Deployment, items], push: { metadata: { name: host-ts-net, namespace: app-shop } } }
+      - { at: [Deployment, items], push: { metadata: { name: peer-100-64-0-7, namespace: app-shop } } }
+    hide: [host-ts-net, 100-64-0-7]
+    want: [-verdict match, verdict mismatch, -compared Deployment 1 4, compared Deployment 1 6, onlyInCluster Deployment app-shop/null null, onlyInCluster Deployment app-shop/null null]
+  - name: 종류가 빠짐
+    edits: [{ at: [StatefulSet], set: null }]
+    want: [-verdict match, verdict unknown, -compared StatefulSet 1 2, -excluded StatefulSet tailscale/ts-web-ab1c2 tailscale_operator, unread StatefulSet missing]
+  - name: 목록이 잘림
+    edits: [{ at: [DaemonSet, metadata, continue], set: next-page-token }]
+    hide: next-page-token
+    want: [-verdict match, verdict unknown, -compared DaemonSet 0 1, -excluded DaemonSet kube-system/svclb-dns-0123abcd k3s, unread DaemonSet truncated]
+  - name: 이름이 같은 다른 API의 종류
+    edits: [{ at: [Cluster, items, 0, apiVersion], set: other.example/v1 }]
+    want: [-verdict match, verdict unknown, -compared Cluster 1 1, unread Cluster malformed]
+  - name: 항목에 종류가 없고 목록이 다른 API의 것임
+    edits: [{ at: [Cluster], set: { kind: ClusterList, apiVersion: other.example/v1, metadata: {}, items: [{ metadata: { name: pg, namespace: database } }] } }]
+    want: [-verdict match, verdict unknown, -compared Cluster 1 1, unread Cluster malformed]
+  - name: 어긋남과 읽지 못한 종류가 함께 있음
+    edits: [{ at: [Deployment, items, 0], remove: true }, { at: [DaemonSet], set: null }]
+    want: [-verdict match, verdict mismatch, -compared Deployment 1 4, compared Deployment 1 3, -compared DaemonSet 0 1, -excluded DaemonSet kube-system/svclb-dns-0123abcd k3s, onlyInMap Deployment app-shop/shop shop, unread DaemonSet missing]
+  # Application을 읽지 못하면 누가 만들었는지 모른다. 외부 차트의 것을 클러스터에만 있다고 하지 않는다.
+  - name: Application을 읽지 못함
+    edits: [{ at: [Application], set: null }]
+    want:
+      - -verdict match
+      - verdict unknown
+      - -compared Application 10 10
+      - -excluded Deployment app-shop/slot-base external_chart
+      - -excluded Deployment operator/operator external_chart
+      - unread Application missing
+      - unread CronJob owner
+      - unread Cluster owner
+      - unread Database owner
+      - unread Deployment owner
+      - unread PersistentVolumeClaim owner
+      - unread StatefulSet owner
+  - name: Application 하나가 관리하는 목록이 없음
+    edits: [{ at: [Application, items, 0, status], set: {} }]
+    want: [-verdict match, verdict unknown, unread StatefulSet owner]
+  - name: 외부 차트가 관리하는 목록이 없음
+    edits: [{ at: [Application, items, 5, status], set: {} }]
+    want: [-verdict match, verdict unknown, -excluded Deployment operator/operator external_chart, unread Deployment owner]
+  # 정한 타입이 아닌 칸이 하나라도 있으면 그 종류를 견주지 않는다. 배열은 담은 글자열이 맞는 값이어도 같다고 하지 않는다.
+  - name: 네임스페이스 자리에 객체가 있음
+    edits: [{ at: [Application, items, 0, spec, destination, namespace], set: { host.internal.example: 0 } }]
+    hide: host.internal.example
+    want: &appsMalformed
+      - -verdict match
+      - verdict unknown
+      - -compared Application 10 10
+      - -excluded Deployment app-shop/slot-base external_chart
+      - -excluded Deployment operator/operator external_chart
+      - unread Application malformed
+      - unread CronJob owner
+      - unread Cluster owner
+      - unread Database owner
+      - unread Deployment owner
+      - unread PersistentVolumeClaim owner
+      - unread StatefulSet owner
+  - name: 네임스페이스 자리에 배열이 있음
+    edits: [{ at: [Application, items, 0, spec, destination, namespace], set: [web] }]
+    want: *appsMalformed
+  - name: 대상 클러스터의 이름 자리에 객체가 있음
+    edits: [{ at: [Application, items, 0, spec, destination, name], set: { host.internal.example: 0 } }]
+    hide: host.internal.example
+    want: *appsMalformed
+  - name: destination이 글자열임
+    edits: [{ at: [Application, items, 0, spec, destination], set: web }]
+    want: *appsMalformed
+  - name: 이름 자리에 객체가 있음
+    edits: [{ at: [Application, items, 0, metadata, name], set: { host.internal.example: 0 } }]
+    hide: host.internal.example
+    want: *appsMalformed
+  - name: 만든 이의 이름 자리에 배열이 있음
+    edits: [{ at: [Application, items, 1, metadata, ownerReferences, 0, name], set: [apps] }]
+    want: *appsMalformed
+  - name: 만든 이의 목록이 객체임
+    edits: [{ at: [Application, items, 0, metadata, ownerReferences], set: { host.internal.example: 0 } }]
+    hide: host.internal.example
+    want: *appsMalformed
+  - name: 경로 자리에 객체가 있고 차트도 있음
+    edits: [{ at: [Application, items, 0, spec, source], set: { path: { host.internal.example: 0 }, chart: web } }]
+    hide: host.internal.example
+    want: *appsMalformed
+  - name: 차트 자리에 객체가 있고 경로도 있음
+    edits: [{ at: [Application, items, 0, spec, source, chart], set: { host.internal.example: 0 } }]
+    hide: host.internal.example
+    want: *appsMalformed
+  - name: 판 자리에 배열이 있음
+    edits: [{ at: [Application, items, 1, spec, source, targetRevision], set: [refs/tags/app-chart-v1.0.0] }]
+    want: *appsMalformed
+  - name: sources가 객체이고 source도 있음
+    edits: [{ at: [Application, items, 0, spec, sources], set: { host.internal.example: 0 } }]
+    hide: host.internal.example
+    want: *appsMalformed
+  - name: 값 파일의 목록이 객체임
+    edits: [{ at: [Application, items, 3, spec, source, helm, valueFiles], set: { host.internal.example: 0 } }]
+    hide: host.internal.example
+    want: *appsMalformed
+  - name: 관리 목록이 객체임
+    edits: [{ at: [Application, items, 0, status, resources], set: { host.internal.example: 0 } }]
+    hide: host.internal.example
+    want: *appsMalformed
+  - name: 관리 목록의 이름 자리에 배열이 있음
+    edits: [{ at: [Application, items, 0, status, resources, 0, name], set: [web] }]
+    want: *appsMalformed
+  - name: 관리 목록의 종류 자리에 객체가 있음
+    edits: [{ at: [Application, items, 4, status, resources, 0, kind], set: { host.internal.example: 0 } }]
+    hide: host.internal.example
+    want: *appsMalformed
+  - name: 관리 목록의 지울 표시가 글자열임
+    edits: [{ at: [Application, items, 0, status, resources, 0, requiresPruning], set: "true" }]
+    want: *appsMalformed
+  - name: Application이 아닌 종류의 제어 표시가 글자열임
+    edits: [{ at: [PersistentVolumeClaim, items, 4, metadata, ownerReferences, 0, controller], set: "true" }]
+    want: [-verdict match, verdict unknown, -compared PersistentVolumeClaim 4 5, -excluded PersistentVolumeClaim database/pg-1 controller, unread PersistentVolumeClaim malformed]
+  - name: 비울 수 있는 칸이 null임
+    edits:
+      - { at: [Application, items, 0, metadata, ownerReferences], set: null }
+      - { at: [Application, items, 0, spec, sources], set: null }
+      - { at: [Application, items, 0, spec, source, chart], set: null }
+      - { at: [Application, items, 0, spec, source, helm], set: null }
+      - { at: [Application, items, 0, spec, destination, name], set: null }
+      - { at: [Application, items, 0, status, resources, 0, requiresPruning], set: null }
+    want: []
+  # 지도의 꼴 검사를 거치지 않고 부른 경우다. 어디서 온 객체든 결과에 싣기 전에 키를 본다.
+  - name: 결과에 실릴 객체에 정하지 않은 키가 있음
+    edits: []
+    map: [{ at: [applications, 11, sources, 0], set: { type: path, path: platform/moved, revision: main, host.internal.example: 0 } }]
+    hide: host.internal.example
+    throws: 결과에 정하지 않은 키가 있다
+  - name: 읽지 않는 종류
+    edits: [{ at: [Secret], set: { kind: List, items: [{ metadata: { name: secret-name } }] } }]
+    hide: secret-name
+    throws: 목록에 읽지 않는 종류가 있다
