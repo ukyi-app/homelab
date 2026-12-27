@@ -48,7 +48,7 @@ export type Report = {
   onlyInCluster: (Named & { application: string | null })[];
   different: (Named & { field: (typeof FIELDS)[number]; map: unknown; cluster: unknown })[];
   excluded: (Named & { reason: Reason })[];
-  // missing: 목록이 없다. truncated: 뒤가 잘렸다. malformed: 그 종류의 목록이 아니다. owner: 어느 Application의 것인지 읽지 못했다.
+  // missing: 목록이 없다. truncated: 뒤가 잘렸다. malformed: 그 종류의 목록이 아니거나 읽는 칸의 타입이 다르다. owner: 어느 Application의 것인지 읽지 못했다.
   unread: { kind: Kind; reason: "missing" | "truncated" | "malformed" | "owner" }[];
 };
 
@@ -62,6 +62,7 @@ const SAYS = {
   listShape: "목록이 종류를 열쇠로 하는 JSON 객체가 아니다",
   listKind: `목록에 읽지 않는 종류가 있다. 받는 종류: ${ALL.join(", ")}`,
   cluster: "지도에 없는 클러스터다",
+  outKey: "결과에 정하지 않은 키가 있다",
   stopped: "견주다가 멈췄다",
 } as const;
 
@@ -72,7 +73,14 @@ const TAILNET_RE = /ts-net|(^|-)tail[0-9a-f]{4,}|(^|-)100(-\d{1,3}){3}(-|$)|fd7a
 // 결과와 오류 글의 모든 글자열이 이것을 지난다. 자리마다 거르면 새로 더한 칸이나 지도 쪽 값을 빠뜨린다.
 // 경로는 조각마다 이름의 꼴이어야 하고, 조각에 나눠 담은 꼴도 걸리게 tailnet 꼴은 이어서 본다.
 const show = (s: string) => (WORDS.has(s) || (s.split("/").every((p) => WORDS.has(p) || NAME_RE.test(p)) && !TAILNET_RE.test(s.replaceAll("/", "-"))) ? s : null);
-const publish = (report: Report): Report => JSON.parse(JSON.stringify(report, (_, v) => (typeof v === "string" ? show(v) : v)));
+// 결과의 객체가 가질 수 있는 키(Report와 Source의 칸). 키는 show를 지나지 않으므로, 읽은 객체가 통째로 실리면 그 키가 그대로 나간다.
+const KEYS = new Set(["version", "cluster", "verdict", "compared", "onlyInMap", "onlyInCluster", "different", "excluded", "unread", "kind", "namespace", "name", "application", "field", "map", "reason", "type", "path", "revision", "chart"]);
+const publish = (report: Report): Report =>
+  JSON.parse(JSON.stringify(report, (_, v) => {
+    if (typeof v === "string") return show(v);
+    if (typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).some((k) => !KEYS.has(k))) throw new Error(SAYS.outKey);
+    return v;
+  }));
 
 // ---- 클러스터의 목록
 
@@ -85,9 +93,30 @@ const isText = (v: unknown): v is string => typeof v === "string" && v !== "";
 // 핵심 API의 그룹은 빈 글이다. apiVersion이 없으면 어느 그룹인지 모르므로 null이다.
 const groupOf = (apiVersion: unknown) => (!isText(apiVersion) ? null : apiVersion.includes("/") ? apiVersion.split("/")[0] : "");
 
+// pick이 읽는 칸의 타입. 빠진 칸과 null은 여기서 받고 뜻은 pick이 정한다. pick이 칸을 더 읽으면 여기에도 더한다.
+// 타입을 보지 않으면 객체는 키째 결과로 가고, 글자열 하나를 담은 배열은 글로 바뀌며 그 글자열과 같아져 일치로 센다.
+type Check = (v: any) => boolean;
+const optional = (ok: Check): Check => (v) => v === undefined || v === null || ok(v);
+const TEXT = optional((v) => typeof v === "string");
+const FLAG = optional((v) => typeof v === "boolean");
+const listOf = (ok: Check) => optional((v) => Array.isArray(v) && v.every(ok));
+const record = (fields: Record<string, Check>) => optional((v) => typeof v === "object" && !Array.isArray(v) && Object.entries(fields).every(([k, ok]) => ok(v[k])));
+const SOURCE = record({ path: TEXT, chart: TEXT, targetRevision: TEXT, helm: record({ valueFiles: listOf(TEXT), valuesObject: record({}) }) });
+const COMMON = { kind: TEXT, apiVersion: TEXT, metadata: record({ name: TEXT, namespace: TEXT, ownerReferences: listOf(record({ apiVersion: TEXT, kind: TEXT, name: TEXT, controller: FLAG })) }) };
+const OTHER = record(COMMON);
+const READS: { [K in Kind]?: Check } = {
+  Application: record({
+    ...COMMON,
+    spec: record({ source: SOURCE, sources: listOf(SOURCE), destination: record({ server: TEXT, name: TEXT, namespace: TEXT }) }),
+    status: record({ resources: listOf(record({ group: TEXT, kind: TEXT, namespace: TEXT, name: TEXT, requiresPruning: FLAG })) }),
+  }),
+  Database: record({ ...COMMON, spec: record({ name: TEXT, cluster: record({ name: TEXT }) }) }),
+};
+
 // 원본에서 아래 칸만 꺼내고 나머지(env, 주석, 라벨, 이미지)는 버린다. 꼴이 다르면 null이다.
 // typedList: 목록 자체가 이 종류의 것임을 말했다(readLists).
 function pick(kind: Kind, o: any, typedList: boolean, cluster: string): Item | LiveApp | null {
+  if (!(READS[kind] ?? OTHER)(o)) return null;
   const typed = o?.kind === undefined ? typedList : o.kind === kind && groupOf(o.apiVersion) === KINDS[kind].group;
   const { name: object, namespace } = o?.metadata ?? {};
   if (!typed || !isText(object) || !isText(namespace)) return null;
