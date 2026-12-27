@@ -768,8 +768,8 @@ reviewer:
 #     여기를 true로 바꾸면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts olive-reader)가 기본값 false를 본다.
 #     diagnosis.enabled가 꺼졌거나 workerExecutors에 reader가 없으면 렌더가 멈춘다(templates/_helpers.tpl olive.reader.enabled).
 #     켜고 끄는 차례와 단계마다 볼 것은 docs/runbooks-public/olive-reader.md에 있다.
-#     함정: 이 스위치 하나가 실행기와 감독의 OLIVE_READER_*를 함께 켜고 끈다. 시작하지 않은 읽기를 닫는 것은 그 env가 없는 새 감독이므로, 끄기 전에
-#       대기가 비었는지 먼저 본다. 등록표 행의 함정은 author.enabled와 같다.
+#     함정: 이 스위치 하나가 실행기와 감독의 OLIVE_READER_*를 함께 켜고 끈다. 시작하지 않은 읽기를 닫는 것은 그 env가 없거나 읽기의 활성 등록 줄이 없는
+#       새 감독이다. 줄이 남은 채 실행기가 사라지면 감독이 93으로 끝나므로, 읽기를 비우고 줄을 뺀 뒤에 이 값을 끈다. 등록표 행의 함정은 author.enabled와 같다.
 #   bodyTools: 본체에게 읽기를 맡기는 도구와 지시를 준다(본체 init의 맨 끝 인자 reading). author.bodyTools와 따로 켠다. 기본 false. root는 클러스터 값
 #     cluster.olive.readerBodyTools가 true일 때만 true를 넘긴다. enabled나 session.enabled가 꺼져 있으면 렌더가 멈춘다.
 #     함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다.

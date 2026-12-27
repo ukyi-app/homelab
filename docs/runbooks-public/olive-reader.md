@@ -2,7 +2,7 @@
 
 격리 읽기(`reader`)는 남의 공개 PR 하나를 도구 없는 작업자가 읽고 정해진 꼴의 결과만 돌려주는 역할이다. 앞에서부터 한 단계씩 하고, "바로 볼 것"이 맞을 때만 다음으로 간다.
 
-- **감독이나 세션 파드가 다시 떠 진행 중인 대화가 끊긴다.** 켜기와 끄기 모두 대화가 없는 때에 한다.
+- **감독이나 세션 파드가 다시 뜨면 답을 쓰던 말은 답 없이 끝난다.** 켜기와 끄기 모두, 새 부탁을 멈추고 보낸 말마다 최종 답("시작했다"는 알림이 아니라)이 나온 뒤에 병합한다. 마지막 교체까지 멈춘 채로 둔다. 그사이 답이 없는 말과 경보는 교체 뒤에 다시 부탁한다.
 - **읽는 저장소는 감독 이미지가 정한다**(ukyi-app/olive `src/reader/targets.ts` 의 `READ_TARGETS`). 차트에는 고르는 칸이 없다.
 - 표시([PR], [Infisical], [쓰기]), 클러스터와 문맥, 병합 뒤 반영을 보는 명령, 명령 블록은 [olive-author.md](olive-author.md)의 것을 쓴다. 값의 뜻과 함정은 `platform/olive/values.yaml` 의 `reader` 주석에 있다.
 - **클러스터에서 해 보지 않은 절차다.** 시험 클러스터에서 먼저 하고, 다르게 된 것이 있으면 이 문서부터 고친다.
@@ -14,7 +14,7 @@
 1. **관리자가 정할 것:** 켜는 승인, 읽을 저장소, 중계가 쓸 구독 계정 별칭, 실행 하나의 토큰 예산(200000 이상. 작으면 렌더가 멈춘다).
 2. **이미지:** 감독, 본체, 읽기 이미지가 읽기 배정과 본체의 읽기 도구를 담은 **같은 olive 커밋**의 빌드이고, 읽기 이미지가 레지스트리에 올라가 있다.
 3. **비밀 [Infisical]:** `/olive/executors/reader/EFFECT_SIGNING_KEY` (olive-author.md 6.1, `TARGET=reader`)와 `/bot-accounts/<별칭>/CLAUDE_CODE_OAUTH_TOKEN` (olive-author.md 6.2). 등록표에 이미 `reader` 줄이 있는 클러스터는 서명 키를 새로 넣지 않는다.
-4. **계정 등록 설정:** 감독의 등록 설정에 `isolated_reader` 줄이 있으면 감독 이미지를 올리는 때에 `credits` 를 `subscriptions` 로 바꾼다. 옛 꼴이면 읽기를 켜지 않아도 감독이 91로 뜨지 않는다.
+4. **계정 등록 설정:** 감독의 등록 설정 `orders` 에 `isolated_reader` 줄이 있으면 감독 이미지를 올리는 때에 `credits` 를 `subscriptions` 로 바꾸고, 적은 계정마다 `accounts` 의 `methods` 에 `subscription` 이 있는지 본다. 차례를 쓰지 않으면 그 줄을 뺀다(빈 목록은 거절된다). 틀리면 읽기를 켜지 않아도 감독이 91로 뜨지 않는다.
 
 **이상하면 할 것:** 비밀이 없는 채로 2.2를 병합하면 olive Application이 멈춰 감독과 세션의 새 변경까지 기다린다. 비밀을 넣으면 풀린다.
 
@@ -67,14 +67,14 @@ kubectl -n olive-reader-relay get externalsecret reader-relay-credential -o json
 **이 차례대로만 한다.** 시작하지 않은 읽기를 남긴 채 감독 이미지를 되돌리면 앞 이미지가 그 줄의 시작을 적고 작업자 자리가 묶일 수 있다.
 
 1. **새 부탁 멈추기 [PR].** `cluster.olive.readerBodyTools: false` 로 바꾸고 세션 판을 올린다. 본체 command에 `reading` 이 없는 것을 본다.
-2. **비우기.** `homelab olive status --apply` 의 감독 줄이 `대기 0` 인지 먼저 보고, `homelab olive release --apply --verbose` 의 실행과 점유 관측 **양쪽에** `executor/isolated_reader/` 가 없는지 본다. "목록이 잘렸다"가 있으면 0으로 치지 않는다. 도는 읽기는 끝날 때까지 기다린다.
+2. **비우기.** 읽기를 맡긴 말에서 진단도 맡겼으면 그 진단까지 끝나길 기다린다(끄면 남은 진단이 `budget_exhausted` 로 배정되지 않을 수 있다). 그다음 `homelab olive watch --apply --json` 에 끝나지 않은 `isolated_reader` 줄(`대기 중` 포함)이 없고, `homelab olive release --apply --verbose` 의 실행과 점유 관측 **양쪽에** `executor/isolated_reader/` 가 없는지 본다. 목록이 길어 잘렸거나 `실행 목록이 길어 빠진 실행이 있음` 이 나오면 없는 것으로 치지 않는다. `status` 의 `대기` 수로는 보지 않는다. 만료된 배정 전 부탁도 세어 0이 되지 않을 수 있다.
 3. **등록 줄 빼기 [Infisical] [쓰기].** olive-author.md 6.3을 `TARGET=reader OP=remove` 로 돌리고, `등록표 끝:` 을 본 뒤 감독을 **같은 이미지로** 다시 띄운다. 이 감독은 그사이 들어온, 시작하지 않은 읽기를 닫는다(로그 `assign_held` 의 `reader_off`). **2를 한 번 더 한다.**
 4. **스위치 끄기 [PR].** `cluster.olive.reader: false`. 고정 셸 프로그램이 없는 클러스터(`roleProfiles` 에 `isolated_reader` 가 없음)는 `workerExecutors` 의 `reader` 와 `approved_secrets` 의 줄도 같은 PR에서 뺀다. 마지막 클러스터면 `targets.yaml` 의 `start` 와 경보, CLI 시험도 되돌린다.
-5. **감독 이미지는 맨 나중에 되돌린다.** 1절의 4에서 고친 등록 설정도 함께 되돌린다.
+5. **감독 이미지는 맨 나중에 되돌린다.** 1절의 4에서 고친 등록 설정(`orders` 와 `accounts`)도 함께 되돌린다. 앞 이미지는 이 역할의 `subscriptions` 를 받지 않아 91로 끝난다.
 
 **바로 볼 것:** `kubectl get ns olive-reader-egress olive-reader-relay` 가 둘 다 NotFound이고, 감독이 정상이고, 짧은 대화에 답이 온다.
 
-**이상하면 할 것:** 2에서 `대기` 가 0이 되지 않으면 등록 줄과 실행기를 그대로 두고 멈춘다. 자리가 풀리지 않으면 [olive-prod.md](olive-prod.md) 7절이다. 실행기를 지우는 것으로 풀지 않는다. 감독이 93이면 등록 줄이 남은 것이다(olive-author.md 5절).
+**이상하면 할 것:** 2나 3에서 읽기의 줄이 없어지지 않으면 등록 줄과 실행기를 그대로 두고 멈춘다. 3에서 줄을 이미 뺐으면 감독 이미지를 그대로 둔다. 자리가 풀리지 않으면 [olive-prod.md](olive-prod.md) 7절이다. 실행기를 지우는 것으로 풀지 않는다. 감독이 93이면 등록 줄이 남은 것이다(olive-author.md 5절).
 
 ## 4. 막혔을 때
 
