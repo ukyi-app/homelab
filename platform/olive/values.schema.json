@@ -93,7 +93,7 @@
   },
   "type": "object",
   "additionalProperties": false,
-  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "workerExecutors", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "observationRelay", "diagnosis", "author", "reviewer", "externalSecrets"],
+  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "workerExecutors", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "observationRelay", "diagnosis", "author", "reviewer", "reader", "externalSecrets"],
   "if": {
     "required": ["pki"],
     "properties": { "pki": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } }
@@ -602,6 +602,29 @@
             "model": { "type": "string", "pattern": "^gpt-[a-z0-9.-]+$" }
           }
         }
+      }
+    },
+    "reader": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "bodyTools", "image", "profileRevision", "limits", "fetch", "egress", "relay"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "bodyTools": { "type": "boolean" },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repository", "digest"],
+          "properties": {
+            "repository": { "const": "ghcr.io/ukyi-app/olive-reader" },
+            "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" }
+          }
+        },
+        "profileRevision": { "$ref": "#/properties/author/properties/profileRevision" },
+        "limits": { "$ref": "#/properties/author/properties/limits" },
+        "fetch": { "$ref": "#/properties/author/properties/fetch" },
+        "egress": { "$ref": "#/properties/author/properties/egress" },
+        "relay": { "$ref": "#/properties/author/properties/relay" }
       }
     },
     "externalSecrets": {

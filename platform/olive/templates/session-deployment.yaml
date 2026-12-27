@@ -229,6 +229,10 @@ spec:
             {{- if include "olive.author.bodyTools" $ }}
             - author
             {{- end }}
+            {{- /* 읽기 도구(reader.bodyTools). 늘 맨 끝 인자다: 본체 init은 author 뒤의 reading만 받는다. */}}
+            {{- if include "olive.reader.bodyTools" $ }}
+            - reading
+            {{- end }}
           env:
             # 본체 쪽 바깥 길은 이 프록시 하나다(D-263). 세션 ns에는 DNS가 없어 Service 고정 주소로 준다.
             # 본체 init이 이 값을 Claude 환경에 넘긴다. 함정: http://<호스트>:<포트> 꼴만 받고 자격·경로·질의가 들면 Claude를 띄우지 않고 81로 끝난다
