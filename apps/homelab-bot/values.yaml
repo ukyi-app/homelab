@@ -70,6 +70,9 @@ env:
   # 켤 때는 Infisical RUNTIME_POLICIES의 change 절(저장소 homelab-smoke 하나)과 쓰기 App 키, 열린 작업·리뷰 레인이 있어야 열린다.
   # 게시는 change 절의 writerAccepted(실제 신원 AC-P8 확인)가 true여야 하고, 결과마다 owner가 미리보기의 digest를 승인해야 한다.
   CHANGE_PR_ENABLED: "false"
+  # 응답을 잃은 글을 ref 줄 없이도 찾고, 두 길이 같은 글을 짚는지 세는 스위치. "on"·"off"만 받고 다른 값이면 봇이 기동하지 않는다.
+  # OLIVE_LINK가 켜진 봇만 읽는다. 켜도 글의 ref 줄은 그대로 달린다. 이 스위치를 모르는 봇 이미지는 조용히 무시한다.
+  FRONT_SENT_LOOKUP: "on"
   # R08 읽기 전용 알림 스위치(사용자 승인 2026-11-06, 봇 ARCHITECTURE §15). "true"·"false"만 받고 다른 값이면 봇이 기동하지 않는다.
   # 이 파일은 운영·VM이 함께 읽는다. 켜도 bot-slot 프록시가 없는 클러스터(VM, root cluster.r08.enabled)는 리스너 8082에 닿는 길이 없다.
   # 봇은 '/' 명령을 받지 않아 연결을 새로 만들거나 하나씩 해제할 길이 없다. "true"면 기존 연결의 알림은 계속 Discord에 나간다.
