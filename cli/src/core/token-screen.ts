@@ -233,8 +233,8 @@ export function safeLoginUrl(raw: string): string | null {
   } catch {
     return null;
   }
-  // claude 2.1.358이 내는 꼴: 물음표 뒤가 이름과 = 없이 43자 하나다. 길이가 다르면 덜 그려졌거나 모르는 주소다.
-  if (/^\?[A-Za-z0-9_-]{43}$/.test(u.search) && raw === `${LOGIN_PLACE}${u.search}`) return raw.includes(TOKEN_HEAD) ? null : raw;
+  // claude 2.1.358이 내는 꼴: 물음표 뒤가 이름 없는 44자 하나이고 마지막 글자는 =일 수 있다. 길이가 다르면 덜 그려졌거나 모르는 주소다.
+  if (/^\?[A-Za-z0-9_-]{43}[A-Za-z0-9_=-]$/.test(u.search) && raw === `${LOGIN_PLACE}${u.search}`) return raw.includes(TOKEN_HEAD) ? null : raw;
   if (!LONG_PLACES.includes(`${u.origin}${u.pathname}`) || u.username || u.password) return null;
   // state가 마지막에 올 때 덜 그려진 주소를 내지 않게 둘 다 있어야 한다.
   if (!u.searchParams.get("client_id") || !u.searchParams.get("state")) return null;

@@ -9,8 +9,8 @@ const MAIN = join(import.meta.dir, "..", "..", "..", "src", "main.ts");
 export const TOKEN = ["sk", "ant", "oat01", "FAKE".repeat(24).slice(0, 95)].join("-");
 export const OTHER = ["sk", "ant", "oat01", "OTHR".repeat(24).slice(0, 90)].join("-");
 export const CODE = "fakecode-1234#fakestate";
-// claude 2.1.358이 낸 주소의 꼴: 물음표 뒤에 이름과 = 없이 43자 하나.
-export const LOGIN_CODE = "fake-login_".repeat(4).slice(0, 43);
+// claude 2.1.358이 낸 주소의 꼴: 물음표 뒤에 이름 없는 44자 하나.
+export const LOGIN_CODE = "fake-login_".repeat(4);
 export const URL_LINE = `https://claude.ai/oauth/authorize?${LOGIN_CODE}`;
 // 이름이 있는 꼴. 어느 꼴이 나올지는 claude가 정하므로 둘 다 받는다.
 export const LONG_URL = "https://claude.ai/oauth/authorize?code=true&client_id=fake&state=fakestate";

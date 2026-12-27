@@ -135,17 +135,17 @@ test("이름 있는 주소는 호스트와 길이 정한 짝일 때만 받는다
   for (const bad of [`http://claude.ai/oauth/authorize${q}`, `https://claude.ai.example.invalid/oauth/authorize${q}`, `https://notclaude.ai/oauth/authorize${q}`, `https://claude.ai@example.invalid/oauth/authorize${q}`, `https://u:p@claude.ai/oauth/authorize${q}`, `https://claude.ai:8443/oauth/authorize${q}`, `https://claude.ai/other${q}`, "https://claude.ai/oauth/authorize?client_id=a", `https://claude.ai/oauth/authorize${q}&x=${["sk", "ant", "x"].join("-")}`, "claude.ai"]) expect([bad, safeLoginUrl(bad)]).toEqual([bad, null]);
 });
 
-test("이름 없는 주소는 물음표 뒤가 43자일 때만 화면의 글 그대로 받는다", () => {
+test("이름 없는 주소는 물음표 뒤가 44자일 때만 화면의 글 그대로 받는다", () => {
   const seen = (url: string, cols = 1_000) => {
     const screen = new Screen(cols, 50);
     screen.feed(` Use the URL below to sign in (c to copy)\r\n${url}\r\n\r\n Paste code here if prompted > `);
     return screen.loginUrl();
   };
   const at = "https://claude.ai/oauth/authorize?";
-  expect(LOGIN_CODE.length).toBe(43);
-  expect(seen(URL_LINE)).toBe(`${at}${LOGIN_CODE}`);
+  expect(LOGIN_CODE.length).toBe(44);
+  for (const good of [URL_LINE, `${URL_LINE.slice(0, -1)}=`]) expect(seen(good)).toBe(good);
   for (const bad of [
-    URL_LINE.slice(0, -1), `${URL_LINE}x`, `${URL_LINE}=`, `${URL_LINE.slice(0, -1)}=`, `${URL_LINE.slice(0, -1)}.`, `${URL_LINE}#x`, `${at}${LOGIN_CODE}&${LOGIN_CODE}`,
+    URL_LINE.slice(0, -1), `${URL_LINE}x`, `${URL_LINE}=`, `${URL_LINE.slice(0, -2)}==`, `${URL_LINE.slice(0, -1)}.`, `${URL_LINE}#x`, `${at}${LOGIN_CODE}&${LOGIN_CODE}`,
     URL_LINE.replace("https:", "http:"), URL_LINE.replace("claude.ai", "claude.ai.example.invalid"), URL_LINE.replace("claude.ai", "www.claude.ai"), URL_LINE.replace("claude.ai/", "claude.com/cai/"), URL_LINE.replace("/oauth/authorize", "/oauth/other"), URL_LINE.replace("/oauth/authorize", "/x/oauth/authorize"),
   ]) expect([bad, seen(bad)]).toEqual([bad, null]);
   // 접힌 주소는 잇지 않는다.
