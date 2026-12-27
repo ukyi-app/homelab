@@ -234,7 +234,7 @@ D-34·AC-27과 O11의 판정 조건을 다음처럼 적용한다. 등급은 **�
 | 호스트 설정·디스크·커널 | sudo 적용·재부팅·fsck·재마운트·데이터 정리는 관리자 조치. 검증된 절차 없이 삭제 명령을 만들지 않음 | `docs/runbooks-public/bootstrap.md:100`, `docs/runbooks-public/kernel-pin.md:83`, `docs/runbooks-public/restore.md:2127` |
 | Terraform·외부 서비스 설정 | 선언 오류는 PR 후보. apply·Cloudflare/Tailscale 콘솔·DNS/ACL 변경은 관리자 작업 | `docs/runbooks-public/github.md:66`, `platform/observability/stack/vmalert/rules/adguard.yaml:76` |
 
-[확인] 터널·Tailscale OAuth 등 회전 절차 일부는 아직 비어 있다(`docs/runbooks-public/rotate.md:304`). 인증서 경보 설명의 직접 로그 조회 안내는 올리브 권한 밖이고, Certificate 상태는 D-35로 읽을 수 있게 된다(`platform/observability/stack/vmalert/rules/platform.yaml:124`, `:170`). 없는 검증 절차를 지어내지 않고 관리자 확인 대상을 적는다.
+[확인, 2026-12-28] 터널 토큰의 회전 절차는 `docs/runbooks-public/rotate.md` 3g에 있지만 운영에서 돌려 보지 않았다. Tailscale OAuth(operator와 Terraform의 것)의 절은 아직 없다(같은 문서 4절의 표). 인증서 경보의 설명은 `kubectl`로 로그를 직접 보라고 안내하는데(`platform/observability/stack/vmalert/rules/platform.yaml`의 cert-manager와 Tailscale 프록시 줄), 운영의 진단은 로그의 글을 보지 않는다(D-328). Certificate 상태는 D-35로 읽는다. 없는 검증 절차를 지어내지 않고 관리자 확인 대상을 적는다.
 
 자기 코드 문제는 원인·근거·고칠 위치만 알린다. 관리자의 개발 세션이 고친다. `homelab`의 올리브 배포 선언은 보호 경로이므로 등급 조건과 확인 카드를 거쳐 PR을 올릴 수 있다(D-25). PR과 관리자 조치가 함께 필요하면 둘 다 알린다.
 
