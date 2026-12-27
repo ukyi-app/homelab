@@ -82,6 +82,13 @@
 {{- if not (kindIs "string" $accountRevision) }}
 {{- fail (printf "cluster.olive.accountRevision은 글이다(지금 %v, %s). 수로 읽히는 이름은 따옴표로 감싼다" $accountRevision (kindOf $accountRevision)) }}
 {{- end }}
+{{- /* 계정 상태 적기와 계정 바꾸기. templates/olive.yaml이 참·거짓으로만 읽어 문자열 "false"도 켬이 된다. 그래서 bool만 받는다. */}}
+{{- range $k := list "accountRecord" "accountSwitching" }}
+{{- $v := dig "olive" $k false $cluster }}
+{{- if not (kindIs "bool" $v) }}
+{{- fail (printf "cluster.olive.%s는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $k $v (kindOf $v)) }}
+{{- end }}
+{{- end }}
 {{- /* olive·olive-body·olive-diagnosis 이미지의 digest와 그 판(session·diagnosis의 profileRevision) 덮어쓰기. 새 이미지를 시험 클러스터에서 먼저
 돌려 보는 칸이라 vm에서만 받는다. 운영에 두면 공용 값(platform/olive/values.yaml)을 올리는 PR이 운영에 닿지 않는다.
 olive와 body는 세션 실행기와 본체가 나눠 가진 약속으로 묶인 짝이라 함께만 덮는다. 진단 이미지와 진단 판도 함께만 덮는다: 판이 그대로면 옛 이미지로

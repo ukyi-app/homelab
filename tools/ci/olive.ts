@@ -555,6 +555,7 @@ function overlapProblems(mounts: any[], who: string): string[] {
 const readerOn = (get: ((p: string) => unknown) | undefined, role: unknown) => role === "isolated_reader" && get?.("reader.enabled") === true;
 const diagnosisOn = (get: ((p: string) => unknown) | undefined, role: unknown) => role === "diagnosis" && get?.("diagnosis.enabled") === true;
 const show = (v: unknown) => (v === undefined ? "없음" : JSON.stringify(v));
+const asList = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 const sortKeys = (v: any): any => (Array.isArray(v) ? v.map(sortKeys) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v);
 const same = (a: unknown, b: unknown) => JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b));
 const keysOf = (a: any, b: Record<string, unknown>) => [...new Set([...Object.keys(a ?? {}), ...Object.keys(b)])];
@@ -1340,7 +1341,10 @@ export function checkAccountRevision(
     const name = isString(v) && v !== "" ? v : undefined;
     if (getPath(clusterValues[c], "cluster.olive.enabled") === true && name === undefined) push(file, `올리브를 켠 클러스터 ${c}에 자격 판 cluster.olive.accountRevision이 없다(지금 ${show(v)}). 판 없이 뜬 감독은 새 실행을 시작하지 않는다`);
     if (c !== "vm" && name?.startsWith(FAKE_REVISION_PREFIX)) push(file, `${c}의 자격 판 ${JSON.stringify(name)}은 가짜 자격의 이름(${FAKE_REVISION_PREFIX})이다. 이 이름이면 경보 OliveModelAuthFailed가 울지 않는다`);
-    if (name !== undefined) named.set(name, [...(named.get(name) ?? []), c]);
+    // 더한 계정의 판(cluster.olive.extraAccounts)도 이름의 규칙이 같다. 꼴은 차트의 스키마가 본다. 한 클러스터 안에서는 별칭이 달라 같은 이름이 섞이지 않는다.
+    const extra = asList(getPath(clusterValues[c], "cluster.olive.extraAccounts")).map((a: any) => a?.revision).filter(isString);
+    for (const r of c === "vm" ? [] : extra) if (r.startsWith(FAKE_REVISION_PREFIX)) push(file, `${c}의 더한 계정의 판 ${JSON.stringify(r)}은 가짜 자격의 이름(${FAKE_REVISION_PREFIX})이다. 진짜 자격의 클러스터에 시험 클러스터의 값이 섞였다`);
+    for (const r of new Set([...(name === undefined ? [] : [name]), ...extra])) named.set(r, [...(named.get(r) ?? []), c]);
     const apps = deployersOf(argoApps(expand(docs).filter((d) => deployedDoc(d) && sourceOf(d.origin).cluster === c)), c, OLIVE_CHART);
     for (const a of apps) {
       const src = effectiveSources(a.obj.spec).find((s: any) => sameRepo(s?.repoURL) && s?.path === OLIVE_CHART);
@@ -1412,6 +1416,10 @@ function accountRevisionTests(base: OliveInput): string[] {
   expectHits("두 클러스터가 같은 판", checkAccountRevision([], clusters, chart, files({ enabled: false, accountRevision: "vm-a" }, { enabled: true, accountRevision: "vm-a" })), ['클러스터 prod·vm가 같은 자격 판 "vm-a"을 쓴다']);
   expectHits("운영에 가짜 자격의 이름", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "vm-fake-9" }, { enabled: true, accountRevision: "vm-a" })), ['prod의 자격 판 "vm-fake-9"은 가짜 자격의 이름']);
   expectHits("vm에 가짜 자격의 이름", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "prod-a" }, { enabled: true, accountRevision: "vm-fake-9" })), []);
+  const extra = (revision: string) => ({ extraAccounts: [{ name: "ci-second", revision }] });
+  expectHits("더한 계정의 판이 두 클러스터에서 다름", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "prod-a", ...extra("prod-a") }, { enabled: true, accountRevision: "vm-a", ...extra("vm-fake-b") })), []);
+  expectHits("더한 계정의 판이 두 클러스터에서 같음", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "prod-a", ...extra("same") }, { enabled: true, accountRevision: "vm-a", ...extra("same") })), ['클러스터 prod·vm가 같은 자격 판 "same"을 쓴다']);
+  expectHits("더한 계정의 판이 운영에서 가짜 이름", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "prod-a", ...extra("vm-fake-9") }, { enabled: true, accountRevision: "vm-a" })), ['prod의 더한 계정의 판 "vm-fake-9"은 가짜 자격의 이름']);
   expectHits("켠 클러스터의 빈 판", checkAccountRevision([], clusters, chart, files({ enabled: false }, { enabled: true, accountRevision: "" })), ["올리브를 켠 클러스터 vm에 자격 판"]);
   expectHits("켠 클러스터에 판 칸 없음", checkAccountRevision([], clusters, chart, files({ enabled: false }, { enabled: true })), ["올리브를 켠 클러스터 vm에 자격 판"]);
   expectHits("운영을 켜며 판 없음", checkAccountRevision([], clusters, chart, files({ enabled: true, accountRevision: "" }, { enabled: true, accountRevision: "vm-a" })), ["올리브를 켠 클러스터 prod에 자격 판"]);
@@ -1450,6 +1458,126 @@ function accountRevisionTests(base: OliveInput): string[] {
   // 전체 렌더: 켠 vm의 판을 비우면 root는 넘기지 않고 olive 차트 렌더가 required로 멈춘다.
   const empty = renderAll({ ...authorOffReal(), clusterOverlay: { vm: { cluster: { olive: { accountRevision: "" } } } } });
   if (!empty.violations.some((v) => v.message.includes("supervisor.account.revision is required"))) bad.push(`켠 vm의 판을 비운 렌더가 차트 required로 멈추지 않았다: ${empty.violations.map(fmt).join("; ").slice(0, 300) || "위반 없음"}`);
+  return bad;
+}
+
+// 감독에 계정을 더 붙인 렌더(supervisor.extraAccounts)와 틀린 조합의 멈춤. 별칭과 판은 가짜다. 등록 설정은 다른 저장소의 파서가 읽으므로 기대값을 글자로
+// 적는다: 꼴은 ukyi-app/olive src/supervisor/accounts/registry.ts이고 어긋나면 감독이 91로 끝난다.
+function extraAccountTests(base: OliveInput): string[] {
+  const bad: string[] = [];
+  const targets = targetList(base.targets);
+  const dir = tempDir("olive-extra-accounts");
+  const chart = (name: string, overlay: unknown) => {
+    const f = join(dir, `${name}.json`);
+    writeFileSync(f, JSON.stringify(overlay));
+    return helmTemplate("olive", OLIVE_CHART, "olive-control", [`${OLIVE_CHART}/ci/reader.yaml`, f]);
+  };
+  const row = (name: string, enabled = true) => ({ enabled, methods: ["subscription"], name });
+  const supervisorOf = (docs: any[]) => docs.find((d) => d?.kind === "Deployment" && d.metadata?.namespace === "olive-control" && d.metadata?.name === "supervisor");
+  const accountEnv = (docs: any[]) => Object.fromEntries((supervisorOf(docs)?.spec.template.spec.containers[0].env ?? []).filter((e: any) => e.name.startsWith("OLIVE_ACCOUNT_")).map((e: any) => [e.name, e.value]));
+  const registryOf = (docs: any[]) => docs.find((d) => d?.kind === "ConfigMap" && d.metadata?.namespace === "olive-control" && d.metadata?.name === SUP_ACCOUNT_REGISTRY)?.data;
+
+  // 중계의 계정을 등록에 더하고 격리 읽기의 차례에 그 계정만 적은 모양. 별칭 registry는 등록 설정의 볼륨 이름과 겹치기 쉬운 이름이다.
+  const extraAccounts = [{ name: "ci-reader-account", revision: "reader-1" }, { name: "registry", revision: "1.10", enabled: false }];
+  const accountOrders = { orchestrator: ["ci-account", "registry"], diagnosis: ["ci-reader-account", "ci-account"], isolated_reader: ["ci-reader-account"] };
+  const supervisor = { extraAccounts, accountOrders };
+  const on = chart("on", { supervisor });
+  if (!on.ok) return [`계정을 더 붙인 차트 렌더가 멈췄다: ${on.out.trim().slice(0, 400)}`];
+  const docs = parseAll(on.out);
+  const wantEnv = { OLIVE_ACCOUNT_NAME: "ci-account", OLIVE_ACCOUNT_REVISION: "ci-account-rev", OLIVE_ACCOUNT_REVISIONS: '{"ci-reader-account":"reader-1","registry":"1.10"}', OLIVE_ACCOUNT_REGISTRY_FILE: "/run/olive/account-registry/accounts.json" };
+  if (!same(accountEnv(docs), wantEnv)) bad.push(`감독의 계정 env가 ${show(accountEnv(docs))}다(기대 ${show(wantEnv)})`);
+  const text = registryOf(docs)?.["accounts.json"];
+  const wantRegistry = {
+    schema: "olive-account-registry/v1",
+    creditsEnabled: false,
+    accounts: [row("ci-account"), row("ci-reader-account"), row("registry", false)],
+    orders: { orchestrator: { subscriptions: ["ci-account", "registry"] }, diagnosis: { credits: [], subscriptions: ["ci-reader-account", "ci-account"] }, isolated_reader: { subscriptions: ["ci-reader-account"] } },
+  };
+  if (!same(Object.keys(registryOf(docs) ?? {}), ["accounts.json"]) || !isString(text) || !same(JSON.parse(text), wantRegistry)) bad.push(`등록 설정이 ${show(registryOf(docs))}다(기대 accounts.json 하나, ${show(wantRegistry)})`);
+  const recordOnly = chart("record-only", { supervisor: { accountRecord: true } });
+  const recorded = recordOnly.ok ? parseAll(recordOnly.out) : [];
+  if (accountEnv(recorded).OLIVE_ACCOUNT_RECORD !== "on" || registryOf(recorded) !== undefined) bad.push(`계정을 더하지 않고 적기만 켠 렌더: env ${show(accountEnv(recorded))}, 등록 설정 ${show(registryOf(recorded))}(기대 OLIVE_ACCOUNT_RECORD "on"과 등록 설정 없음)`);
+
+  const second = { name: "ci-second", revision: "second-1" };
+  const orders = { orchestrator: ["ci-account"], diagnosis: ["ci-account"] };
+  for (const [name, over, match] of [
+    ["fixed-again", { extraAccounts: [{ name: "ci-account", revision: "r", enabled: false }], accountOrders: orders }, "supervisor.extraAccounts lists ci-account twice or repeats supervisor.account.name"],
+    ["twice", { extraAccounts: [second, { ...second, revision: "second-2" }], accountOrders: orders }, "supervisor.extraAccounts lists ci-second twice or repeats supervisor.account.name"],
+    ["alias-shape", { extraAccounts: [{ ...second, name: "Second_1" }], accountOrders: orders }, "/supervisor/extraAccounts/0/name"],
+    ["alias-tail", { extraAccounts: [{ ...second, name: "second-" }], accountOrders: orders }, "/supervisor/extraAccounts/0/name"],
+    ["revision-shape", { extraAccounts: [{ ...second, revision: "a b" }], accountOrders: orders }, "/supervisor/extraAccounts/0/revision"],
+    ["revision-empty", { extraAccounts: [{ ...second, revision: "" }], accountOrders: orders }, "/supervisor/extraAccounts/0/revision"],
+    ["revision-number", { extraAccounts: [{ ...second, revision: 1.1 }], accountOrders: orders }, "/supervisor/extraAccounts/0/revision"],
+    ["no-revision", { extraAccounts: [{ name: "ci-second" }], accountOrders: orders }, "missing property 'revision'"],
+    ["too-many", { extraAccounts: Array.from({ length: 8 }, (_, i) => ({ name: `ci-${i}`, revision: "r" })), accountOrders: orders }, "/supervisor/extraAccounts"],
+    ["order-unknown", { extraAccounts: [second], accountOrders: { ...orders, diagnosis: ["ci-other"] } }, "supervisor.accountOrders.diagnosis names ci-other"],
+    ["order-twice", { extraAccounts: [second], accountOrders: { ...orders, diagnosis: ["ci-second", "ci-second"] } }, "/supervisor/accountOrders/diagnosis"],
+    ["order-role", { extraAccounts: [second], accountOrders: { ...orders, code_author: ["ci-second"] } }, "'code_author'"],
+    ["no-body-order", { extraAccounts: [second], accountOrders: { diagnosis: ["ci-account"] } }, "supervisor.accountOrders.orchestrator must include supervisor.account.name (ci-account)"],
+    ["body-order-without-fixed", { extraAccounts: [second], accountOrders: { ...orders, orchestrator: ["ci-second"] } }, "supervisor.accountOrders.orchestrator must include supervisor.account.name (ci-account)"],
+    ["no-diagnosis-order", { extraAccounts: [second], accountOrders: { orchestrator: ["ci-account"] } }, "supervisor.accountOrders.diagnosis is required"],
+    ["orders-alone", { accountOrders: orders }, "is set but supervisor.extraAccounts is empty"],
+    ["reader-not-relay", { extraAccounts: [second], accountOrders: { ...orders, isolated_reader: ["ci-second"] } }, 'supervisor.accountOrders.isolated_reader is ["ci-second"] but the model relay of the reader holds reader.relay.account "ci-reader-account"'],
+    ["reader-more", { extraAccounts, accountOrders: { ...orders, isolated_reader: ["ci-reader-account", "ci-account"] } }, "supervisor.accountOrders.isolated_reader is"],
+    ["switching", { ...supervisor, accountRecord: true, accountSwitching: true }, "supervisor.accountSwitching must stay false"],
+    ["switching-alone", { accountSwitching: true }, "supervisor.accountSwitching must stay false"],
+  ] as [string, Record<string, unknown>, string][]) {
+    const r = chart(name, { supervisor: over });
+    if (r.ok || !r.out.includes(match)) bad.push(`${name}: 차트 렌더가 "${match}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 400)}`);
+  }
+  const readerOff = chart("reader-off", { supervisor, reader: { enabled: false, assign: false } });
+  if (readerOff.ok || !readerOff.out.includes("(reader.enabled false)")) bad.push(`읽기를 끄고 격리 읽기의 차례를 남긴 렌더가 멈추지 않았다: ${readerOff.ok ? "렌더됨" : readerOff.out.trim().slice(0, 400)}`);
+
+  // root 배선과 감독 표. 표(checkSupervisorEnv)는 Application이 받은 값에서 기대를 얻으므로, root가 값을 버리는 것은 아래 글자 대조가 잡는다.
+  for (const c of clusterNames()) {
+    if (getPath(loadValues(readText(`platform/root/values-${c}.yaml`)), "cluster.olive.enabled") !== true) continue;
+    const olive = { extraAccounts: [second], accountOrders: { orchestrator: ["claude-olive", "ci-second"], diagnosis: ["claude-olive", "ci-second"] }, accountRecord: true };
+    const label = `${c}에 계정을 더 붙인 root 렌더`;
+    const r = renderAll({ ...authorOffOptions(base), clusterOverlay: { [c]: { cluster: { olive, restore: { externalSecrets: true } } } } });
+    const keySwitch = renderedKeySwitch(r.docs);
+    const got = r.violations.length > 0 ? r.violations : [...oliveChecks({ ...base, deployed: { [REAL]: r.docs, [FORCED]: r.docs }, keySwitch }).filter((v) => !isClusterValuePair(v)), ...checkSandbox(r.docs)];
+    if (got.length > 0) {
+      bad.push(`${label}가 걸렸다: ${got.map(fmt).join("; ")}`);
+      continue;
+    }
+    const own = (d: Doc) => sourceOf(d.origin).cluster === c && sourceOf(d.origin).path === OLIVE_CHART;
+    const objs = r.docs.filter(own).map((d) => d.obj);
+    const env = accountEnv(objs);
+    if (env.OLIVE_ACCOUNT_REVISIONS !== '{"ci-second":"second-1"}' || env.OLIVE_ACCOUNT_RECORD !== "on") bad.push(`${label}: 감독의 계정 env가 ${show(env)}다`);
+    const accounts = JSON.parse(registryOf(objs)?.["accounts.json"] ?? "{}").accounts;
+    if (!same(accounts, [row("claude-olive"), row("ci-second")])) bad.push(`${label}: 등록의 계정이 ${show(accounts)}다`);
+
+    const pick = (ds: Doc[], kind: string, ns: string, name: string) => ds.find((d) => own(d) && d.obj.kind === kind && nsOf(d) === ns && d.obj.metadata?.name === name)!;
+    const sup = (ds: Doc[]) => pick(ds, "Deployment", "olive-control", "supervisor").obj.spec.template;
+    const secret = { name: "leak", secret: { secretName: "olive-account-ci-second", defaultMode: SUP_SECRET_MODE } };
+    for (const [name, change, match] of [
+      ["실행기 파드에 계정 Secret", (ds) => ds.find((d) => own(d) && d.obj.kind === "Deployment" && nsOf(d) !== "olive-control")!.obj.spec.template.spec.volumes.push(secret), "감독이 아닌 파드가 계정의 Secret"],
+      ["감독의 init에 계정 마운트", (ds) => sup(ds).spec.initContainers[0].volumeMounts.push({ name: "account-ci-second", mountPath: "/leak", readOnly: true }), "init 마운트가 표와 다르다"],
+      ["다른 ns의 ExternalSecret이 계정 원본을 읽음", (ds) => {
+        const es = structuredClone(pick(ds, "ExternalSecret", "olive-control", "olive-account-ci-second"));
+        es.obj.metadata.namespace = "olive-session";
+        ds.push(es);
+      }, "밖의 ExternalSecret이 계정별 원본(/bot-accounts/)을 절대 키로 읽는다"],
+      ["더한 계정의 ExternalSecret 없음", (ds) => ds.splice(ds.indexOf(pick(ds, "ExternalSecret", "olive-control", "olive-account-ci-second")), 1), '빠짐 ["olive-account-ci-second"]'],
+      ["더한 계정의 볼륨 없음", (ds) => { sup(ds).spec.volumes = sup(ds).spec.volumes.filter((v: any) => v.name !== "account-ci-second"); }, '빠짐 ["account-ci-second"]'],
+      ["더한 계정의 판이 다름", (ds) => { sup(ds).spec.containers[0].env.find((e: any) => e.name === "OLIVE_ACCOUNT_REVISIONS").value = '{"ci-second":"second-2"}'; }, "env OLIVE_ACCOUNT_REVISIONS("],
+      ["등록 설정의 지문 없음", (ds) => { delete sup(ds).metadata.annotations; }, "등록이 바뀌어도 감독이 다시 뜨지 않는다"],
+      ["등록 설정 없음", (ds) => ds.splice(ds.indexOf(pick(ds, "ConfigMap", "olive-control", SUP_ACCOUNT_REGISTRY)), 1), "계정 등록 설정 ConfigMap olive-account-registry가 0개다"],
+    ] as [string, (ds: Doc[]) => unknown, string][]) {
+      const ds = structuredClone(r.docs);
+      change(ds);
+      const hits = checkSupervisorEnv(targets, {}, { [FORCED]: ds }, keySwitch);
+      if (hits.length !== 1 || !hits[0].message.includes(match)) bad.push(`${label}, ${name}: "${match}" 하나로 거절하지 않았다: ${hits.map(fmt).join("; ") || "통과"}`);
+    }
+    for (const k of ["accountRecord", "accountSwitching"]) {
+      const f = join(dir, `root-${c}-${k}.json`);
+      writeFileSync(f, JSON.stringify({ cluster: { olive: { [k]: "false" } } }));
+      const v = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, f]);
+      if (v.ok || !v.out.includes(`cluster.olive.${k}는 true 또는 false다`)) bad.push(`${c}: 문자열 "false"인 cluster.olive.${k}를 root 렌더가 막지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
+    }
+    const switching = renderAll({ ...authorOffOptions(base), clusterOverlay: { [c]: { cluster: { olive: { accountSwitching: true } } } } });
+    if (!switching.violations.some((v) => v.message.includes("supervisor.accountSwitching must stay false"))) bad.push(`${c}: cluster.olive.accountSwitching true가 olive 렌더를 멈추지 않았다: ${switching.violations.map(fmt).join("; ").slice(0, 300) || "위반 없음"}`);
+  }
   return bad;
 }
 
@@ -2118,6 +2246,9 @@ function clusterWiringTests(base: OliveInput): string[] {
 //     진단(diagnosis.enabled)이면 OLIVE_DIAGNOSIS_* 일곱(DIAGNOSIS_ENV_VALUES)이 더해지고, 끔이면 없어야 한다(감독은 일부만 있으면 91이다).
 //     작성(author.enabled)의 OLIVE_AUTHOR_* 둘(AUTHOR_ENV_VALUES)과 읽기 배정(reader.assign)의 OLIVE_READER_* 둘(READER_ENV_VALUES)도 같다.
 //     리뷰는 자체 리뷰(reviewer.assign, REVIEW_ENV_VALUES)와 공개 PR 리뷰(reviewer.pulls.assign, PULL_REVIEW_ENV_VALUES)가 저마다 둘이다.
+//     계정을 더 붙이면(supervisor.extraAccounts) OLIVE_ACCOUNT_REVISIONS·OLIVE_ACCOUNT_REGISTRY_FILE, 계정마다의 마운트·볼륨·생산자, 등록 설정 ConfigMap과 그 지문
+//     주석이 더해지고, 없으면 모두 없어야 한다. 적기(supervisor.accountRecord)면 OLIVE_ACCOUNT_RECORD가 더해진다. 등록 설정의 내용은 extraAccountTests가 글자로 본다.
+//     계정의 Secret(olive-account-*)과 계정별 원본의 절대 키는 이 차트의 다른 문서에 없어야 한다: 진짜 토큰 여럿이 감독 밖으로 나가는 길이다.
 //   마운트: 목록 전체가 표와 같다. 항목의 칸은 name·mountPath·readOnly(생략은 false)뿐이고 subPath는 결과 마운트의 results만 받는다
 //     (subPathExpr 등은 폴더 자리를 파일 하나로 바꾸거나 필수 파일을 가린다).
 //   볼륨: 이름마다 하나이고 내용이 표와 같다. Secret 모드는 십진 288(0440, fsGroup 65532로 읽는다), 신뢰 ConfigMap은 292(0444).
@@ -2145,6 +2276,11 @@ const SUP_V2_KEY_SECRET = "olive-v2-signing-key";
 const SUP_V2_KEY_DIR = "/run/olive/v2-signing";
 const SUP_V2_KEY_NAME = "supervisor-v2.key";
 const SUP_V2_KEY_FILE = `${SUP_V2_KEY_DIR}/${SUP_V2_KEY_NAME}`;
+// 계정 등록 설정(templates/_helpers.tpl olive.accountRegistry.*). 템플릿을 바꾸면 함께 고친다.
+const SUP_ACCOUNT_REGISTRY = "olive-account-registry";
+const SUP_ACCOUNT_REGISTRY_DIR = "/run/olive/account-registry";
+const SUP_ACCOUNT_REGISTRY_KEY = "accounts.json";
+const SUP_ACCOUNT_REGISTRY_MARK = "checksum/account-registry";
 const SUP_TARGET_ROWS = [
   { namespace: "olive-diagnosis", roles: ["diagnosis"], target: "diagnosis" },
   { namespace: "olive-reader", roles: ["isolated_reader"], target: "reader" },
@@ -2159,7 +2295,7 @@ const CI_TRUST_PEM = "-----BEGIN CERTIFICATE-----\nY2ktdHJ1c3QtYnVuZGxl\n-----EN
 const SUP_MOUNT_KEYS = ["name", "mountPath", "readOnly", "subPath"];
 const SUP_INIT_KEYS = ["name", "image", "command", "env", "securityContext", "resources", "volumeMounts"];
 const SUP_INIT_SECURITY = { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } };
-type SupValues = { registryKey: unknown; environment: unknown; ledgerDir: unknown; account: unknown; accountKey: unknown; accountRevision: unknown; signingKey: unknown; pki: boolean; trust: boolean; tlsSecret: unknown; externalSecrets: boolean; test: Record<TestKey, unknown>; frontDoor: { live: boolean; namespace: unknown; v2Key: unknown }; sessionTarget: boolean; workerExecutors: unknown; author: Record<string, string> | undefined; reviewer: boolean; review: Record<string, string> | undefined; pullReview: Record<string, string> | undefined; reader: Record<string, string> | undefined; ledgerCopy: boolean; diagnosis: Record<string, string> | undefined };
+type SupValues = { registryKey: unknown; environment: unknown; ledgerDir: unknown; account: unknown; accountKey: unknown; accountRevision: unknown; extraAccounts: { name: string; revision: string }[]; accountRecord: boolean; signingKey: unknown; pki: boolean; trust: boolean; tlsSecret: unknown; externalSecrets: boolean; test: Record<TestKey, unknown>; frontDoor: { live: boolean; namespace: unknown; v2Key: unknown }; sessionTarget: boolean; workerExecutors: unknown; author: Record<string, string> | undefined; reviewer: boolean; review: Record<string, string> | undefined; pullReview: Record<string, string> | undefined; reader: Record<string, string> | undefined; ledgerCopy: boolean; diagnosis: Record<string, string> | undefined };
 // 렌더(출처)에 넣은 값을 Helm처럼 겹쳐 읽는다. 차트 ci 렌더는 values.yaml + ci 파일, root 렌더는 values.yaml + Application의
 // valueFiles·valuesObject + RENDER_FILL(빈 칸만). variant는 Application을 읽을 root 렌더(기본은 켠 root 렌더 FORCED)다. 실제·강제 렌더를
 // 함께 도는 검사는 지금 보는 렌더를 넘긴다(두 렌더의 Application 값이 다를 수 있다). 그 렌더에 소유 Application이 없으면 undefined다
@@ -2220,6 +2356,8 @@ function supervisorValues(origin: string, deployed: Record<string, Doc[]>, keySw
     account: get("supervisor.account.name"),
     accountKey: get("supervisor.account.key"),
     accountRevision: get("supervisor.account.revision"),
+    extraAccounts: asList(get("supervisor.extraAccounts")) as { name: string; revision: string }[],
+    accountRecord: get("supervisor.accountRecord") === true,
     signingKey: get("supervisor.signingKey.key"),
     pki,
     trust: pki && on(get("pki.trustBundlePem")),
@@ -2256,6 +2394,10 @@ function supervisorTable(v: SupValues) {
     OLIVE_ACCOUNT_NAME: String(v.account),
     // 판이 비면 이름째 없어야 한다(templates/supervisor-deployment.yaml은 with로 감싼다).
     ...(v.accountRevision === undefined || v.accountRevision === null || v.accountRevision === "" ? {} : { OLIVE_ACCOUNT_REVISION: String(v.accountRevision) }),
+    ...(v.extraAccounts.length > 0
+      ? { OLIVE_ACCOUNT_REVISIONS: JSON.stringify(sortKeys(Object.fromEntries(v.extraAccounts.map((a) => [a.name, a.revision])))), OLIVE_ACCOUNT_REGISTRY_FILE: `${SUP_ACCOUNT_REGISTRY_DIR}/${SUP_ACCOUNT_REGISTRY_KEY}` }
+      : {}),
+    ...(v.accountRecord ? { OLIVE_ACCOUNT_RECORD: "on" } : {}),
     OLIVE_PROFILE_REVISIONS: undefined,
     // 실제 현관 넷(frontDoor.live일 때만, templates/supervisor-deployment.yaml). 꺼진 렌더에서는 표 밖이라 위반이다.
     ...(v.frontDoor.live
@@ -2277,6 +2419,8 @@ function supervisorTable(v: SupValues) {
     { name: "registry", mountPath: "/run/olive/registry", readOnly: true },
     { name: "signing", mountPath: "/run/olive/signing", readOnly: true },
     { name: "account", mountPath: `/run/olive/accounts/${v.account}`, readOnly: true },
+    ...v.extraAccounts.map((a) => ({ name: `account-${a.name}`, mountPath: `/run/olive/accounts/${a.name}`, readOnly: true })),
+    ...(v.extraAccounts.length > 0 ? [{ name: "accounts-registry", mountPath: SUP_ACCOUNT_REGISTRY_DIR, readOnly: true }] : []),
     ...(v.tlsSecret ? [{ name: "tls", mountPath: SUP_TLS_DIR, readOnly: true }] : []),
     ...(v.trust ? [{ name: "trust", mountPath: SUP_TRUST_DIR, readOnly: true }] : []),
     ...(v.frontDoor.live ? [{ name: "v2-signing", mountPath: SUP_V2_KEY_DIR, readOnly: true }] : []),
@@ -2289,6 +2433,8 @@ function supervisorTable(v: SupValues) {
     { name: "signing", secret: { secretName: "olive-signing-key", defaultMode: SUP_SECRET_MODE, items: [{ key: v.signingKey, path: "supervisor-signing.key" }] } },
     { name: "registry", secret: { secretName: "olive-registry", defaultMode: SUP_SECRET_MODE, items: [{ key: v.registryKey, path: "registry.json" }] } },
     { name: "account", secret: { secretName: `olive-account-${v.account}`, defaultMode: SUP_SECRET_MODE } },
+    ...v.extraAccounts.map((a) => ({ name: `account-${a.name}`, secret: { secretName: `olive-account-${a.name}`, defaultMode: SUP_SECRET_MODE } })),
+    ...(v.extraAccounts.length > 0 ? [{ name: "accounts-registry", configMap: { name: SUP_ACCOUNT_REGISTRY, defaultMode: SUP_TRUST_MODE } }] : []),
     ...(v.tlsSecret ? [{ name: "tls", secret: { secretName: v.tlsSecret, defaultMode: SUP_SECRET_MODE, ...tlsItems } }] : []),
     ...(v.trust ? [{ name: "trust", configMap: { name: "olive-trust", defaultMode: SUP_TRUST_MODE } }] : []),
     ...(v.frontDoor.live ? [{ name: "v2-signing", secret: { secretName: SUP_V2_KEY_SECRET, defaultMode: SUP_SECRET_MODE, items: [{ key: v.frontDoor.v2Key, path: SUP_V2_KEY_NAME }] } }] : []),
@@ -2298,7 +2444,7 @@ function supervisorTable(v: SupValues) {
   const externalSecrets: Record<string, unknown> = {
     "olive-signing-key": { store: SUP_STORE_REF, target: "olive-signing-key", data: data(v.signingKey, v.signingKey) },
     "olive-registry": { store: SUP_STORE_REF, target: "olive-registry", data: data(v.registryKey, v.registryKey) },
-    [`olive-account-${v.account}`]: { store: SUP_STORE_REF, target: `olive-account-${v.account}`, data: data(v.accountKey, `/bot-accounts/${v.account}/${v.accountKey}`) },
+    ...Object.fromEntries([String(v.account), ...v.extraAccounts.map((a) => a.name)].map((name) => [`olive-account-${name}`, { store: SUP_STORE_REF, target: `olive-account-${name}`, data: data(v.accountKey, `/bot-accounts/${name}/${v.accountKey}`) }])),
     ...(v.frontDoor.live ? { [SUP_V2_KEY_SECRET]: { store: SUP_STORE_REF, target: SUP_V2_KEY_SECRET, data: data(v.frontDoor.v2Key, v.frontDoor.v2Key) } } : {}),
   };
   const init = {
@@ -2336,6 +2482,23 @@ function checkSupervisorEnv(targets: Target[], charts: Record<string, Doc[]>, de
     if (!values) continue;
     const want = supervisorTable(values);
     const spec = podSpec(deps[0].obj) ?? {};
+    // 계정의 자격이 감독 밖에 닿는 길. 파드 모양이 표와 달라도 본다.
+    for (const d of group) {
+      if (d === deps[0]) continue;
+      const pod = podSpec(d.obj);
+      if (pod && JSON.stringify(pod).includes(`"olive-account-`)) out.push({ rule: "olive-supervisor-env", where: id(d), message: "감독이 아닌 파드가 계정의 Secret(olive-account-*)을 쓴다. 계정의 자격은 감독 컨테이너에만 붙인다" });
+      if (d.obj.kind === "ExternalSecret" && nsOf(d) !== sup.namespace && JSON.stringify(d.obj.spec ?? {}).includes('"/bot-accounts/')) out.push({ rule: "olive-supervisor-env", where: id(d), message: `감독 ns ${sup.namespace} 밖의 ExternalSecret이 계정별 원본(/bot-accounts/)을 절대 키로 읽는다` });
+    }
+    // 등록 설정과 그 지문. 지문이 없으면 등록이 바뀌어도 감독이 옛 등록으로 돈다.
+    {
+      const maps = group.filter((d) => d.obj.kind === "ConfigMap" && nsOf(d) === sup.namespace && d.obj.metadata?.name === SUP_ACCOUNT_REGISTRY);
+      const wantMaps = values.extraAccounts.length > 0 ? 1 : 0;
+      const text = maps[0]?.obj.data?.[SUP_ACCOUNT_REGISTRY_KEY];
+      const wantMark = wantMaps === 1 && isString(text) ? createHash("sha256").update(text).digest("hex") : undefined;
+      const mark = deps[0].obj.spec?.template?.metadata?.annotations?.[SUP_ACCOUNT_REGISTRY_MARK];
+      if (maps.length !== wantMaps) out.push({ rule: "olive-supervisor-env", where: podWhere, message: `계정 등록 설정 ConfigMap ${SUP_ACCOUNT_REGISTRY}가 ${maps.length}개다(기대 ${wantMaps}. supervisor.extraAccounts가 있을 때만 하나다)` });
+      else if (mark !== wantMark) out.push({ rule: "olive-supervisor-env", where: podWhere, message: `감독 파드의 ${SUP_ACCOUNT_REGISTRY_MARK}(${show(mark)})가 등록 설정의 sha256(${show(wantMark)})이 아니다. 등록이 바뀌어도 감독이 다시 뜨지 않는다` });
+    }
     const names = (list: any[] | undefined) => (list ?? []).map((c) => String(c?.name));
     if (!supervisorPodShape(spec)) {
       out.push({
@@ -2381,7 +2544,7 @@ function checkSupervisorEnv(targets: Target[], charts: Record<string, Doc[]>, de
     // 시험 값 둘은 켤 때만 있고 olive-test-values가 본다. 이름의 대소문자 변형은 여기서 표 밖으로 걸린다.
     const extraEnv = [...new Set(envNames.filter((n) => !wantNames.includes(n) && !TEST_ENV_NAMES.includes(n)))];
     if (missingEnv.length > 0 || extraEnv.length > 0) {
-      push(`env 이름이 감독 표(진입점 필수 열한 개와 배정 값 OLIVE_ACCOUNT_NAME·OLIVE_PROFILE_REVISIONS, 계정 판이 있으면 OLIVE_ACCOUNT_REVISION, 현관 켬이면 실제 현관 넷, 장부 사본 켬이면 OLIVE_LEDGER_COPY_NAMESPACE, 진단 켬이면 OLIVE_DIAGNOSIS_* 일곱, 작성 켬이면 OLIVE_AUTHOR_* 둘. 시험 값 둘 제외)와 다르다: 빠짐 ${JSON.stringify(missingEnv)}, 표 밖 ${JSON.stringify(extraEnv)}`);
+      push(`env 이름이 감독 표(진입점 필수 열한 개와 배정 값 OLIVE_ACCOUNT_NAME·OLIVE_PROFILE_REVISIONS, 계정 판이 있으면 OLIVE_ACCOUNT_REVISION, 더한 계정이 있으면 OLIVE_ACCOUNT_REVISIONS·OLIVE_ACCOUNT_REGISTRY_FILE, 적기 켬이면 OLIVE_ACCOUNT_RECORD, 현관 켬이면 실제 현관 넷, 장부 사본 켬이면 OLIVE_LEDGER_COPY_NAMESPACE, 진단 켬이면 OLIVE_DIAGNOSIS_* 일곱, 작성 켬이면 OLIVE_AUTHOR_* 둘. 시험 값 둘 제외)와 다르다: 빠짐 ${JSON.stringify(missingEnv)}, 표 밖 ${JSON.stringify(extraEnv)}`);
     }
     for (const [name, wantValue] of Object.entries(want.env)) {
       const list = envOf(c, name);
@@ -9697,6 +9860,7 @@ const SELF_TESTS: Record<string, (base: OliveInput, fixtures: Fixture[]) => stri
   clusterEnableTests: (base) => clusterEnableTests(base),
   clusterWiringTests: (base) => clusterWiringTests(base),
   accountRevisionTests: (base) => accountRevisionTests(base),
+  extraAccountTests: (base) => extraAccountTests(base),
   fakeMarkTests: (base) => fakeMarkTests(base),
   // 한 시험이 나머지를 합친 만큼 걸려 운영 단계마다 나눈다.
   ...Object.fromEntries(PROD_STAGES.map((s) => [`workerExecutorTests(${s[0]})`, (base: OliveInput) => workerExecutorTests(base, [s])])),

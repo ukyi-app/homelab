@@ -1,6 +1,6 @@
 # 올리브 운영 켜기: 키, 등록표, 켜는 차례, 자격 판, 정지
 
-운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다. 진단이 켜진 뒤 지표나 로그 저장소가 OOM으로 다시 떴을 때 할 일은 8절이고, 현관 봇의 스위치(입력의 판, 앞 대화)를 켜고 끄는 순서는 9절, 세션이 까닭 모르게 멈췄다는 경보가 왔을 때 할 일은 10절이다.
+운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다. 진단이 켜진 뒤 지표나 로그 저장소가 OOM으로 다시 떴을 때 할 일은 8절이고, 현관 봇의 스위치(입력의 판, 앞 대화)를 켜고 끄는 순서는 9절, 세션이 까닭 모르게 멈췄다는 경보가 왔을 때 할 일은 10절, 감독에 구독 계정을 더하고 떼는 차례는 11절이다.
 
 - **작성(`author`)과 리뷰(`reviewer`, 자체 리뷰와 공개 PR 리뷰)를 켜고 끄기는 [olive-author.md](olive-author.md)다.** 격리 읽기(`reader`)는 [olive-reader.md](olive-reader.md)다.
 - **시험 클러스터(VM)에서는 9절 말고는 이 문서를 쓰지 않는다.** VM은 [olive-session.md](olive-session.md)(Infisical dev, 세션 파드 세우기)다. 9절을 뺀 이 문서의 블록은 Infisical `prod`와 운영 kubectl 문맥만 받는다.
@@ -1120,3 +1120,35 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 - **턴의 끝을 알리지 않은 채 멈춘 것은 놓칠 수 있다.** 그 줄은 멈춤마다 한 번뿐이다. 제어가 그 세션을 끝내고 새로 여니 새 세션이 답하면 남는 일은 없지만, 새 세션을 열기까지 길게는 한 시간 동안 온 말은 답할 수 없다는 글로 끝난다.
 - **경보가 풀리는 것도 늦을 수 있다.** `정상으로 끝난 턴의 보고를 받아들였다`를 잃으면 다음 정상 턴까지(길게는 24시간) 계속 운다. 말을 한 번 더 걸면 풀린다.
 - 수집기가 멈췄거나 다시 떴으면 경보가 없어도 위 "확인(읽기)"의 명령으로 제어의 `경보:` 줄을 직접 본다.
+
+## 11. 구독 계정 더하기, 상태 적기, 떼기
+
+**계정을 더해도 쓰는 계정은 바뀌지 않는다.** 본체와 작업자의 배정은 그대로 고정 계정(`supervisor.account`)으로 돌고, 더한 계정은 관리 명령의 목록에 보이기만 한다. 계정 바꾸기(`cluster.olive.accountSwitching`)는 `true` 면 렌더가 멈춘다. 본체의 계정 교체(O17)가 온 뒤에 연다.
+
+- **값의 자리:** `platform/root/values-<클러스터>.yaml` 의 `cluster.olive.extraAccounts`(별칭과 판), `accountOrders`(역할의 차례), `accountRecord`(적기). 칸의 뜻과 멈추는 조합은 `platform/olive/values.yaml` 의 `supervisor.extraAccounts` 주석이다.
+- **경고: 이 절의 값 PR은 모두 감독을 다시 띄워 진행 중 대화를 끊는다(D-274).** 5절 "세션 파드만 바꾸는 PR 병합하기"의 감독 줄처럼 도는 진단이 없을 때 병합하고, 병합한 뒤 확인은 4절 5번과 같다.
+
+### 11.1 더하기
+
+1. **감독 이미지를 먼저 본다.** `OLIVE_ACCOUNT_REGISTRY_FILE` 과 `OLIVE_ACCOUNT_REVISIONS` 를 읽는 판이어야 한다. 옛 판은 모르는 이름을 말없이 지나친다. 올리브 README의 감독 환경 표를 그 이미지의 커밋에서 본다.
+2. **토큰 넣기 [Infisical] (관리자):** `/bot-accounts/<새 별칭>/CLAUDE_CODE_OAUTH_TOKEN`. 넣기는 4절 2번의 블록에서 `--path` 만 새 별칭의 폴더로 바꾼다. 가려진 입력이라 토큰이 화면과 명령 줄에 남지 않는다. 폴더가 없으면 먼저 만든다(1.3).
+   - **여기서 멈춘다: 새 별칭의 토큰을 화면에 남기지 않고 발급하는 길이 아직 없다**([olive-author.md](olive-author.md) 6.2). 관리자가 그 길을 정하기 전에는 더하지 않는다.
+3. **값 PR [PR]:** `extraAccounts` 에 별칭과 새 판 이름을, `accountOrders` 에 `orchestrator` 와 `diagnosis` 의 차례를 적는다. **2번보다 먼저 병합하지 않는다.** 비밀이 없으면 새 ExternalSecret이 Degraded가 되어 olive Application 전체가 멈추고 감독과 세션의 새 변경도 기다린다. 비밀을 넣으면 풀린다.
+   - `isolated_reader` 의 차례에는 읽기의 중계가 쥔 계정(`reader.relay.account`) 하나만 적는다. 다르면 렌더가 멈춘다. **그 역할을 구독으로 받지 않는 감독 이미지(olive `762a3e6` 까지)에서는 적지 않는다.** 등록을 거절해 감독이 91로 뜨지 않는다. 렌더는 이것을 모른다.
+4. **확인(읽기):** `kubectl -n olive-control get externalsecret` 에 `olive-account-<새 별칭>` 이 `SecretSynced` 이고, 새로 뜬 감독이 Running이다. `homelab olive account list --apply` 에 두 계정이 보인다. 감독이 91로 끝나면 로그의 `accountRegistry:<까닭>` 을 본다.
+
+### 11.2 상태 적기
+
+`accountRecord: true` 로 바꾼다 [PR]. 계정을 더하지 않아도 켤 수 있다. 감독 이미지가 `OLIVE_ACCOUNT_RECORD` 를 읽는 판이어야 하고, 옛 판이면 켜도 아무것도 적히지 않는다. 결과가 확정된 진단이 모델 때문에 실패하면 그 까닭(한도, 잠금)이 장부에 적혀 `homelab olive account list --apply` 에 보인다. 본체의 실패는 본체가 까닭을 보내지 않으면 적히지 않는다. 켜진 것은 감독 로그의 `account_recording` 줄로 본다. 끄면 새로 적지 않고, 적힌 상태는 남는다.
+
+### 11.3 떼기
+
+**볼륨은 그 계정으로 배정된 실행이 모두 끝난 뒤에 뗀다.** 먼저 떼면 시작을 기다리던 실행이 자격을 받지 못한다. 그래서 PR이 둘이다.
+
+1. **끄기 [PR]:** 그 계정의 줄에 `enabled: false` 를 더한다. 자격은 붙은 채 등록에서만 꺼진다.
+2. **끝난 것 보기(읽기):** `homelab olive status --apply && homelab olive release --apply` 의 감독 줄에 `대기 0` 과 `작업자 자리 사용 가능: 예` 가 모두 나올 때까지 기다린다. 역할이나 계정을 가리지 않고 모두 비었다는 뜻이다.
+3. **그 계정에 걸린 기다림 풀기 [쓰기]:** `homelab olive account list --apply` 에서 그 계정이 어느 역할을 기다리게 하고 있으면 `homelab olive account resume` 으로 먼저 푼다(`cli/README.md`). 등록에서 뺀 계정의 거절도 그 역할을 계속 기다리게 한다.
+4. **떼기 [PR]:** `extraAccounts` 의 줄과 `accountOrders` 의 그 이름을 함께 지운다. 마지막 계정이면 `accountOrders` 도 `{}` 로 비운다. 하나만 지우면 렌더가 멈춘다. ExternalSecret이 정리되면 Kubernetes Secret도 함께 지워진다.
+5. **원본과 토큰 (관리자):** `kubectl -n olive-control get secret olive-account-<별칭>` 이 NotFound인 것을 본 뒤 Infisical의 값을 지우고 공급자 쪽에서 토큰을 철회한다. 그 별칭을 쓰는 중계가 있으면(`platform/olive/values.yaml` 의 `*.relay.account`) 지우지 않는다.
+
+**토큰이 샜으면** 이 차례를 기다리지 않는다. 먼저 정지하고(5절) 철회한다.
