@@ -171,10 +171,10 @@ cluster:
     imageDigests:
       olive: ""
       body: ""
-      diagnosis: sha256:714b10ac29db293d360b1f97d53e794421accf89feff51440b358967aa44af29
+      diagnosis: ""
     profileRevisions:
       session: ""
-      diagnosis: diagnosis-6
+      diagnosis: ""
     roleImages:
       diagnosis:
         repository: docker.io/library/debian
