@@ -76,7 +76,30 @@ homelab doctor                    # 도구·로그인·kubectl context
   - 목록의 "기록된 제한 없음"은 그 계정·방식에 한도, 잠금, 거절 기록이 없다는 뜻이다. 역할의 차례에 있는지는 답에 없어 고를 수 있다는 뜻은 아니다.
   - 짧은 화면에는 쉬운 말과 한국 시각, 다음 행동 한 줄만 있다. 시각이 분으로 떨어지지 않으면 초까지 보인다. `--verbose`와 `--json`은 계획에서 대상과 보낼 줄을, 실행 뒤에는 대상과 감독의 원래 낱말(시각은 epoch ms까지)을 더한다. 쓰기는 대상(문맥, 감독 파드)을 늘 보인다. 문맥 이름에 이메일이 있으면 이름을 가리고 보이지 않는 글자가 있으면 바꿔 적으며, 두 경우에는 보낼 줄을 적지 않는다(kubectl에는 원래 이름을 넘긴다). "쓰는 중"은 감독의 답에 없어 보이지 않는다.
   - 종료 코드: 0 읽음·적음·바꿀 것 없음, 1 거절·실패·결과 모름, 3 감독이 준비 전이거나 복원 전, 64 사용법. 감독이 이 기능을 켜지 않았으면(`disabled`) 1이고 바꾼 것은 없다. 쓰기의 결과를 모르면(`write_unknown`, 시간 초과, 꼴이 다르거나 요청과 맞지 않는 답) 다시 보내기 전에 `list`를 보게 한다. 답이 길어 계정 줄이 빠지면(`omitted`) 빠진 수와 `status <계정>`을 알린다.
-- 종료 코드: 0 완료·변경 없음·plan, 1 실패(원인과 다음 행동), 3 대기(apply 뒤 PR 병합·동기화), 64 사용법 오류. `github` 하위 명령은 `tools/tf-github.sh` 코드 그대로(0 같음, 2 차이, 1 guard·실패).
+- `homelab olive token add <별칭> [--cluster prod|vm] [--checked]`(올리브 새 계정의 토큰, 관리자 전용): Claude 구독 계정의 1년 토큰을 화면에 내지 않고 하나만 발급해 Infisical `/bot-accounts/<별칭>/CLAUDE_CODE_OAUTH_TOKEN`에 넣는다. plan은 자리가 비었는지만 보고, `--apply`는 사람 터미널에서만 한다. 넣는 것만으로는 쓰이지 않는다(`docs/runbooks-public/olive-prod.md` 11.1절의 값 PR).
+  - **`claude setup-token`의 화면은 한 글자도 내지 않는다.** 화면을 메모리에서만 읽고, 밖에는 정한 문장과 로그인 주소(`claude.ai`·`claude.com`·`anthropic.com`과 그 하위의 https)만 낸다. 모든 출력은 토큰의 머리나 8자 조각이 섞이면 통째로 버리는 관문을 지난다. 알아보지 못하면 아무것도 내지 않고 멈춘다.
+  - **덮어쓰지 않는다.** 자리에 값이 있으면 발급하기 전에 멈추고, 넣기 직전에도 다시 본다. 있는 토큰 바꾸기, 지우기, 끊기는 이 명령에 없다. 직전 확인과 쓰기 사이의 짧은 틈에 다른 사람이 넣은 값까지 막지는 못한다.
+  - **발급 앞에 기록부터 쓴다.** 같은 폴더의 `TOKEN_ISSUE`에 `started`, `issued`, `stored issued=<시각> stored=<시각>`(UTC, 초까지)을 차례로 적는다. 비밀이 아니고 클러스터로 가지 않는다. 앞 실행이 끝을 적지 못했으면 토큰이 이미 생겼을 수 있어 40으로 멈춘다. claude.ai 표에서 그 줄을 확인하고 정리한 뒤에만 `--checked`로 지난다.
+  - **넣기 전에 토큰을 한 번 써 본다**(`claude -p`, 가장 작은 모델 한 번). 잘린 값을 가려낸다. **대가: 확인하는 동안(보통 10초, 길어야 1분) 토큰이 그 자식의 환경변수에 있어, 같은 사용자로 도는 다른 프로세스가 읽을 수 있다.** 믿지 않는 프로그램이 도는 기기에서는 하지 않는다.
+  - 자식에게는 빈 0700 임시 폴더(`HOME`, `CLAUDE_CONFIG_DIR`)와 최소 환경변수만 준다. 이 기기에 로그인된 Claude 계정과 그 설정은 쓰지도 바꾸지도 않는다. 폴더는 끝나거나 SIGINT·SIGTERM·SIGHUP으로 끊기면 지운다. SIGKILL로 끊기면 남는다.
+  - `--rehearse`(연습): 로그인 주소를 알아보는 데까지만 하고 자식을 끝낸다. 토큰이 생기지 않는다. 주소는 내지 않고 호스트만 말하며, Infisical을 부르지 않는다. 자식 프로세스와 임시 폴더가 남지 않았는지 스스로 본다(세션을 떠난 프로세스는 `/proc`이 있는 Linux에서만 찾는다). `--rehearse --apply`로 돌린다.
+  - 종료 코드(0 넣음·연습 끝·plan, 1 그 밖의 실패, 64 사용법). "넣었습니다"가 나온 뒤의 1은 다시 읽어 확인하지 못했다는 뜻이고 토큰은 들어가 있다. 신호로 끊기면 SIGTERM 143, SIGHUP 129다.
+
+  | 코드 | 멈춘 때 | 토큰 | 할 일 |
+  |---|---|---|---|
+  | 10 | 준비가 안 됨(claude 없음, 터미널 아님, Infisical을 읽거나 쓰지 못함) | 없음 | 고친 뒤 같은 명령 |
+  | 12 | Infisical 로그인이 없음 | 없음 | `infisical login` 뒤 같은 명령 |
+  | 13 | 자리에 값이 이미 있음 | 시작 때면 없음. 발급하는 사이 생겼으면 하나 있음(글이 말한다) | 별칭을 다시 본다. 있으면 담당이 그 줄을 정리 |
+  | 20 | 주소가 나온 뒤나 토큰을 받은 뒤 Ctrl+C | 있을 수 있음 | 표를 보고 담당에게 알린다 |
+  | 35 | 토큰을 읽지 못했거나 받은 값이 통하지 않음 | 있을 수 있음 | 다시 만들지 않는다. 표를 보고 담당에게 알린다 |
+  | 36 | 로그인 주소를 알아보지 못함 | 없음 | 담당에게 알린다. 고친 뒤 같은 명령 |
+  | 37 | 다른 계정으로 승인함 | 다른 계정에 하나 | 넣지 않았다. 담당이 그 줄의 정리를 안내한다 |
+  | 38 | 연습 중에 토큰 꼴이 보임 | 있을 수 있음 | 진짜 발급을 하지 않고 담당에게 알린다 |
+  | 39 | 연습이 프로세스나 폴더를 남김 | 없음 | 남은 것을 치우고 담당에게 알린다 |
+  | 40 | 앞 실행이 발급을 끝내지 못함 | 있을 수 있음 | 표를 확인하고 정리한 뒤에만 `--checked` |
+  | 130 | 주소가 나오기 전에 Ctrl+C | 없음 | 같은 명령 |
+
+- 종료 코드: 0 완료·변경 없음·plan, 1 실패(원인과 다음 행동), 3 대기(apply 뒤 PR 병합·동기화), 64 사용법 오류. `olive token add`는 멈춘 까닭마다 코드가 다르다(위 표). `github` 하위 명령은 `tools/tf-github.sh` 코드 그대로(0 같음, 2 차이, 1 guard·실패).
 - 중복·모르는 플래그는 거부한다. 값에 줄바꿈·제어 문자가 있으면 거부하고 값 전체를 형식과 맞춘다.
 - 재실행 안전: 단계마다 실행 직전에 현재 상태를 읽고 된 단계는 건너뛴다. 타임아웃은 재시도하지 않고 다시 읽는다.
 - `--json`은 `schema: homelab-cli/v1` 문서 하나를 stdout에 낸다. 진행 줄은 stderr.
@@ -108,6 +131,7 @@ homelab doctor                    # 도구·로그인·kubectl context
 - **올리브 비상 정지(`ctx.olive`·`w.olive`·`ctx.node`, supervisor.md §7):** 읽기에 `ctx.olive`의 `stopLock`(자물쇠 absent·same·different·deleting)·`startMark`(네임스페이스의 "켠 적 있음" 표식 set·unset·no-namespace·terminating, 값이 정확히 `true`일 때만 set)·`appOperation`(ns `argocd`의 Application 동기화 진행)·`runPods`(UID·삭제 시각·유예, `forceDeleting`), `ctx.node`의 `host`(machine-id와 Node 대조, Node 수)·`podUids`(cgroup 폴더가 있는 모든 파드의 UID, 모르는 꼴이 섞이면 unreadable)·`podCgroup`(sudo 없이 `cgroup.events`, absent·empty·populated·unreadable). 쓰기에 `w.olive`의 `setReplicas`(0·1만)·`markStarted`(`kubectl annotate namespaces <ns> homelab.ukyi.app/olive-started=true --overwrite` 하나, 지우는 길 없음)·`stopLockSet`·`stopLockClear`(읽은 uid·resourceVersion으로만 삭제)·`holdZero`(상한까지 지켜보며 0이 아니면 바로 0, 호출마다 남은 시간을 걸고 상한 안의 회차로만 zero, 아니면 unconfirmed). 자물쇠는 이름 `olive-stop`, `pods: "0"`, 범위 없음, 라벨 `homelab.ukyi.app/olive-stop=lock`으로 고정이고 다른 모양은 덮거나 지우지 않으며, 삭제 시각이 붙은 quota는 걸린 자물쇠로 보지 않는다(deleting). 파드 삭제·강제 삭제 어댑터와 세션·작업자 파드로 가는 exec 어댑터는 없다. 컨테이너 런타임 목록과 sudo 읽기는 없다: k3s 런처는 crictl을 부르기 전에 호스트의 도구·링크를 바꿀 수 있다. ns·대상·상한은 명령이 넘긴다.
 - **올리브 감독 관리 진입점(`ctx.oliveAdmin`·`w.oliveAdmin`, D-60):** 읽기 문맥의 `target("status")`는 대상 파드와 그 파드의 표시용 argv를 함께 내고(ready·absent·not-owned·not-ready·terminating·multiple, 읽지 못하면 던진다) exec하지 않는다. 대상은 파드 → ReplicaSet → Deployment `olive-control/supervisor`의 제어 참조를 실제 객체의 이름·UID로 대조한 파드뿐이고, 어긋나면 `not-owned`로 실행하지 않는다. 쓰기 문맥의 `w.oliveAdmin.run("status")`가 파드를 다시 찾아 같은 대조를 한 뒤 `bun src/main/admin.ts status`를 한 번 실행하고, schema `olive-supervisor-status/v1`의 정해진 칸만 돌려준다(시간 초과는 `unknown`, 꼴이 다르면 원문 없이 던진다). 원격 명령이 0이 아닌 코드로 끝난 것을 kubectl 끝 줄로 확인하면 던지지 않고 `exit`(코드와 사유)로 돌려준다. 사유는 stderr가 진입점의 한 줄과 kubectl 끝 줄, 꼭 두 줄이고 낱말이 갈래(`refused`·`unreached`·`no-reply`·`unknown`)의 닫힌 목록에 있고 코드와 맞을 때만 있다(`restore_not_done`은 3, 나머지는 1). 함정: 갈래는 진입점 문구의 머리로 가르므로 감독 쪽 문구가 바뀌면 사유가 null이 되고 종료 코드만으로 말한다. `w.oliveAdmin.testJob(job)`은 같은 대조 뒤 `bun src/main/admin.ts test-job`과 값 여섯(정해진 차례, 받은 객체를 펼치지 않는다)을 한 번 실행하고 schema `olive-test-job/v1`의 `outcome`·`ref`만 돌려준다. 실행 전 실패는 던지고(보낸 것 없음), 실행 뒤 확인하지 못한 결과는 `unknown`(적혔을 수 있다)이다. 계정은 `accountTarget(call)`(읽기 문맥, exec 없음)과 `w.oliveAdmin.account(call)`이다. 보기는 schema `olive-accounts/v2`와 옛 판 `olive-accounts/v1`, 쓰기는 `olive-account-action/v1`만 받고, 답의 계정·방식·자리가 보낸 값과 다르거나 기다림 풀기의 답이 구독이 아니면 `unknown`이다. 계정의 거절 낱말과 주어 "계정"은 계정 호출에서만 사유로 읽는다. ns `olive-control`·라벨·Deployment·컨테이너 `supervisor`·진입점은 core 상수(`olive-admin.ts`)이고 명령이 넘기는 것은 동작 이름, 시험 작업의 값 여섯, 자리 풀기와 계정 명령의 칸뿐이다. D-60이 정한 것은 관리자 인증의 exec까지이고, 진입점 argv·schema·응답 칸·stderr 사유 꼴은 감독 쪽(olive `src/supervisor/admin/`)과 맞춘 값이다.
 - **올리브 장부 초기화(`ctx.oliveLedger`·`w.oliveLedger`, D-176):** 읽기 문맥의 `inspect()`는 확인 열 가지와 만들 Job 요약을 읽기만으로 낸다(읽지 못하면 던진다). 두 문맥 모두 시작에 읽은 kubectl 문맥 하나를 모든 호출에 `--context`로 붙인다. 쓰기 문맥의 `run()`이 확인을 다시 읽어 모두 맞을 때만 `kubectl create -f -`로 Job 하나를 만들고, 컨트롤러 uid 라벨로 읽은 파드 가운데 제어 참조가 그 Job(이름·uid)인 파드만으로 판정한 뒤 `delete --raw`(uid precondition, Foreground)로 지운다. 재시도하지 않는다. 실패한 파드의 사유는 `terminationMessagePolicy: FallbackToLogsOnError`로 파드 상태에 온 진입점 한 줄을 닫힌 꼴로만 읽고 원문은 내지 않는다. ns·Deployment·컨테이너 이름은 `olive-admin.ts`의 상수이고 명령이 넘기는 값은 없다.
+- **올리브 토큰 발급(`ctx.oliveToken`·`w.oliveToken`):** 읽기 문맥은 자리가 비었는지(`vacant`)와 길이(`length`)만 낸다. 쓰기 문맥의 `rehearse()`·`issue()`가 자식 띄우기, 화면 읽기(`token-screen.ts`), 물음, 넣기를 한다. 명령은 화면도 토큰도 받지 않는다. 실패는 종료 코드를 실은 `StopError`(`TOKEN_EXIT`)다. 자식을 띄우는 함수는 `exec.ts`의 `makeTokenClaude` 하나다.
 - **터미널 요약:** `CommandSpec.terminalSummary`인 명령은 `Plan.summary`(단계 id → 쉬운 이름, 기다림 진행 줄, 끝났을 때의 머리·줄·다음)를 준다. plan·실패·대기 요약은 엔진이 공통으로 만든다. 그 명령은 `--verbose` 플래그를 직접 둔다(전역 플래그가 아니라 다른 명령의 사용법이 바뀌지 않는다).
 - **기다림 단계:** 바깥(PR 병합 등)을 기다리는 동안 뒤 단계를 돌리면 안 되면 관찰에 `hold`를 둔다(`same`일 때만). apply가 그 단계에서 멈추고 3(대기)으로 끝난다. 같은 명령을 다시 치면 이어 간다. 전체 읽기 때 알린 대기 주의는 apply가 그 단계를 다시 읽어 풀렸으면 지운다.
 - **values YAML:** `../core/values`의 `setTopLevel(text, edits)`가 최상위 키만 한 줄 flow로 고치고 주석은 둔다. `setMapString(text, parent, key, value)`는 주석이 든 맵 블록(`env` 등)의 키 한 줄만 고치거나 더한다. 다시 읽은 값이 기대와 다르면 던진다. `editValues`(바뀌는 키만 `setTopLevel`에 넘김)·`valuesMap`·`envProblem`(차트가 넣는 env 이름과의 겹침)·`DATA_VALUES_HEADER`는 app add·db add·cache add가 함께 쓰는 values 규칙이다.

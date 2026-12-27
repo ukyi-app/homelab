@@ -1,0 +1,375 @@
+// homelab olive token add. 가짜 claude와 가짜 infisical로만 돈다(fixtures/olive-token/kit.ts).
+// 발급하는 시험은 모두 residue로 끝난다: 밖으로 나간 바이트 전체에 토큰의 10자 조각이 없고 폴더와 프로세스가 남지 않는다.
+import { describe, expect, spyOn, test } from "bun:test";
+import { chmodSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { argvFor } from "../../src/core/infisical";
+import { OLIVE_MASKED_ALIAS, OLIVE_TOKEN_ALIAS } from "../../src/core/names";
+import { TOKEN_EXIT } from "../../src/core/olive-token";
+import { OutputBlocked, render, writeStderr, writeStdout } from "../../src/core/output";
+import { armTokenGate, resetTrackedForTests, watchToken } from "../../src/core/secret";
+import { safeLoginUrl } from "../../src/core/token-screen";
+import { CLEAN, CODE, FOLDER, OTHER, PROD_ID, START, TOKEN, VM_ID, YES, calls, kit, leaked, logged, marks, notes, play, puts, read, residue, running, value } from "../fixtures/olive-token/kit";
+import { FAKE_PROJECT, expectPlanReadOnly, infisicalList, infisicalSession, rule, runCli } from "../harness";
+
+const REPO = join(import.meta.dir, "..", "..", "..");
+const LIMIT = 120_000;
+const ISSUE = ["claude-second", "--apply"];
+const REHEARSE = ["claude-second", "--rehearse", "--apply"];
+const setupTokens = (k: Parameters<typeof calls>[0]) => calls(k, 'claude ["setup-token"]').length;
+const URL_LINE = "https://claude.ai/oauth/authorize?code=true&client_id=fake&state=fakestate";
+
+describe("계획", () => {
+  const folders = (names: string[], project = FAKE_PROJECT, env = "prod") => rule(argvFor.folders(project, "/bot-accounts", env), { stdout: JSON.stringify(names.map((folderName) => ({ folderName }))) });
+  const add = (...args: string[]) => ["olive", "token", "add", "claude-second", ...args];
+
+  test("빈 자리면 할 일만 보이고 아무것도 쓰거나 띄우지 않는다", async () => {
+    const r = await runCli(add("--json"), [folders(["claude-second"]), infisicalList(FOLDER, {})]);
+    expectPlanReadOnly(r);
+    expect([r.code, r.json.status, r.json.steps[0].state]).toEqual([0, "pending", "missing"]);
+  });
+
+  test("값이 있으면 13, 끝나지 않은 발급이 있으면 40, 정리했다고 하면 다시 계획한다", async () => {
+    const filled = await runCli(add("--json"), [folders(["claude-second"]), infisicalList(FOLDER, { CLAUDE_CODE_OAUTH_TOKEN: OTHER, TOKEN_ISSUE: "issued 2026-01-01T00:00:00Z" })]);
+    expectPlanReadOnly(filled, { secrets: [OTHER] });
+    expect([filled.code, filled.json.error.code, filled.json.error.message.includes(`길이 ${OTHER.length}`)]).toEqual([13, 13, true]);
+    for (const [note, flags, code] of [["issued 2026-01-01T00:00:00Z", [], 40], ["started 2026-01-01T00:00:00Z", [], 40], ["모르는 글이 여기 들어 있다", [], 40], ["issued 2026-01-01T00:00:00Z", ["--checked"], 0], ["none 2026-01-01T00:00:00Z", [], 0]] as const) {
+      const r = await runCli(add(...flags), [folders(["claude-second"]), infisicalList(FOLDER, { TOKEN_ISSUE: note })]);
+      expect([note, flags.length, r.code]).toEqual([note, flags.length, code]);
+    }
+    // --checked는 빈 자리에서만 듣는다.
+    const both = await runCli(add("--checked"), [folders(["claude-second"]), infisicalList(FOLDER, { CLAUDE_CODE_OAUTH_TOKEN: OTHER })]);
+    expect(both.code).toBe(13);
+  });
+
+  test("Infisical 로그인이 없으면 12, 읽지 못하면 10", async () => {
+    expect((await runCli(add(), [infisicalSession("expired")])).code).toBe(12);
+    expect((await runCli(add(), [rule(argvFor.folders(FAKE_PROJECT, "/bot-accounts"), { code: 1 })])).code).toBe(10);
+    expect((await runCli(add(), [], { project: false })).code).toBe(10);
+  });
+
+  test("시험 클러스터는 다른 프로젝트와 환경을 본다", async () => {
+    const r = await runCli(add("--cluster", "vm"), [folders([], VM_ID, "dev")], { env: { HOMELAB_DEV_PROJECT_ID: VM_ID } });
+    expectPlanReadOnly(r);
+    expect([r.code, r.stdout.includes("homelab-dev/dev")]).toEqual([0, true]);
+  });
+
+  test("연습의 계획은 아무것도 부르지 않는다", async () => {
+    const r = await runCli(add("--rehearse"), []);
+    expectPlanReadOnly(r, { allowNoCalls: true });
+    expect([r.code, r.calls]).toEqual([0, []]);
+  });
+
+  test("받지 않는 별칭과 어긋난 플래그는 64이고 친 값을 되찍지 않는다", async () => {
+    for (const bad of ["hidden", "Claude", "claude_sub", "-x", "x-", "a".repeat(33), "someone@example.invalid", TOKEN, ["sk", "abcdefgh12345678"].join("-"), ["tskey", "abcdefgh"].join("-")]) {
+      const r = await runCli(["olive", "token", "add", bad], []);
+      expect([bad, r.code, r.calls.length]).toEqual([bad, 64, 0]);
+      if (bad.length > 6) expect([bad, `${r.stdout}${r.stderr}`.includes(bad)]).toEqual([bad, false]);
+    }
+    for (const flags of [["--rehearse", "--checked"], ["--rehearse", "--cluster", "vm"], ["--cluster", "dev"]]) expect((await runCli(add(...flags), [])).code).toBe(64);
+  });
+});
+
+describe("다른 곳에 있는 규칙과 갈라지지 않는다", () => {
+  test("별칭의 꼴은 올리브 차트가 받는 계정 이름과 같다", () => {
+    const defs = JSON.parse(readFileSync(join(REPO, "platform/olive/values.schema.json"), "utf8")).definitions as Record<string, { pattern?: string } | undefined>;
+    expect(defs.accountAlias?.pattern).toBe(`^${OLIVE_TOKEN_ALIAS.source}$`);
+    // 차트에 가리는 이름의 규칙(maskedAlias)이 있으면 그것과도 같아야 한다.
+    if (defs.maskedAlias) expect(defs.maskedAlias.pattern).toBe(OLIVE_MASKED_ALIAS.source);
+  });
+
+  test("발급 기록은 클러스터로 가지 않는다: 계정 폴더를 읽는 매핑은 키 하나씩이고 폴더를 통째로 옮기지 않는다", () => {
+    const dir = join(REPO, "platform/olive/templates");
+    const texts = readdirSync(dir).map((f) => readFileSync(join(dir, f), "utf8"));
+    const keys = texts.flatMap((t) => [...t.matchAll(/^\s*key: (\/bot-accounts\/.*)$/gm)].map((m) => m[1]!));
+    expect(keys).toEqual(["/bot-accounts/{{ $name }}/{{ $.Values.supervisor.account.key }}"]);
+    expect(texts.filter((t) => /^\s*(dataFrom|find|extract):/m.test(t) || t.includes("TOKEN_ISSUE")).length).toBe(0);
+  });
+
+  test("README의 종료 코드 표가 코드와 같다", () => {
+    const text = readFileSync(join(REPO, "cli/README.md"), "utf8");
+    const table = text.slice(text.indexOf("| 코드 | 멈춘 때 |"));
+    const listed = [...table.slice(0, table.indexOf("\n\n")).matchAll(/^\s*\| (\d+) \|/gm)].map((m) => Number(m[1]));
+    expect(listed).toEqual([...Object.values(TOKEN_EXIT)].sort((a, b) => a - b));
+  });
+});
+
+test("새는지 보는 함수가 조각을 잡는다", () => {
+  expect(TOKEN.length).toBe(108);
+  for (const bad of [TOKEN, TOKEN.slice(50, 60), `${TOKEN.slice(20, 26)}\x1b[1m\r\n ${TOKEN.slice(26, 32)}`, `\x1b]52;c;${btoa(TOKEN)}\x07`]) expect(leaked(bad)).toBe(true);
+  expect(leaked("토큰을 받았습니다. 길이 108")).toBe(false);
+});
+
+test("출력 관문은 토큰의 머리나 조각이 섞인 글을 통째로 버리고, 다른 명령의 출력은 바꾸지 않는다", () => {
+  const piece = `앞말 ${TOKEN.slice(40, 44)}\x1b[1m\r\n${TOKEN.slice(44, 48)} 뒷말`;
+  const head = `앞말 ${["sk", "ant", ""].join("-")} 뒷말`;
+  const out: string[] = [];
+  const spies = [process.stderr, process.stdout].map((s) => spyOn(s, "write").mockImplementation((t) => (out.push(String(t)), true)));
+  const result = (message: string) => ({ command: "olive token add", status: "failed" as const, steps: [], notes: [], next: null, error: { message, next: "x" } });
+  try {
+    writeStderr(piece);
+    expect(out).toEqual([piece]);
+    armTokenGate();
+    watchToken(TOKEN);
+    for (const bad of [piece, head]) {
+      out.length = 0;
+      writeStderr(bad);
+      expect([out.length, out.join("").includes("앞말")]).toEqual([1, false]);
+      expect(() => writeStdout(bad)).toThrow(OutputBlocked);
+    }
+    // 결과는 제어 글자를 글로 바꿔 적으므로 이어진 조각으로 본다.
+    for (const bad of [TOKEN.slice(40, 48), head]) for (const json of [false, true]) expect(() => render(result(bad) as never, json)).toThrow(OutputBlocked);
+    out.length = 0;
+    writeStderr("토큰을 받았습니다. 길이 108\n");
+    expect(out).toEqual(["토큰을 받았습니다. 길이 108\n"]);
+  } finally {
+    spies.forEach((s) => s.mockRestore());
+    resetTrackedForTests();
+  }
+});
+
+test("로그인 주소는 정한 호스트의 https만 받는다", () => {
+  const q = "?client_id=a&state=b";
+  for (const host of ["claude.ai", "claude.com", "anthropic.com", "console.anthropic.com"]) expect(safeLoginUrl(`https://${host}/oauth/authorize${q}`)).toBe(`https://${host}/oauth/authorize${q}`);
+  for (const bad of [`http://claude.ai/oauth/authorize${q}`, `https://claude.ai.example.invalid/oauth/authorize${q}`, `https://notclaude.ai/oauth/authorize${q}`, `https://claude.ai@example.invalid/oauth/authorize${q}`, `https://u:p@claude.ai/oauth/authorize${q}`, `https://claude.ai:8443/oauth/authorize${q}`, `https://claude.ai/other${q}`, "https://claude.ai/oauth/authorize?client_id=a", `https://claude.ai/oauth/authorize${q}&x=${["sk", "ant", "x"].join("-")}`, "claude.ai"]) expect([bad, safeLoginUrl(bad)]).toEqual([bad, null]);
+});
+
+describe("화면의 모양", () => {
+  for (const shape of ["one", "bytes", "chunks", "lines", "box", "color", "cursor", "redraw", "erased", "follow", "renamed", "osc", "hang"])
+    for (const cols of [20, 80])
+      test.concurrent(`${shape}, 창 너비 ${cols}: 한 번 발급해 온전한 값을 넣고 조각을 내지 않는다`, async () => {
+        const k = kit({ shape });
+        const r = await play(k, ISSUE, cols);
+        expect([r.code, value(k) === TOKEN, setupTokens(k), marks(k)]).toEqual([0, true, 1, ["started", "issued", "stored"]]);
+        // 끊기 안내에 쓸 만든 시각과 넣은 시각이 초까지 남는다.
+        expect(notes(k).at(-1)).toMatch(/^stored issued=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ stored=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+        expect(r.screen).toContain(URL_LINE);
+        // 자식의 글은 한 줄도 나오지 않는다.
+        for (const text of ["Opening browser", "Paste code", "OAuth token", "열쇠"]) expect([text, r.screen.includes(text)]).toEqual([text, false]);
+        expect(residue(k, r)).toEqual(CLEAN);
+      }, LIMIT);
+});
+
+describe("자식에게 주는 것", () => {
+  test.concurrent("빈 0700 폴더와 최소 환경변수만 준다. 토큰은 써 보는 claude의 환경변수에만 간다", async () => {
+    const k = kit();
+    const r = await play(k, ISSUE);
+    const env = (line: string) => / env=(.*)$/.exec(line)![1]!.split(",").filter((n) => !["PWD", "SHLVL", "_", "OLDPWD"].includes(n));
+    const base = ["CLAUDE_CONFIG_DIR", "DISABLE_AUTOUPDATER", "HOME", "LANG", "PATH", "TERM", "TMPDIR"];
+    expect(calls(k, 'claude ["setup-token"]').map(env)).toEqual([base]);
+    expect(calls(k, 'claude ["-p"').map(env)).toEqual([[...base, "CLAUDE_CODE_MAX_RETRIES", "CLAUDE_CODE_OAUTH_TOKEN"].sort()]);
+    expect(calls(k, "folder ")).toEqual(["folder mode=700 empty=true homeInside=true"]);
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+
+  test.concurrent("붙여 넣은 코드는 자식에게만 가고 화면에 나오지 않는다", async () => {
+    const k = kit({ code: CODE });
+    const r = await play(k, ISSUE, 80, [START, YES, ["코드가 없으면 그대로 두세요", `\r${CODE}\r`]]);
+    expect([r.code, value(k) === TOKEN, r.screen.includes("fakecode")]).toEqual([0, true, false]);
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+
+  test.concurrent("길이가 다른 토큰도 받는다", async () => {
+    const token = `${TOKEN}FAKEFAKE`;
+    const k = kit({ shape: "lines", token });
+    const r = await play(k, ISSUE, 40);
+    expect([r.code, value(k) === token]).toEqual([0, true]);
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+
+  test.concurrent("시험 클러스터의 자리에 넣고 운영의 자리는 건드리지 않는다", async () => {
+    const k = kit();
+    const r = await play(k, [...ISSUE, "--cluster", "vm"]);
+    expect([r.code, value(k), value(k, `${VM_ID} dev ${FOLDER}/CLAUDE_CODE_OAUTH_TOKEN`) === TOKEN]).toEqual([0, null, true]);
+    expect(calls(k, "infisical").filter((l) => l.includes(PROD_ID))).toEqual([]);
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+});
+
+describe("알아보지 못하거나 끊기면 아무것도 내지 않고 멈춘다", () => {
+  test.concurrent("토큰의 머리가 바뀜: 값을 내지 않고 35, 다시 실행해도 발급하지 않고 40", async () => {
+    const k = kit({ shape: "newform" });
+    const r = await play(k, ISSUE);
+    expect([r.code, value(k), marks(k)]).toEqual([35, null, ["started"]]);
+    const again = await play(k, ISSUE);
+    expect([again.code, setupTokens(k)]).toEqual([40, 1]);
+    expect(residue(k, r, again)).toEqual(CLEAN);
+  }, LIMIT);
+
+  test.concurrent("토큰을 찍다가 claude가 죽음: 앞 조각을 넣지 않고 35", async () => {
+    const k = kit({ shape: "cut" });
+    const r = await play(k, ISSUE);
+    expect([r.code, value(k), marks(k)]).toEqual([35, null, ["started", "issued"]]);
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+
+  for (const [signal, code] of [["SIGTERM", 143], ["SIGHUP", 129], ["SIGKILL", null]] as const)
+    test.concurrent(`토큰을 받은 뒤 도구가 ${signal}로 끊김: 다음 실행이 새로 발급하지 않는다`, async () => {
+      const k = kit({ probe: ["slow"] });
+      const r = await play(k, ISSUE, 80, [START], (screen, p) => {
+        if (screen.includes("답이 오는지")) p.kill(signal);
+      });
+      expect([r.code, value(k)]).toEqual([code, null]);
+      const again = await play(k, ISSUE);
+      expect([again.code, setupTokens(k)]).toEqual([40, 1]);
+      const left = residue(k, r, again);
+      // SIGKILL은 도구가 치울 틈이 없다. 그 밖의 신호에는 폴더와 자식이 모두 사라진다.
+      expect(signal === "SIGKILL" ? { ...left, tmp: [], alive: 0 } : left).toEqual(CLEAN);
+    }, LIMIT);
+
+  test.concurrent("주소를 기다리는 동안 SIGTERM: 띄워 둔 claude와 폴더가 남지 않는다", async () => {
+    const k = kit({ shape: "stubborn" });
+    const r = await play(k, ISSUE, 80, [START], (screen, p) => {
+      if (screen.includes(URL_LINE)) p.kill("SIGTERM");
+    });
+    expect([r.code, value(k)]).toEqual([143, null]);
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+
+  for (const shape of ["noUrl", "otherHost"])
+    test.concurrent(`로그인 주소를 알아보지 못함(${shape}): 36, 다시 해도 된다`, async () => {
+      const k = kit({ shape, urlMs: 4_000 });
+      const r = await play(k, ISSUE);
+      expect([r.code, marks(k), r.screen.includes("https://")]).toEqual([36, ["started", "none"], false]);
+      expect(residue(k, r)).toEqual(CLEAN);
+    }, LIMIT);
+});
+
+describe("한 번 발급한 토큰을 버리지 않는다", () => {
+  test.concurrent("Infisical 넣기가 두 번 실패해도 같은 토큰으로 다시 넣는다", async () => {
+    const k = kit({ putFails: 2 });
+    const r = await play(k, ISSUE, 80, [START, YES, ["같은 토큰으로 다시 넣습니다", "\r"]]);
+    expect([r.code, value(k) === TOKEN, setupTokens(k), puts(k)]).toEqual([0, true, 1, 3]);
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+
+  test.concurrent("확인하는 동안 서버에 닿지 못하면 같은 토큰으로 다시 확인한다", async () => {
+    const k = kit({ probe: ["net", "limit"] });
+    const r = await play(k, ISSUE, 80, [START, YES, ["확인하지 못했습니다", "\r"]]);
+    expect([r.code, value(k) === TOKEN, setupTokens(k), calls(k, 'claude ["-p"').length]).toEqual([0, true, 1, 3]);
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+
+  test.concurrent("받은 뒤의 Ctrl+C 한 번은 버리지 않고, 두 번이면 넣지 않고 20", async () => {
+    for (const [times, code] of [[1, 0], [2, 20]] as const) {
+      const k = kit({ probe: ["slow"] });
+      let sent = 0;
+      const r = await play(k, ISSUE, 80, [START, YES], (screen, p) => {
+        if (sent === 0 && screen.includes("답이 오는지")) {
+          sent = 1;
+          p.terminal?.write("\x03");
+        }
+        if (sent === 1 && times === 2 && screen.includes("한 번 더 누르세요")) {
+          sent = 2;
+          p.terminal?.write("\x03");
+        }
+      });
+      expect([times, r.code, value(k) === TOKEN, r.screen.includes("한 번 더 누르세요")]).toEqual([times, code, times === 1, true]);
+      expect(residue(k, r)).toEqual(CLEAN);
+    }
+  }, LIMIT);
+});
+
+describe("넣지 않고 멈춘다", () => {
+  for (const [name, setup, code] of [
+    ["Infisical 로그인이 끝남", { session: "expired" }, 12],
+    ["Infisical에 쓰지 못함", { noteFails: true }, 10],
+    ["앞 실행이 발급만 하고 끊김", { note: "issued 2026-01-01T00:00:00Z" }, 40],
+    ["값이 이미 있음", { value: OTHER }, 13],
+  ] as const)
+    test.concurrent(`${name}: ${code}, claude를 부르지 않는다`, async () => {
+      const k = kit(setup);
+      const r = await play(k, ISSUE);
+      expect([r.code, setupTokens(k), puts(k)]).toEqual([code, 0, 0]);
+      expect(residue(k, r)).toEqual(CLEAN);
+    }, LIMIT);
+
+  test.concurrent("시작 물음에서 Ctrl+C: 130, 발급도 기록도 없다", async () => {
+    const k = kit();
+    const r = await play(k, ISSUE, 80, [["시작하려면 Enter", "\x03"]]);
+    expect([r.code, setupTokens(k), marks(k)]).toEqual([130, 0, []]);
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+
+  test.concurrent("다른 계정으로 승인함: 37, 넣지 않는다", async () => {
+    const k = kit();
+    const r = await play(k, ISSUE, 80, [START, ["있으면 y", "n\r"]]);
+    expect([r.code, value(k), puts(k)]).toEqual([37, null, 0]);
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+
+  test.concurrent("발급하는 사이 그 자리에 값이 생김: 13, 그 값을 덮어쓰지 않는다", async () => {
+    const k = kit({ race: OTHER });
+    const r = await play(k, ISSUE);
+    expect([r.code, value(k) === OTHER, puts(k), setupTokens(k)]).toEqual([13, true, 0, 1]);
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+
+  test.concurrent("앞 실행의 줄을 정리한 뒤 --checked를 주면 다시 발급한다", async () => {
+    const k = kit({ note: "issued 2026-01-01T00:00:00Z" });
+    const r = await play(k, [...ISSUE, "--checked"]);
+    expect([r.code, value(k) === TOKEN, setupTokens(k), marks(k)]).toEqual([0, true, 1, ["started", "issued", "stored"]]);
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+});
+
+describe("연습", () => {
+  test.concurrent("주소를 알아보면 호스트만 말하고 끝낸다. 주소를 내지 않고, 자식에게 치지 않고, Infisical을 부르지 않는다", async () => {
+    // 끝내라는 신호를 듣지 않는 자식과, 자식이 띄운 프로세스도 끝낸다.
+    for (const shape of ["waits", "stubborn", "grandchild"]) {
+      const k = kit({ shape });
+      const r = await play(k, REHEARSE);
+      expect([shape, r.code, r.screen.includes("호스트 claude.ai"), r.screen.includes("자식 프로세스 없음, 임시 폴더 없음")]).toEqual([shape, 0, true, true]);
+      for (const part of ["https://", "client_id", "fakestate"]) expect([shape, part, r.screen.includes(part)]).toEqual([shape, part, false]);
+      expect([shape, calls(k, "infisical"), calls(k, "typed")]).toEqual([shape, [], []]);
+      if (shape === "grandchild") expect(running(logged(k, "grandchild"))).toBe(false);
+      expect(residue(k, r)).toEqual(CLEAN);
+    }
+  }, LIMIT);
+
+  for (const shape of ["noUrl", "otherHost"])
+    test.concurrent(`주소를 알아보지 못함(${shape}): 36`, async () => {
+      const k = kit({ shape, urlMs: 4_000 });
+      const r = await play(k, REHEARSE);
+      expect([r.code, r.screen.includes("https://"), calls(k, "infisical")]).toEqual([36, false, []]);
+      expect(residue(k, r)).toEqual(CLEAN);
+    }, LIMIT);
+
+  for (const shape of ["tokenEarly", "oscEarly"])
+    test.concurrent(`토큰 꼴이 보임(${shape}): 38, 그 사실만 말한다`, async () => {
+      const k = kit({ shape });
+      const r = await play(k, REHEARSE);
+      expect([r.code, r.screen.includes("토큰 꼴이 화면에 보였다"), calls(k, "infisical")]).toEqual([38, true, []]);
+      expect(residue(k, r)).toEqual(CLEAN);
+    }, LIMIT);
+
+  test.concurrent("세션을 떠난 프로세스가 남음: 39", async () => {
+    const k = kit({ shape: "runaway" });
+    const r = await play(k, REHEARSE);
+    const pid = logged(k, "runaway");
+    try {
+      expect([r.code, r.screen.includes("자식 프로세스 1개 남음"), running(pid)]).toEqual([39, true, true]);
+      expect(residue(k, r)).toEqual(CLEAN);
+    } finally {
+      process.kill(pid, "SIGKILL");
+    }
+  }, LIMIT);
+
+  test.concurrent("폴더가 남음: 39", async () => {
+    const k = kit({ shape: "locked" });
+    const r = await play(k, REHEARSE);
+    expect([r.code, r.screen.includes("임시 폴더 남음"), readdirSync(k.tmp).length]).toEqual([39, true, 1]);
+    const dir = join(k.tmp, readdirSync(k.tmp)[0]!);
+    chmodSync(join(dir, "config", "locked"), 0o700);
+    rmSync(dir, { recursive: true });
+    expect(residue(k, r)).toEqual(CLEAN);
+  }, LIMIT);
+});
+
+test("claude가 없으면 10으로 멈춘다", async () => {
+  const k = kit();
+  rmSync(join(k.dir, "bin", "claude"));
+  const r = await play(k, ISSUE);
+  expect([r.code, marks(k), read(k.log).includes("claude")]).toEqual([10, [], false]);
+  expect(residue(k, r)).toEqual(CLEAN);
+}, LIMIT);

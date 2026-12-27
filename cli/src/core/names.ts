@@ -180,6 +180,11 @@ export function oliveTestJobFits(values: readonly string[]): boolean {
 // 올리브 계정의 이름(별칭)과 직접 고르기가 이어지는 시간. 꼴과 상한은 olive src/supervisor/admin/protocol.ts의 ACCOUNT_ALIAS·ACCOUNT_PICK_MINUTES와
 // 같다. 별칭에는 @가 들지 않아 이메일을 잘못 넣으면 감독에 보내기 전에 걸린다.
 export const OLIVE_ACCOUNT_NAME = /[a-z0-9][a-z0-9-]{0,31}/;
+// 새 토큰을 넣을 계정의 별칭(homelab olive token add). 차트가 계정 이름으로 받는 꼴이고 원천은 platform/olive/values.schema.json의
+// accountAlias와 maskedAlias다. 받지 않을 이름의 토큰을 발급하면 쓸 곳이 없다. 그 파일과 갈라지면 시험 olive-token-add가 실패한다.
+export const OLIVE_TOKEN_ALIAS = /[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?/;
+// 비밀로 보이는 꼴과, 감독이 그런 이름 대신 싣는 hidden.
+export const OLIVE_MASKED_ALIAS = /^hidden$|(glpat|sk)-[a-z0-9-]{16}|(xox[abeoprs]|xapp|tskey)-[a-z0-9-]{8}/;
 export const OLIVE_PICK = /[1-9][0-9]{0,4}[mhd]/;
 export const OLIVE_PICK_DEFAULT = "24h";
 export const OLIVE_PICK_FORMS = "30m·6h·2d처럼 분(m)·시간(h)·일(d), 1분~7일";

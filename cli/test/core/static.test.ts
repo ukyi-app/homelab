@@ -66,6 +66,8 @@ const FS_IMPORTERS: Record<string, Set<string> | "any"> = {
   "core/github.ts": new Set(["existsSync", "readFileSync", "realpathSync"]),
   "core/tools.ts": new Set(["realpathSync"]),
   "core/input.ts": new Set(["readFileSync", "readSync"]),
+  // 토큰 발급의 자식이 남긴 프로세스 찾기: /proc 목록, 세션 번호, 작업 폴더.
+  "core/exec.ts": new Set(["readFileSync", "readdirSync", "readlinkSync"]),
   // 노드 정지 확인: /etc/machine-id, 파드 cgroup 폴더 목록과 cgroup.events(sudo 없이 읽기).
   "core/node.ts": new Set(["readFileSync", "readdirSync", "statSync"]),
   "main.ts": new Set(["readSync"]),
@@ -243,6 +245,7 @@ describe("소스 규칙", () => {
 
   test("exec 생성·문맥 조립·비밀번호 생성·쓰기 문맥 내부는 정해진 core 파일만", () => {
     expect(offenders(/\b(makeExec|makePipe|makeForward|makeTerminalLogin)\b/, ["core/exec.ts", "core/runtime.ts"])).toEqual([]);
+    expect(offenders(/\bmakeTokenClaude\b/, ["core/exec.ts", "core/olive-token.ts"])).toEqual([]);
     expect(offenders(/\bmakeRuntime\b/, ["core/runtime.ts", "main.ts"])).toEqual([]);
     expect(offenders(/\bnewPassword\b/, ["core/secret.ts", "core/runtime.ts"])).toEqual([]);
     expect(offenders(/\b(writeExecOf|registerWriteExec)\b/, ["core/runtime-internal.ts", "core/runtime.ts", "core/pr.ts"])).toEqual([]);

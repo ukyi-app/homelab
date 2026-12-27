@@ -6,12 +6,15 @@ import type { Writable } from "node:stream";
 import { jsonStringify } from "./intrinsics";
 import { findSecretPath } from "./guard";
 import { width } from "./help";
-import { containsTracked } from "./secret";
+import { containsTracked, tokenGateTrips } from "./secret";
 import type { Result, StepResult } from "./result";
 
 export const SCHEMA = "homelab-cli/v1";
 
 export class OutputBlocked extends Error {}
+
+// 밖으로 나가는 모든 글의 관문. 추적 중인 원문과, 켜져 있으면 토큰 조각(secret.ts armTokenGate)을 본다.
+const blocked = (text: string): boolean => containsTracked(text) || tokenGateTrips(text);
 
 // 어느 단계가 값을 섞었는지만 알려 준다(값은 찍지 않는다).
 export function secretProblem(r: Result): string | null {
@@ -99,19 +102,19 @@ export function render(r: Result, json: boolean): string {
   const problem = secretProblem(r);
   if (problem) throw new OutputBlocked(`출력에 시크릿 값이 섞여 막았다(${problem})`);
   const text = json ? renderJson(r) : r.summary ? renderSummary(r) : renderHuman(r);
-  if (containsTracked(text)) throw new OutputBlocked("출력에 시크릿 값이 섞여 막았다");
+  if (blocked(text)) throw new OutputBlocked("출력에 시크릿 값이 섞여 막았다");
   return text;
 }
 
 export function writeStdout(text: string): void {
-  if (containsTracked(text)) throw new OutputBlocked("출력에 시크릿 값이 섞여 막았다");
+  if (blocked(text)) throw new OutputBlocked("출력에 시크릿 값이 섞여 막았다");
   stopActivity(true);
   process.stdout.write(text);
 }
 
 export function writeStderr(text: string): void {
   stopActivity(true);
-  process.stderr.write(containsTracked(text) ? "진행 줄에 시크릿 값이 섞여 뺐다\n" : text);
+  process.stderr.write(blocked(text) ? "진행 줄에 시크릿 값이 섞여 뺐다\n" : text);
 }
 
 // 터미널 요약의 움직이는 진행 줄. 함정: CLI의 쓰기·기다림은 모두 동기 호출(spawnSync·sleepSync)이라 그동안 이벤트 루프가 멈춘다.
@@ -148,7 +151,7 @@ export function startActivity(text: string): boolean {
   stopActivity(true);
   if (!process.stderr.isTTY) return false;
   const label = fitLine(safeBody(text));
-  if (containsTracked(label)) return false;
+  if (blocked(label)) return false;
   const done = stepLine(label);
   const bar = done.slice(0, done.indexOf("\n") + 1);
   const st = new Int32Array(new SharedArrayBuffer(4));

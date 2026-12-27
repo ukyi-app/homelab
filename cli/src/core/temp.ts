@@ -1,13 +1,39 @@
 // 이 실행이 만든 임시 폴더. 끝날 때 모두 지운다(정상, 실패 exit, 잡히지 않은 예외, SIGINT·SIGTERM·SIGHUP).
 // tools/ci/lib.ts의 tempDir과 같은 방식이다. 함정: terraform 사본은 개당 수백 MB라 남기면 tmpfs 할당량을 넘긴다(실측).
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const temps = new Set<string>();
 let installed = false;
 
+// 폴더를 지우기 전에 할 일(그 폴더에 쓰고 있는 자식 끝내기, 터미널 되돌리기). 신호로 끝날 때도 먼저 돈다.
+const before = new Set<() => void>();
+export function beforeCleanup(fn: () => void): () => void {
+  before.add(fn);
+  return () => before.delete(fn);
+}
+
+// 하나를 지금 지우고, 정말 없어졌는지 낸다.
+export function removeTempDir(dir: string): boolean {
+  if (!temps.has(dir)) throw new Error("이 실행이 만든 임시 폴더가 아니다");
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // 남았는지는 아래에서 본다.
+  }
+  return !existsSync(dir);
+}
+
 export function removeTempDirs(): void {
+  for (const fn of before) {
+    try {
+      fn();
+    } catch {
+      // 하나가 실패해도 나머지 정리를 이어 간다.
+    }
+  }
+  before.clear();
   for (const d of temps) {
     try {
       rmSync(d, { recursive: true, force: true });

@@ -35,6 +35,7 @@ import oliveTestJob from "./commands/olive-test-job";
 import oliveRelease from "./commands/olive-release";
 import oliveAccount from "./commands/olive-account";
 import oliveWatch from "./commands/olive-watch";
+import oliveTokenAdd from "./commands/olive-token-add";
 
 export type Section = { title: string; commands: CommandSpec[] };
 
@@ -47,7 +48,7 @@ export const SECTIONS: Section[] = [
   { title: "시크릿·비밀번호", commands: [secretSet, secretSync, rotateDb, rotateCache] },
   { title: "복원", commands: [restoreDb, restoreCheck, restoreCache] },
   { title: "GitHub 설정", commands: [githubPlan, githubVerify, githubApply] },
-  { title: "봇", commands: [bot, botAutoDiagnosis, botAccountAdd, botAccountUse, botAccountList, olive, oliveLedgerInit, oliveTestJob, oliveRelease, oliveAccount, oliveWatch] },
+  { title: "봇", commands: [bot, botAutoDiagnosis, botAccountAdd, botAccountUse, botAccountList, olive, oliveLedgerInit, oliveTestJob, oliveRelease, oliveAccount, oliveTokenAdd, oliveWatch] },
 ];
 
 export const REGISTRY: CommandSpec[] = SECTIONS.flatMap((s) => s.commands);

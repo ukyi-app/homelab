@@ -7,13 +7,15 @@
 // - write exec: 엔진이 Step.apply() 한 번마다 새로 만들고 끝나면 폐기한다(live). 폐기한 exec를 붙잡아 두었다가 써도 막힌다.
 //   전역 쓰기 창이 없으므로 다른 엔진·병렬 흐름의 read가 쓰기를 빌려 쓸 수 없다.
 // - 직접 stdio(inherit, stdout-to-stderr)는 github 위임만. stdout-to-stderr는 부모 stdin을 넘긴다.
-// - claude setup-token 로그인은 makeTerminalLogin(가짜 터미널, 쓰기 문맥, argv 고정)만 띄운다.
+// - claude setup-token 로그인은 makeTerminalLogin(homelab bot account add)과 makeTokenClaude(homelab olive token add)만 띄운다.
+//   둘 다 가짜 터미널, 쓰기 문맥, 고정 argv다.
 // - 값을 내는 호출은 secretStdout으로만, 민감 호출의 stderr 원문은 돌려주지 않는다.
+import { readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { basename } from "node:path";
 import { guardInfisicalBackup } from "./infisical-backup";
 import { screenSize } from "./output";
 import { Secret, containsTracked, isSecret, revealSecret } from "./secret";
-import { ownedTemp } from "./temp";
+import { beforeCleanup, ownedTemp } from "./temp";
 import { classify } from "./writes";
 
 export type ExecOpts = {
@@ -156,6 +158,133 @@ export function makeTerminalLogin(m: { env: Record<string, string | undefined>; 
     if (rest) screen(rest);
     if (timedOut) return { code: null, errKind: "timeout" };
     return { code: p.exitCode, ...(typeof p.signalCode === "string" ? { signal: p.signalCode } : {}) };
+  };
+}
+
+// homelab olive token add의 자식 둘(setup-token, 토큰을 써 보는 -p). 화면을 내보내지 않으므로 창 너비를 사람 터미널에 맞추지 않는다:
+// 넓게 주면 토큰과 주소가 접히지 않는다.
+export const TOKEN_COLS = 1_000;
+export const TOKEN_ROWS = 60;
+const PROBE_TIMEOUT_MS = 60_000;
+export const TOKEN_CLAUDE_DIRS = ["home", "config", "tmp"];
+
+export type HiddenLogin = {
+  ended(): boolean;
+  type(text: string): void;
+  // 자식과 그 자식들을 끝낸다. 끝내고도 남은 프로세스의 수를 낸다.
+  end(): Promise<number>;
+};
+export type ProbeResult = { code: number | null; signal?: string; stdout: string };
+export type TokenClaude = {
+  login(onText: (text: string) => void): HiddenLogin;
+  probe(token: Secret): Promise<ProbeResult>;
+};
+
+// 자식의 세션에 든 프로세스와, 세션을 떠났어도 이 임시 폴더에서 도는 프로세스. /proc이 없는 기기(macOS)에서는 프로세스 묶음만 본다.
+// 환경변수(/proc/<pid>/environ)는 읽지 않는다: 남의 프로세스의 비밀이 거기 있다.
+function relatives(leader: number, dir: string): { inSession: number[]; outside: number[] } {
+  const inSession: number[] = [];
+  const outside: number[] = [];
+  let ids: string[];
+  try {
+    ids = readdirSync("/proc").filter((n) => /^\d+$/.test(n));
+  } catch {
+    try {
+      process.kill(-leader, 0);
+      return { inSession: [leader], outside };
+    } catch {
+      return { inSession, outside };
+    }
+  }
+  for (const id of ids) {
+    try {
+      const stat = readFileSync(`/proc/${id}/stat`, "utf8");
+      // 이름 칸에 공백과 괄호가 들 수 있어 마지막 괄호 뒤부터 센다: 상태, 부모, 묶음, 세션.
+      const [state, , , session] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      if (state === "Z" || state === "X") continue;
+      if (Number(session) === leader) inSession.push(Number(id));
+      else if (`${readlinkSync(`/proc/${id}/cwd`)}/`.startsWith(`${dir}/`)) outside.push(Number(id));
+    } catch {
+      // 그 사이 끝났거나 남의 프로세스다.
+    }
+  }
+  return { inSession, outside };
+}
+
+const killQuietly = (pid: number) => {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // 이미 끝났다.
+  }
+};
+
+// dir: TOKEN_CLAUDE_DIRS를 하위로 둔 core 임시 폴더. claude가 PATH에 없으면 null.
+// 함정: 부모의 환경변수를 넘기지 않는다. 지금 도는 로그인(CLAUDE_CONFIG_DIR, HOME)이나 다른 자격(ANTHROPIC_*, Infisical)이 끼면
+// 그 계정으로 발급하거나 그 로그인을 바꿀 수 있다.
+export function makeTokenClaude(m: { env: Record<string, string | undefined>; live: () => boolean; dir: string }): TokenClaude | null {
+  if (!ownedTemp(m.dir)) throw new Error("토큰 발급은 이 실행이 만든 임시 폴더에서만 한다");
+  const claude = Bun.which("claude", { PATH: m.env.PATH ?? "" });
+  if (!claude) return null;
+  const env = { PATH: m.env.PATH ?? "", HOME: `${m.dir}/home`, CLAUDE_CONFIG_DIR: `${m.dir}/config`, TMPDIR: `${m.dir}/tmp`, LANG: "C.UTF-8", TERM: "xterm-256color", DISABLE_AUTOUPDATER: "1" };
+  const cwd = env.HOME;
+  const alive = () => {
+    if (!m.live()) throw new Error(`${PLAN_WRITE_BLOCKED}: 끝난 apply의 쓰기 문맥을 다시 썼다(Step.apply 밖)`);
+  };
+  return {
+    login(onText) {
+      alive();
+      const decoder = new TextDecoder();
+      const p = Bun.spawn([claude, "setup-token"], { env, cwd, terminal: { cols: TOKEN_COLS, rows: TOKEN_ROWS, data: (_t, d) => onText(decoder.decode(d, { stream: true })) } });
+      let ended = false;
+      void p.exited.then(() => (ended = true));
+      // 가짜 터미널의 자식은 세션의 첫 프로세스라 pid가 프로세스 묶음의 번호이기도 하다.
+      const killAll = () => {
+        killQuietly(-p.pid);
+        for (const pid of relatives(p.pid, m.dir).inSession) killQuietly(pid);
+      };
+      const forget = beforeCleanup(killAll);
+      return {
+        ended: () => ended,
+        type: (text) => void p.terminal?.write(text),
+        async end() {
+          killAll();
+          await p.exited;
+          let left = 0;
+          // 가짜 터미널에 남은 출력(토큰 꼴이 보였는지의 근거)을 마저 받는다.
+          await Bun.sleep(50);
+          // SIGKILL을 받은 손자가 사라지는 데 잠깐 걸린다.
+          for (let i = 0; i < 20; i++) {
+            const r = relatives(p.pid, m.dir);
+            left = r.inSession.length + r.outside.length;
+            if (left === 0) break;
+            for (const pid of r.inSession) killQuietly(pid);
+            await Bun.sleep(50);
+          }
+          p.terminal?.close();
+          onText(decoder.decode());
+          forget();
+          return left;
+        },
+      };
+    },
+    async probe(token) {
+      alive();
+      // 토큰은 이 자식의 환경변수로만 간다. 그동안 같은 사용자의 프로세스가 읽을 수 있다(cli/README.md에 적은 대가).
+      const p = Bun.spawn([claude, "-p", "Reply with exactly one word: OK", "--model", "haiku", "--output-format", "json", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands"], {
+        env: { ...env, CLAUDE_CODE_OAUTH_TOKEN: revealSecret(token), CLAUDE_CODE_MAX_RETRIES: "1" },
+        cwd,
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "ignore",
+        timeout: PROBE_TIMEOUT_MS,
+        killSignal: "SIGKILL",
+      });
+      const forget = beforeCleanup(() => p.kill("SIGKILL"));
+      const [stdout, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
+      forget();
+      return { code, stdout, ...(typeof p.signalCode === "string" ? { signal: p.signalCode } : {}) };
+    },
   };
 }
 

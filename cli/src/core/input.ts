@@ -6,7 +6,7 @@ import type { TerminalLogin } from "./exec";
 import { valueProblem } from "./infisical";
 import { promptOutput, screenSize } from "./output";
 import { CliError } from "./result";
-import { Secret } from "./secret";
+import { Secret, TOKEN_HEAD } from "./secret";
 
 // tty 가려진 입력(봇 계정 자격). clack password는 readline에 출력을 주지 않아 입력을 되찍지 않고, 화면에는 가림 글자만 그린다.
 // 그리는 글은 출력 계층(promptOutput)을 거쳐 stderr로 간다(stdout은 결과 자리). 받은 값은 부르는 쪽이 곧바로 Secret으로 감싼다.
@@ -38,6 +38,57 @@ export function readHiddenLine(readByte: () => number | null): string {
   } catch {
     throw new Error("입력이 올바른 UTF-8이 아니다");
   }
+}
+
+// 대화형 명령의 키 입력(homelab olive token add). 물음 사이에도 Ctrl-C를 받아야 해서 readSync로 멈추지 않고 듣는다.
+// 친 글은 화면에 되찍지 않는다(붙여 넣은 로그인 코드가 지난다). close 뒤에는 터미널이 원래대로고 프로세스가 stdin을 기다리지 않는다.
+export type Keys = {
+  // Enter까지의 한 줄. 물음이 없을 때 친 Enter는 버린다(쌓아 두면 다음 물음의 답이 된다).
+  // filled: 빈 줄을 답으로 보지 않는다. 앞에 줄바꿈이 붙은 글을 붙여 넣으면 Enter와 글이 한 덩어리로 온다.
+  line(filled?: boolean): Promise<string>;
+  // 기다리던 줄을 버린다.
+  drop(): void;
+  close(): void;
+};
+
+export function openKeys(onInterrupt: () => void): Keys {
+  const stdin = process.stdin;
+  let typed = "";
+  let waiting: ((line: string) => void) | null = null;
+  let needText = false;
+  const onData = (d: Buffer) => {
+    // 화살표 같은 키의 escape를 걷지 않으면 "[A"가 답에 섞인다.
+    for (const ch of d.toString("utf8").replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")) {
+      if (ch === "\x03") onInterrupt();
+      else if (ch === "\r" || ch === "\n") {
+        const line = typed.trim();
+        typed = "";
+        if (needText && line === "") continue;
+        const w = waiting;
+        waiting = null;
+        w?.(line);
+      } else if (ch === "\x7f" || ch === "\b") typed = typed.slice(0, -1);
+      else if (ch >= " ") typed += ch;
+    }
+  };
+  stdin.setRawMode(true);
+  stdin.on("data", onData);
+  stdin.resume();
+  return {
+    line(filled = false) {
+      typed = "";
+      needText = filled;
+      return new Promise((ok) => (waiting = ok));
+    },
+    drop() {
+      waiting = null;
+    },
+    close() {
+      stdin.off("data", onData);
+      stdin.setRawMode(false);
+      stdin.pause();
+    },
+  };
 }
 
 function readTtyHidden(): string {
@@ -156,10 +207,10 @@ export async function setupTokenLogin(login: TerminalLogin, slot: string, progre
 // - 머리·안내가 하나도 없으면 아무것도 가리지 않는다(새 꼴의 토큰은 화면에 보이고, 사람이 가려진 입력에 붙여 넣는다).
 // 함정: 자식 출력은 아무 바이트에서나 잘려 온다. 붙들기 전에는 꼬리의 토큰 글자·escape 묶음(머리의 시작일 수 있다)만 붙들고
 // 그 앞은 곧바로 내보낸다. 그래서 코드 입력 안내("… > ")는 늦지 않고 머리 조각은 판정 전에 나가지 않는다.
-const HEAD = "sk-ant-";
+const HEAD = TOKEN_HEAD;
 const ANNOUNCE = "Your OAuth token";
 const END_MARK = "Store this token";
-const TOKEN_FORM = /^sk-ant-oat\d{2}-[A-Za-z0-9_-]{20,}$/;
+export const TOKEN_FORM = /^sk-ant-oat\d{2}-[A-Za-z0-9_-]{20,}$/;
 const TOKEN_CHAR = /^[A-Za-z0-9_-]$/;
 const MASKED = "[토큰을 받아 화면에서 가렸다]";
 // 화면 폭에서 접힌 줄로 볼 여유. 접힌 줄은 들여쓰기·상자 여백을 빼고 열 끝 가까이까지 찬다. 그보다 짧은 줄 뒤의 토큰 글자 줄은
