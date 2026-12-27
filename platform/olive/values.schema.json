@@ -577,9 +577,23 @@
     "reviewer": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "image", "profileRevision", "relay"],
+      "required": ["enabled", "assign", "bodyTools", "image", "profileRevision", "limits", "pulls", "relay"],
       "properties": {
         "enabled": { "type": "boolean" },
+        "assign": { "type": "boolean" },
+        "bodyTools": { "type": "boolean" },
+        "limits": { "$ref": "#/properties/author/properties/limits" },
+        "pulls": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "assign", "bodyTools", "limits"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "assign": { "type": "boolean" },
+            "bodyTools": { "type": "boolean" },
+            "limits": { "$ref": "#/properties/author/properties/limits" }
+          }
+        },
         "image": {
           "type": "object",
           "additionalProperties": false,

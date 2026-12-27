@@ -1,8 +1,17 @@
-# 자체 리뷰 실행기를 켠 모양의 렌더(values.yaml reviewer). 작성 없이는 켜지지 않으므로 나머지 칸은 ci/author.yaml과 같다.
-# digest는 가짜다. 주소, 포트, 모델은 적지 않아 values.yaml의 실제 값이, 계정도 적지 않아 작성의 계정이 렌더된다.
+# 리뷰 실행기와 두 리뷰의 배정을 켠 모양의 렌더(values.yaml reviewer). 작성 없이는 켜지지 않으므로 나머지 칸은 ci/author.yaml과 같다.
+# 스위치(enabled, assign, pulls의 둘)를 끄면 그 렌더와 글자까지 같아야 한다(tools/ci/olive.ts reviewerTests).
+# digest와 토큰 예산은 가짜다. 주소, 포트, 모델, 기한은 적지 않아 values.yaml의 실제 값이, 계정도 적지 않아 작성의 계정이 렌더된다.
 reviewer:
   enabled: true
+  assign: true
   profileRevision: ""
+  limits:
+    runTokens: 100000
+  pulls:
+    enabled: true
+    assign: true
+    limits:
+      runTokens: 120000
   image:
     digest: sha256:8888888888888888888888888888888888888888888888888888888888888888
   relay:

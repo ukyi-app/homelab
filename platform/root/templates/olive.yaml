@@ -41,6 +41,9 @@ CronJob이라 replicas 예외가 없다.
 프로필을 바꾼다. 감독의 읽기 배정(cluster.olive.readerAssign → reader.assign)은 true일 때만 토큰 예산(cluster.olive.readerRunTokens →
 reader.limits.runTokens)과 함께 넘긴다. 실행기를 남긴 채 배정만 끄려고 나눈다. 본체의 읽기 도구(cluster.olive.readerBodyTools → reader.bodyTools)는
 authorBodyTools와 같은 까닭으로 나눈다.
+리뷰(cluster.olive.reviewer → reviewer.enabled)의 스위치는 모두 그 실행기를 켠 클러스터에서만 읽고 읽기와 같은 까닭으로 나눈다. 자체 리뷰는 배정(reviewerAssign → assign,
+예산 reviewerRunTokens → limits.runTokens)과 본체(reviewerBodyTools → bodyTools)이고, 공개 PR 리뷰는 실행기의 프로필(pullReview → pulls.enabled), 배정(pullReviewAssign →
+pulls.assign, 예산 pullReviewRunTokens → pulls.limits.runTokens), 본체(pullReviewBodyTools → pulls.bodyTools)다. 전제는 templates/cluster-check.yaml이 본다.
 
 wave 1(맨 뒤, 봇 자리·go와 같다): 올리브에 기대는 구성 요소가 없다. root sync는 마지막 wave의 health를 기다리지 않으므로
 올리브의 Degraded(Infisical 키 누락, 이미지 문제)가 플랫폼·앱 wave를 막지 않는다(설계 C.3.1). 앞에 두면 그 실패로 root가
@@ -187,6 +190,26 @@ spec:
         {{- if $olive.reviewer }}
         reviewer:
           enabled: true
+          {{- if $olive.reviewerAssign }}
+          assign: true
+          limits:
+            runTokens: {{ printf "%d" (int64 $olive.reviewerRunTokens) }}
+          {{- end }}
+          {{- if $olive.reviewerBodyTools }}
+          bodyTools: true
+          {{- end }}
+          {{- if $olive.pullReview }}
+          pulls:
+            enabled: true
+            {{- if $olive.pullReviewAssign }}
+            assign: true
+            limits:
+              runTokens: {{ printf "%d" (int64 $olive.pullReviewRunTokens) }}
+            {{- end }}
+            {{- if $olive.pullReviewBodyTools }}
+            bodyTools: true
+            {{- end }}
+          {{- end }}
         {{- end }}
         {{- if $olive.reader }}
         reader:

@@ -219,19 +219,24 @@ spec:
         - name: body
           image: {{ include "olive.session.bodyImage" $ }}
           # 본체 init의 인자 넷: 중계 폴더, 본체 폴더, Claude 실행 파일, 소켓을 연 쪽이어야 하는 제어 uid(SO_PEERCRED).
-          # 다섯째 author는 author.bodyTools일 때만 준다. 함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다.
+          # 다섯째는 author.bodyTools면 author, reviewer.bodyTools까지 켜면 publish다. 함정: 뒤의 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다.
           command:
             - {{ $s.body.initPath | quote }}
             - /run/olive/relay
             - /b
             - /opt/claude/claude
             - "65532"
-            {{- if include "olive.author.bodyTools" $ }}
+            {{- if include "olive.reviewer.bodyTools" $ }}
+            - publish
+            {{- else if include "olive.author.bodyTools" $ }}
             - author
             {{- end }}
-            {{- /* 읽기 도구(reader.bodyTools). 늘 맨 끝 인자다: 본체 init은 author 뒤의 reading만 받는다. */}}
+            {{- /* 읽기 도구(reader.bodyTools)와 공개 PR 리뷰의 도구(reviewer.pulls.bodyTools). 본체 init은 이 차례만 받는다: 고치는 일, reading, pull-review. */}}
             {{- if include "olive.reader.bodyTools" $ }}
             - reading
+            {{- end }}
+            {{- if include "olive.reviewer.pullsBodyTools" $ }}
+            - pull-review
             {{- end }}
           env:
             # 본체 쪽 바깥 길은 이 프록시 하나다(D-263). 세션 ns에는 DNS가 없어 Service 고정 주소로 준다.

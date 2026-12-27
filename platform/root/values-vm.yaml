@@ -217,6 +217,13 @@ cluster:
     author: false
     authorBodyTools: false
     reviewer: false
+    reviewerAssign: false
+    reviewerRunTokens: ""
+    reviewerBodyTools: false
+    pullReview: false
+    pullReviewAssign: false
+    pullReviewRunTokens: ""
+    pullReviewBodyTools: false
     reader: false
     readerAssign: false
     readerRunTokens: ""

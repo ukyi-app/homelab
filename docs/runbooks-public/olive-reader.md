@@ -64,7 +64,7 @@ kubectl -n olive-reader-relay get externalsecret reader-relay-credential -o json
 
 **할 것:** `cluster.olive.readerBodyTools: true` 로 바꾸고 세션 판을 올린다. **2.2와 한 PR에 넣지 않는다.**
 
-**바로 볼 것:** 본체 command의 마지막 인자가 `reading` 이다(olive-author.md 2.4의 명령). 그다음 허용된 저장소의 PR 하나를 읽어 달라고 부탁해 답을 받는다.
+**바로 볼 것:** 본체 command에 `reading` 이 있다(olive-author.md 2.4의 명령). 마지막 인자이고, 공개 PR 리뷰의 도구도 켰으면 그 뒤에 `pull-review` 가 하나 더 있다. 그다음 허용된 저장소의 PR 하나를 읽어 달라고 부탁해 답을 받는다.
 
 **이상하면 할 것:** 본체가 81로 끝나면 이 인자를 모르는 이미지다. 이 PR을 되돌린다.
 
