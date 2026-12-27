@@ -11,7 +11,7 @@ PV·DB·삭제 원장은 파일을 직접 지워 공간을 만드는 대상이 �
 
 ## 언제 쓰나
 
-- `NodeFilesystemAlmostFull`이 울렸을 때. 쓰기 가능한 ext4·xfs·btrfs의 **가용 공간이 전체의 10% 미만으로 15분** 이어지면 발화한다. [확인] [platform/observability/stack/vmalert/rules/core.yaml:69](../../platform/observability/stack/vmalert/rules/core.yaml#L69).
+- `NodeFilesystemAlmostFull`이 울렸을 때. 쓰기 가능한 ext4·xfs·btrfs의 **가용 공간이 전체의 10% 미만으로 15분** 이어지면 발화한다. [확인] [platform/observability/stack/vmalert/rules/core.yaml:87](../../platform/observability/stack/vmalert/rules/core.yaml#L87).
 - 아직 경보가 없어도 여유가 계속 줄어들 때. [확인] kubelet의 `nodefs.available<10%` 퇴거 설정도 있다([host/k3s-config.yaml:25](../../host/k3s-config.yaml#L25)). [추론] 경보가 울릴 때까지 기다리면 파드 퇴거와 겹칠 수 있다.
 - `/`와 `/mnt/bulk` 중 **찬 파일시스템을 먼저 고른다.** SSD에서 지운 파일은 루트의 여유를 늘리지 않는다.
 

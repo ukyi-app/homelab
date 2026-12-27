@@ -68,7 +68,7 @@
 |---|---|---|---|
 | `AdGuardDown` | available < 1 또는 시계열 없음, 1분 | `adguard` 파드·Deployment·init 종료 이유·이벤트, kube-state-metrics `up`. DNS 중단과 수집 중단을 구분 | `adguard.yaml:8` |
 | `AdGuardTailnetQueriesMissing` | 현재 svclb 질의·시작 시각 중 최신값 대비 파일 시각 1시간 초과, 또는 벽시계 6시간 초과이며 리더 데이터 있음 | `kube-system`의 svclb 파드·컨테이너 시작 시각, querylog 수집 `up`, 원래 식. client 결합은 지표 저장소 안에서 하고 주소는 가림 | `adguard.yaml:40` |
-| `NodeFilesystemAlmostFull` | ext4/xfs/btrfs 여유 < 10%, readonly=0, 15분 | mountpoint별 avail·size·readonly, Node DiskPressure, PVC/PV 배치. 선언 용량은 실제 사용량이 아님 | `core.yaml:70` |
+| `NodeFilesystemAlmostFull` | ext4/xfs/btrfs 여유 < 10%, readonly=0, 15분 | mountpoint별 avail·size·readonly, Node DiskPressure, PVC/PV 배치. 선언 용량은 실제 사용량이 아님 | `core.yaml:88` |
 | `CloudflaredTunnelDown` | 최근 2분 연결수 최댓값 < 1 또는 지표 없음, 3분 지속 | `cloudflared` 파드·재시작·ExternalSecret·로그, 연결수와 `up`. 토큰 값·외부 계정은 읽지 않음 | `platform.yaml:37` |
 | `CNPGClusterNotHealthy` | namespace·cluster별 collector up 최댓값 < 1, 5분 | `database/pg` Cluster·파드·PVC·이벤트·DB/plugin 로그, `up`. 지표 자체가 없으면 이 식은 조용할 수 있음 | `platform.yaml:54` |
 | `PGBackupStale` | 마지막 성공 백업이 26시간 초과, for 없음 | Backup·ScheduledBackup 상태와 시작/끝 시각(D-35), Barman 성공 timestamp·plugin 로그·ExternalSecret. ObjectStore 설정은 Git에서 | `platform.yaml:63` |
