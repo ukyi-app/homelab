@@ -128,7 +128,7 @@ for e in author_tools worker_executors; do grep " $e " <<<"$logs" | tail -1; don
 
 **할 것:** `cluster.olive.authorBodyTools: true` 로 바꾸고 세션 판을 올린다(공용 `session.profileRevision`, 시험 클러스터만이면 `profileRevisions.session`). **2.2와 한 PR에 넣지 않는다.** 2.3이 끝나기 전에 켜면 본체가 변경을 맡길 수 있다고 말하고 늘 거절당한다.
 
-**바로 볼 것:** 배포가 끝나고, 출력의 마지막 인자가 `author` 다. 그다음 시험 저장소에 작은 변경 하나를 부탁해 변경 묶음이 보관됐다는 답을 받는다.
+**바로 볼 것:** 배포가 끝나고, 출력에서 `65532` 바로 뒤의 인자가 `author` 다. 격리 읽기의 도구도 켰으면 그 뒤에 `reading` 이 하나 더 있다. 그다음 시험 저장소에 작은 변경 하나를 부탁해 변경 묶음이 보관됐다는 답을 받는다.
 
 ```bash
 kubectl -n olive-session rollout status deploy/session --timeout=10m
@@ -185,7 +185,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 **할 것:** 먼저 4.2의 첫 명령에서 `대기 0` 을 본다. 대기가 있으면 본체가 그 부탁에 답할 때까지 기다린다. **배정되지 않은 부탁은 본체만 거둘 수 있고 CLI로는 풀 수 없다.** 그다음 `cluster.olive.authorBodyTools: false` 로 바꾸고 세션 판을 올린다. 리뷰만 끌 때도 먼저 한다. 새 작성이 새 리뷰를 부르기 때문이다. 리뷰를 다 끈 뒤 2.4로 다시 켠다. 둘 다 끌 때는 이 단계를 한 번만 한다.
 
-**바로 볼 것:** 2.4의 두 명령에서 배포가 끝나고, 마지막 인자가 `author` 가 아니라 `65532` 다.
+**바로 볼 것:** 2.4의 두 명령에서 배포가 끝나고, `65532` 뒤에 `author` 가 없다. 격리 읽기의 도구를 켰으면 `reading` 만 남는다.
 
 **이상하면 할 것:** 옛 세션 파드가 남아 있으면 새 부탁이 더 들어온다. 배포가 끝날 때까지 4.2로 가지 않는다.
 
