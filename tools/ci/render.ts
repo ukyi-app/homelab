@@ -428,6 +428,21 @@ export function dataValues(app: string, human: Record<string, any>, bucket: stri
   return values;
 }
 
+// ApplicationSet 템플릿이 정하는 Application의 이름과 기본 네임스페이스. 아래 두 생성기 검사와 클러스터 대조(tools/olive-map/compare.ts)가 함께 쓴다.
+const APP_VAR = "{{ .values.app }}";
+const APPSET_TARGETS = {
+  app: { name: APP_VAR, namespace: `app-${APP_VAR}` },
+  data: { name: `${APP_VAR}-data`, namespace: `app-${APP_VAR}` },
+} as const;
+export function appsetNamespace(kind: keyof typeof APPSET_TARGETS, application: string): string {
+  const { name, namespace } = APPSET_TARGETS[kind];
+  const [head, tail] = name.split(APP_VAR);
+  return namespace.replace(APP_VAR, () => application.slice(head.length, application.length - tail.length));
+}
+
+// root가 읽는 값 파일은 그 클러스터의 것 하나다. renderAll은 선언 파일을, 클러스터 대조(tools/olive-map/compare.ts)는 클러스터의 root를 이것으로 본다.
+export const rootHelmOk = (cluster: string, helm: any): boolean => JSON.stringify(helm?.valueFiles) === JSON.stringify([`values-${cluster}.yaml`]) && !helm?.valuesObject;
+
 // ApplicationSet apps(platform/appsets/apps/files/applicationset.yaml). 아래 5.가 그 Application을 대신 렌더하므로
 // 생성기·템플릿·값 합치기가 그 전개와 같은지 본다. 하나를 바꾸면 이 함수와 5.를 함께 바꾼다.
 APPSET_RENDERERS.apps = (set, restore, attach) => {
@@ -442,8 +457,8 @@ APPSET_RENDERERS.apps = (set, restore, attach) => {
   const t = set.spec?.template ?? {};
   const src = t.spec?.source ?? {};
   if (
-    t.metadata?.name !== "{{ .values.app }}" ||
-    t.spec?.destination?.namespace !== "app-{{ .values.app }}" ||
+    t.metadata?.name !== APPSET_TARGETS.app.name ||
+    t.spec?.destination?.namespace !== APPSET_TARGETS.app.namespace ||
     src.path !== "platform/charts/app" ||
     src.targetRevision !== "refs/tags/app-chart-v{{ .chartVersion }}" ||
     t.spec?.sources !== undefined
@@ -480,8 +495,8 @@ APPSET_RENDERERS.data = (set, restore, _attach) => {
   const t = set.spec?.template ?? {};
   const src = t.spec?.source ?? {};
   if (
-    t.metadata?.name !== "{{ .values.app }}-data" ||
-    t.spec?.destination?.namespace !== "app-{{ .values.app }}" ||
+    t.metadata?.name !== APPSET_TARGETS.data.name ||
+    t.spec?.destination?.namespace !== APPSET_TARGETS.data.namespace ||
     src.path !== "platform/charts/app-data" ||
     src.targetRevision !== "refs/tags/data-chart-v{{ .chartVersion }}" ||
     JSON.stringify(src.helm) !== '{"releaseName":"{{ .values.app }}"}' ||
@@ -645,7 +660,7 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
     }
     const src = roots[0].spec?.source ?? {};
     const want = `values-${cluster}.yaml`;
-    if (src.path !== "platform/root" || JSON.stringify(src.helm?.valueFiles) !== JSON.stringify([want]) || src.helm?.valuesObject) {
+    if (src.path !== "platform/root" || !rootHelmOk(cluster, src.helm)) {
       fail(rf, `root-${cluster}는 platform/root를 helm.valueFiles [${want}] 하나로만 렌더한다`);
       continue;
     }

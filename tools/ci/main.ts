@@ -885,7 +885,7 @@ const steps: Step[] = [
   },
   {
     name: "olive map fixtures",
-    // tools/ci/fixtures/olive-map의 가짜 저장소로 지도의 기대값, 경보의 앱을 정하는 규칙, 거절하는 모양을 본다. 렌더하지 않는다.
+    // tools/ci/fixtures/olive-map의 가짜 저장소로 지도의 기대값, 경보의 앱을 정하는 규칙, 거절하는 모양을, 가짜 클러스터 목록으로 지도와의 대조(tools/olive-map/compare.ts)를 본다. 렌더하지 않고 클러스터에도 붙지 않는다.
     run: checkOliveMapFixtures,
   },
   {

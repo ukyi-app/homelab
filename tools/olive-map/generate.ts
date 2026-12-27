@@ -58,7 +58,7 @@ const WORKLOADS = ["Deployment", "StatefulSet", "DaemonSet", "CronJob", "Job"];
 const known = (application: string): AppRef => ({ state: "known", application });
 const nsOf = (d: Doc): string | undefined => d.obj.metadata?.namespace ?? d.ns;
 // 경로를 Helm에 넘기는 렌더(tools/ci/render.ts)처럼 편다. "./extra.yaml"과 "extra.yaml"은 같은 파일이다.
-const repoPath = (...parts: string[]) => join(...parts).replace(/\/$/, "");
+export const repoPath = (...parts: string[]) => join(...parts).replace(/\/$/, "");
 const isCnpg = (d: Doc, kind: string) => d.obj.kind === kind && String(d.obj.apiVersion ?? "").startsWith("postgresql.cnpg.io/");
 
 // helm template은 문서마다 "# Source: <차트>/<파일>"을 적는다. 그 파일이 Application을 선언한 자리다.
@@ -310,16 +310,17 @@ export const mapText = (map: OliveMap): string => `${JSON.stringify(map, null, 2
 
 // 지도는 아래 칸만 싣는다. 모르는 칸이 하나라도 있거나 글자가 정한 꼴이 아니면 거절한다. 이름에 점·@·/·공백이 없어 호스트 이름·IP·이메일·주소·
 // 자유 글이 들어올 수 없다. 경로는 저장소에 추적된 것뿐이고, 추적된 파일의 이름에도 그런 값이 들 수 있어 글자를 따로 본다. 경보의 설명 글, Ingress 호스트, 이미지, env, Secret 이름은 칸 자체가 없다.
-type Ctx = { paths: Set<string>; apps: Set<string> };
+// paths가 null이면 글자의 꼴만 본다. 만든 지도를 받아 쓰는 쪽에는 저장소의 파일 목록이 없다.
+type Ctx = { paths: Set<string> | null; apps: Set<string> };
 type Shape = ((v: unknown, c: Ctx) => string | undefined) | [Shape] | { [k: string]: Shape };
 const text = (re: RegExp, what: string): Shape => (v) => (typeof v === "string" && re.test(v) ? undefined : `${what}이 아니다`);
 const oneOf = (...vs: unknown[]): Shape => (v) => (vs.includes(v) ? undefined : `허용값(${vs.join(", ")})이 아니다`);
 const orNull = (s: Shape): Shape => (v, c) => (v === null ? undefined : walk(s, v, c, "")[0]);
-const NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+export const NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const NAME = text(NAME_RE, "점 없는 자원 이름");
 // 점은 마지막 확장자 앞 하나뿐이다. 그래서 이메일(@), tailnet 이름과 다른 호스트 이름, IPv4(점 여럿), IPv6(:)이 경로에 들지 못한다.
 const PATH_RE = /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*(\.(ya?ml|json|md))?$/;
-const PATH: Shape = (v, c) => (typeof v !== "string" || !PATH_RE.test(v) ? "경로에 허용한 글자 꼴이 아니다" : c.paths.has(v) ? undefined : "저장소에 추적된 경로가 아니다");
+const PATH: Shape = (v, c) => (typeof v !== "string" || !PATH_RE.test(v) ? "경로에 허용한 글자 꼴이 아니다" : c.paths === null || c.paths.has(v) ? undefined : "저장소에 추적된 경로가 아니다");
 const APP: Shape = (v, c) => (c.apps.has(v as string) ? undefined : "지도에 없는 Application이다");
 // 같은 자리에 올 수 있는 모양들을 칸 하나(key)의 값으로 가른다.
 const variant = (key: string, shapes: Record<string, Record<string, Shape>>): Shape => (v, c) => {
@@ -364,10 +365,11 @@ function walk(s: Shape, v: unknown, c: Ctx, at: string): string[] {
   return [...(extra.length > 0 ? [`${at}: 허용하지 않은 칸이다(${extra.join(", ")})`] : []), ...Object.keys(s).flatMap((k) => (Object.hasOwn(v, k) ? walk(s[k], (v as any)[k], c, `${at}.${k}`) : [`${at}.${k}: 칸이 없다`]))];
 }
 
-export function shapeErrors(map: unknown, files: string[]): string[] {
-  const paths = new Set(files);
-  for (const f of files) for (let d = dirname(f); d !== "."; d = dirname(d)) paths.add(d);
-  const apps = new Set<string>(((map as any)?.applications ?? []).map((a: any) => a?.application));
+export function shapeErrors(map: unknown, files: string[] | null): string[] {
+  const paths = files && new Set(files);
+  for (const f of files ?? []) for (let d = dirname(f); d !== "."; d = dirname(d)) paths!.add(d);
+  const listed = (map as any)?.applications;
+  const apps = new Set<string>(Array.isArray(listed) ? listed.map((a: any) => a?.application) : []);
   return walk(MAP, map, { paths, apps }, "");
 }
 
