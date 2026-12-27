@@ -518,7 +518,7 @@ const steps: Step[] = [
   {
     name: "ci runner",
     // 단계와 묶음을 함께 돌리는 실행기(parallel.ts)와 나눈 결과를 합치는 자리. 묶음 하나가 돌지 않았거나 떨어졌는데 통과로 보이면 드러난다.
-    run: async () => [...(await checkRunner()), ...checkCliMerge(), ...checkOliveFixtureMerge(quietly), ...checkReports()],
+    run: async () => [...(await checkRunner()), ...checkCliMerge(), ...checkOliveFixtureMerge(quietly), ...checkReports(), ...checkSelect()],
   },
   {
     name: "temp cleanup",
@@ -1337,24 +1337,30 @@ const steps: Step[] = [
   },
 ];
 
+// 돌릴 단계를 고른다. 단계 선언이나 --only가 잘못됐으면 그 이유를 글로 돌려준다.
+function selectSteps(list: Step[], only: string | undefined): Step[] | string {
+  // 자식 프로세스는 단계를 이름으로 찾고 결과도 이름으로 모은다. 이름이 겹치면 첫 단계만 두 번 돌고 둘째도 통과로 보인다.
+  const names = list.map((s) => s.name);
+  const twice = names.filter((n, i) => names.indexOf(n) !== i);
+  if (twice.length > 0) return `단계 이름이 겹친다: ${twice.join(", ")}`;
+  const wanted = only ? new Set(only.split(",")) : undefined;
+  const depsAt = list.findIndex((s) => s.name === NPM_DEPS);
+  const early = list.filter((s, i) => s.needsDeps && i < depsAt).map((s) => s.name);
+  if (depsAt < 0 || early.length > 0) return `${NPM_DEPS} 단계가 needsDeps 단계보다 앞에 있어야 한다: ${early.join(", ") || "단계 없음"}`;
+  // 모르는 이름을 조용히 빼면 오타 난 단계가 돌지 않았는데 통과로 보인다.
+  const unknown = [...(wanted ?? [])].filter((w) => !list.some((s) => s.name === w || s.name.split(/[ ,]/)[0] === w));
+  if (unknown.length > 0) return `--only의 모르는 단계: ${unknown.join(", ")}. 단계: ${names.join(" | ")}`;
+  const matched = wanted ? list.filter((s) => wanted.has(s.name) || wanted.has(s.name.split(/[ ,]/)[0])) : list;
+  if (matched.length === 0) return `--only에 맞는 단계가 없다. 단계: ${names.join(" | ")}`;
+  const needDeps = matched.some((s) => s.needsDeps);
+  return list.filter((s) => matched.includes(s) || (s.name === NPM_DEPS && needDeps));
+}
+
 async function main(): Promise<number> {
   const only = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length) ?? (process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined);
-  const wanted = only ? new Set(only.split(",")) : undefined;
-  const depsAt = steps.findIndex((s) => s.name === NPM_DEPS);
-  const early = steps.filter((s, i) => s.needsDeps && i < depsAt).map((s) => s.name);
-  if (depsAt < 0 || early.length > 0) {
-    errorLine(`${NPM_DEPS} 단계가 needsDeps 단계보다 앞에 있어야 한다: ${early.join(", ") || "단계 없음"}`);
-    return 2;
-  }
-  // 모르는 이름을 조용히 빼면 오타 난 단계가 돌지 않았는데 통과로 보인다.
-  const unknown = [...(wanted ?? [])].filter((w) => !steps.some((s) => s.name === w || s.name.split(/[ ,]/)[0] === w));
-  if (unknown.length > 0) {
-    errorLine(`--only의 모르는 단계: ${unknown.join(", ")}. 단계: ${steps.map((s) => s.name).join(" | ")}`);
-    return 2;
-  }
-  const matched = wanted ? steps.filter((s) => wanted.has(s.name) || wanted.has(s.name.split(/[ ,]/)[0])) : steps;
-  if (matched.length === 0) {
-    errorLine(`--only에 맞는 단계가 없다. 단계: ${steps.map((s) => s.name).join(" | ")}`);
+  const selected = selectSteps(steps, only);
+  if (typeof selected === "string") {
+    errorLine(selected);
     return 2;
   }
   let slots: number;
@@ -1364,8 +1370,6 @@ async function main(): Promise<number> {
     errorLine((e as Error).message);
     return 2;
   }
-  const needDeps = matched.some((s) => s.needsDeps);
-  const selected = steps.filter((s) => matched.includes(s) || (s.name === NPM_DEPS && needDeps));
   const found = new Map<string, Violation[]>();
   // npm 패키지를 받는 동안 그것을 읽는 단계가 돌면 안 된다. 나머지를 띄우기 전에 혼자 끝낸다.
   const deps = selected.find((s) => s.name === NPM_DEPS);
@@ -1538,6 +1542,25 @@ function checkReports(): Violation[] {
   }
   reports.delete("시험 묶음");
   return out;
+}
+
+// selectSteps의 시험. 이름이 겹친 단계는 --only로 골라도, 전체로 돌려도 시작하지 않는다.
+function checkSelect(): Violation[] {
+  const step = (name: string, vs: Violation[] = []): Step => ({ name, run: () => vs });
+  const deps = step(NPM_DEPS);
+  const bad = step("a", [{ rule: "x", where: "x", message: "둘째 검사의 실패" }]);
+  const cases: [string, Step[], string | undefined, string[] | string][] = [
+    ["고유한 이름", [deps, step("a"), step("b")], undefined, [NPM_DEPS, "a", "b"]],
+    ["하나만 고름", [deps, step("a"), step("b")], "b", ["b"]],
+    ["겹친 이름", [deps, step("a"), bad], undefined, "단계 이름이 겹친다: a"],
+    ["겹친 이름을 고름", [deps, step("a"), bad], "a", "단계 이름이 겹친다: a"],
+    ["겹치지 않은 이름을 고름", [deps, step("a"), bad, step("b")], "b", "단계 이름이 겹친다: a"],
+  ];
+  return cases.flatMap(([name, list, only, want]) => {
+    const r = selectSteps(list, only);
+    const got = typeof r === "string" ? r : r.map((s) => s.name);
+    return JSON.stringify(got) === JSON.stringify(want) ? [] : [{ rule: "ci-runner", where: `단계 고르기: ${name}`, message: `${JSON.stringify(got)}다(기대 ${JSON.stringify(want)})` }];
+  });
 }
 
 const workerAt = process.argv.indexOf("--worker");

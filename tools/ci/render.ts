@@ -50,8 +50,10 @@ export function helmTemplate(release: string, chartDir: string, namespace: strin
 // 열쇠에는 결과를 바꾸는 입력이 모두 든다: 인자, 차트 폴더의 모든 파일(경로와 내용), 값 파일의 내용과 순서. 경로만 넣으면 시험이 같은
 // 자리에서 고친 차트나 값 파일이 고치기 전 결과를 받는다. 시험: checkHelmReuse.
 // 읽지 못하는 것(없는 값 파일, 폴더를 가리키는 링크)이 있으면 undefined다. 그때는 다시 쓰지 않고 helm이 판단한다.
+// 값 파일 경로에 쉼표·큰따옴표·CR·LF가 있어도 그렇다. helm은 -f의 값을 CSV로 나눠 읽어, 여기서 읽은 파일이 아닌 것을 열거나 거절한다.
 const helmResults = new Map<string, { ok: boolean; out: string }>();
 function helmKey(args: string[], chartDir: string, valueFiles: string[]): string | undefined {
+  if (valueFiles.some((f) => /[,"\r\n]/.test(f))) return undefined;
   const h = new Bun.CryptoHasher("sha256");
   // 길이를 함께 넣는다. 이어 붙이기만 하면 경계가 다른 두 입력이 같은 열쇠가 된다.
   const add = (label: string, body: string | Uint8Array) => h.update(`${label}\0${body.length}\0`).update(body);
@@ -112,7 +114,12 @@ export function checkHelmReuse(): Violation[] {
   if (helmTemplate("r", chart, "ns", [missing]).ok) out.push({ rule: "helm-reuse", where: "없는 값 파일", message: "helm이 거절하지 않았다" });
   writeFileSync(missing, "a: late\n");
   if (!helmTemplate("r", chart, "ns", [missing]).ok) out.push({ rule: "helm-reuse", where: "뒤에 생긴 값 파일", message: "앞의 실패를 다시 썼다" });
-  console.log(`helm 렌더 다시 쓰기 ${cases.length + 2}건`);
+  // 이미 렌더한 값과 내용이 같아도 helm은 이 이름들을 열지 못한다. 다시 쓰면 통과로 보인다.
+  const split = [",", '"', "\r", "\n"];
+  for (const c of split) {
+    if (helmTemplate("r", chart, "ns", [val(`split.yaml${c}`, readFileSync(two, "utf8"))]).ok) out.push({ rule: "helm-reuse", where: `값 파일 경로의 ${JSON.stringify(c)}`, message: "helm이 거절할 경로에 앞의 렌더를 다시 썼다" });
+  }
+  console.log(`helm 렌더 다시 쓰기 ${cases.length + 2 + split.length}건`);
   return out;
 }
 
