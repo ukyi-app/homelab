@@ -261,7 +261,7 @@ kubectl -n olive-control rollout status deploy/supervisor --timeout=10m
 있는 키는 덮어쓰지 않는다. **키가 들어갔는지 모르거나 공개 키 파일을 잃었으면 짝을 확인할 길이 없다.** 등록표에 그 대상의 줄이 없을 때만, 관리자가 콘솔에서 그 키를 지우고 파일도 지운 뒤 다시 돌린다.
 
 ```bash
-CLUSTER='<prod 또는 vm>' TARGET='<author 또는 reviewer>' bash -euo pipefail <<'EOF'
+CLUSTER='<prod 또는 vm>' TARGET='<author, reviewer, reader 가운데 하나>' bash -euo pipefail <<'EOF'
 set +x +a; unset key pub
 die() { echo "$1. 멈춘다"; exit 1; }
 case "$CLUSTER" in
@@ -270,7 +270,7 @@ case "$CLUSTER" in
   *) die "CLUSTER는 prod나 vm이다" ;;
 esac
 [[ "$pid" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ ]] || die "${CLUSTER}의 Infisical 프로젝트 ID가 없거나 꼴이 다르다"
-case "$TARGET" in author|reviewer) ;; *) die "TARGET은 author나 reviewer다" ;; esac
+case "$TARGET" in author|reviewer|reader) ;; *) die "TARGET은 author, reviewer, reader 가운데 하나다" ;; esac
 out="${OLIVE_PUB_DIR:?공개 키를 둘 폴더(저장소 밖)를 정한다}/$CLUSTER-$TARGET.b64u"; p="/olive/executors/$TARGET"
 [ -d "$OLIVE_PUB_DIR" ] && [ ! -e "$out" ] || die "폴더가 없거나 $out 파일이 이미 있다. 쓰지 않았다"
 b=~/.infisical/secrets-backup; [ ! -L "$b" ] || die "$b 자리가 링크다"
@@ -304,7 +304,7 @@ EOF
 `OP` 는 `add` 나 `remove` 다. **중간에 멈췄거나 결과를 모르면 같은 명령을 다시 돌린다.** 이미 들어갔거나 이미 빠진 줄이면 쓰지 않고 동기화만 확인한다.
 
 ```bash
-CLUSTER='<prod 또는 vm>' TARGET='<author 또는 reviewer>' OP='<add 또는 remove>' bash -euo pipefail <<'EOF'
+CLUSTER='<prod 또는 vm>' TARGET='<author, reviewer, reader 가운데 하나>' OP='<add 또는 remove>' bash -euo pipefail <<'EOF'
 set +x +a; unset cur new now pub
 die() { echo "$1. 멈춘다"; exit 1; }
 case "$CLUSTER" in
@@ -313,7 +313,7 @@ case "$CLUSTER" in
   *) die "CLUSTER는 prod나 vm이다" ;;
 esac
 [[ "$pid" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ ]] || die "${CLUSTER}의 Infisical 프로젝트 ID가 없거나 꼴이 다르다"
-case "$TARGET" in author) role=code_author ;; reviewer) role=pr_review ;; *) die "TARGET은 author나 reviewer다" ;; esac
+case "$TARGET" in author) role=code_author ;; reviewer) role=pr_review ;; reader) role=isolated_reader ;; *) die "TARGET은 author, reviewer, reader 가운데 하나다" ;; esac
 case "$OP" in add|remove) ;; *) die "OP는 add나 remove다" ;; esac
 [ "$(kubectl config current-context)" = "$ctx" ] || die "kubectl 문맥이 다르다(기대 $ctx)"
 k() { kubectl --context "$ctx" "$@" </dev/null; }

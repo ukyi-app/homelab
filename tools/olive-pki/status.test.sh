@@ -179,9 +179,10 @@ git -C "$REPO" archive HEAD platform/root platform/olive host/clusters | tar -x 
 # 녹화 응답(fixtures)은 세대 1 하나다. HEAD의 세대 값과 승인 목록이 다음 세대로 바뀌어도 녹화 사례가 그대로 돌게, 시험 저장소의 vm 세대 값과
 # 시험 대상 사본의 vm 승인 목록을 세대 1 기준(G1_SECRETS)으로 고정한다. HEAD 값과 원본 승인 목록의 대조는 T1·T2가 원본 스크립트로 한다.
 G1_SECRETS=(cert-manager/olive-internal-ca-g1 app-homelab-bot/olive-front-door-tls olive-control/olive-tls olive-diagnosis/olive-tls olive-reader/olive-tls olive-session/olive-tls)
-# 녹화할 때 작성·리뷰 실행기가 없었다. HEAD의 값이 둘을 켜도 녹화 사례가 돌게 스위치를 끈다. 켠 렌더와 승인 목록의 대조도 T1·T2가 한다.
+# 녹화할 때 작성·리뷰 실행기와 읽기의 실제 모양이 없었다. HEAD의 값이 그것들을 켜도 녹화 사례가 돌게 스위치를 끈다. 켠 렌더와 승인 목록의 대조도 T1·T2가 한다.
 yq -i '.cluster.olive.pki.generations = [1] | .cluster.olive.pki.activeGeneration = 1
-  | .cluster.olive.author = false | .cluster.olive.authorBodyTools = false | .cluster.olive.reviewer = false' "$TR/platform/root/values-vm.yaml"
+  | .cluster.olive.author = false | .cluster.olive.authorBodyTools = false | .cluster.olive.reviewer = false
+  | .cluster.olive.reader = false | .cluster.olive.readerBodyTools = false' "$TR/platform/root/values-vm.yaml"
 # pin_approved <원본> <출력> <ns/이름...>: approved_secrets 함수 안 vm) 블록 본문을 주어진 목록으로 바꾼 사본을 만든다. 그 블록이 정확히
 # 하나가 아니면 멈춘다(승인 목록 모양이 바뀌면 조용히 원본 목록으로 돌지 않게). 함정: expected_server에도 vm) 줄이 있다.
 pin_approved() {
