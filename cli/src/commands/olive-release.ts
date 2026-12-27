@@ -25,6 +25,8 @@ const REREAD = "다시 쓰기 전에 homelab olive release --apply로 자리를 
 const EXECUTOR_SIDE = "실행기 쪽: 감독 장부의 자리가 풀려도 실행기 저장소에 그 기록이 남아 있으면 실행기가 새 시작을 거절할 수 있다(이 명령은 실행기 저장소를 보지 않는다)";
 // D-94. 받은 적 없는 실행은 실행기가 다시 답하면 자동 닫기로 풀릴 수 있다.
 const NOT_ACCEPTED = "주의: 실행기가 이 실행을 받았다고 알린 적이 없다. 실행기가 다시 답하면 저절로 풀릴 수 있고, 지금 닫으면 실패로 남아 시작 예산이 같은 요청의 한도에서 빠진 채 남는다";
+// 닫은 실행에 뒤늦게 온 종료 영수증과 결과 보고를 감독은 받기만 하고 반영하지 않는다. 받았다고 알린 실행도 같다.
+const LATE_LOST = "(닫으면 늦게 온 결과를 잃음)";
 const ABANDON_WARNING = [
   "경고: 이 실행의 결과를 버린다. 뒤에 결과 보고가 와도 쓰지 않고, 확정은 실패(요청한 취소였으면 취소)다",
   "경고: 장부는 사유를 확인하지 못한다. 곧 실행기의 답으로 풀릴 실행이나, 결과가 있는데 보관만 못 한 실행에 쓰면 그 결과를 잃는다",
@@ -86,7 +88,7 @@ const REFUSAL: Record<string, { why: string; next?: string }> = {
   reference_mismatch: { why: "종료 영수증이나 관측이 지금 장부와 다르다", next: LIST },
   slot_not_held: { why: "그 관측은 이미 자리를 막지 않는다", next: LIST },
   report_pending: { why: "판정 전 결과 보고가 있다", next: "결과 검사가 그 보고를 판정하기를 기다린 뒤 homelab olive release --apply로 다시 읽는다" },
-  outcome_unknown: { why: "사유 없는 취소만 있어 확정 결과를 정할 수 없다", next: "결과를 기다리거나, 그 실행기 저장소를 비우고 작업자 파드를 새로 띄운 뒤 --store-reset으로 닫는다" },
+  outcome_unknown: { why: "사유 없는 취소만 있어 확정 결과를 정할 수 없다", next: "결과를 기다리거나, 그 실행기 저장소를 비우고 작업자 파드를 새로 띄운 뒤 --store-reset으로 닫는다" + LATE_LOST },
   failed_at_unknown: { why: "실패 시각이 없는 옛 줄이다", next: "이 명령으로는 풀 수 없다. 장부 초기화로 넘긴다" },
   ledger_unwritable: { why: "장부에 쓸 수 없는 상태다(한 번 실패한 장부)" },
   invariant_violation: { why: "장부 규칙에 어긋난다" },
@@ -160,22 +162,22 @@ function runGuide(run: OliveHoldRun, verbose: boolean): string[] {
       add("다음: 없음. 시작 지시 이력이 없거나 세션 시작이 섞여 관리자 닫기로 닫히지 않는다(기다려도 풀리지 않는다, 남은 길은 장부 초기화)");
       return lines;
     }
-    add("다음: 작업자 파드를 바꾼 뒤 실패로 닫는다", ...replaceSteps(run.executorId, run.closableAt, "close"), `절차 3) ${cmd("--pod-replaced").slice(4)}`, `실행기 ID: ${run.executorId}(닫은 뒤 확정 멈춤을 쓰면 --executor에 그대로)`);
+    add(`다음: 작업자 파드를 바꾼 뒤 실패로 닫는다${LATE_LOST}`, ...replaceSteps(run.executorId, run.closableAt, "close"), `절차 3) ${cmd("--pod-replaced").slice(4)}`, `실행기 ID: ${run.executorId}(닫은 뒤 확정 멈춤을 쓰면 --executor에 그대로)`);
     if (!run.accepted) add(NOT_ACCEPTED);
     return lines;
   }
   if (run.next === "abandon_result") {
     add("다음: 결과를 기다리거나 결과를 버린다", cmd("--abandon-result <no_answer|not_known|unstorable>"), ...abandonWarning(run));
-    add("실행기가 영영 돌아오지 않으면: 그 실행기 저장소를 비우고 작업자 파드를 새로 띄운 뒤 --store-reset으로 닫는다");
+    add(`실행기가 영영 돌아오지 않으면: 그 실행기 저장소를 비우고 작업자 파드를 새로 띄운 뒤 --store-reset으로 닫는다${LATE_LOST}`);
     return lines;
   }
   if (run.next === "wait_cleanup") {
     add("다음: 기다린다. 실행기가 확정과 정리 영수증을 내면 저절로 풀린다");
-    if (run.state !== "cleanup_pending") add("실행기가 영영 돌아오지 않으면: 그 실행기 저장소를 비우고 작업자 파드를 새로 띄운 뒤 닫는다", cmd("--store-reset"), ...STORE_RESET_WARNING);
+    if (run.state !== "cleanup_pending") add(`실행기가 영영 돌아오지 않으면: 그 실행기 저장소를 비우고 작업자 파드를 새로 띄운 뒤 닫는다${LATE_LOST}`, cmd("--store-reset"), ...STORE_RESET_WARNING);
     return lines;
   }
   if (run.next === "close_store_reset") {
-    add("다음: 기다려도 풀리지 않는다(확정 결과를 장부 사실로 정할 수 없다). 그 실행기 저장소를 비우고 작업자 파드를 새로 띄운 뒤 닫는다", cmd("--store-reset"), ...STORE_RESET_WARNING);
+    add(`다음: 기다려도 풀리지 않는다(확정 결과를 장부 사실로 정할 수 없다). 그 실행기 저장소를 비우고 작업자 파드를 새로 띄운 뒤 닫는다${LATE_LOST}`, cmd("--store-reset"), ...STORE_RESET_WARNING);
     return lines;
   }
   if (run.state === "failed_stopped") add("다음: 없음. 실패 시각이 없는 옛 줄이라 이 명령으로 풀 수 없다(장부 초기화로 넘긴다)");

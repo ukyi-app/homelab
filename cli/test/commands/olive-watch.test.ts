@@ -109,17 +109,20 @@ describe("되풀이해 읽기", () => {
       run({ runId: id(5), state: "cleanup_pending", next: "wait_cleanup" }),
       run({ runId: id(6), kind: "session", executorId: "executor/session/session/store-1", state: "unknown_running", next: "none" }),
       run({ runId: id(7), executorId: "executor/diagnosis/other/store-1", state: "preparing" }),
+      run({ runId: id(8), kind: "session", executorId: "executor/session/session/store-1", state: "stopping", next: "none" }),
     ];
     const r = await watch({ holds: holds(runs, { slotHolds: [hold()] }) }, "--json");
+    const STOPPING = "멈추는 중이고 종료를 확인하지 못함. 종료가 확인되면 스스로 풀릴 수 있음";
     const NO = "막힘: 자리 풀기로 풀 수 없음, homelab olive release --apply 로 까닭 보기";
     expect(r.json.body.split("\n").slice(3)).toEqual([
-      `  00000001 diagnosis 멈추는 중이고 종료를 확인하지 못함 | 오래 그대로면: ${HINT}`,
-      `  00000002 diagnosis 멈추는 중이고 종료를 확인하지 못함 | ${NO}`,
+      `  00000001 diagnosis ${STOPPING} | 오래 그대로면: ${HINT}(닫으면 늦게 온 결과를 잃음)`,
+      `  00000002 diagnosis ${STOPPING} | 자리 풀기로 닫을 수 없음`,
       `  00000003 diagnosis 종료 확인, 정리 대기 | 막힘: ${HINT}`,
       `  00000004 diagnosis 종료 확인, 정리 대기 | ${NO}`,
       `  00000005 diagnosis 정리를 기다림 | 오래 그대로면: ${HINT}`,
       "  00000006 본체 끝났는지 모름",
       "  00000007 모르는 실행기 준비 중",
+      "  00000008 본체 멈추는 중이고 종료를 확인하지 못함",
       `  81be07d4 diagnosis 점유 관측 4 장부에 없는 실행을 실행기가 쥐고 있었다 | 막힘: ${HINT}`,
     ]);
   });
