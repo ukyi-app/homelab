@@ -1,4 +1,4 @@
 repository: ghcr.io/ukyi-app/homelab-bot
-digest: sha256:f1de9be0caa9b598d6fcc0d7ac63d295ea914ce6d5b89052ef949c02a0ca65ea
-revision: 81cb060ca8624f006cffff7996f9fb6f86c60eeb
+digest: sha256:255bc87cb84bfaf27cd98a7ed63696647fe50e40b13ac6ed88a85d3b9e760238
+revision: 78419297a0c4679968e3feb3399bc0515d73d34e
 hold: false
