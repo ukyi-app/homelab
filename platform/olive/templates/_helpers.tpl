@@ -1560,7 +1560,7 @@ olive.diagnosis.supervisorEnv가 본다. 함정: 숫자는 그 helper와 같은 
 {{- end }}
 
 {{/*
-본체 init의 맨 끝 인자 reading(values.yaml reader.bodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 멈추는 까닭과 감독 템플릿도 부르는
+본체 init의 인자 reading(values.yaml reader.bodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 멈추는 까닭과 감독 템플릿도 부르는
 까닭은 olive.author.bodyTools와 같다.
 */}}
 {{- define "olive.reader.bodyTools" -}}
@@ -1601,13 +1601,40 @@ true
 {{- end }}
 
 {{/*
-본체 init의 맨 끝 인자 search-memory(values.yaml memo.bodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 멈추는 까닭과 감독 템플릿도 부르는
+본체 init의 인자 search-memory(values.yaml memo.bodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 멈추는 까닭과 감독 템플릿도 부르는
 까닭은 olive.author.bodyTools와 같다.
 */}}
 {{- define "olive.memo.bodyTools" -}}
 {{- if .Values.memo.bodyTools -}}
 {{- if not .Values.memo.search -}}
 {{- fail "memo.bodyTools needs memo.search (a body that offers past diagnoses is always refused by a supervisor without it)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+감독의 시작 알림 env(values.yaml replyStart.send). 받는 값: root. 끔이면 빈 결과다. 감독은 세션 대상과 실제 현관이 모두 있을 때만 답 도구를 잇고, 없어도 켰다고
+기록하므로 둘 다 본다.
+*/}}
+{{- define "olive.replyStart.supervisorEnv" -}}
+{{- if .Values.replyStart.send -}}
+{{- if not (and .Values.session.supervisorTarget .Values.frontDoor.live) -}}
+{{- fail "replyStart.send needs session.supervisorTarget and frontDoor.live (without either one the supervisor logs mode=on but never links the reply tool)" -}}
+{{- end -}}
+- name: OLIVE_REPLY_START
+  value: "on"
+{{- end -}}
+{{- end }}
+
+{{/*
+본체 init의 인자 reply-start(values.yaml replyStart.body). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독 템플릿도 부르는 까닭은 olive.author.bodyTools와 같다.
+replyStart.send가 꺼져 있어도 멈추지 않는다. 그 감독은 본체가 적은 목적을 보지 않고 answer로 내므로 거절이 없고, 끌 때 감독만 먼저 끄는 단계가 이 조합이다.
+*/}}
+{{- define "olive.replyStart.body" -}}
+{{- if .Values.replyStart.body -}}
+{{- if not .Values.session.enabled -}}
+{{- fail "replyStart.body needs session.enabled (it is an argument of the body init in the session pod)" -}}
 {{- end -}}
 true
 {{- end -}}

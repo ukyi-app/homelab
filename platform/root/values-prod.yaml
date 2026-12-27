@@ -214,6 +214,9 @@ cluster:
   # memoSearch: 감독이 지난 진단을 찾는 도구를 받는다(같은 파일 memo.search). sessionTarget과 frontDoor가 true일 때만 켠다. memoKeep이 "on"이 아니면 진단의 때와 결과만 찾는다.
   # memoBodyTools: 본체에게 그 도구를 준다(같은 파일 memo.bodyTools). memoSearch가 true일 때만 켠다. 함정: memoSearch와 같은 PR에서 켜지 않는다.
   #   셋의 틀린 값과 조합은 templates/cluster-check.yaml이 거절한다.
+  # replyStartSend: 감독이 시작 알림을 목적 start로 현관에 낸다(platform/olive/values.yaml replyStart.send). sessionTarget과 frontDoor가 true일 때만 켠다.
+  #   함정: 떠 있는 봇이 start를 받는 판일 때만 켠다. 앞 판의 봇은 그 알림을 거절하고, 알림은 사람에게 가지 않는다. 봇을 되돌리기 전에 이 값부터 끈다.
+  # replyStartBody: 본체가 시작 알림에 목적을 적는다(같은 파일 replyStart.body). session이 true일 때만 켠다. 켜고 끄는 차례는 docs/runbooks-public/olive-prod.md 13절이다.
   olive:
     enabled: true
     pki:
@@ -293,6 +296,8 @@ cluster:
     memoKeep: "off"
     memoSearch: false
     memoBodyTools: false
+    replyStartSend: false
+    replyStartBody: false
 
   # 복구 동안 이 클러스터에서만 앱과 영속 Valkey를 멈추는 값(values-vm.yaml의 같은 블록에 쓰는 법).
   # 운영은 비워 둔다. 빈 값이면 root가 ApplicationSet에 넘기지 않아 렌더가 이 블록이 없을 때와 같다.

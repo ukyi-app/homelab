@@ -46,6 +46,7 @@ authorBodyTools와 같은 까닭으로 나눈다.
 예산 reviewerRunTokens → limits.runTokens)과 본체(reviewerBodyTools → bodyTools)이고, 공개 PR 리뷰는 실행기의 프로필(pullReview → pulls.enabled), 배정(pullReviewAssign →
 pulls.assign, 예산 pullReviewRunTokens → pulls.limits.runTokens), 본체(pullReviewBodyTools → pulls.bodyTools)다. 전제는 templates/cluster-check.yaml이 본다.
 진단 메모와 지난 일 찾기(cluster.olive.memoKeep·memoSearch·memoBodyTools → memo.keep·search·bodyTools)는 켠 것만 넘긴다. 진단을 끈 뒤에도 메모를 지울 수 있게 진단의 켜짐과 따로 읽는다.
+시작 알림의 목적(cluster.olive.replyStartSend·replyStartBody → replyStart.send·body)도 켠 것만 넘긴다. 감독만 먼저 끌 수 있게 나눈다.
 
 wave 1(맨 뒤, 봇 자리·go와 같다): 올리브에 기대는 구성 요소가 없다. root sync는 마지막 wave의 health를 기다리지 않으므로
 올리브의 Degraded(Infisical 키 누락, 이미지 문제)가 플랫폼·앱 wave를 막지 않는다(설계 C.3.1). 앞에 두면 그 실패로 root가
@@ -248,6 +249,15 @@ spec:
           {{- end }}
           {{- if $olive.memoBodyTools }}
           bodyTools: true
+          {{- end }}
+        {{- end }}
+        {{- if or $olive.replyStartSend $olive.replyStartBody }}
+        replyStart:
+          {{- if $olive.replyStartSend }}
+          send: true
+          {{- end }}
+          {{- if $olive.replyStartBody }}
+          body: true
           {{- end }}
         {{- end }}
         {{- if $frontDoor }}

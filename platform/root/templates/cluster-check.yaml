@@ -403,6 +403,24 @@ digest와 판의 꼴은 값을 받는 차트의 values.schema.json이 본다. */
 {{- if and $memoBodyTools (not $memoSearch) }}
 {{- fail "cluster.olive.memoBodyTools는 cluster.olive.memoSearch가 true일 때만 켠다. 본체만 켜면 지난 일을 찾을 수 있다고 말하고 늘 거절당한다" }}
 {{- end }}
+{{- /* 시작 알림의 목적. templates/olive.yaml이 둘을 참·거짓으로만 읽어 bool만 받는다.
+  - replyStartSend는 세션 대상과 실제 현관이 있을 때만 켠다. 감독은 하나라도 없으면 답 도구를 잇지 않으면서 켰다고 기록한다.
+  - replyStartBody는 세션 파드가 있을 때만 켠다. 본체 init의 인자라 파드가 없으면 받을 곳이 없다.
+  - 하나만 켠 것은 거절하지 않는다. 그때 감독은 모든 글을 answer로 내고 거절하는 글이 없다. 켤 때는 감독이, 끌 때는 본체가 잠깐 혼자 켜져 있다. */}}
+{{- $replyStartSend := dig "olive" "replyStartSend" false $cluster }}
+{{- if not (kindIs "bool" $replyStartSend) }}
+{{- fail (printf "cluster.olive.replyStartSend는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $replyStartSend (kindOf $replyStartSend)) }}
+{{- end }}
+{{- if and $replyStartSend (not (and $sessionTarget $frontDoor)) }}
+{{- fail (printf "cluster.olive.replyStartSend는 cluster.olive.sessionTarget·frontDoor가 모두 true일 때만 켠다(지금 %v, %v). 감독은 하나라도 없으면 답 도구를 잇지 않으면서 켰다고 기록한다" $sessionTarget $frontDoor) }}
+{{- end }}
+{{- $replyStartBody := dig "olive" "replyStartBody" false $cluster }}
+{{- if not (kindIs "bool" $replyStartBody) }}
+{{- fail (printf "cluster.olive.replyStartBody는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $replyStartBody (kindOf $replyStartBody)) }}
+{{- end }}
+{{- if and $replyStartBody (not $session) }}
+{{- fail "cluster.olive.replyStartBody는 cluster.olive.session이 true일 때만 켠다. 본체 init의 인자라 세션 파드가 없으면 받을 곳이 없다" }}
+{{- end }}
 {{- if ne $name "prod" }}
 {{- /* 사용자 승인(2026-11-06)이 운영뿐이다. 봇 env는 클러스터 공용이라 VM 경로를 열면 서명 환경 값도 운영(prod)과 같다. */}}
 {{- if $r08 }}

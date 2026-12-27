@@ -95,7 +95,7 @@
   },
   "type": "object",
   "additionalProperties": false,
-  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "workerExecutors", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "observationRelay", "diagnosis", "author", "reviewer", "reader", "memo", "externalSecrets"],
+  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "workerExecutors", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "observationRelay", "diagnosis", "author", "reviewer", "reader", "memo", "replyStart", "externalSecrets"],
   "if": {
     "required": ["pki"],
     "properties": { "pki": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } }
@@ -668,6 +668,15 @@
         "keep": { "type": "string", "enum": ["off", "on", "purge"] },
         "search": { "type": "boolean" },
         "bodyTools": { "type": "boolean" }
+      }
+    },
+    "replyStart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["send", "body"],
+      "properties": {
+        "send": { "type": "boolean" },
+        "body": { "type": "boolean" }
       }
     },
     "externalSecrets": {
