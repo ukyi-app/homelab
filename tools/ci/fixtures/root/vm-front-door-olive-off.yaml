@@ -16,6 +16,7 @@ cluster:
     authorBodyTools: false
     reviewer: false
     reader: false
+    readerAssign: false
     readerBodyTools: false
     frontDoor: true
     frontDoorSigningPublicKeyPem: |

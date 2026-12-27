@@ -1317,7 +1317,7 @@ templates/networkpolicy-executors.yaml의 함정이다: 노드 로컬 경로를 
 
 {{/*
 격리 읽기 역할의 실제 모양(values.yaml reader). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 출구 프록시, 모델 중계, 읽기 ns의 egress, fetch init,
-역할 이미지와 프로필이 모두 이 결과 하나로 갈린다. 켬인데 아래가 맞지 않으면 렌더를 멈춘다. 나머지 빈 값은 그 값을 쓰는 자리의 required가 멈춘다.
+역할 이미지와 프로필이 모두 이 결과 하나로 갈린다. 감독의 읽기 env만 olive.reader.assign이 따로 가른다. 켬인데 아래가 맞지 않으면 렌더를 멈춘다. 나머지 빈 값은 그 값을 쓰는 자리의 required가 멈춘다.
   - diagnosis.enabled: 감독은 진단이 이은 작업자 도구 위에만 읽기를 더하고, 진단 없이 읽기의 env를 받으면 91로 끝난다.
   - 읽기 실행기가 workerExecutors로 켜져 있음: 꺼져 있으면 쓸 파드 없이 프록시와 중계만 뜬다.
   - 두 문의 포트가 다름: 같으면 Envoy가 뜨지 못한다.
@@ -1351,16 +1351,28 @@ true
 {{- end }}
 
 {{/*
-감독의 읽기 env 둘(values.yaml reader.limits). 받는 값: root. 끔이면 빈 결과다. 감독은 하나만 있거나 기한이 7분보다 짧으면 91로 끝난다
+감독이 읽기를 배정하는지(values.yaml reader.assign). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독 템플릿이 늘 부르므로 맞지 않는 조합은 여기서 멈춘다.
+*/}}
+{{- define "olive.reader.assign" -}}
+{{- if .Values.reader.assign -}}
+{{- if not (include "olive.reader.enabled" .) -}}
+{{- fail "reader.assign needs reader.enabled (the supervisor would accept isolated reads that no executor can run)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+감독의 읽기 env 둘(values.yaml reader.limits). 받는 값: root. 배정(reader.assign)이 끔이면 빈 결과다. 감독은 하나만 있거나 기한이 7분보다 짧으면 91로 끝난다
 (ukyi-app/olive src/supervisor/runtime/reader-assign.ts). 그때 대화까지 멈추므로 렌더에서 먼저 멈춘다. 읽기의 기대 프로필이 진단과 같음은
 olive.diagnosis.supervisorEnv가 본다. 함정: 숫자는 그 helper와 같은 이유로 int64와 %d로 적는다.
 */}}
 {{- define "olive.reader.supervisorEnv" -}}
-{{- if include "olive.reader.enabled" . -}}
+{{- if include "olive.reader.assign" . -}}
 {{- $l := .Values.reader.limits -}}
 {{- $_ := include "olive.readerTarget" . -}}
-{{- $deadline := required "reader.limits.assignDeadlineMs is required when reader.enabled is true (milliseconds from assignment to the run deadline)" $l.assignDeadlineMs -}}
-{{- $tokens := required "reader.limits.runTokens is required when reader.enabled is true (token budget of one isolated read; an administrator decides it in cluster.olive.readerRunTokens)" $l.runTokens -}}
+{{- $deadline := required "reader.limits.assignDeadlineMs is required when reader.assign is true (milliseconds from assignment to the run deadline)" $l.assignDeadlineMs -}}
+{{- $tokens := required "reader.limits.runTokens is required when reader.assign is true (token budget of one isolated read; an administrator decides it in cluster.olive.readerRunTokens)" $l.runTokens -}}
 {{- if lt (int64 $deadline) 420000 -}}
 {{- fail "reader.limits.assignDeadlineMs must be at least 420000 (the supervisor exits 91)" -}}
 {{- end -}}
@@ -1380,8 +1392,8 @@ olive.diagnosis.supervisorEnv가 본다. 함정: 숫자는 그 helper와 같은 
 */}}
 {{- define "olive.reader.bodyTools" -}}
 {{- if .Values.reader.bodyTools -}}
-{{- if not .Values.reader.enabled -}}
-{{- fail "reader.bodyTools needs reader.enabled (a body that offers isolated reading is always refused by a supervisor without it)" -}}
+{{- if not .Values.reader.assign -}}
+{{- fail "reader.bodyTools needs reader.assign (a body that offers isolated reading is always refused by a supervisor without it)" -}}
 {{- end -}}
 {{- if not .Values.session.enabled -}}
 {{- fail "reader.bodyTools needs session.enabled (it is an argument of the body init in the session pod)" -}}

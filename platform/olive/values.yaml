@@ -768,13 +768,15 @@ reviewer:
 #     여기를 true로 바꾸면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts olive-reader)가 기본값 false를 본다.
 #     diagnosis.enabled가 꺼졌거나 workerExecutors에 reader가 없으면 렌더가 멈춘다(templates/_helpers.tpl olive.reader.enabled).
 #     켜고 끄는 차례와 단계마다 볼 것은 docs/runbooks-public/olive-reader.md에 있다.
-#     함정: 이 스위치 하나가 실행기와 감독의 OLIVE_READER_*를 함께 켜고 끈다. 시작하지 않은 읽기를 닫는 것은 그 env가 없거나 읽기의 활성 등록 줄이 없는
-#       새 감독이다. 줄이 남은 채 실행기가 사라지면 감독이 93으로 끝나므로, 읽기를 비우고 줄을 뺀 뒤에 이 값을 끈다. 등록표 행의 함정은 author.enabled와 같다.
+#     함정: 감독은 실행기의 활성 등록 줄이 있어야 도는 읽기의 끝을 확인한다. 읽기를 비우고 줄을 뺀 뒤에 이 값을 끈다. 등록표 행의 함정은 author.enabled와 같다.
+#   assign: 감독이 읽기를 받아 배정한다(감독의 env OLIVE_READER_* 둘). 기본 false. root는 클러스터 값 cluster.olive.readerAssign이 true일 때만 true를 넘긴다.
+#     enabled가 꺼져 있으면 렌더가 멈춘다. enabled와 나눈 까닭은 끄는 차례다: 이 값만 끄면 다시 뜬 감독이 시작하지 않은 읽기를 닫고, 도는 읽기는 실행기,
+#     프록시, 중계가 남아 끝까지 간다. 한 번에 끄면 기한이 지난 대기가 닫히지 않거나 도는 읽기의 끝을 확인하지 못한다.
 #   bodyTools: 본체에게 읽기를 맡기는 도구와 지시를 준다(본체 init의 맨 끝 인자 reading). author.bodyTools와 따로 켠다. 기본 false. root는 클러스터 값
-#     cluster.olive.readerBodyTools가 true일 때만 true를 넘긴다. enabled나 session.enabled가 꺼져 있으면 렌더가 멈춘다.
+#     cluster.olive.readerBodyTools가 true일 때만 true를 넘긴다. assign이나 session.enabled가 꺼져 있으면 렌더가 멈춘다.
 #     함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다.
 #   image: ukyi-app/olive images/reader/Containerfile의 빌드. digest가 비면 켠 렌더가 멈춘다. 사람 PR로만 바꾼다(위 image와 같은 이유).
-#   limits: 읽기 실행 한 번의 한도. 감독만 env OLIVE_READER_*로 받는다(templates/_helpers.tpl olive.reader.supervisorEnv). 하나라도 비면 켠 렌더가 멈춘다.
+#   limits: 읽기 실행 한 번의 한도. 감독만 env OLIVE_READER_*로 받는다(templates/_helpers.tpl olive.reader.supervisorEnv). 하나라도 비면 assign을 켠 렌더가 멈춘다.
 #     assignDeadlineMs: 배정부터 실행의 기한까지(밀리초). 감독은 420000보다 짧으면 91로 끝난다. 작업자 자리가 하나라 이 시간까지 다른 작업자도 기다린다.
 #     runTokens: 실행 하나의 토큰 예산. 관리자가 정하고 클러스터 값 cluster.olive.readerRunTokens로 넘긴다. 역할 프로그램의 고정 상한(200000)보다 작으면
 #       렌더가 멈춘다. 도는 동안의 사용량은 감독이 막지 않는다.
@@ -786,6 +788,7 @@ reviewer:
 #   relay: 이 역할 전용 모델 중계. 칸의 뜻은 author.relay와 같다. model은 ukyi-app/olive src/diagnosis/limits.ts의 모델과 같아야 한다.
 reader:
   enabled: false
+  assign: false
   bodyTools: false
   image:
     repository: ghcr.io/ukyi-app/olive-reader

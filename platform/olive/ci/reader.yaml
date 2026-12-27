@@ -1,8 +1,9 @@
-# 격리 읽기 역할을 켠 모양의 렌더(values.yaml reader, templates/reader-egress.yaml·model-relays.yaml). 나머지 칸은 ci/diagnosis.yaml과 같다: 스위치만
+# 격리 읽기 역할을 켠 모양의 렌더(values.yaml reader, templates/reader-egress.yaml·model-relays.yaml). 나머지 칸은 ci/diagnosis.yaml과 같다: 스위치 둘(enabled, assign)을
 # 끄면 그 렌더와 글자까지 같아야 한다(tools/ci/olive.ts readerTests).
 # digest, 계정 별칭, 토큰 예산은 가짜다. 판은 비워 진단의 판을 쓰는 모양을 본다.
 reader:
   enabled: true
+  assign: true
   image:
     digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   limits:

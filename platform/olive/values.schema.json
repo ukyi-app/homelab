@@ -607,9 +607,10 @@
     "reader": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "bodyTools", "image", "profileRevision", "limits", "fetch", "egress", "relay"],
+      "required": ["enabled", "assign", "bodyTools", "image", "profileRevision", "limits", "fetch", "egress", "relay"],
       "properties": {
         "enabled": { "type": "boolean" },
+        "assign": { "type": "boolean" },
         "bodyTools": { "type": "boolean" },
         "image": {
           "type": "object",

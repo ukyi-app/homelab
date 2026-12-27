@@ -182,7 +182,7 @@ G1_SECRETS=(cert-manager/olive-internal-ca-g1 app-homelab-bot/olive-front-door-t
 # 녹화할 때 작성·리뷰 실행기와 읽기의 실제 모양이 없었다. HEAD의 값이 그것들을 켜도 녹화 사례가 돌게 스위치를 끈다. 켠 렌더와 승인 목록의 대조도 T1·T2가 한다.
 yq -i '.cluster.olive.pki.generations = [1] | .cluster.olive.pki.activeGeneration = 1
   | .cluster.olive.author = false | .cluster.olive.authorBodyTools = false | .cluster.olive.reviewer = false
-  | .cluster.olive.reader = false | .cluster.olive.readerBodyTools = false' "$TR/platform/root/values-vm.yaml"
+  | .cluster.olive.reader = false | .cluster.olive.readerAssign = false | .cluster.olive.readerBodyTools = false' "$TR/platform/root/values-vm.yaml"
 # pin_approved <원본> <출력> <ns/이름...>: approved_secrets 함수 안 vm) 블록 본문을 주어진 목록으로 바꾼 사본을 만든다. 그 블록이 정확히
 # 하나가 아니면 멈춘다(승인 목록 모양이 바뀌면 조용히 원본 목록으로 돌지 않게). 함정: expected_server에도 vm) 줄이 있다.
 pin_approved() {

@@ -10,6 +10,7 @@ cluster:
     authorBodyTools: false
     reviewer: false
     reader: false
+    readerAssign: false
     readerBodyTools: false
     test:
       jobs: true

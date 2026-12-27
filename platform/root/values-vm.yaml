@@ -218,6 +218,7 @@ cluster:
     authorBodyTools: false
     reviewer: false
     reader: false
+    readerAssign: false
     readerRunTokens: ""
     readerBodyTools: false
 

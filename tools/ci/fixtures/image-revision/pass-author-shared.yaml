@@ -18,6 +18,7 @@ before:
         authorBodyTools: false
         reviewer: false
         reader: false
+        readerAssign: false
         readerBodyTools: false
 after:
   chart:
