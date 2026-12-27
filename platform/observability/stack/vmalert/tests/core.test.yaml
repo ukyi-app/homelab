@@ -122,6 +122,7 @@ tests:
               fstype: ext4
             exp_annotations:
               summary: host / 여유가 10% 아래다
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/disk.md
 
   - name: NodeSystemdUnitFailed
     interval: 1m

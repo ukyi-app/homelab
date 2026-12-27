@@ -74,6 +74,7 @@ groups:
           severity: critical
         annotations:
           summary: "{{ $labels.instance }} {{ $labels.mountpoint }} 여유가 10% 아래다"
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/disk.md
 
       - alert: NodeSystemdUnitFailed
         expr: node_systemd_unit_state{state="failed"} == 1
