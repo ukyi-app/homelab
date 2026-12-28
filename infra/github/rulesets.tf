@@ -284,6 +284,49 @@ resource "github_repository_ruleset" "app_main" {
   }
 }
 
+# 올리브가 PR을 올리는 비공개 저장소의 main. main에 병합된 글만 올리브의 지식이 되므로(D-19, D-27) main을 바꿀 수 있는
+# 신원이 곧 올리브가 무엇을 사실로 믿을지 정한다. App bypass 없음. update(Restrict updates)가 병합까지 관리자 bypass로만
+# 되게 한다(main-review와 같은 이유).
+# code owner 리뷰는 저장소에 CODEOWNERS가 있어야 효력이 있다. 파일이 없는 동안에도 관리자만 병합하게 하는 것은 update다.
+# 필수 검사는 넣지 않는다. 검사를 내는 워크플로가 없는 저장소에 요구하면 모든 PR이 오지 않는 검사를 기다린다. 넣을 때는 bot_main_checks처럼
+# bypass 없는 ruleset으로 나누고 guard 3의 이름 기대도 함께 고친다.
+# private 저장소의 ruleset은 org가 GitHub Team이어야 걸린다. prevent_destroy를 두지 않는 이유는 app-main과 같다.
+resource "github_repository_ruleset" "private_main" {
+  for_each = local.private_writer_repos
+
+  repository  = each.key
+  name        = "private-main"
+  target      = "branch"
+  enforcement = "active"
+
+  conditions {
+    ref_name {
+      include = ["refs/heads/main"]
+      exclude = []
+    }
+  }
+
+  bypass_actors {
+    actor_id    = local.admin_role
+    actor_type  = "RepositoryRole"
+    bypass_mode = "pull_request"
+  }
+
+  rules {
+    deletion         = true
+    non_fast_forward = true
+    update           = true
+    pull_request {
+      required_approving_review_count   = 1
+      require_code_owner_review         = true
+      dismiss_stale_reviews_on_push     = true
+      require_last_push_approval        = true
+      required_review_thread_resolution = false
+      allowed_merge_methods             = ["squash"]
+    }
+  }
+}
+
 # E. 설치 저장소의 bot/ 아래 브랜치는 ukyi-writer App만 만들고 바꾸고 지운다(D-24). 다른 신원이 열린 봇 PR의 브랜치를
 # 덮거나 지우지 못하게 삭제까지 막는다. 함정: repository rule은 병합 뒤 브랜치 자동 삭제도 막을 수 있어(GitHub 문서),
 # 병합된 bot/ 브랜치가 남으면 지우는 것도 writer 몫이다.
@@ -321,7 +364,7 @@ resource "github_repository_ruleset" "bot_branches" {
     # 아예 돌지 않는다. 그래서 만들기 전에 plan에서 멈춘다.
     precondition {
       condition     = contains(local.writer_allowed_repos, each.key)
-      error_message = "writer_repos의 저장소가 homelab도 app-repos.json의 앱 저장소도 아니거나 writer_blocked_repos에 있다. 오타이거나 writer가 쓰면 안 되는 저장소다. 설치 범위를 넓히려면 별도 승인(D-24)을 받는다."
+      error_message = "writer_repos의 저장소가 homelab도 app-repos.json의 앱 저장소도 private_writer_repos도 아니거나 writer_blocked_repos에 있다. 오타이거나 writer가 쓰면 안 되는 저장소다. 설치 범위를 넓히려면 별도 승인(D-24)을 받는다."
     }
   }
 }

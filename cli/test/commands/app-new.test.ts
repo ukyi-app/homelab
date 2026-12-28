@@ -378,12 +378,13 @@ describe("app new: 판정과 목록 편집(순수 함수)", () => {
     expect(judgePlan("smoke", pc(2, ONLY_CREATE)).state).toBe("missing");
   });
 
-  // rulesets.tf에서 앱마다 생기는 자원은 for_each가 있고 writer_repos(쓰기 App 설치 저장소, 새 앱은 없음)를 돌지 않는 것이다.
+  // rulesets.tf에서 앱마다 생기는 자원은 for_each가 있고 아래 두 목록(새 앱이 들지 않는 저장소 목록)을 돌지 않는 것이다.
+  const NOT_PER_APP = ["local.writer_repos", "local.private_writer_repos"];
   test("APP_RULESETS는 HCL과 같다", () => {
     const hcl = readFileSync(new URL("../../../infra/github/rulesets.tf", import.meta.url), "utf8");
     const perApp = hcl.split(/^resource "github_repository_ruleset" /m).slice(1).flatMap((block) => {
       const each = block.match(/^  for_each = (.+)$/m)?.[1];
-      return each === undefined || each === "local.writer_repos" ? [] : [[block.match(/^"([^"]+)"/)?.[1], block.match(/^  name +?= "([^"]+)"$/m)?.[1]]];
+      return each === undefined || NOT_PER_APP.includes(each) ? [] : [[block.match(/^"([^"]+)"/)?.[1], block.match(/^  name +?= "([^"]+)"$/m)?.[1]]];
     });
     expect(Object.fromEntries(perApp)).toEqual({ ...APP_RULESETS });
   });

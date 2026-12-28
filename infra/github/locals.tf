@@ -8,18 +8,23 @@ locals {
   app_main_repos = setunion(["homelab-app-template"], local.app_repos)
   # guard 8의 기대 집합: org의 보관되지 않은 public 저장소 전부.
   public_repos = setunion([local.homelab], local.app_main_repos)
-  # guard 8의 기대 집합: org의 보관되지 않은 private 저장소 전부. 앱 저장소가 아니라 app-main도 guard 2도 걸지 않고 F만 건다.
-  # 새 private 저장소도 이 목록 PR을 먼저 병합한다. 목록에 없으면 F가 없는 채로 쓰기 App이 닿을 수 있어 guard 8이 멈춘다.
-  private_repos = toset(["homelab-bot-ops"])
+  # private 저장소는 올리브의 쓰기 App이 써도 되는지로 둘로 가른다. 새 private 저장소도 둘 중 하나에 적는 PR을 먼저 병합한다.
+  # 목록에 없으면 F가 없는 채로 쓰기 App이 닿을 수 있어 guard 8이 멈춘다.
+  # - private_writer_repos: 올리브가 bot/ 브랜치로 PR을 올리는 저장소(지식 저장소, D-19). private-main과 E, bot/을 비운 F를 건다.
+  # - private_blocked_repos: 올리브가 쓰면 안 되는 저장소(비공개 증거, D-43). 모든 브랜치를 막는 F만 건다.
+  private_writer_repos  = toset(["olive-knowledge"])
+  private_blocked_repos = toset(["homelab-bot-ops"])
+  # guard 8의 기대 집합: org의 보관되지 않은 private 저장소 전부.
+  private_repos = setunion(local.private_writer_repos, local.private_blocked_repos)
   # ruleset E를 두는 저장소(D-24). E와 guard 3·4의 기대가 모두 여기서 나온다. ukyi-writer 설치는 이 집합의 부분집합이어야 한다.
   # 설치 자체는 GitHub 설정이고 Terraform은 실제 설치 목록을 대조하지 못한다. 설치 밖 저장소의 E는 다른 신원의 bot/ 쓰기만 막는다.
   # homelab을 app-repos.json에 넣어 맞추면 app-main·guard 2·조건 9의 앱 저장소 규칙이 homelab에 걸리니 넣지 않는다.
   # 설치와 기능 개방은 다르다. homelab에서 무엇을 바꾸게 할지는 게시 서버 정책(change.repositories)이 따로 좁힌다.
   # homelab은 지금 설치돼 있지 않다(T19 AC-P8 뒤 뺌, 사용자 결정 2026-11-07). E를 지우는 것은 ruleset 삭제라 남겨 두었다.
   # 다시 설치하면 E·guard가 이미 맞아 있다. 설치는 별도 승인(D-24)이다.
-  writer_repos = toset([local.homelab, "homelab-smoke"])
+  writer_repos = setunion([local.homelab, "homelab-smoke"], local.private_writer_repos)
   # E를 둘 수 있는 저장소(rulesets.tf E의 precondition). 막는 저장소는 뺀다. 거기서 writer에게 bot/을 열어 주는 E는 F와 반대다.
-  writer_allowed_repos = setsubtract(setunion([local.homelab], local.app_repos), local.writer_blocked_repos)
+  writer_allowed_repos = setsubtract(setunion([local.homelab], local.app_repos, local.private_writer_repos), local.writer_blocked_repos)
 
   # ruleset E의 대상이자 F가 대상 저장소에서 비워 두는 곳. 둘이 갈라지면 writer가 쓸 수 있는 브랜치가 없거나 아무나 쓰는 bot/ 이름이 생긴다.
   # deploy-branches와 같은 함정이다. 끝의 `**`는 FNM_PATHNAME에서 `*`처럼 한 단계만 맞아 `bot/x/y`에 걸리지 않는다.
@@ -28,9 +33,9 @@ locals {
 
   # ruleset F를 거는 저장소: org의 보관되지 않은 저장소 전부. 목록 파일에서 나오므로 새 앱은 따로 적지 않아도 F가 걸린다.
   writer_fence_repos = setunion(local.public_repos, local.private_repos)
-  # F가 bot/까지 막는 저장소. 올리브 자신의 저장소 둘(봇, 감독), 모든 새 앱의 첫 main 내용이 되는 템플릿, 비공개 증거 저장소다.
+  # F가 bot/까지 막는 저장소. 올리브 자신의 저장소 둘(봇, 감독), 모든 새 앱의 첫 main 내용이 되는 템플릿, private_blocked_repos다.
   # 여기서 빠진 저장소는 bot/이 열린다. 그래서 이름이 F의 대상에 없으면(오타) plan이 멈춘다(rulesets.tf F의 precondition).
-  writer_blocked_repos = toset([local.bot_repo, "olive", "homelab-app-template", "homelab-bot-ops"])
+  writer_blocked_repos = setunion([local.bot_repo, "olive", "homelab-app-template"], local.private_blocked_repos)
 
   # Renovate App(Mend)이 설치된 저장소. 설치는 GitHub 설정이고 Terraform은 고른 저장소 목록을 읽지 못한다. 어긋나면 양쪽 다 깨진다:
   # 설치됐는데 여기 없으면 F가 renovate/ 브랜치를 막고, 설치되지 않았는데 여기 있으면 GitHub이 F 만들기를 422로 거절하는 것으로 보인다(올리브 O06 5-2절).
@@ -63,6 +68,7 @@ locals {
     "release-name-branches" = []
   }
   app_main_bypass     = ["RepositoryRole:${local.admin_role}:pull_request"]
+  private_main_bypass = ["RepositoryRole:${local.admin_role}:pull_request"]
   bot_branches_bypass = ["Integration:${var.homelab_writer_app_id}:always"]
 
   # F를 지나가는 신원. F는 "모두 막고 지나갈 신원을 적는" 규칙이라 그 저장소에서 브랜치를 쓰는 신원이 여기서 빠지면 바로 막힌다.
@@ -71,7 +77,7 @@ locals {
   # - Renovate: renovate/ 브랜치.
   # GitHub Actions의 GITHUB_TOKEN은 넣지 않는다. 넣으면 아무 브랜치의 워크플로나 F를 지나간다.
   # writer App을 넣으면 F가 통째로 풀린다(시험 writer_fence_shape).
-  # 모드가 always인 이유: pull_request 모드는 PR 병합만 지나가고 브랜치 push와 삭제는 막힌다. main은 main-review·app-main이 따로
+  # 모드가 always인 이유: pull_request 모드는 PR 병합만 지나가고 브랜치 push와 삭제는 막힌다. main은 main-review·app-main·private-main이 따로
   # 막으므로 여기의 always가 main 직접 push를 열지 않는다(GitHub은 겹친 ruleset을 모두 적용한다).
   writer_fence_actors = {
     for r in local.writer_fence_repos : r => concat(

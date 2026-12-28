@@ -66,6 +66,24 @@ data "github_rest_api" "repo_app" {
   }
 }
 
+# 올리브가 PR을 올리는 비공개 저장소. private-main은 refs/heads/main을 지키므로 기본 브랜치가 바뀌면 PR이 지켜지지 않는 브랜치로 열린다.
+# 목록에 넣고 저장소를 만들기 전에는 404라 여기와 guard 8이 모든 plan을 멈춘다. private_blocked_repos는 main 규칙이 없어 보지 않는다.
+data "github_rest_api" "repo_private_writer" {
+  for_each = local.private_writer_repos
+  endpoint = "repos/ukyi-app/${each.key}"
+
+  lifecycle {
+    postcondition {
+      condition = try(
+        jsondecode(self.body).visibility == "private" &&
+        jsondecode(self.body).default_branch == "main",
+        false
+      )
+      error_message = "guard 2: private_writer_repos의 저장소가 아직 없거나(404) private이 아니거나 기본 브랜치가 main이 아니다. 만드는 명령은 런북 github.md 8절."
+    }
+  }
+}
+
 data "github_rest_api" "private_vulnerability_reporting" {
   for_each = local.app_main_repos
   endpoint = "repos/ukyi-app/${each.key}/private-vulnerability-reporting"
@@ -129,6 +147,13 @@ locals {
       r == local.bot_repo ? ["main-checks"] : [],
     ))
   }
+  private_ruleset_names = {
+    for r in local.private_repos : r => sort(concat(
+      ["writer-fence"],
+      contains(local.private_writer_repos, r) ? ["private-main"] : [],
+      contains(local.writer_repos, r) ? ["bot-branches"] : [],
+    ))
+  }
 }
 
 data "github_rest_api" "rulesets_app" {
@@ -150,14 +175,18 @@ data "github_rest_api" "rulesets_app" {
 }
 
 data "github_rest_api" "rulesets_private" {
-  for_each   = local.private_repos
-  endpoint   = "repos/ukyi-app/${each.key}/rulesets?includes_parents=false&per_page=100"
-  depends_on = [github_repository_ruleset.writer_fence]
+  for_each = local.private_repos
+  endpoint = "repos/ukyi-app/${each.key}/rulesets?includes_parents=false&per_page=100"
+  depends_on = [
+    github_repository_ruleset.private_main,
+    github_repository_ruleset.bot_branches,
+    github_repository_ruleset.writer_fence,
+  ]
 
   lifecycle {
     postcondition {
-      condition     = try(jsonencode([for r in jsondecode(self.body) : r.name]) == jsonencode(["writer-fence"]), false)
-      error_message = "guard 3: 비공개 저장소의 ruleset이 writer-fence 하나가 아니다. 403이면 조직 요금제가 비공개 저장소의 ruleset을 받지 않는 것이다."
+      condition     = try(jsonencode(sort([for r in jsondecode(self.body) : r.name])) == jsonencode(local.private_ruleset_names[each.key]), false)
+      error_message = "guard 3: 비공개 저장소의 ruleset 이름 집합이 선언과 다르다(writer-fence, private_writer_repos는 private-main과 bot-branches도). 403이면 조직 요금제가 비공개 저장소의 ruleset을 받지 않는 것이다."
     }
   }
 }
@@ -203,6 +232,21 @@ data "github_rest_api" "bypass_app" {
         false
       )
       error_message = "guard 4: app-main의 bypass가 저장소 관리자(pull_request)만이 아니다. App bypass는 두지 않는다(D-26 조건 (1))."
+    }
+  }
+}
+
+data "github_rest_api" "bypass_private_main" {
+  for_each = local.private_writer_repos
+  endpoint = "repos/ukyi-app/${each.key}/rulesets/${github_repository_ruleset.private_main[each.key].ruleset_id}"
+
+  lifecycle {
+    postcondition {
+      condition = try(
+        jsonencode(sort([for a in jsondecode(self.body).bypass_actors : "${a.actor_type}:${a.actor_id == null ? "null" : a.actor_id}:${a.bypass_mode}"])) == jsonencode(sort(local.private_main_bypass)),
+        false
+      )
+      error_message = "guard 4: private-main의 bypass가 저장소 관리자(pull_request)만이 아니다(또는 bypass_actors가 응답에 없다). App bypass가 있으면 관리자 없이 main이 바뀐다."
     }
   }
 }
@@ -317,7 +361,7 @@ data "github_rest_api" "codeowners_shadow" {
 
 # 6. 브랜치 보호가 없다. ruleset과 둘이 겹치면 어느 쪽이 막는지 흐려진다.
 data "github_rest_api" "branch_protection" {
-  for_each = local.public_repos
+  for_each = setunion(local.public_repos, local.private_writer_repos)
   endpoint = "repos/ukyi-app/${each.key}/branches/main/protection"
 
   lifecycle {
@@ -372,7 +416,7 @@ data "github_rest_api" "private_repos" {
   lifecycle {
     postcondition {
       condition     = try(jsonencode(sort([for r in jsondecode(self.body) : r.name if !r.archived])) == jsonencode(sort(local.private_repos)), false)
-      error_message = "guard 8: org의 보관되지 않은 private 저장소 집합이 locals.tf private_repos와 다르다. 새 저장소면 목록에 더해 writer-fence를 건다."
+      error_message = "guard 8: org의 보관되지 않은 private 저장소 집합이 locals.tf private_repos와 다르다. 새 저장소면 private_writer_repos나 private_blocked_repos에 더해 규칙을 건다. 목록에 있는데 없으면 저장소를 아직 만들지 않은 것이다(런북 github.md 8절)."
     }
   }
 }

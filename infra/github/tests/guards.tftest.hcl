@@ -40,6 +40,11 @@ override_data {
 }
 
 override_data {
+  target = data.github_rest_api.repo_private_writer
+  values = { code = 200, body = "{\"visibility\":\"private\",\"default_branch\":\"main\"}" }
+}
+
+override_data {
   target = data.github_rest_api.private_vulnerability_reporting
   values = { code = 200, body = "{\"enabled\":true}" }
 }
@@ -73,6 +78,16 @@ override_data {
 override_data {
   target = data.github_rest_api.rulesets_private
   values = { code = 200, body = "[{\"name\":\"writer-fence\"}]" }
+}
+
+override_data {
+  target = data.github_rest_api.rulesets_private["olive-knowledge"]
+  values = { code = 200, body = "[{\"name\":\"private-main\"},{\"name\":\"bot-branches\"},{\"name\":\"writer-fence\"}]" }
+}
+
+override_data {
+  target = data.github_rest_api.bypass_private_main
+  values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"pull_request\"}]}" }
 }
 
 override_data {
@@ -189,12 +204,12 @@ override_data {
 # 보관된 것은 이름 집합에서 빠지고 개수에는 든다.
 override_data {
   target = data.github_rest_api.private_repos
-  values = { code = 200, body = "[{\"name\":\"homelab-bot-ops\",\"archived\":false},{\"name\":\"old-private\",\"archived\":true}]" }
+  values = { code = 200, body = "[{\"name\":\"homelab-bot-ops\",\"archived\":false},{\"name\":\"olive-knowledge\",\"archived\":false},{\"name\":\"old-private\",\"archived\":true}]" }
 }
 
 override_data {
   target = data.github_rest_api.org_private_count
-  values = { code = 200, body = "{\"owned_private_repos\":2}" }
+  values = { code = 200, body = "{\"owned_private_repos\":3}" }
 }
 
 override_data {
@@ -311,6 +326,36 @@ run "g2_listed_not_created" {
     values = { code = 404, body = "{\"message\":\"Not Found\"}" }
   }
   expect_failures = [data.github_rest_api.repo_app]
+}
+
+run "g2_private_writer_not_created" {
+  # 목록 PR은 병합됐고 저장소는 아직 만들지 않은 사이. plan이 멈춰 apply까지 가지 않는다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.repo_private_writer
+    values = { code = 404, body = "{\"message\":\"Not Found\"}" }
+  }
+  expect_failures = [data.github_rest_api.repo_private_writer]
+}
+
+run "g2_private_writer_made_public" {
+  # 지식 저장소가 공개로 바뀌면 비공개 글이 드러난다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.repo_private_writer
+    values = { code = 200, body = "{\"visibility\":\"public\",\"default_branch\":\"main\"}" }
+  }
+  expect_failures = [data.github_rest_api.repo_private_writer]
+}
+
+run "g2_private_writer_default_branch" {
+  # private-main은 main을 지킨다. 기본 브랜치가 다르면 PR이 지켜지지 않는 브랜치로 열린다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.repo_private_writer
+    values = { code = 200, body = "{\"visibility\":\"private\",\"default_branch\":\"master\"}" }
+  }
+  expect_failures = [data.github_rest_api.repo_private_writer]
 }
 
 run "g2_pvr_off" {
@@ -562,6 +607,10 @@ run "g3_waits_for_bot_branches_change" {
     target = data.github_rest_api.rulesets_app["homelab-smoke"]
     values = { code = 200, body = "[{\"name\":\"app-main\"},{\"name\":\"writer-fence\"}]" }
   }
+  override_data {
+    target = data.github_rest_api.rulesets_private["olive-knowledge"]
+    values = { code = 200, body = "[{\"name\":\"private-main\"},{\"name\":\"writer-fence\"}]" }
+  }
 }
 
 run "g3_blocked_repo_without_fence" {
@@ -607,6 +656,66 @@ run "g3_private_without_fence" {
   override_data {
     target = data.github_rest_api.rulesets_private["homelab-bot-ops"]
     values = { code = 200, body = "[]" }
+  }
+  expect_failures = [data.github_rest_api.rulesets_private]
+}
+
+run "g3_private_blocked_has_bot_branches" {
+  # 막는 비공개 저장소의 bot-branches는 선언 밖 ruleset이다. 쓰기 App에 bot/을 여는 규칙이다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.rulesets_private["homelab-bot-ops"]
+    values = { code = 200, body = "[{\"name\":\"bot-branches\"},{\"name\":\"writer-fence\"}]" }
+  }
+  expect_failures = [data.github_rest_api.rulesets_private]
+}
+
+run "g3_private_blocked_has_main" {
+  # 막는 비공개 저장소에는 private-main을 걸지 않는다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.rulesets_private["homelab-bot-ops"]
+    values = { code = 200, body = "[{\"name\":\"private-main\"},{\"name\":\"writer-fence\"}]" }
+  }
+  expect_failures = [data.github_rest_api.rulesets_private]
+}
+
+run "g3_private_writer_no_rulesets" {
+  # 저장소는 있는데 규칙이 하나도 없다. 그대로 두면 쓰기 권한이 있는 신원이 main에 바로 쓴다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.rulesets_private["olive-knowledge"]
+    values = { code = 200, body = "[]" }
+  }
+  expect_failures = [data.github_rest_api.rulesets_private]
+}
+
+run "g3_private_writer_without_main" {
+  # main 규칙이 빠지면 F를 지나가는 관리자의 push가 PR 없이 main에 들어간다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.rulesets_private["olive-knowledge"]
+    values = { code = 200, body = "[{\"name\":\"bot-branches\"},{\"name\":\"writer-fence\"}]" }
+  }
+  expect_failures = [data.github_rest_api.rulesets_private]
+}
+
+run "g3_private_writer_without_bot_branches" {
+  # E가 빠지면 쓰기 App이 아닌 신원도 bot/ 브랜치를 덮는다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.rulesets_private["olive-knowledge"]
+    values = { code = 200, body = "[{\"name\":\"private-main\"},{\"name\":\"writer-fence\"}]" }
+  }
+  expect_failures = [data.github_rest_api.rulesets_private]
+}
+
+run "g3_private_writer_without_fence" {
+  # F가 빠지면 쓰기 App이 bot/ 밖의 브랜치를 쓴다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.rulesets_private["olive-knowledge"]
+    values = { code = 200, body = "[{\"name\":\"private-main\"},{\"name\":\"bot-branches\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_private]
 }
@@ -729,6 +838,56 @@ run "g4_writer_bypass_copied_to_app_main" {
     values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"pull_request\"},{\"actor_id\":1000003,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
   }
   expect_failures = [data.github_rest_api.bypass_app]
+}
+
+run "g4_private_main_writer" {
+  # 쓰기 App이 private-main을 지나가면 모델이 쓴 글이 관리자 병합 없이 main에 들어간다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.bypass_private_main["olive-knowledge"]
+    values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"pull_request\"},{\"actor_id\":1000003,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+  }
+  expect_failures = [data.github_rest_api.bypass_private_main]
+}
+
+run "g4_private_main_admin_always" {
+  # always 모드면 관리자의 실수한 push가 PR 없이 main에 들어간다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.bypass_private_main["olive-knowledge"]
+    values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"always\"}]}" }
+  }
+  expect_failures = [data.github_rest_api.bypass_private_main]
+}
+
+run "g4_private_main_no_bypass_field" {
+  # 쓰기 권한 없는 토큰에는 bypass_actors가 없다
+  command = plan
+  override_data {
+    target = data.github_rest_api.bypass_private_main["olive-knowledge"]
+    values = { code = 200, body = "{\"name\":\"private-main\"}" }
+  }
+  expect_failures = [data.github_rest_api.bypass_private_main]
+}
+
+run "g4_private_writer_bot_branches_other_app" {
+  # 다른 App도 bot/을 쓴다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.bypass_bot_branches["olive-knowledge"]
+    values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":1000003,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"},{\"actor_id\":999,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+  }
+  expect_failures = [data.github_rest_api.bypass_bot_branches]
+}
+
+run "g4_private_writer_fence_has_writer" {
+  # F를 지나가면 쓰기 App이 bot/ 밖의 브랜치를 쓴다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.bypass_writer_fence["olive-knowledge"]
+    values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":5,\"actor_type\":\"RepositoryRole\",\"bypass_mode\":\"always\"},{\"actor_id\":1000003,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+  }
+  expect_failures = [data.github_rest_api.bypass_writer_fence]
 }
 
 run "g4_bot_branches_extra_actor" {
@@ -1058,7 +1217,7 @@ run "g8_unlisted_private" {
   command = plan
   override_data {
     target = data.github_rest_api.private_repos
-    values = { code = 200, body = "[{\"name\":\"homelab-bot-ops\",\"archived\":false},{\"name\":\"unlisted\",\"archived\":false}]" }
+    values = { code = 200, body = "[{\"name\":\"homelab-bot-ops\",\"archived\":false},{\"name\":\"olive-knowledge\",\"archived\":false},{\"name\":\"unlisted\",\"archived\":false}]" }
   }
   expect_failures = [data.github_rest_api.private_repos]
 }
@@ -1076,12 +1235,26 @@ run "g8_private_missing" {
   expect_failures = [data.github_rest_api.private_repos]
 }
 
+run "g8_private_writer_not_created" {
+  # 목록 PR은 병합됐고 저장소는 아직 만들지 않은 사이. 개수는 맞춰 이름 검사만 걸리게 한다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.private_repos
+    values = { code = 200, body = "[{\"name\":\"homelab-bot-ops\",\"archived\":false}]" }
+  }
+  override_data {
+    target = data.github_rest_api.org_private_count
+    values = { code = 200, body = "{\"owned_private_repos\":1}" }
+  }
+  expect_failures = [data.github_rest_api.private_repos]
+}
+
 run "g8_private_hidden_from_token" {
   # 토큰이 새 private 저장소를 못 보면 이름 목록은 그대로다. org가 센 개수만 하나 많다.
   command = plan
   override_data {
     target = data.github_rest_api.org_private_count
-    values = { code = 200, body = "{\"owned_private_repos\":3}" }
+    values = { code = 200, body = "{\"owned_private_repos\":4}" }
   }
   expect_failures = [data.github_rest_api.org_private_count]
 }
@@ -1214,8 +1387,8 @@ run "bot_branches_shape" {
   # guard 4는 bypass만 본다. 대상과 규칙은 선언을 직접 확인한다. 끝의 `**`만 두면 bot/x/y가 빠진다(FNM_PATHNAME).
   command = plan
   assert {
-    condition     = jsonencode(sort(keys(github_repository_ruleset.bot_branches))) == jsonencode(["homelab", "homelab-smoke"])
-    error_message = "bot-branches가 설치 저장소 homelab·homelab-smoke 둘에만 있는 것이 아니다."
+    condition     = jsonencode(sort(keys(github_repository_ruleset.bot_branches))) == jsonencode(["homelab", "homelab-smoke", "olive-knowledge"])
+    error_message = "bot-branches가 homelab·homelab-smoke·olive-knowledge에만 있는 것이 아니다."
   }
   assert {
     condition     = alltrue([for r in github_repository_ruleset.bot_branches : r.name == "bot-branches" && r.target == "branch" && r.enforcement == "active"])
@@ -1235,11 +1408,44 @@ run "bot_branches_shape" {
   }
 }
 
+run "private_main_shape" {
+  # guard 4는 bypass만 본다. 대상과 규칙은 선언을 글자로 적은 기대와 맞춘다.
+  command = plan
+  assert {
+    condition     = jsonencode({ for k, r in github_repository_ruleset.private_main : k => r.repository }) == jsonencode({ "olive-knowledge" = "olive-knowledge" })
+    error_message = "private-main이 olive-knowledge에만 있는 것이 아니다."
+  }
+  assert {
+    condition     = alltrue([for r in github_repository_ruleset.private_main : r.name == "private-main" && r.target == "branch" && r.enforcement == "active"])
+    error_message = "private-main의 이름·대상 종류·enforcement가 다르다."
+  }
+  assert {
+    condition     = alltrue([for r in github_repository_ruleset.private_main : jsonencode(r.conditions[0].ref_name[0].include) == jsonencode(["refs/heads/main"]) && length(r.conditions[0].ref_name[0].exclude) == 0])
+    error_message = "private-main의 대상이 main이 아니다."
+  }
+  assert {
+    condition     = alltrue([for r in github_repository_ruleset.private_main : r.rules[0].update == true && r.rules[0].deletion == true && r.rules[0].non_fast_forward == true])
+    error_message = "private-main에 갱신 제한·삭제 금지·force push 금지 중 빠진 것이 있다."
+  }
+  assert {
+    condition     = alltrue([for r in github_repository_ruleset.private_main : length(r.rules[0].pull_request) == 1 && try(r.rules[0].pull_request[0].required_approving_review_count == 1 && r.rules[0].pull_request[0].dismiss_stale_reviews_on_push == true, false)])
+    error_message = "private-main이 PR과 승인 하나를 요구하지 않는다."
+  }
+  assert {
+    condition     = alltrue([for r in github_repository_ruleset.private_main : length(r.rules[0].required_status_checks) == 0])
+    error_message = "private-main이 필수 검사를 요구한다. 검사를 내는 워크플로가 없으면 모든 PR이 멈춘다."
+  }
+  assert {
+    condition     = alltrue([for r in github_repository_ruleset.private_main : jsonencode([for a in r.bypass_actors : "${a.actor_type}:${a.actor_id}:${a.bypass_mode}"]) == jsonencode(["RepositoryRole:5:pull_request"])])
+    error_message = "private-main의 선언된 bypass가 저장소 관리자(pull_request) 하나가 아니다."
+  }
+}
+
 run "writer_fence_shape" {
   # guard 4는 bypass만 본다. 대상·규칙과 저장소별 통과 목록은 선언을 글자로 적은 기대와 맞춘다.
   command = plan
   assert {
-    condition     = length(setsubtract(concat(["homelab", "homelab-app-template", "homelab-bot-ops"], jsondecode(file("app-repos.json"))), keys(github_repository_ruleset.writer_fence))) == 0
+    condition     = length(setsubtract(concat(["homelab", "homelab-app-template", "homelab-bot-ops", "olive-knowledge"], jsondecode(file("app-repos.json"))), keys(github_repository_ruleset.writer_fence))) == 0
     error_message = "writer-fence가 없는 저장소가 있다."
   }
   assert {
@@ -1327,8 +1533,8 @@ run "writer_repos_allowlist" {
   # 시험에서 locals를 바꿀 수 없어, precondition이 쓰는 허용 목록 자체를 본다.
   command = plan
   assert {
-    condition     = contains(local.writer_allowed_repos, "homelab") && contains(local.writer_allowed_repos, "homelab-smoke")
-    error_message = "homelab·homelab-smoke가 E 허용 목록에 없다."
+    condition     = length(setsubtract(["homelab", "homelab-smoke", "olive-knowledge"], local.writer_allowed_repos)) == 0
+    error_message = "homelab·homelab-smoke·olive-knowledge 중 E 허용 목록에 없는 것이 있다."
   }
   assert {
     condition     = length(setintersection(local.writer_allowed_repos, ["homelab-app-template", "homelab-bot", "homelab-bot-ops", "olive"])) == 0
