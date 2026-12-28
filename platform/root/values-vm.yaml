@@ -161,10 +161,14 @@ cluster:
       -----END PUBLIC KEY-----
     registryEnvironment: vm
     accountRevision: vm-fake-3
-    extraAccounts: []
-    accountOrders: {}
-    accountRecord: false
-    accountSwitching: false
+    extraAccounts:
+      - name: fake-second
+        revision: vm-fake-4
+    accountOrders:
+      orchestrator: [claude-olive, fake-second]
+      diagnosis: [claude-olive, fake-second]
+    accountRecord: true
+    accountSwitching: true
     test:
       jobs: false
       frontDoor: false
