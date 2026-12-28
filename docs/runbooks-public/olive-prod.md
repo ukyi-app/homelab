@@ -758,6 +758,7 @@ EOF
 
 **본체 이미지(`session.body.image`)나 `session.profileRevision`처럼 세션 파드만 바꾸는 PR은 정지 없이 병합한다.** 새 세션 실행기가 앞 세션 실행의 깨짐을 보고하고, 감독이 그 실행을 정지한 뒤 새 세션을 연다(olive #178). **앞 대화의 문맥과 그때 답하던 말의 답은 사라진다.** 대화가 없을 때 병합하고(진단을 켰으면 도는 진단도 없을 때), 하루 교체 때(04:00~04:10)는 피한다. 감독 파드까지 함께 바꾸는 PR도 정지 없이 병합한다(homelab #1700이 그랬다. 그때 olive의 감독·장부 코드는 바뀌지 않았다).
 
+- **함정: `session.profileRevision` 은 두 클러스터의 공용 값이다. 시험 클러스터만 바꾸려고 올리면 운영 세션도 다시 뜨고 그 대화가 사라진다.** 그때는 `platform/root/values-vm.yaml` 의 `cluster.olive.imageDigests` (`olive`, `body`)와 `profileRevisions.session` 에 적는다([olive-author.md](olive-author.md) 2.1절).
 - **감독을 다시 띄우는 PR은 게시를 기다리는 답 글이 0일 때 병합한다(읽기).** 새로 뜬 감독은 복원을 마치기 전에 봇이 물은 답의 내용을 "없음"으로 답하고, 봇은 그 답을 보내지 않고 끝낸다. 관리자에게는 "답을 만들었지만 보내지 못했어요. 한 번 더 말해 주세요."가 갈 수 있다(같은 부탁에 이미 나간 답이 있으면 안내도 없다). Discord의 429로 미룬 답이 여기에 걸리고, 아래의 `대기 0`에는 나오지 않는다. **0이면 통과**이고, 0이 아니면 게시가 끝날 때까지 기다린다. 읽지 못했으면 통과가 아니다. 확인한 직후에 병합한다.
 
   ```bash
@@ -1138,7 +1139,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 2. **떠 있는 봇이 "잊어 줘"를 받는 판이다.** `apps/homelab-bot/image.yaml` 의 `revision` 커밋에서 homelab-bot의 `src/config.ts` 가 `FRONT_FORGET` 을 읽는지 보고, 위 "켜기" 1번의 명령으로 그 digest의 봇이 떠 있는지 본다. 앞 판은 이 키를 말없이 지나친다.
    - **그 커밋이 homelab-bot #228도 담아야 한다.** 그 앞의 판은 보관 기한(168시간)이 지난 말을 잊은 것으로 적지 않는다. 글은 Discord에 남아 있어, 옛 글을 다시 읽는 기능을 켜면 잊으라고 한 말이 되살아난다.
 3. **작성(`author`)이 꺼져 있다. 켜져 있으면 여기서 멈추고 관리자에게 묻는다.** 잊은 말로 만든 변경 묶음은 감독이 지우지만, **같은 세션의 다른 말로 만든 묶음은 닫지 않는다.** 거기에 옮겨진 잊은 내용이 PR로 나갈 수 있다. 잊기를 켜 둔 클러스터에서 작성을 켤 때도 먼저 멈추고 묻는다.
-4. **떠 있는 본체가 인자 `forget` 을 아는 판이다.** 떠 있는 본체의 커밋에서 olive의 `src/body/config.ts` 의 `bodySettingsFromArgv` 가 그 인자를 받는지 본다. digest와 커밋을 견주는 법은 1번과 같고, 볼 컨테이너는 세션 파드의 `body` 다. 앞 판은 81로 끝나 세션이 서지 않는다. 앞 판이면 본체 이미지부터 올린다 [PR].
+4. **떠 있는 본체가 인자 `forget` 을 아는 판이다.** 떠 있는 본체의 커밋에서 olive의 `src/body/config.ts` 의 `bodySettingsFromArgv` 가 그 인자를 받는지 본다. digest와 커밋을 견주는 법은 1번과 같고, 볼 컨테이너는 세션 파드의 `body` 다. 앞 판은 81로 끝나 세션이 서지 않는다. 앞 판이면 12.1의 1번처럼 olive와 본체 이미지를 새 세션 판과 함께 먼저 올린다 [PR].
 
 **켜기**
 
@@ -1160,7 +1161,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
    - `front_forget_mode` 가 없으면 봇이 앞 판이거나 옛 값으로 떴다.
    - **`config_invalid` 가 있으면 봇이 뜨지 않는다.** 원문 폴더나 삭제 원장의 값이 빠진 것이다. `problems` 를 적고 9.2로 끈다.
    - `front_forget_reapplied` 가 없으면 삭제 원장이 아직 열리지 않은 것이다. 그동안과 `front_forget_reapply_failed` 가 있을 때는 확인 말을 보내지 않는다. 풀리지 않으면 9.2로 끈다.
-3. **2번의 성공 모양을 본 뒤 바로 이어서** `forgetBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다 [PR]. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 세션이 다시 뜨므로 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. 본체 `command` 의 맨 끝이 `forget` 이다.
+3. **2번의 성공 모양을 본 뒤 바로 이어서** `forgetBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다 [PR]. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 시험 클러스터만 켤 때 판을 적는 자리와 병합 직전의 확인은 5절 "세션 파드만 바꾸는 PR 병합하기"에 있다. 본체 `command` 의 맨 끝이 `forget` 이다.
 
    ```bash
    kubectl config current-context
@@ -1196,11 +1197,11 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 ### 9.2 "잊어 줘" 끄기와 되돌리기
 
 1. **남은 부탁이 0인지 먼저 본다(읽기).** 9.1 "켠 뒤 볼 것" 1번의 명령이다. 끄면 지우기와 끝 알림이 멈춘다. 남은 채 껐으면 그 원문은 받은 지 7일이 될 때 정리가 지운다. **감독이 정지해 있으면 0이 되지 않을 수 있다**(감독의 확인을 기다린다). 그때는 봇 로그의 마지막 `front_forget_erased` 에서 `left` 가 0이고 그 뒤에 `front_forget_failed` 가 없는지 본다. 그러면 원문은 다 지운 것이다.
-2. **본체의 안내 [PR]:** `forgetBodyTools: false` 와 새 세션 판. 병합 직전에 5절의 확인을 한다. 켠 적이 없으면 건너뛴다.
+2. **본체의 안내 [PR]:** `forgetBodyTools: false` 와 새 세션 판. 판을 적는 자리와 병합 직전의 확인은 5절에 있다. 켠 적이 없으면 건너뛴다.
 3. **봇 [PR] [쓰기]:** 1번을 다시 본 뒤 `frontForget: false` 로 바꾸고(`frontReread` 를 켰으면 같은 PR에서 `false` 로 둔다. 9.3), 9.1 "켜기" 2번의 첫 명령이 `잊기=[]` 를 낸 뒤 봇 파드를 다시 띄운다 [쓰기]. 새 파드의 로그에 `gateway_ready` 는 있고 `front_forget_mode` 는 없어야 한다. `front_forget_mode` 는 뜰 때 한 번만 찍히므로, 다시 띄우지 않은 파드에서 안 보인다고 꺼진 것이 아니다.
 
 - **2번과 3번은 한 PR에 넣어도 된다.** 그러면 세션은 병합으로 다시 뜨고, 봇은 3번대로 손으로 다시 띄운다.
-- **급하면 3번만 한다.** 렌더가 받고 세션은 다시 뜨지 않는다. **그동안 본체는 지우는 꼴을 여전히 안내하지만 그대로 보내도 지워지지 않는다.** 그렇게 온 `잊어 줘` 에는 본체가 지우지 못했다고 답한다. 2번을 곧 한다.
+- **급하면 3번만 한다.** 남은 부탁이 0이 아니어도 끌 수 있고, 그때 남는 것은 1번에 있다. 렌더가 받고 세션은 다시 뜨지 않는다. **그동안 본체는 지우는 꼴을 여전히 안내하지만 그대로 보내도 지워지지 않는다.** 그렇게 온 `잊어 줘` 에는 본체가 지우지 못했다고 답한다. 2번을 곧 한다.
 - **본체 이미지를 되돌릴 때는 12.2의 "본체 이미지를 되돌리기 전에"가 먼저다.** 앞 판의 본체는 인자 `forget` 을 몰라 81로 끝나고 세션이 서지 않는다.
 - **꺼도 남는 것:** 이미 적힌 잊은 말은 계속 막히고, 감독에도 알린다. 잊기를 취소하는 길은 없다. 끈 뒤의 `잊어 줘` 는 보통 말로 올리브에게 간다.
 - **현관(`frontDoor`)을 끌 때도 1번을 먼저 한다.** 현관이 꺼지면 7일 정리도 돌지 않는다(5절 "봇이나 대화를 7일 넘게 꺼 둘 때").
@@ -1267,7 +1268,7 @@ logs="$(kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m)"; grep -
 
 **끄기**
 
-1. `frontReread: false` 로 바꾸는 PR을 병합한다 [PR]. `frontForget` 이나 `frontHistory` 도 끌 것이면 같은 PR에 넣는다. `frontForget` 을 끌 때는 9.2의 1번과 2번을 먼저 한다.
+1. `frontReread: false` 로 바꾸는 PR을 병합한다 [PR]. `frontForget` 이나 `frontHistory` 도 끌 것이면 같은 PR에 넣는다. `frontForget` 을 끌 때는 9.2의 1번과 2번을 먼저 하고, 급하면 9.2의 급한 끄기를 따른다.
 2. "켜기" 2번의 첫 명령이 `다시 읽기=[]` 를 낸 뒤 봇 파드를 다시 띄운다 [쓰기]. 새 파드의 로그에 `gateway_ready` 는 있고 `front_reread_mode` 는 없어야 한다.
 
 끈 뒤의 `이 대화 다시 봐 줘` 는 보통 부탁으로 올리브에게 간다. 이미 접수한 부탁은 그대로 처리된다.
