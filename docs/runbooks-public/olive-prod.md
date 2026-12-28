@@ -1280,7 +1280,7 @@ logs="$(kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m)"; grep -
   1. 위 두 명령의 출력을 남긴다. 파드를 지우면 `kubectl logs`로는 볼 수 없다.
   2. 세션 파드를 새로 띄운다 [쓰기]: `kubectl -n olive-session delete pod -l app.kubernetes.io/component=session`. **앞 대화의 문맥은 사라진다.**
   3. 제어의 `본체의 첫 idle을 봤다`를 본다. 5분 안에 없으면 5절 "병합한 뒤 확인"의 실패 신호 표를 따른다.
-- **새 세션에서도 또 멈추면** 구독의 사용 한도와 계정 상태를 보고, 최근에 본체 이미지나 Claude Code의 판을 바꿨으면 그 PR을 되돌린다(olive 이미지도 함께 되돌아가 감독이 다시 뜨면 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다). 까닭을 모르면 정지(5절)하고 관리자에게 알린다.
+- **새 세션에서도 또 멈추면** 구독의 사용 한도와 계정 상태를 보고, 최근에 본체 이미지나 Claude Code의 판을 바꿨으면 그 PR을 되돌린다(**그 뒤에 켠 본체의 인자가 있으면 12.2의 "본체 이미지를 되돌리기 전에"가 먼저다**. olive 이미지도 함께 되돌아가 감독이 다시 뜨면 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다). 까닭을 모르면 정지(5절)하고 관리자에게 알린다.
 - **풀리는 때:** 올리브에 말을 걸어 턴이 정상으로 끝나면 풀린다. 답을 받지 못한 말은 다시 해야 한다. 제어의 `정상으로 끝난 턴의 보고를 받아들였다`가 마지막 `경보:` 줄보다 뒤에 있으면 이미 나은 것이다.
 - **함정: 본체의 `턴을 놓아준다`는 나았다는 증거가 아니다.** 제어가 멈춤으로 보고 세션을 닫은 뒤에 와서 버린 늦은 성공에도 남는다. 경보도 이 줄로는 풀리지 않는다.
 - **함정: 제어의 `세션 입력 …: inserted`는 넣었다는 증거가 아니다.** 넣지 않고 답할 수 없다는 글만 낸 말에도 같은 줄이 남는다.
@@ -1415,14 +1415,14 @@ grep -E ' account_(registry|recording|switching) ' <<<"$logs"
 **단계마다 PR을 나눈다.** 감독이나 세션이 다시 떠 진행 중 대화가 끊기므로, 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 하고 병합한 뒤에도 그 절의 확인을 한다. **`memoSearch` 와 `memoBodyTools` 를 이미 켰으면 1번, 2번, 5번만 한다.** 떠 있는 이미지가 인자 `memos` 까지 알면 1번도 건너뛴다.
 
 1. **이미지 [PR]:** `image.digest` 와 `session.body.image.digest` 를 두 기능이 든 olive 커밋의 빌드로 함께 올린다. **같은 PR에서 `session.profileRevision` 도 새 이름으로 올린다.** 빠뜨리면 CI의 `image revision` 이 막는다. 진단 이미지(`diagnosis.image.digest`)도 바꾸면 `diagnosis.profileRevision` 도 올린다. **CI는 이미지가 이 env와 인자를 읽는지 보지 않는다.** 옛 감독은 모르는 env를 말없이 지나치고, 옛 본체는 모르는 인자에 81로 끝나 세션이 서지 않는다. 위 경고가 이 단계에서 일어난다.
-   - **함정: `search-memory` 를 아는 본체가 `memos` 는 모를 수 있다. 그런 판에 5번을 하면 81로 끝난다.** 올릴 본체의 커밋에서 `src/body/config.ts` 의 `bodySettingsFromArgv` 가 인자 `memos` 를 받는지 본다. PR 번호로 가르지 않는다. 앞 판의 지시에도 찾는 범위의 이름으로 `memos` 가 나오므로, 파일에 그 낱말이 있는 것만으로도 가르지 않는다. 커밋과 digest를 견주는 법은 9.1 "켜기 전 조건" 2번과 같다.
+   - **함정: `search-memory` 를 아는 본체가 `memos` 는 모를 수 있다. 그런 판에 5번을 하면 81로 끝난다.** 올릴 본체의 커밋에서 `src/body/config.ts` 의 `bodySettingsFromArgv` 가 인자 `memos` 를 받는지 본다. PR 번호로 가르지 않는다. 앞 판의 지시에도 찾는 범위의 이름으로 `memos` 가 나오므로, 파일에 그 낱말이 있는 것만으로도 가르지 않는다. 떠 있는 세션의 `body` digest는 9절 "켜기" 1번의 명령으로 보고, 그 digest가 olive의 어느 커밋인지는 digest를 올린 PR에서 본다.
 2. **메모 보관 [PR]:** `memoKeep: "on"`. 감독 로그에 `memo_keeping` 이 `mode=on` 으로 있다. 진단이 끝나면 `memo_keep` 에 `outcome=kept` 가 나온다. **처음 켜면 지난 7일 안에 끝난 진단도 담긴다.** `memoSearch` 를 이미 켰으면 로그의 `search_memory_tool` 이 `linked=true memos=true` 인지도 본다.
 3. **감독의 찾기 [PR]:** `memoSearch: true`. 로그의 `search_memory_tool` 이 `linked=true memos=true` 다. `linked=false` 면 등록표의 세션 줄을 본다. `memos=false` 면 2번이 반영되지 않은 것이다. 2번과 한 PR에 넣어도 된다.
 4. **본체의 찾기 [PR]:** `memoBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 1번에서 올린 것과 다른 새 이름으로 **다시 올린다.** 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. **3번과 한 PR에 넣으면 대화는 한 번만 끊긴다.** 대신 감독이 도구를 잇지 못하면 본체가 찾을 수 있다고 말하고 늘 거절당한다. 병합한 직후 감독 로그가 `linked=true` 인지 보고, 아니면 3번과 4번의 값을 함께 끄고 세션 판을 또 올린다. 세션과 현관을 처음 켜는 클러스터에서는 나눈다. 그다음 지난 진단의 원인을 물어 "검증 안 된 메모"라고 밝힌 답을 받는다.
 5. **본체가 앞의 진단을 메모에서 찾기 [PR]:** `memoRecallBodyTools: true` 로 바꾸고 세션 판을 쓴 적 없는 새 이름으로 올린다. 빠뜨린 판은 CI가 막지 않는다. **감독 로그의 `search_memory_tool` 이 `memos=true` 인 것을 본 뒤에 하고, 그 뒤로 미루지 않는다.** 먼저 켜면 메모를 찾을 때마다 거절당하고, 미루면 메모가 있는데도 남아 있지 않다고 답할 수 있다. 4번과 한 PR에 넣어도 된다. 바로 볼 것은 셋이다.
    - 본체 `command` 에 `memos` 가 `search-memory` 바로 뒤에 있다.
-   - 세션이 선다. 본체가 81로 끝나면 이미지가 이 인자를 모르는 것이다. 12.2의 "`memoRecallBodyTools` 만 되돌리기"를 한다.
-   - 메모가 담긴 진단(`outcome=kept`)을 **그 진단을 하지 않은 새 대화에서** "앞의 진단을 자세히 알려 줘"라고 묻는다. "검증 안 된 메모"라고 밝히고 부탁한 때를 함께 말한다. 끝까지 마치지 못한 진단은 메모에 없다.
+   - 세션이 선다. 본체가 81로 끝나면 `body` 로그를 본다. `인자가 틀렸다` 면 이미지가 이 인자를 모르는 것이니 12.2의 "`memoRecallBodyTools` 만 되돌리기"를 한다. `출구 프록시 환경` 이면 이 값 때문이 아니다.
+   - 메모가 담긴 진단(`outcome=kept`)을 **그 진단을 하지 않은 새 대화에서** "앞의 ○○ 진단을 자세히 알려 줘"처럼 무엇을 진단했는지를 넣어 묻는다. "검증 안 된 메모"라고 밝히고 부탁한 때를 함께 말한다. **그 때와 내용이 물은 진단의 것인지 본다.** 찾기는 메모를 여러 건 돌려준다. 끝까지 마치지 못한 진단은 메모에 없다.
 
 ```bash
 kubectl config current-context
@@ -1440,12 +1440,15 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 3. **메모 지우기 [PR]:** `memoKeep: "purge"`. **남은 메모를 모두 지우고 되돌릴 수 없다.** 로그에 `memo_keep` 의 `outcome=purged` 가 나올 때까지 기다린다. 남은 줄과 파일이 0이라는 뜻이다. 1분에 50개씩이라 1000개면 20분쯤이고, 감독이 오래 꺼져 있었거나 시계가 뛰었으면 한 시간쯤 더 걸린다.
 4. **끄기 [PR]:** `purged` 를 본 뒤 `memoKeep: "off"`.
 
-- **`memoRecallBodyTools` 만 되돌리기 [PR]:** `false` 와 새 세션 판이면 된다. 메모와 지난 일 찾기는 그대로 남는다. **본체 이미지를 이 인자를 모르는 판으로 되돌리기 전에도 이것을 먼저 한다.** 켠 채 되돌리면 본체가 81로 끝나 세션이 서지 않는다. 그 판이 `search-memory` 도 모르면 1번을 한다.
+- **`memoRecallBodyTools` 만 되돌리기 [PR]:** `false` 와 새 세션 판이면 된다. 메모와 지난 일 찾기는 그대로 남는다.
+- **본체 이미지를 되돌리기 전에 [PR]:** 되돌릴 커밋의 `src/body/config.ts` 에서 `bodySettingsFromArgv` 가 **지금 본체 `command` 에 있는 인자를 모두** 받는지 본다. **하나라도 모르면 나머지를 알아도 81로 끝나 세션이 서지 않는다.** 모르는 인자의 값을 모두 끄고 새 세션 판을 올린 뒤에 이미지를 되돌린다.
+  - 인자와 값: `search-memory` 는 `memoBodyTools`, `memos` 는 `memoRecallBodyTools`, `knowledge` 는 `knowledgeBodyTools`, `remember` 는 `rememberBodyTools`(12.4 "끄기"의 2번도 함께), `reply-start` 는 13.2.
+  - 가르기 어려우면 1번으로 앞의 넷을 함께 끈다. `reply-start` 는 그래도 남으니 따로 본다.
 - **`memoRecallBodyTools` 를 켠 채 `memoKeep` 을 `"purge"` 나 `"off"` 로 바꾸면 렌더가 멈춘다.** 급하면 그 PR에서 함께 끄고 새 세션 판을 올린다.
 - **`"off"` 와 `"purge"` 는 다르다.** `"off"` 는 새로 담지 않을 뿐이고, 이미 담긴 메모는 저마다의 30일까지 남는다. 3번을 건너뛰면 그렇게 된다.
 - **지운 뒤 다시 `"on"` 으로 켜면** 원문의 기한(7일)이 남은 진단의 메모는 다시 담긴다.
 - **진단을 먼저 껐어도** `"purge"` 는 쓸 수 있다. `"on"` 은 렌더가 멈춘다.
-- **현관은 4번까지 켜 둔다.** 이미 껐으면 `"purge"` 도 렌더가 멈춘다. 현관을 다시 켜는 PR에 `"purge"` 를 함께 넣는다. 급해서 현관부터 꺼야 하면 그 PR에서 `memoRecallBodyTools`, `memoBodyTools`, `memoSearch`, `memoKeep`, 12.3의 `knowledgeSearch`, `knowledgeBodyTools`, `frontKnowledgeLookup`, 12.4의 `frontRemember`, `rememberBodyTools` 를 모두 끄고 세션 판을 올린다. 남은 메모는 현관을 다시 켠 뒤에야 지울 수 있다.
+- **현관은 4번까지 켜 둔다.** 이미 껐으면 `"purge"` 도 렌더가 멈춘다. 현관을 다시 켜는 PR에 `"purge"` 를 함께 넣는다. 급해서 현관부터 꺼야 하면 그 PR에서 `memoRecallBodyTools`, `memoBodyTools`, `memoSearch`, `memoKeep`, 12.3의 `knowledgeSearch`, `knowledgeBodyTools`, `frontKnowledgeLookup`, 12.4의 `frontRemember`, `rememberBodyTools` 를 모두 끄고 세션 판을 올린다. **이 목록만으로는 렌더가 멈춘다:** 현관이 있어야 켤 수 있는 다른 값(6절 3번의 봇 스위치, 13절의 `replyStartSend`)도 같은 PR에서 끈다. 남은 메모는 현관을 다시 켠 뒤에야 지울 수 있다.
 - **볼륨이 차서 감독이 `result_dir:unwritable`(94)로 뜨지 못하면** `"purge"` 로 띄운다(`memoRecallBodyTools` 를 켰으면 위처럼 함께 끈다). 감독이 메모부터 지우며 다시 시험한다. **장부가 같은 볼륨에 있어 풀리지 않을 수 있다.** 그때는 볼륨을 늘리거나 다른 파일을 치운다.
 
 **미확인:** 켜기와 끄기를 어느 클러스터에서도 해 보지 않았다. 올리브의 코드와 문서, 차트의 렌더로만 확인했다.
@@ -1499,7 +1502,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 2. **봇 파드를 다시 띄운다 [쓰기].** 위 명령이 `조회=[] 번호=[]` 를 낸 뒤에 9절 "켜기" 3번의 명령으로 한다. 그 전까지 봇의 조회는 켜진 채지만 묻는 쪽이 없다. **"기억해 둬"는 다르다: 관리자의 말을 봇이 바로 받으므로 다시 띄울 때까지 계속 PR을 올린다.** 켰으면 `기억=[]` 도 본 뒤에 띄운다(12.4 "끄기"의 2번).
 
 - **`memoSearch` 나 `frontDoor` 를 끄는 PR이면** 거기에 함께 넣는다. `memoSearch` 만 끌 때는 `memoBodyTools: false`, `knowledgeBodyTools: false`, `knowledgeSearch: false`(`memoRecallBodyTools` 를 켰으면 그것도 `false`)와 새 세션 판이면 되고 봇은 그대로 둘 수 있다("기억해 둬"를 켰으면 1번처럼 그 둘도 끄고 봇을 다시 띄운다).
-- **이미지를 앞 판으로 되돌릴 때는 스위치를 먼저 끈다.** 앞 판의 봇은 이 물음에 답하지 않아 감독이 물을 때마다 시간 초과를 기다린다. **앞 판의 본체는 인자 `knowledge` 를 몰라 81로 끝나고 세션이 서지 않는다.** 그래서 본체를 되돌리기 전에 12.2의 1번을 한다: `memoBodyTools`, `memoRecallBodyTools`, `knowledgeBodyTools`, `rememberBodyTools` 를 함께 끄고 새 세션 판을 올린다.
+- **이미지를 앞 판으로 되돌릴 때는 스위치를 먼저 끈다.** 앞 판의 봇은 이 물음에 답하지 않아 감독이 물을 때마다 시간 초과를 기다린다. **앞 판의 본체는 인자 `knowledge` 를 몰라 81로 끝나고 세션이 서지 않는다.** 그래서 본체를 되돌리기 전에 12.2의 "본체 이미지를 되돌리기 전에"를 보고 그 1번을 한다: `memoBodyTools`, `memoRecallBodyTools`, `knowledgeBodyTools`, `rememberBodyTools` 를 함께 끄고 새 세션 판을 올린다.
   - **함정: `knowledgeBodyTools` 만 끄면 인자 `search-memory` 가 남는다(`memoRecallBodyTools` 를 켰으면 `memos` 도).** 그 인자도 모르는 판은 81로 끝난다. olive #316부터 #322까지의 판은 그 인자 하나로 지식 글까지 찾는다.
   - "기억해 둬"를 켰으면 12.4 "끄기"의 2번(봇)도 함께 한다. 되돌릴 판이 인자 `reply-start` 도 모르면 13.2의 1~3번도 먼저 한다.
   - 이미지를 되돌리는 PR은 5절대로 olive와 본체를 함께 되돌리고 세션 판을 또 올린다.
@@ -1566,7 +1569,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 - **급하면 2번만 한다.** 렌더가 받고, 세션은 다시 뜨지 않는다. 그동안 `기억해 둬: …` 는 보통 말로 올리브에 가고, 본체는 저장하는 길이 꺼져 있어 저장하지 못했다고 답한다. 다른 말에는 여전히 그 꼴을 안내하므로 1번을 곧 한다.
 - **기대는 값을 끄는 PR이면** 거기에 함께 넣는다. `knowledgeBodyTools` 나 `memoBodyTools` 만 끌 때 렌더가 요구하는 것은 `rememberBodyTools: false` 다(`memoBodyTools` 면 `knowledgeBodyTools: false` 와 `memoRecallBodyTools: false` 도). **그때도 `frontRemember` 를 함께 끈다.** 켜 두면 봇은 "병합하면 알아요"라고 답하는데 본체는 지식 글을 찾지 않는다. 렌더와 CI는 이것을 막지 않는다. `knowledgeSearch`, `memoSearch`, `frontDoor` 를 끌 때는 `frontRemember`, `rememberBodyTools`, `knowledgeBodyTools` 를 모두 `false` 로 둔다. `memoSearch` 나 `frontDoor` 면 `memoRecallBodyTools: false` 도 넣는다. 본체의 값이 바뀌므로 새 세션 판도 넣는다.
-- **본체 이미지를 되돌릴 때는 1번이 먼저다.** 앞 판의 본체는 이 인자를 몰라 81로 끝나고 세션이 서지 않는다. 되돌릴 판이 `knowledge` 도 모르면 12.3 "끄기"의 이미지 되돌리기를 따른다. 이미지를 되돌리는 PR에서도 세션 판을 또 올린다.
+- **본체 이미지를 되돌릴 때는 1번이 먼저다.** 앞 판의 본체는 이 인자를 몰라 81로 끝나고 세션이 서지 않는다. **`remember` 를 뺀 뒤 남는 인자도 되돌릴 판이 모두 받는지 12.2의 "본체 이미지를 되돌리기 전에"로 본다.** 예를 들어 `knowledge` 는 알고 `memos` 는 모르는 판이면 1번에 `memoRecallBodyTools: false` 도 넣는다. `knowledge` 도 모르면 12.3 "끄기"의 이미지 되돌리기를 따른다. 이미지를 되돌리는 PR에서도 세션 판을 또 올린다.
 - **끈 뒤에도 남는 것:** 올린 PR과 병합된 글은 그대로다. 끄면 30일 뒤 닫기도 멈추므로 열린 PR은 관리자가 닫는다. 닫힌 PR의 글은 GitHub에 남는다.
 
 **미확인:** 어느 클러스터에서도 켜 보지 않았다. 봇과 올리브의 코드, 차트의 렌더로만 확인했다. 실제 GitHub에 PR을 올려 보지도 않았다.
