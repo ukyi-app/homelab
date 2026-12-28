@@ -36,7 +36,7 @@ const OLIVE_TOKEN_VERDICTS = ["정상", "끊김"];
 const OLIVE_STALL_STATES = ["blocked", "error"];
 // 멈춤을 푸는 하나뿐인 줄. 글은 olive 저장소의 src/session/input.ts(TURN_ACCEPTED)와 src/main/session-executor.ts(log)가 정한다.
 const OLIVE_TURN_ACCEPTED = "olive session-executor: 정상으로 끝난 턴의 보고를 받아들였다";
-// 감독의 계정 상태 줄 둘과, 그 칸마다의 지표. 줄의 꼴은 ukyi-app/olive 저장소의 src/supervisor/accounts/watch.ts가 정한다. 칸의 이름이나 차례가 다르면 줄이 통째로 버려져 경보가 조용하다.
+// 감독의 계정 줄과, 그 칸마다의 지표. 줄의 꼴은 ukyi-app/olive 저장소의 src/supervisor/accounts/가 정한다. 칸의 이름이나 차례가 다르면 줄이 통째로 버려져 경보는 조용하고 하루 글은 계정을 확인하지 못했다고 적는다.
 // 계정 이름의 꼴은 별칭만 받는다. 넓히면 이메일이나 토큰이 든 글이 라벨이 되어 Telegram까지 간다.
 const OLIVE_ACCOUNT_LINES: Record<string, { line: string; metrics: { field: string; name: string; tags: Record<string, string> }[] }> = {
   olive_accounts: {
@@ -51,6 +51,10 @@ const OLIVE_ACCOUNT_LINES: Record<string, { line: string; metrics: { field: stri
   olive_account_main: {
     line: String.raw`^olive supervisor: account_watch_main blocked=(?P<blocked>[01])$`,
     metrics: [{ field: "blocked", name: "account_main_blocked", tags: {} }],
+  },
+  olive_account_note: {
+    line: String.raw`^olive supervisor: account_note picked=(?P<picked>[01]) expiring=(?P<expiring>[01]) unknown=(?P<unknown>[01])$`,
+    metrics: ["picked", "expiring", "unknown"].map((field) => ({ field, name: `account_note_${field}`, tags: {} })),
   },
 };
 const OLIVE_LOCK_NAME = "olive-stop";
@@ -212,7 +216,13 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
     const source = transforms[name]?.source ?? "";
     if (/parse_regex\(\.message, r'([^']*)'\)/.exec(source)?.[1] !== line) bad(`${name}가 받는 줄의 꼴이 olive의 상태 줄과 다르다(${VECTOR_FILE})`);
     for (const { field } of metrics) if (!source.includes(`"${field}": to_int!(line.${field})`)) bad(`${name}가 칸 ${field}를 그 이름으로 옮기지 않는다(${VECTOR_FILE})`);
-    const outputs = Object.values(transforms).filter((t) => t.type === "log_to_metric" && t.inputs?.includes(name)).flatMap((t) => t.metrics ?? []);
+    const makers = Object.entries(transforms).filter(([, t]) => t.type === "log_to_metric" && t.inputs?.includes(name));
+    // 위의 지표 이름과 출구 대조는 경보가 읽는 지표만 본다. 봇만 읽는 지표는 여기서 본다.
+    for (const [from, t] of makers) {
+      if (!exported.has(from)) bad(`${name}의 지표를 만드는 ${from}가 ${VECTOR_FILE}의 prometheus_exporter inputs에 없다`);
+      for (const m of t.metrics ?? []) if (m.namespace !== "olive_supervisor") bad(`${name}의 지표 ${m.name}의 namespace는 olive_supervisor여야 한다(${VECTOR_FILE})`);
+    }
+    const outputs = makers.flatMap(([, t]) => t.metrics ?? []);
     const text = (m: { field?: string; name?: string; tags?: Record<string, string> }) => `${m.field} → ${m.name}{${Object.entries(m.tags ?? {}).map(([k, v]) => `${k}=${v}`).sort().join(",")}}`;
     const [got, want] = [outputs.map(text), metrics.map(text)];
     for (const w of want) if (!got.includes(w)) bad(`${name}의 지표에 ${w}가 빠졌다(${VECTOR_FILE})`);
