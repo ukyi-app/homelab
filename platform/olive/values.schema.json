@@ -352,7 +352,7 @@
     "frontDoor": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["live", "namespace", "signingPublicKeyPem", "history", "historyReplies", "alertThreads", "inputVersion", "forget", "reread"],
+      "required": ["live", "namespace", "signingPublicKeyPem", "history", "historyReplies", "alertThreads", "inputVersion", "forget", "reread", "baseLookup", "publication", "approval", "pullLookup", "review"],
       "properties": {
         "live": { "type": "boolean" },
         "namespace": { "type": "string", "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?$" },
@@ -362,7 +362,12 @@
         "alertThreads": { "type": "string", "enum": ["off", "post"] },
         "inputVersion": { "type": "integer", "enum": [1, 2] },
         "forget": { "type": "boolean" },
-        "reread": { "type": "boolean" }
+        "reread": { "type": "boolean" },
+        "baseLookup": { "type": "boolean" },
+        "publication": { "type": "boolean" },
+        "approval": { "type": "boolean" },
+        "pullLookup": { "type": "boolean" },
+        "review": { "type": "boolean" }
       }
     },
     "session": {
