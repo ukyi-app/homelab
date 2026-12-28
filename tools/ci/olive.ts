@@ -7160,11 +7160,19 @@ function rememberTests(base: OliveInput): string[] {
       const changed = docs.filter((d) => !before.has(full(d))).map((d) => `${d.obj.kind}/${d.obj.metadata?.name}`).sort();
       if (docs.length !== on.length || !same(changed, wantChanged)) bad.push(`${c} ${name}: 모두 켠 렌더와 다른 문서가 ${show(changed)}다(기대 ${show(wantChanged)})`);
     }
-    if (!on) continue;
-    setBotEnv(on, c, "GITHUB_WRITER_APP_ID");
-    const want = "봇 스위치 FRONT_REMEMBER에 필요한 env GITHUB_WRITER_APP_ID가 이 컨테이너에 없다";
-    const got = checkFrontDoor(targets, {}, { [FORCED]: on }, renderedKeySwitch(on)).map((v) => v.message);
-    if (!got.some((m) => m.includes(want))) bad.push(`${c} 쓰기 App 키가 없음: 기대 ${show(want)}, 실제 ${show(got)}`);
+    // 게시(frontPublication)도 같은 키 둘을 요구한다. 켜 두면 그 오류가 섞여 FRONT_REMEMBER의 요구만 볼 수 없다.
+    const alone = checkedRender(base, c, mergeValues(all, oliveOff("frontPublication")));
+    if (typeof alone === "string") {
+      bad.push(`${c} 게시를 끔: 렌더가 걸렸다: ${alone}`);
+      continue;
+    }
+    for (const key of ["GITHUB_WRITER_APP_ID", "GITHUB_WRITER_APP_PRIVATE_KEY"]) {
+      const docs = structuredClone(alone);
+      setBotEnv(docs, c, key);
+      const want = `봇 스위치 FRONT_REMEMBER에 필요한 env ${key}가 이 컨테이너에 없다`;
+      const got = checkFrontDoor(targets, {}, { [FORCED]: docs }, renderedKeySwitch(docs)).map((v) => v.message);
+      if (got.length !== 1 || !got[0].includes(want)) bad.push(`${c} 쓰기 App 키 ${key}가 없음: 기대 ${show([want])}, 실제 ${show(got)}`);
+    }
   }
   return bad;
 }

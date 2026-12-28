@@ -190,7 +190,7 @@ homelab olive start --only session --apply    # 0 켜짐, 3 준비 전(잠시 �
 
 차례가 중요하다. 거꾸로 하면 감독이 93으로 끝나거나 olive 동기화가 멈춘다.
 
-**메모 보관이나 찾기([olive-prod.md](olive-prod.md) 12절)를 켰으면 1번 앞에서 그 문서의 12.2를 끝까지 한다.** 메모를 지우는 것은 떠 있는 감독이라 정지한 뒤에는 지울 수 없다. **급하거나 이미 정지했으면 지우기를 미루고** 3번의 PR에서 `memoBodyTools: false`, `memoSearch: false`, `memoKeep: "off"` 를 함께 둔다(`knowledgeSearch`, `frontRemember`, `rememberBodyTools` 를 켰으면 그것도 `false`). 켠 채면 root 렌더가 멈춘다(`cluster-check.yaml`). 현관은 끄지 않는다. 남은 메모는 뒤에 감독만 켜서 지운다: `homelab olive stop off --apply`, `homelab olive start --only supervisor --apply` 뒤 12.2의 3~4번이다. `--only` 없이 켜면 세션 Deployment가 없어 아무것도 켜지 않고 1로 끝난다.
+**메모 보관이나 찾기([olive-prod.md](olive-prod.md) 12절)를 켰으면 1번 앞에서 그 문서의 12.2를 끝까지 한다.** 메모를 지우는 것은 떠 있는 감독이라 정지한 뒤에는 지울 수 없다. **급하거나 이미 정지했으면 지우기를 미루고** 3번의 PR에서 `memoBodyTools: false`, `memoSearch: false`, `memoKeep: "off"` 를 함께 둔다(`knowledgeSearch`, `frontRemember`, `rememberBodyTools` 를 켰으면 그것도 `false`). 켠 채면 root 렌더가 멈춘다(`cluster-check.yaml`). **`frontRemember` 를 껐으면 정지를 풀기 전에 그 문서의 12.4 "끄기" 2번대로 봇 파드를 다시 띄운다 [쓰기].** 값만 빼면 떠 있는 봇은 켜진 채라, 정지를 푸는 때부터 다시 PR을 올린다. 현관은 끄지 않는다. 남은 메모는 뒤에 감독만 켜서 지운다: `homelab olive stop off --apply`, `homelab olive start --only supervisor --apply` 뒤 12.2의 3~4번이다. `--only` 없이 켜면 세션 Deployment가 없어 아무것도 켜지 않고 1로 끝난다.
 
 **시작 알림의 목적([olive-prod.md](olive-prod.md) 13절)을 켰으면** 3번의 PR에서 `replyStartSend: false`, `replyStartBody: false` 를 함께 둔다. 켠 채면 같은 까닭으로 멈춘다.
 
