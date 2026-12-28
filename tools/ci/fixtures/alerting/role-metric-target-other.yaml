@@ -1,0 +1,11 @@
+# match: olive_role_split.pr_review에서 만드는 지표(
+# 두 갈래가 같은 target을 달면 나중에 온 역할의 값이 앞의 값을 덮는다.
+vector:
+  - from: |2
+              name: worker_held_seconds
+              tags:
+                target: pr_review
+    to: |2
+              name: worker_held_seconds
+              tags:
+                target: code_author

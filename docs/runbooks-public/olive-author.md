@@ -396,7 +396,7 @@ kubectl -n olive-control rollout status deploy/supervisor --timeout=10m
 
 **모델 호출이 모두 403이다.** 중계의 `author.relay.model` 이 올리브의 작성 프로그램이 쓰는 모델(`src/author/claude.ts`)과 다르다.
 
-**작성이나 리뷰가 끊겼는데 경보가 없다.** `olive-worker.yaml` 의 경보는 진단만 본다. 작성과 리뷰는 2.3의 `worker_executors` 줄과 4.2의 두 명령으로 직접 본다.
+**작성이나 리뷰의 자리 묶임, 끊김, 줄 없음 경보가 왔다.** `olive-worker.yaml` 의 `OliveRoleSlotStuck`, `OliveRoleDetached`, `OliveRoleWatchMissing` 이고, 할 일은 olive-prod.md 7절이다. **역할마다 상태 줄을 내지 않는 감독 이미지에서는 줄 없음만 울고 묶임과 끊김은 조용하다.** 그때는 2.3의 `worker_executors` 줄과 4.2의 두 명령으로 직접 본다.
 
 **작업자 자리가 풀리지 않는다.** olive-prod.md 7절. 실행기를 지우는 것으로 풀지 않는다.
 

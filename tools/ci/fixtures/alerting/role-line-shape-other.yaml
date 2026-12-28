@@ -1,0 +1,5 @@
+# match: olive_watch와 olive_role_watch가 받는 줄의 꼴이 역할 말고도 다르다
+# 감독은 역할만 바꿔 같은 꼴의 줄을 낸다. 한쪽 식만 고치면 다른 쪽의 줄이 모두 버려진다.
+vector:
+  - from: "isolated_reader|code_author|pr_review) linked=(?P<linked>[01]) held_s="
+    to: "isolated_reader|code_author|pr_review) linked=(?P<linked>[01]) held="

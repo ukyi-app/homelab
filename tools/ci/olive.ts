@@ -7463,7 +7463,7 @@ function selectorRequirementProblem(e: any): string | undefined {
 }
 
 // 작성·리뷰 실행기의 줄(author-target.yaml, reviewer-target.yaml)까지 합친 대상 자료. 차트(templates/_helpers.tpl olive.targets)와 같은 규칙이다: targets.yaml에 같은 역할의 줄이 있으면
-// 그 줄이 이긴다. 정지 경보와 관리자 CLI는 targets.yaml만 읽으므로 alerting.ts는 이것을 쓰지 않는다.
+// 그 줄이 이긴다. 정지 경보와 관리자 CLI는 targets.yaml만 읽으므로 alerting.ts는 작업자 경보의 대조에만 이것을 쓴다.
 export function readOliveRows(): any {
   const raw = readOliveTargets();
   if (!Array.isArray(raw?.targets)) return raw;

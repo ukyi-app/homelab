@@ -5,8 +5,8 @@ replace:
                     unless on (namespace, resourcequota) kube_resourcequota_labels{resourcequota="olive-stop", label_homelab_ukyi_app_olive_stop!="lock"}
                   )
                 )
-                and on () (max(last_over_time(olive_supervisor_worker_held_seconds[5m])) > 1800)
+                and on () (max(last_over_time(olive_supervisor_worker_held_seconds{target=""}[5m])) > 1800)
     to: |2
                   )
                 )
-                and on () (max(last_over_time(olive_supervisor_worker_held_seconds[5m])) > 1800)
+                and on () (max(last_over_time(olive_supervisor_worker_held_seconds{target=""}[5m])) > 1800)

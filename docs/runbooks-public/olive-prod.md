@@ -919,7 +919,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 
 ## 7. 묶인 작업자 자리 보고 풀기
 
-경보 `OliveWorkerSlotStuck`, `OliveWorkerDetached`, `OliveWorkerWatchMissing`(`platform/observability/stack/vmalert/rules/olive-worker.yaml`)이 왔을 때 본다. 작업자 자리는 하나라, 실행 하나가 쥔 채 멈추면 다음 진단이 시작되지 않는다. 대화는 이 자리를 쓰지 않는다. **결과 버리기는 되돌릴 수 없다.** 명령은 지금 셸의 kubectl 문맥으로 가므로 문맥부터 확인한다. 이 절의 명령은 시험 클러스터에서도 같다.
+경보 `OliveWorkerSlotStuck`, `OliveWorkerDetached`, `OliveWorkerWatchMissing`(`platform/observability/stack/vmalert/rules/olive-worker.yaml`)이 왔을 때 본다. 작성, 리뷰, 격리 읽기의 경보는 같은 파일의 `OliveRoleSlotStuck`, `OliveRoleDetached`, `OliveRoleWatchMissing`이고 글에 역할이 적혀 있다. **그때는 이 절의 `olive-diagnosis`를 그 역할의 네임스페이스(`olive-author`, `olive-reviewer`, `olive-reader`)로 바꿔 읽는다.** 작업자 자리는 하나라, 실행 하나가 쥔 채 멈추면 다음 작업이 역할과 상관없이 시작되지 않는다. 대화는 이 자리를 쓰지 않는다. **결과 버리기는 되돌릴 수 없다.** 명령은 지금 셸의 kubectl 문맥으로 가므로 문맥부터 확인한다. 이 절의 명령은 시험 클러스터에서도 같다.
 
 1. **먼저 본다(읽기):** 아래는 자리를 쥔 실행마다 상태, 기다린 시간, 다음 행동을 보이고 장부에 쓰지 않는다. `--apply`를 빼면 대상 파드와 실행할 명령만 보인다.
 
@@ -962,12 +962,13 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 
 - **곧 답이 올 실행이나, 결과가 있는데 보관만 못 한 실행의 결과를 서둘러 버리지 않는다.** 그 결과를 잃는다. `unstorable`이면 디스크와 결과 폴더부터 본다.
 - **자리를 풀려고 감독 파드나 장부를 지우지 않는다.** 재시작해도 자리는 그대로이고, 감독이 새로 뜨면 진행 중 대화가 끊긴다(D-274).
-- **경보를 멈추려고 정지를 걸지 않는다.** 정지 중에는 세 경보가 조용할 뿐 자리는 풀리지 않는다. 30분 넘게 정지했다 풀면 첫 상태 줄의 나이에 정지 시간이 들어 있다. 3분 안에 풀리지 않으면 묶임이 운다.
+- **경보를 멈추려고 정지를 걸지 않는다.** 정지 중에는 이 경보들이 조용할 뿐 자리는 풀리지 않는다. 묶임의 문턱(진단과 격리 읽기 30분, 리뷰 40분, 작성 60분)보다 오래 정지했다 풀면 첫 상태 줄의 나이에 정지 시간이 들어 있다. 3분 안에 풀리지 않으면 묶임이 운다.
 
 **끊김과 줄 없음**
 
-- **`OliveWorkerDetached`:** 실행기 파드는 준비됐는데 감독에 붙지 못했거나 정책이 다르다. 감독 로그의 `worker_executors` 줄(`missing`, `policyMismatch`)과 `kubectl -n olive-diagnosis logs deploy/executor -c executor`를 본다.
-- **`OliveWorkerWatchMissing`:** 감독은 떠 있는데 상태 줄이 지표가 되지 않는다. 그동안 위의 두 경보는 울지 못하므로 1번으로 직접 본다. 감독 로그에 `worker_watch` 줄이 있으면 vector나 VictoriaLogs가 밀린 것이고(120초 넘게 묵은 줄은 지표가 되지 않는다), 없으면 감독 이미지가 이 줄을 내기 전 판이거나, 등록표에 활성 진단 줄이 없거나, 감독이 복원을 마치지 못했거나, 감독이 다시 뜬 뒤 호스트 시계가 자리를 쥔 시각보다 뒤인 것이다. 마지막 경우 감독은 자리의 나이를 몰라 줄을 내지 않는다. 호스트에서 `timedatectl`로 시각과 동기화를 보고, 시계가 맞으면 줄이 다시 나온다.
+- **`OliveWorkerDetached`, `OliveRoleDetached`:** 실행기 파드는 준비됐는데 감독에 붙지 못했거나 정책이 다르다. 감독 로그의 `worker_executors` 줄(`missing`, `policyMismatch`)과 `kubectl -n olive-diagnosis logs deploy/executor -c executor`를 본다.
+- **`OliveWorkerWatchMissing`, `OliveRoleWatchMissing`:** 감독은 떠 있는데 상태 줄이 지표가 되지 않는다. 그동안 위의 두 경보는 울지 못하므로 1번으로 직접 본다. 감독 로그에 `worker_watch` 줄이 있으면 vector나 VictoriaLogs가 밀린 것이고(120초 넘게 묵은 줄은 지표가 되지 않는다), 없으면 감독 이미지가 이 줄을 내기 전 판이거나, 등록표에 그 역할의 활성 줄이 없거나, 감독이 복원을 마치지 못했거나, 감독이 다시 뜬 뒤 호스트 시계가 자리를 쥔 시각보다 뒤인 것이다. 마지막 경우 감독은 자리의 나이를 몰라 줄을 내지 않는다. 호스트에서 `timedatectl`로 시각과 동기화를 보고, 시계가 맞으면 줄이 다시 나온다.
+- **켜고 끄는 중의 `OliveRoleWatchMissing`은 예상한 것이다.** 실행기를 띄우고 10분 안에 등록과 감독 재시작을 마치지 못하거나, 끄면서 등록 줄을 먼저 빼고 실행기를 15분쯤 더 두면 운다. 등록을 마치거나 실행기가 0이 되면 풀린다.
 
 ## 8. 지표나 로그 저장소가 OOM으로 다시 떴을 때
 
