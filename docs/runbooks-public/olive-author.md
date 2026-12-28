@@ -77,10 +77,12 @@ kubectl -n argocd get application olive -o jsonpath='{range .status.resources[*]
 
 **할 것:** `platform/root/values-<클러스터>.yaml` 에서 `frontHistory`, `frontInputVersion`, `frontForget` 을 본다. 값만 바꾸면 떠 있는 봇은 옛 값으로 돌므로, olive-prod.md 9절 켜기 4번의 봇 로그로 **떠 있는 봇의 값**도 본다. 켠 스위치마다 한 줄이 있고, 줄이 없으면 꺼짐(판 1)이다.
 
-**바로 볼 것:** 둘 다 "아니오"여야 한다.
+**바로 볼 것:** 첫째가 "예"면 켜지 않는다. 둘째가 "예"면 관리자에게 묻고 답을 받은 뒤에만 넘어간다.
 
 - **`frontHistory: true` 에 `frontInputVersion: 1` 인가.** 앞 대화와 입력 판에서는 이 조합만 안 된다.
-- **`frontForget: true` 인가("잊어 줘"를 켠 클러스터).** 그러면 멈추고 관리자에게 묻는다. 잊은 말로 만든 변경 묶음은 감독이 지우지만, 같은 세션의 다른 말로 만든 묶음에 옮겨진 내용은 PR로 나갈 수 있다(olive-prod.md 9.1).
+- **`frontForget: true` 인가("잊어 줘"를 켠 클러스터).** 묻기 전에 떠 있는 감독이 olive #313을 담은 판인지 본다. 감독 digest의 olive 커밋에서 `git grep -c peekForgottenBesideStrict <커밋> -- src/supervisor/frontdoor/candidates.ts` 가 줄을 내면 담은 것이다.
+  - **담지 않은 판이면 켜지 않는다.** 같은 세션의 다른 말로 만든 변경에 옮겨진 잊은 내용이 PR로 나갈 수 있다.
+  - **담은 판이면 이것을 함께 알린다:** 말 하나를 잊으면 그 세션에서 맡겨 아직 올라가지 않은 변경이 상관없는 것까지 모두 버려져, 다시 부탁해야 한다. 현관이 이미 다 받은 변경은 PR이 될 수 있다.
 
 **이상하면 할 것:** 앞 대화를 끄거나 판을 2로 올린 뒤 다시 온다(olive-prod.md 9절). **렌더와 CI는 금지 조합을 막지 않는다.** 판 1은 앞 대화를 인용 칸에 섞어, 본체가 옛말과 이번 말을 가르지 못한다.
 
