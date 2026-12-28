@@ -257,6 +257,29 @@ for e in review_tools pull_review_tools worker_executors; do grep " $e " <<<"$lo
 
 **이상하면 할 것:** 본체가 81로 끝나면 이 인자를 모르는 이미지다. 이 PR을 되돌린다. 리뷰가 `mismatch_version` 이면 받은 Claude Code의 판이, `request_forbidden` 이면 중계의 모델이 리뷰 이미지와 다르다(3.1의 3). 바로 고칠 수 없으면 4절의 끄기를 `reviewer` 만 한다. 작성은 그대로 둔다.
 
+### 3.5 확인 카드로 물을 보호 파일 켜기 [PR]
+
+**경고: 작성과 리뷰 실행기의 이미지보다 먼저 켜면 보통 부탁까지 모두 실패한다.** 켠 감독은 부탁마다 칸을 하나 더 싣는데, 그 칸을 모르는 작성 실행기는 모든 부탁을 `request_invalid` 로 끝낸다. 리뷰 실행기만 모르면 리뷰가 그렇게 끝나 PR이 나가지 않는다. 렌더와 CI는 이미지의 판을 보지 않는다.
+
+`cluster.olive.authorCardPaths: true` 면 `AGENTS.md` 나 `CLAUDE.md` 를 고친 변경이 버려지지 않고 관리자의 확인 카드로 간다. **켜는 것은 관리자가 따로 정한다.** 이 두 파일은 다음 작성과 리뷰의 규칙이 되고, 자체 리뷰는 변경이 부탁과 다른지 보지 않는다. 막는 것은 카드와 PR에서 사람이 보는 일이다.
+
+**할 것:** 한 번에 하나씩, 반영을 보고 다음으로 간다.
+
+1. **봇:** `frontPublication` 과 `frontApproval` 이 켜져 있고 떠 있는 봇이 그 값으로 떴다(olive-prod.md 9절 켜기 3번). 카드가 꺼져 있으면 렌더가 멈춘다. **게시가 꺼진 것은 렌더가 막지 않는다.** 그때는 카드도 PR도 없다. 봇 정책의 `deniedPaths` 에 이 파일들이 있으면 카드 없이 거절된다.
+2. **네 이미지 [PR]:** 작성, 리뷰, 감독, 본체를 olive #314가 든 같은 커밋으로 올린다(2.1, 3.2의 이미지 PR). 세션 판도 2.1처럼 함께 올린다. 스위치는 꺼 둔다. 작성과 리뷰의 파드가 새 digest로 떴는지까지 본다.
+3. **스위치는 마지막 [PR]:** `authorCardPaths: true` 만 바꾼다. 감독이 다시 뜬다. 병합 직전에 [직전 확인](#감독을-다시-띄우기-직전에)을 한다.
+
+```bash
+for t in author reviewer; do kubectl -n "olive-$t" get pods -o jsonpath='{range .items[*]}{.metadata.name}{range .spec.containers[*]} {.name}={.image}{end}{"\n"}{end}'; done
+logs="$(kubectl -n olive-control logs deploy/supervisor -c supervisor)"; grep -w card_paths <<<"$logs" | tail -1
+```
+
+**바로 볼 것:** 감독 로그에 `card_paths` 가 `mode=on` 으로 있다. 그다음 시험 저장소에 두 가지를 부탁한다. 보통 파일의 작은 변경은 전처럼 끝나고, `AGENTS.md` 를 고쳐 PR로 올려 달라는 부탁은 확인 카드가 뜬다.
+
+**이상하면 할 것:** 보통 부탁이 `request_invalid` 로 끝나면 바로 4.1.2로 끈다. 이미지가 앞 판이다.
+
+**미확인:** 어느 클러스터에서도 켜 보지 않았다. 올리브와 봇의 코드, 차트의 렌더로만 확인했다.
+
 ## 4. 끄기
 
 **리뷰를 켰으면 리뷰를 먼저 끄고, 반영된 것을 본 뒤 작성을 끈다.** 켤 때의 거꾸로다. 4.1에서 4.4까지를 `reviewer` 로 한 번, `author` 로 한 번 한다. 로그와 목록에서 볼 이름은 작성이 `executor/code_author/`, 리뷰가 `executor/pr_review/` 다.
@@ -283,7 +306,7 @@ for e in review_tools pull_review_tools worker_executors; do grep " $e " <<<"$lo
 
 작성을 끌 때는 건너뛴다. 작성에는 배정만 끄는 값이 없다.
 
-**할 것:** `cluster.olive.reviewerAssign: false`, `cluster.olive.pullReviewAssign: false` 만 바꾼다. 감독의 리뷰 환경만 빠지고 감독이 같은 이미지로 다시 뜬다. **`reviewer` 와 `pullReview` 는 지금 값 그대로 둔다.** 실행기와 등록 줄이 남아야 감독이 남은 리뷰의 끝을 확인한다. **자체 리뷰만 썼으면 `pullReview` 는 `false` 그대로다.** 여기서 `true` 로 바꾸면 실행기 파드까지 다시 뜬다.
+**할 것:** `cluster.olive.reviewerAssign: false`, `cluster.olive.pullReviewAssign: false` 만 바꾼다. `authorCardPaths` 를 켰으면 같은 PR에서 `false` 로 둔다(4.1.2). 켠 채면 렌더가 멈춘다. 감독의 리뷰 환경만 빠지고 감독이 같은 이미지로 다시 뜬다. **`reviewer` 와 `pullReview` 는 지금 값 그대로 둔다.** 실행기와 등록 줄이 남아야 감독이 남은 리뷰의 끝을 확인한다. **자체 리뷰만 썼으면 `pullReview` 는 `false` 그대로다.** 여기서 `true` 로 바꾸면 실행기 파드까지 다시 뜬다.
 
 **병합 직전:** 4.1의 배포가 끝난 뒤 [직전 확인](#감독을-다시-띄우기-직전에)을 한다. **실행기를 남겨 두어도 도는 리뷰는 감독이 다시 뜨면 실패로 끝난다.** 4.1에서 본 `대기 0` 으로 대신하지 않는다. 이미 도는 작업은 `대기` 에 세지 않는다.
 
@@ -304,6 +327,16 @@ done
 이 감독은 시작하지 않은 리뷰를 닫고(로그 `assign_held` 의 `review_off`, `pull_off`), 새 리뷰를 시작하지 않는다.
 
 **이상하면 할 것:** 렌더가 본체 도구의 값을 대며 멈추면 4.1이 끝나지 않은 것이다. 4.1부터 한다.
+
+### 4.1.2 확인 카드로 물을 보호 파일 끄기 [PR]
+
+**할 것:** `cluster.olive.authorCardPaths: false` 로 바꾼다. 감독이 다시 뜨므로 병합 직전에 [직전 확인](#감독을-다시-띄우기-직전에)을 한다. `reviewerAssign`, `author`, `frontApproval`, `frontDoor` 가운데 하나를 끄는 PR이면 거기에 함께 넣는다. 켠 채면 렌더가 멈추고 함께 끌 값을 말한다. 먼저 따로 끌 필요는 없다.
+
+- **이미 떠 있는 카드는 사라지지 않는다.** 감독은 이미 낸 후보를 거두지 않는다. 올리지 않을 카드에는 `취소` 로 답한다.
+- 켠 동안 맡긴 변경에 보호 파일이 있으면 끈 뒤에 거절된다. 필요하면 다시 부탁한다.
+- **이미지를 olive #314보다 앞 판으로 되돌릴 때는 이 값을 먼저 끄고,** 켠 동안 맡긴 부탁이 모두 끝난 뒤에 되돌린다. 앞 판의 감독은 남은 부탁의 결과를 `request_unreadable` 로 읽는다.
+
+**바로 볼 것:** 새로 뜬 감독의 로그에 `card_paths` 줄이 없다(3.5의 명령).
 
 ### 4.2 대기와 점유가 0인지 보기
 

@@ -721,6 +721,13 @@ diagnosis:
 #   bodyTools: 본체에게 변경을 맡기는 도구와 지시를 준다(본체 init의 다섯째 인자 author). 기본 false. root는 클러스터 값
 #     cluster.olive.authorBodyTools가 true일 때만 true를 넘긴다. enabled나 session.enabled가 꺼져 있으면 렌더가 멈춘다.
 #     함정: 실행기가 등록되기 전에 켜면 본체가 변경을 맡길 수 있다고 말하고 늘 거절당한다. 다섯째 인자를 모르는 본체 이미지는 81로 끝난다.
+#   cardPaths: 봇이 확인 카드로 물을 보호 파일을 고친 변경도 감독이 현관까지 낸다(감독 env OLIVE_CARD_PATHS, 어느 파일인지는 ukyi-app/olive README "보호 파일과 확인 카드").
+#     기본 false이고, 끄면 감독은 보호 파일을 고친 변경을 모두 거절한다. 여기를 켜면 올리브를 켠 모든 클러스터에 걸리므로 CI(tools/ci/olive.ts cardPathsTests)가 기본값을 본다.
+#     root는 클러스터 값 cluster.olive.authorCardPaths가 true일 때만 true를 넘긴다. reviewer.assign이나 frontDoor.approval이 꺼져 있으면 렌더가 멈춘다
+#     (templates/_helpers.tpl olive.author.cardPathsEnv). frontDoor.publication이 꺼진 것은 멈추지 않지만 그때는 카드도 PR도 없다.
+#     함정: 켠 감독은 작성의 부탁마다 칸을 하나 더 싣는다. 그 칸을 모르는 작성 실행기는 보호 파일과 상관없는 부탁까지 모두 request_invalid로 끝내고, 리뷰 실행기만 모르면
+#       리뷰가 그렇게 끝나 PR이 나가지 않는다. 두 이미지를 먼저 올린다. 이미지가 그 칸을 아는지는 렌더도 CI도 보지 않는다.
+#     함정: 꺼도 이미 낸 후보는 거두지 않는다. 켜고 끄는 차례는 docs/runbooks-public/olive-author.md 3.5절과 4.1.2절에 있다.
 #   limits: 작성 실행 한 번의 한도. 감독만 env OLIVE_AUTHOR_*로 받는다(templates/_helpers.tpl olive.author.supervisorEnv). 하나라도 비면 켠 렌더가 멈춘다.
 #     assignDeadlineMs: 배정부터 실행의 기한까지(밀리초). 넘기면 실행기가 결과를 버린다. 작성 프로그램의 단계 상한을 더한 2400000보다 커야 하고
 #       아니면 멈춘다. 작업자 자리가 하나라 이 시간까지 진단도 기다린다.
@@ -741,6 +748,7 @@ diagnosis:
 author:
   enabled: false
   bodyTools: false
+  cardPaths: false
   image:
     repository: ghcr.io/ukyi-app/olive-author
     digest: ""

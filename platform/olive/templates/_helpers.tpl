@@ -1246,6 +1246,22 @@ true
 {{- end }}
 
 {{/*
+감독의 확인 카드 env(values.yaml author.cardPaths). 받는 값: root. 끔이면 빈 결과다. 보호 파일을 고친 변경은 자체 리뷰를 지나고 봇의 확인 카드를 받아야 PR이 된다. 둘 가운데
+하나라도 꺼져 있으면 감독은 그 변경을 맡아 작업자 자리와 토큰을 쓰고, PR은 언제나 나가지 않는다. 작성이 켜져 있음은 리뷰의 배정이, 실제 현관은 olive.frontDoor.enabled가 본다.
+봇의 게시(frontDoor.publication)는 보지 않는다. 꺼지면 보호 파일과 상관없이 모든 변경이 나가지 않고, 여기서 묶으면 봇만 다시 띄워 게시를 급히 끄는 길에 감독의 재시작이 따라온다.
+*/}}
+{{- define "olive.author.cardPathsEnv" -}}
+{{- if .Values.author.cardPaths -}}
+{{- $assign := eq (include "olive.reviewer.assign" .) "true" -}}
+{{- if not (and $assign .Values.frontDoor.approval) -}}
+{{- fail (printf "author.cardPaths needs reviewer.assign and frontDoor.approval (got %v, %v): a change to a protected file opens a pull request only after the self review and the approval card. Turn author.cardPaths off together with either one" $assign .Values.frontDoor.approval) -}}
+{{- end -}}
+- name: OLIVE_CARD_PATHS
+  value: "on"
+{{- end -}}
+{{- end }}
+
+{{/*
 스위치 하나로 켜는 실행기 한 줄. 받는 값: root, id(values의 칸 이름), role. targets.yaml에 있으면 그 줄, 없으면 <id>-target.yaml의 줄이다. 하나가 아니면 렌더를 멈춘다.
 */}}
 {{- define "olive.switchedTarget" -}}
