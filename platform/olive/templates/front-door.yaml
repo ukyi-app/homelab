@@ -83,6 +83,9 @@ data:
   {{- /* Helm은 값 파일의 숫자를 float64로 읽는다. 그대로 찍으면 1.23e+09 꼴이 되어 봇이 기동을 거절한다. */}}
   FRONT_KNOWLEDGE_REPOSITORY_ID: {{ int64 .Values.frontDoor.knowledgeRepositoryId | quote }}
   {{- end }}
+  {{- if .Values.frontDoor.remember }}
+  FRONT_REMEMBER: "on"
+  {{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
