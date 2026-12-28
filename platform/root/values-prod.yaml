@@ -328,7 +328,7 @@ cluster:
     readerAssign: false
     readerRunTokens: ""
     readerBodyTools: false
-    memoKeep: "on"
+    memoKeep: "off"
     memoSearch: true
     memoBodyTools: true
     knowledgeSearch: false
