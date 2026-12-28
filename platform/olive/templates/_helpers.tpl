@@ -494,14 +494,16 @@ spiffe://olive.internal/ns/{{ .namespace }}/executor/{{ .id }}
   - namespace는 올리브 대상 ns가 아니다: 같으면 현관 규칙과 대상 규칙이 같은 ns를 함께 골라 승인이 갈린다.
   - 공개 키 둘과 v2 키 이름: 감독 v2 키는 지시 서명 키와 다른 새 키다(감독은 같은지 보지 않는다). 봇은 감독 키 자리에 자기 공개 키가
     오면 기동을 거절하므로 현관 키와 감독 v2 키가 같아도 멈춘다.
-봇 스위치(history·historyReplies·alertThreads·inputVersion·forget·reread)는 현관이 켬일 때만 켠다: 끈 렌더에는 스위치를 실을 ConfigMap이 없어 값만 켬으로 남는다.
+봇 스위치(history·historyReplies·alertThreads·inputVersion·forget·reread·baseLookup·publication·approval·pullLookup·review)는 현관이 켬일 때만 켠다: 끈 렌더에는 스위치를 실을 ConfigMap이 없어 값만 켬으로 남는다.
 historyReplies는 history와 함께만 켠다: 봇은 답 스위치만 켜면 아무것도 붙이지 않는다.
 reread는 history·forget과 함께만 켠다: 봇은 둘 가운데 하나라도 꺼진 채 켜면 기동을 거절한다.
+approval은 publication 없이도 받는다: 봇은 그 조합으로 뜨고, 게시만 끌 때 남은 카드를 닫는 모양이다.
+publication과 review가 기대는 봇 앱의 env는 이 차트에 없어 CI(tools/ci/olive.ts FRONT_SWITCH_APP_ENV)가 본다.
 */}}
 {{- define "olive.frontDoor.enabled" -}}
 {{- $fd := .Values.frontDoor -}}
-{{- if and (not $fd.live) (or $fd.history $fd.historyReplies $fd.forget $fd.reread (ne $fd.alertThreads "off") (ne (int $fd.inputVersion) 1)) -}}
-{{- fail "frontDoor.history, historyReplies, alertThreads, forget, reread and inputVersion 2 need frontDoor.live (the bot reads them from the olive-link-env ConfigMap)" -}}
+{{- if and (not $fd.live) (or $fd.history $fd.historyReplies $fd.forget $fd.reread $fd.baseLookup $fd.publication $fd.approval $fd.pullLookup $fd.review (ne $fd.alertThreads "off") (ne (int $fd.inputVersion) 1)) -}}
+{{- fail "frontDoor.history, historyReplies, alertThreads, forget, reread, baseLookup, publication, approval, pullLookup, review and inputVersion 2 need frontDoor.live (the bot reads them from the olive-link-env ConfigMap)" -}}
 {{- end -}}
 {{- if and $fd.historyReplies (not $fd.history) -}}
 {{- fail "frontDoor.historyReplies needs frontDoor.history (the bot attaches nothing when only the replies switch is on)" -}}

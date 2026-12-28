@@ -69,6 +69,7 @@ env:
   # 변경 PR 스위치(T19 H3). 꺼 둔다: 현관만 켠 단계라 GitHub에 쓰지 않는다. "true"·"false"만 받고 다른 값이면 봇이 기동하지 않는다.
   # 켤 때는 Infisical RUNTIME_POLICIES의 change 절(저장소 homelab-smoke 하나)과 쓰기 App 키, 열린 작업·리뷰 레인이 있어야 열린다.
   # 게시는 change 절의 writerAccepted(실제 신원 AC-P8 확인)가 true여야 하고, 결과마다 owner가 미리보기의 digest를 승인해야 한다.
+  # 함정: cluster.olive.frontPublication을 켠 클러스터가 하나라도 있으면 "true"여야 한다. 아니면 그 클러스터의 봇이 기동하지 않는다(CI olive-front-door가 본다).
   CHANGE_PR_ENABLED: "false"
   # 응답을 잃은 글을 ref 줄 없이도 찾는 스위치. "on"·"off"만 받고 다른 값이면 봇이 기동하지 않는다.
   # OLIVE_LINK가 켜진 봇만 읽는다. 이 스위치를 모르는 봇 이미지는 조용히 무시한다.
