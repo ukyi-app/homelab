@@ -48,7 +48,7 @@ authorBodyTools와 같은 까닭으로 나눈다.
 예산 reviewerRunTokens → limits.runTokens)과 본체(reviewerBodyTools → bodyTools)이고, 공개 PR 리뷰는 실행기의 프로필(pullReview → pulls.enabled), 배정(pullReviewAssign →
 pulls.assign, 예산 pullReviewRunTokens → pulls.limits.runTokens), 본체(pullReviewBodyTools → pulls.bodyTools)다. 전제는 templates/cluster-check.yaml이 본다.
 진단 메모와 지난 일 찾기(cluster.olive.memoKeep·memoSearch·memoBodyTools → memo.keep·search·bodyTools)는 켠 것만 넘긴다. 진단을 끈 뒤에도 메모를 지울 수 있게 진단의 켜짐과 따로 읽는다.
-감독의 지식 글 찾기(cluster.olive.knowledgeSearch → knowledge.search)도 켠 것만 넘긴다. 전제는 templates/cluster-check.yaml이 본다.
+지식 글 찾기(cluster.olive.knowledgeSearch·knowledgeBodyTools → knowledge.search·bodyTools)도 켠 것만 넘긴다. 켤 때 감독이 먼저라 나눈다. 전제는 templates/cluster-check.yaml이 본다.
 본체의 "기억해 둬" 안내(cluster.olive.rememberBodyTools → remember.bodyTools)도 켠 것만 넘긴다. 봇의 스위치(frontRemember)만 급히 끌 수 있게 나눈다. 전제는 templates/cluster-check.yaml이 본다.
 시작 알림의 목적(cluster.olive.replyStartSend·replyStartBody → replyStart.send·body)도 켠 것만 넘긴다. 감독만 먼저 끌 수 있게 나눈다.
 
@@ -258,9 +258,14 @@ spec:
           bodyTools: true
           {{- end }}
         {{- end }}
-        {{- if $olive.knowledgeSearch }}
+        {{- if or $olive.knowledgeSearch $olive.knowledgeBodyTools }}
         knowledge:
+          {{- if $olive.knowledgeSearch }}
           search: true
+          {{- end }}
+          {{- if $olive.knowledgeBodyTools }}
+          bodyTools: true
+          {{- end }}
         {{- end }}
         {{- if $olive.rememberBodyTools }}
         remember:
