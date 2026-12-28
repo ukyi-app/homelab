@@ -20,6 +20,8 @@ const MAY_KEEP = "  본체는 쓰던 계정을 이어 쓰거나, 계정을 바�
 const PICKED = "  본체에 직접 고른 계정은 기한 안에 새 대화가 열릴 때 쓰인다";
 const NOT_SWITCHING = "지금 감독은 직접 고른 계정을 기록만 하고 실행에는 반영하지 않는다";
 
+const NO_EXPIRY = "이 올리브는 만료일을 알려 주지 않는다";
+
 const json = (x: unknown): Resp => ({ stdout: JSON.stringify(x) });
 const line = (x: unknown): Resp => ({ stdout: `${JSON.stringify(x)}\n` });
 const owner = (kind: string, name: string, uid: string) => [{ apiVersion: "apps/v1", kind, name, uid, controller: true }];
@@ -223,6 +225,7 @@ describe("olive account 보기", () => {
       "역할 orchestrator: next=claude-work/subscription idle=none manual=none pick=none",
       `역할 diagnosis: next=claude-sub/subscription idle=none manual=used pick=claude-sub/subscription picked=2026-12-27 10:00 KST(${AT}) until=2026-12-28 10:00 KST(${UNTIL})`,
       "역할 pr_review: next=none idle=no_candidate manual=none pick=none",
+      NO_EXPIRY,
     ]);
   });
 
@@ -249,7 +252,82 @@ describe("olive account 보기", () => {
       "역할 isolated_reader: next=claude-work/subscription idle=none manual=none pick=none switching=false",
       "역할 code_author: next=claude-work/subscription idle=none manual=none pick=none switching=false",
       "역할 pr_review: next=none idle=no_candidate manual=none pick=none switching=false",
+      NO_EXPIRY,
     ]);
+  });
+
+  const DAY = 86_400_000;
+  const NEW_TOKEN = "claude-work의 새 토큰을 발급해 넣는다: docs/runbooks-public/olive-prod.md 4절(더한 계정은 14절)";
+  const expiring = (accounts: Record<string, unknown>[], o: Record<string, unknown> = {}) => line(accountsV2([seat("orchestrator", { next: ref("claude-work"), idle: null, switching: true })], { accounts, ...o }));
+  const known = (ms: number) => ({ tokenExpiry: { kind: "known", at: ms } });
+  const unknown = { tokenExpiry: { kind: "unknown" } };
+
+  test("토큰 만료: 날짜와 남은 날을 계정 줄 아래에 보이고, 30일부터 주의와 새 토큰을 넣는 길을 붙인다", async () => {
+    // AT은 2026-12-27 10:00 KST다. [만료, 계정 줄 아래의 글, 다음 행동]
+    const cases: [Record<string, unknown>, string | null, string | null][] = [
+      [{ tokenExpiry: null }, null, null],
+      [unknown, "  토큰 만료일을 모름", null],
+      [known(AT + 364 * DAY), "  토큰 만료일 2027-12-26(364일 남음)", null],
+      [known(AT + 30 * DAY + 1), "  토큰 만료일 2027-01-26(30일 남음)", null],
+      [known(AT + 30 * DAY), "  주의: 토큰 만료일이 가까움, 2027-01-26(30일 남음)", NEW_TOKEN],
+      [known(AT + 30 * DAY - 1), "  주의: 토큰 만료일이 가까움, 2027-01-26(29일 남음)", NEW_TOKEN],
+      // UTC로는 아직 12-27인 시각이다.
+      [known(Date.parse("2026-12-27T15:30:00Z")), "  주의: 토큰 만료일이 가까움, 2026-12-28(1일 미만 남음)", NEW_TOKEN],
+      [known(AT + 1), "  주의: 토큰 만료일이 가까움, 2026-12-27(1일 미만 남음)", NEW_TOKEN],
+      [known(AT), "  주의: 토큰 만료됨(2026-12-27)", NEW_TOKEN],
+      [known(AT - DAY), "  주의: 토큰 만료됨(2026-12-26)", NEW_TOKEN],
+    ];
+    for (const [row, text, next] of cases) {
+      for (const [args, words] of [[["list"], ["accounts"]], [["status", "claude-work"], ["account-status", "claude-work"]]] as const) {
+        const r = await run([...args], [...words], expiring([account(row)]));
+        expect(r.code).toBe(0);
+        expect(r.json.body.split("\n").slice(1, text === null ? 3 : 4)).toEqual(["claude-work(구독): 기록된 제한 없음", ...(text === null ? [] : [text]), "역할마다 다음 실행에 쓸 계정"]);
+        expect(r.json.next).toBe(next);
+        expect(r.json.body).not.toContain(NO_EXPIRY);
+      }
+    }
+  });
+
+  test("토큰 만료: 계정과 방식마다 따로 말하고, 다음 행동은 가장 이른 만료를 가리킨다", async () => {
+    const api = account({ method: "api_key", tokenExpiry: null });
+    const mixed = await run(["list"], ["accounts"], expiring([account(known(AT + 100 * DAY)), api, account({ account: "claude-sub", ...unknown })], { creditsEnabled: true }));
+    expect(mixed.json.body.split("\n").slice(0, 6)).toEqual([
+      "올리브 계정 2개",
+      "claude-work(구독): 기록된 제한 없음",
+      "  토큰 만료일 2027-04-06(100일 남음)",
+      "claude-work(API 크레딧): 기록된 제한 없음",
+      "claude-sub(구독): 기록된 제한 없음",
+      "  토큰 만료일을 모름",
+    ]);
+    expect(mixed.json.next).toBeNull();
+    expect(mixed.json.body).toContain(`lastSuccess=none tokenExpiry=2027-04-06 10:00 KST(${AT + 100 * DAY})\n`);
+    expect(mixed.json.body).toContain("계정 claude-work/api_key: registered=true enabled=true state=none cause=none seen=none recheck=none lastSuccess=none tokenExpiry=none\n");
+    expect(mixed.json.body).toContain("lastSuccess=none tokenExpiry=unknown\n");
+    const both = await run(["list"], ["accounts"], expiring([account({ account: "claude-sub", ...known(AT + 20 * DAY) }), account(known(AT + 10 * DAY))], { omitted: 1 }));
+    expect(both.json.next).toBe(NEW_TOKEN);
+  });
+
+  test("토큰 만료: 거절과 잠금의 다음 행동이 먼저다", async () => {
+    const waits = [{ seat: "diagnosis", cause: "access_policy", since: AT }];
+    const waiting = await run(["list"], ["accounts"], expiring([account({ waits, ...known(AT) })]));
+    expect(waiting.json.next).toStartWith("거절된 까닭(접근 정책)을 고친 뒤");
+    const locked = await run(["list"], ["accounts"], expiring([account({ state: "locked", ...known(AT) })]));
+    expect(locked.json.next).toStartWith("로그인 토큰을 고친 뒤 잠금을 푼다");
+  });
+
+  test("토큰 만료: 칸이 없는 올리브의 기본 화면은 그대로이고, 상세에만 알려 주지 않는다고 적는다", async () => {
+    const plain = async (row: Record<string, unknown>, flags: string[] = []) => (await runCli(["olive", "account", "list", "--apply", ...flags], [...supervisor(), rule([...ENTRY, "accounts"], expiring([account(row)]))])).stdout;
+    expect(await plain({})).not.toContain("만료");
+    expect(await plain({})).toBe(await plain({ tokenExpiry: null }));
+    expect(await plain({}, ["--verbose"])).toContain(NO_EXPIRY);
+    expect(await plain({ registered: false })).toBe(await plain({ registered: false, tokenExpiry: null }));
+    for (const row of [{ registered: false }, { method: "api_key" }]) expect(await plain(row, ["--verbose"])).not.toContain(NO_EXPIRY);
+  });
+
+  test("토큰 만료: 칸의 꼴이 틀리면 원문 없이 답으로 보지 않는다", async () => {
+    const r = await run(["list"], ["accounts"], expiring([account({ tokenExpiry: CANARY })]));
+    expect([r.code, r.json.error.message]).toEqual([1, "감독의 답을 받지 못했거나 알아볼 수 없다"]);
+    expect(r.stdout + r.stderr).not.toContain(CANARY);
   });
 
   test("v2: 역할이 모두 같으면 한 묶음이고, 모두 기록만 할 때만 감독 전체를 그렇게 말한다", async () => {
