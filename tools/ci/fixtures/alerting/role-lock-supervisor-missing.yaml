@@ -1,0 +1,12 @@
+# match: OliveRoleSlotStuck의 자물쇠 네임스페이스에 olive-control가 빠졌다
+# 감독의 네임스페이스만 잠겼을 때 정지 중인데도 운다.
+replace:
+  - from: |2
+                unless on () (
+                  kube_resourcequota{namespace="olive-control", resourcequota="olive-stop", resource="pods", type="hard"} == 0
+                  unless on (namespace, resourcequota) kube_resourcequota{resourcequota="olive-stop", resource!="pods", type="hard"}
+                  unless on (namespace, resourcequota) kube_resourcequota_labels{resourcequota="olive-stop", label_homelab_ukyi_app_olive_stop!="lock"}
+                )
+              for: 3m
+    to: |2
+              for: 3m

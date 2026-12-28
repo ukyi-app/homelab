@@ -2,7 +2,7 @@
 // 도구는 PATH에서 찾는다: vmalert-tool-prod(vmutils), amtool(alertmanager). 로컬은 mise install, CI는 ci.yaml이 깐다.
 import { basename, dirname, join } from "node:path";
 import { type Violation, ROOT, gitFiles, parseAll, readText, run } from "./lib";
-import { OLIVE_FAKE_MARK, OLIVE_TARGETS_FILE, readOliveTargets, targetList } from "./olive";
+import { OLIVE_FAKE_MARK, OLIVE_TARGETS_FILE, readOliveRows, readOliveTargets, targetList } from "./olive";
 
 const STACK = "platform/observability/stack";
 export const RULES = `${STACK}/vmalert/rules`;
@@ -57,6 +57,9 @@ const OLIVE_ACCOUNT_LINES: Record<string, { line: string; metrics: { field: stri
     metrics: ["picked", "expiring", "unknown"].map((field) => ({ field, name: `account_note_${field}`, tags: {} })),
   },
 };
+const OLIVE_VALUES_FILE = "platform/olive/values.yaml";
+// 자리 묶임의 문턱은 실행의 기한에 종료 확인과 정리의 여유를 더한 값 이상이어야 한다. 모자라면 정상 실행에 운다.
+const OLIVE_SLOT_MARGIN_S = 900;
 const OLIVE_LOCK_NAME = "olive-stop";
 const OLIVE_LOCK_OWNER_LABEL = "label_homelab_ukyi_app_olive_stop";
 const OLIVE_LOCK_OWNER_VALUE = "lock";
@@ -65,7 +68,7 @@ type Rule = { alert?: string; record?: string; expr?: string; labels?: Record<st
 type RuleFile = { groups?: { name: string; labels?: Record<string, string>; rules?: Rule[] }[] };
 type TestFile = { rule_files?: string[]; tests?: { alert_rule_test?: { alertname: string; exp_alerts?: unknown[] }[] }[] };
 type Matcher = { op: string; value: string };
-type VectorConfig = { transforms: Record<string, { type?: string; source?: string; inputs?: string[]; condition?: string; metrics?: { field?: string; name?: string; namespace?: string; tags?: Record<string, string> }[] }>; sinks: Record<string, { type?: string; inputs?: string[] }> };
+type VectorConfig = { transforms: Record<string, { type?: string; source?: string; inputs?: string[]; condition?: string; route?: Record<string, string>; metrics?: { field?: string; name?: string; namespace?: string; tags?: Record<string, string> }[] }>; sinks: Record<string, { type?: string; inputs?: string[] }> };
 
 // 연산자까지 읽는다. =~가 =로 바뀌면 값은 같아 보여도 실제 파드 이름에 맞지 않아 경보가 조용해진다.
 function selectors(expr: string, metric: string): Record<string, Matcher>[] {
@@ -75,7 +78,9 @@ const val = (m?: Matcher) => m?.value ?? "";
 const is = (m: Matcher | undefined, op: string, value: string) => m?.op === op && m.value === value;
 
 // 경보의 대상과 targets.yaml이 어긋나면 정지·꺼짐을 놓치거나 정지 대상이 아닌 파드로 거짓 경보가 난다.
-export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others: { file: string; text: string }[], vectorText: string): Violation[] {
+// rawRows: 작성·리뷰의 줄까지 합친 대상(readOliveRows). 작업자 경보만 이것을 본다. 그 역할을 켜기 전에 규칙이 먼저 있어야 해서다.
+// valuesText: 역할마다의 실행 기한(<대상 id>.limits.assignDeadlineMs)을 읽는 차트 값.
+export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others: { file: string; text: string }[], vectorText: string, rawRows: unknown, valuesText: string): Violation[] {
   const out: Violation[] = [];
   const bad = (message: string) => out.push({ rule: "olive-alert-targets", where: OLIVE_RULE_FILE, message });
   const same = (what: string, got: Set<string>, want: Set<string>) => {
@@ -126,25 +131,51 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
   same("OliveStopEngaged의 네임스페이스", new Set(locks.flatMap((l) => val(l.namespace).split("|"))), new Set(stoppable.map((t) => t.namespace)));
   for (const l of locks) if (l.namespace?.op !== "=~") bad("OliveStopEngaged의 네임스페이스는 =~로 맞춰야 한다");
 
-  // 작업자 경보가 보는 Deployment와 자물쇠 네임스페이스. 이름이 어긋나면 셋이 켠 클러스터에서도 조용하다.
-  const [sup, diag] = ["supervisor", "diagnosis"].map((id) => targets.find((t) => t.id === id) ?? { namespace: `(${id} 줄 없음)`, deployment: "" });
+  // 작업자 경보가 보는 Deployment, 역할, 자물쇠 네임스페이스. 이름이 어긋나면 켠 클러스터에서도 조용하다.
+  // 진단은 제 규칙 셋(OliveWorker*)이, 나머지 역할은 역할마다 괄호 하나인 규칙 셋(OliveRole*)이 본다.
+  const sup = targets.find((t) => t.id === "supervisor") ?? { namespace: "(supervisor 줄 없음)", deployment: "" };
+  const workers = targetList(rawRows).filter((t) => t.kind === "executor").map((t) => ({ ...t, role: String(t.role) }));
+  const [diagnosis, roleRows] = [workers.filter((t) => t.role === "diagnosis"), workers.filter((t) => t.role !== "diagnosis")];
+  if (diagnosis.length !== 1) bad(`역할 diagnosis의 실행기 줄이 ${diagnosis.length}개다(기대 1)`);
   const SPEC = "kube_deployment_spec_replicas";
   const READY = "kube_deployment_status_replicas_ready";
-  const workerSees: Record<string, string[]> = {
-    OliveWorkerSlotStuck: [`${SPEC} ${pair(diag)}`],
-    OliveWorkerDetached: [`${READY} ${pair(diag)}`],
-    OliveWorkerWatchMissing: [`${SPEC} ${pair(diag)}`, `${READY} ${pair(sup)}`],
+  // 진단의 나이(HELD)만 이름이 따로이고 target이 없다. 까닭은 vector.yaml의 olive_metrics 주석에 있다.
+  const [LINKED, HELD, ROLE_HELD] = ["olive_supervisor_worker_linked", "olive_supervisor_worker_held_seconds", "olive_supervisor_role_held_seconds"];
+  const workerAlerts: Record<string, { rows: typeof workers; on: string; metric: string; supervisor?: true }> = {
+    OliveWorkerSlotStuck: { rows: diagnosis, on: SPEC, metric: HELD },
+    OliveWorkerDetached: { rows: diagnosis, on: READY, metric: LINKED },
+    OliveWorkerWatchMissing: { rows: diagnosis, on: SPEC, metric: LINKED, supervisor: true },
+    OliveRoleSlotStuck: { rows: roleRows, on: SPEC, metric: ROLE_HELD },
+    OliveRoleDetached: { rows: roleRows, on: READY, metric: LINKED },
+    OliveRoleWatchMissing: { rows: roleRows, on: SPEC, metric: LINKED, supervisor: true },
   };
-  for (const [name, want] of Object.entries(workerSees)) {
+  for (const [name, { rows, on, metric, supervisor }] of Object.entries(workerAlerts)) {
     const e = expr(name);
-    const got = [SPEC, READY].flatMap((metric) => selectors(e, metric).map((s) => {
-      if (s.namespace?.op !== "=" || s.deployment?.op !== "=") bad(`${name}의 ${metric} 선택자는 네임스페이스와 Deployment를 =로 맞춰야 한다`);
-      return `${metric} ${val(s.namespace)}/${val(s.deployment)}`;
+    const want = [...rows.map((t) => `${on} ${pair(t)}`), ...(supervisor ? [`${READY} ${pair(sup)}`] : [])];
+    const got = [SPEC, READY].flatMap((m) => selectors(e, m).map((s) => {
+      if (s.namespace?.op !== "=" || s.deployment?.op !== "=") bad(`${name}의 ${m} 선택자는 네임스페이스와 Deployment를 =로 맞춰야 한다`);
+      return `${m} ${val(s.namespace)}/${val(s.deployment)}`;
     }));
     same(`${name}가 보는 Deployment`, new Set(got), new Set(want));
+    // 괄호마다 실행기 하나와 그 역할의 지표 하나가 이 차례로 온다. 짝이 바뀌면 다른 역할의 값으로 울고, 라벨을 빼면 모든 역할의 값을 섞는다.
+    if (metric !== HELD) {
+      const seen = selectors(e, metric);
+      const uses = [...e.matchAll(new RegExp(`\\b${metric}\\b`, "g"))].length;
+      if (uses !== seen.length || seen.some((s) => s.target?.op !== "=")) bad(`${name}가 읽는 ${metric}는 자리마다 target을 =로 맞춰야 한다`);
+      const pairs = selectors(e, on).map((s, i) => `${val(s.namespace)}의 역할 ${val(seen[i]?.target) || "(target 없음)"}`);
+      same(`${name}의 짝`, new Set(pairs), new Set(rows.map((t) => `${t.namespace}의 역할 ${t.role}`)));
+    }
     const lock = selectors(e, "kube_resourcequota").filter((l) => is(l.resource, "=", "pods"));
-    same(`${name}의 자물쇠 네임스페이스`, new Set(lock.flatMap((l) => val(l.namespace).split("|"))), new Set([sup.namespace, diag.namespace]));
-    for (const l of lock) if (l.namespace?.op !== "=~") bad(`${name}의 자물쇠 네임스페이스는 =~로 맞춰야 한다`);
+    same(`${name}의 자물쇠 네임스페이스`, new Set(lock.flatMap((l) => val(l.namespace).split("|"))), new Set([sup.namespace, ...rows.map((t) => t.namespace)]));
+    for (const l of lock) if (l.namespace?.op !== "=~" && !(l.namespace?.op === "=" && !val(l.namespace).includes("|"))) bad(`${name}의 자물쇠 네임스페이스는 =~로 맞춰야 한다`);
+  }
+  const values = parseAll(valuesText)[0] as Record<string, { limits?: { assignDeadlineMs?: number }; pulls?: { limits?: { assignDeadlineMs?: number } } } | undefined>;
+  for (const t of workers) {
+    const v = values[t.id];
+    const deadline = Math.max(...[v?.limits, ...(v?.pulls ? [v.pulls.limits] : [])].map((l) => Number(l?.assignDeadlineMs))) / 1000;
+    const [name, held] = t.role === "diagnosis" ? ["OliveWorkerSlotStuck", HELD] : ["OliveRoleSlotStuck", `${ROLE_HELD}\\{target="${t.role}"\\}`];
+    const limit = Number(new RegExp(`${held}\\[5m\\]\\)\\) > (\\d+)`).exec(expr(name))?.[1]);
+    if (!(limit >= deadline + OLIVE_SLOT_MARGIN_S)) bad(`${name}의 ${t.role} 문턱 ${limit}초는 실행의 기한 ${deadline}초(${OLIVE_VALUES_FILE})에 여유 ${OLIVE_SLOT_MARGIN_S}초를 더한 값 이상이어야 한다`);
   }
 
   // 가짜 자격 클러스터를 빼는 조건. 네임스페이스나 값이 어긋나면 시험 클러스터가 말을 걸 때마다 울고, 조건이 넓으면 운영까지 조용해진다.
@@ -160,22 +191,44 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
   for (const s of halted) if (s.namespace?.op !== "=" || s.deployment?.op !== "=") bad("OliveModelCheckUnknown의 정지 선택자는 네임스페이스와 Deployment를 =로 맞춰야 한다");
 
   // 규칙이 읽는 지표를 vector가 그 이름과 라벨로 만들고 vmsingle이 긁는 출구(prometheus_exporter)까지 이어야 한다. 어느 쪽이든 끊기면 그 경보가 조용해진다.
-  const made = new Map<string, { tags: Record<string, string>; from: string }>();
+  // 이름 하나를 여러 변환이 라벨만 달리해 낼 수 있다. 선택자마다 라벨이 모두 맞는 것을 고른다(없는 라벨은 빈 글과 같다).
+  const made = new Map<string, { tags: Record<string, string>; from: string }[]>();
   const { transforms, sinks } = parseAll(vectorText)[0] as VectorConfig;
   for (const [from, t] of Object.entries(transforms)) {
-    if (t.type === "log_to_metric") for (const m of t.metrics ?? []) made.set(`${m.namespace}_${m.name}`, { tags: m.tags ?? {}, from });
+    if (t.type === "log_to_metric") for (const m of t.metrics ?? []) made.set(`${m.namespace}_${m.name}`, [...(made.get(`${m.namespace}_${m.name}`) ?? []), { tags: m.tags ?? {}, from }]);
   }
   const exported = new Set(Object.values(sinks).filter((s) => s.type === "prometheus_exporter").flatMap((s) => s.inputs ?? []));
   for (const r of rules) {
     for (const metric of new Set([...(r.expr ?? "").matchAll(/\bolive_(?:supervisor|session)_[a-z_]+/g)].map((m) => m[0]))) {
-      const source = made.get(metric);
-      if (!source) {
+      const sources = made.get(metric);
+      if (!sources) {
         bad(`${r.alert}가 읽는 ${metric}를 ${VECTOR_FILE}가 내지 않는다`);
         continue;
       }
-      if (!exported.has(source.from)) bad(`${r.alert}가 읽는 ${metric}를 만드는 ${source.from}가 ${VECTOR_FILE}의 prometheus_exporter inputs에 없다`);
-      for (const s of selectors(r.expr ?? "", metric)) for (const [k, m] of Object.entries(s)) if (!is(m, "=", source.tags[k])) bad(`${r.alert}가 읽는 ${metric}의 라벨 ${k}가 ${VECTOR_FILE}와 다르다`);
+      const picks = selectors(r.expr ?? "", metric).map((s) => {
+        const fits = sources.filter(({ tags }) => Object.entries(s).every(([k, m]) => is(m, "=", tags[k] ?? "")));
+        if (fits.length === 0) for (const k of Object.keys(s)) bad(`${r.alert}가 읽는 ${metric}의 라벨 ${k}가 ${VECTOR_FILE}와 다르다`);
+        return fits;
+      });
+      for (const from of new Set((picks.length > 0 ? picks.flat() : sources).map((s) => s.from))) if (!exported.has(from)) bad(`${r.alert}가 읽는 ${metric}를 만드는 ${from}가 ${VECTOR_FILE}의 prometheus_exporter inputs에 없다`);
     }
+  }
+
+  // 작업자의 상태 줄. 한 역할이라도 식에서 빠지거나 다른 갈래로 가면 그 역할의 줄 없음이 거짓으로 울거나, 다른 역할의 값을 덮는다.
+  const lineOf = (name: string) => /parse_regex\(\.message, r'([^']*)'\)/.exec(transforms[name]?.source ?? "")?.[1] ?? "";
+  const roleLine = lineOf("olive_role_watch");
+  const named = /target=\(\?P<target>([^)]*)\)/.exec(roleLine);
+  same(`${VECTOR_FILE} olive_role_watch가 받는 역할`, new Set(named?.[1].split("|") ?? []), new Set(roleRows.map((t) => t.role)));
+  if (!lineOf("olive_watch").includes(" target=diagnosis ") || roleLine.replace(named?.[0] ?? "", () => "target=diagnosis") !== lineOf("olive_watch")) bad(`olive_watch와 olive_role_watch가 받는 줄의 꼴이 역할 말고도 다르다(${VECTOR_FILE})`);
+  // 입력이 다르면 줄이 앞에서 버려져, 식과 갈래가 맞아도 지표가 나오지 않는다.
+  for (const [name, input] of [["olive_watch", "fields"], ["olive_role_watch", "fields"], ["olive_role_split", "olive_role_watch"]]) if ((transforms[name]?.inputs ?? []).join() !== input) bad(`${name}의 inputs는 ${input} 하나여야 한다(${VECTOR_FILE})`);
+  const routes = transforms.olive_role_split?.route ?? {};
+  same(`${VECTOR_FILE} olive_role_split의 갈래`, new Set(Object.keys(routes)), new Set(roleRows.map((t) => t.role)));
+  for (const [role, condition] of Object.entries(routes)) if (condition !== `.target == "${role}"`) bad(`olive_role_split의 갈래 ${role}가 다른 줄을 고른다(${VECTOR_FILE})`);
+  for (const [role, input] of workers.map((t) => [t.role, t.role === "diagnosis" ? "olive_watch" : `olive_role_split.${t.role}`])) {
+    const got = Object.values(transforms).filter((t) => t.type === "log_to_metric" && t.inputs?.includes(input)).flatMap((t) => (t.inputs?.length === 1 ? t.metrics ?? [] : [])).map((m) => `${m.field} → ${m.namespace}_${m.name} ${JSON.stringify(m.tags ?? {})}`);
+    const want = [["linked", LINKED], ["held", role === "diagnosis" ? HELD : ROLE_HELD]].map(([field, metric]) => `${field} → ${metric} ${JSON.stringify(metric === HELD ? {} : { target: role })}`);
+    if (JSON.stringify(got.sort()) !== JSON.stringify(want.sort())) bad(`${input}에서 만드는 지표(${got.join(", ") || "없음"})가 정한 것(${want.join(", ")})과 다르다(${VECTOR_FILE})`);
   }
 
   // ci는 vector를 돌리지 못해 까닭의 목록을 여기서 글자로 대조한다. 줄에서 받는 이름과 지표를 내는 이름이 다르면 그 까닭은 울지 않거나 풀리지 않는다.
@@ -230,16 +283,18 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
   }
 
   // 올리브 경보는 자물쇠를 모두 같은 조건으로 봐야 한다. 하나만 넓으면 CLI가 자물쇠로 인정하지 않는 quota가 경보를 가리거나 정지로 알려진다.
-  for (const name of ["OliveDownWhileEnabled", "OlivePodsUpWhileStopped", "OliveStopEngaged", ...Object.keys(workerSees)]) {
+  for (const name of ["OliveDownWhileEnabled", "OlivePodsUpWhileStopped", "OliveStopEngaged", ...Object.keys(workerAlerts)]) {
     const e = expr(name);
-    if (!selectors(e, "kube_resourcequota").some((s) => is(s.resourcequota, "=", OLIVE_LOCK_NAME) && is(s.resource, "!=", "pods") && is(s.type, "=", "hard"))) bad(`${name}의 자물쇠 판정은 pods 밖의 hard 자원이 있는 quota를 빼야 한다`);
-    if (!selectors(e, "kube_resourcequota_labels").some((s) => is(s.resourcequota, "=", OLIVE_LOCK_NAME) && is(s[OLIVE_LOCK_OWNER_LABEL], "!=", OLIVE_LOCK_OWNER_VALUE))) bad(`${name}의 자물쇠 판정은 소유 라벨이 다른 quota를 빼야 한다`);
+    // 자물쇠를 두 번 보는 규칙은 두 곳 모두에 조건이 있어야 한다.
+    const locked = Math.max(1, selectors(e, "kube_resourcequota").filter((s) => is(s.resource, "=", "pods")).length);
+    if (locked !== selectors(e, "kube_resourcequota").filter((s) => is(s.resourcequota, "=", OLIVE_LOCK_NAME) && is(s.resource, "!=", "pods") && is(s.type, "=", "hard")).length) bad(`${name}의 자물쇠 판정은 pods 밖의 hard 자원이 있는 quota를 빼야 한다`);
+    if (locked !== selectors(e, "kube_resourcequota_labels").filter((s) => is(s.resourcequota, "=", OLIVE_LOCK_NAME) && is(s[OLIVE_LOCK_OWNER_LABEL], "!=", OLIVE_LOCK_OWNER_VALUE)).length) bad(`${name}의 자물쇠 판정은 소유 라벨이 다른 quota를 빼야 한다`);
   }
   return out;
 }
 
 // 음성 fixture: 실제 규칙 파일에 replace를, vector.yaml에 vector를 얹거나 other 규칙 파일을 더하면 # match:의 위반이 나야 한다.
-function checkOliveAlertFixtures(oliveText: string, rawTargets: unknown, vectorText: string): Violation[] {
+function checkOliveAlertFixtures(oliveText: string, rawTargets: unknown, vectorText: string, rawRows: unknown, valuesText: string): Violation[] {
   const out: Violation[] = [];
   const files = gitFiles(OLIVE_ALERT_FIXTURES);
   if (files.length === 0) out.push({ rule: "fixture", where: OLIVE_ALERT_FIXTURES, message: "음성 fixture가 없다" });
@@ -255,7 +310,7 @@ function checkOliveAlertFixtures(oliveText: string, rawTargets: unknown, vectorT
       if (!s.includes(r.from)) out.push({ rule: "fixture", where: f, message: `원본에 없는 문자열이다: ${r.from}` });
       return s.replace(r.from, () => r.to);
     }, text);
-    const got = checkOliveAlerts(mutate(oliveText, doc.replace), rawTargets, doc.other ? [{ file: f, text: doc.other }] : [], mutate(vectorText, doc.vector));
+    const got = checkOliveAlerts(mutate(oliveText, doc.replace), rawTargets, doc.other ? [{ file: f, text: doc.other }] : [], mutate(vectorText, doc.vector), rawRows, valuesText);
     if (!got.some((v) => v.message.includes(match))) out.push({ rule: "fixture", where: f, message: `기대한 위반이 나지 않았다(나온 것: ${got.map((v) => v.message).join(" / ") || "없음"})` });
   }
   return out;
@@ -345,8 +400,10 @@ export function checkAlerting(): Violation[] {
   const oliveText = OLIVE_RULE_FILES.map(readText).join("\n---\n");
   const vectorText = readText(VECTOR_FILE);
   const oliveTargets = readOliveTargets();
-  out.push(...checkOliveAlerts(oliveText, oliveTargets, ruleFiles.filter((f) => !OLIVE_RULE_FILES.includes(f)).map((f) => ({ file: f, text: readText(f) })), vectorText));
-  out.push(...checkOliveAlertFixtures(oliveText, oliveTargets, vectorText));
+  const oliveRows = readOliveRows();
+  const oliveValues = readText(OLIVE_VALUES_FILE);
+  out.push(...checkOliveAlerts(oliveText, oliveTargets, ruleFiles.filter((f) => !OLIVE_RULE_FILES.includes(f)).map((f) => ({ file: f, text: readText(f) })), vectorText, oliveRows, oliveValues));
+  out.push(...checkOliveAlertFixtures(oliveText, oliveTargets, vectorText, oliveRows, oliveValues));
 
   // 시험 파일의 rule_files는 그 파일 기준 상대 경로라 tests 폴더에서 돌린다.
   const vt = run(["vmalert-tool-prod", "unittest", ...testFiles.flatMap((f) => ["-files", basename(f)])], { cwd: join(ROOT, TESTS) });
@@ -380,6 +437,9 @@ export function checkAlerting(): Violation[] {
     [["alertname=OliveWorkerSlotStuck", "severity=warning", "olive_self=true"], "telegram"],
     [["alertname=OliveWorkerDetached", "severity=warning", "olive_self=true"], "telegram"],
     [["alertname=OliveWorkerWatchMissing", "severity=warning", "olive_self=true"], "telegram"],
+    [["alertname=OliveRoleSlotStuck", "severity=warning", "olive_self=true"], "telegram"],
+    [["alertname=OliveRoleDetached", "severity=warning", "olive_self=true"], "telegram"],
+    [["alertname=OliveRoleWatchMissing", "severity=warning", "olive_self=true"], "telegram"],
     [["alertname=OliveModelAuthFailed", "severity=warning", "olive_self=true"], "telegram"],
     [["alertname=OliveModelTokenRefused", "severity=warning", "olive_self=true"], "telegram"],
     [["alertname=OliveSessionStalled", "severity=warning", "olive_self=true"], "telegram"],
