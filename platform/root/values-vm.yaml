@@ -170,12 +170,12 @@ cluster:
       jobs: false
       frontDoor: false
     imageDigests:
-      olive: "sha256:5b37d53314bd303aa7d737db5a0f2b9b192b83bf333bfdf327cbfcac8b927f96"
-      body: "sha256:0c4df61ac2e0419e95e393113482d12560a188dc30377bbef737671a46be9fc4"
-      diagnosis: "sha256:ffb78a3eac78911cdb35ac7d48ffc9238ec379655add24128e9cd066fdc1c048"
+      olive: "sha256:483964bf9305ab45cd98f9144581057b4871701369e009644ccc1c62718ceae0"
+      body: "sha256:a8fd543dfa5ae53ba78f1269f6eee7f5b310b6e19503578683785232c368e868"
+      diagnosis: "sha256:9d5f1f4044aeba6a980b1b09a62255fb0b80eb8d5a2d1fb53e8cc95bd3361097"
     profileRevisions:
-      session: "session-27"
-      diagnosis: "diagnosis-10"
+      session: "session-29"
+      diagnosis: "diagnosis-12"
     roleImages:
       diagnosis:
         repository: docker.io/library/debian
@@ -193,7 +193,7 @@ cluster:
           FIXED_RESULT: '{"role":"diagnosis","outcome":"completed","summary":"T1 고정 시험 프로그램의 결과(모델 없음, D-118)","items":[],"refs":[]}'
         credentialEnv: CLAUDE_CODE_OAUTH_TOKEN
       isolated_reader:
-        revision: diagnosis-10
+        revision: diagnosis-12
         program: /bin/sh
         argv: ["-c", "printf '%s\\n' \"$FIXED_RESULT\""]
         cwd: /tmp
