@@ -260,7 +260,7 @@ cluster:
     accountRevision: "prod-2"
     extraAccounts: []
     accountOrders: {}
-    accountRecord: true
+    accountRecord: false
     accountSwitching: false
     test:
       jobs: false
