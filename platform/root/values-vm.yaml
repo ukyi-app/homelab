@@ -170,11 +170,11 @@ cluster:
       jobs: false
       frontDoor: false
     imageDigests:
-      olive: ""
-      body: ""
+      olive: "sha256:dd2fbbe64204b7c99584ef92e89ed5349363570b5b731b9c3527e95c4c7f6a57"
+      body: "sha256:fa6cbfa04ca905bf9a87fc6a1feaa4aa3ee127382b43fe6a289a5f30affc65d2"
       diagnosis: ""
     profileRevisions:
-      session: ""
+      session: "session-25"
       diagnosis: ""
     roleImages:
       diagnosis:
