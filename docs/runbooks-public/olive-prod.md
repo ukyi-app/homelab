@@ -549,6 +549,13 @@ kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m | grep -E 'olive_
 
 ## 4. 계정 Secret과 자격 판을 함께 바꾸기
 
+**먼저: 발급 기록 `TOKEN_ISSUE` 를 넣고 나서, 그 기록을 옮기는 변경이나 계정을 더하는 변경을 병합한다.** 감독의 ExternalSecret `olive-account-<별칭>` 은 토큰과 발급 기록을 함께 옮긴다. **기록이 없으면 토큰 동기화까지 멈추고 olive Application이 wave 1에서 멈춘다.** 떠 있는 감독은 Secret의 마지막 값으로 계속 돈다. 기록을 넣고 3번의 강제 동기화를 하면 풀린다.
+
+- **클러스터마다 따로 넣는다.** Infisical 프로젝트와 환경이 다르고 차트는 하나라, 한쪽만 넣고 병합하면 다른 쪽이 멈춘다. 명령은 2번의 "발급 기록 고치기"다.
+  - 운영(`homelab`/`prod`): 감독에 붙은 별칭마다(고정 계정과 `extraAccounts`) 그 토큰을 실제로 만든 시각.
+  - 시험 클러스터(`homelab-dev`/`dev`): 같은 별칭. 가짜 토큰에는 만든 시각이 없으니 지어낸 시각을 넣는다. 만료 안내를 보려면 335일보다 앞선 시각을 넣는다. 꺼져 있으면 켜기 전에 넣는다.
+- **기록을 옮기기 시작한 뒤에는 Infisical 내보내기를 새로 뜬다**([recovery-assets.md](recovery-assets.md)). 손 Secret 지도에 이 키가 더해져, 그 전 내보내기로는 [restore.md](restore.md) 3.1의 복구가 `missing` 으로 멈춘다.
+
 **경고: 감독이 떠 있는 동안 판을 바꾸면 감독이 다시 뜨고 진행 중 대화가 끊긴다(D-274).** 판 `supervisor.account.revision`은 감독 env `OLIVE_ACCOUNT_REVISION`이라, 그 값을 바꾸는 병합이 감독 파드를 다시 만든다. 관리자에게 미리 알리고 대화가 없는 때에 병합한다.
 
 - **진짜 토큰은 관리자가 직접 넣는다(아래 2번). 넣는 것이 사용 승인이다(D-252).** 운영 자격 결정은 0.1 셋째 줄이다.
@@ -558,8 +565,8 @@ kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m | grep -E 'olive_
 
 차례:
 
-1. **토큰 발급(관리자):** 올리브 전용 구독(D-09의 `claude-work`)으로 한다. 유효 1년이다. 발급한 날은 저장소 밖에 적어 둔다. 언제 바꿀지는 `docs/plans/2026-11-13-olive/accounts.md` 가 정한다.
-   - **그 별칭의 자리가 비어 있으면(처음 넣기)** 11.1의 2번 명령으로 발급과 넣기를 한 번에 하고 3번으로 간다. 토큰이 화면에 남지 않고, 넣은 시각도 그 명령이 알려 준다.
+1. **토큰 발급(관리자):** 올리브 전용 구독(D-09의 `claude-work`)으로 한다. 유효 1년이다. 만든 시각(초까지)은 저장소 밖에 적어 둔다. 2번의 발급 기록에 쓴다. 언제 바꿀지는 `docs/plans/2026-11-13-olive/accounts.md` 가 정한다.
+   - **그 별칭의 자리가 비어 있으면(처음 넣기)** 11.1의 2번 명령으로 발급과 넣기를 한 번에 하고 3번으로 간다. 토큰이 화면에 남지 않고, 넣은 시각도 그 명령이 알려 준다. 발급 기록도 그 명령이 적는다.
    - **자리에 값이 있으면(바꾸기)** 그 명령은 덮어쓰지 않고 13으로 멈춘다. `claude setup-token` 을 직접 띄우고 2번으로 넣는다. **주의: 이 길은 토큰을 터미널 화면에 찍는다.** 화면이 다른 창이나 기록에 남지 않는 터미널에서 하고, 넣은 뒤 스크롤을 지우고 닫는다.
 2. **토큰 넣기 [Infisical] (바꾸기만):** 값은 가려진 입력으로만 받는다. 꼴은 CLI의 토큰 꼴(`cli/src/core/input.ts` `TOKEN_FORM`)과 같게 본다.
 
@@ -584,6 +591,36 @@ EOF
 ```
 
 성공 모양: 마지막 줄 `토큰 넣음: <UTC 시각>`. 그 시각을 3번에 쓴다. 확인은 1.6(이름과 길이만).
+
+**이어서 발급 기록 고치기 [Infisical]:** 위 블록은 발급 기록을 고치지 않는다. 그대로 두면 옛 토큰의 시각이 남아 만료를 일찍 알린다. **토큰을 먼저, 기록을 나중에 넣는다.** 거꾸로 하다 멈추면 옛 토큰에 새 시각이 붙어 만료를 늦게 알린다. 토큰이 이미 있는 자리에 처음 기록을 넣을 때도 이 블록만 돌린다. **토큰이 없는 자리에는 쓰지 않는다:** `homelab olive token add` 가 남긴 끝나지 않은 발급의 표시를 지운다.
+
+```bash
+CLUSTER='<prod 또는 vm>' ALIAS=claude-olive bash -euo pipefail <<'EOF'
+die() { echo "$1. 적지 않았다"; exit 1; }
+case "$CLUSTER" in
+  prod) env=prod; pid="${HOMELAB_INFISICAL_PROJECT_ID:-}" ;;
+  vm) env=dev; pid="${HOMELAB_DEV_PROJECT_ID:-}" ;;
+  *) die "CLUSTER는 prod나 vm이다" ;;
+esac
+[[ "$pid" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ ]] || die "${CLUSTER}의 Infisical 프로젝트 ID가 없거나 꼴이 다르다"
+[[ "$ALIAS" =~ ^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$ ]] || die "별칭의 꼴이 다르다"
+mkdir -p ~/.infisical
+if [ -d ~/.infisical/secrets-backup ]; then chmod 0700 ~/.infisical/secrets-backup; find ~/.infisical/secrets-backup -type f -delete; fi
+mkdir -p ~/.infisical/secrets-backup && chmod 0500 ~/.infisical/secrets-backup
+if touch ~/.infisical/secrets-backup/.probe 2>/dev/null; then rm -f ~/.infisical/secrets-backup/.probe; die "백업 폴더가 쓰기 가능하다"; fi
+read -r -p '토큰을 만든 시각(UTC, 2001-02-03T04:05:06Z 꼴): ' issued </dev/tty
+now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+[[ "$issued" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || die "시각의 꼴이 다르다"
+[ "$(jq -rn --arg t "$issued" '$t | fromdateiso8601 | todateiso8601' 2>/dev/null)" = "$issued" ] || die "없는 날짜나 시각이다"
+[[ ! "$issued" > "$now" ]] || die "지금보다 뒤의 시각이다"
+printf 'TOKEN_ISSUE=stored issued=%s stored=%s\n' "$issued" "$now" \
+  | infisical secrets set --file /dev/stdin --env "$env" --projectId "$pid" --path "/bot-accounts/$ALIAS" --silent --type shared >/dev/null \
+  || { echo "적혔는지 모른다. 이 블록만 다시 돌린다"; exit 1; }
+echo "발급 기록 적음: $CLUSTER /bot-accounts/$ALIAS/TOKEN_ISSUE, 만든 시각 $issued"
+EOF
+```
+
+성공 모양: 마지막 줄 `발급 기록 적음: …`. 1.6에는 `TOKEN_ISSUE 길이 62` 로 나온다. 만든 시각을 정확히 모르면 확실히 그보다 앞선 시각을 넣는다(일찍 알리는 쪽으로 틀린다). 시각은 비밀이 아니지만 이 저장소와 PR에는 적지 않는다.
 3. **Secret 동기화 확인(M1 뒤에만, 읽기와 주석 쓰기):** 2절 블록 끝과 같은 꼴로 `kubectl -n olive-control annotate externalsecret olive-account-claude-olive force-sync="$(date +%s)" --overwrite` 뒤 `refreshTime`이 2번 시각 뒤이고 `SecretSynced`일 때까지 본다. M1 전이면 이 단계는 없다(M1 병합이 처음 동기화한다).
 4. **판 올림 PR [PR]:** 토큰을 바꾼 클러스터의 `platform/root/values-<클러스터>.yaml` `cluster.olive.accountRevision`을 새 판 이름으로(운영은 `values-prod.yaml`). 3번이 끝난 뒤에만 병합한다(감독이 새 판과 옛 Secret으로 뜨지 않게). 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. **토큰이 샜을 때는 기다리지 않고 6번대로 정지부터 한다.** 운영 첫 판은 따로 PR을 내지 않고 M1 PR(3.2)에 넣는다: 판 없이 올리브를 켜면 olive 렌더가 멈춘다. 운영 감독을 처음 켜기 전(3.6 4번 전)에 병합하면 이 PR로 인한 감독 재시작은 없다.
 5. **감독이 새 판을 읽었는지 확인(읽기):**
@@ -594,7 +631,7 @@ kubectl -n olive-control get pods
 logs="$(kubectl -n olive-control logs deploy/supervisor)"; grep -E 'assign_inputs' <<<"$logs" | tail -1
 ```
 
-M1 전이면 감독 Deployment가 아직 없어 첫 줄이 NotFound로 끝난다. 그때는 이 확인을 3.2 확인 뒤에 한다. 성공 모양: 첫 줄이 새 판 이름, 감독 파드가 병합 뒤 새로 떠 Running, `assign_inputs` 줄의 `accountRevision`이 `true`(판 값이 있다는 뜻이고 판 이름은 로그에 없다). 감독이 0이면 env만 보고, 파드 확인은 3.6 5번이다.
+M1 전이면 감독 Deployment가 아직 없어 첫 줄이 NotFound로 끝난다. 그때는 이 확인을 3.2 확인 뒤에 한다. 발급 기록은 감독 로그의 끝 `account_note` 줄이 `unknown=0` 이면 읽힌 것이다(그 줄을 내는 감독 이미지에서만 나온다). 성공 모양: 첫 줄이 새 판 이름, 감독 파드가 병합 뒤 새로 떠 Running, `assign_inputs` 줄의 `accountRevision`이 `true`(판 값이 있다는 뜻이고 판 이름은 로그에 없다). 감독이 0이면 env만 보고, 파드 확인은 3.6 5번이다.
 
 **이어서 새 세션이 열렸는지 본다(읽기).** 판만 바꾸는 PR은 감독 파드만 바꾼다. 새로 뜬 감독은 앞 세션의 끝을 확인하지 못해 그 실행을 `unknown_running`으로 두고, 정지시킨 뒤 새 세션을 연다(olive `src/ledger/restore.ts`의 `step3`, `src/supervisor/dispatch/session-loop.ts`의 `stopCause`). 명령은 5절 "병합한 뒤 확인"의 것이고, **감독이 새로 뜬 뒤의 줄만 센다.** 이 순서로 나온다:
 
