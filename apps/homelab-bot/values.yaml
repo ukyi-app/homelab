@@ -49,9 +49,11 @@ env:
   # 위 persistence.mountPath와 같아야 한다. 봇은 /var/lib/homelab-bot/ 밖이면 기동하지 않고, 이 env가 없으면 기억·원장을 끈다.
   # 원장이 열리지 않아도 Ready는 그대로다(경보·webhook 수신 유지). 기억 경로만 닫고 지표로 알린다(vmalert bot.yaml).
   MEMORY_LEDGER_DIR: "/var/lib/homelab-bot/ledger"
-  # 일일 브리핑 BRIEFING_TIME·BRIEFING_TIMEZONE은 두지 않는다(꺼짐, 올리브 D-194). 없으면 기동 때 예약을 끄고 남은 미발송 사본을 막는다.
-  # 켤 때는 둘을 함께 넣는다(예: "08:50"·"Asia/Seoul". 하나만이면 봇이 기동하지 않는다). 글은 정책 notificationChannel로 간다.
-  # 원장 env(MEMORY_LEDGER_DIR)가 없으면 켤 수 없다(기억 칸이 원장에 기댄다).
+  # 하루 글(그날 병합할 PR, 밤사이 경보, 구독 계정의 상태). 정책 notificationChannel로 가고, 전할 것이 없는 날은 글이 없다.
+  # 두 줄은 함께 두거나 함께 뺀다. 하나만 있으면 봇이 기동하지 않는다. 빼면 다음 기동 때 예약을 끄고 남은 미발송 사본을 막는다.
+  # 원장 env(MEMORY_LEDGER_DIR)가 없으면 봇이 기동하지 않는다. 이 파일은 두 클러스터가 함께 읽어 시험 클러스터의 봇도 자기 채널에 글을 낸다.
+  BRIEFING_TIME: "08:50"
+  BRIEFING_TIMEZONE: "Asia/Seoul"
   # PR 자동 리뷰 스위치 REVIEW_ENABLED는 두지 않는다(없으면 꺼짐). webhook은 서명 검사 뒤 기록만 하고 202로 버린다.
   # 대기 작업과 미게시 결과는 지우지 않고 다시 켜질 때까지 기다린다.
   # 켤 때는 "true"를 넣는다("true"·"false"만 받고 다른 값이면 봇이 기동하지 않는다). Infisical RUNTIME_POLICIES의 review 절
