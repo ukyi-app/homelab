@@ -1413,3 +1413,207 @@ tests:
         groupname: front-raw-store
         alertname: HomelabBotFrontRawUnreadable
         exp_alerts: []
+
+  # 접수한 말의 끝(rules/bot.yaml front-words 그룹). 표본은 1분마다다. 11분에 첫 한 건, 21분에 한 건 더, 31분에 하나가 늦은 답을 받고, 41분에 남은 하나도 받는다.
+  - name: HomelabBotFrontWordsUnanswered는 한 건부터 울고 건수가 바뀔 때마다 새 경보가 된다
+    interval: 1m
+    input_series:
+      - series: 'homelab_bot_front_words{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="unanswered"}'
+        values: "0x10 1x9 2x9 1x9 0x10"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: front-words
+        alertname: HomelabBotFrontWordsUnanswered
+        exp_alerts: []
+      - eval_time: 11m
+        groupname: front-words
+        alertname: HomelabBotFrontWordsUnanswered
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "1"
+            exp_annotations:
+              summary: "관리자의 말 1건에 답도 안내도 나가지 않았다"
+              description: "봇 로그의 front_word_unanswered에서 작업 ID(job)를 찾는다. 말의 내용은 로그에 없다. 어디서 멈췄는지 알려면 봇 DB의 front_input_jobs(job_id가 그 ID)에서 state·outcome을, front_output_jobs(input_job_id가 그 ID)에서 state·outcome·refusal을 본다. PR이나 리뷰의 결과 글만 나간 말과 아직 하고 있는 말도 여기 들므로 대화를 먼저 보고, 답이 없고 아직 필요하면 그 말을 다시 보낸다. 늦은 답이 나가거나 받은 지 26시간이 지나면 풀리므로 해소가 답했다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다. 같은 건수로 되풀이돼도 새 작업 ID가 있는지 본다."
+      - eval_time: 20m
+        groupname: front-words
+        alertname: HomelabBotFrontWordsUnanswered
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "1"
+            exp_annotations:
+              summary: "관리자의 말 1건에 답도 안내도 나가지 않았다"
+              description: "봇 로그의 front_word_unanswered에서 작업 ID(job)를 찾는다. 말의 내용은 로그에 없다. 어디서 멈췄는지 알려면 봇 DB의 front_input_jobs(job_id가 그 ID)에서 state·outcome을, front_output_jobs(input_job_id가 그 ID)에서 state·outcome·refusal을 본다. PR이나 리뷰의 결과 글만 나간 말과 아직 하고 있는 말도 여기 들므로 대화를 먼저 보고, 답이 없고 아직 필요하면 그 말을 다시 보낸다. 늦은 답이 나가거나 받은 지 26시간이 지나면 풀리므로 해소가 답했다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다. 같은 건수로 되풀이돼도 새 작업 ID가 있는지 본다."
+      - eval_time: 21m
+        groupname: front-words
+        alertname: HomelabBotFrontWordsUnanswered
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "2"
+            exp_annotations:
+              summary: "관리자의 말 2건에 답도 안내도 나가지 않았다"
+              description: "봇 로그의 front_word_unanswered에서 작업 ID(job)를 찾는다. 말의 내용은 로그에 없다. 어디서 멈췄는지 알려면 봇 DB의 front_input_jobs(job_id가 그 ID)에서 state·outcome을, front_output_jobs(input_job_id가 그 ID)에서 state·outcome·refusal을 본다. PR이나 리뷰의 결과 글만 나간 말과 아직 하고 있는 말도 여기 들므로 대화를 먼저 보고, 답이 없고 아직 필요하면 그 말을 다시 보낸다. 늦은 답이 나가거나 받은 지 26시간이 지나면 풀리므로 해소가 답했다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다. 같은 건수로 되풀이돼도 새 작업 ID가 있는지 본다."
+      - eval_time: 31m
+        groupname: front-words
+        alertname: HomelabBotFrontWordsUnanswered
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "1"
+            exp_annotations:
+              summary: "관리자의 말 1건에 답도 안내도 나가지 않았다"
+              description: "봇 로그의 front_word_unanswered에서 작업 ID(job)를 찾는다. 말의 내용은 로그에 없다. 어디서 멈췄는지 알려면 봇 DB의 front_input_jobs(job_id가 그 ID)에서 state·outcome을, front_output_jobs(input_job_id가 그 ID)에서 state·outcome·refusal을 본다. PR이나 리뷰의 결과 글만 나간 말과 아직 하고 있는 말도 여기 들므로 대화를 먼저 보고, 답이 없고 아직 필요하면 그 말을 다시 보낸다. 늦은 답이 나가거나 받은 지 26시간이 지나면 풀리므로 해소가 답했다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다. 같은 건수로 되풀이돼도 새 작업 ID가 있는지 본다."
+      - eval_time: 41m
+        groupname: front-words
+        alertname: HomelabBotFrontWordsUnanswered
+        exp_alerts: []
+
+  # 10분까지 1, 11분부터 9분 동안 지표가 없다가 20분에 같은 1로 돌아온다. 17분은 순간 조회가 마지막 표본을 쓰는 5분을 넘긴 때다.
+  - name: HomelabBotFrontWordsUnanswered는 봇이 다시 뜨며 지표가 비어도 이어서 운다
+    interval: 1m
+    input_series:
+      - series: 'homelab_bot_front_words{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="unanswered"}'
+        values: "1x10 _x9 1x10"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: front-words
+        alertname: HomelabBotFrontWordsUnanswered
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "1"
+            exp_annotations:
+              summary: "관리자의 말 1건에 답도 안내도 나가지 않았다"
+              description: "봇 로그의 front_word_unanswered에서 작업 ID(job)를 찾는다. 말의 내용은 로그에 없다. 어디서 멈췄는지 알려면 봇 DB의 front_input_jobs(job_id가 그 ID)에서 state·outcome을, front_output_jobs(input_job_id가 그 ID)에서 state·outcome·refusal을 본다. PR이나 리뷰의 결과 글만 나간 말과 아직 하고 있는 말도 여기 들므로 대화를 먼저 보고, 답이 없고 아직 필요하면 그 말을 다시 보낸다. 늦은 답이 나가거나 받은 지 26시간이 지나면 풀리므로 해소가 답했다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다. 같은 건수로 되풀이돼도 새 작업 ID가 있는지 본다."
+      - eval_time: 17m
+        groupname: front-words
+        alertname: HomelabBotFrontWordsUnanswered
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "1"
+            exp_annotations:
+              summary: "관리자의 말 1건에 답도 안내도 나가지 않았다"
+              description: "봇 로그의 front_word_unanswered에서 작업 ID(job)를 찾는다. 말의 내용은 로그에 없다. 어디서 멈췄는지 알려면 봇 DB의 front_input_jobs(job_id가 그 ID)에서 state·outcome을, front_output_jobs(input_job_id가 그 ID)에서 state·outcome·refusal을 본다. PR이나 리뷰의 결과 글만 나간 말과 아직 하고 있는 말도 여기 들므로 대화를 먼저 보고, 답이 없고 아직 필요하면 그 말을 다시 보낸다. 늦은 답이 나가거나 받은 지 26시간이 지나면 풀리므로 해소가 답했다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다. 같은 건수로 되풀이돼도 새 작업 ID가 있는지 본다."
+      - eval_time: 21m
+        groupname: front-words
+        alertname: HomelabBotFrontWordsUnanswered
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "1"
+            exp_annotations:
+              summary: "관리자의 말 1건에 답도 안내도 나가지 않았다"
+              description: "봇 로그의 front_word_unanswered에서 작업 ID(job)를 찾는다. 말의 내용은 로그에 없다. 어디서 멈췄는지 알려면 봇 DB의 front_input_jobs(job_id가 그 ID)에서 state·outcome을, front_output_jobs(input_job_id가 그 ID)에서 state·outcome·refusal을 본다. PR이나 리뷰의 결과 글만 나간 말과 아직 하고 있는 말도 여기 들므로 대화를 먼저 보고, 답이 없고 아직 필요하면 그 말을 다시 보낸다. 늦은 답이 나가거나 받은 지 26시간이 지나면 풀리므로 해소가 답했다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다. 같은 건수로 되풀이돼도 새 작업 ID가 있는지 본다."
+
+  # 링크를 끄면 지표가 돌아오지 않는다. 마지막 표본(10분)에서 15분이 지나면 풀린다.
+  - name: HomelabBotFrontWordsUnanswered는 지표가 사라진 채면 풀린다
+    interval: 1m
+    input_series:
+      - series: 'homelab_bot_front_words{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="unanswered"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: front-words
+        alertname: HomelabBotFrontWordsUnanswered
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "1"
+            exp_annotations:
+              summary: "관리자의 말 1건에 답도 안내도 나가지 않았다"
+              description: "봇 로그의 front_word_unanswered에서 작업 ID(job)를 찾는다. 말의 내용은 로그에 없다. 어디서 멈췄는지 알려면 봇 DB의 front_input_jobs(job_id가 그 ID)에서 state·outcome을, front_output_jobs(input_job_id가 그 ID)에서 state·outcome·refusal을 본다. PR이나 리뷰의 결과 글만 나간 말과 아직 하고 있는 말도 여기 들므로 대화를 먼저 보고, 답이 없고 아직 필요하면 그 말을 다시 보낸다. 늦은 답이 나가거나 받은 지 26시간이 지나면 풀리므로 해소가 답했다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다. 같은 건수로 되풀이돼도 새 작업 ID가 있는지 본다."
+      - eval_time: 27m
+        groupname: front-words
+        alertname: HomelabBotFrontWordsUnanswered
+        exp_alerts: []
+
+  - name: HomelabBotFrontWordsUnanswered는 unknown과 다른 갈래만 많으면 울지 않는다
+    interval: 1m
+    input_series:
+      - series: 'homelab_bot_front_words{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="unanswered"}'
+        values: "0x30"
+      - series: 'homelab_bot_front_words{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="unknown"}'
+        values: "40x30"
+      - series: 'homelab_bot_front_words{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="answered"}'
+        values: "12x30"
+      - series: 'homelab_bot_front_words{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="notice"}'
+        values: "3x30"
+      - series: 'homelab_bot_front_words{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="cancelled"}'
+        values: "2x30"
+      - series: 'homelab_bot_front_words{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="forgotten"}'
+        values: "1x30"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: front-words
+        alertname: HomelabBotFrontWordsUnanswered
+        exp_alerts: []
+
+  # 11분부터 세지 못한다. 39분은 아직 30분이 안 됐고, 순간 조회가 마지막 표본을 5분 더 쓰므로 47분을 본다. 21분에 감독과 끊겨 링크 값이 0이 돼도 이어서 센다.
+  - name: HomelabBotFrontWordsUncounted는 링크를 켠 봇이 30분 넘게 세지 못하면 운다
+    interval: 1m
+    input_series:
+      - series: 'homelab_bot_olive_link_agreed{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot"}'
+        values: "1x20 0x40"
+      - series: 'homelab_bot_front_words{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="unanswered"}'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 39m
+        groupname: front-words
+        alertname: HomelabBotFrontWordsUncounted
+        exp_alerts: []
+      - eval_time: 47m
+        groupname: front-words
+        alertname: HomelabBotFrontWordsUncounted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: bot-slot
+              instance: homelab-bot-metrics
+              namespace: app-homelab-bot
+            exp_annotations:
+              summary: 봇이 관리자의 말이 어떻게 끝났는지를 30분 넘게 세지 못했다. 잃은 말이 있어도 알리지 못한다
+              description: "봇 로그의 front_words_failed에서 오류를 보고 봇 DB의 상태를 본다. 그 로그가 없으면 떠 있는 봇 이미지가 homelab_bot_front_words를 내는 판인지 본다. 다시 세기 시작하면 받은 지 26시간이 안 된 말은 그때 HomelabBotFrontWordsUnanswered로 알린다."
+
+  - name: HomelabBotFrontWordsUncounted는 30분 안에 다시 세면 울지 않는다
+    interval: 1m
+    input_series:
+      - series: 'homelab_bot_olive_link_agreed{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot"}'
+        values: "1x60"
+      - series: 'homelab_bot_front_words{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="unanswered"}'
+        values: "0x10 _x20 0x30"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: front-words
+        alertname: HomelabBotFrontWordsUncounted
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: front-words
+        alertname: HomelabBotFrontWordsUncounted
+        exp_alerts: []
+
+  # 링크를 끈 봇은 두 지표를 모두 내지 않는다. 다른 봇 지표만 있을 때 조용해야 한다(absent()를 쓰면 여기서 운다).
+  - name: front-words 경보는 링크가 꺼진 클러스터에서 울지 않는다
+    interval: 1m
+    input_series:
+      - series: 'homelab_bot_gateway_connected{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot"}'
+        values: "1x60"
+    alert_rule_test:
+      - eval_time: 60m
+        groupname: front-words
+        alertname: HomelabBotFrontWordsUnanswered
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: front-words
+        alertname: HomelabBotFrontWordsUncounted
+        exp_alerts: []
