@@ -9305,6 +9305,15 @@ function frontSwitchTests(base: OliveInput): string[] {
     if (r.ok || !r.out.includes(want)) bad.push(`root 거절 ${name}: 렌더가 "${want}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 300)}`);
   }
 
+  // 앞말과 잊기만 켠 값에서 다시 읽기는 꺼진 채다. 모두 끈 값과 모두 켠 값만 보면, root가 다시 읽기 대신 그 둘을 보고 넘겨도 드러나지 않는다.
+  for (const c of ["prod", "vm"]) {
+    const vfile = join(dir, `root-${c}-reread-off.yaml`);
+    writeFileSync(vfile, "cluster:\n  olive: { frontHistory: true, frontForget: true, frontReread: false }\n");
+    const r = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, vfile]);
+    const passed = r.ok && /^\s*forget: true$/m.test(r.out) && !/^\s*reread:/m.test(r.out);
+    if (!passed) bad.push(`root 다시 읽기만 끔 ${c}: ${r.ok ? "olive Application이 forget을 넘기지 않거나 reread를 넘긴다" : r.out.trim().slice(0, 300)}`);
+  }
+
   // 값 파일에 판이 없으면 판 1이다. root가 넘기는 값이 없어야 차트 기본값(끔)이 남는다.
   for (const c of ["prod", "vm"]) {
     const text = readText(`platform/root/values-${c}.yaml`);
