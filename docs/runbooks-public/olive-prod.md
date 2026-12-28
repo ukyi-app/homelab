@@ -615,7 +615,7 @@ masked='^hidden$|(glpat|sk)-[a-z0-9-]{16}|(xox[abeoprs]|xapp|tskey)-[a-z0-9-]{8}
 # 함정: 여러 줄로 붙은 토큰은 read가 첫 줄만 가져가고, 남은 줄은 블록이 끝난 뒤 셸에 찍힌다. 그래서 표시를 끈 채 읽어 버린다
 drain() { while IFS= read -rs -n 999 -t 1 _ </dev/tty; do :; done; }
 saved="$(stty -g </dev/tty)" || die "터미널에서 돌린다"
-trap 'drain; stty "$saved" </dev/tty' EXIT
+trap 'trap "" INT; drain; stty "$saved" </dev/tty' EXIT
 stty -echo </dev/tty
 IFS= read -rs -p '토큰을 만든 시각(UTC, 2001-02-03T04:05:06Z 꼴, 화면에 보이지 않음): ' issued </dev/tty || issued=''
 echo; drain
