@@ -294,14 +294,14 @@ describe("stop on", () => {
     };
     const gone = run("absent");
     expect([gone.status, gone.label]).toEqual(["done", "정지 완료(노드 확인)"]);
-    expect(gone.headline).toStartWith("정지 완료(노드 확인): 현관 원장 정지, 자물쇠 5/5곳 걸림");
+    expect(gone.headline).toStartWith("정지 완료(노드 확인): 현관 원장 정지, 자물쇠 7/7곳 걸림");
     const denied = () => {
       throw new Error("pods: denied");
     };
     // 노드의 폴더 목록에서 빠졌거나 전체 파드 목록을 읽지 못해도 내리기 전에 본 UID는 직접 읽는다.
     for (const left of [run("populated"), run("populated", [OTHER]), run("populated", [mine, OTHER], denied)]) {
       expect([left.status, EXIT[left.status], left.label]).toEqual(["waiting", 3, "종료 대기"]);
-      expect(left.headline).toStartWith("차단됨, 종료 대기: 노드에 프로세스가 남은 파드 1개. 현관 원장 정지, 자물쇠 5/5곳 걸림");
+      expect(left.headline).toStartWith("차단됨, 종료 대기: 노드에 프로세스가 남은 파드 1개. 현관 원장 정지, 자물쇠 7/7곳 걸림");
       expect(left.lines).toContain(`노드: n에 프로세스가 남아 있다. 올리브 파드 UID ${mine}`);
       expect(left.next).toStartWith("잠시 뒤 노드에서 다시: homelab olive stop verify");
     }
