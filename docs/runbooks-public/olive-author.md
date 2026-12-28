@@ -79,12 +79,12 @@ kubectl -n argocd get application olive -o jsonpath='{range .status.resources[*]
 
 ```bash
 kubectl config current-context
-logs="$(kubectl -n app-homelab-bot logs deploy/homelab-bot)"
-grep -E '"event":"(olive_link|front_input_version|front_history_mode|front_forget_mode)"' <<<"$logs"
+logs="$(kubectl -n app-homelab-bot logs deploy/homelab-bot)" &&
+  grep -E '"event":"(olive_link|front_input_version|front_history_mode|front_forget_mode|task_gate)"' <<<"$logs"
 ```
 
-- **`olive_link` 줄이 없으면 확인하지 못한 것이니 멈춘다.** 봇이 뜰 때 늘 한 번 내는 줄이라, 없으면 기동 로그가 남아 있지 않다.
-- 그 줄이 있으면 켠 스위치마다 한 줄이 있고, 줄이 없는 것은 꺼짐(판 1)이다. "잊어 줘"는 `front_forget_mode` 의 `mode` on이다.
+- **`olive_link` 줄과 그 뒤의 `task_gate` 줄 가운데 하나라도 없으면 확인하지 못한 것이니 멈춘다.** 봇은 뜰 때 이 둘을 늘 한 번씩 내고, 켠 스위치의 줄은 그 사이에 낸다.
+- 둘 다 있으면 켠 스위치마다 사이에 한 줄이 있고, 줄이 없는 것은 꺼짐(판 1)이다. "잊어 줘"는 `front_forget_mode` 의 `mode` on이다.
 - **로그가 값과 다르면 멈춘다.** 봇이 옛 값으로 떠 있는 것이다.
 
 **바로 볼 것:** 첫째가 "예"면 켜지 않는다. 둘째가 "예"면 관리자에게 묻고 답을 받은 뒤에만 넘어간다.
