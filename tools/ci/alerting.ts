@@ -139,14 +139,13 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
   if (diagnosis.length !== 1) bad(`역할 diagnosis의 실행기 줄이 ${diagnosis.length}개다(기대 1)`);
   const SPEC = "kube_deployment_spec_replicas";
   const READY = "kube_deployment_status_replicas_ready";
-  const [LINKED, HELD] = ["olive_supervisor_worker_linked", "olive_supervisor_worker_held_seconds"];
-  // 진단의 나이에는 target이 없다(vector.yaml olive_metrics).
-  const targetOf = (metric: string, role: string) => (metric === HELD && role === "diagnosis" ? "" : role);
+  // 진단의 나이(HELD)만 이름이 따로이고 target이 없다. 까닭은 vector.yaml의 olive_metrics 주석에 있다.
+  const [LINKED, HELD, ROLE_HELD] = ["olive_supervisor_worker_linked", "olive_supervisor_worker_held_seconds", "olive_supervisor_role_held_seconds"];
   const workerAlerts: Record<string, { rows: typeof workers; on: string; metric: string; supervisor?: true }> = {
     OliveWorkerSlotStuck: { rows: diagnosis, on: SPEC, metric: HELD },
     OliveWorkerDetached: { rows: diagnosis, on: READY, metric: LINKED },
     OliveWorkerWatchMissing: { rows: diagnosis, on: SPEC, metric: LINKED, supervisor: true },
-    OliveRoleSlotStuck: { rows: roleRows, on: SPEC, metric: HELD },
+    OliveRoleSlotStuck: { rows: roleRows, on: SPEC, metric: ROLE_HELD },
     OliveRoleDetached: { rows: roleRows, on: READY, metric: LINKED },
     OliveRoleWatchMissing: { rows: roleRows, on: SPEC, metric: LINKED, supervisor: true },
   };
@@ -159,11 +158,13 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
     }));
     same(`${name}가 보는 Deployment`, new Set(got), new Set(want));
     // 괄호마다 실행기 하나와 그 역할의 지표 하나가 이 차례로 온다. 짝이 바뀌면 다른 역할의 값으로 울고, 라벨을 빼면 모든 역할의 값을 섞는다.
-    const seen = selectors(e, metric);
-    const uses = [...e.matchAll(new RegExp(`\\b${metric}\\b`, "g"))].length;
-    if (uses !== seen.length || seen.some((s) => s.target?.op !== "=")) bad(`${name}가 읽는 ${metric}는 자리마다 target을 =로 맞춰야 한다`);
-    const pairs = selectors(e, on).map((s, i) => `${val(s.namespace)}의 역할 ${val(seen[i]?.target) || "(target 없음)"}`);
-    same(`${name}의 짝`, new Set(pairs), new Set(rows.map((t) => `${t.namespace}의 역할 ${targetOf(metric, t.role) || "(target 없음)"}`)));
+    if (metric !== HELD) {
+      const seen = selectors(e, metric);
+      const uses = [...e.matchAll(new RegExp(`\\b${metric}\\b`, "g"))].length;
+      if (uses !== seen.length || seen.some((s) => s.target?.op !== "=")) bad(`${name}가 읽는 ${metric}는 자리마다 target을 =로 맞춰야 한다`);
+      const pairs = selectors(e, on).map((s, i) => `${val(s.namespace)}의 역할 ${val(seen[i]?.target) || "(target 없음)"}`);
+      same(`${name}의 짝`, new Set(pairs), new Set(rows.map((t) => `${t.namespace}의 역할 ${t.role}`)));
+    }
     const lock = selectors(e, "kube_resourcequota").filter((l) => is(l.resource, "=", "pods"));
     same(`${name}의 자물쇠 네임스페이스`, new Set(lock.flatMap((l) => val(l.namespace).split("|"))), new Set([sup.namespace, ...rows.map((t) => t.namespace)]));
     for (const l of lock) if (l.namespace?.op !== "=~" && !(l.namespace?.op === "=" && !val(l.namespace).includes("|"))) bad(`${name}의 자물쇠 네임스페이스는 =~로 맞춰야 한다`);
@@ -172,8 +173,8 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
   for (const t of workers) {
     const v = values[t.id];
     const deadline = Math.max(...[v?.limits, ...(v?.pulls ? [v.pulls.limits] : [])].map((l) => Number(l?.assignDeadlineMs))) / 1000;
-    const name = t.role === "diagnosis" ? "OliveWorkerSlotStuck" : "OliveRoleSlotStuck";
-    const limit = Number(new RegExp(`${HELD}\\{target="${targetOf(HELD, t.role)}"\\}\\[5m\\]\\)\\) > (\\d+)`).exec(expr(name))?.[1]);
+    const [name, held] = t.role === "diagnosis" ? ["OliveWorkerSlotStuck", HELD] : ["OliveRoleSlotStuck", `${ROLE_HELD}\\{target="${t.role}"\\}`];
+    const limit = Number(new RegExp(`${held}\\[5m\\]\\)\\) > (\\d+)`).exec(expr(name))?.[1]);
     if (!(limit >= deadline + OLIVE_SLOT_MARGIN_S)) bad(`${name}의 ${t.role} 문턱 ${limit}초는 실행의 기한 ${deadline}초(${OLIVE_VALUES_FILE})에 여유 ${OLIVE_SLOT_MARGIN_S}초를 더한 값 이상이어야 한다`);
   }
 
@@ -219,12 +220,14 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
   const named = /target=\(\?P<target>([^)]*)\)/.exec(roleLine);
   same(`${VECTOR_FILE} olive_role_watch가 받는 역할`, new Set(named?.[1].split("|") ?? []), new Set(roleRows.map((t) => t.role)));
   if (!lineOf("olive_watch").includes(" target=diagnosis ") || roleLine.replace(named?.[0] ?? "", () => "target=diagnosis") !== lineOf("olive_watch")) bad(`olive_watch와 olive_role_watch가 받는 줄의 꼴이 역할 말고도 다르다(${VECTOR_FILE})`);
+  // 입력이 다르면 줄이 앞에서 버려져, 식과 갈래가 맞아도 지표가 나오지 않는다.
+  for (const [name, input] of [["olive_watch", "fields"], ["olive_role_watch", "fields"], ["olive_role_split", "olive_role_watch"]]) if ((transforms[name]?.inputs ?? []).join() !== input) bad(`${name}의 inputs는 ${input} 하나여야 한다(${VECTOR_FILE})`);
   const routes = transforms.olive_role_split?.route ?? {};
   same(`${VECTOR_FILE} olive_role_split의 갈래`, new Set(Object.keys(routes)), new Set(roleRows.map((t) => t.role)));
   for (const [role, condition] of Object.entries(routes)) if (condition !== `.target == "${role}"`) bad(`olive_role_split의 갈래 ${role}가 다른 줄을 고른다(${VECTOR_FILE})`);
   for (const [role, input] of workers.map((t) => [t.role, t.role === "diagnosis" ? "olive_watch" : `olive_role_split.${t.role}`])) {
     const got = Object.values(transforms).filter((t) => t.type === "log_to_metric" && t.inputs?.includes(input)).flatMap((t) => (t.inputs?.length === 1 ? t.metrics ?? [] : [])).map((m) => `${m.field} → ${m.namespace}_${m.name} ${JSON.stringify(m.tags ?? {})}`);
-    const want = [["linked", LINKED], ["held", HELD]].map(([field, metric]) => `${field} → ${metric} ${JSON.stringify(targetOf(metric, role) ? { target: role } : {})}`);
+    const want = [["linked", LINKED], ["held", role === "diagnosis" ? HELD : ROLE_HELD]].map(([field, metric]) => `${field} → ${metric} ${JSON.stringify(metric === HELD ? {} : { target: role })}`);
     if (JSON.stringify(got.sort()) !== JSON.stringify(want.sort())) bad(`${input}에서 만드는 지표(${got.join(", ") || "없음"})가 정한 것(${want.join(", ")})과 다르다(${VECTOR_FILE})`);
   }
 

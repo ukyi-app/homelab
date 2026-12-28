@@ -226,7 +226,7 @@ tests:
               assert_eq!(.tags, {"target": "isolated_reader"})
           - type: vrl
             source: |
-              assert_eq!(.name, "worker_held_seconds")
+              assert_eq!(.name, "role_held_seconds")
               assert_eq!(.namespace, "olive_supervisor")
               assert_eq!(.kind, "absolute")
               assert_eq!(.type, "gauge")
@@ -267,7 +267,7 @@ tests:
               assert_eq!(.tags, {"target": "code_author"})
           - type: vrl
             source: |
-              assert_eq!(.name, "worker_held_seconds")
+              assert_eq!(.name, "role_held_seconds")
               assert_eq!(.namespace, "olive_supervisor")
               assert_eq!(.kind, "absolute")
               assert_eq!(.type, "gauge")
@@ -308,7 +308,7 @@ tests:
               assert_eq!(.tags, {"target": "pr_review"})
           - type: vrl
             source: |
-              assert_eq!(.name, "worker_held_seconds")
+              assert_eq!(.name, "role_held_seconds")
               assert_eq!(.namespace, "olive_supervisor")
               assert_eq!(.kind, "absolute")
               assert_eq!(.type, "gauge")

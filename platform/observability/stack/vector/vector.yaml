@@ -123,14 +123,15 @@ transforms:
         name: worker_linked
         tags:
           target: diagnosis
-      # target을 달지 않는다. 달면 이미 쌓인 시계열과 이름표가 갈라져, 바꾼 직후 묶임 경보가 옛 값과 새 값을 함께 보거나 둘 다 놓친다.
-      # 묶임 경보(OliveWorkerSlotStuck)는 target이 없는 것만 고른다. 다른 역할의 나이는 아래 olive_role_watch의 갈래가 target을 달아 낸다.
+      # target을 달지 않는다. 달면 이미 쌓인 시계열과 이름표가 갈라진다. 묶임 경보(OliveWorkerSlotStuck)는 이 이름을 라벨 없이 읽는다.
+      # 그래서 다른 역할의 나이는 이름이 다르다(아래 role_held_seconds). 이 이름으로 내면 기한이 더 긴 작성의 정상 실행에 그 경보가 운다.
+      # 경보의 식에 라벨을 더해 가르지 않는다. vmalert는 식이 바뀐 규칙을 새 규칙으로 보고 for를 처음부터 세어, 그때 묶여 있던 진단을 놓칠 수 있다.
       - type: gauge
         field: held
         namespace: olive_supervisor
         name: worker_held_seconds
   # 같은 상태 줄 가운데 작성, 리뷰, 격리 읽기의 것. 등록표에 활성인 역할마다 한 줄이고, held_s는 그 역할이 자리를 쥔 시간만 센다.
-  # 진단의 갈래(위 olive_watch)와 합치지 않는다. 진단의 held에는 target이 없어 라벨이 다르다. 두 식이 역할 말고 같은지는 tools/ci/alerting.ts가 본다.
+  # 진단의 갈래(위 olive_watch)와 합치지 않는다. 진단의 나이는 지표의 이름과 라벨이 다르다. 두 식이 역할 말고 같은지는 tools/ci/alerting.ts가 본다.
   # 역할의 이름은 platform/olive의 대상 줄(role)과 같아야 한다. 갈라지면 그 역할의 줄이 버려지므로 같은 검사가 막는다.
   # 시험: vector/olive-watch.test.yaml.
   olive_role_watch:
@@ -167,7 +168,7 @@ transforms:
       - type: gauge
         field: held
         namespace: olive_supervisor
-        name: worker_held_seconds
+        name: role_held_seconds
         tags:
           target: isolated_reader
   olive_author_metrics:
@@ -183,7 +184,7 @@ transforms:
       - type: gauge
         field: held
         namespace: olive_supervisor
-        name: worker_held_seconds
+        name: role_held_seconds
         tags:
           target: code_author
   olive_reviewer_metrics:
@@ -199,7 +200,7 @@ transforms:
       - type: gauge
         field: held
         namespace: olive_supervisor
-        name: worker_held_seconds
+        name: role_held_seconds
         tags:
           target: pr_review
   # 올리브 본체가 턴 끝마다 남기는 줄에서, 사람이 손봐야 낫는 까닭으로 끝났는지만 지표로 바꾼다. 경보는 vmalert/rules/olive-model.yaml이다.

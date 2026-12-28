@@ -1,5 +1,5 @@
 # match: OliveRoleSlotStuck의 code_author 문턱 1800초는 실행의 기한 2700초
 # 문턱이 실행의 기한보다 짧으면 정상 작성마다 운다.
 replace:
-  - from: 'olive_supervisor_worker_held_seconds{target="code_author"}[5m])) > 3600'
-    to: 'olive_supervisor_worker_held_seconds{target="code_author"}[5m])) > 1800'
+  - from: 'olive_supervisor_role_held_seconds{target="code_author"}[5m])) > 3600'
+    to: 'olive_supervisor_role_held_seconds{target="code_author"}[5m])) > 1800'

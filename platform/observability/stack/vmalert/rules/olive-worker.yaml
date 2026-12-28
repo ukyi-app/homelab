@@ -1,4 +1,4 @@
-# 올리브 작업자의 경보. 감독이 역할마다 1분에 한 번 남기는 worker_watch 줄을 vector가 바꾼 지표 둘(olive_supervisor_worker_*)을 본다.
+# 올리브 작업자의 경보. 감독이 역할마다 1분에 한 번 남기는 worker_watch 줄을 vector가 바꾼 지표(olive_supervisor_worker_*와 olive_supervisor_role_held_seconds)를 본다.
 # OliveWorker*는 진단을, OliveRole*은 작성, 리뷰, 격리 읽기를 본다. 진단을 따로 두는 까닭은 vector.yaml의 olive_metrics 주석에 있다.
 # 지표를 만드는 쪽은 stack/vector의 olive_watch·olive_role_watch와 그 뒤의 변환이다. 이름이 갈라지면 tools/ci/alerting.ts가 막는다.
 #
@@ -13,9 +13,6 @@ groups:
     rules:
       # 1800초: 나이가 30분을 넘은 실행만 본다.
       # for 3m: 30분 넘은 정지를 풀면 감독의 첫 줄이 정지 시간까지 담은 큰 값이다. 자리가 풀려도 다음 줄은 약 1분 뒤라 그 한두 줄로 울지 않게 기다린다.
-      # target="": 진단의 나이에는 target이 없다. 빼면 기한이 더 긴 작성의 정상 실행으로 운다.
-      # 함정: 역할마다 줄을 내지 않는 감독 이미지에서는 이 값이 모든 역할의 합이다. 작성을 켠 채 그런 이미지로 되돌리면 정상 작성에도 운다.
-      # 역할마다 줄을 내는 이미지도 역할을 모르는 묶임은 이 값에 센다(olive 저장소의 test/supervisor/runtime/boot-worker-watch.test.ts가 고정한다).
       - alert: OliveWorkerSlotStuck
         expr: |
           (
@@ -26,7 +23,7 @@ groups:
               unless on (namespace, resourcequota) kube_resourcequota_labels{resourcequota="olive-stop", label_homelab_ukyi_app_olive_stop!="lock"}
             )
           )
-          and on () (max(last_over_time(olive_supervisor_worker_held_seconds{target=""}[5m])) > 1800)
+          and on () (max(last_over_time(olive_supervisor_worker_held_seconds[5m])) > 1800)
         for: 3m
         labels:
           severity: warning
@@ -86,23 +83,25 @@ groups:
       # 정지: 그 역할의 네임스페이스가 잠기면 그 역할만, 감독의 네임스페이스가 잠기면 셋 다 조용하다.
       # 문턱은 실행의 기한(platform/olive/values.yaml의 assignDeadlineMs)에 종료 확인과 정리의 여유 15분을 더한 값 이상이다. 작업자 자리가 하나라 그 안의 기다림은 정상이다.
       # 기한을 늘리면 문턱과 글의 분도 함께 올린다. 문턱이 모자라면 tools/ci/alerting.ts가 막는다. for 3m의 까닭은 OliveWorkerSlotStuck과 같다.
+      # 함정: 역할마다 줄을 내지 않는 감독 이미지에서는 진단의 나이가 모든 역할의 합이다. 작성을 켠 채 그런 이미지로 되돌리면 정상 작성에도 OliveWorkerSlotStuck이 운다.
+      # 역할마다 줄을 내는 이미지도 역할을 모르는 묶임은 진단의 나이에 센다(olive 저장소의 test/supervisor/runtime/boot-worker-watch.test.ts가 고정한다).
       # 리뷰의 줄은 하나라 자체 리뷰와 공개 PR 리뷰를 가르지 못한다. 문턱은 둘 가운데 긴 자체 리뷰의 기한으로 정했다.
       - alert: OliveRoleSlotStuck
         expr: |
           (
             (
               max by (namespace) (kube_deployment_spec_replicas{namespace="olive-author", deployment="executor"} > 0)
-              and on () (max(last_over_time(olive_supervisor_worker_held_seconds{target="code_author"}[5m])) > 3600)
+              and on () (max(last_over_time(olive_supervisor_role_held_seconds{target="code_author"}[5m])) > 3600)
             )
             or
             (
               max by (namespace) (kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"} > 0)
-              and on () (max(last_over_time(olive_supervisor_worker_held_seconds{target="pr_review"}[5m])) > 2400)
+              and on () (max(last_over_time(olive_supervisor_role_held_seconds{target="pr_review"}[5m])) > 2400)
             )
             or
             (
               max by (namespace) (kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"} > 0)
-              and on () (max(last_over_time(olive_supervisor_worker_held_seconds{target="isolated_reader"}[5m])) > 1800)
+              and on () (max(last_over_time(olive_supervisor_role_held_seconds{target="isolated_reader"}[5m])) > 1800)
             )
           )
           unless on (namespace) (

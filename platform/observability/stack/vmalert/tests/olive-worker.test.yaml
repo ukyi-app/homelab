@@ -1393,7 +1393,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "1x90"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "0+60x90"
       - series: 'kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"}'
         values: "1x90"
@@ -1401,7 +1401,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
         values: "1x90"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
         values: "0+60x90"
       - series: 'kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"}'
         values: "1x90"
@@ -1409,7 +1409,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
         values: "1x90"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
         values: "0+60x90"
     alert_rule_test:
       - eval_time: 33m
@@ -1583,7 +1583,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "1x90"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "0+60x45 0x44"
     alert_rule_test:
       - eval_time: 34m
@@ -1670,7 +1670,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "0x90"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "0x90"
       - series: 'kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"}'
         values: "1x90"
@@ -1678,7 +1678,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
         values: "0x90"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
         values: "0x90"
       - series: 'kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"}'
         values: "1x90"
@@ -1686,7 +1686,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
         values: "0x90"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
         values: "0x90"
     alert_rule_test:
       - eval_time: 14m
@@ -1761,7 +1761,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "1x90"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "0x90"
       - series: 'kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"}'
         values: "1x90"
@@ -1769,7 +1769,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
         values: "0x90"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
         values: "0x90"
       - series: 'kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"}'
         values: "1x90"
@@ -1777,7 +1777,7 @@ tests:
         values: "0x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
         values: "0x90"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
         values: "0x90"
     alert_rule_test:
       - eval_time: 15m
@@ -1953,7 +1953,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "1x20 stale _x69"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "0+60x20 stale _x69"
     alert_rule_test:
       - eval_time: 33m
@@ -2100,15 +2100,15 @@ tests:
         values: "0x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "0x90"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "9000x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
         values: "0x90"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
         values: "9000x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
         values: "0x90"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
         values: "9000x90"
     alert_rule_test:
       - eval_time: 30m
@@ -2172,7 +2172,7 @@ tests:
         values: "0x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "0x60 stale _x29"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "9000x60 stale _x29"
       - series: 'kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"}'
         values: "0x90"
@@ -2180,7 +2180,7 @@ tests:
         values: "0x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
         values: "0x60 stale _x29"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
         values: "9000x60 stale _x29"
       - series: 'kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"}'
         values: "0x90"
@@ -2188,7 +2188,7 @@ tests:
         values: "0x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
         values: "0x60 stale _x29"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
         values: "9000x60 stale _x29"
     alert_rule_test:
       - eval_time: 30m
@@ -2240,7 +2240,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "0x60 stale _x29"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "9000x60 stale _x29"
       - series: 'kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"}'
         values: "1x90"
@@ -2248,7 +2248,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
         values: "0x60 stale _x29"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
         values: "9000x60 stale _x29"
       - series: 'kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"}'
         values: "1x90"
@@ -2256,7 +2256,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
         values: "0x60 stale _x29"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
         values: "9000x60 stale _x29"
       - series: 'kube_resourcequota{namespace="olive-control", resourcequota="olive-stop", resource="pods", type="hard"}'
         values: "0x90"
@@ -2312,7 +2312,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "0x60 stale _x29"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "9000x60 stale _x29"
       - series: 'kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"}'
         values: "1x90"
@@ -2320,7 +2320,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
         values: "0x60 stale _x29"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
         values: "9000x60 stale _x29"
       - series: 'kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"}'
         values: "1x90"
@@ -2328,7 +2328,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
         values: "0x60 stale _x29"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
         values: "9000x60 stale _x29"
       - series: 'kube_resourcequota{namespace="olive-author", resourcequota="olive-stop", resource="pods", type="hard"}'
         values: "0x90"
@@ -2384,7 +2384,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "0x60 stale _x29"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "9000x60 stale _x29"
       - series: 'kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"}'
         values: "1x90"
@@ -2392,7 +2392,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
         values: "0x60 stale _x29"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
         values: "9000x60 stale _x29"
       - series: 'kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"}'
         values: "1x90"
@@ -2400,7 +2400,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
         values: "0x60 stale _x29"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
         values: "9000x60 stale _x29"
       - series: 'kube_resourcequota{namespace="olive-control", resourcequota="olive-stop", resource="pods", type="hard"}'
         values: "0x90"
@@ -2456,7 +2456,7 @@ tests:
         values: "0x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "_x45 0x44"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "_x45 0x44"
     alert_rule_test:
       - eval_time: 40m
@@ -2624,7 +2624,7 @@ tests:
         values: "1x90"
       - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "1x30 stale _x3 1x55"
-      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
         values: "0x30 stale _x3 0+60x45 0x9"
     alert_rule_test:
       - eval_time: 31m
