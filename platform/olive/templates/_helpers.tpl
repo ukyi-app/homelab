@@ -516,7 +516,7 @@ publication, review, knowledgeLookup이 기대는 봇 앱의 env는 이 차트�
 {{- fail "frontDoor.knowledgeLookup needs frontDoor.knowledgeRepositoryId (the bot refuses to start without it). To clear the number, turn frontDoor.knowledgeLookup off with it" -}}
 {{- end -}}
 {{- if and $fd.remember (not .Values.knowledge.search) -}}
-{{- fail "frontDoor.remember needs knowledge.search (the bot says merged sentences will be known, but olive never reads them without it). To turn knowledge.search off, turn frontDoor.remember and remember.bodyTools off with it" -}}
+{{- fail "frontDoor.remember needs knowledge.search (the bot says merged sentences will be known, but olive never reads them without it). To turn knowledge.search off, turn frontDoor.remember, knowledge.bodyTools and remember.bodyTools off with it" -}}
 {{- end -}}
 {{- if $fd.live -}}
 {{- if not .Values.pki.enabled -}}
@@ -1685,14 +1685,28 @@ true
 {{- end }}
 
 {{/*
+본체 init의 인자 knowledge(values.yaml knowledge.bodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독 템플릿도 부르는 까닭은 olive.author.bodyTools와 같다.
+본체는 지난 일 찾기의 인자 없이 받으면 81로 끝난다. 감독의 지식 글 찾기가 꺼져 있으면 본체가 찾을 때마다 거절당한다. 감독만 켠 것(knowledge.search)은 멈추지 않는다. 켜는 차례의 가운데
+단계가 그 모양이다.
+*/}}
+{{- define "olive.knowledge.bodyTools" -}}
+{{- if .Values.knowledge.bodyTools -}}
+{{- if not (and .Values.memo.bodyTools .Values.knowledge.search) -}}
+{{- fail (printf "knowledge.bodyTools needs memo.bodyTools and knowledge.search (got %v, %v): the body init exits 81 without the first, and every knowledge search is refused without the second. Turn knowledge.bodyTools and remember.bodyTools off together with either one" .Values.memo.bodyTools .Values.knowledge.search) -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
 본체 init의 인자 remember(values.yaml remember.bodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독 템플릿도 부르는 까닭은 olive.author.bodyTools와 같다.
-본체는 지난 일 찾기의 인자 없이 받으면 81로 끝난다. 지식 글 찾기가 꺼져 있으면 이 지시가 먼저 찾으라고 한 범위를 감독이 늘 거절한다. 봇의 스위치(frontDoor.remember)가 꺼진 것은 멈추지
+본체는 지식 글 찾기의 인자(knowledge) 없이 받으면 81로 끝난다. 그 인자의 전제는 olive.knowledge.bodyTools가 본다. 봇의 스위치(frontDoor.remember)가 꺼진 것은 멈추지
 않는다. 봇만 급히 끄는 단계가 그 모양이다.
 */}}
 {{- define "olive.remember.bodyTools" -}}
 {{- if .Values.remember.bodyTools -}}
-{{- if not (and .Values.memo.bodyTools .Values.knowledge.search) -}}
-{{- fail (printf "remember.bodyTools needs memo.bodyTools and knowledge.search (got %v, %v): the body init exits 81 without the first, and it is told to search a scope that is always refused without the second. Turn remember.bodyTools off together with either one" .Values.memo.bodyTools .Values.knowledge.search) -}}
+{{- if not .Values.knowledge.bodyTools -}}
+{{- fail "remember.bodyTools needs knowledge.bodyTools (the body init exits 81 without it). Turn remember.bodyTools off together with it" -}}
 {{- end -}}
 true
 {{- end -}}

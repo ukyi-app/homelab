@@ -2264,6 +2264,7 @@ function clusterWiringTests(base: OliveInput): string[] {
     ["memoSearch", { cluster: { olive: { memoSearch: "false" } } }],
     ["memoBodyTools", { cluster: { olive: { memoBodyTools: "false" } } }],
     ["knowledgeSearch", { cluster: { olive: { knowledgeSearch: "false" } } }],
+    ["knowledgeBodyTools", { cluster: { olive: { knowledgeBodyTools: "false" } } }],
     ["rememberBodyTools", { cluster: { olive: { rememberBodyTools: "false" } } }],
     ["replyStartSend", { cluster: { olive: { replyStartSend: "false" } } }],
     ["replyStartBody", { cluster: { olive: { replyStartBody: "false" } } }],
@@ -3131,7 +3132,8 @@ const OLIVE_SWITCHES: Record<string, { off: unknown; needs: string[] }> = {
   memoBodyTools: { off: false, needs: ["memoSearch"] },
   knowledgeSearch: { off: false, needs: ["memoSearch", "frontKnowledgeLookup"] },
   frontRemember: { off: false, needs: ["knowledgeSearch"] },
-  rememberBodyTools: { off: false, needs: ["memoBodyTools", "knowledgeSearch"] },
+  knowledgeBodyTools: { off: false, needs: ["memoBodyTools", "knowledgeSearch"] },
+  rememberBodyTools: { off: false, needs: ["knowledgeBodyTools"] },
   replyStartSend: { off: false, needs: ["sessionTarget", "frontDoor"] },
   replyStartBody: { off: false, needs: ["session"] },
 };
@@ -3205,6 +3207,7 @@ export function oliveAllOn(c: string): Record<string, unknown> {
     memoSearch: true,
     memoBodyTools: true,
     knowledgeSearch: true,
+    knowledgeBodyTools: true,
     frontRemember: true,
     rememberBodyTools: true,
     replyStartSend: true,
@@ -4768,8 +4771,8 @@ export function checkSessionPod(
     if (!same(mountAt(control, SESSION_HC_MOUNT.volume), [SESSION_HC_MOUNT.dir])) push(cw(control), `${SESSION_HC_MOUNT.volume}이 ${SESSION_HC_MOUNT.dir}에 붙지 않았다(${show(mountAt(control, SESSION_HC_MOUNT.volume))})`);
     if (!same(mountAt(body, SESSION_CLAUDE_MOUNT.volume), [SESSION_CLAUDE_MOUNT.dir])) push(cw(body), `${SESSION_CLAUDE_MOUNT.volume}이 ${SESSION_CLAUDE_MOUNT.dir}에 붙지 않았다(${show(mountAt(body, SESSION_CLAUDE_MOUNT.volume))})`);
     const changes = get("reviewer.bodyTools") === true ? ["publish"] : get("author.bodyTools") === true ? ["author"] : [];
-    const wantBodyCommand = [get("session.body.initPath"), "/run/olive/relay", "/b", SESSION_CLAUDE_MOUNT.bin, String(SESSION_CONTROL_UID), ...changes, ...(get("reader.bodyTools") === true ? ["reading"] : []), ...(get("reviewer.pulls.bodyTools") === true ? ["pull-review"] : []), ...(get("memo.bodyTools") === true ? ["search-memory"] : []), ...(get("replyStart.body") === true ? ["reply-start"] : []), ...(get("remember.bodyTools") === true ? ["remember"] : [])];
-    if (!same(body.command, wantBodyCommand)) push(cw(body), `본체 command(${show(body.command)})가 ${show(wantBodyCommand)}와 다르다. 셋째 인자는 fetch가 대조한 Claude 실행 파일이고, 그 뒤의 author는 본체의 변경 도구(author.bodyTools)를, 그 자리의 publish는 리뷰와 초안 PR까지(reviewer.bodyTools)를, reading은 읽기 도구(reader.bodyTools)를, pull-review는 공개 PR 리뷰의 도구(reviewer.pulls.bodyTools)를, search-memory는 지난 일 찾기(memo.bodyTools)를, reply-start는 시작 알림의 목적(replyStart.body)을, 맨 끝의 remember는 기억해 달라는 말의 안내(remember.bodyTools)를 켠 렌더에만 있다`);
+    const wantBodyCommand = [get("session.body.initPath"), "/run/olive/relay", "/b", SESSION_CLAUDE_MOUNT.bin, String(SESSION_CONTROL_UID), ...changes, ...(get("reader.bodyTools") === true ? ["reading"] : []), ...(get("reviewer.pulls.bodyTools") === true ? ["pull-review"] : []), ...(get("memo.bodyTools") === true ? ["search-memory"] : []), ...(get("knowledge.bodyTools") === true ? ["knowledge"] : []), ...(get("replyStart.body") === true ? ["reply-start"] : []), ...(get("remember.bodyTools") === true ? ["remember"] : [])];
+    if (!same(body.command, wantBodyCommand)) push(cw(body), `본체 command(${show(body.command)})가 ${show(wantBodyCommand)}와 다르다. 셋째 인자는 fetch가 대조한 Claude 실행 파일이고, 그 뒤의 author는 본체의 변경 도구(author.bodyTools)를, 그 자리의 publish는 리뷰와 초안 PR까지(reviewer.bodyTools)를, reading은 읽기 도구(reader.bodyTools)를, pull-review는 공개 PR 리뷰의 도구(reviewer.pulls.bodyTools)를, search-memory는 지난 일 찾기(memo.bodyTools)를, knowledge는 지식 글 찾기(knowledge.bodyTools)를, reply-start는 시작 알림의 목적(replyStart.body)을, 맨 끝의 remember는 기억해 달라는 말의 안내(remember.bodyTools)를 켠 렌더에만 있다`);
     if (body.args !== undefined) push(cw(body), `본체 args(${show(body.args)})를 두지 않는다. 본체 init의 인자는 command가 다 준다`);
     // 감독 공개 키: 제어의 OLIVE_TRUST_DIR에 붙은 ConfigMap 볼륨을 따라가 그 폴더의 supervisor-signing.pub이 값 supervisor.signingKey.publicKeyPem인지 본다.
     const supKey = get?.("supervisor.signingKey.publicKeyPem");
@@ -6902,8 +6905,8 @@ function memoTests(base: OliveInput): string[] {
 
   const command = BODY_COMMAND;
   for (const c of clusterNames()) {
-    // 시작 알림의 목적과 기억해 달라는 말의 안내는 본체 인자를 하나씩 더한다. 함께 켠 모양은 replyStartTests가 본다.
-    const all = mergeValues(oliveAllOn(c), oliveOff("replyStartSend", "replyStartBody", "rememberBodyTools"));
+    // 시작 알림의 목적, 지식 글 찾기, 기억해 달라는 말의 안내는 본체 인자를 하나씩 더한다. 함께 켠 모양은 replyStartTests가 본다.
+    const all = mergeValues(oliveAllOn(c), oliveOff("replyStartSend", "replyStartBody", "knowledgeBodyTools"));
     for (const [name, olive, match] of [
       ["keep-no-diagnosis", { ...oliveOff("diagnosis"), memoKeep: "on" }, 'cluster.olive.memoKeep "on"은 cluster.olive.diagnosis·sessionTarget이 모두 true일 때만 켠다(지금 false, true)'],
       ["keep-no-session", { ...oliveOff("sessionTarget"), memoKeep: "on" }, 'cluster.olive.memoKeep "on"은 cluster.olive.diagnosis·sessionTarget이 모두 true일 때만 켠다(지금 true, false)'],
@@ -6978,7 +6981,7 @@ function replyStartTests(base: OliveInput): string[] {
       ["감독만", [...plain, "replyStartBody"], BODY_COMMAND, "on"],
       ["본체만", [...plain, "replyStartSend"], [...BODY_COMMAND, "reply-start"], undefined],
       ["현관 없이 본체만", [...plain, "frontDoor"], [...BODY_COMMAND, "reply-start"], undefined],
-      ["다른 본체 도구와 함께 모두", [], [...BODY_COMMAND, "publish", "reading", "pull-review", "search-memory", "reply-start", "remember"], "on"],
+      ["다른 본체 도구와 함께 모두", [], [...BODY_COMMAND, "publish", "reading", "pull-review", "search-memory", "knowledge", "reply-start", "remember"], "on"],
     ] as [string, string[], string[], string | undefined][]) {
       const label = `${c}에서 시작 알림의 목적을 ${name} 켠 root 렌더`;
       const got = bodyAndSupervisor(base, c, mergeValues(all, oliveOff(...off)));
@@ -7046,19 +7049,23 @@ function cardPathsTests(base: OliveInput): string[] {
   return bad;
 }
 
-// 병합된 지식 글 찾기(knowledge.search). 기대값을 글자로 적는 까닭과 감독의 종료 코드는 memoTests와 같고, 바탕을 모두 켠 값으로 두는 까닭은 cardPathsTests와 같다.
+// 병합된 지식 글 찾기(knowledge.search, knowledge.bodyTools). 기대값을 글자로 적는 까닭과 감독, 본체의 종료 코드는 memoTests와 같고, 바탕을 모두 켠 값으로 두는 까닭은 cardPathsTests와 같다.
 // 봇이 받는 두 env는 frontSwitchTests가 본다.
 function knowledgeTests(base: OliveInput): string[] {
   const bad: string[] = [];
   const chartValues = readValues(`${OLIVE_CHART}/values.yaml`);
-  const byDefault = { search: getPath(chartValues, "knowledge.search"), repositoryId: getPath(chartValues, "frontDoor.knowledgeRepositoryId") };
-  if (!same(byDefault, { search: false, repositoryId: "" })) bad.push(`차트 기본값 knowledge.search와 frontDoor.knowledgeRepositoryId가 끔과 빈 값이 아니다(${show(byDefault)}). 올리브를 켠 모든 클러스터에 걸린다`);
+  const byDefault = { ...getPath(chartValues, "knowledge"), repositoryId: getPath(chartValues, "frontDoor.knowledgeRepositoryId") };
+  if (!same(byDefault, { search: false, bodyTools: false, repositoryId: "" })) bad.push(`차트 기본값 knowledge와 frontDoor.knowledgeRepositoryId가 끔과 빈 값이 아니다(${show(byDefault)}). 올리브를 켠 모든 클러스터에 걸린다`);
   const dir = tempDir("olive-knowledge");
   const lookup = { knowledgeLookup: true, knowledgeRepositoryId: CI_KNOWLEDGE_REPOSITORY };
+  const target = { bodyPort: "on", supervisorTarget: true };
   for (const [name, ci, overlay, match] of [
     ["no-memo", ["front-door"], { frontDoor: lookup, knowledge: { search: true } }, "knowledge.search needs memo.search and frontDoor.knowledgeLookup (got false, true)"],
-    ["no-lookup", ["session", "front-door"], { session: { bodyPort: "on", supervisorTarget: true }, memo: { search: true }, knowledge: { search: true } }, "knowledge.search needs memo.search and frontDoor.knowledgeLookup (got true, false)"],
+    ["no-lookup", ["session", "front-door"], { session: target, memo: { search: true }, knowledge: { search: true } }, "knowledge.search needs memo.search and frontDoor.knowledgeLookup (got true, false)"],
     ["quoted", ["front-door"], { knowledge: { search: "on" } }, "/knowledge/search"],
+    ["body-no-search", ["session", "front-door"], { session: target, memo: { search: true, bodyTools: true }, knowledge: { bodyTools: true } }, "knowledge.bodyTools needs memo.bodyTools and knowledge.search (got true, false)"],
+    ["body-no-memo", ["session", "front-door"], { session: target, frontDoor: lookup, memo: { search: true }, knowledge: { search: true, bodyTools: true } }, "knowledge.bodyTools needs memo.bodyTools and knowledge.search (got false, true)"],
+    ["body-quoted", ["front-door"], { knowledge: { bodyTools: "on" } }, "/knowledge/bodyTools"],
   ] as [string, string[], unknown, string][]) {
     const f = join(dir, `${name}.json`);
     writeFileSync(f, JSON.stringify(overlay));
@@ -7066,8 +7073,8 @@ function knowledgeTests(base: OliveInput): string[] {
     if (r.ok || !r.out.includes(match)) bad.push(`${name}: 차트 렌더가 "${match}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 400)}`);
   }
   for (const c of clusterNames()) {
-    // "기억해 둬" 스위치 둘은 이 값에 기댄다. 켜 두면 이 값만 끈 렌더에서 본체 command도 함께 바뀐다. 그 둘은 rememberTests가 본다.
-    const all = mergeValues(oliveAllOn(c), oliveOff("frontRemember", "rememberBodyTools"));
+    // 본체의 지식 글 찾기와 "기억해 둬" 스위치 둘은 이 값에 기댄다. 켜 두면 이 값만 끈 렌더에서 본체 command도 함께 바뀐다. 본체의 것은 아래에서 따로 켜고, 뒤의 둘은 rememberTests가 본다.
+    const all = mergeValues(oliveAllOn(c), oliveOff("frontRemember", "knowledgeBodyTools"));
     // 급히 끄는 PR이 이 값에 걸렸을 때, 함께 끌 값을 오류 글이 말해 주는지까지 본다.
     for (const [name, off, now] of [
       ["지난 일 찾기를 끔", "memoSearch", "false, true"],
@@ -7097,6 +7104,26 @@ function knowledgeTests(base: OliveInput): string[] {
     }
     const [on, off] = [seen["모두 켬"], seen["이 값만 끔"]];
     if (on && off && !same({ ...off, env: { ...off.env, OLIVE_KNOWLEDGE: "on" } }, on)) bad.push(`${c}: 이 값만 바꿨는데 감독의 다른 env나 본체 command가 함께 바뀌었다`);
+    // 본체의 지식 글 찾기. 끄는 PR이 이 값에 걸렸을 때, 함께 끌 값을 오류 글이 말해 주는지까지 본다.
+    for (const [name, off, now] of [
+      ["본체를 켠 채 감독의 지식 글 찾기를 끔", "knowledgeSearch", "true, false"],
+      ["본체를 켠 채 본체의 찾기를 끔", "memoBodyTools", "false, true"],
+    ]) {
+      const f = join(dir, `root-${c}-body-${off}.json`);
+      writeFileSync(f, JSON.stringify({ cluster: { olive: mergeValues(oliveAllOn(c), { ...oliveOff(off), knowledgeBodyTools: true }) } }));
+      const v = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, f]);
+      const want = [`cluster.olive.knowledgeBodyTools는 cluster.olive.memoBodyTools·knowledgeSearch가 모두 true일 때만 켠다(지금 ${now})`, "그 값을 끄려면 knowledgeBodyTools와 rememberBodyTools도 함께 끄고 세션 판을 올린다. knowledgeSearch를 끄려면 frontRemember도 함께 끈다"];
+      if (v.ok || !want.every((m) => v.out.includes(m))) bad.push(`${c} ${name}: root 렌더가 ${show(want)}로 멈추지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
+    }
+    const bodyOn = bodyAndSupervisor(base, c, mergeValues(all, { knowledgeBodyTools: true }));
+    if (typeof bodyOn === "string") {
+      bad.push(`${c} 본체의 지식 글 찾기까지 켬: 렌더가 걸렸다: ${bodyOn}`);
+      continue;
+    }
+    const tools = [...BODY_COMMAND, "publish", "reading", "pull-review", "search-memory"];
+    if (!same(bodyOn.command, [...tools, "knowledge", "reply-start"])) bad.push(`${c} 본체의 지식 글 찾기까지 켬: 본체 command가 ${show(bodyOn.command)}다`);
+    // 감독만 켠 것은 켜는 차례의 가운데 단계다.
+    if (on && !same(on, { ...bodyOn, command: [...tools, "reply-start"] })) bad.push(`${c} 감독의 지식 글 찾기만 켬: 본체까지 켠 렌더와 인자 knowledge 말고도 다르다(command ${show(on.command)})`);
   }
   return bad;
 }
@@ -7112,8 +7139,7 @@ function rememberTests(base: OliveInput): string[] {
   const target = { bodyPort: "on", supervisorTarget: true };
   for (const [name, ci, overlay, match] of [
     ["bot-no-knowledge", ["front-door"], { frontDoor: { ...lookup, remember: true } }, "frontDoor.remember needs knowledge.search"],
-    ["body-no-knowledge", ["session", "front-door"], { session: target, memo: { search: true, bodyTools: true }, remember: { bodyTools: true } }, "remember.bodyTools needs memo.bodyTools and knowledge.search (got true, false)"],
-    ["body-no-memo", ["session", "front-door"], { session: target, frontDoor: lookup, memo: { search: true }, knowledge: { search: true }, remember: { bodyTools: true } }, "remember.bodyTools needs memo.bodyTools and knowledge.search (got false, true)"],
+    ["body-no-knowledge", ["session", "front-door"], { session: target, frontDoor: lookup, memo: { search: true, bodyTools: true }, knowledge: { search: true }, remember: { bodyTools: true } }, "remember.bodyTools needs knowledge.bodyTools"],
     ["body-quoted", ["front-door"], { remember: { bodyTools: "on" } }, "/remember/bodyTools"],
   ] as [string, string[], unknown, string][]) {
     const f = join(dir, `${name}.json`);
@@ -7125,18 +7151,16 @@ function rememberTests(base: OliveInput): string[] {
   for (const c of clusterNames()) {
     const all = oliveAllOn(c);
     // 급히 끄는 PR이 이 값들에 걸렸을 때, 함께 끌 값을 오류 글이 말해 주는지까지 본다.
-    const bodyNeed = (now: string) => [`cluster.olive.rememberBodyTools는 cluster.olive.memoBodyTools·knowledgeSearch가 모두 true일 때만 켠다(지금 ${now})`, "그 값을 끄려면 rememberBodyTools도 함께 끄고 세션 판을 올린다"];
     for (const [name, off, on, want] of [
-      ["둘을 켠 채 지식 글 찾기를 끔", "knowledgeSearch", { frontRemember: true, rememberBodyTools: true }, ["cluster.olive.frontRemember 값은 cluster.olive.knowledgeSearch가 true일 때만 켠다", "knowledgeSearch를 끄려면 frontRemember와 rememberBodyTools도 함께 끈다"]],
-      ["본체만 켠 채 지식 글 찾기를 끔", "knowledgeSearch", { rememberBodyTools: true }, bodyNeed("true, false")],
-      ["본체의 찾기를 끔", "memoBodyTools", { rememberBodyTools: true }, bodyNeed("false, true")],
+      ["둘을 켠 채 지식 글 찾기를 끔", "knowledgeSearch", { frontRemember: true, rememberBodyTools: true }, ["cluster.olive.frontRemember 값은 cluster.olive.knowledgeSearch가 true일 때만 켠다", "knowledgeSearch를 끄려면 frontRemember, knowledgeBodyTools, rememberBodyTools도 함께 끈다"]],
+      ["본체의 지식 글 찾기를 끔", "knowledgeBodyTools", { rememberBodyTools: true }, ["cluster.olive.rememberBodyTools는 cluster.olive.knowledgeBodyTools가 true일 때만 켠다", "knowledgeBodyTools를 끄려면 rememberBodyTools도 함께 끄고 세션 판을 올린다"]],
     ] as [string, string, Record<string, unknown>, string[]][]) {
       const f = join(dir, `root-${c}-${off}-${Object.keys(on).length}.json`);
       writeFileSync(f, JSON.stringify({ cluster: { olive: mergeValues(all, { ...oliveOff(off), ...on }) } }));
       const v = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, f]);
       if (v.ok || !want.every((m) => v.out.includes(m))) bad.push(`${c} ${name}: root 렌더가 ${show(want)}로 멈추지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
     }
-    const tools = [...BODY_COMMAND, "publish", "reading", "pull-review", "search-memory", "reply-start"];
+    const tools = [...BODY_COMMAND, "publish", "reading", "pull-review", "search-memory", "knowledge", "reply-start"];
     const full = (d: Doc) => JSON.stringify(sortKeys({ origin: d.origin, ns: d.ns ?? null, obj: d.obj }));
     let on: Doc[] | undefined;
     for (const [name, off, wantBot, wantCommand, wantChanged] of [

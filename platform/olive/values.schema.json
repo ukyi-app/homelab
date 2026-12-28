@@ -688,8 +688,11 @@
     "knowledge": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["search"],
-      "properties": { "search": { "type": "boolean" } }
+      "required": ["search", "bodyTools"],
+      "properties": {
+        "search": { "type": "boolean" },
+        "bodyTools": { "type": "boolean" }
+      }
     },
     "remember": {
       "type": "object",
