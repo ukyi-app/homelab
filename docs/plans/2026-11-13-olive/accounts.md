@@ -363,7 +363,7 @@ O03의 인계 시험에서 위 목록만으로 두 도구, 세 계정 사이에�
 
 ### 8.2 전달 경로(B-17)
 
-감독의 로그 줄 → Vector가 만든 지표 → vmalert → Alertmanager → Telegram이다. 감독에는 새 네트워크도 새 장부 표도 없다. §4의 "알림 발송함"은 이 경로에서 쓰지 않는다.
+감독의 로그 줄 → Vector가 만든 지표 → vmalert → Alertmanager → Telegram이다. 감독에는 새 네트워크도 새 장부 표도 없다. §4의 "알림 발송함"은 이 경로에서 쓰지 않는다. 이 길은 2026-12-28 02:19쯤 관리자가 위임한 조율 세션이 승인했고(D-335), 경보 규칙은 homelab #1837로 04:39:12에 병합됐다. 계정 바꾸기가 꺼져 있어 지금은 조용하다.
 
 - **왜 발송함이 아닌가:** 감독이 Alertmanager에 직접 보내면 감독의 첫 바깥 통신을 열어야 하고, Alertmanager에는 인증이 없어 뚫린 감독이 가짜 경보를 넣거나 다른 경보를 끌 수 있다 [추론]. 사건을 한 번만 내는 길은 그 한 번을 잃으면 끝이지만, 상태 줄은 다음 1분이 메운다.
 - **줄의 꼴은 두 저장소가 함께 지킨다.** 원본은 `ukyi-app/olive` 의 `src/supervisor/accounts/watch.ts` 이고, 받는 쪽은 `platform/observability/stack/vector/vector.yaml` 의 `olive_accounts`·`olive_account_main` 이다. 줄에는 별칭과 0·1만 있고, 별칭의 꼴이 아니면 줄째 버린다. 비밀로 보이는 별칭은 감독이 `hidden` 한 줄로 합쳐 계정을 가를 수 없으므로 등록에서 거절한다.
