@@ -1,6 +1,6 @@
 # 올리브 운영 켜기: 키, 등록표, 켜는 차례, 자격 판, 정지
 
-운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다. 진단이 켜진 뒤 지표나 로그 저장소가 OOM으로 다시 떴을 때 할 일은 8절이고, 현관 봇의 스위치(입력의 판, 앞 대화, "잊어 줘", "이 대화 다시 봐 줘")를 켜고 끄는 순서는 9절, 세션이 까닭 모르게 멈췄다는 경보가 왔을 때 할 일은 10절, 감독에 구독 계정을 더하고 떼는 차례는 11절, 진단 메모를 30일 보관하고 지난 일과 병합된 지식 글을 찾게 하는 차례는 12절, 시작 알림을 답과 가르게 하는 차례는 13절, 구독 계정이 막혔다는 경보가 왔을 때 할 일은 14절이다.
+운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다. 진단이 켜진 뒤 지표나 로그 저장소가 OOM으로 다시 떴을 때 할 일은 8절이고, 현관 봇의 스위치(입력의 판, 앞 대화, "잊어 줘", "이 대화 다시 봐 줘")를 켜고 끄는 순서는 9절, 세션이 까닭 모르게 멈췄다는 경보가 왔을 때 할 일은 10절, 감독에 구독 계정을 더하고 떼는 차례는 11절, 진단 메모를 30일 보관하고 지난 일과 병합된 지식 글을 찾게 하고 "기억해 둬"를 받게 하는 차례는 12절, 시작 알림을 답과 가르게 하는 차례는 13절, 구독 계정이 막혔다는 경보가 왔을 때 할 일은 14절이다.
 
 - **작성(`author`)과 리뷰(`reviewer`, 자체 리뷰와 공개 PR 리뷰)를 켜고 끄기는 [olive-author.md](olive-author.md)다.** 격리 읽기(`reader`)는 [olive-reader.md](olive-reader.md)다.
 - **시험 클러스터(VM)에서는 9절 말고는 이 문서를 쓰지 않는다.** VM은 [olive-session.md](olive-session.md)(Infisical dev, 세션 파드 세우기)다. 9절을 뺀 이 문서의 블록은 Infisical `prod`와 운영 kubectl 문맥만 받는다.
@@ -520,7 +520,7 @@ kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m | grep -E 'olive_
 - **성공 모양:** Application 넷 `Synced`·`Healthy`(`appset-apps`가 붙이기 칸을 넘긴다), ExternalSecret 둘 `SecretSynced`, Certificate Ready, Store Valid. 봇 1/1 Running, 로그 `olive_link` `mode: "on"`, `front_raw_ready` true, `gateway_ready`. 감독이 0이라 링크는 연결을 되풀이한다(`olive_link_closed` `ECONNREFUSED`).
 - **감독이 한 번도 뜨지 않은 채 링크를 켠 봇도 1/1로 뜬다**(운영 2026-12-24: 봇 1/1 00:09:27, 감독 첫 기동 00:11:54). 감독이 0으로 내려간 뒤 봇이 1/1로 `ECONNREFUSED` 재시도를 되풀이한 것은 VM 정지 때 보았다.
 - **실패 모양:** 봇이 `ContainerCreating`에서 멈춤 → 원문 폴더(3.3 (2)) 또는 olive가 wave 1에서 멈춰 `olive-link-env` ConfigMap이 없다(`platform/olive/templates/front-door.yaml` 머리 주석의 함정). 봇이 CrashLoopBackOff에 `config_invalid`·`OLIVE_LINK_*` 사유 → 링크 재료 꼴. `kubectl -n app-homelab-bot logs deploy/homelab-bot --previous`.
-- **되돌리기:** `frontDoor: false`와 공개 키 둘을 비우는 되돌림 PR(봇 파드 한 번 더 교체). 봇 스위치(9절)도 같은 PR에서 모두 끈다: `frontHistory: false`, `frontInputVersion: 1`. `frontHistoryReplies`나 `alertThreads`를 켰으면 그것도 `false`와 `"off"`로 둔다. `frontForget`을 켰으면 9.2의 1번을 먼저 하고 `false`로 둔다. `frontReread`(9.3)를 켰으면 그것도 `false`로 둔다. GitHub 스위치(`frontBaseLookup`, `frontPublication`, `frontApproval`, `frontPullLookup`, `frontReview`)도 켠 것은 `false`로 둔다. `authorCardPaths`([olive-author.md](olive-author.md) 4.1.2절)를 켰으면 그것도 `false`로 둔다. `knowledgeSearch`와 `frontKnowledgeLookup`(12.3절)을 켰으면 그것도 `false`로 둔다. 메모 보관이나 찾기(12절)를 켰으면 12.2를 먼저 끝낸다. 시작 알림의 목적(13절)을 켰으면 이 PR에서 `replyStartSend: false`로 둔다. **하나라도 켠 채면 root 렌더가 멈춘다**(`cluster-check.yaml`). **이 PR은 서명 키 Secret 둘(`app-homelab-bot/olive-front-door-signing-key`, `olive-control/olive-v2-signing-key`)을 지운다. 병합 전에 묻는다(3절 머리).** 감독이 떠 있으면 이 PR이 감독도 다시 띄우므로 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. **같은 PR에서 `approved_secrets`의 `prod` 목록에서 현관 leaf를 빼고** 커밋한 뒤 3.2의 `targets`로 대조한다. 신뢰 묶음, 세션, 장부 사본은 그대로 둔다. 확인은 6절 3번의 명령이고(사본을 켜 두었으면 "사본을 껐을 때만" 줄은 뺀다. 현관 Store가 NotFound인지는 언제나 본다), **이 PR 뒤에는 남은 현관 원문을 지워 주는 것이 없다. 급하지 않으면 병합 전에 5절 "봇이나 대화를 7일 넘게 꺼 둘 때"를 먼저 한다.** 급하면 되돌리고, 원문이 남았다고 관리자에게 알린다. 봇이 죽은 동안 잃는 것은 Discord 조회·관리 요청 거절·webhook 처리이고, 경보는 Telegram으로 간다. Infisical 키 3·4는 꺼진 렌더가 동기화된 뒤에만 지운다(켜진 채 지우면 `SecretSyncedError`).
+- **되돌리기:** `frontDoor: false`와 공개 키 둘을 비우는 되돌림 PR(봇 파드 한 번 더 교체). 봇 스위치(9절)도 같은 PR에서 모두 끈다: `frontHistory: false`, `frontInputVersion: 1`. `frontHistoryReplies`나 `alertThreads`를 켰으면 그것도 `false`와 `"off"`로 둔다. `frontForget`을 켰으면 9.2의 1번을 먼저 하고 `false`로 둔다. `frontReread`(9.3)를 켰으면 그것도 `false`로 둔다. GitHub 스위치(`frontBaseLookup`, `frontPublication`, `frontApproval`, `frontPullLookup`, `frontReview`)도 켠 것은 `false`로 둔다. `authorCardPaths`([olive-author.md](olive-author.md) 4.1.2절)를 켰으면 그것도 `false`로 둔다. `knowledgeSearch`와 `frontKnowledgeLookup`(12.3절)을 켰으면 그것도 `false`로 둔다. `frontRemember`와 `rememberBodyTools`(12.4절)를 켰으면 그것도 `false`로 두고 세션 판을 올린다. 메모 보관이나 찾기(12절)를 켰으면 12.2를 먼저 끝낸다. 시작 알림의 목적(13절)을 켰으면 이 PR에서 `replyStartSend: false`로 둔다. **하나라도 켠 채면 root 렌더가 멈춘다**(`cluster-check.yaml`). **이 PR은 서명 키 Secret 둘(`app-homelab-bot/olive-front-door-signing-key`, `olive-control/olive-v2-signing-key`)을 지운다. 병합 전에 묻는다(3절 머리).** 감독이 떠 있으면 이 PR이 감독도 다시 띄우므로 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. **같은 PR에서 `approved_secrets`의 `prod` 목록에서 현관 leaf를 빼고** 커밋한 뒤 3.2의 `targets`로 대조한다. 신뢰 묶음, 세션, 장부 사본은 그대로 둔다. 확인은 6절 3번의 명령이고(사본을 켜 두었으면 "사본을 껐을 때만" 줄은 뺀다. 현관 Store가 NotFound인지는 언제나 본다), **이 PR 뒤에는 남은 현관 원문을 지워 주는 것이 없다. 급하지 않으면 병합 전에 5절 "봇이나 대화를 7일 넘게 꺼 둘 때"를 먼저 한다.** 급하면 되돌리고, 원문이 남았다고 관리자에게 알린다. 봇이 죽은 동안 잃는 것은 Discord 조회·관리 요청 거절·webhook 처리이고, 경보는 Telegram으로 간다. Infisical 키 3·4는 꺼진 렌더가 동기화된 뒤에만 지운다(켜진 채 지우면 `SecretSyncedError`).
 
 ### 3.6 세션 파드 → 등록표 → 감독 [쓰기]
 
@@ -841,7 +841,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 
 1. **정지 [쓰기]:** `homelab olive stop on --apply`(5절). `frontForget`(9.2)을 켰으면 급하지 않은 한 그 절의 1번을 **정지하기 앞에** 본다. **이때부터 `sandbox` 네임스페이스도 잠긴다**(5절 함정). 4번에서 풀 때까지 봇 작업자가 새로 뜨지 못하므로 1~4번을 이어서 한다. 3번 앞에서 원문이 지워지기를 기다리는 것만 예외다(3번 함정).
 2. **등록표의 세션 줄과 진단 줄을 지운다 [Infisical]:** 2절 되돌리기. 두 자리를 대상 표에서 빼는 M2 되돌림(5번)보다 먼저다([olive-session.md](olive-session.md) 6절 2~3번).
-3. **M3 되돌림 [PR]:** `frontDoor: false`와 공개 키 둘을 비운다(봇 파드 1회 교체). 봇 스위치(9절)도 같은 PR에서 모두 끈다: `frontHistory: false`, `frontInputVersion: 1`. `frontHistoryReplies`나 `alertThreads`를 켰으면 그것도 `false`와 `"off"`로 둔다. `frontForget`을 켰으면 `false`로 둔다(남은 부탁은 1번 앞에서 본다). `frontReread`(9.3)를 켰으면 그것도 `false`로 둔다. GitHub 스위치(`frontBaseLookup`, `frontPublication`, `frontApproval`, `frontPullLookup`, `frontReview`)도 켠 것은 `false`로 둔다. `authorCardPaths`([olive-author.md](olive-author.md) 4.1.2절)를 켰으면 그것도 `false`로 둔다. `knowledgeSearch`와 `frontKnowledgeLookup`(12.3절)을 켰으면 그것도 `false`로 둔다. **하나라도 켠 채면 root 렌더가 멈춘다**(`cluster-check.yaml`). 장부 사본을 켰으면 `ledgerCopy: false`도 이 PR에 넣는다. 사본을 켠 채 신뢰 묶음을 비우면 olive 렌더가 멈추고(`pki.trustBundlePem is required when ledgerCopy.enabled is true`), 켠 채 `enabled`를 끄면 root 렌더가 멈춘다(`cluster-check.yaml` ledgerCopy 검사).
+3. **M3 되돌림 [PR]:** `frontDoor: false`와 공개 키 둘을 비운다(봇 파드 1회 교체). 봇 스위치(9절)도 같은 PR에서 모두 끈다: `frontHistory: false`, `frontInputVersion: 1`. `frontHistoryReplies`나 `alertThreads`를 켰으면 그것도 `false`와 `"off"`로 둔다. `frontForget`을 켰으면 `false`로 둔다(남은 부탁은 1번 앞에서 본다). `frontReread`(9.3)를 켰으면 그것도 `false`로 둔다. GitHub 스위치(`frontBaseLookup`, `frontPublication`, `frontApproval`, `frontPullLookup`, `frontReview`)도 켠 것은 `false`로 둔다. `authorCardPaths`([olive-author.md](olive-author.md) 4.1.2절)를 켰으면 그것도 `false`로 둔다. `knowledgeSearch`와 `frontKnowledgeLookup`(12.3절)을 켰으면 그것도 `false`로 둔다. `frontRemember`와 `rememberBodyTools`(12.4절)를 켰으면 그것도 `false`로 두고 세션 판을 올린다. **하나라도 켠 채면 root 렌더가 멈춘다**(`cluster-check.yaml`). 장부 사본을 켰으면 `ledgerCopy: false`도 이 PR에 넣는다. 사본을 켠 채 신뢰 묶음을 비우면 olive 렌더가 멈추고(`pki.trustBundlePem is required when ledgerCopy.enabled is true`), 켠 채 `enabled`를 끄면 root 렌더가 멈춘다(`cluster-check.yaml` ledgerCopy 검사).
    - `tools/olive-pki/status.sh` `approved_secrets`의 `prod` 목록에서 현관 leaf를 함께 뺀다(장부 사본을 이 PR에서 끄면 사본 leaf도). 남기면 CI `olive-pki status`가 떨어지므로 커밋한 뒤 3.2의 `targets`로 대조한다.
    - **함정: 이 PR 뒤에는 남은 현관 원문을 지워 주는 것이 없다.** 봇 파드에서 원문 볼륨이 떨어져 기한(D-201)이 지나도 호스트 두 폴더에 남는다. **남기지 않으려면 1번의 정지 뒤 169시간을 두고, 5절 "끄기 전"의 확인을 마친 다음 병합한다.** `sandbox` 잠금도 그만큼 길어진다.
    - 사라지는 것: ExternalSecret `app-homelab-bot/olive-front-door-signing-key`·`olive-control/olive-v2-signing-key`, Certificate `app-homelab-bot/olive-front-door`, ConfigMap `olive-link-env`·`olive-link-files`, ClusterSecretStore `infisical-olive-front-door`, CertificateRequestPolicy `olive-tls-front-door`. 사본을 껐으면 ns `olive-ledger-copy`째(CronJob, ExternalSecret `olive-ledger-copy-r2`, Certificate, Store `infisical-olive-ledger-copy`, 규칙 `olive-tls-ledger-copy`).
@@ -1426,15 +1426,15 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 ### 12.2 끄기
 
-1. **본체의 찾기 [PR]:** `memoBodyTools: false` 와 새 세션 판. 여기서도 빠뜨린 판은 CI가 막지 않는다. **본체 이미지를 되돌릴 때도 이것이 먼저다.** 이미지를 되돌리는 PR에서도 세션 판을 또 올린다(빠뜨리면 CI의 `image revision` 이 막는다). 되돌림 커밋이 판을 옛 이름으로 돌려놓으면 CI는 통과하지만, 쓴 적 없는 새 이름으로 고친다.
-2. **감독의 찾기 [PR]:** `memoSearch: false`. `knowledgeSearch`(12.3)를 켰으면 같은 PR에서 `false` 로 둔다. 켠 채면 렌더가 멈춘다. 찾기를 꺼도 메모는 남는다.
+1. **본체의 찾기 [PR]:** `memoBodyTools: false` 와 새 세션 판. `rememberBodyTools`(12.4)를 켰으면 같은 PR에서 `false` 로 둔다. 켠 채면 렌더가 멈춘다. 여기서도 빠뜨린 판은 CI가 막지 않는다. **본체 이미지를 되돌릴 때도 이것이 먼저다.** 이미지를 되돌리는 PR에서도 세션 판을 또 올린다(빠뜨리면 CI의 `image revision` 이 막는다). 되돌림 커밋이 판을 옛 이름으로 돌려놓으면 CI는 통과하지만, 쓴 적 없는 새 이름으로 고친다.
+2. **감독의 찾기 [PR]:** `memoSearch: false`. `knowledgeSearch`(12.3)와 `frontRemember`(12.4)를 켰으면 같은 PR에서 `false` 로 둔다. 켠 채면 렌더가 멈춘다. **`frontRemember` 는 값만 빼면 떠 있는 봇이 계속 PR을 올린다.** 병합한 뒤 12.4 "끄기"의 2번대로 봇 파드를 다시 띄운다 [쓰기]. 찾기를 꺼도 메모는 남는다.
 3. **메모 지우기 [PR]:** `memoKeep: "purge"`. **남은 메모를 모두 지우고 되돌릴 수 없다.** 로그에 `memo_keep` 의 `outcome=purged` 가 나올 때까지 기다린다. 남은 줄과 파일이 0이라는 뜻이다. 1분에 50개씩이라 1000개면 20분쯤이고, 감독이 오래 꺼져 있었거나 시계가 뛰었으면 한 시간쯤 더 걸린다.
 4. **끄기 [PR]:** `purged` 를 본 뒤 `memoKeep: "off"`.
 
 - **`"off"` 와 `"purge"` 는 다르다.** `"off"` 는 새로 담지 않을 뿐이고, 이미 담긴 메모는 저마다의 30일까지 남는다. 3번을 건너뛰면 그렇게 된다.
 - **지운 뒤 다시 `"on"` 으로 켜면** 원문의 기한(7일)이 남은 진단의 메모는 다시 담긴다.
 - **진단을 먼저 껐어도** `"purge"` 는 쓸 수 있다. `"on"` 은 렌더가 멈춘다.
-- **현관은 4번까지 켜 둔다.** 이미 껐으면 `"purge"` 도 렌더가 멈춘다. 현관을 다시 켜는 PR에 `"purge"` 를 함께 넣는다. 급해서 현관부터 꺼야 하면 그 PR에서 `memoBodyTools`, `memoSearch`, `memoKeep` 과 12.3의 `knowledgeSearch`, `frontKnowledgeLookup` 을 모두 끄고 세션 판을 올린다. 남은 메모는 현관을 다시 켠 뒤에야 지울 수 있다.
+- **현관은 4번까지 켜 둔다.** 이미 껐으면 `"purge"` 도 렌더가 멈춘다. 현관을 다시 켜는 PR에 `"purge"` 를 함께 넣는다. 급해서 현관부터 꺼야 하면 그 PR에서 `memoBodyTools`, `memoSearch`, `memoKeep`, 12.3의 `knowledgeSearch`, `frontKnowledgeLookup`, 12.4의 `frontRemember`, `rememberBodyTools` 를 모두 끄고 세션 판을 올린다. 남은 메모는 현관을 다시 켠 뒤에야 지울 수 있다.
 - **볼륨이 차서 감독이 `result_dir:unwritable`(94)로 뜨지 못하면** `"purge"` 로 띄운다. 감독이 메모부터 지우며 다시 시험한다. **장부가 같은 볼륨에 있어 풀리지 않을 수 있다.** 그때는 볼륨을 늘리거나 다른 파일을 치운다.
 
 **미확인:** 켜기와 끄기를 어느 클러스터에서도 해 보지 않았다. 올리브의 코드와 문서, 차트의 렌더로만 확인했다.
@@ -1481,13 +1481,77 @@ logs="$(kubectl -n olive-control logs deploy/supervisor -c supervisor)"; grep -E
 
 **끄기.** 한 PR로 끝난다.
 
-1. **`knowledgeSearch: false` 와 `frontKnowledgeLookup: false` 를 함께 둔다 [PR].** 감독이 다시 뜨며 쥐고 있던 글이 사라진다. 병합 직전에 5절의 확인을 한다. 봇의 조회만 끄면 렌더가 멈춘다: 감독의 메모리에 앞 판이 남아 계속 나올 수 있다. 번호는 지우지 않아도 된다.
-2. **봇 파드를 다시 띄운다 [쓰기].** 위 명령이 `조회=[] 번호=[]` 를 낸 뒤에 9절 "켜기" 3번의 명령으로 한다. 그 전까지 봇은 켜진 채지만 묻는 쪽이 없다.
+1. **`knowledgeSearch: false` 와 `frontKnowledgeLookup: false` 를 함께 둔다 [PR].** 감독이 다시 뜨며 쥐고 있던 글이 사라진다. 병합 직전에 5절의 확인을 한다. 봇의 조회만 끄면 렌더가 멈춘다: 감독의 메모리에 앞 판이 남아 계속 나올 수 있다. 번호는 지우지 않아도 된다. **"기억해 둬"(12.4)를 켰으면 `frontRemember: false`, `rememberBodyTools: false` 와 새 세션 판도 이 PR에 넣는다.** 켠 채면 렌더가 멈춘다.
+2. **봇 파드를 다시 띄운다 [쓰기].** 위 명령이 `조회=[] 번호=[]` 를 낸 뒤에 9절 "켜기" 3번의 명령으로 한다. 그 전까지 봇의 조회는 켜진 채지만 묻는 쪽이 없다. **"기억해 둬"는 다르다: 관리자의 말을 봇이 바로 받으므로 다시 띄울 때까지 계속 PR을 올린다.** 켰으면 `기억=[]` 도 본 뒤에 띄운다(12.4 "끄기"의 2번).
 
-- **`memoSearch` 나 `frontDoor` 를 끄는 PR이면** 거기에 함께 넣는다. `memoSearch` 만 끌 때는 `knowledgeSearch: false` 면 되고 봇은 그대로 둘 수 있다.
+- **`memoSearch` 나 `frontDoor` 를 끄는 PR이면** 거기에 함께 넣는다. `memoSearch` 만 끌 때는 `knowledgeSearch: false` 면 되고 봇은 그대로 둘 수 있다("기억해 둬"를 켰으면 1번처럼 그 둘도 끄고 봇을 다시 띄운다).
 - **이미지를 앞 판으로 되돌릴 때는 스위치를 먼저 끈다.** 앞 판의 봇은 이 물음에 답하지 않아 감독이 물을 때마다 시간 초과를 기다린다. 본체를 되돌리는 차례는 12.2의 1번이다.
 
 **미확인:** 어느 클러스터에서도 켜 보지 않았다. 봇과 올리브의 코드, 차트의 렌더로만 확인했다. 실제 GitHub에서 읽어 보지도 않았다.
+
+### 12.4 "기억해 둬"로 올리기 켜고 끄기
+
+켜면 관리자가 `기억해 둬: 문장` 이라고 쓸 때, 봇이 쌍점 뒤의 글을 12.3의 지식 저장소에 PR 하나로 올린다. 모델은 거치지 않는다. **병합은 관리자만 하고, 올리브는 병합한 뒤에 새로 열린 세션부터 안다.** 켜는 것은 관리자가 따로 정한다.
+
+**경고: 멘션하지 않은 글과 둘째 줄도 올라간다.** 올릴 글만 따로 보낸다.
+
+- **부름:** 올리브가 맡고 있는 스레드와 허용된 DM(활성 대화)에서는 멘션이 없어도 알아듣는다. 그 밖에서는 봇을 멘션하거나 봇의 글에 답장한 글만 받는다.
+- **말의 꼴:** 글의 맨 앞이 `기억해 둬`, `기억해 둬요`, `기억해 두세요`, `기억해 둬 주세요` 이고 바로 뒤에 쌍점이 있을 때다. 전각 쌍점(`：`)도 되고, 낱말과 쌍점 사이는 띄어 써도 붙여 써도 된다.
+- **올라가는 글:** 쌍점 뒤는 줄이 바뀌어도 끝까지 모두 올라간다. 인용이 섞이거나 500자를 넘으면 하나도 올리지 않는다.
+
+**경고: 올린 문장은 GitHub에서 완전히 지울 수 없다.** PR을 닫거나 병합한 글을 지워도 PR과 git 이력에 남는다. 봇의 검사는 비밀을 다 찾아내지 못한다. **비밀을 올렸으면:**
+
+- 그 PR을 병합하지 말고 닫는다. Discord의 글도 지운다.
+- **그 비밀을 새 값으로 바꾼다.** 닫은 PR에 옛 값이 남으므로 바꾸는 것만이 막는 길이다.
+
+| 값(`cluster.olive`) | 켜면 | 켜는 조건 |
+|---|---|---|
+| `frontRemember: true` | 봇이 문장을 PR로 올린다(봇 env `FRONT_REMEMBER`) | `frontDoor`, `knowledgeSearch` |
+| `rememberBodyTools: true` | 본체가 그 꼴이 아닌 "기억해 줘"에 저장하지 않았음을 밝히고 꼴을 안내한다(본체 init의 맨 끝 인자 `remember`) | `memoBodyTools`, `knowledgeSearch` |
+
+**켜기 전에 볼 것.** 렌더와 CI는 아래를 보지 않는다. 쓰기 App의 키 둘이 봇 앱 값에 있는지만 CI가 본다.
+
+- **지식 글 찾기:** 12.3을 본체까지 켰고 그 절의 확인 말 둘을 지났다.
+- **쓰기 App의 설치 범위:** 쓰기 App(`ukyi-writer`)이 지식 저장소에 설치돼 있다. 저장소의 `main` 규칙이 켜진 뒤에 관리자가 더한다. 이 App은 내용을 쓸 수 있어 `main` 을 막는 것은 그 규칙이다.
+- **좁힌 토큰의 거절:** 설치에 더한 뒤, 다른 저장소로 좁힌 쓰기 App 토큰으로 시험 저장소에 쓰면 거절되는 것을 확인했다([방법과 까닭](../plans/2026-11-13-olive/issues/O15-pr-auto-publish.md) 할 일 1의 "확인 (가)"). **확인하지 않았으면 켜지 않는다.** 거절되지 않으면 켜지 않고 관리자에게 알린다.
+- **저장소의 검사:** `main` 의 `tools/check.py` 가 `lessons/remembered/` 를 받는 판이다. 앞 판이면 올리는 PR마다 검사가 떨어진다. `gh api repos/<지식 저장소>/contents/tools/check.py -H 'Accept: application/vnd.github.raw' | grep -c lessons/remembered` 가 1 이상이어야 한다.
+- **봇 이미지:** 떠 있는 봇의 커밋에서 `src/config.ts` 가 `FRONT_REMEMBER` 를 읽고, **답 없는 PR을 30일 뒤 닫는 코드가 있다.** 없으면 켜지 않는다. 앞 판은 모르는 env를 말없이 지나친다.
+- **본체 이미지:** 떠 있는 본체의 커밋에서 `src/body/config.ts` 가 인자 `remember` 를 안다. **앞 판은 81로 끝나 세션이 서지 않는다.** 커밋과 digest를 견주는 법은 9.1 "켜기 전 조건" 2번과 같다.
+- **관리자에게 알리기:** 위 경고 둘을 알린다. homelab-bot README "기억해 둬"의 알릴 말에 이 글을 더한다: "올리브와 이야기하던 스레드나 DM에서는 저를 멘션하지 않아도 올라가요. `둬요`, `두세요`, `둬 주세요` 라고 써도 같아요. 쌍점 뒤는 줄이 바뀌어도 모두 올라가니 올릴 글만 따로 보내 주세요."
+
+**켜기.** 봇이 먼저다. 본체를 먼저 켜면 안내대로 보낸 글이 저장되지 않는다. PR은 둘로 나눈다.
+
+1. **봇 [PR] [쓰기]:** `frontRemember: true`. 아래 첫 명령이 `기억=[on]` 을 낸 **뒤에** 9절 "켜기" 3번의 명령으로 봇 파드를 다시 띄운다. 봇 로그에 `front_remember_mode` 가 `mode` `on` 으로, `gateway_ready` 가 함께 있고 `config_invalid` 가 없어야 한다.
+2. **본체 [PR]:** `rememberBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 세션이 다시 뜨므로 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. 본체 `command` 의 맨 끝이 `remember` 다. **1번 뒤에 미루지 않는다.** 그 사이 본체는 저장하지 않고도 기억하겠다고 답할 수 있다.
+
+```bash
+kubectl config current-context
+kubectl -n app-homelab-bot get configmap olive-link-env -o jsonpath='기억=[{.data.FRONT_REMEMBER}]{"\n"}'
+logs="$(kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m)"; grep -E 'front_remember|gateway_ready|config_invalid' <<<"$logs"
+kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.containers[?(@.name=="body")].command}{"\n"}'
+```
+
+**확인 말.** 지어낸 사실 하나를 쓴다. 차례대로 한다.
+
+1. **올리기:** `기억해 둬: <지어낸 사실>`. PR 번호와 링크가 온다. PR이 바꾼 파일은 `lessons/remembered/` 아래 하나이고 저장소의 검사가 통과한다.
+2. **병합 전:** 그 사실을 묻는다. **모른다고 답해야 한다.** 아는 답이 나오면 바로 끈다.
+3. **꼴이 아닌 말:** `오늘의 번호는 7이야. 기억해줘`. PR이 생기지 않고, 답 끝에 `기억해 둬: 문장` 꼴의 안내가 붙는다.
+4. **병합 뒤:** PR을 병합하고 **세션이 바뀐 뒤**(매일 04:00) 다시 묻는다. 맞게 답한다. 2번을 물은 세션은 새로 병합한 글을 보지 못한다(12.3).
+5. **치우기:** 그 파일을 지우는 PR을 병합한다.
+
+- **PR 번호가 오지 않으면** 봇 로그의 `front_remember` 에서 `result` 와 `code` 를 본다. `올라갔는지 확인하지 못했어요` 라는 답이면 같은 문장을 다시 보낸다. 이미 올라갔으면 그 PR을 알려 준다.
+
+**끄기.** 본체, 봇 차례다. 한 PR에 함께 넣어도 된다.
+
+1. **본체 [PR]:** `rememberBodyTools: false` 와 새 세션 판. 병합 직전에 5절의 확인을 한다.
+2. **봇 [PR] [쓰기]:** `frontRemember: false`. 위 명령이 `기억=[]` 를 낸 뒤에 9절 "켜기" 3번의 명령으로 봇 파드를 다시 띄운다. **그 전까지 봇은 계속 PR을 올린다.**
+
+- **급하면 2번만 한다.** 렌더가 받고, 세션은 다시 뜨지 않는다. 그동안 `기억해 둬: …` 는 보통 말로 올리브에 가고, 본체는 저장하는 길이 꺼져 있어 저장하지 못했다고 답한다. 다른 말에는 여전히 그 꼴을 안내하므로 1번을 곧 한다.
+- **기대는 값을 끄는 PR이면** 거기에 함께 넣는다. `memoBodyTools` 만 끌 때는 `rememberBodyTools: false` 면 된다. `knowledgeSearch`, `memoSearch`, `frontDoor` 를 끌 때는 둘 다 `false` 로 둔다. 본체의 값이 바뀌므로 새 세션 판도 넣는다.
+- **본체 이미지를 되돌릴 때는 1번이 먼저다.** 앞 판의 본체는 이 인자를 몰라 81로 끝나고 세션이 서지 않는다. 이미지를 되돌리는 PR에서도 세션 판을 또 올린다.
+- **끈 뒤에도 남는 것:** 올린 PR과 병합된 글은 그대로다. 끄면 30일 뒤 닫기도 멈추므로 열린 PR은 관리자가 닫는다. 닫힌 PR의 글은 GitHub에 남는다.
+
+**미확인:** 어느 클러스터에서도 켜 보지 않았다. 봇과 올리브의 코드, 차트의 렌더로만 확인했다. 실제 GitHub에 PR을 올려 보지도 않았다.
 
 ## 13. 시작 알림을 답과 가르기
 
@@ -1511,7 +1575,7 @@ logs="$(kubectl -n olive-control logs deploy/supervisor -c supervisor)"; grep -E
 1. **봇:** `start` 를 받는 판(homelab-bot #219부터)이 떠 있고 앞 판의 파드가 없는지 본다(읽기). 아래 명령의 digest가 `apps/homelab-bot/image.yaml` 의 `digest` 와 같고, 그 파일의 `revision` 이 #219를 담은 커밋이어야 한다.
 2. **올리브 이미지 [PR]:** olive #294가 든 판으로 감독과 본체를 함께 올린다. 스위치는 둘 다 꺼 둔다. 방법과 **되돌릴 수 없다는 경고(장부 판 21)는 12절과 12.1의 1번**이고, 그 판을 이미 올렸으면 건너뛴다. 앞 판의 감독은 `OLIVE_REPLY_START` 를 말없이 지나치고, 앞 판의 본체는 `reply-start` 에 81로 끝나 세션이 서지 않는다. CI는 이것을 보지 않는다.
 3. **감독 [PR]:** `replyStartSend: true`. 감독 로그에 `reply_start` 가 `mode=on` 으로 있다. 본체가 아직 목적을 적지 않아 나가는 글은 그대로다.
-4. **본체 [PR]:** `replyStartBody: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 본체 `command` 의 맨 끝이 `reply-start` 다.
+4. **본체 [PR]:** `replyStartBody: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 본체 `command` 의 맨 끝이 `reply-start` 다("기억해 둬"를 켰으면 그 뒤에 `remember` 가 하나 더 있다).
 
 ```bash
 kubectl config current-context
