@@ -1444,12 +1444,12 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 - **본체 이미지를 되돌리기 전에 [PR]:** 되돌릴 커밋의 `src/body/config.ts` 에서 `bodySettingsFromArgv` 가 지금 본체 `command` 의 `65532` 뒤에 있는 인자를 **모두** 받는지 본다. 모두 받으면 이미지만 되돌린다. **하나라도 모르면 고르지 말고 본체의 인자를 모두 끈다.** 하나만 몰라도 본체가 81로 끝나 세션이 서지 않고, 모르는 것만 골라 끄면 남은 값끼리 어긋나 렌더가 멈출 수 있다.
   - **함께 `false` 로 두는 값:** `authorBodyTools`, `reviewerBodyTools`, `readerBodyTools`, `pullReviewBodyTools`, `memoBodyTools`, `memoRecallBodyTools`, `knowledgeBodyTools`, `rememberBodyTools`, `replyStartBody`. 새 세션 판도 올린다. `frontRemember` 를 켰으면 함께 끄고 12.4 "끄기"의 2번(봇)을 한다.
   - 작성, 리뷰, 읽기를 켰으면 도는 일이 끝난 것을 먼저 본다([olive-author.md](olive-author.md), [olive-reader.md](olive-reader.md)의 끄기).
-  - 새 세션의 `command` 가 `65532` 로 끝나는 것을 본 뒤에 이미지를 되돌린다. 되돌린 판이 아는 인자는 그 뒤에 다시 켠다.
+  - 새 세션의 `command` 가 `65532` 로 끝나는 것을 본 뒤에 이미지를 되돌린다. 다시 켤 때는 각 기능의 켜기 절차를 따른다. **되돌린 판이 그 절차의 필수 인자까지 모두 받는 기능만 켠다.**
 - **`memoRecallBodyTools` 를 켠 채 `memoKeep` 을 `"purge"` 나 `"off"` 로 바꾸면 렌더가 멈춘다.** 급하면 그 PR에서 함께 끄고 새 세션 판을 올린다.
 - **`"off"` 와 `"purge"` 는 다르다.** `"off"` 는 새로 담지 않을 뿐이고, 이미 담긴 메모는 저마다의 30일까지 남는다. 3번을 건너뛰면 그렇게 된다.
 - **지운 뒤 다시 `"on"` 으로 켜면** 원문의 기한(7일)이 남은 진단의 메모는 다시 담긴다.
 - **진단을 먼저 껐어도** `"purge"` 는 쓸 수 있다. `"on"` 은 렌더가 멈춘다.
-- **현관은 4번까지 켜 둔다.** 이미 껐으면 `"purge"` 도 렌더가 멈춘다. 현관을 다시 켜는 PR에 `"purge"` 를 함께 넣는다. 급해서 현관부터 꺼야 하면 그 PR에서 위 "본체 이미지를 되돌리기 전에"의 값과 `memoSearch`, `memoKeep`, `knowledgeSearch`, `replyStartSend`, 6절 3번의 봇 스위치를 모두 끄고 세션 판을 올린다. **하나라도 남으면 렌더가 멈춘다.** 오류 글이 끌 값을 말한다. 남은 메모는 현관을 다시 켠 뒤에야 지울 수 있다.
+- **현관은 4번까지 켜 둔다.** 이미 껐으면 `"purge"` 도 렌더가 멈춘다. 현관을 다시 켜는 PR에 `"purge"` 를 함께 넣는다. 급해서 현관부터 꺼야 하면 그 PR에서 위 "본체 이미지를 되돌리기 전에"의 값과 `memoSearch`, `memoKeep`, `knowledgeSearch`, `replyStartSend`, 6절 3번의 봇 스위치를 모두 끄고 세션 판을 올린다. 렌더가 멈추면 오류 글이 말하는 값을 함께 끈다. 남은 메모는 현관을 다시 켠 뒤에야 지울 수 있다.
 - **볼륨이 차서 감독이 `result_dir:unwritable`(94)로 뜨지 못하면** `"purge"` 로 띄운다(`memoRecallBodyTools` 를 켰으면 위처럼 함께 끈다). 감독이 메모부터 지우며 다시 시험한다. **장부가 같은 볼륨에 있어 풀리지 않을 수 있다.** 그때는 볼륨을 늘리거나 다른 파일을 치운다.
 
 **미확인:** 켜기와 끄기를 어느 클러스터에서도 해 보지 않았다. 올리브의 코드와 문서, 차트의 렌더로만 확인했다.
