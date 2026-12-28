@@ -460,7 +460,16 @@ EOF
 
    **작업자 자격 `/apps/homelab-bot/worker/CLAUDE_CODE_OAUTH_TOKEN`에는 실제 토큰을 넣지 않는다.** sandbox가 실제 작업자로 바뀐 뒤(T16b S11) 이 대조에 들어가는 키다(키 이름은 `platform/sandbox/values.yaml`의 `worker.profile.credentialKey`). 실제 토큰을 넣으면 VM에서도 운영 봇과 같은 구독 한도를 쓰고, 개발 프로젝트에 운영 자격 사본이 하나 더 생긴다. 이 값은 레인 모델 중계(`model-relay-chat`·`model-relay-task`, 올리브 O27)만 읽는다. 중계가 받는 모양의 가짜 문자열을 넣는다: 인쇄 가능한 ASCII 한 줄, 공백 없이 16자 이상(예: `homelab-dev-fake-token-0000`). 중계 `/healthz`는 이 모양만 보므로 VM 중계 파드가 Ready가 된다(모델 호출은 인증 실패). 모양이 다르면(짧음, 공백·줄바꿈 포함 등) 중계가 Ready가 되지 못해 sandbox Degraded → root가 wave -2에서 멈춘다. 중계는 작업자 replicas와 상관없이 늘 떠 있어 VM에서도 이 모양이 바로 쓰인다. 위 대조는 키 이름만 보므로 모양은 잡지 못한다. 작업 레인이 켜져 있어(`platform/sandbox/values.yaml`의 `task.enabled: true`) `/apps/homelab-bot/worker/CLAUDE_CODE_OAUTH_TOKEN_TASK`도 같은 규칙이다. 같은 폴더의 인증 방식 키 셋도 있어야 한다(`worker.profile.methods`, `task.remoteApiKey`): 방식 표시 `CLAUDE_AUTH_METHOD`는 가짜가 아니라 글자 그대로 `subscription`, API 키 자리 `ANTHROPIC_API_KEY`·`ANTHROPIC_API_KEY_TASK`는 `unset`이다. 표시가 `subscription`·`api` 말고 다른 값이면 작업자·중계가 그 방식을 받지 않아 멈춘다(작업자 사유 코드 `credential_method_invalid`). 키가 없으면 그 ExternalSecret이 Degraded라 root가 wave -2에서 멈춘다. VM에도 Localhost 프로필과 고정 크기 볼륨이 있어야 작업 파드가 뜬다(`--sandbox-profiles`, `--task-state-volume`).
 
-2. **ESO Secret의 값은 `eso-homelab-dev`이다.** VM 준비 자산의 client ID·secret을 대화형 셸에서 `read -rs ESO_CLIENT_ID`, `read -rs ESO_CLIENT_SECRET`로 받고 `export ESO_CLIENT_ID ESO_CLIENT_SECRET`한 뒤 돌린다. 운영 자격을 잘못 넣으면 그 identity가 `homelab-dev`에 없어 Store가 Ready가 되지 않는다(조용히 운영 값을 읽지 않는다).
+2. **ESO Secret의 값은 `eso-homelab-dev`이다.** VM 준비 자산의 client ID·secret을 대화형 셸에서 아래 입력 블록으로 받아 export한 뒤, 그 아래 Secret 블록을 돌린다. 운영 자격을 잘못 넣으면 그 identity가 `homelab-dev`에 없어 Store가 Ready가 되지 않는다(조용히 운영 값을 읽지 않는다).
+
+   값마다 붙이고 Enter, Ctrl+D를 누른다. Enter에서 끝나는 `read -rs`는 여러 줄로 붙은 값의 첫 줄만 가져가고 뒷줄은 셸 화면에 찍힌다. "받지 않았다"가 나오면 블록을 처음부터 다시 돌린다.
+
+   ```bash
+   for v in ESO_CLIENT_ID ESO_CLIENT_SECRET; do
+     unset "$v"; printf '%s(보이지 않음. 붙이고 Enter, Ctrl+D): ' "$v"; read -rs -d $'\004' x; echo
+     case "$x" in ''|*[[:cntrl:]]*) echo "비었거나 여러 줄이다. 받지 않았다";; *) export "$v=$x";; esac
+   done; unset x
+   ```
 
    **선택: 넣기 전에 호스트에서 로그인해 본다.** 같은 셸에서 [rotate.md](rotate.md) 1절 2단계 블록을 돌려 200인지 본다(토큰은 버리고 응답 코드만). Client ID 자리에 identity ID를 넣는 실수(T09에서 401 두 번, approvals 2026-10-19 20:55 행)를 Store가 Ready가 안 되는 것으로 VM에서 처음 알게 되는 대신 여기서 잡는다. U40 시험(2026-10-29)에서도 했다(200). VM 클러스터 DNS만 막은 시험이라 호스트에서는 Infisical에 닿는다.
 
@@ -477,7 +486,7 @@ EOF
    EOF
    ```
 
-3. **root apply 전에 복구 원본 R2 읽기 전용 Secret을 넣는다.** **DB 복구를 시험할 때만 한다.** DB 복구가 없는 VM 시험(예: 올리브 T1, D-133)은 이 단계(아래 쓰기 거부 시험 포함)를 건너뛰고 4단계로 간다. **토큰은 운영 버킷 `homelab-backups`에 묶인 읽기 전용 토큰이다. VM 버킷(`homelab-backups-vm`) 토큰을 넣지 않는다**(같은 계정·같은 endpoint라 헷갈리기 쉽다. 2026-10-28 시험에서 두 번 잘못 넣었고 restore.md 3절의 쓰기 거부 시험이 읽기 403으로 막았다. 그때는 맞는 토큰으로 이 블록을 다시 돌린다). 복구 자산의 그 토큰을 2단계처럼 `R2_RO_ACCESS_KEY_ID`·`R2_RO_SECRET_ACCESS_KEY`·`R2_RO_ENDPOINT`(S3 API endpoint URL)로 export한다. Infisical에 두지 않는 Secret 하나다(설계 E8 VM 격리 3번). 이름과 키는 values-vm의 `recoverySource.credentialsSecret`, CNPG 차트가 읽는 키(`platform/cnpg/cluster/templates/_helpers.tpl`)와 같다. 그래서 main의 values-vm에 복구 PR이 없으면 넣지 않고 멈춘다. `database` ns는 root의 namespaces(wave -9)가 만들기 전이라 여기서 만들고, 나중에 root가 라벨을 붙여 인수한다. 같은 블록이 [restore.md](restore.md) 3절에도 있다. 고치면 둘을 함께 고친다.
+3. **root apply 전에 복구 원본 R2 읽기 전용 Secret을 넣는다.** **DB 복구를 시험할 때만 한다.** DB 복구가 없는 VM 시험(예: 올리브 T1, D-133)은 이 단계(아래 쓰기 거부 시험 포함)를 건너뛰고 4단계로 간다. **토큰은 운영 버킷 `homelab-backups`에 묶인 읽기 전용 토큰이다. VM 버킷(`homelab-backups-vm`) 토큰을 넣지 않는다**(같은 계정·같은 endpoint라 헷갈리기 쉽다. 2026-10-28 시험에서 두 번 잘못 넣었고 restore.md 3절의 쓰기 거부 시험이 읽기 403으로 막았다. 그때는 맞는 토큰으로 이 블록을 다시 돌린다). 복구 자산의 그 토큰을 2단계의 입력 블록으로 받아 export한다. 첫 줄만 `for v in R2_RO_ACCESS_KEY_ID R2_RO_SECRET_ACCESS_KEY R2_RO_ENDPOINT; do`로 바꾼다(`R2_RO_ENDPOINT`는 S3 API endpoint URL). Infisical에 두지 않는 Secret 하나다(설계 E8 VM 격리 3번). 이름과 키는 values-vm의 `recoverySource.credentialsSecret`, CNPG 차트가 읽는 키(`platform/cnpg/cluster/templates/_helpers.tpl`)와 같다. 그래서 main의 values-vm에 복구 PR이 없으면 넣지 않고 멈춘다. `database` ns는 root의 namespaces(wave -9)가 만들기 전이라 여기서 만들고, 나중에 root가 라벨을 붙여 인수한다. 같은 블록이 [restore.md](restore.md) 3절에도 있다. 고치면 둘을 함께 고친다.
 
    ```bash
    bash -euo pipefail <<'EOF'

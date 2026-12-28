@@ -57,14 +57,19 @@
 
 ExternalSecret `argocd/argocd-owner`가 Infisical `/platform/argocd`의 두 키를 `argocd-secret`에 합친다(`platform/external-secrets/templates/argocd-owner.yaml`). Argo CD는 bcrypt 해시만 받는다.
 
-1. 새 비밀번호를 정하고 bcrypt 해시를 만든다. 비밀번호는 `getpass`로만 받아 화면·인자에 남기지 않는다. 8자 이상, 72바이트 이하다(bcrypt는 72바이트 뒤를 버린다). 해시는 비밀번호를 오프라인으로 추측할 수 있는 자료라 값처럼 다룬다: 에이전트가 읽는 터미널이나 기록이 남는 세션에서 돌리지 않고, Infisical에 붙여 넣은 뒤 화면과 스크롤백을 지운다. 파일로 저장하지 않는다.
+1. 새 비밀번호를 정하고 bcrypt 해시를 만든다. 비밀번호는 아래 블록의 가려진 입력으로만 받아 화면·인자에 남기지 않는다(Enter만으로 끝나지 않고 Ctrl+D로 끝낸다). 8자 이상, 72바이트 이하다(bcrypt는 72바이트 뒤를 버린다). 해시는 비밀번호를 오프라인으로 추측할 수 있는 자료라 값처럼 다룬다: 에이전트가 읽는 터미널이나 기록이 남는 세션에서 돌리지 않고, Infisical에 붙여 넣은 뒤 화면과 스크롤백을 지운다. 파일로 저장하지 않는다.
 
    ```bash
+   bash -euo pipefail <<'EOF'
+   # 함정: Enter에서 끝나는 입력은 여러 줄로 붙은 값의 첫 줄만 가져간다. Ctrl+D까지 한 번에 읽고 줄바꿈이 남으면 거절한다
+   IFS=$'\n' read -rs -d $'\004' -p '새 비밀번호(보이지 않음. 넣고 Enter, Ctrl+D): ' pw </dev/tty || true; echo
+   case "$pw" in ''|*[[:cntrl:]]*) echo "비었거나, 여러 줄이거나, 지우기 같은 제어 글자가 섞였다. 해시를 만들지 않았다"; exit 1;; esac
    # uv는 .tool-versions에 고정돼 있다(mise install). bcrypt는 실행 때 정확한 버전으로 받는다
-   uv run --no-project --with 'bcrypt==5.0.0' python -I -c \
-     'import bcrypt, getpass; print(bcrypt.hashpw(getpass.getpass().encode(), bcrypt.gensalt(12)).decode())'
-   date -u +%Y-%m-%dT%H:%M:%SZ               # 새 OWNER_PASSWORD_MTIME
-   read -r -p "Infisical에 넣었으면 Enter" _; clear; printf '\033[3J'
+   printf '%s' "$pw" | uv run --no-project --with 'bcrypt==5.0.0' python -I -c \
+     'import bcrypt, sys; print(bcrypt.hashpw(sys.stdin.buffer.read(), bcrypt.gensalt(12)).decode())'
+   unset pw; date -u +%Y-%m-%dT%H:%M:%SZ     # 새 OWNER_PASSWORD_MTIME
+   read -r -p "Infisical에 넣었으면 Enter" _ </dev/tty || true; clear; printf '\033[3J'
+   EOF
    ```
 
 2. Infisical `/platform/argocd`의 `OWNER_PASSWORD_BCRYPT`와 `OWNER_PASSWORD_MTIME`을 함께 바꾼다. MTIME을 바꾸면 그 전에 발급된 세션 토큰이 무효가 된다. 원문은 비밀번호 관리자에 둔다.
@@ -168,13 +173,21 @@ h database pg-role-$APP password; h app-$APP $APP-db DATABASE_URL               
    kill %1
    ```
 
-5. 옛 값으로 새 접속이 실패하는지 본다(시나리오 8). 옛 값은 Infisical UI에서 비밀번호 관리자로만 옮기고, 화면에 띄우지 않고 표준 입력으로 넘긴다.
+5. 옛 값으로 새 접속이 실패하는지 본다(시나리오 8). 옛 값은 Infisical UI에서 비밀번호 관리자로만 옮기고, 화면에 띄우지 않고 표준 입력으로 넘긴다. **잘리거나 다른 값도 똑같이 `password authentication failed`가 난다.** 그래서 블록이 내는 해시가 이 절 맨 위에서 본 `pg-role-<앱>`의 "전" 해시와 같을 때만 막혔다고 읽는다.
 
    ```bash
+   APP="$APP" bash -euo pipefail <<'EOF'
+   # 함정: Enter에서 끝나는 입력은 여러 줄로 붙은 값의 첫 줄만 가져간다. Ctrl+D까지 한 번에 읽고 줄바꿈이 남으면 거절한다
+   read -rs -d $'\004' -p '옛 비밀번호(보이지 않음. 붙이고 Enter, Ctrl+D): ' OLD </dev/tty || true; echo
+   case "$OLD" in ''|*[[:cntrl:]]*) echo "비었거나 여러 줄이다. 확인하지 않았다"; exit 1;; esac
    PRIMARY=$(kubectl -n database get cluster pg -o jsonpath='{.status.currentPrimary}')
-   read -rs OLD; printf '%s' "$OLD" | kubectl -n database exec -i $PRIMARY -c postgres -- sh -c \
-     'IFS= read -r PGPASSWORD || true; export PGPASSWORD; psql "host=127.0.0.1 user='"$APP"' dbname='"$APP"' sslmode=require" -tAc "select 1"'; unset OLD
-   # password authentication failed
+   login() { kubectl -n database exec -i "$PRIMARY" -c postgres -- sh -c \
+     'IFS= read -r PGPASSWORD || true; export PGPASSWORD; psql "host=127.0.0.1 user='"$APP"' dbname='"$APP"' sslmode=require" -tAc "select 1"'; }
+   # 대조: 지금 비밀번호가 같은 길로 붙지 않으면 옛 값의 실패도 비밀번호 때문이라고 읽을 수 없다
+   [ "$(kubectl -n database get secret "pg-role-$APP" -o jsonpath='{.data.password}' | base64 -d | login)" = 1 ] || { echo "지금 비밀번호도 붙지 않는다. 옛 값을 확인하지 않고 멈춘다"; exit 1; }
+   printf '%s' "$OLD" | sha256sum | cut -c1-12    # "전" 해시와 같아야 한다. 다르면 옛 비밀번호가 아니다
+   printf '%s' "$OLD" | login || true             # password authentication failed. 1이면 옛 비밀번호가 살아 있다
+   EOF
    # 127.0.0.1: database ns의 5432 기본 거부(앱 ns만 허용)를 거치지 않는 TCP 비밀번호 접속이다. 로컬 소켓은 peer라 비밀번호를 안 본다.
    ```
 

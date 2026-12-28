@@ -189,9 +189,11 @@ curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$w/base.img" "$url"
 echo "${sha}  $w/base.img" | sha256sum -c --quiet -
 # 비밀번호는 화면·argv·파일에 두지 않는다. 해시(SHA-512 crypt)만 seed로 간다
 # 이 bash의 stdin은 스크립트 자체라 터미널에서 읽는다
-read -rs -p 'VM 콘솔·sudo 비밀번호: ' pw1 </dev/tty; echo
-read -rs -p '한 번 더: ' pw2 </dev/tty; echo
-[ -n "$pw1" ] && [ "$pw1" = "$pw2" ] || { echo "비었거나 둘이 다르다"; exit 1; }
+# 함정: Enter에서 끝나는 입력은 여러 줄로 붙은 값을 나눠 읽고 남은 줄이 셸에 찍힌다. Ctrl+D까지 한 번에 읽고 줄바꿈이 남으면 거절한다
+read -rs -d $'\004' -p 'VM 콘솔·sudo 비밀번호(넣고 Enter, Ctrl+D): ' pw1 </dev/tty || true; echo
+case "$pw1" in ''|*[[:cntrl:]]*) echo "비었거나, 여러 줄이거나, 지우기 같은 제어 글자가 섞였다"; exit 1;; esac
+read -rs -d $'\004' -p '한 번 더(넣고 Enter, Ctrl+D): ' pw2 </dev/tty || true; echo
+[ "$pw1" = "$pw2" ] || { echo "둘이 다르다"; exit 1; }
 PW_HASH="$(printf '%s' "$pw1" | openssl passwd -6 -stdin)"; unset pw1 pw2
 SSH_PUB="$(head -n 1 "$pub")"
 # 첫 부팅의 노드 DNS. 운영과 같은 공용 DNS다(0절: DHCP가 주는 192.168.122.1은 servicelb DNAT로 막힌다)
