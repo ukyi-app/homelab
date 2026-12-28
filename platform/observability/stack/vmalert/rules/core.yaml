@@ -107,7 +107,7 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.instance }} {{ $labels.mountpoint }} 여유가 20% 아래다. 루트 디스크는 여유 15%부터 kubelet이 안 쓰는 이미지를 지우고 10%부터 운영 파드를 쫓아낸다"
-          description: "먼저 런북 1절의 '어느 묶음이 늘었나' 질의로 하루 동안 가장 많이 는 묶음을 본다. 결과가 비었으면 2절의 명령으로 직접 잰다."
+          description: "먼저 런북 1절의 '어느 묶음이 늘었나' 질의로 하루 동안 가장 많이 는 묶음을 본다. 결과가 비었으면 2절의 명령으로 직접 잰다. 작업 사본, Podman, 시험 VM 디스크의 크기: podman unshare du -xsh ~/*-wt ~/.local/share/containers; du -h /var/lib/libvirt/images/homelab-vm.qcow2"
           runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/disk.md
 
       # 최근 6시간의 회귀선을 24시간 뒤로 늘린다. 15%는 kubelet이 이미지를 지우기 시작하는 선이다.
@@ -124,7 +124,7 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.instance }} {{ $labels.mountpoint }} 여유가 최근 6시간 속도로 가면 24시간 뒤 15% 아래다. 루트 디스크는 여유 15%부터 kubelet이 안 쓰는 이미지를 지우고 10%부터 운영 파드를 쫓아낸다"
-          description: "먼저 지금 디스크에 쓰고 있는 작업(빌드, 이미지 받기, 새 작업 사본)을 찾는다. 이미 끝난 큰 내려받기 하나였고 여유가 15% 넘게 남았으면 6시간 안에 저절로 풀린다."
+          description: "먼저 지금 디스크에 쓰고 있는 작업(빌드, 이미지 받기, 새 작업 사본)을 찾는다. 이미 끝난 큰 내려받기 하나였고 여유가 15% 넘게 남았으면 6시간 안에 저절로 풀린다. 작업 사본, Podman, 시험 VM 디스크의 크기: podman unshare du -xsh ~/*-wt ~/.local/share/containers; du -h /var/lib/libvirt/images/homelab-vm.qcow2"
           runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/disk.md
 
       - alert: NodeSystemdUnitFailed
