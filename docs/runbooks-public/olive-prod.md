@@ -813,10 +813,10 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 
    ```bash
    kubectl -n argocd get application olive -o jsonpath='{.status.sync.status} {.status.sync.revision} {.status.operationState.phase} {.status.operationState.syncResult.revision}{"\n"}'
-   kubectl -n olive-session get deploy session -o jsonpath='{.spec.replicas}{"\n"}{.spec.template.spec.containers[*].image}{"\n"}'
+   kubectl -n olive-session get deploy session -o jsonpath='{.spec.replicas}{"\n"}{.spec.template.spec.containers[*].image}{"\n"}{.spec.template.spec.containers[?(@.name=="control")].env[?(@.name=="OLIVE_PROFILE_REVISION")].value}{"\n"}'
    ```
 
-   - **성공 모양:** `Synced`, revision 둘이 모두 이 PR의 병합 커밋(또는 그 뒤의 main 커밋), `Succeeded`. 세션 replicas 0이고 이미지가 새 digest다(`profileRevision`만 바꿨으면 제어 컨테이너 env `OLIVE_PROFILE_REVISION`이 새 값이다).
+   - **성공 모양:** `Synced`, revision 둘이 모두 이 PR의 병합 커밋(또는 그 뒤의 main 커밋), `Succeeded`. 세션 replicas 0, 이미지는 새 digest, 마지막 줄은 새 세션 판(제어 컨테이너의 `OLIVE_PROFILE_REVISION`)이다.
    - **함정: 병합 직후의 `Synced`는 옛 커밋 기준이다.** 2026-12-24에는 약 100초 동안 그렇게 보였다. 옛 olive 이미지에서 이때 풀면 옛 본체로 세션이 열린 뒤 파드만 바뀌어 위의 멈춤이 생긴다.
 4. **풀기:** `homelab olive stop off --apply`(0 또는 3).
 5. **켜기:** `homelab olive start --apply`(0 또는 3). 3이면 잠시 뒤 다시 돌려 0을 본다.
@@ -835,7 +835,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 
 **0과 `결과: 모두 없음`으로 끝났을 때만 지워진 것이다.** 하나라도 있으면 3, 읽지 못했으면 11이고, 그때는 다음 단계로 가지 않는다. 이름을 잘못 적어도 `없음`이 나오므로 출력의 이름을 아래와 대조한다.
 
-**메모 보관(12절)을 켠 적이 있으면 1번 앞에서 12.2를 끝까지 한다.** 메모를 지우는 것은 떠 있는 감독이라, 정지한 뒤에는 지울 수 없고 메모가 장부 볼륨에 남는다. `memoSearch` 를 켰거나 `memoKeep` 이 `"off"` 가 아닌 채로 3번의 PR을 올리면 root 렌더가 멈춰 CI가 막는다(`cluster-check.yaml`).
+**메모 보관이나 지난 일 찾기(12절)를 켰으면 1번 앞에서 12.2를 끝까지 한다.** 메모를 보관한 적이 없으면 12.2의 1~2번만 한다. 메모를 지우는 것은 떠 있는 감독이라, 정지한 뒤에는 지울 수 없고 메모가 장부 볼륨에 남는다. `memoSearch` 를 켰거나 `memoKeep` 이 `"off"` 가 아닌 채로 3번의 PR을 올리면 root 렌더가 멈춰 CI가 막는다(`cluster-check.yaml`).
 
 **시작 알림의 목적(13절)을 켰으면** 3번의 PR에서 `replyStartSend: false`, 5번의 PR에서 `replyStartBody: false` 로 둔다. 켠 채면 같은 까닭으로 멈춘다. 먼저 따로 끌 필요는 없다.
 
@@ -1487,9 +1487,12 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 1. **`knowledgeBodyTools: false`, `knowledgeSearch: false`, `frontKnowledgeLookup: false` 와 새 세션 판을 함께 둔다 [PR].** 감독이 다시 뜨며 쥐고 있던 글이 사라지고, 세션도 다시 뜬다. 본체를 켠 채 감독만 끄면 렌더가 멈춘다. 병합 직전에 5절의 확인을 한다. 봇의 조회만 끄면 렌더가 멈춘다: 감독의 메모리에 앞 판이 남아 계속 나올 수 있다. 번호는 지우지 않아도 된다. **"기억해 둬"(12.4)를 켰으면 `frontRemember: false`, `rememberBodyTools: false` 도 이 PR에 넣는다.** 켠 채면 렌더가 멈춘다.
 2. **봇 파드를 다시 띄운다 [쓰기].** 위 명령이 `조회=[] 번호=[]` 를 낸 뒤에 9절 "켜기" 3번의 명령으로 한다. 그 전까지 봇의 조회는 켜진 채지만 묻는 쪽이 없다. **"기억해 둬"는 다르다: 관리자의 말을 봇이 바로 받으므로 다시 띄울 때까지 계속 PR을 올린다.** 켰으면 `기억=[]` 도 본 뒤에 띄운다(12.4 "끄기"의 2번).
 
-- **`memoSearch` 나 `frontDoor` 를 끄는 PR이면** 거기에 함께 넣는다. `memoSearch` 만 끌 때는 `knowledgeBodyTools: false`, `knowledgeSearch: false` 와 새 세션 판이면 되고 봇은 그대로 둘 수 있다("기억해 둬"를 켰으면 1번처럼 그 둘도 끄고 봇을 다시 띄운다).
-- **이미지를 앞 판으로 되돌릴 때는 스위치를 먼저 끈다.** 앞 판의 봇은 이 물음에 답하지 않아 감독이 물을 때마다 시간 초과를 기다린다. **앞 판의 본체는 인자 `knowledge` 를 몰라 81로 끝나고 세션이 서지 않는다.** 본체 이미지만 되돌릴 때는 `knowledgeBodyTools: false` 와 새 세션 판이 먼저다("기억해 둬"를 켰으면 `rememberBodyTools: false` 도). 이미지를 되돌리는 PR에서도 세션 판을 또 올린다.
-- **본체만 끌 수도 있다.** `knowledgeBodyTools: false` 와 새 세션 판이면 렌더가 받는다. 봇과 감독은 켜는 차례의 2번까지 한 모양으로 남는다.
+- **`memoSearch` 나 `frontDoor` 를 끄는 PR이면** 거기에 함께 넣는다. `memoSearch` 만 끌 때는 `memoBodyTools: false`, `knowledgeBodyTools: false`, `knowledgeSearch: false` 와 새 세션 판이면 되고 봇은 그대로 둘 수 있다("기억해 둬"를 켰으면 1번처럼 그 둘도 끄고 봇을 다시 띄운다).
+- **이미지를 앞 판으로 되돌릴 때는 스위치를 먼저 끈다.** 앞 판의 봇은 이 물음에 답하지 않아 감독이 물을 때마다 시간 초과를 기다린다. **앞 판의 본체는 인자 `knowledge` 를 몰라 81로 끝나고 세션이 서지 않는다.** 그래서 본체를 되돌리기 전에 12.2의 1번을 한다: `memoBodyTools`, `knowledgeBodyTools`, `rememberBodyTools` 를 함께 끄고 새 세션 판을 올린다.
+  - **함정: `knowledgeBodyTools` 만 끄면 인자 `search-memory` 가 남는다.** 그 인자도 모르는 판은 81로 끝난다. olive #316부터 #322까지의 판은 그 인자 하나로 지식 글까지 찾는다.
+  - "기억해 둬"를 켰으면 12.4 "끄기"의 2번(봇)도 함께 한다. 되돌릴 판이 인자 `reply-start` 도 모르면 13.2의 1~3번도 먼저 한다.
+  - 이미지를 되돌리는 PR은 5절대로 olive와 본체를 함께 되돌리고 세션 판을 또 올린다.
+- **본체만 끌 수도 있다.** `knowledgeBodyTools: false` 와 새 세션 판이면 렌더가 받는다. "기억해 둬"를 켰으면 12.4 "끄기"의 1~2번을 함께 한다(`rememberBodyTools` 가 켜진 채면 렌더가 멈춘다). 봇과 감독은 켜는 차례의 2번까지 한 모양으로 남는다.
 
 **미확인:** 어느 클러스터에서도 켜 보지 않았다. 봇과 올리브의 코드, 차트의 렌더로만 확인했다. 실제 GitHub에서 읽어 보지도 않았다.
 
@@ -1552,7 +1555,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 - **급하면 2번만 한다.** 렌더가 받고, 세션은 다시 뜨지 않는다. 그동안 `기억해 둬: …` 는 보통 말로 올리브에 가고, 본체는 저장하는 길이 꺼져 있어 저장하지 못했다고 답한다. 다른 말에는 여전히 그 꼴을 안내하므로 1번을 곧 한다.
 - **기대는 값을 끄는 PR이면** 거기에 함께 넣는다. `knowledgeBodyTools` 나 `memoBodyTools` 만 끌 때 렌더가 요구하는 것은 `rememberBodyTools: false` 다(`memoBodyTools` 면 `knowledgeBodyTools: false` 도). **그때도 `frontRemember` 를 함께 끈다.** 켜 두면 봇은 "병합하면 알아요"라고 답하는데 본체는 지식 글을 찾지 않는다. 렌더와 CI는 이것을 막지 않는다. `knowledgeSearch`, `memoSearch`, `frontDoor` 를 끌 때는 `frontRemember`, `rememberBodyTools`, `knowledgeBodyTools` 를 모두 `false` 로 둔다. 본체의 값이 바뀌므로 새 세션 판도 넣는다.
-- **본체 이미지를 되돌릴 때는 1번이 먼저다.** 앞 판의 본체는 이 인자를 몰라 81로 끝나고 세션이 서지 않는다. 되돌릴 판이 `knowledge` 도 모르면 1번의 PR에서 `knowledgeBodyTools: false` 도 둔다. 이미지를 되돌리는 PR에서도 세션 판을 또 올린다.
+- **본체 이미지를 되돌릴 때는 1번이 먼저다.** 앞 판의 본체는 이 인자를 몰라 81로 끝나고 세션이 서지 않는다. 되돌릴 판이 `knowledge` 도 모르면 12.3 "끄기"의 이미지 되돌리기를 따른다. 이미지를 되돌리는 PR에서도 세션 판을 또 올린다.
 - **끈 뒤에도 남는 것:** 올린 PR과 병합된 글은 그대로다. 끄면 30일 뒤 닫기도 멈추므로 열린 PR은 관리자가 닫는다. 닫힌 PR의 글은 GitHub에 남는다.
 
 **미확인:** 어느 클러스터에서도 켜 보지 않았다. 봇과 올리브의 코드, 차트의 렌더로만 확인했다. 실제 GitHub에 PR을 올려 보지도 않았다.
@@ -1603,7 +1606,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
    - **봇 로그의 수를 견주어 가르지 않는다.** 앞 파드가 받은 글을 지금 파드가 게시하면 끝난 수에만 들어가, 남은 글이 있어도 받은 수와 끝난 수가 같아진다.
 4. **되돌리는 PR [PR]:**
    - **봇:** 1번이 반영된 뒤에 되돌린다. 앞 판의 봇도 이미 받아 둔 알림은 게시한다. 올리브는 켜 둔다.
-   - **감독:** olive #294 앞 판의 감독은 `start` 로 낸 글의 내용을 주지 못해, 게시되지 않은 알림은 사라진다. **olive #287보다 앞 판으로는 되돌릴 수 없다**(12절 경고). 감독과 본체 이미지는 함께 되돌리고 세션 판도 새 이름으로 올린다. 본체 이미지를 따로 적지 않은 클러스터는 같은 이미지를 쓰므로, 시험 클러스터에서도 켰으면 그쪽의 2번도 먼저 한다. `memoBodyTools` 를 켰고 olive #293보다 앞 판으로 가면 12.2의 1번을 먼저 한다.
+   - **감독:** olive #294 앞 판의 감독은 `start` 로 낸 글의 내용을 주지 못해, 게시되지 않은 알림은 사라진다. **olive #287보다 앞 판으로는 되돌릴 수 없다**(12절 경고). 감독과 본체 이미지는 함께 되돌리고 세션 판도 새 이름으로 올린다. 본체 이미지를 따로 적지 않은 클러스터는 같은 이미지를 쓰므로, 시험 클러스터에서도 켰으면 그쪽의 2번도 먼저 한다. `memoBodyTools` 를 켰고 olive #293보다 앞 판으로 가면 12.2의 1번을 먼저 한다. `knowledgeBodyTools` 를 켰으면 12.3 "끄기"의 이미지 되돌리기도 본다.
 
 **급해서 현관(`frontDoor`)부터 꺼야 하면** 그 PR에서 `replyStartSend: false` 로 둔다. 켠 채면 root 렌더가 멈춘다. `replyStartBody` 는 켜 두어도 된다.
 
