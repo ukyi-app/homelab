@@ -369,6 +369,9 @@ export function checkAlerting(): Violation[] {
     [["alertname=HomelabBotModelPausedRateLimit", "severity=warning", "kind=rate_limit"], "bot,telegram"],
     [["alertname=HomelabBotModelPausedAuthExpired", "severity=warning", "kind=auth_expired"], "bot,telegram"],
     [["alertname=HomelabBotModelPausedBilling", "severity=warning", "kind=billing"], "bot,telegram"],
+    // 되풀이 간격만 다른 자식 route를 지난다. 봇 receiver에도 가지만 service 라벨이 없어 봇이 버린다.
+    [["alertname=HomelabBotFrontWordsUnanswered", "severity=warning", "words=1"], "bot,telegram"],
+    [["alertname=HomelabBotFrontWordsUncounted", "severity=warning"], "bot,telegram"],
     [["alertname=Watchdog", "severity=none"], "healthchecks"],
     // 올리브 자신의 경보는 심각도와 상관없이 Telegram으로만 간다. 봇 receiver가 끼면 올리브가 자기 장애 알림을 받는 되먹임이 된다.
     [["alertname=OliveDownWhileEnabled", "severity=warning", "olive_self=true"], "telegram"],
