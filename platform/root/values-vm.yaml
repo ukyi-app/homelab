@@ -231,6 +231,7 @@ cluster:
     diagnosis: true
     author: false
     authorBodyTools: false
+    authorCardPaths: false
     reviewer: false
     reviewerAssign: false
     reviewerRunTokens: ""

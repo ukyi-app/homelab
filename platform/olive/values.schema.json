@@ -566,10 +566,11 @@
     "author": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "bodyTools", "image", "profileRevision", "limits", "fetch", "egress", "relay"],
+      "required": ["enabled", "bodyTools", "cardPaths", "image", "profileRevision", "limits", "fetch", "egress", "relay"],
       "properties": {
         "enabled": { "type": "boolean" },
         "bodyTools": { "type": "boolean" },
+        "cardPaths": { "type": "boolean" },
         "limits": {
           "$comment": "빈 칸은 정하지 않았다는 뜻이다. 켠 렌더에서는 멈춘다(templates/_helpers.tpl olive.author.supervisorEnv).",
           "type": "object",

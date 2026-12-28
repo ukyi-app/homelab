@@ -389,6 +389,18 @@ digest와 판의 꼴은 값을 받는 차트의 values.schema.json이 본다. */
 {{- fail (printf "cluster.olive.%s 값은 cluster.olive.frontDoor가 true일 때만 켠다. 봇은 현관과 함께 붙는 ConfigMap에서 이 값을 읽는다" $key) }}
 {{- end }}
 {{- end }}
+{{- /* 확인 카드로 물을 보호 파일. templates/olive.yaml이 참·거짓으로만 읽어 bool만 받는다.
+  - 자체 리뷰의 배정과 봇의 확인 카드가 켜져 있을 때만 켠다. 하나라도 꺼지면 감독은 보호 파일을 고친 변경을 맡아 작업자 자리와 토큰을 쓰고, PR은 언제나 나가지 않는다.
+    작성은 리뷰의 배정이, 실제 현관은 확인 카드가 기대므로 위의 검사가 본다.
+  - 봇의 게시(frontPublication)가 꺼진 것은 거절하지 않는다. 게시를 급히 끄는 PR은 봇만 다시 띄우면 되는데, 묶으면 감독까지 다시 떠 진행 중 대화가 끊긴다. */}}
+{{- $authorCardPaths := dig "olive" "authorCardPaths" false $cluster }}
+{{- if not (kindIs "bool" $authorCardPaths) }}
+{{- fail (printf "cluster.olive.authorCardPaths는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $authorCardPaths (kindOf $authorCardPaths)) }}
+{{- end }}
+{{- $frontApproval := dig "olive" "frontApproval" false $cluster }}
+{{- if and $authorCardPaths (not (and $reviewerAssign $frontApproval)) }}
+{{- fail (printf "cluster.olive.authorCardPaths는 cluster.olive.reviewerAssign·frontApproval이 모두 true일 때만 켠다(지금 %v, %v). 하나라도 꺼지면 보호 파일을 고친 변경은 PR이 되지 못한다. 그 값을 끄려면 authorCardPaths도 함께 끈다" $reviewerAssign $frontApproval) }}
+{{- end }}
 {{- if and $frontHistoryReplies (ne $name "vm") }}
 {{- fail (printf "cluster.olive.frontHistoryReplies는 시험 클러스터 vm에서만 켠다(지금 %s). 올리브의 답 글이 봇의 원문 보관소에 사본으로 남는 것을 관리자가 허락하지 않았다" $name) }}
 {{- end }}
