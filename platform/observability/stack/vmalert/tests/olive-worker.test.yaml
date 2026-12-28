@@ -1,4 +1,4 @@
-# 진단 작업자 경보 셋의 시험. 시각마다 셋을 모두 대조해, 한 원인에 둘이 함께 울면 실패한다.
+# 작업자 경보의 시험. 앞은 진단의 셋, 뒤는 작성·리뷰·격리 읽기의 셋(OliveRole*)이다. 시각마다 셋을 모두 대조해, 한 원인에 둘이 함께 울면 실패한다.
 # vector 지표의 이름표(instance는 노드 이름, job과 namespace는 수집 대상)는 vmsingle/scrape.yaml의 job observability가 붙이는 꼴이다.
 rule_files:
   - ../rules/olive-worker.yaml
@@ -1369,6 +1369,1429 @@ tests:
         alertname: OliveWorkerDetached
         exp_alerts: []
       - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+
+  # 문턱을 처음 넘는 때는 읽기 31분, 리뷰 41분, 작성 61분이고 저마다 3분 뒤에 울린다. 진단의 나이는 0이라 진단의 경보는 조용하다.
+  - name: 역할마다 제 문턱을 넘고 3분이 지나면 그 역할의 묶임만 울린다
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}'
+        values: "1x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-diagnosis", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-diagnosis", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="diagnosis"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability"}'
+        values: "0x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "1x90"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "0+60x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-reviewer", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+        values: "1x90"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+        values: "0+60x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-reader", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+        values: "1x90"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+        values: "0+60x90"
+    alert_rule_test:
+      - eval_time: 33m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 33m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 33m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 33m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 33m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 33m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts:
+          - &stuck_reader
+            exp_labels:
+              severity: warning
+              olive_self: "true"
+              namespace: olive-reader
+            exp_annotations:
+              summary: 올리브 격리 읽기 실행이 작업자 자리를 30분 넘게 쥐고 있어 진단을 포함한 다음 작업이 시작되지 못한다
+              description: homelab olive release --apply로 자리를 쥔 실행과 다음 행동을 본다(읽기). 실행이 끝나지 않는 까닭은 kubectl -n olive-reader logs deploy/executor -c executor에서 찾는다. 결과를 버리라고 나온 실행만 homelab olive release 실행ID --abandon-result 사유 --apply로 푼다. 버리면 늦게 온 격리 읽기 결과를 잃는다. 사유 셋의 뜻과 하지 말 것은 런북 7절에 있다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 43m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: [*stuck_reader]
+      - eval_time: 43m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 43m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 44m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts:
+          - &stuck_reviewer
+            exp_labels:
+              severity: warning
+              olive_self: "true"
+              namespace: olive-reviewer
+            exp_annotations:
+              summary: 올리브 리뷰 실행이 작업자 자리를 40분 넘게 쥐고 있어 진단을 포함한 다음 작업이 시작되지 못한다
+              description: homelab olive release --apply로 자리를 쥔 실행과 다음 행동을 본다(읽기). 실행이 끝나지 않는 까닭은 kubectl -n olive-reviewer logs deploy/executor -c executor에서 찾는다. 결과를 버리라고 나온 실행만 homelab olive release 실행ID --abandon-result 사유 --apply로 푼다. 버리면 늦게 온 리뷰 결과를 잃는다. 사유 셋의 뜻과 하지 말 것은 런북 7절에 있다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+          - *stuck_reader
+      - eval_time: 44m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 44m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 44m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 44m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 44m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 63m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: [*stuck_reviewer, *stuck_reader]
+      - eval_time: 63m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 63m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 64m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts:
+          - &stuck_author
+            exp_labels:
+              severity: warning
+              olive_self: "true"
+              namespace: olive-author
+            exp_annotations:
+              summary: 올리브 작성 실행이 작업자 자리를 60분 넘게 쥐고 있어 진단을 포함한 다음 작업이 시작되지 못한다
+              description: homelab olive release --apply로 자리를 쥔 실행과 다음 행동을 본다(읽기). 실행이 끝나지 않는 까닭은 kubectl -n olive-author logs deploy/executor -c executor에서 찾는다. 결과를 버리라고 나온 실행만 homelab olive release 실행ID --abandon-result 사유 --apply로 푼다. 버리면 늦게 온 작성 결과를 잃는다. 사유 셋의 뜻과 하지 말 것은 런북 7절에 있다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+          - *stuck_reviewer
+          - *stuck_reader
+      - eval_time: 64m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 64m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 64m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 64m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 64m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+
+  # 기한이 45분인 작성이 끝까지 쓴 모습이다. 34분은 진단의 문턱이라면 울 때다.
+  - name: 45분 걸리는 정상 작성에는 진단의 묶임도 작성의 묶임도 울지 않는다
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}'
+        values: "1x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-diagnosis", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-diagnosis", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="diagnosis"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability"}'
+        values: "0x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "1x90"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "0+60x45 0x44"
+    alert_rule_test:
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 45m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 45m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 45m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 45m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 45m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 45m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+
+  - name: 켠 실행기가 셋 다 끊기면 15분에 역할마다 끊김이 울린다
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}'
+        values: "1x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "0x90"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "0x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-reviewer", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+        values: "0x90"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+        values: "0x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-reader", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+        values: "0x90"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+        values: "0x90"
+    alert_rule_test:
+      - eval_time: 14m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 14m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 14m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts:
+          - &detached_author
+            exp_labels:
+              severity: warning
+              olive_self: "true"
+              namespace: olive-author
+            exp_annotations:
+              summary: 올리브 작성 실행기 파드는 준비됐는데 15분 넘게 감독에 붙지 못했다
+              description: kubectl -n olive-control logs deploy/supervisor의 마지막 worker_executors 줄에서 executor/code_author/를 찾는다. missing에 있으면 kubectl -n olive-author logs deploy/executor -c executor를, policyMismatch에 있으면 실행기와 감독의 이미지와 프로필 판을 본다. 묶인 실행이 함께 있으면 homelab olive release --apply로 보고 런북 7절대로 푼다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+          - &detached_reviewer
+            exp_labels:
+              severity: warning
+              olive_self: "true"
+              namespace: olive-reviewer
+            exp_annotations:
+              summary: 올리브 리뷰 실행기 파드는 준비됐는데 15분 넘게 감독에 붙지 못했다
+              description: kubectl -n olive-control logs deploy/supervisor의 마지막 worker_executors 줄에서 executor/pr_review/를 찾는다. missing에 있으면 kubectl -n olive-reviewer logs deploy/executor -c executor를, policyMismatch에 있으면 실행기와 감독의 이미지와 프로필 판을 본다. 묶인 실행이 함께 있으면 homelab olive release --apply로 보고 런북 7절대로 푼다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+          - &detached_reader
+            exp_labels:
+              severity: warning
+              olive_self: "true"
+              namespace: olive-reader
+            exp_annotations:
+              summary: 올리브 격리 읽기 실행기 파드는 준비됐는데 15분 넘게 감독에 붙지 못했다
+              description: kubectl -n olive-control logs deploy/supervisor의 마지막 worker_executors 줄에서 executor/isolated_reader/를 찾는다. missing에 있으면 kubectl -n olive-reader logs deploy/executor -c executor를, policyMismatch에 있으면 실행기와 감독의 이미지와 프로필 판을 본다. 묶인 실행이 함께 있으면 homelab olive release --apply로 보고 런북 7절대로 푼다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+      - eval_time: 15m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+
+  # 읽기는 파드가 준비되지 않아 조용하다. 그 상태는 파드가 말한다.
+  - name: 한 역할만 끊기면 그 역할만 울린다
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}'
+        values: "1x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-diagnosis", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-diagnosis", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="diagnosis"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability"}'
+        values: "0x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "1x90"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "0x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-reviewer", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+        values: "0x90"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+        values: "0x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-reader", deployment="executor"}'
+        values: "0x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+        values: "0x90"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+        values: "0x90"
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: [*detached_reviewer]
+      - eval_time: 15m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: [*detached_reviewer]
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+
+  # 등록하기 전의 모습이고, 역할마다 줄을 내지 않는 감독 이미지의 모습이기도 하다.
+  - name: 켠 뒤 줄이 한 번도 오지 않으면 10분에 역할마다 줄 없음이 울린다
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}'
+        values: "1x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-diagnosis", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-diagnosis", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="diagnosis"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability"}'
+        values: "0x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-reviewer", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-reader", deployment="executor"}'
+        values: "1x90"
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 9m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 9m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 9m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 9m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 9m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts:
+          - &missing_author
+            exp_labels:
+              severity: warning
+              olive_self: "true"
+              namespace: olive-author
+            exp_annotations:
+              summary: 감독은 떠 있는데 올리브 작성 작업자의 상태 줄이 10분 넘게 들어오지 않는다
+              description: 그동안 이 역할의 자리 묶임·끊김 경보가 울지 못한다. 켜거나 끄는 중이면 등록표에 author 줄이 아직 없거나 먼저 빠진 것이다. 아니면 kubectl -n olive-control logs deploy/supervisor --since=10m에서 worker_watch target=code_author 줄을 찾는다. 있으면 vector·VictoriaLogs를, 없으면 감독 이미지의 판, 등록표의 그 줄, 복원 상태, 호스트 시계를 본다. 묶인 자리는 homelab olive release --apply로 직접 보고 런북 7절대로 푼다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+          - &missing_reviewer
+            exp_labels:
+              severity: warning
+              olive_self: "true"
+              namespace: olive-reviewer
+            exp_annotations:
+              summary: 감독은 떠 있는데 올리브 리뷰 작업자의 상태 줄이 10분 넘게 들어오지 않는다
+              description: 그동안 이 역할의 자리 묶임·끊김 경보가 울지 못한다. 켜거나 끄는 중이면 등록표에 reviewer 줄이 아직 없거나 먼저 빠진 것이다. 아니면 kubectl -n olive-control logs deploy/supervisor --since=10m에서 worker_watch target=pr_review 줄을 찾는다. 있으면 vector·VictoriaLogs를, 없으면 감독 이미지의 판, 등록표의 그 줄, 복원 상태, 호스트 시계를 본다. 묶인 자리는 homelab olive release --apply로 직접 보고 런북 7절대로 푼다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+          - &missing_reader
+            exp_labels:
+              severity: warning
+              olive_self: "true"
+              namespace: olive-reader
+            exp_annotations:
+              summary: 감독은 떠 있는데 올리브 격리 읽기 작업자의 상태 줄이 10분 넘게 들어오지 않는다
+              description: 그동안 이 역할의 자리 묶임·끊김 경보가 울지 못한다. 켜거나 끄는 중이면 등록표에 reader 줄이 아직 없거나 먼저 빠진 것이다. 아니면 kubectl -n olive-control logs deploy/supervisor --since=10m에서 worker_watch target=isolated_reader 줄을 찾는다. 있으면 vector·VictoriaLogs를, 없으면 감독 이미지의 판, 등록표의 그 줄, 복원 상태, 호스트 시계를 본다. 묶인 자리는 homelab olive release --apply로 직접 보고 런북 7절대로 푼다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+      - eval_time: 10m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+
+  # 작성의 줄은 20분까지 있다. 5분 창이 25분에 비고 그때부터 10분을 센다.
+  # 진단의 나이는 그 이미지에서 모든 역할의 합이라, 정상 작성에도 진단의 묶임이 34분에 운다(규칙 주석의 함정).
+  - name: 작성을 켠 채 역할마다 줄을 내지 않는 감독 이미지로 되돌리면 작성의 줄 없음이 울린다
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}'
+        values: "1x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-diagnosis", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-diagnosis", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="diagnosis"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability"}'
+        values: "0+60x45 0x44"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "1x20 stale _x69"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "0+60x20 stale _x69"
+    alert_rule_test:
+      - eval_time: 33m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 33m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 33m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 33m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 33m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 33m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: *stuck
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 35m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 35m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 35m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: [*missing_author]
+      - eval_time: 35m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: *stuck
+      - eval_time: 35m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 35m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: [*missing_author]
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+
+  - name: 감독이 준비되지 않으면 역할의 줄이 없어도 조용하다
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}'
+        values: "0x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-reviewer", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-reader", deployment="executor"}'
+        values: "1x90"
+    alert_rule_test:
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+
+  # 실행기를 렌더하지 않는 클러스터다. 등록표에 활성 줄이 남아 줄이 오더라도 조용하다.
+  - name: 역할의 Deployment가 없으면 어떤 줄이 와도 조용하다
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}'
+        values: "1x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-diagnosis", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-diagnosis", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="diagnosis"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability"}'
+        values: "0x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "0x90"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "9000x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+        values: "0x90"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+        values: "9000x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+        values: "0x90"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+        values: "9000x90"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 30m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 30m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 30m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 30m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 30m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 89m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 89m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 89m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 89m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 89m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 89m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+
+  # 60분까지는 줄이 있고 그 뒤에는 없다.
+  - name: 역할의 replicas가 0이면 줄이 있어도 없어도 조용하다
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}'
+        values: "1x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-author", deployment="executor"}'
+        values: "0x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-author", deployment="executor"}'
+        values: "0x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "0x60 stale _x29"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "9000x60 stale _x29"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"}'
+        values: "0x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-reviewer", deployment="executor"}'
+        values: "0x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+        values: "0x60 stale _x29"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+        values: "9000x60 stale _x29"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"}'
+        values: "0x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-reader", deployment="executor"}'
+        values: "0x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+        values: "0x60 stale _x29"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+        values: "9000x60 stale _x29"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 30m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 30m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 89m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 89m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 89m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+
+  # 60분까지는 묶이고 끊긴 값, 그 뒤는 줄이 없는 모습이다.
+  - name: 감독의 네임스페이스가 잠기면 세 역할이 모두 조용하다
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}'
+        values: "1x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "0x60 stale _x29"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "9000x60 stale _x29"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-reviewer", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+        values: "0x60 stale _x29"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+        values: "9000x60 stale _x29"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-reader", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+        values: "0x60 stale _x29"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+        values: "9000x60 stale _x29"
+      - series: 'kube_resourcequota{namespace="olive-control", resourcequota="olive-stop", resource="pods", type="hard"}'
+        values: "0x90"
+      - series: 'kube_resourcequota_labels{namespace="olive-control", resourcequota="olive-stop", label_homelab_ukyi_app_olive_stop="lock"}'
+        values: "1x90"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 30m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 30m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 89m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 89m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 89m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+
+  # 60분까지는 묶이고 끊긴 값, 그 뒤는 줄이 없는 모습이다. 줄 없음은 65분부터 세어 75분에 울린다.
+  - name: 한 역할의 네임스페이스만 잠기면 그 역할만 조용하다
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}'
+        values: "1x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "0x60 stale _x29"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "9000x60 stale _x29"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-reviewer", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+        values: "0x60 stale _x29"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+        values: "9000x60 stale _x29"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-reader", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+        values: "0x60 stale _x29"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+        values: "9000x60 stale _x29"
+      - series: 'kube_resourcequota{namespace="olive-author", resourcequota="olive-stop", resource="pods", type="hard"}'
+        values: "0x90"
+      - series: 'kube_resourcequota_labels{namespace="olive-author", resourcequota="olive-stop", label_homelab_ukyi_app_olive_stop="lock"}'
+        values: "1x90"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: [*stuck_reviewer, *stuck_reader]
+      - eval_time: 30m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: [*detached_reviewer, *detached_reader]
+      - eval_time: 30m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 74m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 74m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 74m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 75m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 75m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 75m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: [*missing_reviewer, *missing_reader]
+
+  # 감독 쪽은 hard 자원이 더 있고, 작성 쪽은 소유 라벨이 없다.
+  - name: 자물쇠가 아닌 quota는 역할의 경보를 가리지 않는다
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}'
+        values: "1x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "0x60 stale _x29"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "9000x60 stale _x29"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-reviewer", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+        values: "0x60 stale _x29"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="pr_review"}'
+        values: "9000x60 stale _x29"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-reader", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+        values: "0x60 stale _x29"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="isolated_reader"}'
+        values: "9000x60 stale _x29"
+      - series: 'kube_resourcequota{namespace="olive-control", resourcequota="olive-stop", resource="pods", type="hard"}'
+        values: "0x90"
+      - series: 'kube_resourcequota{namespace="olive-control", resourcequota="olive-stop", resource="limits.cpu", type="hard"}'
+        values: "1x90"
+      - series: 'kube_resourcequota{namespace="olive-author", resourcequota="olive-stop", resource="pods", type="hard"}'
+        values: "0x90"
+      - series: 'kube_resourcequota_labels{namespace="olive-author", resourcequota="olive-stop"}'
+        values: "1x90"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: [*stuck_author, *stuck_reviewer, *stuck_reader]
+      - eval_time: 30m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: [*detached_author, *detached_reviewer, *detached_reader]
+      - eval_time: 30m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 75m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 75m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 75m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: [*missing_author, *missing_reviewer, *missing_reader]
+
+  # 41분부터 4분 동안 표본이 없다. 진단의 나이는 다시 뜬 뒤에도 같은 시계열이라 묶임이 끊기지 않고, 그때 처음 나온 작성의 시계열은 진단의 값을 바꾸지 않는다.
+  - name: 묶임이 우는 중에 vector가 다시 떠 역할의 시계열이 더해져도 진단의 묶임이 그대로 이어진다
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}'
+        values: "1x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-diagnosis", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-diagnosis", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="diagnosis"}'
+        values: "1x40 stale _x3 1x45"
+      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability"}'
+        values: "0+60x40 stale _x3 2700+60x45"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-author", deployment="executor"}'
+        values: "0x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-author", deployment="executor"}'
+        values: "0x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "_x45 0x44"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "_x45 0x44"
+    alert_rule_test:
+      - eval_time: 40m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 40m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 40m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 40m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: *stuck
+      - eval_time: 40m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 40m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 41m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 41m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 41m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 41m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: *stuck
+      - eval_time: 41m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 41m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 44m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 44m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 44m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 44m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: *stuck
+      - eval_time: 44m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 44m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 45m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 45m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 45m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 45m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: *stuck
+      - eval_time: 45m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 45m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 46m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 46m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 46m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 46m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: *stuck
+      - eval_time: 46m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 46m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: *stuck
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+
+  # 30분에 끝난 진단의 마지막 값은 1800을 넘지 않는다. 표본이 비는 31분부터 4분과 그 뒤에 헛울림이 없는지 본다. 작성은 다시 뜬 뒤 45분까지 정상으로 돈다.
+  - name: 조용한 때에 vector가 다시 뜨고 역할의 시계열이 더해져도 아무것도 울리지 않는다
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}'
+        values: "1x90"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-diagnosis", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-diagnosis", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="diagnosis"}'
+        values: "1x30 stale _x3 1x55"
+      - series: 'olive_supervisor_worker_held_seconds{instance="homelab", job="vector", namespace="observability"}'
+        values: "0+60x30 stale _x3 0x55"
+      - series: 'kube_deployment_spec_replicas{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-author", deployment="executor"}'
+        values: "1x90"
+      - series: 'olive_supervisor_worker_linked{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "1x30 stale _x3 1x55"
+      - series: 'olive_supervisor_role_held_seconds{instance="homelab", job="vector", namespace="observability", target="code_author"}'
+        values: "0x30 stale _x3 0+60x45 0x9"
+    alert_rule_test:
+      - eval_time: 31m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 31m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 31m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 31m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 31m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 31m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 34m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 35m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 35m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 35m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 35m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 35m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 35m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 38m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 38m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 38m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 38m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 38m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 38m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 45m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 45m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 45m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 45m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 45m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 45m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 70m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 70m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 70m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 70m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 70m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 70m
+        groupname: olive-worker
+        alertname: OliveWorkerWatchMissing
+        exp_alerts: []
+      - eval_time: 80m
+        groupname: olive-worker
+        alertname: OliveRoleSlotStuck
+        exp_alerts: []
+      - eval_time: 80m
+        groupname: olive-worker
+        alertname: OliveRoleDetached
+        exp_alerts: []
+      - eval_time: 80m
+        groupname: olive-worker
+        alertname: OliveRoleWatchMissing
+        exp_alerts: []
+      - eval_time: 80m
+        groupname: olive-worker
+        alertname: OliveWorkerSlotStuck
+        exp_alerts: []
+      - eval_time: 80m
+        groupname: olive-worker
+        alertname: OliveWorkerDetached
+        exp_alerts: []
+      - eval_time: 80m
         groupname: olive-worker
         alertname: OliveWorkerWatchMissing
         exp_alerts: []

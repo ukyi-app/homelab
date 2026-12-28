@@ -1,0 +1,5 @@
+# match: olive_supervisor_worker_linked를 만드는 olive_reviewer_metrics가
+# 출구에 잇지 않으면 그 역할의 지표가 없어 묶임과 끊김은 조용하고 줄 없음이 거짓으로 운다.
+vector:
+  - from: "olive_author_metrics, olive_reviewer_metrics,"
+    to: "olive_author_metrics,"

@@ -15,7 +15,7 @@ infisical:
 # 작업자 실행기의 init(olive-init)도 이 이미지다. 이 이미지에 든 대리(/opt/olive/olive-agent)를 역할 컨테이너에 놓는다(D-103).
 image:
   repository: ghcr.io/ukyi-app/olive
-  digest: sha256:e8afbb7f297db5a5ccb336f5003fea8fbe7554fa45a318965e4f0fc7194e07e2
+  digest: sha256:256f3219bbf75346781c9a12e6f897317e507d91a12b1a61bdf2a8cc8783666c
 
 # 작업자 실행기 역할 컨테이너의 이미지(D-103 역할별 이미지). 키는 v1 역할 이름(targets.yaml role)이다. 대상 id가 아니다.
 # 출처(누가 빌드하고 서명을 어떻게 확인하는지)는 정하지 않았다. 빈 값이면 렌더가 실패한다(templates/_helpers.tpl olive.roleImage).
@@ -405,15 +405,27 @@ executors:
 #   namespace: 현관(봇) 네임스페이스. 현관 인증서 URI(spiffe://olive.internal/ns/<ns>/front-door)와 감독 env OLIVE_FRONTDOOR_NAMESPACE가 이 값이다.
 #   signingPublicKeyPem: 현관 v2 서명 공개 키(PEM). 감독이 현관 봉투를 검증하는 기준이고 감독 ns의 olive-trust에 들어간다. 짝 개인 키는
 #     Infisical /olive/front-door/EFFECT_SIGNING_KEY다(봇 ns 하나만 쓰는 store, templates/front-door.yaml).
-#   history·historyReplies·alertThreads·inputVersion·forget·reread: 봇 스위치. 켠 것만 olive-link-env에 FRONT_HISTORY·FRONT_HISTORY_REPLIES·ALERT_THREADS·
-#     FRONT_INPUT_VERSION·FRONT_FORGET·FRONT_REREAD로 나간다. inputVersion은 2가 켬이고 1이 끔이다.
+#   history·historyReplies·alertThreads·inputVersion·forget·reread·baseLookup·publication·approval·pullLookup·review·knowledgeLookup: 봇 스위치. 켠 것만 olive-link-env에
+#     FRONT_HISTORY·FRONT_HISTORY_REPLIES·ALERT_THREADS·FRONT_INPUT_VERSION·FRONT_FORGET·FRONT_REREAD·FRONT_BASE_LOOKUP·FRONT_PUBLICATION·
+#     FRONT_APPROVAL·FRONT_PULL_LOOKUP·FRONT_REVIEW·FRONT_KNOWLEDGE_LOOKUP으로 나간다. inputVersion은 2가 켬이고 1이 끔이다.
 #     history: 새 입력에 같은 대화의 앞말을 붙인다. historyReplies: 올리브의 답도 붙인다(history와 함께만).
 #     alertThreads: post면 경보마다 이름을 실은 글과 스레드를 만든다. 봇은 모르는 값이면 기동을 거절하므로 off·post만 받는다.
 #     inputVersion: 봇이 새로 저장하는 입력의 판. 2면 봇이 붙인 기록(경보, 앞말)을 관리자의 인용과 다른 칸에 담는다. 봇은 1·2 밖이면 기동을 거절한다.
 #     forget: 관리자가 답장으로 고른 말과 그 사본이 붙은 말을 잊고 원문을 지운다. 지운 원문은 되돌릴 수 없다. 켜기 전 조건은 docs/runbooks-public/olive-prod.md 9.1절에 있다.
 #     reread: 관리자가 지난 말에 답장으로 "이 대화 다시 봐 줘"라고 하면 봇이 Discord에서 그 대화를 다시 읽어 올리브에 넘긴다. history·forget과 함께만 켠다.
 #       켜기 전 조건은 docs/runbooks-public/olive-prod.md 9.3절에 있다.
-#     기본은 모두 끔이고 root가 클러스터 값(cluster.olive.frontHistory·frontHistoryReplies·alertThreads·frontInputVersion·frontForget·frontReread)이 켬일 때만 넘긴다.
+#     baseLookup: 감독이 묻는 저장소 기준(기본 브랜치의 끝 커밋)에 답한다. 작성은 이 답이 있어야 시작한다.
+#     publication: 올리브의 변경 후보로 초안 PR을 만든다. approval: 보호 파일이 든 후보에 확인 카드를 띄운다(publication이 꺼져 있으면 카드도 없다).
+#     pullLookup: 감독이 묻는 PR의 지금 커밋에 답한다. review: 감독이 낸 PR 리뷰를 리뷰 App으로 단다.
+#       켜기 전 조건은 docs/runbooks-public/olive-author.md 1.2절과 3.1절에 있다.
+#     knowledgeLookup: 감독이 묻는 지식 글(관리자가 비공개 지식 저장소의 main에 병합한 글)에 답한다. 켜고 끄는 차례는 docs/runbooks-public/olive-prod.md 12.3절에 있다.
+#     knowledgeRepositoryId: 그 저장소의 GitHub 숫자 ID(따옴표 없는 양의 정수). 저장소의 이름은 봇의 코드에 있고, 같은 이름을 이어받은 다른 저장소를 읽지 않으려고 번호를 견준다.
+#       knowledgeLookup을 켤 때만 FRONT_KNOWLEDGE_REPOSITORY_ID로 나간다. 비면 봇이 기동을 거절하므로 켠 렌더가 멈춘다. 조회를 끈 채 적어 두는 것은 받는다.
+#     함정: publication은 봇 앱에 쓰기 App 키 둘이 있어야 켠다. 아니면 봇이 기동을 거절해 모든 답이 멈춘다. 옛 변경 기능의 CHANGE_PR_ENABLED는 켤 필요가 없다.
+#       review는 리뷰 App 키 둘이 있어야 켠다. 둘 다 없으면 봇은 뜨지만 받은 리뷰를 달지 않고, 하나만 없으면 기동을 거절한다. knowledgeLookup은 그 키 둘이 하나라도 없으면
+#       기동을 거절한다. 세 짝은 CI(tools/ci/olive.ts FRONT_SWITCH_APP_ENV)가 본다.
+#     기본은 모두 끔이고 root가 클러스터 값(cluster.olive.frontHistory·frontHistoryReplies·alertThreads·frontInputVersion·frontForget·frontReread·frontBaseLookup·frontPublication·
+#     frontApproval·frontPullLookup·frontReview·frontKnowledgeLookup)이 켬일 때만 넘긴다. 번호는 cluster.olive.frontKnowledgeRepositoryId다.
 #     함정: 켜거나 꺼도 봇 파드는 저절로 다시 뜨지 않는다. ConfigMap이 동기화된 뒤 봇 파드를 다시 띄워야 새 값을 읽는다.
 #     함정: 스위치를 모르는 봇 이미지는 이 키를 조용히 무시한다. 스위치가 든 봇 이미지를 먼저 배포한다.
 #     함정: 켤 때는 올리브 이미지가 먼저이고, 끌 때는 스위치가 먼저다. 순서는 docs/runbooks-public/olive-prod.md 9절에 있다.
@@ -427,6 +439,13 @@ frontDoor:
   inputVersion: 1
   forget: false
   reread: false
+  baseLookup: false
+  publication: false
+  approval: false
+  pullLookup: false
+  review: false
+  knowledgeLookup: false
+  knowledgeRepositoryId: ""
 
 # 세션 파드 전용 출구 프록시(D-251·D-263, templates/session-egress.yaml). ns olive-egress에 Envoy 하나·Service·ConfigMap·NetworkPolicy를 낸다.
 # 꼴은 platform/sandbox의 egress 프록시(CONNECT 이름과 터널 안 TLS SNI를 둘 다 허용 목록과 맞춤)와 같다. 이미지·Envoy 설정·인터넷 443 블록이
@@ -506,7 +525,7 @@ sessionEgress:
 # CI(olive-session-pod)가 OLIVE_TARGETS의 세션 줄 수를 그 값과 대조한다(켬이면 정확히 하나, 끔이면 0).
 session:
   enabled: false
-  profileRevision: session-18
+  profileRevision: session-19
   bodyPort: "off"
   supervisorTarget: false
   resources:
@@ -550,7 +569,7 @@ session:
   body:
     image:
       repository: ghcr.io/ukyi-app/olive-body
-      digest: sha256:8b53acf516919ddf4e404e354fefa1621ccb008d8a649bee40ba41d997774a08
+      digest: sha256:7d3bfcf45eb33903058e1ecc32c3a9c073ffeeefe93bc819c05e3dce279c3ec9
     initPath: /opt/olive/olive-body-init
     resources:
       requests:
@@ -658,8 +677,8 @@ diagnosis:
   enabled: false
   image:
     repository: ghcr.io/ukyi-app/olive-diagnosis
-    digest: sha256:72c7084afb894b8ba4f33995d80153bb0063cf43efbdf4a236facf5b53953eda
-  profileRevision: diagnosis-7
+    digest: sha256:571833b043a46a5a8e619d8bca51663dc5415117f18809cde801e332a7c693fc
+  profileRevision: diagnosis-8
   limits:
     programMs: 300000
     assignDeadlineMs: 420000
@@ -708,6 +727,13 @@ diagnosis:
 #   bodyTools: 본체에게 변경을 맡기는 도구와 지시를 준다(본체 init의 다섯째 인자 author). 기본 false. root는 클러스터 값
 #     cluster.olive.authorBodyTools가 true일 때만 true를 넘긴다. enabled나 session.enabled가 꺼져 있으면 렌더가 멈춘다.
 #     함정: 실행기가 등록되기 전에 켜면 본체가 변경을 맡길 수 있다고 말하고 늘 거절당한다. 다섯째 인자를 모르는 본체 이미지는 81로 끝난다.
+#   cardPaths: 봇이 확인 카드로 물을 보호 파일을 고친 변경도 감독이 현관까지 낸다(감독 env OLIVE_CARD_PATHS, 어느 파일인지는 ukyi-app/olive README "보호 파일과 확인 카드").
+#     기본 false이고, 끄면 감독은 보호 파일을 고친 변경을 모두 거절한다. 여기를 켜면 올리브를 켠 모든 클러스터에 걸리므로 CI(tools/ci/olive.ts cardPathsTests)가 기본값을 본다.
+#     root는 클러스터 값 cluster.olive.authorCardPaths가 true일 때만 true를 넘긴다. reviewer.assign이나 frontDoor.approval이 꺼져 있으면 렌더가 멈춘다
+#     (templates/_helpers.tpl olive.author.cardPathsEnv). frontDoor.publication이 꺼진 것은 멈추지 않지만 그때는 카드도 PR도 없다.
+#     함정: 켠 감독은 작성의 부탁마다 칸을 하나 더 싣는다. 그 칸을 모르는 작성 실행기는 보호 파일과 상관없는 부탁까지 모두 request_invalid로 끝내고, 리뷰 실행기만 모르면
+#       리뷰가 그렇게 끝나 PR이 나가지 않는다. 두 이미지를 먼저 올린다. 이미지가 그 칸을 아는지는 렌더도 CI도 보지 않는다.
+#     함정: 꺼도 이미 낸 후보는 거두지 않는다. 켜고 끄는 차례는 docs/runbooks-public/olive-author.md 3.5절과 4.1.2절에 있다.
 #   limits: 작성 실행 한 번의 한도. 감독만 env OLIVE_AUTHOR_*로 받는다(templates/_helpers.tpl olive.author.supervisorEnv). 하나라도 비면 켠 렌더가 멈춘다.
 #     assignDeadlineMs: 배정부터 실행의 기한까지(밀리초). 넘기면 실행기가 결과를 버린다. 작성 프로그램의 단계 상한을 더한 2400000보다 커야 하고
 #       아니면 멈춘다. 작업자 자리가 하나라 이 시간까지 진단도 기다린다.
@@ -728,6 +754,7 @@ diagnosis:
 author:
   enabled: false
   bodyTools: false
+  cardPaths: false
   image:
     repository: ghcr.io/ukyi-app/olive-author
     digest: ""
@@ -914,6 +941,15 @@ memo:
   keep: "off"
   search: false
   bodyTools: false
+
+# 병합된 지식 글 찾기. 켜고 끄는 차례와 볼 기록은 docs/runbooks-public/olive-prod.md 12.3절이다.
+# 여기를 켜면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts knowledgeTests)가 기본값을 본다. 이 env를 읽는 이미지인지는 CI가 보지 않는다.
+#   search: 지난 일을 찾는 도구(memo.search)로 지식 글도 찾게 한다(감독 env OLIVE_KNOWLEDGE). 글은 현관에 물어 감독의 메모리에만 둔다. root는 클러스터 값
+#     cluster.olive.knowledgeSearch가 true일 때만 true를 넘긴다. memo.search나 frontDoor.knowledgeLookup이 꺼져 있으면 렌더가 멈춘다(templates/_helpers.tpl olive.knowledge.supervisorEnv).
+#     함정: 봇의 조회만 꺼서는 감독의 메모리에 있는 글이 사라지지 않는다. 이 값을 꺼 감독이 다시 떠야 사라진다.
+#     본체에는 따로 켤 것이 없다. memo.bodyTools가 그 도구와 지시를 함께 준다.
+knowledge:
+  search: false
 
 # 시작 알림의 목적. 맡긴 일이 끝나기 전에 보내는 첫 알림을 감독이 현관에 목적 start로 내, 현관이 답으로 세지 않게 한다(ukyi-app/olive README "시작 알림의 목적").
 # 둘 다 켜야 start가 나간다. 하나만 켜면 나가는 글은 모두 answer다. 켜고 끄는 차례와 볼 기록은 docs/runbooks-public/olive-prod.md 13절이다.
