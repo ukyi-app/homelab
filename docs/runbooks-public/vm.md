@@ -582,6 +582,45 @@ EOF
   5. **지표 이름 실측.** 경보 식의 kube-state-metrics CronJob 지표는 운영에 CronJob이 없어 상류 문서(v2.21.0)로만 맞췄다. 호스트에서 `kubectl -n observability port-forward svc/vmsingle 8428:8428`을 띄운 채 `curl -fsS 'http://127.0.0.1:8428/api/v1/query' --data-urlencode 'query=kube_cronjob_status_last_successful_time{cronjob="front-raw-purge"}'`와 `query=kube_job_owner{owner_name="front-raw-purge"}`가 `namespace`·`cronjob`(Job은 `job_name`·`owner_kind`) 라벨로 나오는지 본다. 없으면 두 경보가 조용하다.
   6. **되돌릴 때 순서.** 봇을 두 폴더 잠금 이전 digest로 되돌릴 때는 `purgeImage` 줄을 먼저 비우는 PR을 내고, CronJob이 prune된 것(`kubectl -n app-homelab-bot get cronjob front-raw-purge`가 NotFound)을 본 뒤 봇을 되돌린다. 정리 작업만 끌 때도 같은 줄을 비운다. PV·PVC·원문은 남는다(`Prune=false,Delete=false`).
 
+### 5.1 주 폴더를 잃은 날 한 바퀴 (현관 원문, sudo)
+
+**[restore.md](restore.md) 5.1 A의 차례가 실제로 되는지 시험 클러스터에서 한 번 본다. 아직 해 본 적이 없다.** 주 폴더는 지우지 않고 옆으로 옮긴다. [사람 sudo]는 VM 안(`vmssh`, 작업 사본의 저장소 루트)에서 관리자가 친다. 정리 작업이 도는 매시 17분 앞뒤 5분은 피한다.
+
+1. **말 하나를 보낸다 [쓰기].** 시험 대화 채널에 보내고 올리브의 답을 받는다. 6번까지 그 채널에 다른 말을 보내지 않는다.
+2. **봇을 멈춘다 [쓰기].** restore.md 5.1 A의 1~2번을 한다. PR은 `values-vm.yaml`의 `cluster.restore.suspendedApps: [homelab-bot]` 하나다.
+3. **주 폴더를 옆으로 옮긴다 [사람 sudo] [쓰기].**
+
+   ```bash
+   sudo bash -euo pipefail <<'EOF'
+   . host/clusters/vm.env
+   [ ! -e "$FRONT_RAW_HOST_DIR.moved" ] || { echo "멈춤: 앞서 옮긴 폴더가 남아 있다" >&2; exit 1; }
+   mv -T -- "$FRONT_RAW_HOST_DIR" "$FRONT_RAW_HOST_DIR.moved"
+   echo "옮김: $FRONT_RAW_HOST_DIR.moved"
+   EOF
+   ```
+
+4. **되살린다.** restore.md 5.1 A의 3~6번을 `vm`으로 한다. 볼 것은 복사 블록의 "대조 어긋남 0개"와 `front_raw_ready`의 `"ready":true`다.
+5. **같은 채널에 새 말 하나를 보낸다 [쓰기].** 1번에서 120시간 안이어야 한다(`frontHistory`가 앞말을 붙이는 범위).
+6. **앞말이 붙었는지 본다 [읽기].** 마지막 줄이 `"result":"attached"`이고 `"pairs"`가 1 이상이면 통과다. 새 말보다 앞선 원문은 모두 복사로 돌아온 것이다. 0이거나 줄이 없으면 실패로 적고 7번을 하지 않는다.
+
+   ```bash
+   ( set -euo pipefail
+     export KUBECONFIG=~/.kube/homelab-vm.yaml
+     host/verify.sh --cluster vm --identity
+     logs="$(kubectl -n app-homelab-bot logs deploy/homelab-bot)"
+     grep -F '"event":"front_history"' <<<"$logs" | tail -n 3 )
+   ```
+
+7. **옮긴 폴더를 지운다(파괴 명령, 사람) [사람 sudo].** 원문이 들어 있고 봇은 이 폴더를 정리하지 않는다. 남겨 두면 168시간이 지나도 원문이 남는다.
+
+   ```bash
+   sudo rm -rf -- /var/lib/homelab-bot/front-raw.moved
+   ```
+
+- **그만두고 되돌릴 때:** 봇이 멈춰 있는 동안(4번의 재개 PR 전)만 한다. 새로 생긴 주 폴더가 있으면 `front-raw.new`로 옮기고, `front-raw.moved`를 `front-raw`로 되돌린 뒤 `suspendedApps`를 비우는 PR을 병합한다. `front-raw.new`도 7번처럼 사람이 지운다. 봇을 다시 켠 뒤에는 되돌리지 않는다. 그 뒤에 받은 말이 옛 폴더에는 없다. 봇을 멈추고 restore.md 5.1 A의 4번을 다시 돌린다.
+- **멈춘 채 두어도 된다.** 봇만 답하지 않고, 만료된 원문은 정리 작업(`front-raw-purge`)이 `front-raw`와 사본에서 지운다. 옮긴 폴더는 지우지 않는다.
+- **한계:** 두 디스크가 같은 호스트 디스크의 파일이라 진짜 디스크 고장은 아니다. 앞말은 파일이 있는지만 보므로 내용이 같은지는 복사 블록의 대조가 받친다. DB까지 되돌리는 B는 이 바퀴로 보지 않는다.
+
 ## 6. 지우기 (호스트, sudo)
 
 VM 밖 자원은 설계 E8 "되돌리는 방법"을 따른다. 이 절은 호스트에 남는 것을 0으로 만든다. VM 밖 정리는 이 순서로 한다(2026-10-29 U40):
