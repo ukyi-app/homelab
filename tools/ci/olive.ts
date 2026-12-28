@@ -3060,11 +3060,11 @@ const FRONT_SWITCHES: Record<string, { env: string; on: string; isOn: (v: unknow
   "frontDoor.knowledgeLookup": { env: "FRONT_KNOWLEDGE_LOOKUP", on: "on", isOn: (v) => v === true, with: { FRONT_KNOWLEDGE_REPOSITORY_ID: "frontDoor.knowledgeRepositoryId" } },
 };
 // 봇 스위치가 봇 앱의 env(apps/homelab-bot/values.yaml)에 기대는 짝. 올리브 차트와 root는 그 파일을 읽지 않아 렌더에서 멈추지 못한다.
-// env의 값이 글자면 그 값이어야 하고, null이면 비밀 키라 있기만 하면 된다. 키의 내용과 정책(RUNTIME_POLICIES)은 Infisical에 있어 여기서 보지 못한다.
-const FRONT_SWITCH_APP_ENV: Record<string, { env: Record<string, string | null>; why: string }> = {
-  FRONT_PUBLICATION: { env: { CHANGE_PR_ENABLED: "true", GITHUB_WRITER_APP_ID: null, GITHUB_WRITER_APP_PRIVATE_KEY: null }, why: "봇이 기동을 거절해 모든 답이 멈춘다" },
-  FRONT_REVIEW: { env: { GITHUB_REVIEW_APP_ID: null, GITHUB_REVIEW_APP_PRIVATE_KEY: null }, why: "하나만 없으면 봇이 기동을 거절하고, 둘 다 없으면 봇은 뜨지만 받은 PR 리뷰를 달지 않는다" },
-  FRONT_KNOWLEDGE_LOOKUP: { env: { GITHUB_REVIEW_APP_ID: null, GITHUB_REVIEW_APP_PRIVATE_KEY: null }, why: "하나라도 없으면 봇이 기동을 거절해 모든 답이 멈춘다" },
+// env는 비밀 키라 있기만 하면 된다. 키의 내용과 정책(RUNTIME_POLICIES)은 Infisical에 있어 여기서 보지 못한다.
+const FRONT_SWITCH_APP_ENV: Record<string, { env: string[]; why: string }> = {
+  FRONT_PUBLICATION: { env: ["GITHUB_WRITER_APP_ID", "GITHUB_WRITER_APP_PRIVATE_KEY"], why: "봇이 기동을 거절해 모든 답이 멈춘다" },
+  FRONT_REVIEW: { env: ["GITHUB_REVIEW_APP_ID", "GITHUB_REVIEW_APP_PRIVATE_KEY"], why: "하나만 없으면 봇이 기동을 거절하고, 둘 다 없으면 봇은 뜨지만 받은 PR 리뷰를 달지 않는다" },
+  FRONT_KNOWLEDGE_LOOKUP: { env: ["GITHUB_REVIEW_APP_ID", "GITHUB_REVIEW_APP_PRIVATE_KEY"], why: "하나라도 없으면 봇이 기동을 거절해 모든 답이 멈춘다" },
 };
 // 시험용. 렌더에서 클러스터 c의 봇 env name을 value 하나로 둔다(글자가 아니면 valueFrom, 없으면 뺀다). 앱 값 파일은 렌더의 덧씌우기가 닿지 않아 렌더한 문서를 고친다.
 function setBotEnv(docs: Doc[], c: string, name: string, value?: string | { secretKeyRef: { name: string; key: string } }): void {
@@ -3076,7 +3076,7 @@ function setBotEnv(docs: Doc[], c: string, name: string, value?: string | { secr
 // 시험용. FRONT_SWITCH_APP_ENV의 env를 모두 갖춘 봇으로 둔다. 봇 스위치를 켠 시험이 앱 값 파일의 지금 값에 기대면, 스위치를 쓰지 않는 봇에서 그 env를 빼는 PR이 막힌다.
 function fillSwitchEnv(docs: Doc[], c: string): void {
   for (const { env } of Object.values(FRONT_SWITCH_APP_ENV)) {
-    for (const [name, value] of Object.entries(env)) setBotEnv(docs, c, name, value ?? { secretKeyRef: { name: "ci-placeholder", key: name } });
+    for (const name of env) setBotEnv(docs, c, name, { secretKeyRef: { name: "ci-placeholder", key: name } });
   }
 }
 // 클러스터 값 cluster.olive에서 켜고 끄는 값마다 끈 모양(off)과 기대는 값(needs)이다. 기대는 값이 꺼진 채 켜져 있으면 root나 올리브 차트의 렌더가 멈춘다. 그래서
@@ -3670,10 +3670,10 @@ function checkFrontDoorLink(sup: Target, deployed: Record<string, Doc[]>, keySwi
         if (shadow.length > 0) push(where, `env에 현관 env ${JSON.stringify(shadow)}가 있다. env가 envFrom을 이겨 붙인 값을 조용히 덮는다(앱 values.yaml은 공용이라 거기에도 두지 않는다)`);
         for (const [name, need] of Object.entries(FRONT_SWITCH_APP_ENV)) {
           if (data[name] === undefined) continue;
-          for (const [key, value] of Object.entries(need.env)) {
+          for (const key of need.env) {
             const got = envOf(ctr, key);
-            const ok = value === null ? got.length === 1 && (isString(got[0].valueFrom?.secretKeyRef?.name) || !!plainOne(got)) : plainOne(got) === value;
-            if (!ok) push(where, `봇 스위치 ${name}에 필요한 env ${key}${value === null ? "가 이 컨테이너에 없다" : `(${envValues(got)})가 ${JSON.stringify(value)} 하나가 아니다`}(apps/homelab-bot/values.yaml). ${need.why}`);
+            const ok = got.length === 1 && (isString(got[0].valueFrom?.secretKeyRef?.name) || !!plainOne(got));
+            if (!ok) push(where, `봇 스위치 ${name}에 필요한 env ${key}가 이 컨테이너에 없다(apps/homelab-bot/values.yaml). ${need.why}`);
           }
         }
         for (const [k, want] of Object.entries(LINK_SOURCES)) {
@@ -9458,12 +9458,11 @@ function frontSwitchTests(base: OliveInput): string[] {
     const check = (docs: Doc[]) => checkFrontDoor(targets, {}, { [FORCED]: docs }, renderedKeySwitch(docs));
     // 켠 렌더에는 스위치가 기대는 앱 env를 모두 두고, 끈 렌더에서는 모두 뺀다.
     fillSwitchEnv(on.docs, c);
-    for (const { env } of Object.values(FRONT_SWITCH_APP_ENV)) for (const name of Object.keys(env)) setBotEnv(off.docs, c, name);
+    for (const { env } of Object.values(FRONT_SWITCH_APP_ENV)) for (const name of env) setBotEnv(off.docs, c, name);
     const cases: [string, Doc[], (docs: Doc[]) => void, string[]][] = [
       ["켠 렌더", on.docs, () => {}, []],
-      ["끈 렌더(변경 스위치도 끔, App 키 없음)", off.docs, (docs) => setBotEnv(docs, c, "CHANGE_PR_ENABLED", "false"), []],
-      ["게시를 켰는데 변경 스위치가 끔", on.docs, (docs) => setBotEnv(docs, c, "CHANGE_PR_ENABLED", "false"), ['봇 스위치 FRONT_PUBLICATION에 필요한 env CHANGE_PR_ENABLED(["false"])가 "true" 하나가 아니다']],
-      ["게시를 켰는데 변경 스위치가 없음", on.docs, (docs) => setBotEnv(docs, c, "CHANGE_PR_ENABLED"), ['봇 스위치 FRONT_PUBLICATION에 필요한 env CHANGE_PR_ENABLED([])가 "true" 하나가 아니다']],
+      ["끈 렌더(App 키 없음)", off.docs, () => {}, []],
+      ["게시를 켰고 옛 변경 스위치는 끔", on.docs, (docs) => setBotEnv(docs, c, "CHANGE_PR_ENABLED", "false"), []],
       ["게시를 켰는데 쓰기 App 키가 없음", on.docs, (docs) => setBotEnv(docs, c, "GITHUB_WRITER_APP_PRIVATE_KEY"), ["봇 스위치 FRONT_PUBLICATION에 필요한 env GITHUB_WRITER_APP_PRIVATE_KEY가 이 컨테이너에 없다"]],
       ["리뷰와 지식 글 조회를 켰는데 리뷰 App 키가 없음", on.docs, (docs) => setBotEnv(docs, c, "GITHUB_REVIEW_APP_ID"), ["봇 스위치 FRONT_REVIEW에 필요한 env GITHUB_REVIEW_APP_ID가 이 컨테이너에 없다", "봇 스위치 FRONT_KNOWLEDGE_LOOKUP에 필요한 env GITHUB_REVIEW_APP_ID가 이 컨테이너에 없다"]],
       ["지식 저장소 번호가 없음", on.docs, (docs) => { delete envCmOf(docs, c)!.obj.data.FRONT_KNOWLEDGE_REPOSITORY_ID; }, ['빠짐 ["FRONT_KNOWLEDGE_REPOSITORY_ID"]']],
