@@ -1,0 +1,10 @@
+# match: OliveRoleSlotStuck의 자물쇠 판정은 소유 라벨이 다른 quota를 빼야 한다
+# 자물쇠를 두 번 보는 규칙에서 한쪽만 조건을 잃어도, 그 네임스페이스의 자물쇠가 아닌 quota가 경보를 가린다.
+replace:
+  - from: |2
+                  kube_resourcequota{namespace="olive-control", resourcequota="olive-stop", resource="pods", type="hard"} == 0
+                  unless on (namespace, resourcequota) kube_resourcequota{resourcequota="olive-stop", resource!="pods", type="hard"}
+                  unless on (namespace, resourcequota) kube_resourcequota_labels{resourcequota="olive-stop", label_homelab_ukyi_app_olive_stop!="lock"}
+    to: |2
+                  kube_resourcequota{namespace="olive-control", resourcequota="olive-stop", resource="pods", type="hard"} == 0
+                  unless on (namespace, resourcequota) kube_resourcequota{resourcequota="olive-stop", resource!="pods", type="hard"}

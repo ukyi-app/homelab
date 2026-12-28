@@ -2252,6 +2252,7 @@ function clusterWiringTests(base: OliveInput): string[] {
     ["sessionBody", { cluster: { olive: { sessionBody: "false" } } }],
     ["sessionTarget", { cluster: { olive: { sessionTarget: "false" } } }],
     ["authorBodyTools", { cluster: { olive: { authorBodyTools: "false" } } }],
+    ["authorCardPaths", { cluster: { olive: { authorCardPaths: "false" } } }],
     ["reader", { cluster: { olive: { reader: "false" } } }],
     ["readerAssign", { cluster: { olive: { readerAssign: "false" } } }],
     ["readerBodyTools", { cluster: { olive: { readerBodyTools: "false" } } }],
@@ -2262,6 +2263,7 @@ function clusterWiringTests(base: OliveInput): string[] {
     ["pullReviewBodyTools", { cluster: { olive: { pullReviewBodyTools: "false" } } }],
     ["memoSearch", { cluster: { olive: { memoSearch: "false" } } }],
     ["memoBodyTools", { cluster: { olive: { memoBodyTools: "false" } } }],
+    ["knowledgeSearch", { cluster: { olive: { knowledgeSearch: "false" } } }],
     ["replyStartSend", { cluster: { olive: { replyStartSend: "false" } } }],
     ["replyStartBody", { cluster: { olive: { replyStartBody: "false" } } }],
   ] as const) {
@@ -2297,6 +2299,8 @@ function clusterWiringTests(base: OliveInput): string[] {
 //     리뷰는 자체 리뷰(reviewer.assign, REVIEW_ENV_VALUES)와 공개 PR 리뷰(reviewer.pulls.assign, PULL_REVIEW_ENV_VALUES)가 저마다 둘이다.
 //     진단 메모는 memo.keep이 "off"가 아니면 OLIVE_MEMO_KEEP(그 값)이, memo.search면 OLIVE_SEARCH_MEMORY가 더해지고, 끔이면 없어야 한다.
 //     시작 알림의 목적(replyStart.send)이면 OLIVE_REPLY_START("on")가 더해지고, 끔이면 없어야 한다.
+//     확인 카드로 물을 보호 파일(author.cardPaths)이면 OLIVE_CARD_PATHS("on")가 더해지고, 끔이면 없어야 한다.
+//     병합된 지식 글 찾기(knowledge.search)면 OLIVE_KNOWLEDGE("on")가 더해지고, 끔이면 없어야 한다.
 //     계정을 더 붙이면(supervisor.extraAccounts) OLIVE_ACCOUNT_REVISIONS·OLIVE_ACCOUNT_REGISTRY_FILE, 계정마다의 마운트·볼륨·생산자, 등록 설정 ConfigMap과 그 지문
 //     주석이 더해지고, 없으면 모두 없어야 한다. 적기(supervisor.accountRecord)면 OLIVE_ACCOUNT_RECORD가, 계정 바꾸기(supervisor.accountSwitching)면 OLIVE_ACCOUNT_SWITCHING이 더해진다. 등록 설정의 내용은 extraAccountTests가 글자로 본다.
 //     계정의 Secret(olive-account-*)과 계정별 원본의 절대 키는 이 차트의 다른 문서에 없어야 한다: 진짜 토큰 여럿이 감독 밖으로 나가는 길이다.
@@ -2346,7 +2350,7 @@ const CI_TRUST_PEM = "-----BEGIN CERTIFICATE-----\nY2ktdHJ1c3QtYnVuZGxl\n-----EN
 const SUP_MOUNT_KEYS = ["name", "mountPath", "readOnly", "subPath"];
 const SUP_INIT_KEYS = ["name", "image", "command", "env", "securityContext", "resources", "volumeMounts"];
 const SUP_INIT_SECURITY = { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } };
-type SupValues = { registryKey: unknown; environment: unknown; ledgerDir: unknown; account: unknown; accountKey: unknown; accountRevision: unknown; extraAccounts: { name: string; revision: string }[]; accountRecord: boolean; accountSwitching: boolean; signingKey: unknown; pki: boolean; trust: boolean; tlsSecret: unknown; externalSecrets: boolean; test: Record<TestKey, unknown>; frontDoor: { live: boolean; namespace: unknown; v2Key: unknown }; sessionTarget: boolean; workerExecutors: unknown; author: Record<string, string> | undefined; reviewer: boolean; review: Record<string, string> | undefined; pullReview: Record<string, string> | undefined; reader: Record<string, string> | undefined; ledgerCopy: boolean; diagnosis: Record<string, string> | undefined; memo: Record<string, string>; replyStart: boolean };
+type SupValues = { registryKey: unknown; environment: unknown; ledgerDir: unknown; account: unknown; accountKey: unknown; accountRevision: unknown; extraAccounts: { name: string; revision: string }[]; accountRecord: boolean; accountSwitching: boolean; signingKey: unknown; pki: boolean; trust: boolean; tlsSecret: unknown; externalSecrets: boolean; test: Record<TestKey, unknown>; frontDoor: { live: boolean; namespace: unknown; v2Key: unknown }; sessionTarget: boolean; workerExecutors: unknown; author: Record<string, string> | undefined; reviewer: boolean; review: Record<string, string> | undefined; pullReview: Record<string, string> | undefined; reader: Record<string, string> | undefined; ledgerCopy: boolean; diagnosis: Record<string, string> | undefined; memo: Record<string, string>; replyStart: boolean; cardPaths: boolean; knowledge: boolean };
 // 렌더(출처)에 넣은 값을 Helm처럼 겹쳐 읽는다. 차트 ci 렌더는 values.yaml + ci 파일, root 렌더는 values.yaml + Application의
 // valueFiles·valuesObject + RENDER_FILL(빈 칸만). variant는 Application을 읽을 root 렌더(기본은 켠 root 렌더 FORCED)다. 실제·강제 렌더를
 // 함께 도는 검사는 지금 보는 렌더를 넘긴다(두 렌더의 Application 값이 다를 수 있다). 그 렌더에 소유 Application이 없으면 undefined다
@@ -2428,6 +2432,8 @@ function supervisorValues(origin: string, deployed: Record<string, Doc[]>, keySw
     diagnosis: get("diagnosis.enabled") === true ? Object.fromEntries(Object.entries(DIAGNOSIS_ENV_VALUES).map(([name, path]) => [name, String(get(path))])) : undefined,
     memo: { ...(get("memo.keep") === "off" ? {} : { OLIVE_MEMO_KEEP: String(get("memo.keep")) }), ...(get("memo.search") === true ? { OLIVE_SEARCH_MEMORY: "on" } : {}) },
     replyStart: get("replyStart.send") === true,
+    cardPaths: get("author.cardPaths") === true,
+    knowledge: get("knowledge.search") === true,
   };
 }
 function supervisorTable(v: SupValues) {
@@ -2469,6 +2475,8 @@ function supervisorTable(v: SupValues) {
     ...v.pullReview,
     ...v.memo,
     ...(v.replyStart ? { OLIVE_REPLY_START: "on" } : {}),
+    ...(v.cardPaths ? { OLIVE_CARD_PATHS: "on" } : {}),
+    ...(v.knowledge ? { OLIVE_KNOWLEDGE: "on" } : {}),
   };
   const mounts: Record<string, unknown>[] = [
     { name: "ledger", mountPath: ledgerDir, readOnly: false },
@@ -2601,7 +2609,7 @@ function checkSupervisorEnv(targets: Target[], charts: Record<string, Doc[]>, de
     // 시험 값 둘은 켤 때만 있고 olive-test-values가 본다. 이름의 대소문자 변형은 여기서 표 밖으로 걸린다.
     const extraEnv = [...new Set(envNames.filter((n) => !wantNames.includes(n) && !TEST_ENV_NAMES.includes(n)))];
     if (missingEnv.length > 0 || extraEnv.length > 0) {
-      push(`env 이름이 감독 표(진입점 필수 열한 개와 배정 값 OLIVE_ACCOUNT_NAME·OLIVE_PROFILE_REVISIONS, 계정 판이 있으면 OLIVE_ACCOUNT_REVISION, 더한 계정이 있으면 OLIVE_ACCOUNT_REVISIONS·OLIVE_ACCOUNT_REGISTRY_FILE, 적기 켬이면 OLIVE_ACCOUNT_RECORD, 계정 바꾸기 켬이면 OLIVE_ACCOUNT_SWITCHING, 현관 켬이면 실제 현관 넷, 장부 사본 켬이면 OLIVE_LEDGER_COPY_NAMESPACE, 진단 켬이면 OLIVE_DIAGNOSIS_* 일곱, 작성 켬이면 OLIVE_AUTHOR_* 둘, 메모 보관이 off가 아니면 OLIVE_MEMO_KEEP, 지난 일 찾기 켬이면 OLIVE_SEARCH_MEMORY, 시작 알림의 목적 켬이면 OLIVE_REPLY_START. 시험 값 둘 제외)와 다르다: 빠짐 ${JSON.stringify(missingEnv)}, 표 밖 ${JSON.stringify(extraEnv)}`);
+      push(`env 이름이 감독 표(진입점 필수 열한 개와 배정 값 OLIVE_ACCOUNT_NAME·OLIVE_PROFILE_REVISIONS, 계정 판이 있으면 OLIVE_ACCOUNT_REVISION, 더한 계정이 있으면 OLIVE_ACCOUNT_REVISIONS·OLIVE_ACCOUNT_REGISTRY_FILE, 적기 켬이면 OLIVE_ACCOUNT_RECORD, 계정 바꾸기 켬이면 OLIVE_ACCOUNT_SWITCHING, 현관 켬이면 실제 현관 넷, 장부 사본 켬이면 OLIVE_LEDGER_COPY_NAMESPACE, 진단 켬이면 OLIVE_DIAGNOSIS_* 일곱, 작성 켬이면 OLIVE_AUTHOR_* 둘, 메모 보관이 off가 아니면 OLIVE_MEMO_KEEP, 지난 일 찾기 켬이면 OLIVE_SEARCH_MEMORY, 시작 알림의 목적 켬이면 OLIVE_REPLY_START, 확인 카드로 물을 보호 파일 켬이면 OLIVE_CARD_PATHS, 병합된 지식 글 찾기 켬이면 OLIVE_KNOWLEDGE. 시험 값 둘 제외)와 다르다: 빠짐 ${JSON.stringify(missingEnv)}, 표 밖 ${JSON.stringify(extraEnv)}`);
     }
     for (const [name, wantValue] of Object.entries(want.env)) {
       const list = envOf(c, name);
@@ -3036,14 +3044,41 @@ const LINK_FILES: Record<string, string> = {
 // 봇이 읽는 env 열셋(src/olive-link-config.ts OLIVE_LINK_SWITCH_KEYS·VALUE_KEYS·FILE_KEYS). 바꾸면 그 파일과 templates/front-door.yaml을 함께 고친다.
 const LINK_ENV_KEYS = ["OLIVE_LINK", "OLIVE_LINK_ENVIRONMENT", "OLIVE_LINK_SUPERVISOR_HOST", "OLIVE_LINK_SUPERVISOR_PORT", "OLIVE_LINK_SUPERVISOR_NAMESPACE", "OLIVE_LINK_SUPERVISOR_DNS_NAME", "OLIVE_LINK_FRONT_DOOR_NAMESPACE", "OLIVE_LINK_POLICY_REVISION", ...Object.keys(LINK_FILES)];
 // 봇 스위치(봇 저장소 src/config.ts). 켠 것만 olive-link-env에 있고, 봇은 없는 키를 끔으로 읽는다. 값 이름 → env 이름과 켠 값.
-const FRONT_SWITCHES: Record<string, { env: string; on: string; isOn: (v: unknown) => boolean }> = {
+// with: 그 스위치가 켬일 때만 함께 나가는 env와 그 값이 나오는 자리.
+const FRONT_SWITCHES: Record<string, { env: string; on: string; isOn: (v: unknown) => boolean; with?: Record<string, string> }> = {
   "frontDoor.history": { env: "FRONT_HISTORY", on: "on", isOn: (v) => v === true },
   "frontDoor.historyReplies": { env: "FRONT_HISTORY_REPLIES", on: "on", isOn: (v) => v === true },
   "frontDoor.alertThreads": { env: "ALERT_THREADS", on: "post", isOn: (v) => v === "post" },
   "frontDoor.inputVersion": { env: "FRONT_INPUT_VERSION", on: "2", isOn: (v) => v === 2 },
   "frontDoor.forget": { env: "FRONT_FORGET", on: "on", isOn: (v) => v === true },
   "frontDoor.reread": { env: "FRONT_REREAD", on: "on", isOn: (v) => v === true },
+  "frontDoor.baseLookup": { env: "FRONT_BASE_LOOKUP", on: "on", isOn: (v) => v === true },
+  "frontDoor.publication": { env: "FRONT_PUBLICATION", on: "on", isOn: (v) => v === true },
+  "frontDoor.approval": { env: "FRONT_APPROVAL", on: "on", isOn: (v) => v === true },
+  "frontDoor.pullLookup": { env: "FRONT_PULL_LOOKUP", on: "on", isOn: (v) => v === true },
+  "frontDoor.review": { env: "FRONT_REVIEW", on: "on", isOn: (v) => v === true },
+  "frontDoor.knowledgeLookup": { env: "FRONT_KNOWLEDGE_LOOKUP", on: "on", isOn: (v) => v === true, with: { FRONT_KNOWLEDGE_REPOSITORY_ID: "frontDoor.knowledgeRepositoryId" } },
 };
+// 봇 스위치가 봇 앱의 env(apps/homelab-bot/values.yaml)에 기대는 짝. 올리브 차트와 root는 그 파일을 읽지 않아 렌더에서 멈추지 못한다.
+// env는 비밀 키라 있기만 하면 된다. 키의 내용과 정책(RUNTIME_POLICIES)은 Infisical에 있어 여기서 보지 못한다.
+const FRONT_SWITCH_APP_ENV: Record<string, { env: string[]; why: string }> = {
+  FRONT_PUBLICATION: { env: ["GITHUB_WRITER_APP_ID", "GITHUB_WRITER_APP_PRIVATE_KEY"], why: "봇이 기동을 거절해 모든 답이 멈춘다" },
+  FRONT_REVIEW: { env: ["GITHUB_REVIEW_APP_ID", "GITHUB_REVIEW_APP_PRIVATE_KEY"], why: "하나만 없으면 봇이 기동을 거절하고, 둘 다 없으면 봇은 뜨지만 받은 PR 리뷰를 달지 않는다" },
+  FRONT_KNOWLEDGE_LOOKUP: { env: ["GITHUB_REVIEW_APP_ID", "GITHUB_REVIEW_APP_PRIVATE_KEY"], why: "하나라도 없으면 봇이 기동을 거절해 모든 답이 멈춘다" },
+};
+// 시험용. 렌더에서 클러스터 c의 봇 env name을 value 하나로 둔다(글자가 아니면 valueFrom, 없으면 뺀다). 앱 값 파일은 렌더의 덧씌우기가 닿지 않아 렌더한 문서를 고친다.
+function setBotEnv(docs: Doc[], c: string, name: string, value?: string | { secretKeyRef: { name: string; key: string } }): void {
+  const bot = docs.find((d) => sourceOf(d.origin).cluster === c && d.obj.kind === "Deployment" && d.obj.metadata?.name === "homelab-bot");
+  const ctr = podSpec(bot?.obj ?? {})?.containers?.[0];
+  if (!ctr) throw new Error(`${c} 렌더에 봇 Deployment가 없다`);
+  ctr.env = [...(ctr.env ?? []).filter((e: any) => e?.name !== name), ...(value === undefined ? [] : [isString(value) ? { name, value } : { name, valueFrom: value }])];
+}
+// 시험용. FRONT_SWITCH_APP_ENV의 env를 모두 갖춘 봇으로 둔다. 봇 스위치를 켠 시험이 앱 값 파일의 지금 값에 기대면, 스위치를 쓰지 않는 봇에서 그 env를 빼는 PR이 막힌다.
+function fillSwitchEnv(docs: Doc[], c: string): void {
+  for (const { env } of Object.values(FRONT_SWITCH_APP_ENV)) {
+    for (const name of env) setBotEnv(docs, c, name, { secretKeyRef: { name: "ci-placeholder", key: name } });
+  }
+}
 // 클러스터 값 cluster.olive에서 켜고 끄는 값마다 끈 모양(off)과 기대는 값(needs)이다. 기대는 값이 꺼진 채 켜져 있으면 root나 올리브 차트의 렌더가 멈춘다. 그래서
 // 값 파일에서 무엇을 끄는 시험용 덧씌우기는 oliveOff로 만든다. 끄는 값만 적으면 거기에 기대는 값을 켜는 PR이 들어오는 날 그 렌더가 멈춰 필수 검사가 막힌다.
 // 규칙의 원천은 platform/root/templates/cluster-check.yaml과 platform/olive/templates/_helpers.tpl이다. 이 표가 그 거절과 갈라지면 oliveOffTests가 실패한다.
@@ -3061,6 +3096,7 @@ const OLIVE_SWITCHES: Record<string, { off: unknown; needs: string[] }> = {
   diagnosis: { off: false, needs: ["observationRelay", "workerExecutors"] },
   author: { off: false, needs: ["pki.enabled", "diagnosis"] },
   authorBodyTools: { off: false, needs: ["author", "session"] },
+  authorCardPaths: { off: false, needs: ["reviewerAssign", "frontApproval"] },
   reviewer: { off: false, needs: ["author"] },
   reviewerAssign: { off: false, needs: ["reviewer"] },
   reviewerBodyTools: { off: false, needs: ["reviewerAssign", "authorBodyTools", "frontDoor"] },
@@ -3081,12 +3117,21 @@ const OLIVE_SWITCHES: Record<string, { off: unknown; needs: string[] }> = {
   frontInputVersion: { off: 1, needs: ["frontDoor"] },
   frontForget: { off: false, needs: ["frontDoor"] },
   frontReread: { off: false, needs: ["frontHistory", "frontForget"] },
+  frontBaseLookup: { off: false, needs: ["frontDoor"] },
+  frontPublication: { off: false, needs: ["frontDoor"] },
+  frontApproval: { off: false, needs: ["frontDoor"] },
+  frontPullLookup: { off: false, needs: ["frontDoor"] },
+  frontReview: { off: false, needs: ["frontDoor"] },
+  frontKnowledgeLookup: { off: false, needs: ["frontDoor"] },
   memoKeep: { off: "off", needs: ["diagnosis", "sessionTarget", "frontDoor"] },
   memoSearch: { off: false, needs: ["sessionTarget", "frontDoor"] },
   memoBodyTools: { off: false, needs: ["memoSearch"] },
+  knowledgeSearch: { off: false, needs: ["memoSearch", "frontKnowledgeLookup"] },
   replyStartSend: { off: false, needs: ["sessionTarget", "frontDoor"] },
   replyStartBody: { off: false, needs: ["session"] },
 };
+// 시험용 지식 저장소 번호. 실제 번호가 아니다. 열 자리인 까닭: Helm이 숫자를 float64로 읽어, 자릿수가 크면 정수로 바꾸지 않은 템플릿이 1.23e+09 꼴을 낸다.
+const CI_KNOWLEDGE_REPOSITORY = 1234567890;
 const atPath = (path: string, value: unknown): Record<string, unknown> => path.split(".").reduceRight<unknown>((v, k) => ({ [k]: v }), value) as Record<string, unknown>;
 // names를 끄고 거기에 기대는 값까지 모두 끈 cluster.olive 덧씌우기.
 export function oliveOff(...names: string[]): Record<string, unknown> {
@@ -3123,6 +3168,7 @@ export function oliveAllOn(c: string): Record<string, unknown> {
     diagnosis: true,
     author: true,
     authorBodyTools: true,
+    authorCardPaths: true,
     reviewer: true,
     reviewerAssign: true,
     reviewerRunTokens: 100000,
@@ -3143,15 +3189,23 @@ export function oliveAllOn(c: string): Record<string, unknown> {
     frontInputVersion: 2,
     frontForget: true,
     frontReread: true,
+    frontBaseLookup: true,
+    frontPublication: true,
+    frontApproval: true,
+    frontPullLookup: true,
+    frontReview: true,
+    frontKnowledgeLookup: true,
+    frontKnowledgeRepositoryId: CI_KNOWLEDGE_REPOSITORY,
     memoKeep: "on",
     memoSearch: true,
     memoBodyTools: true,
+    knowledgeSearch: true,
     replyStartSend: true,
     replyStartBody: true,
   };
 }
 // cluster.olive의 최상위 칸 가운데 켜고 끄는 값이 아닌 것과, 위 까닭으로 켜 보지 않는 것. 새 칸은 여기나 OLIVE_SWITCHES에 있어야 한다.
-const OLIVE_PLAIN_KEYS = ["trustBundlePem", "supervisorSigningPublicKeyPem", "frontDoorSigningPublicKeyPem", "supervisorV2SigningPublicKeyPem", "registryEnvironment", "accountRevision", "extraAccounts", "test", "imageDigests", "profileRevisions", "roleImages", "roleProfiles", "ledgerCopyBucket", "reviewerRunTokens", "pullReviewRunTokens", "readerRunTokens"];
+const OLIVE_PLAIN_KEYS = ["trustBundlePem", "supervisorSigningPublicKeyPem", "frontDoorSigningPublicKeyPem", "supervisorV2SigningPublicKeyPem", "registryEnvironment", "accountRevision", "extraAccounts", "test", "imageDigests", "profileRevisions", "roleImages", "roleProfiles", "ledgerCopyBucket", "reviewerRunTokens", "pullReviewRunTokens", "readerRunTokens", "frontKnowledgeRepositoryId"];
 // OLIVE_SWITCHES가 차트의 거절과 같은지. 모두 켠 값에서 하나씩 꺼 root와 올리브 차트를 실제로 렌더한다.
 //   - 하나를 oliveOff로 끈 렌더는 선다. 차트가 새 짝을 거절하기 시작했는데 표에 없으면 여기서 멈춘다.
 //   - 거기서 기대는 값 하나만 다시 켜면 그 값을 대며 멈춘다. 차트가 놓은 짝이 표에 남거나, 실제 값의 틀린 조합을 거절하지 않게 되면 걸린다.
@@ -3207,6 +3261,9 @@ function oliveOffTests(): string[] {
   return bad;
 }
 const FRONT_DOOR_ENV_LIKE = /^(olive_link|olive_live_frontdoor$|olive_frontdoor_|olive_v2_signing_key_file$|front_history|alert_threads$|front_input_version$|front_forget$|front_reread$)/i;
+// 봇의 GitHub 스위치 이름. 다른 앱이 제 설정에 쓸 만한 이름이라 봇 앱에서만 현관 env로 본다.
+const FRONT_GITHUB_ENV_LIKE = /^front_(base_lookup|publication|approval|pull_lookup|review|knowledge_lookup|knowledge_repository_id)$/i;
+const isBotFrontDoorEnv = (n: string) => FRONT_DOOR_ENV_LIKE.test(n) || FRONT_GITHUB_ENV_LIKE.test(n);
 const FRONT_DOOR_DOCS: [string, string][] = [
   ["ConfigMap", FRONT_DOOR_ENV_CM],
   ["ConfigMap", FRONT_DOOR_FILES_CM],
@@ -3362,8 +3419,9 @@ function checkFrontDoor(targets: Target[], charts: Record<string, Doc[]>, deploy
       if (isFrontDoorDoc(d)) hit(`현관 재료 ${d.obj.kind}/${d.obj.metadata?.name}`);
       const spec = podSpec(d.obj);
       if (!spec) continue;
+      const isDoorEnv = sourceOf(d.origin).app === "homelab-bot" ? isBotFrontDoorEnv : (n: string) => FRONT_DOOR_ENV_LIKE.test(n);
       for (const ctr of [...(spec.containers ?? []), ...(spec.initContainers ?? []), ...(spec.ephemeralContainers ?? [])]) {
-        const names = (ctr?.env ?? []).map((e: any) => String(e?.name ?? "")).filter((n: string) => FRONT_DOOR_ENV_LIKE.test(n));
+        const names = (ctr?.env ?? []).map((e: any) => String(e?.name ?? "")).filter(isDoorEnv);
         if (names.length > 0) hit(`container ${String(ctr?.name)}의 현관 env ${JSON.stringify(names)}(이름 대소문자와 상관없이 거절한다)`);
       }
       const refs = [...new Set(podRefs(spec).filter(isFrontDoorRef))];
@@ -3454,8 +3512,11 @@ function checkFrontDoor(targets: Target[], charts: Record<string, Doc[]>, deploy
         ...LINK_FILES,
       };
       const switches = Object.entries(FRONT_SWITCHES).filter(([path, s]) => s.isOn(rv.get(path)));
-      for (const [, s] of switches) want[s.env] = s.on;
-      const allowed = [...LINK_ENV_KEYS, ...switches.map(([, s]) => s.env)];
+      for (const [, s] of switches) {
+        want[s.env] = s.on;
+        for (const [env, path] of Object.entries(s.with ?? {})) want[env] = String(rv.get(path));
+      }
+      const allowed = [...LINK_ENV_KEYS, ...switches.flatMap(([, s]) => [s.env, ...Object.keys(s.with ?? {})])];
       const data = envCm.obj.data ?? {};
       const keys = Object.keys(data);
       const missing = allowed.filter((k) => !keys.includes(k));
@@ -3518,7 +3579,8 @@ function checkFrontDoor(targets: Target[], charts: Record<string, Doc[]>, deploy
 //   - olive-link-env가 없으면 재료를 가리키는 봇 파드와 감독 egress가 없어야 한다(있으면 봇 컨테이너가 만들어지지 않거나 길만 남는다).
 //   - 있으면: OLIVE_LINK=on, OLIVE_LINK_ENVIRONMENT는 표에서 그 클러스터의 이름, 현관 ns 하나 = ConfigMap ns = 봇 env OLIVE_LINK_FRONT_DOOR_NAMESPACE = 감독 env
 //     OLIVE_FRONTDOOR_NAMESPACE = 현관 leaf URI의 ns. 재료를 가리키는 봇 워크로드는 그 ns의 하나이고, envFrom(prefix 없음)으로 받는 앱 컨테이너(init 아님)도 하나다.
-//     그 컨테이너 env에 현관 env 이름이 없다(차트 env가 envFrom을 이겨 붙인 값을 조용히 덮는다). 봇 파드의 컨테이너(init 포함)가 envFrom으로 받는
+//     그 컨테이너 env에 현관 env 이름이 없다(차트 env가 envFrom을 이겨 붙인 값을 조용히 덮는다). 켠 스위치가 기대는 앱 env(FRONT_SWITCH_APP_ENV)는
+//     그 컨테이너에 있다. 봇 파드의 컨테이너(init 포함)가 envFrom으로 받는
 //     나머지 원천은 모두 이 렌더의 ConfigMap이고, prefix를 붙인 키가 현관 env 이름이 아니다(envFrom은 뒤 원천이 이긴다). *_FILE 다섯은 그 컨테이너 마운트의 볼륨 항목으로
 //     풀리고, 원천이 LINK_SOURCES의 Secret·ConfigMap 키이며 그 원천이 렌더에 있다. 마운트는 읽기 전용·subPath 없음(kubelet이 subPath를
 //     갱신하지 않아 D-231의 다시 읽기가 옛 파일을 본다)·파일별 유효 모드(항목 mode 우선) 0444. 봇 ns에서 감독 ns로 가는 egress 규칙은 정확히
@@ -3587,7 +3649,7 @@ function checkFrontDoorLink(sup: Target, deployed: Record<string, Doc[]>, keySwi
               push(from, `envFrom ${show(f)}의 키를 이 렌더에서 확인할 수 없다(${ns}의 ConfigMap이 아니다). 현관 env를 덮는지 알 수 없다`);
               continue;
             }
-            const over = [...new Set(cms.flatMap((d) => Object.keys(d.obj.data ?? {})).map((k) => `${f.prefix ?? ""}${k}`))].filter((k) => FRONT_DOOR_ENV_LIKE.test(k));
+            const over = [...new Set(cms.flatMap((d) => Object.keys(d.obj.data ?? {})).map((k) => `${f.prefix ?? ""}${k}`))].filter(isBotFrontDoorEnv);
             if (over.length > 0) push(from, `envFrom ConfigMap ${name}가 현관 env ${JSON.stringify(over)}를 준다. envFrom은 뒤 원천이 이겨 ${FRONT_DOOR_ENV_CM}의 값을 조용히 덮는다`);
           }
         }
@@ -3604,8 +3666,16 @@ function checkFrontDoorLink(sup: Target, deployed: Record<string, Doc[]>, keySwi
         // 함정: prefix가 있으면 쿠버네티스가 열세 키 모두에 접두사를 붙여, 봇은 OLIVE_LINK가 없다고 보고 링크를 끈다.
         const prefix = ref(ctr)?.prefix;
         if (prefix !== undefined && prefix !== "") push(where, `envFrom ${FRONT_DOOR_ENV_CM}에 prefix(${show(prefix)})가 있다. 봇 env 이름이 바뀌어 봇이 OLIVE_LINK를 찾지 못하고 링크를 끈다`);
-        const shadow = (ctr?.env ?? []).map((e: any) => String(e?.name ?? "")).filter((n: string) => FRONT_DOOR_ENV_LIKE.test(n));
+        const shadow = (ctr?.env ?? []).map((e: any) => String(e?.name ?? "")).filter(isBotFrontDoorEnv);
         if (shadow.length > 0) push(where, `env에 현관 env ${JSON.stringify(shadow)}가 있다. env가 envFrom을 이겨 붙인 값을 조용히 덮는다(앱 values.yaml은 공용이라 거기에도 두지 않는다)`);
+        for (const [name, need] of Object.entries(FRONT_SWITCH_APP_ENV)) {
+          if (data[name] === undefined) continue;
+          for (const key of need.env) {
+            const got = envOf(ctr, key);
+            const ok = got.length === 1 && (isString(got[0].valueFrom?.secretKeyRef?.name) || !!plainOne(got));
+            if (!ok) push(where, `봇 스위치 ${name}에 필요한 env ${key}가 이 컨테이너에 없다(apps/homelab-bot/values.yaml). ${need.why}`);
+          }
+        }
         for (const [k, want] of Object.entries(LINK_SOURCES)) {
           const path = data[k];
           if (!isString(path)) continue;
@@ -6777,6 +6847,7 @@ function bodyAndSupervisor(base: OliveInput, c: string, given: Record<string, un
   if (olive.reader === false && Array.isArray(olive.workerExecutors)) olive.workerExecutors = olive.workerExecutors.filter((id: string) => id !== "reader");
   const r = renderAll({ ...authorOffOptions(base), clusterOverlay: { [c]: { cluster: { olive, restore: { externalSecrets: true } } } }, fill });
   const on = (was: Record<string, unknown>, v: unknown) => (x: string) => (x === c ? v : was[x]);
+  if (r.violations.length === 0) fillSwitchEnv(r.docs, c);
   const deployed = { [REAL]: r.docs, [FORCED]: r.docs };
   const got = r.violations.length > 0 ? r.violations : [
     ...oliveChecks({ ...base, deployed, keySwitch: renderedKeySwitch(r.docs) }).filter((v) => ![AUTHOR_RULE, REVIEWER_RULE, READER_RULE].includes(v.rule) && !isClusterValuePair(v)),
@@ -6904,6 +6975,113 @@ function replyStartTests(base: OliveInput): string[] {
       if (!same(got.command, wantCommand)) bad.push(`${label}: 본체 command가 ${show(got.command)}다(기대 ${show(wantCommand)})`);
       if (got.env.OLIVE_REPLY_START !== wantEnv) bad.push(`${label}: 감독의 OLIVE_REPLY_START가 ${show(got.env.OLIVE_REPLY_START)}다(기대 ${show(wantEnv)})`);
     }
+  }
+  return bad;
+}
+
+// 확인 카드로 물을 보호 파일(author.cardPaths). 기대값을 글자로 적는 까닭과 감독의 종료 코드는 memoTests와 같다. 바탕은 모두 켠 값이다: 지금 값 파일에 기대면
+// 작성이나 현관을 끄는 PR이 이 시험에서 막힌다.
+function cardPathsTests(base: OliveInput): string[] {
+  const bad: string[] = [];
+  const byDefault = getPath(readValues(`${OLIVE_CHART}/values.yaml`), "author.cardPaths");
+  if (byDefault !== false) bad.push(`차트 기본값 author.cardPaths가 false가 아니다(${show(byDefault)}). 작성을 켠 모든 클러스터가 켜진다`);
+  const dir = tempDir("olive-card-paths");
+  for (const [name, ci, overlay, match] of [
+    ["no-review", "front-door", { author: { cardPaths: true }, frontDoor: { approval: true } }, "author.cardPaths needs reviewer.assign and frontDoor.approval (got false, true)"],
+    ["no-approval", "reviewer", { author: { cardPaths: true } }, "author.cardPaths needs reviewer.assign and frontDoor.approval (got true, false)"],
+    ["quoted", "reviewer", { author: { cardPaths: "on" } }, "/author/cardPaths"],
+  ] as [string, string, unknown, string][]) {
+    const f = join(dir, `${name}.json`);
+    writeFileSync(f, JSON.stringify(overlay));
+    const r = helmTemplate("olive", OLIVE_CHART, "olive-control", [`${OLIVE_CHART}/ci/${ci}.yaml`, f]);
+    if (r.ok || !r.out.includes(match)) bad.push(`${name}: 차트 렌더가 "${match}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 400)}`);
+  }
+  for (const c of clusterNames()) {
+    const all = oliveAllOn(c);
+    // 급히 끄는 PR이 이 값에 걸렸을 때, 함께 끌 값을 오류 글이 말해 주는지까지 본다.
+    for (const [name, off, now] of [
+      ["작성을 끔", "author", "false, true"],
+      ["확인 카드를 끔", "frontApproval", "true, false"],
+      ["현관을 끔", "frontDoor", "true, false"],
+    ]) {
+      const f = join(dir, `root-${c}-${off}.json`);
+      writeFileSync(f, JSON.stringify({ cluster: { olive: mergeValues(all, { ...oliveOff(off), authorCardPaths: true }) } }));
+      const v = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, f]);
+      const want = [`cluster.olive.authorCardPaths는 cluster.olive.reviewerAssign·frontApproval이 모두 true일 때만 켠다(지금 ${now})`, "그 값을 끄려면 authorCardPaths도 함께 끈다"];
+      if (v.ok || !want.every((m) => v.out.includes(m))) bad.push(`${c} ${name}: root 렌더가 ${show(want)}로 멈추지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
+    }
+    const seen: Record<string, { command: unknown; env: Record<string, unknown> }> = {};
+    for (const [name, off, want] of [
+      ["모두 켬", [], "on"],
+      ["이 값만 끔", ["authorCardPaths"], undefined],
+      // 봇만 다시 띄워 게시를 급히 끄는 PR과, 본체의 도구부터 끄는 끄기의 첫 단계다. 둘 다 이 값을 켠 채로 서야 한다.
+      ["봇의 게시를 끔", ["frontPublication"], "on"],
+      ["본체의 변경 도구를 끔", ["authorBodyTools"], "on"],
+    ] as [string, string[], string | undefined][]) {
+      const got = bodyAndSupervisor(base, c, mergeValues(all, oliveOff(...off)));
+      if (typeof got === "string") {
+        bad.push(`${c} ${name}: 렌더가 걸렸다: ${got}`);
+        continue;
+      }
+      seen[name] = got;
+      if (got.env.OLIVE_CARD_PATHS !== want) bad.push(`${c} ${name}: 감독의 OLIVE_CARD_PATHS가 ${show(got.env.OLIVE_CARD_PATHS)}다(기대 ${show(want)})`);
+    }
+    const [on, off] = [seen["모두 켬"], seen["이 값만 끔"]];
+    if (on && off && !same({ ...off, env: { ...off.env, OLIVE_CARD_PATHS: "on" } }, on)) bad.push(`${c}: 이 값만 바꿨는데 감독의 다른 env나 본체 command가 함께 바뀌었다`);
+  }
+  return bad;
+}
+
+// 병합된 지식 글 찾기(knowledge.search). 기대값을 글자로 적는 까닭과 감독의 종료 코드는 memoTests와 같고, 바탕을 모두 켠 값으로 두는 까닭은 cardPathsTests와 같다.
+// 봇이 받는 두 env는 frontSwitchTests가 본다.
+function knowledgeTests(base: OliveInput): string[] {
+  const bad: string[] = [];
+  const chartValues = readValues(`${OLIVE_CHART}/values.yaml`);
+  const byDefault = { search: getPath(chartValues, "knowledge.search"), repositoryId: getPath(chartValues, "frontDoor.knowledgeRepositoryId") };
+  if (!same(byDefault, { search: false, repositoryId: "" })) bad.push(`차트 기본값 knowledge.search와 frontDoor.knowledgeRepositoryId가 끔과 빈 값이 아니다(${show(byDefault)}). 올리브를 켠 모든 클러스터에 걸린다`);
+  const dir = tempDir("olive-knowledge");
+  const lookup = { knowledgeLookup: true, knowledgeRepositoryId: CI_KNOWLEDGE_REPOSITORY };
+  for (const [name, ci, overlay, match] of [
+    ["no-memo", ["front-door"], { frontDoor: lookup, knowledge: { search: true } }, "knowledge.search needs memo.search and frontDoor.knowledgeLookup (got false, true)"],
+    ["no-lookup", ["session", "front-door"], { session: { bodyPort: "on", supervisorTarget: true }, memo: { search: true }, knowledge: { search: true } }, "knowledge.search needs memo.search and frontDoor.knowledgeLookup (got true, false)"],
+    ["quoted", ["front-door"], { knowledge: { search: "on" } }, "/knowledge/search"],
+  ] as [string, string[], unknown, string][]) {
+    const f = join(dir, `${name}.json`);
+    writeFileSync(f, JSON.stringify(overlay));
+    const r = helmTemplate("olive", OLIVE_CHART, "olive-control", [...ci.map((x) => `${OLIVE_CHART}/ci/${x}.yaml`), f]);
+    if (r.ok || !r.out.includes(match)) bad.push(`${name}: 차트 렌더가 "${match}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 400)}`);
+  }
+  for (const c of clusterNames()) {
+    const all = oliveAllOn(c);
+    // 급히 끄는 PR이 이 값에 걸렸을 때, 함께 끌 값을 오류 글이 말해 주는지까지 본다.
+    for (const [name, off, now] of [
+      ["지난 일 찾기를 끔", "memoSearch", "false, true"],
+      ["봇의 조회를 끔", "frontKnowledgeLookup", "true, false"],
+      ["현관을 끔", "frontDoor", "false, false"],
+    ]) {
+      const f = join(dir, `root-${c}-${off}.json`);
+      writeFileSync(f, JSON.stringify({ cluster: { olive: mergeValues(all, { ...oliveOff(off), knowledgeSearch: true }) } }));
+      const v = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, f]);
+      const want = [`cluster.olive.knowledgeSearch는 cluster.olive.memoSearch·frontKnowledgeLookup이 모두 true일 때만 켠다(지금 ${now})`, "그 값을 끄려면 knowledgeSearch도 함께 끈다"];
+      if (v.ok || !want.every((m) => v.out.includes(m))) bad.push(`${c} ${name}: root 렌더가 ${show(want)}로 멈추지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
+    }
+    const seen: Record<string, { command: unknown; env: Record<string, unknown> }> = {};
+    for (const [name, off, want] of [
+      ["모두 켬", [], "on"],
+      ["이 값만 끔", ["knowledgeSearch"], undefined],
+      // 켜는 차례에서 본체의 도구는 맨 뒤이고 끄는 차례에서는 맨 앞이다. 메모 보관은 지식 글과 상관없다.
+      ["본체의 찾기와 메모 보관을 끔", ["memoBodyTools", "memoKeep"], "on"],
+    ] as [string, string[], string | undefined][]) {
+      const got = bodyAndSupervisor(base, c, mergeValues(all, oliveOff(...off)));
+      if (typeof got === "string") {
+        bad.push(`${c} ${name}: 렌더가 걸렸다: ${got}`);
+        continue;
+      }
+      seen[name] = got;
+      if (got.env.OLIVE_KNOWLEDGE !== want) bad.push(`${c} ${name}: 감독의 OLIVE_KNOWLEDGE가 ${show(got.env.OLIVE_KNOWLEDGE)}다(기대 ${show(want)})`);
+    }
+    const [on, off] = [seen["모두 켬"], seen["이 값만 끔"]];
+    if (on && off && !same({ ...off, env: { ...off.env, OLIVE_KNOWLEDGE: "on" } }, on)) bad.push(`${c}: 이 값만 바꿨는데 감독의 다른 env나 본체 command가 함께 바뀌었다`);
   }
   return bad;
 }
@@ -7285,7 +7463,7 @@ function selectorRequirementProblem(e: any): string | undefined {
 }
 
 // 작성·리뷰 실행기의 줄(author-target.yaml, reviewer-target.yaml)까지 합친 대상 자료. 차트(templates/_helpers.tpl olive.targets)와 같은 규칙이다: targets.yaml에 같은 역할의 줄이 있으면
-// 그 줄이 이긴다. 정지 경보와 관리자 CLI는 targets.yaml만 읽으므로 alerting.ts는 이것을 쓰지 않는다.
+// 그 줄이 이긴다. 정지 경보와 관리자 CLI는 targets.yaml만 읽으므로 alerting.ts는 작업자 경보의 대조에만 이것을 쓴다.
 export function readOliveRows(): any {
   const raw = readOliveTargets();
   if (!Array.isArray(raw?.targets)) return raw;
@@ -8834,12 +9012,14 @@ function testValueTests(base: OliveInput): string[] {
 
 // 지금 root·켠 root에서 운영의 실제 현관만 끈 입력. 운영 문서를 고치는 사례의 바탕이다. 렌더가 실패하면 그 문구를 준다.
 // 끔을 덧씌우는 이유: 값 파일이 운영을 켠 뒤에는 감독 이름 하나를 고쳐도 현관 짝 위반이 함께 나 기대값이 값 파일에 따라 달라진다.
-function prodFrontDoorOff(base: OliveInput): OliveInput | string {
-  const clusterOverlay = { prod: { cluster: { olive: oliveOff("frontDoor") } } };
+const prodFrontDoorOff = (base: OliveInput) => withOlive(base, "prod", oliveOff("frontDoor"), "운영 현관을 끈");
+// 클러스터 c의 cluster.olive에 olive를 덧씌워 지금 root와 켠 root를 다시 렌더한 입력. what은 실패 문구에 쓰는 렌더의 이름이다.
+function withOlive(base: OliveInput, c: string, olive: Record<string, unknown>, what: string): OliveInput | string {
+  const clusterOverlay = { [c]: { cluster: { olive } } };
   const real = renderAll({ ...authorOffReal(), clusterOverlay });
   const forced = renderAll({ ...authorOffOptions(base), clusterOverlay });
   const violations = [...real.violations, ...forced.violations];
-  if (violations.length > 0) return `운영 현관을 끈 렌더가 실패했다: ${violations.map(fmt).join("; ")}`;
+  if (violations.length > 0) return `${what} 렌더가 실패했다: ${violations.map(fmt).join("; ")}`;
   return { ...base, deployed: { ...base.deployed, [REAL]: real.docs, [FORCED]: forced.docs }, keySwitch: renderedKeySwitch(forced.docs) };
 }
 
@@ -8864,7 +9044,7 @@ function frontDoorTests(base: OliveInput): string[] {
   compare("값 파일: 지금 차트 기본값", checkFrontDoorDefault(), [], undefined);
   compare("값 파일: 차트 기본값 live true", checkFrontDoorDefault({ frontDoor: { live: true } }), [[FD, "frontDoor.live 기본값은 false다(지금 true)"]], undefined);
   compare("값 파일: 차트 기본값 없음", checkFrontDoorDefault({}), [[FD, "frontDoor.live 기본값은 false다(지금 없음)"]], undefined);
-  compare("값 파일: 차트 기본값이 켠 스위치", checkFrontDoorDefault({ frontDoor: { live: false, history: true, historyReplies: true, alertThreads: "post", inputVersion: 2, forget: true, reread: true } }), [[FD, "frontDoor.history 기본값은 끔이다(지금 true)"], [FD, "frontDoor.historyReplies 기본값은 끔이다(지금 true)"], [FD, 'frontDoor.alertThreads 기본값은 끔이다(지금 "post")'], [FD, "frontDoor.inputVersion 기본값은 끔이다(지금 2)"], [FD, "frontDoor.forget 기본값은 끔이다(지금 true)"], [FD, "frontDoor.reread 기본값은 끔이다(지금 true)"]], undefined);
+  compare("값 파일: 차트 기본값이 켠 스위치", checkFrontDoorDefault({ frontDoor: { live: false, history: true, historyReplies: true, alertThreads: "post", inputVersion: 2, forget: true, reread: true, baseLookup: true, publication: true, approval: true, pullLookup: true, review: true, knowledgeLookup: true } }), [[FD, "frontDoor.history 기본값은 끔이다(지금 true)"], [FD, "frontDoor.historyReplies 기본값은 끔이다(지금 true)"], [FD, 'frontDoor.alertThreads 기본값은 끔이다(지금 "post")'], [FD, "frontDoor.inputVersion 기본값은 끔이다(지금 2)"], [FD, "frontDoor.forget 기본값은 끔이다(지금 true)"], [FD, "frontDoor.reread 기본값은 끔이다(지금 true)"], [FD, "frontDoor.baseLookup 기본값은 끔이다(지금 true)"], [FD, "frontDoor.publication 기본값은 끔이다(지금 true)"], [FD, "frontDoor.approval 기본값은 끔이다(지금 true)"], [FD, "frontDoor.pullLookup 기본값은 끔이다(지금 true)"], [FD, "frontDoor.review 기본값은 끔이다(지금 true)"], [FD, "frontDoor.knowledgeLookup 기본값은 끔이다(지금 true)"]], undefined);
 
   // root의 거절. 지금 차트의 어긋남은 olive targets 단계의 실제 검사가 낸다. 여기서는 표나 차트 사본을 바꿔 갈라짐이 걸리는지 본다.
   const notRejected = (n: string): [string, string] => [FD, `에 없는 클러스터 ${n}의 실제 현관을 ${FRONT_DOOR_REJECT}로 거절하지 않는다`];
@@ -8911,11 +9091,14 @@ function frontDoorTests(base: OliveInput): string[] {
     i.charts[OLIVE_CHART] = (i.charts[OLIVE_CHART] ?? []).filter((d) => !(d.origin === CI_FRONT_DOOR && d.obj.kind === kind && d.obj.metadata?.name === name));
   };
   const fdSup = (i: OliveInput) => chartDoc(i, "Deployment", "olive-control", "supervisor");
+  const githubEnv = ["FRONT_BASE_LOOKUP", "FRONT_PUBLICATION", "FRONT_APPROVAL", "FRONT_PULL_LOOKUP", "FRONT_REVIEW"].map((name) => ({ name, value: "off" }));
   const cases: [string, (i: OliveInput) => void, [string, string][], string[] | undefined][] = [
     ["지금 렌더", () => {}, [], undefined],
     // 켜지 않은 클러스터(운영)의 거절.
     ["운영 감독에 OLIVE_LIVE_FRONTDOOR=on", (i) => supCtr(prodSup(i)).env.push({ name: "OLIVE_LIVE_FRONTDOOR", value: "on" }), [[E, '표 밖 ["OLIVE_LIVE_FRONTDOOR"]'], [FD, '현관 env ["OLIVE_LIVE_FRONTDOOR"]']], undefined],
     ["운영 봇에 이름 변형 olive_link", (i) => (must(prodBot(i)).obj.spec.template.spec.containers[0].env ??= []).push({ name: "olive_link", value: "on" }), [[FD, '현관 env ["olive_link"](이름 대소문자와 상관없이 거절한다)가 prod 렌더에 있다']], undefined],
+    ["운영 봇에 GitHub 스위치 다섯", (i) => (must(prodBot(i)).obj.spec.template.spec.containers[0].env ??= []).push(...githubEnv), [[FD, '현관 env ["FRONT_BASE_LOOKUP","FRONT_PUBLICATION","FRONT_APPROVAL","FRONT_PULL_LOOKUP","FRONT_REVIEW"]']], undefined],
+    ["봇이 아닌 운영 앱에 같은 이름 다섯", (i) => i.deployed[REAL].push({ origin: "app:ci-other[prod]", ns: "app-ci-other", obj: { apiVersion: "apps/v1", kind: "Deployment", metadata: { name: "ci-other", namespace: "app-ci-other" }, spec: { template: { spec: { containers: [{ name: "app", env: githubEnv }] } } } } }), [], [FD]],
     ["운영 봇이 현관 Secret을 볼륨으로 붙임", (i) => (must(prodBot(i)).obj.spec.template.spec.volumes ??= []).push({ name: "x", secret: { secretName: FRONT_DOOR_TLS } }), [[FD, `현관 재료를 가리키는 파드(["${FRONT_DOOR_TLS}"])가 prod 렌더에 있다. prod의 실제 현관은 꺼져 있다`]], undefined],
     ["운영 봇이 현관 env ConfigMap을 envFrom으로", (i) => (must(prodBot(i)).obj.spec.template.spec.containers[0].envFrom ??= []).push({ configMapRef: { name: FRONT_DOOR_ENV_CM } }), [[FD, "현관 재료를 가리키는 파드"]], undefined],
     ["운영 렌더에 현관 ConfigMap", (i) => i.deployed[REAL].push({ origin: "app:homelab-bot[prod]", ns: "app-homelab-bot", obj: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: FRONT_DOOR_ENV_CM, namespace: "app-homelab-bot" }, data: { OLIVE_LINK: "on" } } }), [[FD, `현관 재료 ConfigMap/${FRONT_DOOR_ENV_CM}가 prod 렌더에 있다`]], undefined],
@@ -9167,7 +9350,7 @@ function frontDoorLinkCases(base: OliveInput, c: string, stage: Record<string, a
   return bad;
 }
 
-// 현관 봇 스위치(cluster.olive.frontHistory·frontHistoryReplies·alertThreads·frontInputVersion·frontForget·frontReread → 차트 frontDoor.* → olive-link-env). 값 파일이
+// 현관 봇 스위치(FRONT_SWITCHES. cluster.olive.front*·alertThreads → 차트 frontDoor.* → olive-link-env). 값 파일이
 // 무엇을 켰든 같은 결과가 나도록 현관을 켠 단계 값(frontDoorStages) 위에 스위치 값을 모두 얹는다.
 //   - 차트: 켤 수 있는 조합마다 켠 키만 더해지고 나머지 문서는 모두 끈 렌더와 같다. 틀린 조합과 값은 렌더가 멈춘다.
 //   - root: 클러스터마다 켠 렌더에서 바뀌는 문서는 olive Application과 olive-link-env 둘이다. 봇 Deployment가 그대로라 봇은 저절로 다시 뜨지 않는다.
@@ -9185,11 +9368,11 @@ function frontSwitchTests(base: OliveInput): string[] {
   };
   const chartDocs = (out: string): Doc[] => parseAll(out).map((obj: any) => ({ origin: CI_FRONT_DOOR, obj }));
   const restOf = (docs: Doc[]) => JSON.stringify(docs.filter((d) => d !== envCmOf(docs)).map((d) => sortKeys(d.obj)));
-  const offChart = chart("off", { history: false, historyReplies: false, alertThreads: "off", inputVersion: 1, forget: false, reread: false });
+  const offChart = chart("off", { history: false, historyReplies: false, alertThreads: "off", inputVersion: 1, forget: false, reread: false, baseLookup: false, publication: false, approval: false, pullLookup: false, review: false, knowledgeLookup: false });
   if (!offChart.ok) return [`모두 끈 차트 렌더가 실패했다: ${offChart.out.trim().slice(0, 300)}`];
   const offDocs = chartDocs(offChart.out);
   const combos: [string, Record<string, unknown>, Record<string, string>][] = [
-    ["모두 끔", { history: false, historyReplies: false, alertThreads: "off", inputVersion: 1, forget: false, reread: false }, {}],
+    ["모두 끔", { history: false, historyReplies: false, alertThreads: "off", inputVersion: 1, forget: false, reread: false, baseLookup: false, publication: false, approval: false, pullLookup: false, review: false, knowledgeLookup: false }, {}],
     ["앞말", { history: true, historyReplies: false, alertThreads: "off" }, { FRONT_HISTORY: "on" }],
     ["앞말+답", { history: true, historyReplies: true, alertThreads: "off" }, { FRONT_HISTORY: "on", FRONT_HISTORY_REPLIES: "on" }],
     ["경보", { history: false, historyReplies: false, alertThreads: "post" }, { ALERT_THREADS: "post" }],
@@ -9198,7 +9381,14 @@ function frontSwitchTests(base: OliveInput): string[] {
     ["앞말+판 2", { history: true, historyReplies: false, alertThreads: "off", inputVersion: 2 }, { FRONT_HISTORY: "on", FRONT_INPUT_VERSION: "2" }],
     ["잊기", { history: false, historyReplies: false, alertThreads: "off", forget: true }, { FRONT_FORGET: "on" }],
     ["앞말+잊기+다시 읽기", { history: true, historyReplies: false, alertThreads: "off", forget: true, reread: true }, { FRONT_HISTORY: "on", FRONT_FORGET: "on", FRONT_REREAD: "on" }],
-    ["모두 켬", { history: true, historyReplies: true, alertThreads: "post", inputVersion: 2, forget: true, reread: true }, { FRONT_HISTORY: "on", FRONT_HISTORY_REPLIES: "on", ALERT_THREADS: "post", FRONT_INPUT_VERSION: "2", FRONT_FORGET: "on", FRONT_REREAD: "on" }],
+    ["기준 조회", { baseLookup: true }, { FRONT_BASE_LOOKUP: "on" }],
+    ["게시", { publication: true }, { FRONT_PUBLICATION: "on" }],
+    ["승인", { approval: true }, { FRONT_APPROVAL: "on" }],
+    ["PR 조회", { pullLookup: true }, { FRONT_PULL_LOOKUP: "on" }],
+    ["PR 리뷰", { review: true }, { FRONT_REVIEW: "on" }],
+    ["지식 글 조회", { knowledgeLookup: true, knowledgeRepositoryId: CI_KNOWLEDGE_REPOSITORY }, { FRONT_KNOWLEDGE_LOOKUP: "on", FRONT_KNOWLEDGE_REPOSITORY_ID: "1234567890" }],
+    ["지식 저장소 번호만", { knowledgeRepositoryId: CI_KNOWLEDGE_REPOSITORY }, {}],
+    ["모두 켬", { history: true, historyReplies: true, alertThreads: "post", inputVersion: 2, forget: true, reread: true, baseLookup: true, publication: true, approval: true, pullLookup: true, review: true, knowledgeLookup: true, knowledgeRepositoryId: CI_KNOWLEDGE_REPOSITORY }, { FRONT_HISTORY: "on", FRONT_HISTORY_REPLIES: "on", ALERT_THREADS: "post", FRONT_INPUT_VERSION: "2", FRONT_FORGET: "on", FRONT_REREAD: "on", FRONT_BASE_LOOKUP: "on", FRONT_PUBLICATION: "on", FRONT_APPROVAL: "on", FRONT_PULL_LOOKUP: "on", FRONT_REVIEW: "on", FRONT_KNOWLEDGE_LOOKUP: "on", FRONT_KNOWLEDGE_REPOSITORY_ID: "1234567890" }],
   ];
   for (const [i, [name, values, want]] of combos.entries()) {
     const r = chart(`combo-${i}`, values);
@@ -9214,6 +9404,13 @@ function frontSwitchTests(base: OliveInput): string[] {
     ["현관 끔에 판 2", "enabled", { inputVersion: 2 }, "need frontDoor.live"],
     ["현관 끔에 잊기", "enabled", { forget: true }, "need frontDoor.live"],
     ["현관 끔에 다시 읽기", "enabled", { reread: true }, "need frontDoor.live"],
+    ["현관 끔에 기준 조회", "enabled", { baseLookup: true }, "need frontDoor.live"],
+    ["현관 끔에 게시", "enabled", { publication: true }, "need frontDoor.live"],
+    ["현관 끔에 승인", "enabled", { approval: true }, "need frontDoor.live"],
+    ["현관 끔에 PR 조회", "enabled", { pullLookup: true }, "need frontDoor.live"],
+    ["현관 끔에 PR 리뷰", "enabled", { review: true }, "need frontDoor.live"],
+    ["현관 끔에 지식 글 조회", "enabled", { knowledgeLookup: true, knowledgeRepositoryId: CI_KNOWLEDGE_REPOSITORY }, "need frontDoor.live"],
+    ["번호 없이 지식 글 조회", "front-door", { knowledgeLookup: true }, "frontDoor.knowledgeLookup needs frontDoor.knowledgeRepositoryId"],
     ["답만 켬", "front-door", { historyReplies: true }, "frontDoor.historyReplies needs frontDoor.history"],
     ["앞말 없이 다시 읽기", "front-door", { forget: true, reread: true }, "frontDoor.reread needs frontDoor.history and frontDoor.forget"],
     ["잊기 없이 다시 읽기", "front-door", { history: true, reread: true }, "frontDoor.reread needs frontDoor.history and frontDoor.forget"],
@@ -9223,6 +9420,14 @@ function frontSwitchTests(base: OliveInput): string[] {
     ["판이 글", "front-door", { inputVersion: "2" }, "'/frontDoor/inputVersion'"],
     ["잊기가 글", "front-door", { forget: "on" }, "'/frontDoor/forget'"],
     ["다시 읽기가 글", "front-door", { reread: "on" }, "'/frontDoor/reread'"],
+    ["기준 조회 값이 글", "front-door", { baseLookup: "on" }, "'/frontDoor/baseLookup'"],
+    ["게시 값이 글", "front-door", { publication: "on" }, "'/frontDoor/publication'"],
+    ["승인 값이 글", "front-door", { approval: "on" }, "'/frontDoor/approval'"],
+    ["PR 조회 값이 글", "front-door", { pullLookup: "on" }, "'/frontDoor/pullLookup'"],
+    ["PR 리뷰 값이 글", "front-door", { review: "on" }, "'/frontDoor/review'"],
+    ["지식 글 조회 값이 글", "front-door", { knowledgeLookup: "on" }, "'/frontDoor/knowledgeLookup'"],
+    ["지식 저장소 번호가 글", "front-door", { knowledgeRepositoryId: "1234567890" }, "'/frontDoor/knowledgeRepositoryId'"],
+    ["지식 저장소 번호가 0", "front-door", { knowledgeRepositoryId: 0 }, "'/frontDoor/knowledgeRepositoryId'"],
   ] as [string, string, Record<string, unknown>, string][]).entries()) {
     const r = chart(`reject-${i}`, values, file);
     if (r.ok || !r.out.includes(want)) bad.push(`차트 거절 ${name}: 렌더가 ${want}로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 300)}`);
@@ -9235,7 +9440,7 @@ function frontSwitchTests(base: OliveInput): string[] {
     const render = (values: Record<string, unknown>) =>
       renderAll({ ...opts, clusterOverlay: { [c]: { cluster: { ...stage, olive: { ...stage.olive, frontDoor: true, ...LIVE_FRONT_DOOR_KEYS, ...values } } } } });
     const replies = c === "vm";
-    const [off, on] = [render({ ...oliveOff("frontDoor"), frontDoor: true }), render({ frontHistory: true, frontHistoryReplies: replies, alertThreads: "post", frontInputVersion: 2, frontForget: true, frontReread: true })];
+    const [off, on] = [render({ ...oliveOff("frontDoor"), frontDoor: true, frontKnowledgeRepositoryId: CI_KNOWLEDGE_REPOSITORY }), render({ frontHistory: true, frontHistoryReplies: replies, alertThreads: "post", frontInputVersion: 2, frontForget: true, frontReread: true, frontBaseLookup: true, frontPublication: true, frontApproval: true, frontPullLookup: true, frontReview: true, frontKnowledgeLookup: true, frontKnowledgeRepositoryId: CI_KNOWLEDGE_REPOSITORY })];
     const failed = [...off.violations, ...on.violations].map(fmt);
     if (failed.length > 0) {
       bad.push(`${c} 스위치 렌더가 실패했다: ${failed.join("; ")}`);
@@ -9246,13 +9451,22 @@ function frontSwitchTests(base: OliveInput): string[] {
     if (off.docs.length !== on.docs.length || !same(changed, [`${c} Application/olive`, `${c} ConfigMap/${FRONT_DOOR_ENV_CM}`])) bad.push(`${c} 스위치를 켠 렌더: 바뀐 문서가 olive Application과 ${FRONT_DOOR_ENV_CM} 둘이 아니다: ${show(changed)}`);
     const offKeys = switchKeys(envCmOf(off.docs, c));
     if (!same(offKeys, {})) bad.push(`${c} 스위치를 끈 렌더의 ${FRONT_DOOR_ENV_CM}에 스위치 키가 있다: ${show(offKeys)}`);
-    const wantOn = { FRONT_HISTORY: "on", ...(replies ? { FRONT_HISTORY_REPLIES: "on" } : {}), ALERT_THREADS: "post", FRONT_INPUT_VERSION: "2", FRONT_FORGET: "on", FRONT_REREAD: "on" };
+    const wantOn = { FRONT_HISTORY: "on", ...(replies ? { FRONT_HISTORY_REPLIES: "on" } : {}), ALERT_THREADS: "post", FRONT_INPUT_VERSION: "2", FRONT_FORGET: "on", FRONT_REREAD: "on", FRONT_BASE_LOOKUP: "on", FRONT_PUBLICATION: "on", FRONT_APPROVAL: "on", FRONT_PULL_LOOKUP: "on", FRONT_REVIEW: "on", FRONT_KNOWLEDGE_LOOKUP: "on", FRONT_KNOWLEDGE_REPOSITORY_ID: "1234567890" };
     const onKeys = switchKeys(envCmOf(on.docs, c));
     if (!same(onKeys, wantOn)) bad.push(`${c} 스위치를 켠 렌더의 스위치 키가 ${show(onKeys)}다(기대 ${show(wantOn)})`);
 
     const check = (docs: Doc[]) => checkFrontDoor(targets, {}, { [FORCED]: docs }, renderedKeySwitch(docs));
+    // 켠 렌더에는 스위치가 기대는 앱 env를 모두 두고, 끈 렌더에서는 모두 뺀다.
+    fillSwitchEnv(on.docs, c);
+    for (const { env } of Object.values(FRONT_SWITCH_APP_ENV)) for (const name of env) setBotEnv(off.docs, c, name);
     const cases: [string, Doc[], (docs: Doc[]) => void, string[]][] = [
       ["켠 렌더", on.docs, () => {}, []],
+      ["끈 렌더(App 키 없음)", off.docs, () => {}, []],
+      ["게시를 켰고 옛 변경 스위치는 끔", on.docs, (docs) => setBotEnv(docs, c, "CHANGE_PR_ENABLED", "false"), []],
+      ["게시를 켰는데 쓰기 App 키가 없음", on.docs, (docs) => setBotEnv(docs, c, "GITHUB_WRITER_APP_PRIVATE_KEY"), ["봇 스위치 FRONT_PUBLICATION에 필요한 env GITHUB_WRITER_APP_PRIVATE_KEY가 이 컨테이너에 없다"]],
+      ["리뷰와 지식 글 조회를 켰는데 리뷰 App 키가 없음", on.docs, (docs) => setBotEnv(docs, c, "GITHUB_REVIEW_APP_ID"), ["봇 스위치 FRONT_REVIEW에 필요한 env GITHUB_REVIEW_APP_ID가 이 컨테이너에 없다", "봇 스위치 FRONT_KNOWLEDGE_LOOKUP에 필요한 env GITHUB_REVIEW_APP_ID가 이 컨테이너에 없다"]],
+      ["지식 저장소 번호가 없음", on.docs, (docs) => { delete envCmOf(docs, c)!.obj.data.FRONT_KNOWLEDGE_REPOSITORY_ID; }, ['빠짐 ["FRONT_KNOWLEDGE_REPOSITORY_ID"]']],
+      ["지식 저장소 번호가 다른 값", on.docs, (docs) => { envCmOf(docs, c)!.obj.data.FRONT_KNOWLEDGE_REPOSITORY_ID = "1.23456789e+09"; }, ['봇 env FRONT_KNOWLEDGE_REPOSITORY_ID("1.23456789e+09")가 짝 값 "1234567890"']],
       ["끈 값인데 앞말 키가 있음", off.docs, (docs) => { envCmOf(docs, c)!.obj.data.FRONT_HISTORY = "on"; }, ['표 밖 ["FRONT_HISTORY"]']],
       ["켠 값인데 경보 키가 없음", on.docs, (docs) => { delete envCmOf(docs, c)!.obj.data.ALERT_THREADS; }, ['빠짐 ["ALERT_THREADS"]']],
       ["끈 값인데 판 키가 있음", off.docs, (docs) => { envCmOf(docs, c)!.obj.data.FRONT_INPUT_VERSION = "2"; }, ['표 밖 ["FRONT_INPUT_VERSION"]']],
@@ -9261,8 +9475,8 @@ function frontSwitchTests(base: OliveInput): string[] {
       ["경보 키가 다른 값", on.docs, (docs) => { envCmOf(docs, c)!.obj.data.ALERT_THREADS = "diagnose"; }, ['봇 env ALERT_THREADS("diagnose")가 짝 값 "post"']],
       ["앱 env가 스위치를 덮음", on.docs, (docs) => {
         const bot = docs.find((d) => sourceOf(d.origin).cluster === c && d.obj.kind === "Deployment" && d.obj.metadata?.name === "homelab-bot");
-        (podSpec(bot!.obj).containers[0].env ??= []).push({ name: "FRONT_HISTORY", value: "off" }, { name: "ALERT_THREADS", value: "off" }, { name: "FRONT_INPUT_VERSION", value: "1" }, { name: "FRONT_FORGET", value: "off" }, { name: "FRONT_REREAD", value: "off" });
-      }, ['env에 현관 env ["FRONT_HISTORY","ALERT_THREADS","FRONT_INPUT_VERSION","FRONT_FORGET","FRONT_REREAD"]가 있다']],
+        (podSpec(bot!.obj).containers[0].env ??= []).push({ name: "FRONT_HISTORY", value: "off" }, { name: "ALERT_THREADS", value: "off" }, { name: "FRONT_INPUT_VERSION", value: "1" }, { name: "FRONT_FORGET", value: "off" }, { name: "FRONT_REREAD", value: "off" }, { name: "FRONT_BASE_LOOKUP", value: "off" }, { name: "FRONT_PUBLICATION", value: "off" }, { name: "FRONT_APPROVAL", value: "off" }, { name: "FRONT_PULL_LOOKUP", value: "off" }, { name: "FRONT_REVIEW", value: "off" }, { name: "FRONT_KNOWLEDGE_LOOKUP", value: "off" }, { name: "FRONT_KNOWLEDGE_REPOSITORY_ID", value: "1" });
+      }, ['env에 현관 env ["FRONT_HISTORY","ALERT_THREADS","FRONT_INPUT_VERSION","FRONT_FORGET","FRONT_REREAD","FRONT_BASE_LOOKUP","FRONT_PUBLICATION","FRONT_APPROVAL","FRONT_PULL_LOOKUP","FRONT_REVIEW","FRONT_KNOWLEDGE_LOOKUP","FRONT_KNOWLEDGE_REPOSITORY_ID"]가 있다']],
       ...(replies ? [] : [["운영에 답 키가 있음", on.docs, (docs: Doc[]) => { envCmOf(docs, c)!.obj.data.FRONT_HISTORY_REPLIES = "on"; }, ['표 밖 ["FRONT_HISTORY_REPLIES"]', `봇 env FRONT_HISTORY_REPLIES("on")가 ${c} 렌더에 있다`]] as [string, Doc[], (docs: Doc[]) => void, string[]]]),
     ];
     for (const [name, docs, mutate, want] of cases) {
@@ -9276,6 +9490,8 @@ function frontSwitchTests(base: OliveInput): string[] {
   // root의 거절. YAML 글자 그대로 넣는다: 따옴표 없는 off는 Helm이 거짓으로 읽는다. 모두 켠 값에서 현관에 기대는 값만 끄고 시작한다. 하나라도 켜져 있으면
   // 현관을 끈 사례가 보려는 거절보다 그 값의 거절에 먼저 걸린다.
   const need = "는 cluster.olive.frontDoor가 true일 때만 켠다";
+  // root를 바로 부르는 아래 시험들의 바탕: 현관은 켜고 거기에 기대는 값은 모두 끈다. 지금 값 파일에 기대면 현관을 끄는 되돌림 PR이 이 시험에서 막힌다.
+  const doorOnly = (c: string) => mergeValues(oliveAllOn(c), { ...oliveOff("frontDoor"), frontDoor: true });
   for (const [i, [name, c, olive, want]] of ([
     ["앞말이 글", "vm", 'frontHistory: "false"', "cluster.olive.frontHistory는 true 또는 false다"],
     ["답이 글", "vm", 'frontHistoryReplies: "false"', "cluster.olive.frontHistoryReplies는 true 또는 false다"],
@@ -9285,6 +9501,17 @@ function frontSwitchTests(base: OliveInput): string[] {
     ["판 3", "vm", "frontInputVersion: 3", "cluster.olive.frontInputVersion은 따옴표 없는 1 또는 2다(지금 3"],
     ["잊기가 글", "prod", 'frontForget: "false"', "cluster.olive.frontForget은 true 또는 false다(지금 false, string)"],
     ["다시 읽기가 글", "prod", 'frontReread: "false"', "cluster.olive.frontReread는 true 또는 false다(지금 false, string)"],
+    ["기준 조회 값이 글", "vm", 'frontBaseLookup: "false"', "cluster.olive.frontBaseLookup 값은 true 또는 false다(지금 false, string)"],
+    ["게시 값이 글", "prod", 'frontPublication: "false"', "cluster.olive.frontPublication 값은 true 또는 false다(지금 false, string)"],
+    ["승인 값이 글", "vm", 'frontApproval: "false"', "cluster.olive.frontApproval 값은 true 또는 false다(지금 false, string)"],
+    ["PR 조회 값이 글", "prod", 'frontPullLookup: "false"', "cluster.olive.frontPullLookup 값은 true 또는 false다(지금 false, string)"],
+    ["PR 리뷰 값이 글", "vm", 'frontReview: "false"', "cluster.olive.frontReview 값은 true 또는 false다(지금 false, string)"],
+    ["지식 글 조회 값이 글", "prod", 'frontKnowledgeLookup: "false"', "cluster.olive.frontKnowledgeLookup 값은 true 또는 false다(지금 false, string)"],
+    ["지식 저장소 번호가 글", "vm", 'frontKnowledgeRepositoryId: "1234567890"', 'cluster.olive.frontKnowledgeRepositoryId는 따옴표 없는 1~15자리 양의 정수이거나 빈 ""다(지금 "1234567890")'],
+    ["지식 저장소 번호가 0", "prod", "frontKnowledgeRepositoryId: 0", '빈 ""다(지금 0)'],
+    ["지식 저장소 번호가 음수", "vm", "frontKnowledgeRepositoryId: -5", '빈 ""다(지금 -5)'],
+    ["지식 저장소 번호가 소수", "prod", "frontKnowledgeRepositoryId: 1.5", '빈 ""다(지금 1.5)'],
+    ["번호 없이 지식 글 조회", "prod", 'frontKnowledgeLookup: true, frontKnowledgeRepositoryId: ""', "번호를 비우려면 frontKnowledgeLookup도 함께 끈다"],
     ["답만 켬", "vm", "frontHistory: false, frontHistoryReplies: true", "cluster.olive.frontHistoryReplies는 cluster.olive.frontHistory가 true일 때만 켠다"],
     ["운영의 답", "prod", "frontHistory: true, frontHistoryReplies: true", "cluster.olive.frontHistoryReplies는 시험 클러스터 vm에서만 켠다(지금 prod)"],
     ["앞말 없이 다시 읽기", "vm", "frontHistory: false, frontForget: true, frontReread: true", "cluster.olive.frontReread는 cluster.olive.frontHistory·frontForget이 모두 true일 때만 켠다(지금 false, true)"],
@@ -9295,8 +9522,14 @@ function frontSwitchTests(base: OliveInput): string[] {
     ["현관 끔에 판 2", "prod", "frontDoor: false, frontInputVersion: 2", need],
     ["현관 끔에 잊기", "prod", "frontDoor: false, frontForget: true", need],
     ["현관 끔에 다시 읽기", "prod", "frontDoor: false, frontReread: true", need],
+    ["현관 끔에 기준 조회", "prod", "frontDoor: false, frontBaseLookup: true", "cluster.olive.frontBaseLookup 값은 cluster.olive.frontDoor가 true일 때만 켠다"],
+    ["현관 끔에 게시", "vm", "frontDoor: false, frontPublication: true", "cluster.olive.frontPublication 값은 cluster.olive.frontDoor가 true일 때만 켠다"],
+    ["현관 끔에 승인", "prod", "frontDoor: false, frontApproval: true", "cluster.olive.frontApproval 값은 cluster.olive.frontDoor가 true일 때만 켠다"],
+    ["현관 끔에 PR 조회", "vm", "frontDoor: false, frontPullLookup: true", "cluster.olive.frontPullLookup 값은 cluster.olive.frontDoor가 true일 때만 켠다"],
+    ["현관 끔에 PR 리뷰", "prod", "frontDoor: false, frontReview: true", "cluster.olive.frontReview 값은 cluster.olive.frontDoor가 true일 때만 켠다"],
+    ["현관 끔에 지식 글 조회", "vm", "frontDoor: false, frontKnowledgeLookup: true", "cluster.olive.frontKnowledgeLookup 값은 cluster.olive.frontDoor가 true일 때만 켠다"],
   ] as [string, string, string, string][]).entries()) {
-    const files = [JSON.stringify(mergeValues(oliveAllOn(c), { ...oliveOff("frontDoor"), frontDoor: true })), `{${olive}}`].map((text, n) => {
+    const files = [JSON.stringify(doorOnly(c)), `{${olive}}`].map((text, n) => {
       const vfile = join(dir, `root-${i}-${n}.yaml`);
       writeFileSync(vfile, `cluster:\n  olive: ${text}\n`);
       return vfile;
@@ -9307,11 +9540,24 @@ function frontSwitchTests(base: OliveInput): string[] {
 
   // 앞말과 잊기만 켠 값에서 다시 읽기는 꺼진 채다. 모두 끈 값과 모두 켠 값만 보면, root가 다시 읽기 대신 그 둘을 보고 넘겨도 드러나지 않는다.
   for (const c of ["prod", "vm"]) {
-    const vfile = join(dir, `root-${c}-reread-off.yaml`);
-    writeFileSync(vfile, "cluster:\n  olive: { frontHistory: true, frontForget: true, frontReread: false }\n");
+    const vfile = join(dir, `root-${c}-reread-off.json`);
+    writeFileSync(vfile, JSON.stringify({ cluster: { olive: { ...doorOnly(c), frontHistory: true, frontForget: true } } }));
     const r = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, vfile]);
     const passed = r.ok && /^\s*forget: true$/m.test(r.out) && !/^\s*reread:/m.test(r.out);
     if (!passed) bad.push(`root 다시 읽기만 끔 ${c}: ${r.ok ? "olive Application이 forget을 넘기지 않거나 reread를 넘긴다" : r.out.trim().slice(0, 300)}`);
+  }
+
+  // GitHub 스위치는 하나만 켜도 그 하나만 넘어간다. 모두 끈 값과 모두 켠 값만 보면, root가 다른 스위치를 보고 넘겨도 드러나지 않는다.
+  const github = { frontBaseLookup: "baseLookup", frontPublication: "publication", frontApproval: "approval", frontPullLookup: "pullLookup", frontReview: "review", frontKnowledgeLookup: "knowledgeLookup" };
+  for (const c of ["prod", "vm"]) {
+    for (const [name, key] of Object.entries(github)) {
+      const vfile = join(dir, `root-${c}-${name}.json`);
+      writeFileSync(vfile, JSON.stringify({ cluster: { olive: { ...doorOnly(c), [name]: true } } }));
+      const r = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, vfile]);
+      const app = r.ok ? parseAll(r.out).find((d: any) => d?.kind === "Application" && d.metadata?.name === "olive") : undefined;
+      const passed = Object.fromEntries(Object.entries(app?.spec.source.helm.valuesObject.frontDoor ?? {}).filter(([k]) => Object.values(github).includes(k)));
+      if (!same(passed, { [key]: true })) bad.push(`root ${name}만 켬 ${c}: olive Application이 넘긴 GitHub 스위치가 ${r.ok ? show(passed) : r.out.trim().slice(0, 300)}다(기대 ${show({ [key]: true })})`);
+    }
   }
 
   // 값 파일에 판이 없으면 판 1이다. root가 넘기는 값이 없어야 차트 기본값(끔)이 남는다.
@@ -9843,7 +10089,7 @@ function imageOverrideTests(base: OliveInput, author = false): string[] {
   return bad;
 }
 
-// 감독 허용 정책의 받는 ns를 지금 시험 클러스터 렌더에서 바꿔 본다. 정상은 위반 0건이고, 변이마다 기대한 위반이 각각 정확히 한 번씩만 나와야 한다.
+// 감독 허용 정책의 받는 ns를 지금 시험 클러스터 렌더(현관만 켬)에서 바꿔 본다. 정상은 위반 0건이고, 변이마다 기대한 위반이 각각 정확히 한 번씩만 나와야 한다.
 // 받을 상대는 렌더의 값에서 따로 구한다(켠 실행기·세션, 실제 현관 ns, 켠 장부 사본). 정책 자신이나 올리브 문서가 있는 ns로 정하면
 // 발급 기관(cert-manager)·출구 프록시(olive-egress) ns처럼 올리브 문서가 있는 다른 ns도 받게 된다.
 function supervisorPolicyTests(base: OliveInput): string[] {
@@ -9868,7 +10114,10 @@ function supervisorPolicyTests(base: OliveInput): string[] {
   };
   const BOTH = [REAL, FORCED];
   const missing = (ns: string) => [["olive-isolation", `받아야 할 ns ${ns} 수신이 없다`]] as [string, string][];
-  const fdNs = String(renderValues(`olive[vm]:${OLIVE_CHART}`, base.deployed, REAL)?.get("frontDoor.namespace"));
+  // 현관은 켜 둔 렌더를 쓴다. 지금 값 파일에 기대면 시험 클러스터의 현관을 끄는 PR에서 현관 ns를 뺄 정책이 없어 이 시험이 막힌다.
+  const live = withOlive(base, "vm", { ...frontDoorStages().vm.olive, frontDoor: true, ...LIVE_FRONT_DOOR_KEYS }, "시험 클러스터 현관을 켠");
+  if (typeof live === "string") return [live];
+  const fdNs = String(renderValues(`olive[vm]:${OLIVE_CHART}`, live.deployed, REAL)?.get("frontDoor.namespace"));
   const cases: [string, ((ds: Doc[]) => boolean) | undefined, [string, string][], string[]][] = [
     ["정상", undefined, [], [REAL]],
     ["vm 감독 허용 정책이 cert-manager를 받음", admit("cert-manager"), [["olive-isolation", "받을 상대가 아닌 ns cert-manager"]], BOTH],
@@ -9906,7 +10155,7 @@ function supervisorPolicyTests(base: OliveInput): string[] {
       [REAL],
     ],
   ];
-  const flat = flatInput(base);
+  const flat = flatInput(live);
   for (const [name, mutate, want, variants] of cases) {
     for (const variant of variants) {
       const input = structuredClone(flat);
@@ -10274,6 +10523,8 @@ const SELF_TESTS: Record<string, (base: OliveInput, fixtures: Fixture[]) => stri
   readerOffTests: (base) => readerOffTests(base),
   memoTests: (base) => memoTests(base),
   replyStartTests: (base) => replyStartTests(base),
+  cardPathsTests: (base) => cardPathsTests(base),
+  knowledgeTests: (base) => knowledgeTests(base),
   oliveOffTests: () => oliveOffTests(),
   listedSessionTest,
   sessionOnlyClientTests,
@@ -10283,7 +10534,7 @@ const fixtureUnit = (control: string, file: string) => `${control} ${file}`;
 export const oliveFixtureUnits = (): string[] => [...Object.keys(SELF_TESTS), ...EXPECTED_CONTROLS.flatMap((c) => fixtureFiles().map((f) => fixtureUnit(c, f)))];
 
 // 일의 목록을 n묶음으로 나눈다. 시간은 이름 있는 시험의 어림(초)과 fixture 짝 하나의 어림이다. 틀리면 묶음의 끝나는 때만 어긋난다.
-const UNIT_SECONDS: Record<string, number> = { ...Object.fromEntries(PROD_STAGES.map(([s]) => [`workerExecutorTests(${s})`, 16])), frontDoorTests: 15, oliveOffTests: 12, frontDoorLinkTests: 8, authorTests: 7, testValueTests: 5, imageOverrideTests: 5, reviewerTests: 9, memoTests: 9, replyStartTests: 7, roleProfileTests: 4 };
+const UNIT_SECONDS: Record<string, number> = { ...Object.fromEntries(PROD_STAGES.map(([s]) => [`workerExecutorTests(${s})`, 16])), frontDoorTests: 15, oliveOffTests: 12, frontDoorLinkTests: 8, authorTests: 7, testValueTests: 5, imageOverrideTests: 5, reviewerTests: 9, memoTests: 9, replyStartTests: 7, cardPathsTests: 7, knowledgeTests: 7, roleProfileTests: 4 };
 export const oliveFixtureParts = (n: number): string[][] => balance(oliveFixtureUnits(), n, (u) => UNIT_SECONDS[u] ?? (Object.hasOwn(SELF_TESTS, u) ? 2 : 0.1));
 
 // ran: 실제로 돈 일. covered: 음성 fixture가 돈 규칙. ms: 이름 있는 시험마다 걸린 시간.

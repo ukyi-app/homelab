@@ -1,11 +1,12 @@
-# 올리브 진단 작업자의 경보. 감독이 1분마다 남기는 worker_watch 줄을 vector가 지표 둘로 바꾼 값(olive_supervisor_worker_*)을 본다.
-# 지표를 만드는 쪽은 stack/vector의 olive_watch·olive_metrics다. 이름이 갈라지면 tools/ci/alerting.ts가 막는다.
+# 올리브 작업자의 경보. 감독이 역할마다 1분에 한 번 남기는 worker_watch 줄을 vector가 바꾼 지표(olive_supervisor_worker_*와 olive_supervisor_role_held_seconds)를 본다.
+# OliveWorker*는 진단을, OliveRole*은 작성, 리뷰, 격리 읽기를 본다. 진단을 따로 두는 까닭은 vector.yaml의 olive_metrics 주석에 있다.
+# 지표를 만드는 쪽은 stack/vector의 olive_watch·olive_role_watch와 그 뒤의 변환이다. 이름이 갈라지면 tools/ci/alerting.ts가 막는다.
 #
-# 켜 둠 = 진단 실행기 Deployment의 spec.replicas가 1 이상이다. homelab olive start가 올리고 정지가 0으로 내린다. 진단을 렌더하지 않는
-# 클러스터에는 그 Deployment가 없어 셋 다 조용하다. 네임스페이스 표식(olive-started)은 쓰지 않는다. 그 네임스페이스는 진단을 꺼도 지워지지
+# 켜 둠 = 그 역할의 실행기 Deployment의 spec.replicas가 1 이상이다. homelab olive start가 올리고 정지가 0으로 내린다. 그 실행기를 렌더하지 않는
+# 클러스터에는 그 Deployment가 없어 조용하다. 네임스페이스 표식(olive-started)은 쓰지 않는다. 그 네임스페이스는 실행기를 꺼도 지워지지
 # 않아(Prune=false) 표식이 남고, 그러면 줄 없음 경보가 끈 뒤에도 운다.
-# 정지 = 자물쇠: olive.yaml 머리 주석과 같은 조건이다. 감독이나 진단 네임스페이스 가운데 하나라도 잠기면 셋 다 조용하다.
-# last_over_time 5m: 줄이 한두 번 빠지거나 vector가 다시 뜨는 공백을 잇는다. 줄이 끊긴 것은 OliveWorkerWatchMissing이 본다.
+# 정지 = 자물쇠: olive.yaml 머리 주석과 같은 조건이다. 감독이나 그 역할의 네임스페이스 가운데 하나라도 잠기면 그 역할의 경보는 조용하다.
+# last_over_time 5m: 줄이 한두 번 빠지거나 vector가 다시 뜨는 공백을 잇는다. 줄이 끊긴 것은 OliveWorkerWatchMissing과 OliveRoleWatchMissing이 본다.
 # olive_self 라벨의 뜻은 olive.yaml과 같다. Telegram으로만 간다.
 groups:
   - name: olive-worker
@@ -75,4 +76,127 @@ groups:
         annotations:
           summary: "감독은 떠 있는데 진단 작업자의 상태 줄이 15분 넘게 들어오지 않는다"
           description: "그동안 자리 묶임·끊김 경보가 울지 못한다. kubectl -n olive-control logs deploy/supervisor --since=10m에 worker_watch 줄이 있으면 vector·VictoriaLogs를, 없으면 감독 이미지의 판, 등록표의 진단 줄, 복원 상태, 호스트 시계(자리를 쥔 시각보다 뒤면 감독이 줄을 내지 않는다)를 본다. 묶인 자리는 homelab olive release --apply로 직접 보고 homelab olive release 실행ID --abandon-result 사유 --apply로 푼다(런북 7절)."
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+
+      # 아래 셋은 작성, 리뷰, 격리 읽기 실행기를 본다. 역할마다 괄호 하나이고, 울린 역할은 namespace 라벨이 말한다.
+      # 괄호마다 네임스페이스와 target이 같은 역할이어야 한다. 짝과 역할의 목록은 tools/ci/alerting.ts가 platform/olive의 대상 줄과 대조한다.
+      # 정지: 그 역할의 네임스페이스가 잠기면 그 역할만, 감독의 네임스페이스가 잠기면 셋 다 조용하다.
+      # 문턱은 실행의 기한(platform/olive/values.yaml의 assignDeadlineMs)에 종료 확인과 정리의 여유 15분을 더한 값 이상이다. 작업자 자리가 하나라 그 안의 기다림은 정상이다.
+      # 기한을 늘리면 문턱과 글의 분도 함께 올린다. 문턱이 모자라면 tools/ci/alerting.ts가 막는다. for 3m의 까닭은 OliveWorkerSlotStuck과 같다.
+      # 함정: 역할마다 줄을 내지 않는 감독 이미지에서는 진단의 나이가 모든 역할의 합이다. 작성을 켠 채 그런 이미지로 되돌리면 정상 작성에도 OliveWorkerSlotStuck이 운다.
+      # 역할마다 줄을 내는 이미지도 역할을 모르는 묶임은 진단의 나이에 센다(olive 저장소의 test/supervisor/runtime/boot-worker-watch.test.ts가 고정한다).
+      # 리뷰의 줄은 하나라 자체 리뷰와 공개 PR 리뷰를 가르지 못한다. 문턱은 둘 가운데 긴 자체 리뷰의 기한으로 정했다.
+      - alert: OliveRoleSlotStuck
+        expr: |
+          (
+            (
+              max by (namespace) (kube_deployment_spec_replicas{namespace="olive-author", deployment="executor"} > 0)
+              and on () (max(last_over_time(olive_supervisor_role_held_seconds{target="code_author"}[5m])) > 3600)
+            )
+            or
+            (
+              max by (namespace) (kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"} > 0)
+              and on () (max(last_over_time(olive_supervisor_role_held_seconds{target="pr_review"}[5m])) > 2400)
+            )
+            or
+            (
+              max by (namespace) (kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"} > 0)
+              and on () (max(last_over_time(olive_supervisor_role_held_seconds{target="isolated_reader"}[5m])) > 1800)
+            )
+          )
+          unless on (namespace) (
+            kube_resourcequota{namespace=~"olive-author|olive-reviewer|olive-reader", resourcequota="olive-stop", resource="pods", type="hard"} == 0
+            unless on (namespace, resourcequota) kube_resourcequota{resourcequota="olive-stop", resource!="pods", type="hard"}
+            unless on (namespace, resourcequota) kube_resourcequota_labels{resourcequota="olive-stop", label_homelab_ukyi_app_olive_stop!="lock"}
+          )
+          unless on () (
+            kube_resourcequota{namespace="olive-control", resourcequota="olive-stop", resource="pods", type="hard"} == 0
+            unless on (namespace, resourcequota) kube_resourcequota{resourcequota="olive-stop", resource!="pods", type="hard"}
+            unless on (namespace, resourcequota) kube_resourcequota_labels{resourcequota="olive-stop", label_homelab_ukyi_app_olive_stop!="lock"}
+          )
+        for: 3m
+        labels:
+          severity: warning
+          olive_self: "true"
+        annotations:
+          summary: '올리브 {{ if eq $labels.namespace "olive-author" }}작성{{ else if eq $labels.namespace "olive-reviewer" }}리뷰{{ else }}격리 읽기{{ end }} 실행이 작업자 자리를 {{ if eq $labels.namespace "olive-author" }}60{{ else if eq $labels.namespace "olive-reviewer" }}40{{ else }}30{{ end }}분 넘게 쥐고 있어 진단을 포함한 다음 작업이 시작되지 못한다'
+          description: 'homelab olive release --apply로 자리를 쥔 실행과 다음 행동을 본다(읽기). 실행이 끝나지 않는 까닭은 kubectl -n {{ $labels.namespace }} logs deploy/executor -c executor에서 찾는다. 결과를 버리라고 나온 실행만 homelab olive release 실행ID --abandon-result 사유 --apply로 푼다. 버리면 늦게 온 {{ if eq $labels.namespace "olive-author" }}작성{{ else if eq $labels.namespace "olive-reviewer" }}리뷰{{ else }}격리 읽기{{ end }} 결과를 잃는다. 사유 셋의 뜻과 하지 말 것은 런북 7절에 있다.'
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+
+      # 15분: 끊긴 동안의 뜻이 진단과 같아 같은 시간을 기다린다.
+      - alert: OliveRoleDetached
+        expr: |
+          (
+            (
+              max by (namespace) (kube_deployment_status_replicas_ready{namespace="olive-author", deployment="executor"} > 0)
+              and on () (max(last_over_time(olive_supervisor_worker_linked{target="code_author"}[5m])) == 0)
+            )
+            or
+            (
+              max by (namespace) (kube_deployment_status_replicas_ready{namespace="olive-reviewer", deployment="executor"} > 0)
+              and on () (max(last_over_time(olive_supervisor_worker_linked{target="pr_review"}[5m])) == 0)
+            )
+            or
+            (
+              max by (namespace) (kube_deployment_status_replicas_ready{namespace="olive-reader", deployment="executor"} > 0)
+              and on () (max(last_over_time(olive_supervisor_worker_linked{target="isolated_reader"}[5m])) == 0)
+            )
+          )
+          unless on (namespace) (
+            kube_resourcequota{namespace=~"olive-author|olive-reviewer|olive-reader", resourcequota="olive-stop", resource="pods", type="hard"} == 0
+            unless on (namespace, resourcequota) kube_resourcequota{resourcequota="olive-stop", resource!="pods", type="hard"}
+            unless on (namespace, resourcequota) kube_resourcequota_labels{resourcequota="olive-stop", label_homelab_ukyi_app_olive_stop!="lock"}
+          )
+          unless on () (
+            kube_resourcequota{namespace="olive-control", resourcequota="olive-stop", resource="pods", type="hard"} == 0
+            unless on (namespace, resourcequota) kube_resourcequota{resourcequota="olive-stop", resource!="pods", type="hard"}
+            unless on (namespace, resourcequota) kube_resourcequota_labels{resourcequota="olive-stop", label_homelab_ukyi_app_olive_stop!="lock"}
+          )
+        for: 15m
+        labels:
+          severity: warning
+          olive_self: "true"
+        annotations:
+          summary: '올리브 {{ if eq $labels.namespace "olive-author" }}작성{{ else if eq $labels.namespace "olive-reviewer" }}리뷰{{ else }}격리 읽기{{ end }} 실행기 파드는 준비됐는데 15분 넘게 감독에 붙지 못했다'
+          description: 'kubectl -n olive-control logs deploy/supervisor의 마지막 worker_executors 줄에서 executor/{{ if eq $labels.namespace "olive-author" }}code_author{{ else if eq $labels.namespace "olive-reviewer" }}pr_review{{ else }}isolated_reader{{ end }}/를 찾는다. missing에 있으면 kubectl -n {{ $labels.namespace }} logs deploy/executor -c executor를, policyMismatch에 있으면 실행기와 감독의 이미지와 프로필 판을 본다. 묶인 실행이 함께 있으면 homelab olive release --apply로 보고 런북 7절대로 푼다.'
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+
+      # 등록표에 활성 줄이 없는 역할은 감독이 줄을 내지 않는다. 그래서 켜면서 등록하기 전과 끄면서 줄을 먼저 뺀 뒤에도 운다.
+      # for 10m: 까닭은 OliveWorkerWatchMissing과 같다. 줄이 오다가 끊기면 5분 창이 빈 뒤 10분이고, 한 번도 온 적이 없으면 10분이다.
+      - alert: OliveRoleWatchMissing
+        expr: |
+          (
+            (
+              max by (namespace) (kube_deployment_spec_replicas{namespace="olive-author", deployment="executor"} > 0)
+              unless on () last_over_time(olive_supervisor_worker_linked{target="code_author"}[5m])
+            )
+            or
+            (
+              max by (namespace) (kube_deployment_spec_replicas{namespace="olive-reviewer", deployment="executor"} > 0)
+              unless on () last_over_time(olive_supervisor_worker_linked{target="pr_review"}[5m])
+            )
+            or
+            (
+              max by (namespace) (kube_deployment_spec_replicas{namespace="olive-reader", deployment="executor"} > 0)
+              unless on () last_over_time(olive_supervisor_worker_linked{target="isolated_reader"}[5m])
+            )
+          )
+          and on () (max(kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}) > 0)
+          unless on (namespace) (
+            kube_resourcequota{namespace=~"olive-author|olive-reviewer|olive-reader", resourcequota="olive-stop", resource="pods", type="hard"} == 0
+            unless on (namespace, resourcequota) kube_resourcequota{resourcequota="olive-stop", resource!="pods", type="hard"}
+            unless on (namespace, resourcequota) kube_resourcequota_labels{resourcequota="olive-stop", label_homelab_ukyi_app_olive_stop!="lock"}
+          )
+          unless on () (
+            kube_resourcequota{namespace="olive-control", resourcequota="olive-stop", resource="pods", type="hard"} == 0
+            unless on (namespace, resourcequota) kube_resourcequota{resourcequota="olive-stop", resource!="pods", type="hard"}
+            unless on (namespace, resourcequota) kube_resourcequota_labels{resourcequota="olive-stop", label_homelab_ukyi_app_olive_stop!="lock"}
+          )
+        for: 10m
+        labels:
+          severity: warning
+          olive_self: "true"
+        annotations:
+          summary: '감독은 떠 있는데 올리브 {{ if eq $labels.namespace "olive-author" }}작성{{ else if eq $labels.namespace "olive-reviewer" }}리뷰{{ else }}격리 읽기{{ end }} 작업자의 상태 줄이 10분 넘게 들어오지 않는다'
+          description: '그동안 이 역할의 자리 묶임·끊김 경보가 울지 못한다. 켜거나 끄는 중이면 등록표에 {{ if eq $labels.namespace "olive-author" }}author{{ else if eq $labels.namespace "olive-reviewer" }}reviewer{{ else }}reader{{ end }} 줄이 아직 없거나 먼저 빠진 것이다. 아니면 kubectl -n olive-control logs deploy/supervisor --since=10m에서 worker_watch target={{ if eq $labels.namespace "olive-author" }}code_author{{ else if eq $labels.namespace "olive-reviewer" }}pr_review{{ else }}isolated_reader{{ end }} 줄을 찾는다. 있으면 vector·VictoriaLogs를, 없으면 감독 이미지의 판, 등록표의 그 줄, 복원 상태, 호스트 시계를 본다. 묶인 자리는 homelab olive release --apply로 직접 보고 런북 7절대로 푼다.'
           runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
