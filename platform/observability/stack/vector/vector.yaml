@@ -352,6 +352,36 @@ transforms:
         field: blocked
         namespace: olive_supervisor
         name: account_main_blocked
+  # 같은 감독이 1분마다 하나 남기는 계정 안내 줄(account_note). 봇의 하루 글이 읽는 지표다. 세 칸은 모든 계정을 합친 0과 1뿐이라 계정 이름이나 날짜가 라벨로 가지 않는다.
+  # 식과 칸의 대조, 시험은 olive_accounts와 같다. 출구(sinks.metrics)까지 이어졌는지도 tools/ci/alerting.ts가 본다. 끊기면 하루 글이 날마다 계정을 확인하지 못했다고 적는다.
+  olive_account_note:
+    type: remap
+    inputs: [fields]
+    drop_on_error: true
+    drop_on_abort: true
+    source: |
+      if .namespace != "olive-control" || .container != "supervisor" { abort }
+      at, err = to_unix_timestamp(.timestamp)
+      if err != null || to_unix_timestamp(now()) - at > 120 { abort }
+      line, err = parse_regex(.message, r'^olive supervisor: account_note picked=(?P<picked>[01]) expiring=(?P<expiring>[01]) unknown=(?P<unknown>[01])$')
+      if err != null { abort }
+      . = {"timestamp": .timestamp, "picked": to_int!(line.picked), "expiring": to_int!(line.expiring), "unknown": to_int!(line.unknown)}
+  olive_account_note_metrics:
+    type: log_to_metric
+    inputs: [olive_account_note]
+    metrics:
+      - type: gauge
+        field: picked
+        namespace: olive_supervisor
+        name: account_note_picked
+      - type: gauge
+        field: expiring
+        namespace: olive_supervisor
+        name: account_note_expiring
+      - type: gauge
+        field: unknown
+        namespace: olive_supervisor
+        name: account_note_unknown
 sinks:
   victorialogs:
     type: elasticsearch
@@ -368,7 +398,7 @@ sinks:
       _stream_fields: namespace,pod,container,stream
   metrics:
     type: prometheus_exporter
-    inputs: [internal, olive_metrics, olive_turn_metrics, olive_token_metrics, olive_known_metrics, olive_stall_metrics, olive_account_metrics, olive_account_main_metrics]
+    inputs: [internal, olive_metrics, olive_turn_metrics, olive_token_metrics, olive_known_metrics, olive_stall_metrics, olive_account_metrics, olive_account_main_metrics, olive_account_note_metrics]
     address: 0.0.0.0:9598
     # 새 값이 이 시간 동안 없는 지표를 지운다. 지우는 일도 이 간격으로 돌아 감독의 줄이 끊기면 60~120초 뒤에 지표가 사라진다.
     # 줄이 약 61초마다 와서 그 사이에 지표가 잠깐 빠질 수 있지만 경보 규칙의 5분 창이 잇는다. 늘리면 옛 값이 남아 OliveWorkerWatchMissing이 늦는다.

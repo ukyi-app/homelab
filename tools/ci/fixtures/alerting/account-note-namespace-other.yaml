@@ -1,0 +1,9 @@
+# match: olive_account_note의 지표 account_note_expiring의 namespace는 olive_supervisor여야 한다
+# 봇은 olive_supervisor_account_note_expiring이라는 이름으로 읽는다.
+vector:
+  - from: |2
+              namespace: olive_supervisor
+              name: account_note_expiring
+    to: |2
+              namespace: olive
+              name: account_note_expiring
