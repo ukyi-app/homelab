@@ -343,7 +343,9 @@ digest와 판의 꼴은 값을 받는 차트의 values.schema.json이 본다. */
     두지 않기로 정했고, 앞말에 붙이는 답을 예외로 두는 것을 아직 허락하지 않았다. 허락을 받은 PR이 이 조건과 tools/ci/olive.ts의 같은 거절을 함께 푼다.
   - frontReread는 frontHistory·frontForget과 함께만 켠다. 봇은 둘 가운데 하나라도 꺼진 채 켜면 기동을 거절한다. 그래서 frontReread를 켠 채 둘 가운데 하나만 꺼도 멈춘다.
   - frontApproval은 frontPublication 없이도 받는다. 봇은 그 조합으로 뜨고, 게시만 끌 때 남은 카드를 닫는 모양이다.
-  - frontPublication과 frontReview가 기대는 봇 앱의 env는 여기서 볼 수 없다. CI(tools/ci/olive.ts FRONT_SWITCH_APP_ENV)가 앱 렌더와 견준다.
+  - frontKnowledgeLookup은 frontKnowledgeRepositoryId와 함께만 켠다. 봇은 번호 없이 켜면 기동을 거절한다. 번호만 적고 조회를 끈 것은 받는다. 켤 준비이고, 조회를 끄는 되돌림이
+    한 줄로 끝난다. 번호의 꼴은 조회가 꺼져 있어도 본다. 켜는 PR에서야 틀린 것이 드러나지 않게 한다.
+  - frontPublication, frontReview, frontKnowledgeLookup이 기대는 봇 앱의 env는 여기서 볼 수 없다. CI(tools/ci/olive.ts FRONT_SWITCH_APP_ENV)가 앱 렌더와 견준다.
   - alertThreads는 따옴표를 붙인 "off"나 "post"다. 따옴표 없는 off는 Helm이 거짓으로 읽는다. 봇은 그 밖의 값(diagnose 포함)이면 기동을 거절한다.
   - frontInputVersion은 따옴표 없는 1이나 2다. templates/olive.yaml은 숫자 2만 넘기므로, 따옴표 든 "2"를 받으면 켠 값이 말없이 판 1로 남는다.
     숫자의 Go 종류(int64, float64)는 값이 온 길에 따라 달라 종류가 아니라 JSON 글자로 견준다. */}}
@@ -380,7 +382,7 @@ digest와 판의 꼴은 값을 받는 차트의 values.schema.json이 본다. */
 {{- if and $frontReread (not (and $frontHistory $frontForget)) }}
 {{- fail (printf "cluster.olive.frontReread는 cluster.olive.frontHistory·frontForget이 모두 true일 때만 켠다(지금 %v, %v). 하나라도 꺼지면 봇이 기동을 거절한다. 그 값을 끄려면 frontReread도 함께 끈다" $frontHistory $frontForget) }}
 {{- end }}
-{{- range $key := list "frontBaseLookup" "frontPublication" "frontApproval" "frontPullLookup" "frontReview" }}
+{{- range $key := list "frontBaseLookup" "frontPublication" "frontApproval" "frontPullLookup" "frontReview" "frontKnowledgeLookup" }}
 {{- $on := dig "olive" $key false $cluster }}
 {{- if not (kindIs "bool" $on) }}
 {{- fail (printf "cluster.olive.%s 값은 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $key $on (kindOf $on)) }}
@@ -388,6 +390,14 @@ digest와 판의 꼴은 값을 받는 차트의 values.schema.json이 본다. */
 {{- if and $on (not $frontDoor) }}
 {{- fail (printf "cluster.olive.%s 값은 cluster.olive.frontDoor가 true일 때만 켠다. 봇은 현관과 함께 붙는 ConfigMap에서 이 값을 읽는다" $key) }}
 {{- end }}
+{{- end }}
+{{- $frontKnowledgeLookup := dig "olive" "frontKnowledgeLookup" false $cluster }}
+{{- $knowledgeRepositoryId := toJson (dig "olive" "frontKnowledgeRepositoryId" "" $cluster) }}
+{{- if not (regexMatch "^(\"\"|[1-9][0-9]{0,14})$" $knowledgeRepositoryId) }}
+{{- fail (printf "cluster.olive.frontKnowledgeRepositoryId는 따옴표 없는 1~15자리 양의 정수이거나 빈 \"\"다(지금 %s)" $knowledgeRepositoryId) }}
+{{- end }}
+{{- if and $frontKnowledgeLookup (eq $knowledgeRepositoryId "\"\"") }}
+{{- fail "cluster.olive.frontKnowledgeLookup 값은 cluster.olive.frontKnowledgeRepositoryId(지식 저장소의 GitHub 숫자 ID)를 적었을 때만 켠다. 번호가 없으면 봇이 기동을 거절한다. 번호를 비우려면 frontKnowledgeLookup도 함께 끈다" }}
 {{- end }}
 {{- /* 확인 카드로 물을 보호 파일. templates/olive.yaml이 참·거짓으로만 읽어 bool만 받는다.
   - 자체 리뷰의 배정과 봇의 확인 카드가 켜져 있을 때만 켠다. 하나라도 꺼지면 감독은 보호 파일을 고친 변경을 맡아 작업자 자리와 토큰을 쓰고, PR은 언제나 나가지 않는다.
@@ -437,6 +447,16 @@ digest와 판의 꼴은 값을 받는 차트의 values.schema.json이 본다. */
 {{- end }}
 {{- if and $memoBodyTools (not $memoSearch) }}
 {{- fail "cluster.olive.memoBodyTools는 cluster.olive.memoSearch가 true일 때만 켠다. 본체만 켜면 지난 일을 찾을 수 있다고 말하고 늘 거절당한다" }}
+{{- end }}
+{{- /* 감독의 지식 글 찾기. templates/olive.yaml이 참·거짓으로만 읽어 bool만 받는다.
+  - 지난 일 찾기와 봇의 지식 글 조회가 켜져 있을 때만 켠다. 감독은 지난 일 찾기 없이 켜면 91로 끝나고, 봇의 조회가 꺼져 있으면 물을 때마다 읽지 못했다고 답한다.
+    현관과 세션 대상은 그 둘이 기대므로 위의 검사가 본다. 봇의 조회만 켠 것은 받는다. 켤 때 봇이 먼저다. */}}
+{{- $knowledgeSearch := dig "olive" "knowledgeSearch" false $cluster }}
+{{- if not (kindIs "bool" $knowledgeSearch) }}
+{{- fail (printf "cluster.olive.knowledgeSearch는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $knowledgeSearch (kindOf $knowledgeSearch)) }}
+{{- end }}
+{{- if and $knowledgeSearch (not (and $memoSearch $frontKnowledgeLookup)) }}
+{{- fail (printf "cluster.olive.knowledgeSearch는 cluster.olive.memoSearch·frontKnowledgeLookup이 모두 true일 때만 켠다(지금 %v, %v). 앞의 것이 꺼지면 감독이 91로 끝나고, 뒤의 것이 꺼지면 지식 글을 읽지 못한다. 그 값을 끄려면 knowledgeSearch도 함께 끈다" $memoSearch $frontKnowledgeLookup) }}
 {{- end }}
 {{- /* 시작 알림의 목적. templates/olive.yaml이 둘을 참·거짓으로만 읽어 bool만 받는다.
   - replyStartSend는 세션 대상과 실제 현관이 있을 때만 켠다. 감독은 하나라도 없으면 답 도구를 잇지 않으면서 켰다고 기록한다.
