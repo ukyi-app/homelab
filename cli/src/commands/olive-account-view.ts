@@ -12,7 +12,7 @@ export type Outcome = { status: Status; label: string; head: string; lines: stri
 const SELF = "homelab olive account";
 export const LIST = `${SELF} list --apply`;
 const SUPERVISOR = "감독을 확인한다: homelab olive status --apply";
-const TOKEN_RUNBOOK = "docs/runbooks-public/olive-prod.md 4절";
+const TOKEN_RUNBOOK = "docs/runbooks-public/olive-prod.md 4절(더한 계정은 14절)";
 const AGAIN = "잠시 뒤 같은 명령을 다시 실행한다";
 
 // 감독의 자리 이름마다 사람이 치는 낱말과 화면의 이름.

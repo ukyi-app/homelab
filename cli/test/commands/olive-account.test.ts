@@ -257,7 +257,7 @@ describe("olive account 보기", () => {
   });
 
   const DAY = 86_400_000;
-  const NEW_TOKEN = "claude-work의 새 토큰을 발급해 넣는다: docs/runbooks-public/olive-prod.md 4절";
+  const NEW_TOKEN = "claude-work의 새 토큰을 발급해 넣는다: docs/runbooks-public/olive-prod.md 4절(더한 계정은 14절)";
   const expiring = (accounts: Record<string, unknown>[], o: Record<string, unknown> = {}) => line(accountsV2([seat("orchestrator", { next: ref("claude-work"), idle: null, switching: true })], { accounts, ...o }));
   const known = (ms: number) => ({ tokenExpiry: { kind: "known", at: ms } });
   const unknown = { tokenExpiry: { kind: "unknown" } };
