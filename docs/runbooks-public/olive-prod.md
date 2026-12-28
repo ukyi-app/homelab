@@ -552,13 +552,13 @@ kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m | grep -E 'olive_
 **경고: 감독이 떠 있는 동안 판을 바꾸면 감독이 다시 뜨고 진행 중 대화가 끊긴다(D-274).** 판 `supervisor.account.revision`은 감독 env `OLIVE_ACCOUNT_REVISION`이라, 그 값을 바꾸는 병합이 감독 파드를 다시 만든다. 관리자에게 미리 알리고 대화가 없는 때에 병합한다.
 
 - **진짜 토큰은 관리자가 직접 넣는다(아래 2번). 넣는 것이 사용 승인이다(D-252).** 운영 자격 결정은 0.1 셋째 줄이다.
-- **판은 클러스터 값이다(D-282).** 운영은 `platform/root/values-prod.yaml`, 시험 클러스터는 `platform/root/values-vm.yaml`의 `cluster.olive.accountRevision`이고, root가 그 클러스터의 차트 값 `supervisor.account.revision`으로 넘긴다(`platform/root/templates/olive.yaml`). 한 클러스터의 판을 올려도 다른 클러스터의 감독은 다시 뜨지 않는다. 지금 판이 어느 토큰을 가리키는지는 그 값 옆 주석에 적는다. **함정: 차트 기본값(`platform/olive/values.yaml`)에는 판을 넣지 않는다.** 값을 넘기지 않은 클러스터가 그 판으로 뜬다(CI가 빈 기본값을 요구한다).
+- **판은 클러스터 값이다(D-282).** 운영은 `platform/root/values-prod.yaml`, 시험 클러스터는 `platform/root/values-vm.yaml`의 `cluster.olive.accountRevision`이고, root가 그 클러스터의 차트 값 `supervisor.account.revision`으로 넘긴다(`platform/root/templates/olive.yaml`). 한 클러스터의 판을 올려도 다른 클러스터의 감독은 다시 뜨지 않는다. 지금 판이 어느 구독의 토큰을 가리키는지는 그 값 옆 주석에 적는다. 만든 날은 거기 적지 않는다(공개 저장소다). **함정: 차트 기본값(`platform/olive/values.yaml`)에는 판을 넣지 않는다.** 값을 넘기지 않은 클러스터가 그 판으로 뜬다(CI가 빈 기본값을 요구한다).
 - 판의 꼴은 v1 revision(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, `platform/olive/values.schema.json`)이다. 올리브를 켠 클러스터에서 비우면 olive 렌더가 required로 멈춘다(판 없이 뜬 감독은 자격 참조를 만들지 않아 새 실행이 0인 채 조용히 뜬다. 그보다 렌더에서 멈추는 쪽이 빠뜨림이 드러난다). **한 번 쓴 판 이름을 다른 값에 다시 쓰지 않고, 다른 클러스터와 같은 이름도 쓰지 않는다:** 감독은 판을 자격 참조에 싣는다(올리브 README `OLIVE_ACCOUNT_REVISION`). 두 클러스터의 같은 이름은 CI(`tools/ci/olive.ts` olive-account-revision)가 거절하지만, 지난 이름의 재사용은 Git 이력이라 CI가 보지 않는다.
 - **경합(미확인, D-111):** 감독은 계정 Secret을 볼륨으로 받는다. Infisical 값을 바꾸면 ESO가 다음 동기화(`refreshInterval: 1h`, 강제 동기화면 곧)에 Secret을 바꾸고, 감독이 판을 올리기 전에 새 값을 쓰는지는 확인하지 않았다.
 
 차례:
 
-1. **토큰 발급(관리자):** 올리브 전용 구독(D-09의 `claude-work`)으로 한다. 유효 1년이고 발급일을 적어 둔다(`docs/plans/2026-11-13-olive/accounts.md`).
+1. **토큰 발급(관리자):** 올리브 전용 구독(D-09의 `claude-work`)으로 한다. 유효 1년이다. 발급한 날은 저장소 밖에 적어 둔다. 언제 바꿀지는 `docs/plans/2026-11-13-olive/accounts.md` 가 정한다.
    - **그 별칭의 자리가 비어 있으면(처음 넣기)** 11.1의 2번 명령으로 발급과 넣기를 한 번에 하고 3번으로 간다. 토큰이 화면에 남지 않고, 넣은 시각도 그 명령이 알려 준다.
    - **자리에 값이 있으면(바꾸기)** 그 명령은 덮어쓰지 않고 13으로 멈춘다. `claude setup-token` 을 직접 띄우고 2번으로 넣는다. **주의: 이 길은 토큰을 터미널 화면에 찍는다.** 화면이 다른 창이나 기록에 남지 않는 터미널에서 하고, 넣은 뒤 스크롤을 지우고 닫는다.
 2. **토큰 넣기 [Infisical] (바꾸기만):** 값은 가려진 입력으로만 받는다. 꼴은 CLI의 토큰 꼴(`cli/src/core/input.ts` `TOKEN_FORM`)과 같게 본다.
