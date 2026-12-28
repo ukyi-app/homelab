@@ -1426,8 +1426,8 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 ### 12.2 끄기
 
-1. **본체의 찾기 [PR]:** `memoBodyTools: false` 와 새 세션 판. `knowledgeBodyTools`(12.3)와 `rememberBodyTools`(12.4)를 켰으면 같은 PR에서 `false` 로 둔다. 켠 채면 렌더가 멈춘다. 여기서도 빠뜨린 판은 CI가 막지 않는다. **본체 이미지를 되돌릴 때도 이것이 먼저다.** 이미지를 되돌리는 PR에서도 세션 판을 또 올린다(빠뜨리면 CI의 `image revision` 이 막는다). 되돌림 커밋이 판을 옛 이름으로 돌려놓으면 CI는 통과하지만, 쓴 적 없는 새 이름으로 고친다.
-2. **감독의 찾기 [PR]:** `memoSearch: false`. `knowledgeSearch`(12.3)와 `frontRemember`(12.4)를 켰으면 같은 PR에서 `false` 로 둔다. 켠 채면 렌더가 멈춘다. **`frontRemember` 는 값만 빼면 떠 있는 봇이 계속 PR을 올린다.** 병합한 뒤 12.4 "끄기"의 2번대로 봇 파드를 다시 띄운다 [쓰기]. 찾기를 꺼도 메모는 남는다.
+1. **본체의 찾기 [PR]:** `memoBodyTools: false` 와 새 세션 판. `knowledgeBodyTools`(12.3)와 `rememberBodyTools`(12.4)를 켰으면 같은 PR에서 `false` 로 둔다. 켠 채면 렌더가 멈춘다. `frontRemember`(12.4)를 켰으면 그것도 이 PR에서 끈다. **값만 빼면 떠 있는 봇이 계속 PR을 올린다.** 병합한 뒤 12.4 "끄기"의 2번대로 봇 파드를 다시 띄운다 [쓰기]. 여기서도 빠뜨린 판은 CI가 막지 않는다. **본체 이미지를 되돌릴 때도 이것이 먼저다.** 이미지를 되돌리는 PR에서도 세션 판을 또 올린다(빠뜨리면 CI의 `image revision` 이 막는다). 되돌림 커밋이 판을 옛 이름으로 돌려놓으면 CI는 통과하지만, 쓴 적 없는 새 이름으로 고친다.
+2. **감독의 찾기 [PR]:** `memoSearch: false`. `knowledgeSearch`(12.3)를 켰으면 같은 PR에서 `false` 로 둔다. 켠 채면 렌더가 멈춘다. 찾기를 꺼도 메모는 남는다.
 3. **메모 지우기 [PR]:** `memoKeep: "purge"`. **남은 메모를 모두 지우고 되돌릴 수 없다.** 로그에 `memo_keep` 의 `outcome=purged` 가 나올 때까지 기다린다. 남은 줄과 파일이 0이라는 뜻이다. 1분에 50개씩이라 1000개면 20분쯤이고, 감독이 오래 꺼져 있었거나 시계가 뛰었으면 한 시간쯤 더 걸린다.
 4. **끄기 [PR]:** `purged` 를 본 뒤 `memoKeep: "off"`.
 
@@ -1606,7 +1606,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
    - **봇 로그의 수를 견주어 가르지 않는다.** 앞 파드가 받은 글을 지금 파드가 게시하면 끝난 수에만 들어가, 남은 글이 있어도 받은 수와 끝난 수가 같아진다.
 4. **되돌리는 PR [PR]:**
    - **봇:** 1번이 반영된 뒤에 되돌린다. 앞 판의 봇도 이미 받아 둔 알림은 게시한다. 올리브는 켜 둔다.
-   - **감독:** olive #294 앞 판의 감독은 `start` 로 낸 글의 내용을 주지 못해, 게시되지 않은 알림은 사라진다. **olive #287보다 앞 판으로는 되돌릴 수 없다**(12절 경고). 감독과 본체 이미지는 함께 되돌리고 세션 판도 새 이름으로 올린다. 본체 이미지를 따로 적지 않은 클러스터는 같은 이미지를 쓰므로, 시험 클러스터에서도 켰으면 그쪽의 2번도 먼저 한다. `memoBodyTools` 를 켰고 olive #293보다 앞 판으로 가면 12.2의 1번을 먼저 한다. `knowledgeBodyTools` 를 켰으면 12.3 "끄기"의 이미지 되돌리기도 본다.
+   - **감독:** olive #294 앞 판의 감독은 `start` 로 낸 글의 내용을 주지 못해, 게시되지 않은 알림은 사라진다. **olive #287보다 앞 판으로는 되돌릴 수 없다**(12절 경고). 감독과 본체 이미지는 함께 되돌리고 세션 판도 새 이름으로 올린다. 본체 이미지를 따로 적지 않은 클러스터는 같은 이미지를 쓰므로, 시험 클러스터에서도 켰으면 그쪽의 2번도 먼저 한다. **`memoBodyTools` 를 켰으면 12.2의 1번을 먼저 한다.** 되돌릴 본체의 커밋에서 `src/body/config.ts` 가 인자 `search-memory` 를 받는 것을 봤고 지식 글 찾기(12.3)를 하나도 켜지 않았을 때만 건너뛴다. 번호로 가르지 않는다: olive #296은 #293보다 뒤지만 그 인자를 모른다.
 
 **급해서 현관(`frontDoor`)부터 꺼야 하면** 그 PR에서 `replyStartSend: false` 로 둔다. 켠 채면 root 렌더가 멈춘다. `replyStartBody` 는 켜 두어도 된다.
 
