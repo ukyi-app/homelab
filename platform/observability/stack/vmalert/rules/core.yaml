@@ -56,13 +56,31 @@ groups:
 
   - name: node
     rules:
+      # 메모리가 모자라면 수집도 끊긴다. 지표를 그대로 읽으면 한 번 끊길 때마다 for가 처음부터 다시 세어 울리지 못한다.
+      # 그래서 마지막으로 잡힌 값을 15분까지 이어 쓴다. 2026-12-27 고갈 때 수집이 비어 있던 가장 긴 구간이 14분이다.
       - alert: NodeMemoryHigh
-        expr: 1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes > 0.9
+        expr: 1 - last_over_time(node_memory_MemAvailable_bytes[15m]) / last_over_time(node_memory_MemTotal_bytes[15m]) > 0.9
         for: 15m
         labels:
           severity: warning
         annotations:
           summary: "노드 {{ $labels.instance }} 메모리 사용률이 15분 넘게 90%를 넘는다(MemAvailable 기준)"
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/node-memory.md
+
+      # 2GiB: 고갈 때는 1.2~1.3GiB에 머물렀고, 시험을 돌리다 저절로 돌아온 때의 바닥은 3.2GiB였다(2026-12, 전체 60.9GiB).
+      # for를 쓰지 않는다. 이때는 vmalert와 vmsingle도 죽을 수 있고, 진행 상태를 되살리지 못하면 for를 처음부터 센다.
+      # 대신 unless가 최근 2분에 2GiB 이상이 한 번이라도 잡혔으면 뺀다. 대가: 수집이 2분 넘게 끊긴 뒤에는 낮은 값 하나로 울린다.
+      # 함정: 수집이 15분 넘게 끊기면 메모리가 그대로여도 풀린다. 그때는 TargetDown이나 TargetMissing이 본다.
+      - alert: NodeMemoryAlmostExhausted
+        expr: |
+          last_over_time(node_memory_MemAvailable_bytes[15m]) < 2 * 1024^3
+          unless max_over_time(node_memory_MemAvailable_bytes[2m]) >= 2 * 1024^3
+        labels:
+          severity: critical
+        annotations:
+          summary: "노드 {{ $labels.instance }}의 남은 메모리가 2GiB 아래다. 곧 커널이 운영 파드를 골라 죽인다"
+          description: "먼저 호스트에서 메모리를 가장 많이 쥔 프로세스를 본다: ps -eo pid,user,rss,etime,comm --sort=-rss | head -20"
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/node-memory.md
 
       # 913G 루트 LV에서 10%는 약 91G다. local-path는 PVC 용량을 강제하지 않아 이 경보가 디스크 상한이다.
       - alert: NodeFilesystemAlmostFull
@@ -74,6 +92,7 @@ groups:
           severity: critical
         annotations:
           summary: "{{ $labels.instance }} {{ $labels.mountpoint }} 여유가 10% 아래다"
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/disk.md
 
       - alert: NodeSystemdUnitFailed
         expr: node_systemd_unit_state{state="failed"} == 1

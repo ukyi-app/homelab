@@ -1,0 +1,5 @@
+# match: olive_token_checks가 받는 판정 의심은 토큰이 끊겼는지 말해 주지 않는다
+# 끊긴 채 세션이 새로 뜨면 첫 판정은 의심이다. 받으면 0이 되어 울던 경보가 거짓으로 풀린다.
+vector:
+  - from: 'includes(["정상", "끊김"], .verdict)'
+    to: 'includes(["정상", "의심", "끊김"], .verdict)'

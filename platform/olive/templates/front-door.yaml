@@ -7,8 +7,8 @@ olive-link-env: 봇이 읽는 env(봇 저장소 src/olive-link-config.ts의 이�
   OLIVE_LINK는 늘 "on" 상수다: 봇은 빈 값이면 기동을 거절하므로 끈 렌더에는 이 ConfigMap 자체가 없다.
   함정: 봇 Deployment가 envFrom으로 이 ConfigMap을 가리키는데 ConfigMap이 없으면 봇 컨테이너가 만들어지지 않는다(닫히는 쪽).
   함정: 봇은 env와 파일을 기동 때 한 번 읽는다. 값이 바뀌어도 봇을 다시 띄우기 전에는 옛 값이다.
-  봇 스위치(FRONT_HISTORY·FRONT_HISTORY_REPLIES·ALERT_THREADS, 값 frontDoor.history·historyReplies·alertThreads)는 켠 것만 키를 낸다. 봇은 없는 키를
-  끔으로 읽으므로, 끈 클러스터의 ConfigMap은 스위치가 없을 때와 같다.
+  봇 스위치(FRONT_HISTORY·FRONT_HISTORY_REPLIES·ALERT_THREADS·FRONT_INPUT_VERSION·FRONT_FORGET·FRONT_REREAD, 값 frontDoor.history·historyReplies·alertThreads·inputVersion·forget·reread)는
+  켠 것만 키를 낸다(inputVersion은 2가 켬). 봇은 없는 키를 끔(입력은 판 1)으로 읽으므로, 끈 클러스터의 ConfigMap은 스위치가 없을 때와 같다.
 olive-link-files: Git 값(pki.trustBundlePem, 감독 v2 공개 키). leaf Secret의 ca.crt를 쓰지 않는 이유는 templates/pki-trust.yaml과 같다.
 wave 1: 같은 Application의 store(wave 0) 뒤, 감독 Deployment(wave 2) 앞.
 */}}
@@ -51,6 +51,15 @@ data:
   {{- end }}
   {{- if ne .Values.frontDoor.alertThreads "off" }}
   ALERT_THREADS: {{ .Values.frontDoor.alertThreads | quote }}
+  {{- end }}
+  {{- if eq (int .Values.frontDoor.inputVersion) 2 }}
+  FRONT_INPUT_VERSION: "2"
+  {{- end }}
+  {{- if .Values.frontDoor.forget }}
+  FRONT_FORGET: "on"
+  {{- end }}
+  {{- if .Values.frontDoor.reread }}
+  FRONT_REREAD: "on"
   {{- end }}
 ---
 apiVersion: v1

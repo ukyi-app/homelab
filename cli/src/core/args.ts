@@ -16,7 +16,8 @@ export type FlagSpec = {
   pattern?: RegExp;
 };
 
-export type ArgSpec = { name: string; required: boolean; help: string; pattern?: RegExp };
+// forms: 받을 수 있는 꼴. 값이 비었거나 형식이 틀렸을 때 오류에 함께 보인다.
+export type ArgSpec = { name: string; required: boolean; help: string; pattern?: RegExp; forms?: string };
 
 export type Input = {
   args: Record<string, string | undefined>;
@@ -32,12 +33,13 @@ export const GLOBAL_FLAGS: FlagSpec[] = [
 ];
 export const APPLY_FLAG: FlagSpec = { name: "apply", kind: "bool", help: "실제로 바꾸기(없으면 계획만 보여 줌)" };
 
-function checkValue(what: string, value: string, spec: { values?: string[]; pattern?: RegExp }): void {
-  if (value === "") throw new UsageError(`${what}: 값이 비었다`);
+function checkValue(what: string, value: string, spec: { values?: string[]; pattern?: RegExp; forms?: string }): void {
+  const forms = spec.forms === undefined ? "" : `(${spec.forms})`;
+  if (value === "") throw new UsageError(`${what}: 값이 비었다${forms}`);
   if (hasControl(value)) throw new UsageError(`${what}: 줄바꿈·제어 문자를 받지 않는다`);
   if (spec.values && !spec.values.includes(value)) throw new UsageError(`${what}: ${spec.values.join(" | ")} 중 하나`);
   // 값은 되찍지 않는다. 시크릿을 인자로 잘못 넣은 경우 출력·로그로 다시 퍼진다.
-  if (spec.pattern && !fullMatch(spec.pattern, value)) throw new UsageError(`${what}: 형식이 아니다`);
+  if (spec.pattern && !fullMatch(spec.pattern, value)) throw new UsageError(`${what}: 형식이 아니다${forms}`);
 }
 
 export function parseInput(specFlags: FlagSpec[], specArgs: ArgSpec[], tokens: string[]): Input {

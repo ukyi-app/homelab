@@ -1,11 +1,10 @@
 # expect: fail
 # cluster: vm
 # match: 시험 현관 대역(cluster.olive.test.frontDoor)과 함께 켜지 않는다
-# 감독은 실제 현관과 대역을 함께 켜면 91로 끝난다.
+# off: diagnosis
+# 감독은 실제 현관과 대역을 함께 켜면 91로 끝난다. 진단은 시험 작업과 함께 켤 수 없어 끄고 본다.
 cluster:
   olive:
-    # 진단은 시험 작업과 함께 켤 수 없어 이 검사보다 먼저 멈춘다. 끄고 이 검사만 남긴다.
-    diagnosis: false
     test:
       jobs: true
       frontDoor: true

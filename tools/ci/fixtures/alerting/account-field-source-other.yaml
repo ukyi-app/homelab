@@ -1,0 +1,5 @@
+# match: olive_accounts가 칸 moved를 그 이름으로 옮기지 않는다
+# 다른 칸의 값을 옮기면 잠긴 계정이 한도에 걸린 것으로 알려진다.
+vector:
+  - from: '"moved": to_int!(line.moved)'
+    to: '"moved": to_int!(line.locked)'

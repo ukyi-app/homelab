@@ -1,0 +1,16 @@
+# 대조군: 적힌 작성 판을 이미지와 함께 올린다. 진단의 판은 그대로여도 된다.
+want: []
+before:
+  chart:
+    diagnosis:
+      profileRevision: diagnosis-a
+    author:
+      profileRevision: author-a
+      image:
+        digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+after:
+  chart:
+    author:
+      profileRevision: author-b
+      image:
+        digest: sha256:2222222222222222222222222222222222222222222222222222222222222222

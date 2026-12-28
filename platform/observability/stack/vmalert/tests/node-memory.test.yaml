@@ -1,0 +1,258 @@
+# vmalert-tool unittest(ci: tools/ci). 노드 메모리 경보 둘이 수집이 끊기는 동안에도 울리는지 본다.
+# 간격 30s는 vmsingle/scrape.yaml의 scrape_interval, vmalert.yaml의 -evaluationInterval과 같게 둔다. 다르면 2분 창에 드는
+# 표본 수가 실제와 달라진다.
+# 수집이 실패하면 vmsingle은 그 자리에 stale 표시를 쓴다. 빈 칸(_)만 두면 앞 값이 이어져 끊김이 덜 드러난다.
+# 값은 바이트다. 24159191040=22.5GiB, 5368709120=5GiB, 3435973837=3.2GiB, 1395864371=1.3GiB, 65391377613=60.9GiB.
+rule_files:
+  - ../rules/core.yaml
+evaluation_interval: 30s
+tests:
+  # 2026-12-27 새벽의 모양. 0분이 04:08이다. 2분(04:10)까지 22.5, 4분(04:12)에 1.3, 그 뒤 60분(05:08)까지 2~14분씩 비고 64분(05:12)에 23.5.
+  - name: 수집이 끊기는 고갈에서 바닥에 닿고 1분 30초 뒤 울리고, 끊긴 동안 풀리지 않고, 회복하면 바로 풀린다
+    interval: 30s
+    input_series:
+      - series: 'node_memory_MemAvailable_bytes{instance="host"}'
+        values: "24159191040x4 18253611008 11811160064 5368709120 1395864371 stale _x2 1395864371 stale _x10 1395864371 stale _x26 1395864371 stale _x26 1395864371 stale _x26 1395864371 stale _x10 1395864371 stale _x6 25232932864x10"
+      - series: 'node_memory_MemTotal_bytes{instance="host"}'
+        values: "65391377613x7 65391377613 stale _x2 65391377613 stale _x10 65391377613 stale _x26 65391377613 stale _x26 65391377613 stale _x26 65391377613 stale _x10 65391377613 stale _x6 65391377613x10"
+    alert_rule_test:
+      - eval_time: 5m
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts: []
+      - eval_time: 5m30s
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: host
+            exp_annotations:
+              summary: 노드 host의 남은 메모리가 2GiB 아래다. 곧 커널이 운영 파드를 골라 죽인다
+              description: "먼저 호스트에서 메모리를 가장 많이 쥔 프로세스를 본다: ps -eo pid,user,rss,etime,comm --sort=-rss | head -20"
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/node-memory.md
+      - eval_time: 11m30s
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: host
+            exp_annotations:
+              summary: 노드 host의 남은 메모리가 2GiB 아래다. 곧 커널이 운영 파드를 골라 죽인다
+              description: "먼저 호스트에서 메모리를 가장 많이 쥔 프로세스를 본다: ps -eo pid,user,rss,etime,comm --sort=-rss | head -20"
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/node-memory.md
+      - eval_time: 25m30s
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: host
+            exp_annotations:
+              summary: 노드 host의 남은 메모리가 2GiB 아래다. 곧 커널이 운영 파드를 골라 죽인다
+              description: "먼저 호스트에서 메모리를 가장 많이 쥔 프로세스를 본다: ps -eo pid,user,rss,etime,comm --sort=-rss | head -20"
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/node-memory.md
+      - eval_time: 39m30s
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: host
+            exp_annotations:
+              summary: 노드 host의 남은 메모리가 2GiB 아래다. 곧 커널이 운영 파드를 골라 죽인다
+              description: "먼저 호스트에서 메모리를 가장 많이 쥔 프로세스를 본다: ps -eo pid,user,rss,etime,comm --sort=-rss | head -20"
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/node-memory.md
+      - eval_time: 63m30s
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: host
+            exp_annotations:
+              summary: 노드 host의 남은 메모리가 2GiB 아래다. 곧 커널이 운영 파드를 골라 죽인다
+              description: "먼저 호스트에서 메모리를 가장 많이 쥔 프로세스를 본다: ps -eo pid,user,rss,etime,comm --sort=-rss | head -20"
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/node-memory.md
+      - eval_time: 64m
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts: []
+      - eval_time: 18m
+        groupname: node
+        alertname: NodeMemoryHigh
+        exp_alerts: []
+      - eval_time: 18m30s
+        groupname: node
+        alertname: NodeMemoryHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: host
+            exp_annotations:
+              summary: 노드 host 메모리 사용률이 15분 넘게 90%를 넘는다(MemAvailable 기준)
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/node-memory.md
+      - eval_time: 39m30s
+        groupname: node
+        alertname: NodeMemoryHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: host
+            exp_annotations:
+              summary: 노드 host 메모리 사용률이 15분 넘게 90%를 넘는다(MemAvailable 기준)
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/node-memory.md
+      - eval_time: 63m30s
+        groupname: node
+        alertname: NodeMemoryHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: host
+            exp_annotations:
+              summary: 노드 host 메모리 사용률이 15분 넘게 90%를 넘는다(MemAvailable 기준)
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/node-memory.md
+      - eval_time: 64m
+        groupname: node
+        alertname: NodeMemoryHigh
+        exp_alerts: []
+
+  - name: 3.2GiB까지 2분 내려갔다 돌아오면 울지 않는다
+    interval: 30s
+    input_series:
+      - series: 'node_memory_MemAvailable_bytes{instance="host"}'
+        values: "24159191040x4 3435973837x4 24159191040x10"
+      - series: 'node_memory_MemTotal_bytes{instance="host"}'
+        values: "65391377613x20"
+    alert_rule_test:
+      - eval_time: 3m
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts: []
+      - eval_time: 4m
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts: []
+      - eval_time: 4m30s
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts: []
+      - eval_time: 6m
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts: []
+
+  - name: 바닥에 1분 닿았다가 돌아오면 울지 않는다
+    interval: 30s
+    input_series:
+      - series: 'node_memory_MemAvailable_bytes{instance="host"}'
+        values: "24159191040x4 1395864371x1 24159191040x10"
+      - series: 'node_memory_MemTotal_bytes{instance="host"}'
+        values: "65391377613x20"
+    alert_rule_test:
+      - eval_time: 2m30s
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts: []
+      - eval_time: 3m
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts: []
+      - eval_time: 3m30s
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts: []
+      - eval_time: 4m30s
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts: []
+      - eval_time: 5m
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts: []
+
+  - name: 메모리가 넉넉하던 노드의 수집이 멈추면 조용하고 TargetDown이 본다
+    interval: 30s
+    input_series:
+      - series: 'node_memory_MemAvailable_bytes{instance="host"}'
+        values: "24159191040x4 stale _x50"
+      - series: 'node_memory_MemTotal_bytes{instance="host"}'
+        values: "65391377613x4 stale _x50"
+      - series: 'up{job="node-exporter", instance="host"}'
+        values: "1x4 0x50"
+    alert_rule_test:
+      - eval_time: 3m
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: node
+        alertname: NodeMemoryHigh
+        exp_alerts: []
+      - eval_time: 25m
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: core
+        alertname: TargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: node-exporter
+              instance: host
+            exp_annotations:
+              summary: 수집 대상 node-exporter/host가 5분 넘게 응답하지 않는다
+
+  # 마지막 값을 끝없이 이어 쓰면 노드가 사라진 뒤에도 옛 값으로 계속 운다.
+  - name: 바닥난 채 수집이 멈추면 마지막 값에서 15분 뒤 풀리고 TargetDown이 남는다
+    interval: 30s
+    input_series:
+      - series: 'node_memory_MemAvailable_bytes{instance="host"}'
+        values: "24159191040x4 1395864371x5 stale _x50"
+      - series: 'node_memory_MemTotal_bytes{instance="host"}'
+        values: "65391377613x10 stale _x50"
+      - series: 'up{job="node-exporter", instance="host"}'
+        values: "1x10 0x50"
+    alert_rule_test:
+      - eval_time: 4m
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: host
+            exp_annotations:
+              summary: 노드 host의 남은 메모리가 2GiB 아래다. 곧 커널이 운영 파드를 골라 죽인다
+              description: "먼저 호스트에서 메모리를 가장 많이 쥔 프로세스를 본다: ps -eo pid,user,rss,etime,comm --sort=-rss | head -20"
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/node-memory.md
+      - eval_time: 19m30s
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: host
+            exp_annotations:
+              summary: 노드 host의 남은 메모리가 2GiB 아래다. 곧 커널이 운영 파드를 골라 죽인다
+              description: "먼저 호스트에서 메모리를 가장 많이 쥔 프로세스를 본다: ps -eo pid,user,rss,etime,comm --sort=-rss | head -20"
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/node-memory.md
+      - eval_time: 20m30s
+        groupname: node
+        alertname: NodeMemoryAlmostExhausted
+        exp_alerts: []
+      - eval_time: 20m30s
+        groupname: core
+        alertname: TargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: node-exporter
+              instance: host
+            exp_annotations:
+              summary: 수집 대상 node-exporter/host가 5분 넘게 응답하지 않는다

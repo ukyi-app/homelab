@@ -40,6 +40,7 @@ tests:
             exp_annotations:
               summary: 올리브 olive-control의 실행 파드가 켜 둔 상태인데 15분 넘게 준비되지 않았다
               description: kubectl -n olive-control get deploy,pods로 상태를 보고 파드 로그를 확인한다. 일부러 멈추려면 homelab olive stop on을 쓴다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 16m
         groupname: olive
         alertname: OliveDownWhileEnabled
@@ -96,6 +97,7 @@ tests:
             exp_annotations:
               summary: 올리브 olive-session의 실행 파드가 켜 둔 상태인데 15분 넘게 준비되지 않았다
               description: kubectl -n olive-session get deploy,pods로 상태를 보고 파드 로그를 확인한다. 일부러 멈추려면 homelab olive stop on을 쓴다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
 
   - name: 세션 대상이 켜 둠이어도 정지 자물쇠가 걸려 있으면 울리지 않는다
     interval: 1m
@@ -105,6 +107,63 @@ tests:
       - series: 'kube_deployment_status_replicas_ready{namespace="olive-session", deployment="session"}'
         values: "0x40"
       - series: 'kube_resourcequota{namespace="olive-session", resourcequota="olive-stop", resource="pods", type="hard"}'
+        values: "0x40"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: olive
+        alertname: OliveDownWhileEnabled
+        exp_alerts: []
+
+  - name: 감독은 준비됐는데 진단 실행기만 꺼져 있으면 진단으로 울린다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-control", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x40"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-control", deployment="supervisor"}'
+        values: "1x40"
+      - series: 'kube_namespace_annotations{namespace="olive-diagnosis", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x40"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-diagnosis", deployment="executor"}'
+        values: "0x40"
+    alert_rule_test:
+      - eval_time: 14m
+        groupname: olive
+        alertname: OliveDownWhileEnabled
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: olive
+        alertname: OliveDownWhileEnabled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              olive_self: "true"
+              namespace: olive-diagnosis
+            exp_annotations:
+              summary: 올리브 olive-diagnosis의 실행 파드가 켜 둔 상태인데 15분 넘게 준비되지 않았다
+              description: kubectl -n olive-diagnosis get deploy,pods로 상태를 보고 파드 로그를 확인한다. 일부러 멈추려면 homelab olive stop on을 쓴다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+
+  - name: 진단을 렌더했지만 켠 적이 없으면(표식 없음) 울리지 않는다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-diagnosis"}'
+        values: "1x40"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-diagnosis", deployment="executor"}'
+        values: "0x40"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: olive
+        alertname: OliveDownWhileEnabled
+        exp_alerts: []
+
+  - name: 진단 실행기가 켜 둠이어도 정지 자물쇠가 걸려 있으면 울리지 않는다
+    interval: 1m
+    input_series:
+      - series: 'kube_namespace_annotations{namespace="olive-diagnosis", annotation_homelab_ukyi_app_olive_started="true"}'
+        values: "1x40"
+      - series: 'kube_deployment_status_replicas_ready{namespace="olive-diagnosis", deployment="executor"}'
+        values: "0x40"
+      - series: 'kube_resourcequota{namespace="olive-diagnosis", resourcequota="olive-stop", resource="pods", type="hard"}'
         values: "0x40"
     alert_rule_test:
       - eval_time: 30m
@@ -193,6 +252,7 @@ tests:
             exp_annotations:
               summary: 올리브 정지 중인데 olive-control/supervisor-6c9f7-x2k4p 파드가 떠 있다
               description: 자물쇠는 새 파드만 막고 이미 뜬 파드는 내리지 못한다. homelab olive stop status로 상태를 보고 homelab olive stop on을 다시 실행한다. 강제 삭제는 쓰지 않는다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
 
   - name: 정지 직후 내려가는 동안은 울리지 않는다
     interval: 1m
@@ -255,6 +315,7 @@ tests:
             exp_annotations:
               summary: 올리브 정지 중인데 sandbox/worker-task-5f6c7-fghij 파드가 떠 있다
               description: 자물쇠는 새 파드만 막고 이미 뜬 파드는 내리지 못한다. homelab olive stop status로 상태를 보고 homelab olive stop on을 다시 실행한다. 강제 삭제는 쓰지 않는다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
 
   - name: 자물쇠가 없으면 대상 파드가 떠 있어도 울리지 않는다
     interval: 1m
@@ -338,6 +399,7 @@ tests:
             exp_annotations:
               summary: 올리브 대상 네임스페이스 한 곳 이상에 정지 자물쇠가 걸렸다
               description: 전체 차단과 파드 소멸은 homelab olive stop status로 확인한다. 풀려면 homelab olive stop off를 실행한다.
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 11m
         groupname: olive
         alertname: OliveStopEngaged

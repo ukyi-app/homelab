@@ -189,9 +189,11 @@ curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$w/base.img" "$url"
 echo "${sha}  $w/base.img" | sha256sum -c --quiet -
 # 비밀번호는 화면·argv·파일에 두지 않는다. 해시(SHA-512 crypt)만 seed로 간다
 # 이 bash의 stdin은 스크립트 자체라 터미널에서 읽는다
-read -rs -p 'VM 콘솔·sudo 비밀번호: ' pw1 </dev/tty; echo
-read -rs -p '한 번 더: ' pw2 </dev/tty; echo
-[ -n "$pw1" ] && [ "$pw1" = "$pw2" ] || { echo "비었거나 둘이 다르다"; exit 1; }
+# 함정: Enter에서 끝나는 입력은 여러 줄로 붙은 값을 나눠 읽고 남은 줄이 셸에 찍힌다. Ctrl+D까지 한 번에 읽고 줄바꿈이 남으면 거절한다
+read -rs -d $'\004' -p 'VM 콘솔·sudo 비밀번호(넣고 Enter, Ctrl+D): ' pw1 </dev/tty || true; echo
+case "$pw1" in ''|*[[:cntrl:]]*) echo "비었거나, 여러 줄이거나, 지우기 같은 제어 글자가 섞였다"; exit 1;; esac
+read -rs -d $'\004' -p '한 번 더(넣고 Enter, Ctrl+D): ' pw2 </dev/tty || true; echo
+[ "$pw1" = "$pw2" ] || { echo "둘이 다르다"; exit 1; }
 PW_HASH="$(printf '%s' "$pw1" | openssl passwd -6 -stdin)"; unset pw1 pw2
 SSH_PUB="$(head -n 1 "$pub")"
 # 첫 부팅의 노드 DNS. 운영과 같은 공용 DNS다(0절: DHCP가 주는 192.168.122.1은 servicelb DNAT로 막힌다)
@@ -359,7 +361,7 @@ EOF
 
 ## 2. VM 안 호스트 단계
 
-`vmssh`로 들어가 VM 안에서 [bootstrap.md](bootstrap.md) 0.0(패키지, 작업 사본, main 일치)을 하고 1절을 `<이름>` = `vm`으로 한다. 순서는 1절과 같은 preflight → host-config → after → egress → sandbox-profiles → task-state-volume → tls-monitor → watchdog → k3s → bulk-ssd → front-raw → verify다. 1절이 기준이고, 1절의 순서가 바뀌면 이 블록도 같은 PR에서 고친다.
+`vmssh`로 들어가 VM 안에서 [bootstrap.md](bootstrap.md) 0.0(패키지, 작업 사본, main 일치)을 하고 1절을 `<이름>` = `vm`으로 한다. 순서는 1절과 같은 preflight → host-config → after → egress → sandbox-profiles → task-state-volume → tls-monitor → disk-monitor → watchdog → k3s → bulk-ssd → front-raw → verify다. 1절이 기준이고, 1절의 순서가 바뀌면 이 블록도 같은 PR에서 고친다.
 
 **먼저 원장 디스크를 ext4로 만든다(VM 안, VM을 만든 뒤 한 번).** `--bulk-ssd`는 포맷하지 않으므로 사슬 앞에 한다. 대상은 1.3이 만든 빈 가상 디스크 하나다. **루트 디스크를 고르지 않는다.** 장치 이름(`/dev/vdb`)은 순서로 바뀔 수 있어 쓰지 않고 1.4의 시리얼로 찾는다. 블록은 그 장치가 루트 디스크가 아니고 어디에도 마운트돼 있지 않으며, 20 GiB이고 파티션·파일시스템 서명이 없을 때만 포맷한다. 포맷 직전에 `lsblk` 표에서 대상 줄(SERIAL `homelab-vm-bulk`, 20G, FSTYPE 빈 칸, 마운트 없음)을 눈으로 확인하고 Enter를 누른다. 다른 줄이면 Ctrl+C로 멈춘다.
 
@@ -397,6 +399,7 @@ host/preflight.sh --cluster vm --before \
   && sudo host/install.sh --cluster vm --sandbox-profiles \
   && sudo host/install.sh --cluster vm --task-state-volume \
   && sudo host/install.sh --cluster vm --tls-monitor \
+  && sudo host/install.sh --cluster vm --disk-monitor \
   && sudo host/install.sh --cluster vm --watchdog \
   && sudo host/install.sh --cluster vm --k3s \
   && sudo host/install.sh --cluster vm --bulk-ssd \

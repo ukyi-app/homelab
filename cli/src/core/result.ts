@@ -25,7 +25,8 @@ export type Result = {
   notes: string[];
   next: string | null;
   // failed·usage에서 필수. next는 사람이 바로 할 일.
-  error?: { message: string; next: string };
+  // code: 실패마다 다음 행동이 달라 1 하나로 부족한 명령의 종료 코드(StopError). 없으면 EXIT.failed.
+  error?: { message: string; next: string; code?: number };
   // 사람용 출력의 머리. 없으면 모드에 맞는 기본 머리.
   title?: string;
   // 단계 뒤에 보일 여러 줄 원문(Plan.body).
@@ -48,6 +49,17 @@ export class CliError extends Error {
     readonly next: string,
   ) {
     super(message);
+  }
+}
+
+// 호출자가 종료 코드로 갈라야 하는 실패(homelab olive token add). 코드의 뜻은 던지는 core 모듈의 표에 있다.
+export class StopError extends CliError {
+  constructor(
+    message: string,
+    next: string,
+    readonly code: number,
+  ) {
+    super(message, next);
   }
 }
 

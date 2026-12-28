@@ -9,14 +9,50 @@ import { helmTemplate, loadValues, mergeValues } from "./render";
 const CHART_VALUES = "platform/olive/values.yaml";
 const ROOT_CHART = "platform/root";
 
-// 함께 바뀌어야 하는 차트 값의 짝.
-const PAIRS = [
-  { name: "세션 본체 이미지", digest: "session.body.image.digest", revision: "session.profileRevision" },
-  { name: "진단 이미지", digest: "diagnosis.image.digest", revision: "diagnosis.profileRevision" },
-] as const;
+// 함께 바뀌어야 하는 차트 값의 짝. revision은 그 이미지가 실제로 쓰는 판이고, 그 값으로는 판이 정해지지 않으면 undefined다. reads는 revision이 읽는 칸이다.
+type Revision = { path: string; value: string };
+type Pair = { name: string; digest: string; reads: Record<string, "string" | "boolean">; revision: (v: Values, where: string) => Revision | undefined };
+const own = (path: string): Pick<Pair, "reads" | "revision"> => ({ reads: { [path]: "string" }, revision: (v) => ({ path, value: text(at(v, path)) }) });
+const PAIRS: Pair[] = [
+  { name: "세션 본체 이미지", digest: "session.body.image.digest", ...own("session.profileRevision") },
+  { name: "진단 이미지", digest: "diagnosis.image.digest", ...own("diagnosis.profileRevision") },
+  {
+    name: "작성 이미지",
+    digest: "author.image.digest",
+    reads: { "author.profileRevision": "string", "diagnosis.profileRevision": "string", "diagnosis.enabled": "boolean" },
+    // 차트 공용 값에는 진단의 켬이 없다(클러스터 값이 켠다). 그 값 그대로 보면 판이 늘 비어, 진단을 켠 것으로 보고 견준다.
+    revision: (v, where) => authorRevision(where === CHART_VALUES ? mergeValues(v, { diagnosis: { enabled: true } }) : v),
+  },
+  {
+    name: "리뷰 이미지",
+    digest: "reviewer.image.digest",
+    reads: { "reviewer.profileRevision": "string", "diagnosis.profileRevision": "string", "diagnosis.enabled": "boolean" },
+    revision: (v, where) => reviewerRevision(where === CHART_VALUES ? mergeValues(v, { diagnosis: { enabled: true } }) : v),
+  },
+  {
+    name: "읽기 이미지",
+    digest: "reader.image.digest",
+    reads: { "reader.profileRevision": "string", "diagnosis.profileRevision": "string", "diagnosis.enabled": "boolean" },
+    revision: (v, where) => readerRevision(where === CHART_VALUES ? mergeValues(v, { diagnosis: { enabled: true } }) : v),
+  },
+];
 
-// 위반을 경고로만 알리는 클러스터 값 파일. 시험 클러스터가 운영보다 먼저 이미지를 돌려 볼 때 공용 판을 올리면 운영 세션 파드까지 다시 뜬다.
-// 여기 없는 클러스터는 실패다. 운영과 새 클러스터를 여기에 더하지 않는다.
+// 작성·리뷰·읽기 실행기의 판. 차트 helper olive.author.profile·olive.reviewer.profile·olive.reader.profile과 같은 차례다(tools/ci/olive.ts authorTests·reviewerTests·readerTests가
+// 렌더된 프로필과 견준다).
+// undefined면 차트가 렌더를 멈춘다.
+export const authorRevision = (v: Values) => switchedRevision(v, "author");
+export const reviewerRevision = (v: Values) => switchedRevision(v, "reviewer");
+export const readerRevision = (v: Values) => switchedRevision(v, "reader");
+function switchedRevision(v: Values, id: string): Revision | undefined {
+  const pick = (path: string) => ({ path, value: text(at(v, path)) });
+  const mine = pick(`${id}.profileRevision`);
+  if (mine.value !== "") return mine;
+  const shared = pick("diagnosis.profileRevision");
+  return at(v, "diagnosis.enabled") === true && shared.value !== "" ? shared : undefined;
+}
+
+// 위반을 경고로만 알리는 클러스터 값 파일. 시험 클러스터만의 판은 cluster.olive.profileRevisions로 올린다. 빠뜨려도 닿는 것은 그 클러스터의
+// 재전송뿐이라 막지 않는다. 여기 없는 클러스터는 실패다. 운영과 새 클러스터를 여기에 더하지 않는다.
 const WARN_ONLY = [`${ROOT_CHART}/values-vm.yaml`];
 
 type Values = Record<string, unknown>;
@@ -54,22 +90,23 @@ export function checkImageRevisions(root: string = ROOT, env: Env = process.env)
   const out: Violation[] = [];
   for (const p of PAIRS) {
     // 칸의 자리가 옮겨지면 두 값이 모두 없음으로 읽혀 늘 통과한다.
-    for (const path of [p.digest, p.revision]) {
-      if (typeof at(after.get(CHART_VALUES), path) !== "string") out.push({ rule: "image-revision", where: CHART_VALUES, message: `${path} 값을 글로 읽지 못했다. 자리를 옮겼으면 tools/ci/image-revision.ts의 짝도 고친다` });
+    for (const [path, type] of Object.entries({ [p.digest]: "string", ...p.reads })) {
+      if (typeof at(after.get(CHART_VALUES), path) !== type) out.push({ rule: "image-revision", where: CHART_VALUES, message: `${path} 값을 ${type === "string" ? "글로" : "참·거짓으로"} 읽지 못했다. 자리를 옮겼으면 tools/ci/image-revision.ts의 짝도 고친다` });
     }
     let shared: string | undefined;
     for (const [where, a] of after) {
       const b = before.get(where);
       if (!b) continue;
       const [oldDigest, newDigest] = [text(at(b, p.digest)), text(at(a, p.digest))];
-      const revision = text(at(a, p.revision));
+      const revision = p.revision(a, where);
       // 기준이 빈 값이면 그 판으로 돈 이미지가 없다. 빈 값으로 되돌리는 쪽은 본다: 놓치면 비웠다가 다른 이미지로 채우는 두 PR이 같은 판을 쓴다.
-      if (oldDigest === "" || oldDigest === newDigest || revision !== text(at(b, p.revision))) continue;
+      // 판이 정해지지 않는 값도 렌더되지 않아 그 판으로 도는 이미지가 없다.
+      if (oldDigest === "" || oldDigest === newDigest || !revision || revision.value !== p.revision(b, where)?.value) continue;
       const change = `${oldDigest} ${newDigest}`;
       if (where === CHART_VALUES) shared = change;
       // 공용 값의 위반이 클러스터마다 되풀이되지 않게 한다.
       else if (change === shared) continue;
-      const what = `${p.name}(${p.digest})가 기준 ${base.commit.slice(0, 8)}과 다른데 ${p.revision}이 그대로 ${JSON.stringify(revision)}이다`;
+      const what = `${p.name}(${p.digest})가 기준 ${base.commit.slice(0, 8)}과 다른데 ${revision.path}이 그대로 ${JSON.stringify(revision.value)}이다`;
       if (WARN_ONLY.includes(where)) {
         // 덮어쓰기를 지운 PR에는 새 digest가 이 파일에 없다. 그때는 첫 줄에 단다.
         const line = newDigest === "" ? 0 : readFileSync(join(root, where), "utf8").split("\n").findIndex((l) => l.includes(newDigest));
@@ -87,6 +124,8 @@ export function checkImageRevisions(root: string = ROOT, env: Env = process.env)
 const FIXTURES = "tools/ci/fixtures/image-revision";
 // 진짜 값 파일 위에 얹는 값. unlisted는 시험 클러스터 값을 베낀 가짜 새 클러스터(values-ci-unlisted.yaml)이고, 적은 fixture에만 생긴다.
 type Layer = { chart?: Values; vm?: Values; prod?: Values; unlisted?: Values };
+// 시험 클러스터 값의 덮어쓰기를 비운 바탕. 진짜 값 파일이 채워 둔 동안에도 fixture는 적은 칸만으로 정해진다.
+const NO_OVERRIDE: Values = { cluster: { olive: { imageDigests: { olive: "", body: "", diagnosis: "" }, profileRevisions: { session: "", diagnosis: "" } } } };
 
 // fixture의 가짜 저장소.
 function fakeRepo(): { dir: string; git: (...args: string[]) => string; write: (l: Layer) => void } {
@@ -100,9 +139,9 @@ function fakeRepo(): { dir: string; git: (...args: string[]) => string; write: (
   const values = (c: string) => `${ROOT_CHART}/values-${c}.yaml`;
   const write = (l: Layer) => {
     layer(CHART_VALUES, l.chart);
-    layer(values("vm"), l.vm);
+    layer(values("vm"), mergeValues(NO_OVERRIDE, l.vm ?? {}));
     layer(values("prod"), l.prod);
-    if (l.unlisted) layer(values("vm"), l.unlisted, values("ci-unlisted"));
+    if (l.unlisted) layer(values("vm"), mergeValues(NO_OVERRIDE, l.unlisted), values("ci-unlisted"));
   };
   return { dir, git, write };
 }
@@ -124,7 +163,8 @@ function observe(root: string, env: Env): { violations: Violation[]; warnings: s
 }
 
 // fixture(before를 커밋하고 after를 작업 트리에 둔 저장소)와 기준 커밋을 정하는 길의 시험.
-export function checkImageRevisionFixtures(): Violation[] {
+// off는 olive.ts의 oliveOff다. olive.ts가 이 파일을 읽으므로 여기서 가져오지 않고 받는다.
+export function checkImageRevisionFixtures(off: (...names: string[]) => Values): Violation[] {
   const out: Violation[] = [];
   const bad = (where: string, message: string) => out.push({ rule: "fixture", where, message });
   // want(위반)와 warn(경고)은 "위치: 메시지 일부"의 목록이다. 개수까지 같아야 한다(둘 다 비면 대조군).
@@ -146,6 +186,8 @@ export function checkImageRevisionFixtures(): Violation[] {
       continue;
     }
     if (c.want.length === 0 && !c.warn) controls++;
+    // off: 클러스터 값 파일이 켠 올리브 값 가운데 before 아래에서 먼저 끌 것. 거기에 기대는 값도 함께 꺼진다.
+    for (const [cluster, names] of Object.entries<string[]>(c.off ?? {})) c.before[cluster] = mergeValues({ cluster: { olive: off(...names) } }, c.before[cluster] ?? {});
     const repo = fakeRepo();
     // root의 단언은 시험 클러스터 밖의 덮어쓰기를 렌더에서 먼저 멈춘다. 그 단언이 없어도 이 검사가 거절하는지 보는 fixture가 뺀다.
     if (c.withoutClusterCheck) rmSync(join(repo.dir, ROOT_CHART, "templates/cluster-check.yaml"));

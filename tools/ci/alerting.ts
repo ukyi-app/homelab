@@ -5,15 +5,15 @@ import { type Violation, ROOT, gitFiles, parseAll, readText, run } from "./lib";
 import { OLIVE_FAKE_MARK, OLIVE_TARGETS_FILE, readOliveTargets, targetList } from "./olive";
 
 const STACK = "platform/observability/stack";
-const RULES = `${STACK}/vmalert/rules`;
+export const RULES = `${STACK}/vmalert/rules`;
 const TESTS = `${STACK}/vmalert/tests`;
 const AM_CONFIG = `${STACK}/alertmanager/alertmanager.yml`;
 // Telegram은 "dns-outage.md" 같은 상대 경로를 .md(몰도바) 도메인으로 자동 링크한다(라이브 실측). 그래서 전체 URL만 받는다.
-const RUNBOOK_BASE = "https://github.com/ukyi-app/homelab/blob/main/";
+export const RUNBOOK_BASE = "https://github.com/ukyi-app/homelab/blob/main/";
 
 const OLIVE_RULE_FILE = `${RULES}/olive.yaml`;
 // olive_self 라벨은 이 파일들의 경보만 단다. 검사는 파일들을 YAML 문서로 이어 함께 본다.
-const OLIVE_RULE_FILES = [OLIVE_RULE_FILE, `${RULES}/olive-worker.yaml`, `${RULES}/olive-model.yaml`];
+const OLIVE_RULE_FILES = [OLIVE_RULE_FILE, `${RULES}/olive-worker.yaml`, `${RULES}/olive-model.yaml`, `${RULES}/olive-session.yaml`, `${RULES}/olive-account.yaml`];
 const VECTOR_FILE = `${STACK}/vector/vector.yaml`;
 const OLIVE_ALERT_FIXTURES = "tools/ci/fixtures/alerting/*.yaml";
 const OLIVE_MARKER_LABEL = "annotation_homelab_ukyi_app_olive_started";
@@ -28,6 +28,35 @@ const OLIVE_AUTH_KINDS: Record<string, string> = {
   account_on_hold: "account",
   billing_error: "account",
 };
+// 모델 자격을 보는 경보. 자격이 가짜인 클러스터에서는 모두 빠져야 한다.
+const OLIVE_CREDENTIAL_ALERTS = ["OliveModelAuthFailed", "OliveModelTokenRefused", "OliveModelCheckUnknown", "OliveAccountLocked", "OliveAccountMoved", "OliveAccountRefused", "OliveAccountAllBlocked"];
+// 토큰이 끊겼는지를 말해 주는 판정. 의심이나 모름을 더하면 0으로 바뀌어 울던 경보가 거짓으로 풀린다.
+const OLIVE_TOKEN_VERDICTS = ["정상", "끊김"];
+// 까닭 모를 멈춤의 종류. 경보 글은 blocked가 아니면 모두 세션이 새로 열린다고 적는다.
+const OLIVE_STALL_STATES = ["blocked", "error"];
+// 멈춤을 푸는 하나뿐인 줄. 글은 olive 저장소의 src/session/input.ts(TURN_ACCEPTED)와 src/main/session-executor.ts(log)가 정한다.
+const OLIVE_TURN_ACCEPTED = "olive session-executor: 정상으로 끝난 턴의 보고를 받아들였다";
+// 감독의 계정 줄과, 그 칸마다의 지표. 줄의 꼴은 ukyi-app/olive 저장소의 src/supervisor/accounts/가 정한다. 칸의 이름이나 차례가 다르면 줄이 통째로 버려져 경보는 조용하고 하루 글은 계정을 확인하지 못했다고 적는다.
+// 계정 이름의 꼴은 별칭만 받는다. 넓히면 이메일이나 토큰이 든 글이 라벨이 되어 Telegram까지 간다.
+const OLIVE_ACCOUNT_LINES: Record<string, { line: string; metrics: { field: string; name: string; tags: Record<string, string> }[] }> = {
+  olive_accounts: {
+    line: String.raw`^olive supervisor: account_watch account=(?P<account>[a-z0-9][a-z0-9-]{0,31}) locked=(?P<locked>[01]) moved=(?P<moved>[01]) refused_main=(?P<refused_main>[01]) refused_diagnosis=(?P<refused_diagnosis>[01])$`,
+    metrics: [
+      { field: "locked", name: "account_locked", tags: { account: "{{ account }}" } },
+      { field: "moved", name: "account_moved", tags: { account: "{{ account }}" } },
+      { field: "refused_main", name: "account_refused", tags: { account: "{{ account }}", role: "main" } },
+      { field: "refused_diagnosis", name: "account_refused", tags: { account: "{{ account }}", role: "diagnosis" } },
+    ],
+  },
+  olive_account_main: {
+    line: String.raw`^olive supervisor: account_watch_main blocked=(?P<blocked>[01])$`,
+    metrics: [{ field: "blocked", name: "account_main_blocked", tags: {} }],
+  },
+  olive_account_note: {
+    line: String.raw`^olive supervisor: account_note picked=(?P<picked>[01]) expiring=(?P<expiring>[01]) unknown=(?P<unknown>[01])$`,
+    metrics: ["picked", "expiring", "unknown"].map((field) => ({ field, name: `account_note_${field}`, tags: {} })),
+  },
+};
 const OLIVE_LOCK_NAME = "olive-stop";
 const OLIVE_LOCK_OWNER_LABEL = "label_homelab_ukyi_app_olive_stop";
 const OLIVE_LOCK_OWNER_VALUE = "lock";
@@ -36,7 +65,7 @@ type Rule = { alert?: string; record?: string; expr?: string; labels?: Record<st
 type RuleFile = { groups?: { name: string; labels?: Record<string, string>; rules?: Rule[] }[] };
 type TestFile = { rule_files?: string[]; tests?: { alert_rule_test?: { alertname: string; exp_alerts?: unknown[] }[] }[] };
 type Matcher = { op: string; value: string };
-type VectorConfig = { transforms: Record<string, { type?: string; source?: string; metrics?: { field?: string; name?: string; namespace?: string; tags?: Record<string, string> }[] }>; sinks: Record<string, { type?: string; inputs?: string[] }> };
+type VectorConfig = { transforms: Record<string, { type?: string; source?: string; inputs?: string[]; condition?: string; metrics?: { field?: string; name?: string; namespace?: string; tags?: Record<string, string> }[] }>; sinks: Record<string, { type?: string; inputs?: string[] }> };
 
 // 연산자까지 읽는다. =~가 =로 바뀌면 값은 같아 보여도 실제 파드 이름에 맞지 않아 경보가 조용해진다.
 function selectors(expr: string, metric: string): Record<string, Matcher>[] {
@@ -119,9 +148,16 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
   }
 
   // 가짜 자격 클러스터를 빼는 조건. 네임스페이스나 값이 어긋나면 시험 클러스터가 말을 걸 때마다 울고, 조건이 넓으면 운영까지 조용해진다.
-  const fakes = selectors(expr("OliveModelAuthFailed"), "kube_namespace_annotations");
-  same("OliveModelAuthFailed의 가짜 자격 네임스페이스", new Set(fakes.map((s) => val(s.namespace))), new Set(targets.filter((t) => t.kind === "session").map((t) => t.namespace)));
-  for (const s of fakes) if (s.namespace?.op !== "=" || !is(s[OLIVE_FAKE_LABEL], "=", "fake")) bad(`OliveModelAuthFailed의 가짜 자격 선택자는 네임스페이스를 =로, ${OLIVE_FAKE_LABEL}="fake"까지 맞춰야 한다`);
+  for (const name of OLIVE_CREDENTIAL_ALERTS) {
+    const fakes = selectors(expr(name), "kube_namespace_annotations");
+    same(`${name}의 가짜 자격 네임스페이스`, new Set(fakes.map((s) => val(s.namespace))), new Set(targets.filter((t) => t.kind === "session").map((t) => t.namespace)));
+    for (const s of fakes) if (s.namespace?.op !== "=" || !is(s[OLIVE_FAKE_LABEL], "=", "fake")) bad(`${name}의 가짜 자격 선택자는 네임스페이스를 =로, ${OLIVE_FAKE_LABEL}="fake"까지 맞춰야 한다`);
+  }
+
+  // 정지로 보는 Deployment가 세션이 아니면 정지한 뒤에도 울거나, 늘 0인 다른 Deployment 때문에 켜 둔 동안에도 조용하다.
+  const halted = selectors(expr("OliveModelCheckUnknown"), SPEC);
+  same("OliveModelCheckUnknown이 정지로 보는 Deployment", new Set(halted.map((s) => `${val(s.namespace)}/${val(s.deployment)}`)), new Set(targets.filter((t) => t.kind === "session").map(pair)));
+  for (const s of halted) if (s.namespace?.op !== "=" || s.deployment?.op !== "=") bad("OliveModelCheckUnknown의 정지 선택자는 네임스페이스와 Deployment를 =로 맞춰야 한다");
 
   // 규칙이 읽는 지표를 vector가 그 이름과 라벨로 만들고 vmsingle이 긁는 출구(prometheus_exporter)까지 이어야 한다. 어느 쪽이든 끊기면 그 경보가 조용해진다.
   const made = new Map<string, { tags: Record<string, string>; from: string }>();
@@ -156,6 +192,41 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
     const reason = m.tags?.reason ?? "";
     if (m.field !== reason) bad(`model_auth_failed의 ${reason} 지표가 다른 칸 ${m.field}를 읽는다(${VECTOR_FILE})`);
     if (m.tags?.kind !== OLIVE_AUTH_KINDS[reason]) bad(`model_auth_failed의 ${reason} 지표는 kind가 ${OLIVE_AUTH_KINDS[reason]}여야 한다(${VECTOR_FILE})`);
+  }
+
+  // 토큰 확인의 판정을 거르는 자리. 거르는 변환을 건너뛰어 이어도 목록이 넓어진 것과 같다.
+  const verdicts = [...(transforms.olive_token_checks?.condition ?? "").matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+  for (const w of OLIVE_TOKEN_VERDICTS) if (!verdicts.includes(w)) bad(`olive_token_checks가 받는 판정에 ${w}이 빠졌다(${VECTOR_FILE})`);
+  for (const g of verdicts) if (!OLIVE_TOKEN_VERDICTS.includes(g)) bad(`olive_token_checks가 받는 판정 ${g}은 토큰이 끊겼는지 말해 주지 않는다(${VECTOR_FILE})`);
+  if ((transforms.olive_token_metrics?.inputs ?? []).join() !== "olive_token_checks") bad(`olive_token_metrics의 inputs는 olive_token_checks 하나여야 한다(${VECTOR_FILE})`);
+  if ((transforms.olive_known_checks?.inputs ?? []).join() !== "olive_auth_checks") bad(`olive_known_checks의 inputs는 olive_auth_checks 하나여야 한다(${VECTOR_FILE})`);
+
+  // 멈춤을 푸는 갈래. 글이 다르면 경보가 풀리지 않고, 본체의 "턴을 놓아준다"를 함께 받으면 제어가 버린 늦은 성공이 멈춤을 지운다.
+  const clears = [...(transforms.olive_stalls?.source ?? "").matchAll(/\bif (.+) \{\n\s*\. = \{"timestamp": \.timestamp, "blocked": 0, "error": 0\}/g)].map((m) => m[1]);
+  if (clears.length !== 1 || clears[0] !== `.container == "control" && .message == "${OLIVE_TURN_ACCEPTED}"`) bad(`olive_stalls가 멈춤을 푸는 조건은 제어의 "${OLIVE_TURN_ACCEPTED}" 하나여야 한다(${VECTOR_FILE})`);
+  const stalled = (transforms.olive_stall_metrics?.metrics ?? []).filter((m) => m.name === "stalled");
+  for (const state of OLIVE_STALL_STATES) if (!stalled.some((m) => m.tags?.state === state)) bad(`stalled 지표에 state ${state}가 빠졌다(${VECTOR_FILE})`);
+  for (const m of stalled) {
+    const state = m.tags?.state ?? "";
+    if (!OLIVE_STALL_STATES.includes(state)) bad(`stalled 지표의 state ${state}는 아는 멈춤이 아니다(${VECTOR_FILE})`);
+    if (m.field !== state) bad(`stalled의 ${state} 지표가 다른 칸 ${m.field}를 읽는다(${VECTOR_FILE})`);
+  }
+
+  for (const [name, { line, metrics }] of Object.entries(OLIVE_ACCOUNT_LINES)) {
+    const source = transforms[name]?.source ?? "";
+    if (/parse_regex\(\.message, r'([^']*)'\)/.exec(source)?.[1] !== line) bad(`${name}가 받는 줄의 꼴이 olive의 상태 줄과 다르다(${VECTOR_FILE})`);
+    for (const { field } of metrics) if (!source.includes(`"${field}": to_int!(line.${field})`)) bad(`${name}가 칸 ${field}를 그 이름으로 옮기지 않는다(${VECTOR_FILE})`);
+    const makers = Object.entries(transforms).filter(([, t]) => t.type === "log_to_metric" && t.inputs?.includes(name));
+    // 위의 지표 이름과 출구 대조는 경보가 읽는 지표만 본다. 봇만 읽는 지표는 여기서 본다.
+    for (const [from, t] of makers) {
+      if (!exported.has(from)) bad(`${name}의 지표를 만드는 ${from}가 ${VECTOR_FILE}의 prometheus_exporter inputs에 없다`);
+      for (const m of t.metrics ?? []) if (m.namespace !== "olive_supervisor") bad(`${name}의 지표 ${m.name}의 namespace는 olive_supervisor여야 한다(${VECTOR_FILE})`);
+    }
+    const outputs = makers.flatMap(([, t]) => t.metrics ?? []);
+    const text = (m: { field?: string; name?: string; tags?: Record<string, string> }) => `${m.field} → ${m.name}{${Object.entries(m.tags ?? {}).map(([k, v]) => `${k}=${v}`).sort().join(",")}}`;
+    const [got, want] = [outputs.map(text), metrics.map(text)];
+    for (const w of want) if (!got.includes(w)) bad(`${name}의 지표에 ${w}가 빠졌다(${VECTOR_FILE})`);
+    for (const g of got) if (!want.includes(g)) bad(`${name}의 지표 ${g}는 정한 칸과 라벨이 아니다(${VECTOR_FILE})`);
   }
 
   // 올리브 경보는 자물쇠를 모두 같은 조건으로 봐야 한다. 하나만 넓으면 CLI가 자물쇠로 인정하지 않는 quota가 경보를 가리거나 정지로 알려진다.
@@ -307,6 +378,13 @@ export function checkAlerting(): Violation[] {
     [["alertname=OliveWorkerDetached", "severity=warning", "olive_self=true"], "telegram"],
     [["alertname=OliveWorkerWatchMissing", "severity=warning", "olive_self=true"], "telegram"],
     [["alertname=OliveModelAuthFailed", "severity=warning", "olive_self=true"], "telegram"],
+    [["alertname=OliveModelTokenRefused", "severity=warning", "olive_self=true"], "telegram"],
+    [["alertname=OliveSessionStalled", "severity=warning", "olive_self=true"], "telegram"],
+    [["alertname=OliveModelCheckUnknown", "severity=info", "olive_self=true"], "telegram"],
+    [["alertname=OliveAccountLocked", "severity=warning", "olive_self=true", "account=claude-work"], "telegram"],
+    [["alertname=OliveAccountMoved", "severity=info", "olive_self=true", "account=claude-work"], "telegram"],
+    [["alertname=OliveAccountRefused", "severity=warning", "olive_self=true", "account=claude-work", "role=main"], "telegram"],
+    [["alertname=OliveAccountAllBlocked", "severity=critical", "olive_self=true"], "telegram"],
     // 라벨 값이 다르면 올리브 route에 들지 않는다.
     [["alertname=OliveDownWhileEnabled", "severity=warning", "olive_self=false"], "bot,telegram"],
   ];

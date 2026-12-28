@@ -1,0 +1,68 @@
+# 올리브의 계정 바꾸기 경보. 계정 바꾸기를 켠 감독이 1분마다 남기는 상태 줄을 vector가 바꾼 값을 본다. 값은 모두 0이나 1이다.
+# olive_supervisor_account_locked: 그 구독이 인증 실패로 잠겼다. olive_supervisor_account_moved: 본체 차례의 맨 앞 계정이나 본체에 직접 고른 계정이 한도에 걸려 다음 후보로 넘어갈 수 있다.
+# olive_supervisor_account_refused: 접근 정책이나 결제로 거절됐고 관리자가 아직 풀지 않았다. 직접 고른 다른 계정으로 role이 일하고 있어도 1이다. olive_supervisor_account_main_blocked: 본체가 쓸 계정이 하나도 없다.
+# 지표를 만드는 쪽은 stack/vector의 olive_accounts·olive_account_main과 그 뒤의 변환이다. 이름과 칸이 갈라지면 tools/ci/alerting.ts가 막는다.
+# 계정 바꾸기를 켜지 않은 감독은 이 줄을 내지 않아 지표가 없고, 넷 다 조용하다.
+#
+# for를 두지 않는다. 값은 감독의 장부에서 온 상태라 한순간의 잘못이 아니고, 걸린 것을 바로 알아야 한다.
+# last_over_time의 24h: 감독이 다시 뜨거나 장부를 읽지 못한 동안에는 줄이 없다. 창이 짧으면 그때마다 해소 글과 새 글이 나간다. 풀리면 감독이 0을 내므로 창과 상관없이 바로 풀린다.
+# 함정: 계정 바꾸기를 끄거나 감독을 멈추면 줄이 그친다. 그때 1이던 경보는 24시간 뒤에야 풀린다. 그보다 오래 멈췄다 켜면 풀린 적이 없어도 새 글이 온다.
+# max by: 까닭과 함정은 olive-model.yaml의 max by와 같다.
+# 가짜 자격 클러스터를 빼는 까닭과 10분 창, 표식을 다는 곳도 olive-model.yaml과 같다.
+# olive_self 라벨의 뜻은 olive.yaml과 같다. Telegram으로만 간다.
+groups:
+  - name: olive-account
+    rules:
+      - alert: OliveAccountLocked
+        expr: |
+          max by (account) (last_over_time(olive_supervisor_account_locked[24h])) == 1
+          unless on () last_over_time(kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_model_credential="fake"}[10m])
+        labels:
+          severity: warning
+          olive_self: "true"
+        annotations:
+          summary: '{{ $labels.account }} 구독 인증이 막혀 그 구독만 잠갔어요.'
+          description: '쓸 수 있는 다음 계정이 있으면 그 계정으로 이어요. 토큰을 확인한 뒤 homelab olive account unlock {{ $labels.account }} --apply 로 풀어 주세요.'
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+
+      # 감독은 확인할 때가 지나도 24시간은 1로 둔다. 바로 0으로 하면 한도가 그대로인데 30분마다 풀렸다는 글이 나간다. 그래서 해소 글이 실제보다 늦을 수 있다.
+      - alert: OliveAccountMoved
+        expr: |
+          max by (account) (last_over_time(olive_supervisor_account_moved[24h])) == 1
+          unless on () last_over_time(kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_model_credential="fake"}[10m])
+        labels:
+          severity: info
+          olive_self: "true"
+        annotations:
+          summary: '{{ $labels.account }} 구독이 사용 한도에 걸렸어요.'
+          description: '쓸 수 있는 다음 계정이 있으면 그 계정으로 이어요. 다음에 쓸 계정과 다시 확인할 시각은 homelab olive account list --apply 로 봐요. 한도가 풀린 것을 확인하거나 다시 확인할 시각에서 하루가 지나면 해소 글이 와요. 직접 고른 계정이면 고른 기한이 끝나도 와요.'
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+
+      # 거절은 역할마다 따로 걸리고 따로 푼다.
+      - alert: OliveAccountRefused
+        expr: |
+          max by (account, role) (last_over_time(olive_supervisor_account_refused[24h])) == 1
+          unless on () last_over_time(kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_model_credential="fake"}[10m])
+        labels:
+          severity: warning
+          olive_self: "true"
+        annotations:
+          summary: '{{ if eq $labels.role "main" }}본체{{ else }}진단{{ end }}에 풀지 않은 {{ $labels.account }} 구독의 거절이 있어요.'
+          description: '접근 정책이나 결제 문제예요. 풀 때까지 자동으로 다른 계정으로 넘어가지 않아요. 계정을 확인한 뒤 homelab olive account resume {{ $labels.account }} {{ $labels.role }} --apply 로 풀어 주세요.'
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
+
+      # 여기만 max_over_time이다. 풀리는 시각을 모르는 한도는 30분마다 다시 확인할 때가 되어 값이 잠깐 0이 된다. 마지막 값을 보면 그때마다 해소 글과 새 글이 나간다.
+      # 대가: 해소 글이 마지막으로 막힌 때의 24시간 뒤에 오고, 그 안에 다시 막히면 새 글이 없다.
+      # 함정: 가짜 자격으로 막혔던 시험 클러스터를 진짜 자격으로 바꾸면 24시간까지 옛 막힘이 새 장애처럼 운다.
+      # 최댓값을 구하기 전에 가짜인 때를 빼면 이 거짓 글은 없어지지만, 한 번만 수집된 막힘과 바꾼 직후의 진짜 막힘을 놓친다.
+      - alert: OliveAccountAllBlocked
+        expr: |
+          max(max_over_time(olive_supervisor_account_main_blocked[24h])) == 1
+          unless on () last_over_time(kube_namespace_annotations{namespace="olive-session", annotation_homelab_ukyi_app_olive_model_credential="fake"}[10m])
+        labels:
+          severity: critical
+          olive_self: "true"
+        annotations:
+          summary: '본체가 쓸 수 있는 계정이 없어 새 대화를 받지 못해요.'
+          description: 'homelab olive account list --apply 로 까닭과 다시 확인할 시각을 봐요.'
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
