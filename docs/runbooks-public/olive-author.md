@@ -68,7 +68,7 @@ kubectl -n argocd get application olive -o jsonpath='{range .status.resources[*]
 **할 것:** 아래를 하나씩 확인한다.
 
 1. **올리브 이미지.** 감독, 본체, 작성 이미지가 작성 배정을 담은 **같은 olive 커밋**의 빌드다. 커밋이 달라 검증 명령의 판이 갈리면 작성 결과가 `unverified`(까닭 `commands_changed`)로 끝난다. 그 커밋의 `src/supervisor/roles/policy.ts` 에서 `code_author` 의 대상 이름이 `author` 여야 한다.
-2. **현관(봇) 이미지.** 지금 떠 있는 봇이 저장소 기준(`base_lookup`)에 답하는 판이고, 봇의 변경 기능이 켜져 있으며 정책이 대상 저장소를 허용한다.
+2. **현관(봇)의 저장소 기준 조회.** 그 클러스터의 `cluster.olive.frontBaseLookup` 이 `true` 이고, 지금 떠 있는 봇이 이 스위치를 아는 판이며 그 값으로 떴고(값을 바꾼 뒤 다시 띄우는 법은 olive-prod.md 9절 켜기 3번), 봇 정책의 `change` 절이 대상 저장소를 허용한다. 봇의 `CHANGE_PR_ENABLED` 는 이 조회에 필요 없다.
 3. **승인 방식.** 봇의 코드가 변경 승인을 관리자의 **이번 메시지 ID나 버튼**에 묶는다. 앞 대화나 인용만으로는 실행되지 않는다는 시험 결과도 있어야 한다. 올리브는 입력의 ID와 출처만 보므로, 본체가 인용 속의 옛 부탁을 이번 부탁으로 잘못 옮기는 것은 막지 못한다.
 
 **바로 볼 것:** 셋에 모두 "예"라고 답하고, 근거로 삼은 커밋과 시험 결과를 켜는 PR 본문에 적었다. 아니면 시작하지 않는다. 기준 조회가 안 되는 채로 켜면 작성 부탁마다 `base_unavailable` 로 끝난다.
@@ -203,8 +203,8 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 4. **계정.** `reviewer.relay.account` 를 비우면 작성과 같은 계정이다. 새 토큰이 필요 없는 대신 **한도가 차면 그 계정을 쓰는 다른 작업도 함께 멈춘다.** 다른 계정으로 나누려면 그 별칭의 토큰이 먼저 있어야 한다(6.2).
 5. **예산.** 관리자가 켤 리뷰마다 `reviewerRunTokens`, `pullReviewRunTokens` 를 정한다. 100,000 이상이고, 작거나 비면 렌더가 멈춘다. **장부에 예약하는 양이라 도는 동안의 사용량은 막지 않는다.** 응답이 끊겨 다시 물으면 136,000까지 쓸 수 있다.
 6. **현관과 승인.** 두 본체 도구는 실제 현관(`frontDoor: true`)이 켜져 있어야 렌더된다.
-   - **`reviewerBodyTools` 는 초안 PR을 부탁하는 도구도 함께 연다. 리뷰만 여는 값은 없다.** 초안 PR까지 여는 관리자의 승인이 먼저 있어야 하고, 봇이 게시 후보를 받아 초안 PR을 만들 수 있어야 한다(olive `src/supervisor/frontdoor/publication-tool.md` 의 "켜기").
-   - **공개 PR 리뷰**는 봇에서 PR 고정 조회, 리뷰할 저장소의 정책, PR 리뷰의 게시가 켜져 있어야 한다. 앞의 둘이 꺼져 있으면 부탁이 `not_configured` 나 `repository_not_allowed` 로 끝나고, 게시가 꺼져 있으면 리뷰는 끝나지만 PR에 달리지 않는다.
+   - **`reviewerBodyTools` 는 초안 PR을 부탁하는 도구도 함께 연다. 리뷰만 여는 값은 없다.** 초안 PR까지 여는 관리자의 승인이 먼저 있어야 하고, 봇이 게시 후보를 받아 초안 PR을 만들 수 있어야 한다(`cluster.olive.frontPublication`, 보호 파일의 확인 카드까지 쓰면 `cluster.olive.frontApproval`. olive `src/supervisor/frontdoor/publication-tool.md` 의 "켜기").
+   - **공개 PR 리뷰**는 봇에서 PR 고정 조회(`cluster.olive.frontPullLookup`), 리뷰할 저장소의 정책, PR 리뷰의 게시(`cluster.olive.frontReview`)가 켜져 있어야 한다. 앞의 둘이 꺼져 있으면 부탁이 `not_configured` 나 `repository_not_allowed` 로 끝나고, 게시가 꺼져 있으면 리뷰는 끝나지만 PR에 달리지 않는다.
 7. **네트워크 차단.** 모델을 돌리기 전에 정하기로 한 차단 방법(`platform/olive/templates/networkpolicy-executors.yaml` 머리 주석)을 리뷰 실행기에 대해 정했고, 켜는 PR에 들어 있다.
 
 **바로 볼 것:** 작성이 2.4까지 끝나 잘 돌고, 위 일곱이 모두 "예"다.
