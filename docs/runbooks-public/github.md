@@ -75,7 +75,7 @@ gh api repos/ukyi-app/homelab/rules/branches/main --jq '[.[] | .type] | sort'   
   ```
 
 - 새 앱: `homelab github verify`가 exit 0인지 본다 → `infra/github/app-repos.json` PR 병합 → 저장소 생성(템플릿에서 `gh repo create --public --template`) → ruleset(`app-main`, `writer-fence`)을 뺀 하드닝(PR 생성 `pull_request_creation_policy=collaborators_only` 포함) → (fine-grained PAT를 쓰면) PAT의 Repository access 선택 저장소에 새 저장소를 더하고, org가 fine-grained PAT 승인을 요구하면 org 설정의 Personal access tokens 대기 요청을 승인한다 → `tools/tf-github.sh apply`가 `app-main`과 `writer-fence`를 만든다. PAT에 새 저장소가 없으면 그 저장소의 ruleset 생성과 guard 조회가 403·404로 멈춘다(선택 저장소로 제한된 토큰). 병합 전의 verify는 래퍼가 실제로 쓸 토큰의 범위와 state 키 조회를 확인하는 단계다. `homelab doctor`는 로그인 여부만 보므로 이것을 대신하지 못한다. 목록 밖 public 저장소가 있는 동안 guard 8이 모든 plan을 멈춘다. 반대로 목록 PR 병합 뒤 저장소를 만들고 하드닝(PR 생성 정책 포함)을 마치기 전까지는 plan·verify가 guard 2·8 등으로 exit 1인 것이 정상이고, apply도 plan에서 멈춰 아무것도 바꾸지 않는다. 하드닝을 마쳐 이 두 ruleset 생성만 남으면 plan·verify는 exit 2(변경 있음)이고, apply 뒤에는 exit 0이다(2026-11-17 `olive` 등록에서 확인). 템플릿에서 저장소를 만들면 push 이벤트가 나서 공용 빌드가 바로 돈다. `apps/<앱>/image.yaml`이 없어도 템플릿의 예제 서버 이미지가 `ghcr.io/ukyi-app/<앱>` 공개 패키지로 올라가고, 배포 PR은 생기지 않는다(2026-11-17 `olive`: 생성 10초 뒤 test·push·deploy-pr 모두 success). 이 사이에는 다른 `infra/github` 변경도 apply할 수 없으니 저장소 생성과 하드닝을 바로 잇는다. 이 틈은 owner 로컬의 plan·verify 이야기다. 목록 PR의 필수 `ci`는 자격 없는 mock 시험이라 실제 org를 읽지 않고, guard 8 시험의 정상 응답을 `app-repos.json`에서 만들어 목록만 고친 PR도 통과한다. 그 `ci`가 guard 8로 실패하면 저장소가 아직 없어서가 아니다. `guards.tftest.hcl`의 응답이 목록을 따르는지부터 본다(T13 #923은 손으로 적은 목록이었다. `bun run ci`가 목록에 없는 이름 하나를 더한 사본으로도 시험을 돈다).
-- 새 private 저장소: `infra/github/locals.tf`의 `private_repos`에 더하는 PR 병합 → 저장소 생성 → `apply`가 `writer-fence`를 만든다. 목록에 없는 private 저장소가 있거나 토큰이 못 보는 private 저장소가 있으면 guard 8이 모든 plan을 멈춘다. 올리브의 쓰기 App이 쓰면 안 되는 저장소면 같은 PR에서 `writer_blocked_repos`에도 더한다. 빠뜨리면 `bot/` 브랜치가 열리는데 이것은 guard가 알 수 없다.
+- 새 private 저장소: `infra/github/locals.tf`의 두 목록 중 하나에 더하는 PR 병합 → 저장소 생성 → `apply`가 규칙을 만든다. 올리브가 PR을 올리는 저장소면 `private_writer_repos`(`private-main`, `bot-branches`, `bot/`을 비운 `writer-fence`), 올리브가 쓰면 안 되는 저장소면 `private_blocked_repos`(모든 브랜치를 막는 `writer-fence`만)다. 잘못 골라 앞 목록에 적으면 `bot/` 브랜치가 열리는데 이것은 guard가 알 수 없다. 목록에 없는 private 저장소가 있거나 토큰이 못 보는 private 저장소가 있으면 guard 8이 모든 plan을 멈춘다. 지식 저장소를 만드는 차례는 8절이다.
 - Renovate를 새 저장소에 설치할 때: GitHub에서 설치한 뒤 바로 `renovate_repos`에 더하는 PR을 병합하고 apply한다. 그 사이에는 `writer-fence`가 Renovate의 브랜치 만들기를 막아 PR이 오지 않는다. 설치를 뺄 때는 목록에서 먼저 뺀다.
 - ruleset은 지우지 말고 `disabled`로만 끈다. 정답은 git의 HCL이다.
 - **외부인 입력 제한(U38 대책, 2026-10-22):** org interaction limit `collaborators_only`는 최대 6개월이라 만료(다음 2027-04-22) 전에 다시 건다. org limit이라 org의 모든 public 저장소와 새 저장소에 걸린다. GitHub는 만료를 미리 알려 주지 않아 verify guard 2가 알린다: limit이 `collaborators_only`가 아니거나 만료까지 45일 이하면 `guard 2: org interaction limit ...`으로 verify·plan·apply가 멈춘다(이번 만료 기준 2027-03-08부터). 월 1회 verify가 며칠 밀려도 만료 전에 한 번은 걸리게 45일로 뒀다. 멈추면 사람이 아래 "다시 걸기"를 실행하고 `tools/tf-github.sh verify`가 exit 0인지 본다. 조회 권한은 classic 토큰의 `admin:org`(래퍼가 이미 요구), fine-grained PAT이면 org Administration read다.
@@ -175,7 +175,7 @@ gh api -X PUT "repos/ukyi-app/$repo/rulesets/$id" -f enforcement=disabled --jq '
 | 쓰기 App, 대상 저장소(`homelab-smoke`) | `bot/` 브랜치 만들기, `bot/` 밖 브랜치 만들기 | 앞은 되고 뒤는 거절 |
 | 쓰기 App, 막는 저장소 | 설치를 넓힌 직후 저장소마다 `bot/` 브랜치 만들기 | 거절 |
 
-적용 범위는 만들지 않고도 볼 수 있다. 막는 저장소는 두 이름 모두, 대상 저장소는 뒤 이름에만 `creation`·`deletion`·`update`가 나와야 한다. `homelab`과 `homelab-smoke`는 앞 이름에도 `bot-branches`의 규칙이 나온다.
+적용 범위는 만들지 않고도 볼 수 있다. 막는 저장소는 두 이름 모두, 대상 저장소는 뒤 이름에만 `creation`·`deletion`·`update`가 나와야 한다. `writer_repos`의 저장소(`homelab`, `homelab-smoke`, `olive-knowledge`)는 앞 이름에도 `bot-branches`의 규칙이 나온다.
 
 ```bash
 for b in bot%2Fcheck%2Fx check-x; do
@@ -184,3 +184,66 @@ done
 ```
 
 **달라지는 것.** 병합된 PR의 브랜치 자동 삭제가 `deletion` 규칙에 막힐 수 있다. 첫 병합 뒤 브랜치가 남는지 보고, 남으면 관리자가 지운다. main이 아닌 브랜치로 병합하는 쌓은 PR도 `update`에 걸려 `gh pr merge`에 `--admin`이 필요할 수 있다.
+
+## 8. 지식 저장소(`olive-knowledge`) 만들기와 규칙 적용
+
+7절의 울타리 적용과 한자리에서 한다. **차례를 지킨다: 목록 병합 → 설치 범위 확인 → 저장소 만들기 → 적용 → 확인.** 저장소를 먼저 만들면 규칙 없는 main이 열린 채로 남고, 쓰기 App 설치를 먼저 넓히면 저장소가 생기는 순간 그 App이 main에 쓸 수 있다.
+
+**1. 병합.** 7절 1번의 대조를 먼저 끝낸다(`verify` exit 0, Renovate 화면). 그다음 울타리 PR, 지식 저장소 규칙 PR 차례로 병합한다.
+
+- 성공: 두 PR이 병합됐다. 이때부터 저장소를 만들 때까지 `plan`·`verify`가 `guard 2: private_writer_repos …`와 `guard 8: … private 저장소 집합 …`으로 exit 1인 것이 정상이다. `apply`도 plan에서 멈춰 아무것도 바꾸지 않는다.
+- 멈춤: 7절 1번에서 하나라도 다르면 병합하지 않는다. 오늘 저장소를 만들 수 없으면 지식 저장소 규칙 PR은 병합하지 않는다. 그동안 다른 `infra/github` 변경도 적용할 수 없다.
+
+**2. 설치 범위 확인.** 저장소를 만들기 **전에** 본다. 코드 쓰기 권한이 있는 App만 나온다.
+
+```bash
+gh api --paginate orgs/ukyi-app/installations --jq '.installations[] | select(.permissions.contents == "write") | [.app_slug, .repository_selection] | @tsv'
+```
+
+- 성공: `ukyi-writer`가 `selected`다. 고른 저장소만 닿으므로 새 저장소에는 닿지 않는다. org 설정의 GitHub Apps → ukyi-writer → Configure 화면에서도 `olive-knowledge`가 없는 것을 본다.
+- 멈춤: `ukyi-writer`가 `all`이면 화면에서 "Only select repositories"로 좁힌 뒤에 만든다.
+- 다른 App이 `all`이면 그 App은 만든 직후부터 4번이 끝날 때까지 새 main에 쓸 수 있다. 틈을 없애려면 그 App도 먼저 좁힌다. 그대로 두면 3번과 4번을 바로 잇고 5번의 커밋 수로 확인한다.
+
+**3. 저장소 만들기.** 관리자가 한 줄을 실행한다. `auto_init`이 README 커밋으로 main을 만든다. 빈 저장소에는 PR을 올릴 main이 없다.
+
+```bash
+gh api -X POST orgs/ukyi-app/repos -f name=olive-knowledge -F private=true -F auto_init=true -F has_wiki=false -F has_projects=false --jq '[.full_name, .visibility, .default_branch] | @tsv'
+```
+
+- 성공: `ukyi-app/olive-knowledge  private  main`
+- 멈춤: 이름이 이미 있다는 422면 그 저장소가 무엇인지부터 본다. `private`이나 `main`이 아니면 적용하지 않는다(guard 2도 멈춘다).
+- fine-grained PAT를 쓰면 그 토큰의 선택 저장소에 새 저장소를 더한다(2절 "새 앱").
+
+**4. 적용.** 바로 잇는다.
+
+```bash
+tools/tf-github.sh plan; echo "plan exit $?"
+tools/tf-github.sh apply; echo "apply exit $?"
+```
+
+- 성공: plan은 exit 2이고 `0 to change, 0 to destroy`다. 만드는 것은 `olive-knowledge`의 `private_main`·`bot_branches`·`writer_fence` 셋이다. 7절을 아직 적용하지 않았으면 7절 2번의 생성도 함께 나온다. apply는 yes를 받은 뒤 `apply 뒤 verify: … exit 0`으로 끝난다.
+- 멈춤: 변경이나 삭제가 있거나 위에 없는 주소가 있으면 yes를 넣지 않는다. 도중에 실패하면 만들어진 규칙은 남는다. 원인을 고치고 `plan`부터 다시 한다(3절).
+
+**5. 확인.**
+
+```bash
+gh api 'repos/ukyi-app/olive-knowledge/rulesets?includes_parents=false' --jq 'sort_by(.name)[] | [.name, .enforcement] | @tsv'
+for b in main bot%2Fcheck%2Fx check-x; do
+  gh api "repos/ukyi-app/olive-knowledge/rules/branches/$b" --jq '[([.[].type] | unique | join(",")), ([.[].ruleset_id] | unique | length)] | @tsv'
+done
+gh api 'repos/ukyi-app/olive-knowledge/commits?sha=main&per_page=100' --jq length
+```
+
+- 성공: `bot-branches`, `private-main`, `writer-fence`가 모두 `active`다. 이어서 `creation,deletion,non_fast_forward,pull_request,update 2`, `creation,deletion,update 1`, `creation,deletion,update 1`이 나온다. 마지막은 `1`(만들 때의 README 커밋)이다.
+- 멈춤: 커밋이 1보다 많으면 규칙이 걸리기 전에 누가 main에 썼다. 커밋의 작성자와 내용을 보기 전에는 이 저장소를 쓰지 않는다. 규칙이 하나라도 없거나 `active`가 아니면 6번으로 가지 않는다.
+- 첫 PR은 관리자가 올리고 `gh pr merge <n> --squash --admin --match-head-commit <검토한 SHA>`로 병합해 본다. 그 PR에 `.github/CODEOWNERS`를 넣는다. `private-main`의 code owner 리뷰는 이 파일이 있어야 효력이 있다. 없어도 병합은 관리자만 한다.
+
+**6. 쓰기 App 설치 넓히기.** 따로 승인받는 일이다. 5번과 7절 4번이 끝난 뒤에만 한다. 넓힌 직후 쓰기 App으로 `olive-knowledge`에 `bot/` 브랜치를 만들면 되고, `bot/` 밖 브랜치 만들기와 main 갱신은 거절돼야 한다. 거절되지 않으면 바로 설치에서 뺀다.
+
+**7. 되돌리기.**
+
+- 저장소를 만들기 전: 지식 저장소 규칙 PR만 되돌린다. GitHub에는 바뀐 것이 없다.
+- 만든 뒤 적용 전: 그대로 두고 원인을 고친다. 쓰기 App은 설치돼 있지 않다.
+- 적용 뒤 규칙이 일을 막을 때: 설치를 넓혔으면 먼저 `ukyi-writer` 설치에서 이 저장소를 뺀다. 그다음 7절 3번의 명령에 `repo=olive-knowledge`와 막는 규칙의 이름을 넣어 그 규칙만 끈다.
+- **저장소가 있는 동안에는 목록 PR을 되돌리지 않는다.** guard 8이 모든 plan을 멈춘다. 저장소 삭제는 이 절에서 다루지 않는다.
+- 이 저장소에 올라간 커밋과 PR의 글은 브랜치를 지우고 PR을 닫아도 GitHub에 남는다.
