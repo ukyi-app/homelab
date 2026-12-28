@@ -503,8 +503,8 @@ publication, review, knowledgeLookup이 기대는 봇 앱의 env는 이 차트�
 */}}
 {{- define "olive.frontDoor.enabled" -}}
 {{- $fd := .Values.frontDoor -}}
-{{- if and (not $fd.live) (or $fd.history $fd.historyReplies $fd.forget $fd.reread $fd.baseLookup $fd.publication $fd.approval $fd.pullLookup $fd.review $fd.knowledgeLookup (ne $fd.alertThreads "off") (ne (int $fd.inputVersion) 1)) -}}
-{{- fail "frontDoor.history, historyReplies, alertThreads, forget, reread, baseLookup, publication, approval, pullLookup, review, knowledgeLookup and inputVersion 2 need frontDoor.live (the bot reads them from the olive-link-env ConfigMap)" -}}
+{{- if and (not $fd.live) (or $fd.history $fd.historyReplies $fd.forget $fd.reread $fd.baseLookup $fd.publication $fd.approval $fd.pullLookup $fd.review $fd.knowledgeLookup $fd.remember (ne $fd.alertThreads "off") (ne (int $fd.inputVersion) 1)) -}}
+{{- fail "frontDoor.history, historyReplies, alertThreads, forget, reread, baseLookup, publication, approval, pullLookup, review, knowledgeLookup, remember and inputVersion 2 need frontDoor.live (the bot reads them from the olive-link-env ConfigMap)" -}}
 {{- end -}}
 {{- if and $fd.historyReplies (not $fd.history) -}}
 {{- fail "frontDoor.historyReplies needs frontDoor.history (the bot attaches nothing when only the replies switch is on)" -}}
@@ -514,6 +514,9 @@ publication, review, knowledgeLookup이 기대는 봇 앱의 env는 이 차트�
 {{- end -}}
 {{- if and $fd.knowledgeLookup (not $fd.knowledgeRepositoryId) -}}
 {{- fail "frontDoor.knowledgeLookup needs frontDoor.knowledgeRepositoryId (the bot refuses to start without it). To clear the number, turn frontDoor.knowledgeLookup off with it" -}}
+{{- end -}}
+{{- if and $fd.remember (not .Values.knowledge.search) -}}
+{{- fail "frontDoor.remember needs knowledge.search (the bot says merged sentences will be known, but olive never reads them without it). To turn knowledge.search off, turn frontDoor.remember and remember.bodyTools off with it" -}}
 {{- end -}}
 {{- if $fd.live -}}
 {{- if not .Values.pki.enabled -}}
@@ -1676,6 +1679,20 @@ true
 {{- if .Values.memo.bodyTools -}}
 {{- if not .Values.memo.search -}}
 {{- fail "memo.bodyTools needs memo.search (a body that offers past diagnoses is always refused by a supervisor without it)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+본체 init의 인자 remember(values.yaml remember.bodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독 템플릿도 부르는 까닭은 olive.author.bodyTools와 같다.
+본체는 지난 일 찾기의 인자 없이 받으면 81로 끝난다. 지식 글 찾기가 꺼져 있으면 이 지시가 먼저 찾으라고 한 범위를 감독이 늘 거절한다. 봇의 스위치(frontDoor.remember)가 꺼진 것은 멈추지
+않는다. 봇만 급히 끄는 단계가 그 모양이다.
+*/}}
+{{- define "olive.remember.bodyTools" -}}
+{{- if .Values.remember.bodyTools -}}
+{{- if not (and .Values.memo.bodyTools .Values.knowledge.search) -}}
+{{- fail (printf "remember.bodyTools needs memo.bodyTools and knowledge.search (got %v, %v): the body init exits 81 without the first, and it is told to search a scope that is always refused without the second. Turn remember.bodyTools off together with either one" .Values.memo.bodyTools .Values.knowledge.search) -}}
 {{- end -}}
 true
 {{- end -}}

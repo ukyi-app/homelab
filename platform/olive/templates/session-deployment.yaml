@@ -231,8 +231,8 @@ spec:
             {{- else if include "olive.author.bodyTools" $ }}
             - author
             {{- end }}
-            {{- /* 읽기 도구(reader.bodyTools), 공개 PR 리뷰의 도구(reviewer.pulls.bodyTools), 지난 일 찾기(memo.bodyTools), 시작 알림의 목적(replyStart.body). 저마다 있거나
-            없고, 본체 init은 이 차례만 받는다(ukyi-app/olive src/body/config.ts bodySettingsFromArgv): author나 publish, reading, pull-review, search-memory, reply-start.
+            {{- /* 읽기 도구(reader.bodyTools), 공개 PR 리뷰의 도구(reviewer.pulls.bodyTools), 지난 일 찾기(memo.bodyTools), 시작 알림의 목적(replyStart.body), 기억해 달라는 말의 안내(remember.bodyTools). 저마다 있거나
+            없고, 본체 init은 이 차례만 받는다(ukyi-app/olive src/body/config.ts bodySettingsFromArgv): author나 publish, reading, pull-review, search-memory, reply-start, remember.
             차례는 여기에만 적는다. 다른 파일의 주석은 이 자리를 가리킨다. */}}
             {{- if include "olive.reader.bodyTools" $ }}
             - reading
@@ -245,6 +245,9 @@ spec:
             {{- end }}
             {{- if include "olive.replyStart.body" $ }}
             - reply-start
+            {{- end }}
+            {{- if include "olive.remember.bodyTools" $ }}
+            - remember
             {{- end }}
           env:
             # 본체 쪽 바깥 길은 이 프록시 하나다(D-263). 세션 ns에는 DNS가 없어 Service 고정 주소로 준다.
