@@ -923,7 +923,7 @@ reader:
     account: ""
     model: claude-sonnet-5-6
 
-# 진단 메모 보관과 지난 일 찾기. 셋 다 끄면 감독 env와 본체 인자에 아무것도 없다. 켜고 끄는 차례와 볼 기록은 docs/runbooks-public/olive-prod.md 12절이다.
+# 진단 메모 보관과 지난 일 찾기. 모두 끄면 감독 env와 본체 인자에 아무것도 없다. 켜고 끄는 차례와 볼 기록은 docs/runbooks-public/olive-prod.md 12절이다.
 # 여기를 켜면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts memoTests)가 기본값을 본다. 이 env와 인자를 읽는 이미지인지는 CI가 보지 않는다.
 #   keep: 끝난 진단의 메모를 부탁받은 때부터 30일 남긴다(감독 env OLIVE_MEMO_KEEP). root는 클러스터 값 cluster.olive.memoKeep이 "off"가 아닐 때만 넘긴다.
 #     "on": 담는다. diagnosis.enabled나 session.supervisorTarget이 꺼져 있으면 렌더가 멈춘다. "purge": 담지 않고 남은 메모를 모두 지운다. 진단이 꺼져 있어도 받는다.
@@ -940,10 +940,15 @@ reader:
 #   bodyTools: 본체에게 그 도구와 지시를 준다(본체 init의 인자 search-memory). root는 cluster.olive.memoBodyTools가 true일 때만 true를 넘긴다.
 #     search가 꺼져 있으면 렌더가 멈춘다. 켜고 끌 때 session.profileRevision도 올린다.
 #     함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다. 본체 이미지를 되돌리기 전에 이 값부터 끈다.
+#   recallBodyTools: 앞의 진단을 자세히 묻는데 그 결과가 대화에 없으면 메모에서 먼저 찾으라는 지시를 본체에게 준다(본체 init의 인자 memos. 도구는 늘지 않는다). root는 클러스터 값
+#     cluster.olive.memoRecallBodyTools가 true일 때만 true를 넘긴다. bodyTools가 꺼져 있거나 keep이 "on"이 아니면 렌더가 멈춘다("purge"도 멈춘다). keep만 켠 것은 받는다: 켜는 차례의
+#     가운데 단계다. 켜고 끌 때 session.profileRevision도 올린다.
+#     함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다. 본체 이미지를 되돌리기 전에 이 값부터 끈다.
 memo:
   keep: "off"
   search: false
   bodyTools: false
+  recallBodyTools: false
 
 # 병합된 지식 글 찾기. 켜고 끄는 차례와 볼 기록은 docs/runbooks-public/olive-prod.md 12.3절이다.
 # 여기를 켜면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts knowledgeTests)가 기본값을 본다. 이 env와 인자를 읽는 이미지인지는 CI가 보지 않는다.
