@@ -42,6 +42,11 @@ route:
       continue: true
     - matchers: ['severity=~"warning|critical"']
       receiver: telegram
+      routes:
+        # 잃은 말 한 건은 24시간 동안 운다(vmalert/rules/bot.yaml의 front-words). 기본 간격이면 같은 한 건이 여섯 번쯤 온다.
+        # 함정: 24시간 이상으로 늘리지 않는다. 한 건이 빠질 때 다른 한 건이 들어오면 건수가 같아 새 글이 없고, 그 한 건은 다음 되풀이에만 실린다.
+        - matchers: ['alertname=~"HomelabBotFrontWords(Unanswered|Uncounted)"']
+          repeat_interval: 12h
 
 receivers:
   - name: telegram
