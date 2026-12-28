@@ -34,6 +34,7 @@ olive-supervisor-env의 표, 값은 olive-ledger-copy). 진단 env 일곱(OLIVE_
 {{- $_ := include "olive.reviewer.bodyTools" . }}
 {{- $_ := include "olive.reviewer.pullsBodyTools" . }}
 {{- $_ := include "olive.memo.bodyTools" . }}
+{{- $_ := include "olive.knowledge.bodyTools" . }}
 {{- $_ := include "olive.replyStart.body" . }}
 {{- $_ := include "olive.remember.bodyTools" . }}
 {{- /* 감독은 OLIVE_TEST_JOBS가 on이 아닌데 대역이 on이면 운영 값으로 보고 91로 끝난다(D-109). 파드를 띄우기 전에 렌더에서 멈춘다. */}}

@@ -458,19 +458,29 @@ digest와 판의 꼴은 값을 받는 차트의 values.schema.json이 본다. */
 {{- if and $knowledgeSearch (not (and $memoSearch $frontKnowledgeLookup)) }}
 {{- fail (printf "cluster.olive.knowledgeSearch는 cluster.olive.memoSearch·frontKnowledgeLookup이 모두 true일 때만 켠다(지금 %v, %v). 앞의 것이 꺼지면 감독이 91로 끝나고, 뒤의 것이 꺼지면 지식 글을 읽지 못한다. 그 값을 끄려면 knowledgeSearch도 함께 끈다" $memoSearch $frontKnowledgeLookup) }}
 {{- end }}
+{{- /* 본체의 지식 글 찾기. templates/olive.yaml이 참·거짓으로만 읽어 bool만 받는다.
+  - 본체의 찾기(memoBodyTools)와 감독의 지식 글 찾기가 켜져 있을 때만 켠다. 본체 init은 앞의 인자 없이 받으면 81로 끝나고, 뒤의 것이 꺼져 있으면 감독이 물을 때마다 거절한다.
+  - 감독의 찾기만 켠 것은 받는다. 켤 때 감독이 먼저다. */}}
+{{- $knowledgeBodyTools := dig "olive" "knowledgeBodyTools" false $cluster }}
+{{- if not (kindIs "bool" $knowledgeBodyTools) }}
+{{- fail (printf "cluster.olive.knowledgeBodyTools는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $knowledgeBodyTools (kindOf $knowledgeBodyTools)) }}
+{{- end }}
+{{- if and $knowledgeBodyTools (not (and $memoBodyTools $knowledgeSearch)) }}
+{{- fail (printf "cluster.olive.knowledgeBodyTools는 cluster.olive.memoBodyTools·knowledgeSearch가 모두 true일 때만 켠다(지금 %v, %v). 앞의 것이 꺼지면 본체가 81로 끝나 세션이 서지 않고, 뒤의 것이 꺼지면 본체가 지식 글을 찾을 때마다 거절당한다. 그 값을 끄려면 knowledgeBodyTools와 rememberBodyTools도 함께 끄고 세션 판을 올린다. knowledgeSearch를 끄려면 frontRemember도 함께 끈다" $memoBodyTools $knowledgeSearch) }}
+{{- end }}
 {{- /* "기억해 둬" 스위치 둘. templates/olive.yaml이 참·거짓으로만 읽어 bool만 받는다. frontRemember의 꼴과 현관은 위의 봇 스위치 검사가 본다.
-  - 둘 다 지식 글 찾기가 켜져 있을 때만 켠다. 꺼져 있으면 올리브가 병합한 글을 읽지 못해, 봇의 답("병합하면 알아요")이 거짓이 되고 본체는 찾지 못하는 범위를 먼저 찾는다.
-  - rememberBodyTools는 본체의 찾기(memoBodyTools)도 켜져 있어야 한다. 본체 init은 그 인자 없이 받으면 81로 끝나 세션이 서지 않는다.
+  - frontRemember는 감독의 지식 글 찾기가 켜져 있을 때만 켠다. 꺼져 있으면 올리브가 병합한 글을 읽지 못해 봇의 답("병합하면 알아요")이 거짓이 된다.
+  - rememberBodyTools는 본체의 지식 글 찾기(knowledgeBodyTools)가 켜져 있을 때만 켠다. 본체 init은 그 인자 없이 받으면 81로 끝나 세션이 서지 않는다.
   - 하나만 켠 것은 거절하지 않는다. 켤 때는 봇이 먼저다. 봇만 급히 끈 동안 본체는 저장하는 길이 꺼져 있다고 답하는데, 묶으면 급히 끄는 PR이 세션 판까지 올려야 한다. */}}
 {{- if and (dig "olive" "frontRemember" false $cluster) (not $knowledgeSearch) }}
-{{- fail "cluster.olive.frontRemember 값은 cluster.olive.knowledgeSearch가 true일 때만 켠다. 꺼져 있으면 올리브가 병합한 글을 읽지 못해 \"병합하면 알아요\"라는 봇의 답이 거짓이 된다. knowledgeSearch를 끄려면 frontRemember와 rememberBodyTools도 함께 끈다" }}
+{{- fail "cluster.olive.frontRemember 값은 cluster.olive.knowledgeSearch가 true일 때만 켠다. 꺼져 있으면 올리브가 병합한 글을 읽지 못해 \"병합하면 알아요\"라는 봇의 답이 거짓이 된다. knowledgeSearch를 끄려면 frontRemember, knowledgeBodyTools, rememberBodyTools도 함께 끈다" }}
 {{- end }}
 {{- $rememberBodyTools := dig "olive" "rememberBodyTools" false $cluster }}
 {{- if not (kindIs "bool" $rememberBodyTools) }}
 {{- fail (printf "cluster.olive.rememberBodyTools는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $rememberBodyTools (kindOf $rememberBodyTools)) }}
 {{- end }}
-{{- if and $rememberBodyTools (not (and $memoBodyTools $knowledgeSearch)) }}
-{{- fail (printf "cluster.olive.rememberBodyTools는 cluster.olive.memoBodyTools·knowledgeSearch가 모두 true일 때만 켠다(지금 %v, %v). 앞의 것이 꺼지면 본체가 81로 끝나 세션이 서지 않고, 뒤의 것이 꺼지면 본체가 찾지 못하는 지식 글을 먼저 찾는다. 그 값을 끄려면 rememberBodyTools도 함께 끄고 세션 판을 올린다" $memoBodyTools $knowledgeSearch) }}
+{{- if and $rememberBodyTools (not $knowledgeBodyTools) }}
+{{- fail "cluster.olive.rememberBodyTools는 cluster.olive.knowledgeBodyTools가 true일 때만 켠다. 꺼져 있으면 본체가 81로 끝나 세션이 서지 않는다. knowledgeBodyTools를 끄려면 rememberBodyTools도 함께 끄고 세션 판을 올린다" }}
 {{- end }}
 {{- /* 시작 알림의 목적. templates/olive.yaml이 둘을 참·거짓으로만 읽어 bool만 받는다.
   - replyStartSend는 세션 대상과 실제 현관이 있을 때만 켠다. 감독은 하나라도 없으면 답 도구를 잇지 않으면서 켰다고 기록한다.
