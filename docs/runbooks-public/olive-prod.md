@@ -574,7 +574,15 @@ mkdir -p ~/.infisical/secrets-backup && chmod 0500 ~/.infisical/secrets-backup
 if touch ~/.infisical/secrets-backup/.probe 2>/dev/null; then
   rm -f ~/.infisical/secrets-backup/.probe; echo "백업 폴더가 쓰기 가능하다. 멈춘다"; exit 1
 fi
-read -rs -p '올리브 전용 장기 토큰(화면에 보이지 않음): ' tok </dev/tty; echo
+# 함정: 여러 줄로 붙은 토큰은 read가 첫 줄만 가져가고, 남은 줄은 블록이 끝난 뒤 셸에 찍힌다. 그래서 표시를 끈 채 끝까지 읽고, 줄바꿈 말고 남은 글자가 있으면 넣지 않는다
+rest=''
+drain() { while IFS= read -rs -n 1 -t 1 c </dev/tty; do [ -z "$c" ] || rest=1; done; }
+saved="$(stty -g </dev/tty)"
+trap 'trap "" INT; drain; stty "$saved" </dev/tty' EXIT
+stty -echo </dev/tty
+read -rs -p '올리브 전용 장기 토큰(화면에 보이지 않음): ' tok </dev/tty || tok=''
+echo; drain
+[ -z "$rest" ] || { unset tok; echo "첫 줄 뒤에 글이 더 있다. 넣지 않았다. 토큰을 한 줄로 이어 다시 넣는다"; exit 1; }
 [[ "$tok" =~ ^sk-ant-oat[0-9]{2}-[A-Za-z0-9_-]{20,}$ ]] || { unset tok; echo "토큰 꼴이 아니다. 넣지 않았다"; exit 1; }
 printf '%s' "$tok" | infisical secrets set --env prod --projectId "$pid" --path /bot-accounts/claude-olive --silent 'CLAUDE_CODE_OAUTH_TOKEN=@/dev/stdin' >/dev/null
 unset tok
