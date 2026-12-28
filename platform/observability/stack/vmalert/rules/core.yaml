@@ -82,7 +82,8 @@ groups:
           description: "먼저 호스트에서 메모리를 가장 많이 쥔 프로세스를 본다: ps -eo pid,user,rss,etime,comm --sort=-rss | head -20"
           runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/node-memory.md
 
-      # 913G 루트 LV에서 10%는 약 91G다. local-path는 PVC 용량을 강제하지 않아 이 경보가 디스크 상한이다.
+      # 913G 루트 LV에서 10%는 약 91G다. local-path는 PVC 용량을 강제하지 않아 디스크가 차는 것은 경보로만 안다.
+      # kubelet이 파드를 쫓아내기 시작하는 선과 같아(host/k3s-config.yaml의 eviction-hard) 이 경보는 이미 늦은 때의 긴급 신호다. 미리 알리는 것은 아래 둘이다.
       - alert: NodeFilesystemAlmostFull
         expr: |
           node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"} / node_filesystem_size_bytes{fstype=~"ext4|xfs|btrfs"} < 0.10
@@ -92,6 +93,38 @@ groups:
           severity: critical
         annotations:
           summary: "{{ $labels.instance }} {{ $labels.mountpoint }} 여유가 10% 아래다"
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/disk.md
+
+      # 함정: kubelet의 선이 둘이다. 사용 85%(여유 15%)부터 안 쓰는 이미지를 지우고, 여유 10%부터 파드를 쫓아낸다.
+      # 85%는 host/k3s-config.yaml에 없는 kubelet 기본값이다. 쫓아내기는 시작하면 여유가 20%가 될 때까지 이어진다
+      # (evictionMinimumReclaim 10%, 2026-12-28에 실행 중인 노드에서 읽음). 그래서 이 경보의 선이 20%다.
+      - alert: NodeFilesystemSpaceLow
+        expr: |
+          node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"} / node_filesystem_size_bytes{fstype=~"ext4|xfs|btrfs"} < 0.20
+          and node_filesystem_readonly{fstype=~"ext4|xfs|btrfs"} == 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }} {{ $labels.mountpoint }} 여유가 20% 아래다. 루트 디스크는 여유 15%부터 kubelet이 안 쓰는 이미지를 지우고 10%부터 운영 파드를 쫓아낸다"
+          description: "먼저 런북 1절의 '어느 묶음이 늘었나' 질의로 하루 동안 가장 많이 는 묶음을 본다."
+          runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/disk.md
+
+      # 최근 6시간의 회귀선을 24시간 뒤로 늘린다. 15%는 kubelet이 이미지를 지우기 시작하는 선이다.
+      # 새로 생긴 시계열은 몇 분치로 하루를 내다보므로, 창의 앞 절반(3~6시간 전)에 표본이 있을 때만 본다.
+      # offset 3h 하나로 보면 세 시간 전에 수집이 잠깐 비었을 때 울리던 경보가 풀린다.
+      # 함정: 한 번에 크게 받아도 회귀선이 기운다. 전체 980GB에 여유가 30%면 약 20GB에서 울고, 여유가 15% 넘게 남았으면 창을 벗어나는 6시간 안에 풀린다.
+      - alert: NodeFilesystemFillingUp
+        expr: |
+          predict_linear(node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"}[6h], 86400) / node_filesystem_size_bytes{fstype=~"ext4|xfs|btrfs"} < 0.15
+          and last_over_time(node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"}[3h] offset 3h)
+          and node_filesystem_readonly{fstype=~"ext4|xfs|btrfs"} == 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }} {{ $labels.mountpoint }} 여유가 최근 6시간 속도로 가면 24시간 뒤 15% 아래다. 루트 디스크는 여유 15%부터 kubelet이 안 쓰는 이미지를 지우고 10%부터 운영 파드를 쫓아낸다"
+          description: "먼저 지금 디스크에 쓰고 있는 작업(빌드, 이미지 받기, 새 작업 사본)을 찾는다. 이미 끝난 큰 내려받기 하나였고 여유가 15% 넘게 남았으면 6시간 안에 저절로 풀린다."
           runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/disk.md
 
       - alert: NodeSystemdUnitFailed
