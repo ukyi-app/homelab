@@ -493,6 +493,18 @@ digest와 판의 꼴은 값을 받는 차트의 values.schema.json이 본다. */
 {{- if and $rememberBodyTools (not $knowledgeBodyTools) }}
 {{- fail "cluster.olive.rememberBodyTools는 cluster.olive.knowledgeBodyTools가 true일 때만 켠다. 꺼져 있으면 본체가 81로 끝나 세션이 서지 않는다. knowledgeBodyTools를 끄려면 rememberBodyTools도 함께 끄고 세션 판을 올린다" }}
 {{- end }}
+{{- /* 본체의 "잊어 줘" 안내. templates/olive.yaml이 참·거짓으로만 읽어 bool만 받는다.
+  - forgetBodyTools는 세션 파드가 있을 때만 켠다. 본체 init의 인자라 파드가 없으면 받을 곳이 없다. 본체의 다른 값에는 기대지 않는다.
+  - 봇의 frontForget이 꺼진 채 켠 것은 거절하지 않는다. 묶으면 봇만 급히 끄는 PR이 세션까지 다시 띄워 진행 중 대화가 끊긴다. 그동안 본체는 봇이 받지 않은 "잊어 줘"에 지우지
+    못했다고 답한다.
+  - frontForget만 켠 것도 받는다. 켤 때는 봇이 먼저다. */}}
+{{- $forgetBodyTools := dig "olive" "forgetBodyTools" false $cluster }}
+{{- if not (kindIs "bool" $forgetBodyTools) }}
+{{- fail (printf "cluster.olive.forgetBodyTools는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $forgetBodyTools (kindOf $forgetBodyTools)) }}
+{{- end }}
+{{- if and $forgetBodyTools (not $session) }}
+{{- fail "cluster.olive.forgetBodyTools는 cluster.olive.session이 true일 때만 켠다. 본체 init의 인자라 세션 파드가 없으면 받을 곳이 없다" }}
+{{- end }}
 {{- /* 시작 알림의 목적. templates/olive.yaml이 둘을 참·거짓으로만 읽어 bool만 받는다.
   - replyStartSend는 세션 대상과 실제 현관이 있을 때만 켠다. 감독은 하나라도 없으면 답 도구를 잇지 않으면서 켰다고 기록한다.
   - replyStartBody는 세션 파드가 있을 때만 켠다. 본체 init의 인자라 파드가 없으면 받을 곳이 없다.

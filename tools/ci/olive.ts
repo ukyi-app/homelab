@@ -2267,6 +2267,7 @@ function clusterWiringTests(base: OliveInput): string[] {
     ["knowledgeSearch", { cluster: { olive: { knowledgeSearch: "false" } } }],
     ["knowledgeBodyTools", { cluster: { olive: { knowledgeBodyTools: "false" } } }],
     ["rememberBodyTools", { cluster: { olive: { rememberBodyTools: "false" } } }],
+    ["forgetBodyTools", { cluster: { olive: { forgetBodyTools: "false" } } }],
     ["replyStartSend", { cluster: { olive: { replyStartSend: "false" } } }],
     ["replyStartBody", { cluster: { olive: { replyStartBody: "false" } } }],
   ] as const) {
@@ -3137,6 +3138,8 @@ const OLIVE_SWITCHES: Record<string, { off: unknown; needs: string[] }> = {
   frontRemember: { off: false, needs: ["knowledgeSearch"] },
   knowledgeBodyTools: { off: false, needs: ["memoBodyTools", "knowledgeSearch"] },
   rememberBodyTools: { off: false, needs: ["knowledgeBodyTools"] },
+  // frontForget에는 기대지 않는다. 봇만 급히 끄는 PR이 세션을 다시 띄우지 않게 한다. 한쪽만 켠 모양은 forgetTests가 본다.
+  forgetBodyTools: { off: false, needs: ["session"] },
   replyStartSend: { off: false, needs: ["sessionTarget", "frontDoor"] },
   replyStartBody: { off: false, needs: ["session"] },
 };
@@ -3214,6 +3217,7 @@ export function oliveAllOn(c: string): Record<string, unknown> {
     knowledgeBodyTools: true,
     frontRemember: true,
     rememberBodyTools: true,
+    forgetBodyTools: true,
     replyStartSend: true,
     replyStartBody: true,
   };
@@ -4775,8 +4779,8 @@ export function checkSessionPod(
     if (!same(mountAt(control, SESSION_HC_MOUNT.volume), [SESSION_HC_MOUNT.dir])) push(cw(control), `${SESSION_HC_MOUNT.volume}이 ${SESSION_HC_MOUNT.dir}에 붙지 않았다(${show(mountAt(control, SESSION_HC_MOUNT.volume))})`);
     if (!same(mountAt(body, SESSION_CLAUDE_MOUNT.volume), [SESSION_CLAUDE_MOUNT.dir])) push(cw(body), `${SESSION_CLAUDE_MOUNT.volume}이 ${SESSION_CLAUDE_MOUNT.dir}에 붙지 않았다(${show(mountAt(body, SESSION_CLAUDE_MOUNT.volume))})`);
     const changes = get("reviewer.bodyTools") === true ? ["publish"] : get("author.bodyTools") === true ? ["author"] : [];
-    const wantBodyCommand = [get("session.body.initPath"), "/run/olive/relay", "/b", SESSION_CLAUDE_MOUNT.bin, String(SESSION_CONTROL_UID), ...changes, ...(get("reader.bodyTools") === true ? ["reading"] : []), ...(get("reviewer.pulls.bodyTools") === true ? ["pull-review"] : []), ...(get("memo.bodyTools") === true ? ["search-memory"] : []), ...(get("memo.recallBodyTools") === true ? ["memos"] : []), ...(get("knowledge.bodyTools") === true ? ["knowledge"] : []), ...(get("replyStart.body") === true ? ["reply-start"] : []), ...(get("remember.bodyTools") === true ? ["remember"] : [])];
-    if (!same(body.command, wantBodyCommand)) push(cw(body), `본체 command(${show(body.command)})가 ${show(wantBodyCommand)}와 다르다. 셋째 인자는 fetch가 대조한 Claude 실행 파일이고, 그 뒤의 author는 본체의 변경 도구(author.bodyTools)를, 그 자리의 publish는 리뷰와 초안 PR까지(reviewer.bodyTools)를, reading은 읽기 도구(reader.bodyTools)를, pull-review는 공개 PR 리뷰의 도구(reviewer.pulls.bodyTools)를, search-memory는 지난 일 찾기(memo.bodyTools)를, memos는 앞의 진단을 메모에서 먼저 찾기(memo.recallBodyTools)를, knowledge는 지식 글 찾기(knowledge.bodyTools)를, reply-start는 시작 알림의 목적(replyStart.body)을, 맨 끝의 remember는 기억해 달라는 말의 안내(remember.bodyTools)를 켠 렌더에만 있다`);
+    const wantBodyCommand = [get("session.body.initPath"), "/run/olive/relay", "/b", SESSION_CLAUDE_MOUNT.bin, String(SESSION_CONTROL_UID), ...changes, ...(get("reader.bodyTools") === true ? ["reading"] : []), ...(get("reviewer.pulls.bodyTools") === true ? ["pull-review"] : []), ...(get("memo.bodyTools") === true ? ["search-memory"] : []), ...(get("memo.recallBodyTools") === true ? ["memos"] : []), ...(get("knowledge.bodyTools") === true ? ["knowledge"] : []), ...(get("replyStart.body") === true ? ["reply-start"] : []), ...(get("remember.bodyTools") === true ? ["remember"] : []), ...(get("forget.bodyTools") === true ? ["forget"] : [])];
+    if (!same(body.command, wantBodyCommand)) push(cw(body), `본체 command(${show(body.command)})가 ${show(wantBodyCommand)}와 다르다. 셋째 인자는 fetch가 대조한 Claude 실행 파일이고, 그 뒤의 author는 본체의 변경 도구(author.bodyTools)를, 그 자리의 publish는 리뷰와 초안 PR까지(reviewer.bodyTools)를, reading은 읽기 도구(reader.bodyTools)를, pull-review는 공개 PR 리뷰의 도구(reviewer.pulls.bodyTools)를, search-memory는 지난 일 찾기(memo.bodyTools)를, memos는 앞의 진단을 메모에서 먼저 찾기(memo.recallBodyTools)를, knowledge는 지식 글 찾기(knowledge.bodyTools)를, reply-start는 시작 알림의 목적(replyStart.body)을, remember는 기억해 달라는 말의 안내(remember.bodyTools)를, 맨 끝의 forget은 지워 달라는 말의 안내(forget.bodyTools)를 켠 렌더에만 있다`);
     if (body.args !== undefined) push(cw(body), `본체 args(${show(body.args)})를 두지 않는다. 본체 init의 인자는 command가 다 준다`);
     // 감독 공개 키: 제어의 OLIVE_TRUST_DIR에 붙은 ConfigMap 볼륨을 따라가 그 폴더의 supervisor-signing.pub이 값 supervisor.signingKey.publicKeyPem인지 본다.
     const supKey = get?.("supervisor.signingKey.publicKeyPem");
@@ -6914,8 +6918,8 @@ function memoTests(base: OliveInput): string[] {
 
   const command = BODY_COMMAND;
   for (const c of clusterNames()) {
-    // 시작 알림의 목적, 지식 글 찾기, 기억해 달라는 말의 안내는 본체 인자를 하나씩 더한다. 함께 켠 모양은 replyStartTests가 본다.
-    const all = mergeValues(oliveAllOn(c), oliveOff("replyStartSend", "replyStartBody", "knowledgeBodyTools"));
+    // 시작 알림의 목적, 지식 글 찾기, 기억해 달라는 말과 지워 달라는 말의 안내는 본체 인자를 하나씩 더한다. 함께 켠 모양은 replyStartTests가 본다.
+    const all = mergeValues(oliveAllOn(c), oliveOff("replyStartSend", "replyStartBody", "knowledgeBodyTools", "forgetBodyTools"));
     for (const [name, olive, match] of [
       ["keep-no-diagnosis", { ...oliveOff("diagnosis"), memoKeep: "on" }, 'cluster.olive.memoKeep "on"은 cluster.olive.diagnosis·sessionTarget이 모두 true일 때만 켠다(지금 false, true)'],
       ["keep-no-session", { ...oliveOff("sessionTarget"), memoKeep: "on" }, 'cluster.olive.memoKeep "on"은 cluster.olive.diagnosis·sessionTarget이 모두 true일 때만 켠다(지금 true, false)'],
@@ -6989,13 +6993,13 @@ function replyStartTests(base: OliveInput): string[] {
       const v = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, f]);
       if (v.ok || !v.out.includes(match)) bad.push(`${c} ${name}: root 렌더가 "${match}"로 멈추지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
     }
-    const plain = ["author", "reader", "memoKeep", "memoSearch"];
+    const plain = ["author", "reader", "memoKeep", "memoSearch", "forgetBodyTools"];
     // 하나만 켠 둘도 서야 한다. 켤 때 감독만, 끌 때 본체만 켜진 단계가 그 모양이다. 현관을 끈 PR에서도 본체의 인자는 남을 수 있다.
     for (const [name, off, wantCommand, wantEnv] of [
       ["감독만", [...plain, "replyStartBody"], BODY_COMMAND, "on"],
       ["본체만", [...plain, "replyStartSend"], [...BODY_COMMAND, "reply-start"], undefined],
       ["현관 없이 본체만", [...plain, "frontDoor"], [...BODY_COMMAND, "reply-start"], undefined],
-      ["다른 본체 도구와 함께 모두", [], [...BODY_COMMAND, "publish", "reading", "pull-review", "search-memory", "memos", "knowledge", "reply-start", "remember"], "on"],
+      ["다른 본체 도구와 함께 모두", [], [...BODY_COMMAND, "publish", "reading", "pull-review", "search-memory", "memos", "knowledge", "reply-start", "remember", "forget"], "on"],
     ] as [string, string[], string[], string | undefined][]) {
       const label = `${c}에서 시작 알림의 목적을 ${name} 켠 root 렌더`;
       const got = bodyAndSupervisor(base, c, mergeValues(all, oliveOff(...off)));
@@ -7089,7 +7093,7 @@ function knowledgeTests(base: OliveInput): string[] {
   for (const c of clusterNames()) {
     // 본체의 지식 글 찾기와 "기억해 둬" 스위치 둘은 이 값에 기댄다. 켜 두면 이 값만 끈 렌더에서 본체 command도 함께 바뀐다. 본체의 것은 아래에서 따로 켜고, 뒤의 둘은 rememberTests가 본다.
     // 인자 memos는 뺀다. 그것 없이 knowledge가 search-memory 바로 뒤에 오는 차례를 여기서 보고, 함께 켠 차례는 replyStartTests와 rememberTests가 본다.
-    const all = mergeValues(oliveAllOn(c), oliveOff("frontRemember", "knowledgeBodyTools", "memoRecallBodyTools"));
+    const all = mergeValues(oliveAllOn(c), oliveOff("frontRemember", "knowledgeBodyTools", "memoRecallBodyTools", "forgetBodyTools"));
     // 급히 끄는 PR이 이 값에 걸렸을 때, 함께 끌 값을 오류 글이 말해 주는지까지 본다.
     for (const [name, off, now] of [
       ["지난 일 찾기를 끔", "memoSearch", "false, true"],
@@ -7143,6 +7147,35 @@ function knowledgeTests(base: OliveInput): string[] {
   return bad;
 }
 
+// 봇의 스위치와 본체의 안내가 짝인 값 둘. all에서 하나씩 꺼, 봇의 env와 본체 command가 저마다 자기 값만 따르고 다른 문서는 그대로인지 본다.
+function botAndBodyPair(base: OliveInput, c: string, all: Record<string, unknown>, env: string, names: { bot: string; body: string }, command: { on: string[]; off: string[] }): string[] {
+  const bad: string[] = [];
+  const full = (d: Doc) => JSON.stringify(sortKeys({ origin: d.origin, ns: d.ns ?? null, obj: d.obj }));
+  let on: Doc[] | undefined;
+  for (const [name, off, wantBot, wantCommand, wantChanged] of [
+    ["모두 켬", [], "on", command.on, []],
+    // 봇만 급히 끄는 PR이다. 세션 파드가 그대로라 세션 판을 올리지 않아도 된다.
+    ["봇만 끔", [names.bot], undefined, command.on, ["Application/olive", `ConfigMap/${FRONT_DOOR_ENV_CM}`]],
+    // 켜는 차례의 첫 단계와 끄는 차례의 첫 단계다.
+    ["본체만 끔", [names.body], "on", command.off, ["Application/olive", "Deployment/session"]],
+  ] as [string, string[], string | undefined, string[], string[]][]) {
+    const docs = checkedRender(base, c, mergeValues(all, oliveOff(...off)));
+    if (typeof docs === "string") {
+      bad.push(`${c} ${name}: 렌더가 걸렸다: ${docs}`);
+      continue;
+    }
+    on ??= docs;
+    const bot = docs.find((d) => sourceOf(d.origin).cluster === c && d.obj.kind === "ConfigMap" && d.obj.metadata?.name === FRONT_DOOR_ENV_CM)?.obj.data?.[env];
+    if (bot !== wantBot) bad.push(`${c} ${name}: ${FRONT_DOOR_ENV_CM}의 ${env}가 ${show(bot)}다(기대 ${show(wantBot)})`);
+    const { command: got } = bodyAndSupervisorOf(docs, c);
+    if (!same(got, wantCommand)) bad.push(`${c} ${name}: 본체 command가 ${show(got)}다(기대 ${show(wantCommand)})`);
+    const before = new Set(on.map(full));
+    const changed = docs.filter((d) => !before.has(full(d))).map((d) => `${d.obj.kind}/${d.obj.metadata?.name}`).sort();
+    if (docs.length !== on.length || !same(changed, wantChanged)) bad.push(`${c} ${name}: 모두 켠 렌더와 다른 문서가 ${show(changed)}다(기대 ${show(wantChanged)})`);
+  }
+  return bad;
+}
+
 // "기억해 둬" 스위치 둘(frontDoor.remember, remember.bodyTools). 기대값을 글자로 적는 까닭과 본체의 종료 코드는 memoTests와 같고, 바탕을 모두 켠 값으로 두는 까닭은 cardPathsTests와 같다.
 // frontDoor.remember의 기본값과 꼴, 현관의 짝은 다른 봇 스위치와 함께 olive-front-door와 frontSwitchTests가 본다.
 function rememberTests(base: OliveInput): string[] {
@@ -7176,29 +7209,7 @@ function rememberTests(base: OliveInput): string[] {
       if (v.ok || !want.every((m) => v.out.includes(m))) bad.push(`${c} ${name}: root 렌더가 ${show(want)}로 멈추지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
     }
     const tools = [...BODY_COMMAND, "publish", "reading", "pull-review", "search-memory", "memos", "knowledge", "reply-start"];
-    const full = (d: Doc) => JSON.stringify(sortKeys({ origin: d.origin, ns: d.ns ?? null, obj: d.obj }));
-    let on: Doc[] | undefined;
-    for (const [name, off, wantBot, wantCommand, wantChanged] of [
-      ["모두 켬", [], "on", [...tools, "remember"], []],
-      // 봇만 급히 끄는 PR이다. 세션 파드가 그대로라 세션 판을 올리지 않아도 된다.
-      ["봇만 끔", ["frontRemember"], undefined, [...tools, "remember"], ["Application/olive", `ConfigMap/${FRONT_DOOR_ENV_CM}`]],
-      // 켜는 차례의 첫 단계와 끄는 차례의 첫 단계다.
-      ["본체만 끔", ["rememberBodyTools"], "on", tools, ["Application/olive", "Deployment/session"]],
-    ] as [string, string[], string | undefined, string[], string[]][]) {
-      const docs = checkedRender(base, c, mergeValues(all, oliveOff(...off)));
-      if (typeof docs === "string") {
-        bad.push(`${c} ${name}: 렌더가 걸렸다: ${docs}`);
-        continue;
-      }
-      on ??= docs;
-      const bot = docs.find((d) => sourceOf(d.origin).cluster === c && d.obj.kind === "ConfigMap" && d.obj.metadata?.name === FRONT_DOOR_ENV_CM)?.obj.data?.FRONT_REMEMBER;
-      if (bot !== wantBot) bad.push(`${c} ${name}: ${FRONT_DOOR_ENV_CM}의 FRONT_REMEMBER가 ${show(bot)}다(기대 ${show(wantBot)})`);
-      const { command } = bodyAndSupervisorOf(docs, c);
-      if (!same(command, wantCommand)) bad.push(`${c} ${name}: 본체 command가 ${show(command)}다(기대 ${show(wantCommand)})`);
-      const before = new Set(on.map(full));
-      const changed = docs.filter((d) => !before.has(full(d))).map((d) => `${d.obj.kind}/${d.obj.metadata?.name}`).sort();
-      if (docs.length !== on.length || !same(changed, wantChanged)) bad.push(`${c} ${name}: 모두 켠 렌더와 다른 문서가 ${show(changed)}다(기대 ${show(wantChanged)})`);
-    }
+    bad.push(...botAndBodyPair(base, c, all, "FRONT_REMEMBER", { bot: "frontRemember", body: "rememberBodyTools" }, { on: [...tools, "remember", "forget"], off: [...tools, "forget"] }));
     // 게시(frontPublication)도 같은 키 둘을 요구한다. 켜 두면 그 오류가 섞여 FRONT_REMEMBER의 요구만 볼 수 없다.
     const alone = checkedRender(base, c, mergeValues(all, oliveOff("frontPublication")));
     if (typeof alone === "string") {
@@ -7212,6 +7223,40 @@ function rememberTests(base: OliveInput): string[] {
       const got = checkFrontDoor(targets, {}, { [FORCED]: docs }, renderedKeySwitch(docs)).map((v) => v.message);
       if (got.length !== 1 || !got[0].includes(want)) bad.push(`${c} 쓰기 App 키 ${key}가 없음: 기대 ${show([want])}, 실제 ${show(got)}`);
     }
+  }
+  return bad;
+}
+
+// 지워 달라는 말의 안내(forget.bodyTools)와 그 짝인 봇의 스위치(frontDoor.forget). 기대값을 글자로 적는 까닭과 본체의 종료 코드는 memoTests와 같고, 바탕을 모두 켠 값으로 두는 까닭은
+// cardPathsTests와 같다. frontDoor.forget의 기본값과 꼴, 현관의 짝은 다른 봇 스위치와 함께 olive-front-door와 frontSwitchTests가 본다.
+function forgetTests(base: OliveInput): string[] {
+  const bad: string[] = [];
+  const byDefault = getPath(readValues(`${OLIVE_CHART}/values.yaml`), "forget");
+  if (!same(byDefault, { bodyTools: false })) bad.push(`차트 기본값 forget이 끔이 아니다(${show(byDefault)}). 올리브를 켠 모든 클러스터가 켜진다`);
+  const dir = tempDir("olive-forget");
+  for (const [name, forget, match] of [
+    ["body-no-session", { bodyTools: true }, "forget.bodyTools needs session.enabled"],
+    ["body-quoted", { bodyTools: "on" }, "/forget/bodyTools"],
+  ] as [string, unknown, string][]) {
+    const f = join(dir, `${name}.json`);
+    writeFileSync(f, JSON.stringify({ forget }));
+    const r = helmTemplate("olive", OLIVE_CHART, "olive-control", [`${OLIVE_CHART}/ci/diagnosis.yaml`, f]);
+    if (r.ok || !r.out.includes(match)) bad.push(`${name}: 차트 렌더가 "${match}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 400)}`);
+  }
+  for (const c of clusterNames()) {
+    // 다시 읽기는 봇의 "잊어 줘"에 기댄다. 켜 두면 봇만 끈 렌더에서 그 env까지 함께 바뀐다.
+    const all = mergeValues(oliveAllOn(c), oliveOff("frontReread"));
+    const f = join(dir, `root-${c}-body-no-session.json`);
+    writeFileSync(f, JSON.stringify({ cluster: { olive: mergeValues(all, { ...oliveOff("session"), forgetBodyTools: true }) } }));
+    const v = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, f]);
+    const want = "cluster.olive.forgetBodyTools는 cluster.olive.session이 true일 때만 켠다";
+    if (v.ok || !v.out.includes(want)) bad.push(`${c} 세션 없이 켬: root 렌더가 "${want}"로 멈추지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
+    const tools = [...BODY_COMMAND, "publish", "reading", "pull-review", "search-memory", "memos", "knowledge", "reply-start", "remember"];
+    bad.push(...botAndBodyPair(base, c, all, "FRONT_FORGET", { bot: "frontForget", body: "forgetBodyTools" }, { on: [...tools, "forget"], off: tools }));
+    // 본체의 다른 값에 기대지 않는다. 현관을 끈 PR에서도 본체의 인자는 남을 수 있다.
+    const alone = bodyAndSupervisor(base, c, mergeValues(all, oliveOff("author", "reader", "frontDoor", "replyStartBody")));
+    if (typeof alone === "string") bad.push(`${c} 현관과 본체의 다른 값 없이 켬: 렌더가 걸렸다: ${alone}`);
+    else if (!same(alone.command, [...BODY_COMMAND, "forget"])) bad.push(`${c} 현관과 본체의 다른 값 없이 켬: 본체 command가 ${show(alone.command)}다`);
   }
   return bad;
 }
@@ -7887,8 +7932,8 @@ const forcedOptions = (declaring: string[], olive: Record<string, unknown> = {})
 // 실제 검사의 입력(oliveInput)에는 쓰지 않는다. 값 파일이 켠 것을 보지 못한다.
 // 작성에 기대는 본체의 작성 도구와 리뷰도 함께 꺼진다. 켠 리뷰의 모양은 reviewerTests가 본다. 읽기도 진단 없이 켜지지 않아 같은 까닭으로 끈다. 켠 모양은 readerTests가 본다.
 // 진단 메모와 지난 일 찾기도 끈다. 진단, 세션 대상, 현관을 끄는 사례의 렌더가 멈추고, 본체 command를 글자로 적은 기대에 인자가 하나 더 붙는다. 켠 모양은 memoTests가 본다.
-// 시작 알림의 목적도 같은 까닭으로 끈다. 켠 모양은 replyStartTests가 본다.
-const AUTHOR_OFF = oliveOff("author", "reader", "memoKeep", "memoSearch", "replyStartSend", "replyStartBody");
+// 시작 알림의 목적과 지워 달라는 말의 안내도 같은 까닭으로 끈다. 켠 모양은 replyStartTests와 forgetTests가 본다.
+const AUTHOR_OFF = oliveOff("author", "reader", "memoKeep", "memoSearch", "replyStartSend", "replyStartBody", "forgetBodyTools");
 // 읽기를 끄면 그 실행기는 roleProfiles의 고정 프로그램으로 돌아간다. 그 칸이 없는 클러스터가 목록에 reader를 두면 빈 프로필에서 렌더가 멈추므로 목록에서도 뺀다.
 // 칸이 있는 클러스터(시험 클러스터의 고정 셸)는 그대로 둔다. 값에 따라 달라져 OLIVE_SWITCHES에 적지 못하는 짝이다. on은 시험용이다: 값 파일 위에 얹어 그 값 파일이 읽기를 켠 것으로 본다.
 function readerOffBase(on: Record<string, RootOverlay> = {}): Record<string, RootOverlay> {
@@ -10660,6 +10705,7 @@ const SELF_TESTS: Record<string, (base: OliveInput, fixtures: Fixture[]) => stri
   cardPathsTests: (base) => cardPathsTests(base),
   knowledgeTests: (base) => knowledgeTests(base),
   rememberTests: (base) => rememberTests(base),
+  forgetTests: (base) => forgetTests(base),
   oliveOffTests: () => oliveOffTests(),
   listedSessionTest,
   sessionOnlyClientTests,
@@ -10669,7 +10715,7 @@ const fixtureUnit = (control: string, file: string) => `${control} ${file}`;
 export const oliveFixtureUnits = (): string[] => [...Object.keys(SELF_TESTS), ...EXPECTED_CONTROLS.flatMap((c) => fixtureFiles().map((f) => fixtureUnit(c, f)))];
 
 // 일의 목록을 n묶음으로 나눈다. 시간은 이름 있는 시험의 어림(초)과 fixture 짝 하나의 어림이다. 틀리면 묶음의 끝나는 때만 어긋난다.
-const UNIT_SECONDS: Record<string, number> = { ...Object.fromEntries(PROD_STAGES.map(([s]) => [`workerExecutorTests(${s})`, 16])), frontDoorTests: 15, oliveOffTests: 12, frontDoorLinkTests: 8, authorTests: 7, testValueTests: 5, imageOverrideTests: 5, reviewerTests: 9, memoTests: 9, replyStartTests: 7, cardPathsTests: 7, knowledgeTests: 7, rememberTests: 9, roleProfileTests: 4 };
+const UNIT_SECONDS: Record<string, number> = { ...Object.fromEntries(PROD_STAGES.map(([s]) => [`workerExecutorTests(${s})`, 16])), frontDoorTests: 15, oliveOffTests: 12, frontDoorLinkTests: 8, authorTests: 7, testValueTests: 5, imageOverrideTests: 5, reviewerTests: 9, memoTests: 9, replyStartTests: 7, cardPathsTests: 7, knowledgeTests: 7, rememberTests: 9, forgetTests: 7, roleProfileTests: 4 };
 export const oliveFixtureParts = (n: number): string[][] => balance(oliveFixtureUnits(), n, (u) => UNIT_SECONDS[u] ?? (Object.hasOwn(SELF_TESTS, u) ? 2 : 0.1));
 
 // ran: 실제로 돈 일. covered: 음성 fixture가 돈 규칙. ms: 이름 있는 시험마다 걸린 시간.
