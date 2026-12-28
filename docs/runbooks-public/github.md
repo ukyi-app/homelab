@@ -155,7 +155,7 @@ tools/tf-github.sh apply   # plan을 다시 보이고 yes를 받는다. 끝에 v
 
 도중에 실패하면 만들어진 ruleset은 남는다. 원인을 고친 뒤 `plan`부터 다시 하면 나머지만 만든다.
 
-**3. 막혔을 때 되돌리기.** 막힌 저장소의 `writer-fence`만 끈다. main 보호(`main-review`, `app-main`)는 그대로다. 쓰기 App의 설치를 이미 넓혔으면 끄기 전에 그 저장소를 설치에서 뺀다.
+**3. 막혔을 때 되돌리기.** 막힌 저장소의 `writer-fence`만 끈다. main 보호(`main-review`, `app-main`)는 그대로다. 쓰기 App의 설치를 이미 넓혔으면 끄기 전에 그 저장소를 설치에서 뺀다. **설치가 "모든 저장소"(`all`)면 하나만 뺄 수 없다.** 먼저 "Only select repositories"로 바꾸고 그 저장소만 빼고 고른다. 8절 2번의 명령으로 `selected`인 것을 본 뒤에 끈다. `bot-branches`는 이 명령으로 끄지 않는다(8절 7번).
 
 ```bash
 repo=homelab name=writer-fence   # 봇 필수 검사면 repo=homelab-bot name=main-checks
@@ -202,7 +202,7 @@ gh api --paginate orgs/ukyi-app/installations --jq '.installations[] | select(.p
 
 - 성공: `ukyi-writer`가 `selected`다. 고른 저장소만 닿으므로 새 저장소에는 닿지 않는다. org 설정의 GitHub Apps → ukyi-writer → Configure 화면에서도 `olive-knowledge`가 없는 것을 본다.
 - 멈춤: `ukyi-writer`가 `all`이면 화면에서 "Only select repositories"로 좁힌 뒤에 만든다.
-- 다른 App이 `all`이면 그 App은 만든 직후부터 4번이 끝날 때까지 새 main에 쓸 수 있다. 틈을 없애려면 그 App도 먼저 좁힌다. 그대로 두면 3번과 4번을 바로 잇고 5번의 커밋 수로 확인한다.
+- 다른 App이 `all`이면 그 App은 만든 직후부터 4번이 끝날 때까지 새 main에 쓸 수 있다. 틈을 없애려면 그 App도 먼저 좁힌다. 그대로 두면 3번과 4번을 바로 잇고 5번에서 main의 내용을 대조한다.
 
 **3. 저장소 만들기.** 관리자가 한 줄을 실행한다. `auto_init`이 README 커밋으로 main을 만든다. 빈 저장소에는 PR을 올릴 main이 없다.
 
@@ -223,6 +223,16 @@ tools/tf-github.sh apply; echo "apply exit $?"
 
 - 성공: plan은 exit 2이고 `0 to change, 0 to destroy`다. 만드는 것은 `olive-knowledge`의 `private_main`·`bot_branches`·`writer_fence` 셋이다. 7절을 아직 적용하지 않았으면 7절 2번의 생성도 함께 나온다. apply는 yes를 받은 뒤 `apply 뒤 verify: … exit 0`으로 끝난다.
 - 멈춤: 변경이나 삭제가 있거나 위에 없는 주소가 있으면 yes를 넣지 않는다. 도중에 실패하면 만들어진 규칙은 남는다. 원인을 고치고 `plan`부터 다시 한다(3절).
+- **`bot_branches["olive-knowledge"]`만 422로 실패하면 `bot/`이 열린 채다.** 쓰기 App이 이 저장소에 설치되지 않아 GitHub이 거절한 것일 수 있다(문서에 없어 미확인). 울타리가 `bot/`도 막게 바로 바꾼다.
+
+  ```bash
+  r=repos/ukyi-app/olive-knowledge
+  id=$(gh api "$r/rulesets?includes_parents=false" --jq '.[] | select(.name == "writer-fence") | .id') &&
+  echo '{"conditions":{"ref_name":{"include":["~ALL"],"exclude":[]}}}' | gh api -X PUT "$r/rulesets/$id" --input - --jq '[.name, .enforcement, (.conditions.ref_name.exclude | length), (.bypass_actors | length)] | @tsv'
+  gh api "$r/git/matching-refs/heads/bot/" --jq length
+  ```
+
+  성공은 `writer-fence  active  0  1`과 `0`이다. 다르면 멈추고 쓰기 App을 설치하지 않는다. 성공이면 5번의 대조로 main을 확인하고(`bot-branches`만 없다), 승인받아 `ukyi-writer` 설치에 이 저장소를 더한 뒤 바로 `plan`과 `apply`를 한다. 이때 이 저장소의 변경은 `bot_branches` 만들기 하나와 `writer_fence` 바꾸기 하나(`bot/`을 다시 비움)가 정상이다. 그 전에는 `infra/github`를 적용하지 않는다. apply가 `bot/`을 다시 연다. 또 422면 이 줄부터 다시 한다.
 
 **5. 확인.**
 
@@ -231,19 +241,25 @@ gh api 'repos/ukyi-app/olive-knowledge/rulesets?includes_parents=false' --jq 'so
 for b in main bot%2Fcheck%2Fx check-x; do
   gh api "repos/ukyi-app/olive-knowledge/rules/branches/$b" --jq '[([.[].type] | unique | join(",")), ([.[].ruleset_id] | unique | length)] | @tsv'
 done
-gh api 'repos/ukyi-app/olive-knowledge/commits?sha=main&per_page=100' --jq length
+r=repos/ukyi-app/olive-knowledge
+if sha=$(gh api "$r/commits?sha=main&per_page=100" --jq 'if length == 1 then .[0].sha else error("커밋 \(length)개") end') &&
+  files=$(gh api "$r/git/trees/$sha?recursive=1" --jq '[.truncated, (.tree[] | .mode, .path)] | join(" ")') &&
+  readme=$(gh api "$r/contents/README.md?ref=$sha" --jq '.content | gsub("\n"; "") | @base64d') &&
+  [ "$files" = "false 100644 README.md" ] && [ "$readme" = "# olive-knowledge" ]
+then echo "main은 만든 그대로"; else echo "멈춤: main이 다르거나 조회 실패"; fi
 ```
 
-- 성공: `bot-branches`, `private-main`, `writer-fence`가 모두 `active`다. 이어서 `creation,deletion,non_fast_forward,pull_request,update 2`, `creation,deletion,update 1`, `creation,deletion,update 1`이 나온다. 마지막은 `1`(만들 때의 README 커밋)이다.
-- 멈춤: 커밋이 1보다 많으면 규칙이 걸리기 전에 누가 main에 썼다. 커밋의 작성자와 내용을 보기 전에는 이 저장소를 쓰지 않는다. 규칙이 하나라도 없거나 `active`가 아니면 6번으로 가지 않는다.
+- 성공: `bot-branches`, `private-main`, `writer-fence`가 모두 `active`다. 이어서 `creation,deletion,non_fast_forward,pull_request,update 2`, `creation,deletion,update 1`, `creation,deletion,update 1`이 나온다. 마지막은 `main은 만든 그대로`다. 커밋 하나, 파일은 `README.md` 하나, 내용은 `# olive-knowledge` 한 줄이라는 뜻이다. 커밋 수만으로는 모자라다. 규칙이 걸리기 전에는 force push로 바꾼 이력도 한 건일 수 있다.
+- 멈춤: `멈춤: …`이 나오면 첫 PR을 올리지 않고 6번으로도 가지 않는다. 조회 실패면 다시 돌리고, 아니면 커밋의 작성자와 내용을 보기 전에는 이 저장소를 쓰지 않는다. 규칙이 하나라도 없거나 `active`가 아니면 6번으로 가지 않는다.
 - 첫 PR은 관리자가 올리고 `gh pr merge <n> --squash --admin --match-head-commit <검토한 SHA>`로 병합해 본다. 그 PR에 `.github/CODEOWNERS`를 넣는다. `private-main`의 code owner 리뷰는 이 파일이 있어야 효력이 있다. 없어도 병합은 관리자만 한다.
 
-**6. 쓰기 App 설치 넓히기.** 따로 승인받는 일이다. 5번과 7절 4번이 끝난 뒤에만 한다. 넓힌 직후 쓰기 App으로 `olive-knowledge`에 `bot/` 브랜치를 만들면 되고, `bot/` 밖 브랜치 만들기와 main 갱신은 거절돼야 한다. 거절되지 않으면 바로 설치에서 뺀다.
+**6. 쓰기 App 설치 넓히기.** 따로 승인받는 일이다. 5번과 7절 4번이 끝난 뒤에만 한다. 넓힌 직후 쓰기 App으로 `olive-knowledge`에 `bot/` 브랜치를 만들면 되고, `bot/` 밖 브랜치 만들기와 main 갱신은 거절돼야 한다. 거절되지 않으면 바로 설치에서 뺀다(7절 3번).
 
 **7. 되돌리기.**
 
 - 저장소를 만들기 전: 지식 저장소 규칙 PR만 되돌린다. GitHub에는 바뀐 것이 없다.
 - 만든 뒤 적용 전: 그대로 두고 원인을 고친다. 쓰기 App은 설치돼 있지 않다.
-- 적용 뒤 규칙이 일을 막을 때: 설치를 넓혔으면 먼저 `ukyi-writer` 설치에서 이 저장소를 뺀다. 그다음 7절 3번의 명령에 `repo=olive-knowledge`와 막는 규칙의 이름을 넣어 그 규칙만 끈다.
+- 적용 뒤 `private-main`이나 `writer-fence`가 일을 막을 때: 설치를 넓혔으면 먼저 `ukyi-writer` 설치에서 이 저장소를 뺀다. 그다음 막는 규칙 하나만 끈다. 빼는 법과 명령은 7절 3번이고 `repo=olive-knowledge`를 넣는다.
+- **`bot-branches`는 끄지 않는다.** 울타리는 `bot/`을 비워 두므로 끄면 `bot/`에 걸린 규칙이 없어지고 다른 쓰기 신원이 쓸 수 있다. 켜 둔 채 HCL을 고쳐 apply한다.
 - **저장소가 있는 동안에는 목록 PR을 되돌리지 않는다.** guard 8이 모든 plan을 멈춘다. 저장소 삭제는 이 절에서 다루지 않는다.
 - 이 저장소에 올라간 커밋과 PR의 글은 브랜치를 지우고 PR을 닫아도 GitHub에 남는다.

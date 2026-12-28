@@ -1432,6 +1432,14 @@ run "private_main_shape" {
     error_message = "private-main이 PR과 승인 하나를 요구하지 않는다."
   }
   assert {
+    condition     = alltrue([for r in github_repository_ruleset.private_main : try(r.rules[0].pull_request[0].require_code_owner_review == true && r.rules[0].pull_request[0].require_last_push_approval == true, false)])
+    error_message = "private-main이 code owner 승인이나 마지막 push 뒤의 승인을 요구하지 않는다."
+  }
+  assert {
+    condition     = alltrue([for r in github_repository_ruleset.private_main : try(jsonencode(r.rules[0].pull_request[0].allowed_merge_methods) == jsonencode(["squash"]), false)])
+    error_message = "private-main이 받는 병합 방식이 squash 하나가 아니다."
+  }
+  assert {
     condition     = alltrue([for r in github_repository_ruleset.private_main : length(r.rules[0].required_status_checks) == 0])
     error_message = "private-main이 필수 검사를 요구한다. 검사를 내는 워크플로가 없으면 모든 PR이 멈춘다."
   }
