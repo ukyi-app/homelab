@@ -442,7 +442,7 @@ echo "원문 폴더 대조 통과: 주 ${primary}(루트 디스크), 사본 ${co
 EOF
 ```
 
-- **원문 폴더는 지금 봇 파드에 붙지 않는다.** root가 PV·PVC·봇 env ConfigMap(`front-raw-env`)은 만들지만, 봇 Deployment에 붙이는 것은 실제 현관을 켜는 PR(O08 F4d)부터다(`platform/root/templates/_helpers.tpl` `homelab.frontRawOn`). 그 PR 전에 위 대조가 통과해 있어야 한다. 폴더가 없으면 봇 파드가 마운트(ContainerCreating)에서 멈춘다.
+- **원문 폴더는 `cluster.olive.frontDoor`가 `true`인 클러스터에서만 봇 파드에 붙는다**(`platform/root/templates/_helpers.tpl` `homelab.frontRawOn`). 꺼져 있으면 root가 PV·PVC·봇 env ConfigMap(`front-raw-env`)만 만든다. 켜는 PR 전에 위 대조가 통과해 있어야 한다. 폴더가 없으면 봇 파드가 마운트(ContainerCreating)에서 멈춘다.
 - **만료 원문을 지우는 봇 밖 정리 작업은 bot-slot의 CronJob `front-raw-purge`다**(`platform/bot-slot/templates/front-raw-purge.yaml`). `platform/root/values-vm.yaml`의 `cluster.frontRaw.purgeImage`(정리 진입점이 든 봇 main 빌드 digest, 사람 PR로만)가 있을 때만 생긴다. 매시 17분 봇 이미지의 고정 명령 `node dist/src/front-raw-purge-main.js`가 두 폴더를 열어 만료 원문을 지우고 기록 `front_raw_purge_job` 한 줄을 남긴다. 만료 판정·하한·폴더 잠금은 봇과 같은 보관소 모듈이 한다. 떠 있는 봇이 두 폴더 잠금을 쥐고 있으면 아무것도 열지 않고 `skipped`(종료 0)로 끝나고, 그때는 봇이 1시간마다 정리한다. `purgeImage`가 빈 동안에는 물리 삭제가 보관소를 연 봇의 1시간 정리뿐이라, 봇이 멈춰 있거나 보관소를 열지 못한 동안 만료 파일이 디스크에 남는다(읽기는 만료 정각부터 봇이 막는다). 경보는 `HomelabBotFrontRawPurgeStale`(마지막 성공이 3시간 넘음)과 `HomelabBotFrontRawPurgeFailed`(마지막 실행 실패, 다음 성공에 풀림)다(`platform/observability/stack/vmalert/rules/bot.yaml` front-raw 그룹). VM을 3시간 넘게 꺼 두었다 켜면 놓친 실행은 건너뛰어(`startingDeadlineSeconds` 600초) 고장이 없어도 다음 매시 17분 성공까지 `HomelabBotFrontRawPurgeStale`가 울 수 있고, 그 성공에 풀린다.
 - **한계: 정리 작업도 원문을 읽을 수 있다.** 폴더 0700·파일 0600은 다른 uid만 막는다. 정리 작업은 봇과 같은 uid 65532로 돌아야 파일을 지울 수 있고, 같은 uid는 내용도 읽는다. 그래서 집행 자리는 파일 권한이 아니라 정리 컨테이너의 고정 명령(만료 머리 읽기 + unlink + 디렉터리 fsync)이고, 원장 볼륨·봇 자격·DB 접근을 주지 않는 것이다. CI(`tools/ci/volume.ts` checkFrontRaw)는 정리 CronJob 렌더를 허용 목록으로 본다: 컨테이너 하나의 고정 command(args 없음)·봇 이미지 digest, 파드·컨테이너에 둘 수 있는 키(lifecycle·probe·env·workingDir·initContainers처럼 목록 밖 키는 걸린다), 볼륨·마운트는 원문 PVC 둘뿐(configMap 덧씌우기·원장 PVC·Secret 볼륨 없음), envFrom은 `front-raw-env` 하나(prefix 없음), 서비스 계정 토큰·Service env 없음, fsGroup 없음, uid 65532·읽기 전용 루트·권한 상승 없음, 봇 selector 라벨 없음, Job 기한, env와 두 마운트 경로의 짝. 이미지 안의 코드는 CI가 보지 않는다. 그 digest를 바꾸는 사람 PR이 본다. **한계: DB·인터넷으로 가는 네트워크 경로는 막지 못한다.** 공유 차트 정책이 봇 ns의 모든 파드에 DNS·Postgres·인터넷 443 egress를 열고, NetworkPolicy는 허용의 합집합이라 정리 파드만 뺄 수 없다. 정리 파드에 자격이 없고 고정 명령이 연결을 만들지 않는 것으로 묶는다.
 - **원문 폴더를 끄거나 VM을 지울 때** PV·PVC는 `Prune=false,Delete=false`라 Argo CD가 지우지 않는다. 안의 원문은 VM 디스크와 함께 사라진다(6절). VM을 남긴 채 끄면 사람이 두 폴더의 원문을 지운다.
@@ -618,7 +618,7 @@ EOF
    ```
 
 - **그만두고 되돌릴 때:** 봇이 멈춰 있는 동안(4번의 재개 PR 전)만 한다. 새로 생긴 주 폴더가 있으면 `front-raw.new`로 옮기고, `front-raw.moved`를 `front-raw`로 되돌린 뒤 `suspendedApps`를 비우는 PR을 병합한다. `front-raw.new`도 7번처럼 사람이 지운다. 봇을 다시 켠 뒤에는 되돌리지 않는다. 그 뒤에 받은 말이 옛 폴더에는 없다. 봇을 멈추고 restore.md 5.1 A의 4번을 다시 돌린다.
-- **멈춘 채 두어도 된다.** 봇만 답하지 않고, 만료된 원문은 정리 작업(`front-raw-purge`)이 `front-raw`와 사본에서 지운다. 옮긴 폴더는 지우지 않는다.
+- **새 주 폴더를 만든 뒤(restore.md 5.1 A의 3번)에는 멈춘 채 두어도 된다.** 그 전에는 정리 작업도 폴더를 붙이지 못해 사본의 만료된 원문이 지워지지 않는다. 멈춘 동안 봇만 답하지 않고, 만료된 원문은 정리 작업(`front-raw-purge`)이 `front-raw`와 사본에서 지운다. 옮긴 폴더는 지우지 않는다.
 - **한계:** 두 디스크가 같은 호스트 디스크의 파일이라 진짜 디스크 고장은 아니다. 앞말은 파일이 있는지만 보므로 내용이 같은지는 복사 블록의 대조가 받친다. DB까지 되돌리는 B는 이 바퀴로 보지 않는다.
 
 ## 6. 지우기 (호스트, sudo)

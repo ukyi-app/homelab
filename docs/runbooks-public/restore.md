@@ -2049,7 +2049,7 @@ EOF
    sudo mkfs.ext4 -L bulk-ssd /dev/<새 파티션>
    ```
 
-4. **새 원장 초기화:** `sudo host/install.sh --cluster prod --bulk-ssd`. 빈 디렉터리라 빈 `deletions.jsonl`과 새 `ledger.json`을 만들고 "첫 초기화: … generation `<값>`"을 낸다. 이 `<값>`을 다음 단계에 쓴다. 그다음 `sudo -v && host/verify.sh --cluster prod`.
+4. **새 원장 초기화:** `sudo host/install.sh --cluster prod --bulk-ssd`. 빈 디렉터리라 빈 `deletions.jsonl`과 새 `ledger.json`을 만들고 "첫 초기화: … generation `<값>`"을 낸다. 이 `<값>`을 다음 단계에 쓴다. 현관(`cluster.olive.frontDoor`)이 켜져 있으면 이어서 `sudo host/install.sh --cluster prod --front-raw`를 돌린다. 새 SSD에 원문 사본 폴더가 없으면 봇 파드가 마운트에서 멈춘다. 그다음 `sudo -v && host/verify.sh --cluster prod`.
 5. **새 세대 수용 PR(한시).** 같은 PR에서 `suspended` 줄을 지우고 `env`에 `MEMORY_LEDGER_ACCEPT_GENERATION: "<값>"`을 넣는다. 봇은 이 값이 SSD 표식과 같을 때만 DB의 세대 행을 바꾸고 감사 `memory_ledger_generation_accepted`를 남긴다. 다르면 `generation_accept_mismatch`로 열지 않는다. 병합 뒤 2.1의 재개 확인 블록으로 `ready`를 본다.
 6. **해제 PR:** `MEMORY_LEDGER_ACCEPT_GENERATION` 줄을 지운다. 운영 값은 평소 이 키가 없는 상태다. 남겨 두면 다음 세대 변경 때 옛 값과 달라 열기가 거부되고, 언제 무엇을 받아들였는지가 값 파일에 남아 헷갈린다.
 7. **기록:** approvals.md에 새 세대 시작 시각과 "그 전 삭제는 DB 복원 때 되살아날 수 있음"을 남긴다. 되살아난 기억을 찾았으면 다시 지운다(새 원장에 기록된다).
@@ -2152,7 +2152,7 @@ PVC `deletion-ledger`만 지워지고 PV·SSD·원장은 그대로인 경우다.
 
 명령은 저장소 루트에서 친다. 시험 클러스터면 `prod`를 `vm`으로, `homelab.yaml`을 `homelab-vm.yaml`로 바꾼다.
 
-1. **봇을 멈춘다 [쓰기]:** `apps/homelab-bot/values.yaml`에 `suspended: true`를 넣는 PR을 병합한다. 시험 클러스터는 이 파일 대신 `platform/root/values-vm.yaml`의 `cluster.restore.suspendedApps`에 `homelab-bot`을 넣는다(앞의 파일은 운영도 읽는다). **폴더 만들기(3번)보다 먼저 한다.** 빈 폴더로 봇이 뜨면 처리 중이던 부탁에 원문이 없다고 답해 버린다. 멈춘 동안 봇은 답하지 않고 `TargetDown`(`bot-slot`) 경보가 운다.
+1. **봇을 멈춘다 [쓰기]:** `apps/homelab-bot/values.yaml`에 `suspended: true`를 넣는 PR을 병합한다. 그 파일 머리의 주석이 말하는 경보 제외는 몇 시간 안의 멈춤이라 넣지 않는다. 시험 클러스터는 이 파일 대신 `platform/root/values-vm.yaml`의 `cluster.restore.suspendedApps`에 `homelab-bot`을 넣는다(앞의 파일은 운영도 읽는다). **폴더 만들기(3번)보다 먼저 한다.** 빈 폴더로 봇이 뜨면 처리 중이던 부탁에 원문이 없다고 답해 버린다. 멈춘 동안 봇은 답하지 않고 `TargetDown`(`bot-slot`) 경보가 운다.
 2. **멈춘 것을 본다 [읽기].** "통과"가 나와야 다음으로 간다.
 
    ```bash
@@ -2200,7 +2200,8 @@ PVC `deletion-ledger`만 지워지고 PV·SSD·원장은 그대로인 경우다.
    seen=0; bad=0
    while IFS= read -r -d '' f; do
      g="$P/${f##*/}"; seen=$((seen + 1))
-     cmp -s -- "$f" "$g" 2>/dev/null && [ "$(stat -c '%u:%g %a %Y' -- "$f")" = "$(stat -c '%u:%g %a %Y' -- "$g" 2>/dev/null)" ] || bad=$((bad + 1))
+     a=$(stat -c '%u:%g %a %Y' -- "$f" 2>/dev/null) || a=   # stat의 오류에도 파일 이름이 들어 있다
+     cmp -s -- "$f" "$g" 2>/dev/null && [ -n "$a" ] && [ "$a" = "$(stat -c '%u:%g %a %Y' -- "$g" 2>/dev/null)" ] || bad=$((bad + 1))
    done < <(raws -print0)
    [ "$seen" = "$n" ] && [ "$bad" = 0 ] || stop "대조 어긋남 ${bad}개(처음 ${n}개, 대조 ${seen}개). 봇을 켜지 말고 이 블록을 다시 돌린다"
    echo "통과: 원문 파일 ${n}개, 대조 어긋남 0개"
@@ -2225,20 +2226,20 @@ PVC `deletion-ledger`만 지워지고 PV·SSD·원장은 그대로인 경우다.
 
 **B. DB도 R2에서 되돌렸을 때**
 
-**DB를 되돌리면 잊은 말의 기록도 되돌아간다.** 원장을 다시 적용하기 전에 원문을 복사하면 잊은 말이 나갈 수 있어, "잊어 줘"(`frontForget`)를 켠 적이 있는지부터 본다 [읽기].
+**DB를 되돌리면 잊은 말의 기록도 되돌아간다.** 원장을 다시 적용하기 전에 원문을 복사하면 잊은 말이 나갈 수 있어, "잊어 줘"(`frontForget`)를 켠 적이 있는지부터 본다 [읽기]. 시험 클러스터면 두 줄의 `values-prod.yaml`을 `values-vm.yaml`로 바꾼다.
 
 ```bash
 git fetch -q origin main
 git show origin/main:platform/root/values-prod.yaml | yq '.cluster.olive.frontForget'
-git log origin/main --format='%h %as %s' -G'frontForget: true' -- platform/root/values-prod.yaml   # 켜고 끈 커밋. 맨 위가 마지막이다
+git log origin/main --format='%h %cI %s' -G'frontForget: true' -- platform/root/values-prod.yaml   # 켜고 끈 커밋. 맨 위가 마지막이다
 ```
 
 | 지금 값 | 켠 적 | 할 일 |
 |---|---|---|
 | `false` | 없음(`git log`가 비었다) | A의 차례. 원장에 원문을 잊은 기록이 없다 |
 | `true` | 있음 | 아래의 첫 기동을 먼저 한다 |
-| `false` | 있음, 끈 지 7일이 안 됨 | **복사하지 않는다.** 꺼진 봇은 원장을 원문에 적용하지 않아 잊은 말이 되살아난다. A의 4번만 건너뛴다 |
-| `false` | 있음, 끈 지 7일이 지남 | A의 차례. 그때 잊은 말은 모두 만료됐다 |
+| `false` | 있음, 끄고 봇을 다시 띄운 지 8일이 안 됐거나 그때를 모름 | **복사하지 않는다.** 꺼진 봇은 원장을 원문에 적용하지 않아 잊은 말이 되살아난다. A의 4번만 건너뛴다 |
+| `false` | 있음, 끄고 봇을 다시 띄운 지 8일이 지남 | A의 차례. 그때 잊은 말은 모두 만료됐다 |
 
 - **빈 호스트 복구(3절)와 함께 할 때:** A의 1번은 3절 1단계의 복구 PR이, 3번은 bootstrap.md 1절 사슬이 이미 했다. DB 복구를 확인한 뒤(4.1의 4단계) 봇을 재개하기 전에 A의 2번과 4번을 한다. A의 5번이 4.1의 재개 PR이다.
 - **올리브 장부를 새로 만드는 일([olive-ledger.md](olive-ledger.md))은 이 절 뒤에 한다.** 먼저 하면 올리브가 새 부탁을 받는 동안 봇을 다시 멈추게 된다.
