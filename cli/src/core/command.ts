@@ -441,6 +441,9 @@ export type OliveWorkerPod = { state: "ready"; name: string; uid: string; create
 export type OliveAccountMethod = "subscription" | "api_key";
 export type OliveAccountSeat = "orchestrator" | "diagnosis" | "isolated_reader" | "code_author" | "pr_review" | "memory_curator";
 export type OliveAccountRef = { account: string; method: OliveAccountMethod };
+// tokenExpiry는 구독 토큰의 만료다. null은 셀 대상이 아님(등록 밖, 꺼 둠, 구독이 아닌 방식), unknown은 감독이 발급 기록을 읽지 못했거나 아직 읽지 않음이다.
+// 칸이 없으면 만료일을 알려 주지 않는 감독의 답이다. null로 바꾸면 "대상 아님"과 섞인다.
+export type OliveTokenExpiry = { kind: "unknown" } | { kind: "known"; at: number };
 // registered가 거짓이면 등록에서 빠졌는데 장부에 남은 줄이다. waits는 그 계정에서 거절당해 관리자를 기다리는 역할이고 state가 none이어도 있을 수 있다.
 export type OliveAccountRow = OliveAccountRef & {
   registered: boolean;
@@ -451,6 +454,7 @@ export type OliveAccountRow = OliveAccountRef & {
   recheckAt: number | null;
   lastSuccessAt: number | null;
   waits: { seat: OliveAccountSeat; cause: "access_policy" | "subscription_billing"; since: number }[];
+  tokenExpiry?: OliveTokenExpiry | null;
 };
 // next는 지금 고르면 나올 후보다. 없으면 idle이 그 까닭이다. pick은 끝이 지나도 남아 있어 살아 있는지는 manual로 본다.
 // switching이 거짓이면 감독은 그 역할에 고른 계정을 적기만 하고 실행에는 쓰지 않는다.

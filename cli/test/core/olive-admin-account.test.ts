@@ -32,6 +32,34 @@ describe("계정 목록 파서(olive-accounts/v1·v2)", () => {
     expect(parseAccounts(line(docV2()))).toEqual({ ...rest, switching: null } as any);
   });
 
+  test("tokenExpiry: 세 값을 그대로 옮기고, 칸이 없는 답은 없는 채로 읽는다", () => {
+    for (const tokenExpiry of [null, { kind: "unknown" }, { kind: "known", at: 1829836000000 }]) {
+      expect(parseAccounts(line(docV2({ accounts: [{ ...ACCOUNT, tokenExpiry }] }))).accounts[0]!.tokenExpiry).toEqual(tokenExpiry as any);
+    }
+    expect(Object.hasOwn(parseAccounts(line(docV2())).accounts[0]!, "tokenExpiry")).toBe(false);
+  });
+
+  test("tokenExpiry의 꼴이 틀리거나 일부 줄에만 있으면 받지 않는다", () => {
+    const known = { kind: "known", at: 1829836000000 };
+    const bad: [string, unknown][] = [
+      ["글자", "unknown"],
+      ["배열", []],
+      ["불리언", false],
+      ["빈 객체", {}],
+      ["모르는 kind", { kind: "estimated", at: known.at }],
+      ["known에 at 없음", { kind: "known" }],
+      ["unknown에 at", { kind: "unknown", at: known.at }],
+      ["known의 at이 null", { kind: "known", at: null }],
+      ["known의 at이 글자", { kind: "known", at: "1829836000000" }],
+      ["known의 at이 0", { kind: "known", at: 0 }],
+      ["날짜로 바꿀 수 없는 at", { kind: "known", at: 8_640_000_000_000_001 }],
+      ["남는 칸", { ...known, issued: 1 }],
+    ];
+    for (const [why, tokenExpiry] of bad) expect(() => parseAccounts(line(docV2({ accounts: [{ ...ACCOUNT, tokenExpiry }] }))), why).toThrow(FIXED);
+    expect(() => parseAccounts(line(docV2({ accounts: [{ ...ACCOUNT, tokenExpiry: known }, { ...ACCOUNT, account: "claude-sub" }] }))), "일부 줄에만").toThrow(FIXED);
+    expect(() => parseAccounts(line(doc({ accounts: [{ ...ACCOUNT, tokenExpiry: known }] }))), "v1").toThrow(FIXED);
+  });
+
   test("판과 칸이 어긋난 답은 받지 않는다", () => {
     const { switching: _, ...noTop } = doc();
     const bad: [string, unknown][] = [
