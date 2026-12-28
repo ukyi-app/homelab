@@ -170,9 +170,9 @@ cluster:
       jobs: false
       frontDoor: false
     imageDigests:
-      olive: "sha256:483964bf9305ab45cd98f9144581057b4871701369e009644ccc1c62718ceae0"
-      body: "sha256:a8fd543dfa5ae53ba78f1269f6eee7f5b310b6e19503578683785232c368e868"
-      diagnosis: "sha256:9d5f1f4044aeba6a980b1b09a62255fb0b80eb8d5a2d1fb53e8cc95bd3361097"
+      olive: "sha256:3765dbbfa622de837e487a7303ecfa5dd30c4e694d57784dfb3e096472483d91"
+      body: "sha256:3a0a57d5f9cdfa7a665d7925268d7b06a90a1ccf9f10e028abb4b49597e0a612"
+      diagnosis: "sha256:74540cab571e19880009fe75e756966d500b41c6372b3b8907dd23334d80a952"
     profileRevisions:
       session: "session-29"
       diagnosis: "diagnosis-12"
