@@ -231,7 +231,9 @@ cluster:
   #   "purge"는 새로 담지 않고 남은 메모를 모두 지운다. "on"과 "purge"는 frontDoor나 test.frontDoor가 true일 때만 쓴다. 켜는 것은 관리자가 정한다. 켜고 끄는 차례는 docs/runbooks-public/olive-prod.md 12절이다.
   # memoSearch: 감독이 지난 진단을 찾는 도구를 받는다(같은 파일 memo.search). sessionTarget과 frontDoor가 true일 때만 켠다. memoKeep이 "on"이 아니면 진단의 때와 결과만 찾는다.
   # memoBodyTools: 본체에게 그 도구를 준다(같은 파일 memo.bodyTools). memoSearch가 true일 때만 켠다. memoSearch와 같은 PR에서 켜면 병합한 뒤 감독 로그의 linked를 본다(docs/runbooks-public/olive-prod.md 12.1).
-  #   셋의 틀린 값과 조합은 templates/cluster-check.yaml이 거절한다.
+  # memoRecallBodyTools: 앞의 진단을 자세히 묻는데 대화에 없으면 본체가 메모에서 먼저 찾는다(같은 파일 memo.recallBodyTools). memoBodyTools가 true이고 memoKeep이 "on"일 때만 켠다. 따옴표 없는 true·false만 받는다.
+  #   함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다. memoKeep 뒤에 켜고, 켜고 끌 때 세션 판도 올린다(docs/runbooks-public/olive-prod.md 12.1·12.2절).
+  #   이 메모 값들의 틀린 값과 조합은 templates/cluster-check.yaml이 거절한다.
   # knowledgeSearch: 그 도구로 병합된 지식 글도 찾는다(같은 파일 knowledge.search). memoSearch와 frontKnowledgeLookup이 true일 때만 켠다. 따옴표 없는 true·false만 받는다.
   #   함정: 떠 있는 봇이 그 조회를 켠 값으로 뜬 뒤에 켠다. ConfigMap만 바뀐 봇은 답하지 않는데 렌더와 CI는 보지 못한다. 차례는 docs/runbooks-public/olive-prod.md 12.3절이다.
   # knowledgeBodyTools: 본체에게 지식 글을 찾는 지시와 도구의 범위를 준다(같은 파일 knowledge.bodyTools). memoBodyTools와 knowledgeSearch가 true일 때만 켠다. 따옴표 없는 true·false만 받는다.
@@ -331,6 +333,7 @@ cluster:
     memoKeep: "off"
     memoSearch: true
     memoBodyTools: true
+    memoRecallBodyTools: false
     knowledgeSearch: false
     knowledgeBodyTools: false
     rememberBodyTools: false

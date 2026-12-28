@@ -678,11 +678,12 @@
     "memo": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["keep", "search", "bodyTools"],
+      "required": ["keep", "search", "bodyTools", "recallBodyTools"],
       "properties": {
         "keep": { "type": "string", "enum": ["off", "on", "purge"] },
         "search": { "type": "boolean" },
-        "bodyTools": { "type": "boolean" }
+        "bodyTools": { "type": "boolean" },
+        "recallBodyTools": { "type": "boolean" }
       }
     },
     "knowledge": {
