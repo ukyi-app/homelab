@@ -1415,7 +1415,7 @@ grep -E ' account_(registry|recording|switching) ' <<<"$logs"
 1. **이미지 [PR]:** `image.digest` 와 `session.body.image.digest` 를 두 기능이 든 olive 커밋의 빌드로 함께 올린다. **같은 PR에서 `session.profileRevision` 도 새 이름으로 올린다.** 빠뜨리면 CI의 `image revision` 이 막는다. 진단 이미지(`diagnosis.image.digest`)도 바꾸면 `diagnosis.profileRevision` 도 올린다. **CI는 이미지가 이 env와 인자를 읽는지 보지 않는다.** 옛 감독은 모르는 env를 말없이 지나치고, 옛 본체는 모르는 인자에 81로 끝나 세션이 서지 않는다. 위 경고가 이 단계에서 일어난다.
 2. **메모 보관 [PR]:** `memoKeep: "on"`. 감독 로그에 `memo_keeping` 이 `mode=on` 으로 있다. 진단이 끝나면 `memo_keep` 에 `outcome=kept` 가 나온다. **처음 켜면 지난 7일 안에 끝난 진단도 담긴다.**
 3. **감독의 찾기 [PR]:** `memoSearch: true`. 로그의 `search_memory_tool` 이 `linked=true memos=true` 다. `linked=false` 면 등록표의 세션 줄을 본다. `memos=false` 면 2번이 반영되지 않은 것이다. 2번과 한 PR에 넣어도 된다.
-4. **본체의 찾기 [PR]:** `memoBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 1번에서 올린 것과 다른 새 이름으로 **다시 올린다.** 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. **3번과 한 PR에 넣지 않는다.** 감독이 도구를 잇지 못한 채 켜면 본체가 찾을 수 있다고 말하고 늘 거절당한다. 그다음 지난 진단의 원인을 물어 "검증 안 된 메모"라고 밝힌 답을 받는다.
+4. **본체의 찾기 [PR]:** `memoBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 1번에서 올린 것과 다른 새 이름으로 **다시 올린다.** 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. **3번과 한 PR에 넣으면 대화는 한 번만 끊긴다.** 대신 감독이 도구를 잇지 못하면 본체가 찾을 수 있다고 말하고 늘 거절당한다. 병합한 직후 감독 로그가 `linked=true` 인지 보고, 아니면 3번과 4번의 값을 함께 끄고 세션 판을 또 올린다. 세션과 현관을 처음 켜는 클러스터에서는 나눈다. 그다음 지난 진단의 원인을 물어 "검증 안 된 메모"라고 밝힌 답을 받는다.
 
 ```bash
 kubectl config current-context
