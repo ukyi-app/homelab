@@ -352,7 +352,10 @@ describe("status", () => {
     const applied = await runCli(["olive", "status", "--apply", "--json"], world(supervisor({ stdout: report })));
     expect(applied.code).toBe(0);
     expect(execCalls(applied).map((c) => c.argv)).toEqual([applyExec]);
-    expect(applied.json.body.split("\n").slice(1, 3)).toEqual([TARGET, "감독: 살아 있음, 대기 2, 실행 1, 자동 진단 켜짐, 정지 none(세대 4), 접수 열림"]);
+    expect(applied.json.body.split("\n").slice(1, 3)).toEqual([TARGET, "감독: 살아 있음, 대기 2, 실행 1, 자동 진단 잠시 멈춤 없음, 정지 none(세대 4), 접수 열림"]);
+
+    const paused = await runCli(["olive", "status", "--apply", "--json"], world(supervisor({ stdout: report.replace('"diagnosis":"active"', '"diagnosis":"paused"') })));
+    expect(paused.json.body.split("\n")[2]).toBe("감독: 살아 있음, 대기 2, 실행 1, 자동 진단 잠시 멈춤 있음, 정지 none(세대 4), 접수 열림");
   });
 
   test("감독의 꺼짐·대조 실패·결과 미상을 서로 다른 말로 낸다", async () => {
