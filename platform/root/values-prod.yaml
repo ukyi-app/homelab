@@ -334,8 +334,8 @@ cluster:
     authorStopTokens: ""
     authorGitNotes: true
     reviewer: true
-    reviewerAssign: false
-    reviewerRunTokens: ""
+    reviewerAssign: true
+    reviewerRunTokens: 100000
     reviewerBodyTools: false
     pullReview: false
     pullReviewAssign: false
