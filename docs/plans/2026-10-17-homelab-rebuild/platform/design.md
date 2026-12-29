@@ -553,7 +553,7 @@ spec·design-prompt가 깔고 있던 전제와 다르게 가는 것이다. 각 �
 | Alertmanager Telegram 전송 확인은 로그가 아니라 `alertmanager_notifications_total{integration="telegram"}`. 자동 HTML escape 위에 이중 escape 금지. Argo CD notifications의 webhook 방식은 토큰을 DEBUG 로그로 유출했다 | TD:332-335, `platform/victoria-stack/prod/alertmanager-config/alertmanager.yml:45-48`, `platform/argocd/bootstrap-values.yaml:137-139` | 시나리오 16 검증 지표. Argo CD 알림은 notifications 대신 메트릭 경보로 |
 | busybox nc relay가 연결 없이 반환할 때 ping해 dead-man이 영구 초록이 됐다 | `platform/victoria-stack/prod/deadmanswitch-relay.yaml:9-16`, TD:305-309 | Watchdog을 healthchecks로 직접(미검증), 안 되면 relay에 그 가드 |
 | Grafana 플러그인 런타임 다운로드가 emptyDir sizeLimit을 넘기면 부팅·축출 루프 | TD:605-628 | 런타임 다운로드(preinstall)는 끄고, 필요한 플러그인 하나(VictoriaLogs 데이터소스)만 init 컨테이너가 버전·sha256 고정으로 PVC에 받는다(T08b) |
-| ipBlock에 pod CIDR을 넣으면 기본 거부가 무력화된다. kube-router는 새 파드 규칙을 수 초 늦게 설치한다. apiserver egress는 노드 서브넷:6443이어야 하고, 반대로 NetworkPolicy는 노드 로컬(INPUT) 경로를 막지 못한다 | TD:252-274 | 차트 정책에 pod CIDR 금지. 격리 공간은 파드 netns 방화벽(C.8) |
+| ipBlock에 pod CIDR을 넣으면 기본 거부가 무력화된다. kube-router는 새 파드 규칙을 수 초 늦게 설치한다. apiserver egress는 노드 서브넷:6443이어야 하고, 반대로 NetworkPolicy는 노드 로컬(INPUT) 경로를 막지 못한다. **지금 k3s에서는 다르다:** kube-router가 INPUT도 검사해, 규칙이 걸린 파드는 허용이 없으면 노드의 6443·10250·22에 닿지 못한다(실측 2026-10-30 봇 파드, 2026-12-29 시험 클러스터 v1.36.7+k3s1의 올리브 실행기) | TD:252-274 | 차트 정책에 pod CIDR 금지. 격리 공간은 파드 netns 방화벽(C.8) |
 | PSA baseline도 hostPath·hostPID를 금지해 node-exporter·vector는 privileged ns가 필요하다 | TD:236-239 | `observability` ns privileged, 앱 ns restricted |
 
 **E5 CI/CD (GitHub)**
@@ -1275,7 +1275,7 @@ migration:
   command: ["./migrate", "up"]
 ```
 
-- **tailnet 차단:** 파드가 tailnet 주소로 보낸 패킷은 노드의 `tailscale0`으로 나가며 출발 주소가 호스트의 Tailscale 주소로 바뀐다(U28, 2026-10-20 확인). D-11 (c)(2026-10-20)로 호스트 → 운영자 기기 길은 Tailscale에서 막히지만, `tag:host`가 닿는 tailnet 대상(내부 UI 프록시)은 남고 ACL 실수 한 번이면 다시 열린다(C.3.5, F D-11). 그래서 위 except가 tailnet 대역을 사설 대역과 함께 명시해 뺀다. NetworkPolicy는 파드에서 나가는(FORWARD) 경로의 목적지로 평가되므로 이 대역을 막는다. 노드 자신의 주소로 가는 노드 로컬(INPUT) 경로는 못 막는다(TD:270-274, B.8 E4). **확인:** 시나리오 1에서 앱 라벨을 단 시험 파드로 운영자 기기의 tailnet 주소 연결이 실패하는지 본다.
+- **tailnet 차단:** 파드가 tailnet 주소로 보낸 패킷은 노드의 `tailscale0`으로 나가며 출발 주소가 호스트의 Tailscale 주소로 바뀐다(U28, 2026-10-20 확인). D-11 (c)(2026-10-20)로 호스트 → 운영자 기기 길은 Tailscale에서 막히지만, `tag:host`가 닿는 tailnet 대상(내부 UI 프록시)은 남고 ACL 실수 한 번이면 다시 열린다(C.3.5, F D-11). 그래서 위 except가 tailnet 대역을 사설 대역과 함께 명시해 뺀다. NetworkPolicy는 파드에서 나가는(FORWARD) 경로의 목적지로 평가되므로 이 대역을 막는다. 노드 자신의 주소로 가는 노드 로컬(INPUT) 경로는 옛 클러스터에서 못 막았고(TD:270-274), 지금 k3s에서는 규칙이 걸린 뒤 막힌다(B.8 E4). **확인:** 시나리오 1에서 앱 라벨을 단 시험 파드로 운영자 기기의 tailnet 주소 연결이 실패하는지 본다.
 
 #### C.4.6 검사 범위
 
