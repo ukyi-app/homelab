@@ -267,6 +267,8 @@ for e in review_tools pull_review_tools worker_executors; do grep " $e " <<<"$lo
 
 **할 것:** 자체 리뷰는 `cluster.olive.reviewerBodyTools: true`, 공개 PR 리뷰는 `cluster.olive.pullReviewBodyTools: true` 로 바꾸고 세션 판을 올린다(2.4와 같다). `authorBodyTools` 는 `true` 그대로다. **3.3과 한 PR에 넣지 않는다.** `reviewerBodyTools` 를 켜면 이때부터 초안 PR도 부탁할 수 있다.
 
+**경고: 올라간 PR은 닫을 수만 있고, 그 브랜치(`bot/change/…`)는 관리자도 화면에서 지우거나 고치지 못한다.** 대상 저장소의 `bot-branches` 규칙이 쓰기 App 말고는 모두 막고(`infra/github/rulesets.tf`), 봇에는 브랜치를 지우는 기능이 없다. 남겨 두어도 배포되지 않는다. 지울지와 지우는 방법은 켜기 전에 관리자가 정한다. 규칙을 잠깐 끄고 지우지 않는다.
+
 **바로 볼 것:** 2.4의 명령에서 인자를 보고, 실제로 하나씩 부탁해 본다.
 
 - **자체 리뷰:** `65532` 바로 뒤의 인자가 `publish` 다. **시험 저장소의 작은 변경 하나를 PR로 올려 달라고 부탁해 리뷰 결과가 실제로 왔다.** PR을 부탁하지 않은 변경은 본체가 리뷰에 맡기지 않는다. 리뷰가 통과하면 초안 PR이 생길 수 있다.
@@ -286,7 +288,7 @@ for e in review_tools pull_review_tools worker_executors; do grep " $e " <<<"$lo
 
 1. **봇:** `frontPublication` 과 `frontApproval` 이 켜져 있고 떠 있는 봇이 그 값으로 떴다(olive-prod.md 9절 켜기 3번). 카드가 꺼져 있으면 렌더가 멈춘다. **게시가 꺼진 것은 렌더가 막지 않는다.** 그때는 카드도 PR도 없다. 봇 정책의 `deniedPaths` 에 이 파일들이 있으면 카드 없이 거절된다.
 2. **네 이미지 [PR]:** 작성, 리뷰, 감독, 본체를 olive #314가 든 같은 커밋으로 올린다(2.1, 3.2의 이미지 PR). 세션 판도 2.1처럼 함께 올린다. 스위치는 꺼 둔다. 작성과 리뷰의 파드가 새 digest로 떴는지까지 본다.
-3. **스위치는 마지막 [PR]:** `authorCardPaths: true` 만 바꾼다. 감독이 다시 뜬다. 병합 직전에 [직전 확인](#감독을-다시-띄우기-직전에)을 한다.
+3. **스위치는 마지막 [PR]:** `authorCardPaths: true` 만 바꾼다. 감독이 다시 뜬다. 네 이미지가 이미 떠 있고 본체의 도구(3.4)가 아직 꺼져 있으면, 배정(3.3)과 봇의 게시·카드, 이 값을 한 PR로 묶어 감독을 한 번만 띄울 수 있다. 봇은 저절로 뜨지 않으니 반영 뒤 손으로 띄운다. 병합 직전에 [직전 확인](#감독을-다시-띄우기-직전에)을 한다.
 
 ```bash
 for t in author reviewer; do kubectl -n "olive-$t" get pods -o jsonpath='{range .items[*]}{.metadata.name}{range .spec.containers[*]} {.name}={.image}{end}{"\n"}{end}'; done
