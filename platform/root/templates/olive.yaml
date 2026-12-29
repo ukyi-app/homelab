@@ -47,7 +47,7 @@ authorBodyTools와 같은 까닭으로 나눈다.
 리뷰(cluster.olive.reviewer → reviewer.enabled)의 스위치는 모두 그 실행기를 켠 클러스터에서만 읽고 읽기와 같은 까닭으로 나눈다. 자체 리뷰는 배정(reviewerAssign → assign,
 예산 reviewerRunTokens → limits.runTokens)과 본체(reviewerBodyTools → bodyTools)이고, 공개 PR 리뷰는 실행기의 프로필(pullReview → pulls.enabled), 배정(pullReviewAssign →
 pulls.assign, 예산 pullReviewRunTokens → pulls.limits.runTokens), 본체(pullReviewBodyTools → pulls.bodyTools)다. 전제는 templates/cluster-check.yaml이 본다.
-진단 메모와 지난 일 찾기(cluster.olive.memoKeep·memoSearch·memoBodyTools → memo.keep·search·bodyTools)는 켠 것만 넘긴다. 진단을 끈 뒤에도 메모를 지울 수 있게 진단의 켜짐과 따로 읽는다.
+진단 메모와 지난 일 찾기(cluster.olive.memoKeep·memoSearch·memoBodyTools·memoRecallBodyTools → memo.keep·search·bodyTools·recallBodyTools)는 켠 것만 넘긴다. 진단을 끈 뒤에도 메모를 지울 수 있게 진단의 켜짐과 따로 읽는다.
 지식 글 찾기(cluster.olive.knowledgeSearch·knowledgeBodyTools → knowledge.search·bodyTools)도 켠 것만 넘긴다. 켤 때 감독이 먼저라 나눈다. 전제는 templates/cluster-check.yaml이 본다.
 본체의 "기억해 둬" 안내(cluster.olive.rememberBodyTools → remember.bodyTools)도 켠 것만 넘긴다. 봇의 스위치(frontRemember)만 급히 끌 수 있게 나눈다. 전제는 templates/cluster-check.yaml이 본다.
 시작 알림의 목적(cluster.olive.replyStartSend·replyStartBody → replyStart.send·body)도 켠 것만 넘긴다. 감독만 먼저 끌 수 있게 나눈다.
@@ -246,7 +246,7 @@ spec:
           {{- end }}
         {{- end }}
         {{- $memoKeep := $olive.memoKeep | default "off" }}
-        {{- if or (ne $memoKeep "off") $olive.memoSearch $olive.memoBodyTools }}
+        {{- if or (ne $memoKeep "off") $olive.memoSearch $olive.memoBodyTools $olive.memoRecallBodyTools }}
         memo:
           {{- if ne $memoKeep "off" }}
           keep: {{ $memoKeep | quote }}
@@ -256,6 +256,9 @@ spec:
           {{- end }}
           {{- if $olive.memoBodyTools }}
           bodyTools: true
+          {{- end }}
+          {{- if $olive.memoRecallBodyTools }}
+          recallBodyTools: true
           {{- end }}
         {{- end }}
         {{- if or $olive.knowledgeSearch $olive.knowledgeBodyTools }}

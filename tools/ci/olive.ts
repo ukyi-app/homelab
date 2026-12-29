@@ -2277,6 +2277,7 @@ function clusterWiringTests(base: OliveInput): string[] {
     ["pullReviewBodyTools", { cluster: { olive: { pullReviewBodyTools: "false" } } }],
     ["memoSearch", { cluster: { olive: { memoSearch: "false" } } }],
     ["memoBodyTools", { cluster: { olive: { memoBodyTools: "false" } } }],
+    ["memoRecallBodyTools", { cluster: { olive: { memoRecallBodyTools: "false" } } }],
     ["knowledgeSearch", { cluster: { olive: { knowledgeSearch: "false" } } }],
     ["knowledgeBodyTools", { cluster: { olive: { knowledgeBodyTools: "false" } } }],
     ["rememberBodyTools", { cluster: { olive: { rememberBodyTools: "false" } } }],
@@ -3144,6 +3145,8 @@ const OLIVE_SWITCHES: Record<string, { off: unknown; needs: string[] }> = {
   memoKeep: { off: "off", needs: ["diagnosis", "sessionTarget", "frontDoor"] },
   memoSearch: { off: false, needs: ["sessionTarget", "frontDoor"] },
   memoBodyTools: { off: false, needs: ["memoSearch"] },
+  // memoKeep이 "purge"여도 멈춘다. 이 표는 끔("off")만 보므로 그 짝은 memoTests가 본다.
+  memoRecallBodyTools: { off: false, needs: ["memoBodyTools", "memoKeep"] },
   knowledgeSearch: { off: false, needs: ["memoSearch", "frontKnowledgeLookup"] },
   frontRemember: { off: false, needs: ["knowledgeSearch"] },
   knowledgeBodyTools: { off: false, needs: ["memoBodyTools", "knowledgeSearch"] },
@@ -3220,6 +3223,7 @@ export function oliveAllOn(c: string): Record<string, unknown> {
     memoKeep: "on",
     memoSearch: true,
     memoBodyTools: true,
+    memoRecallBodyTools: true,
     knowledgeSearch: true,
     knowledgeBodyTools: true,
     frontRemember: true,
@@ -4785,8 +4789,8 @@ export function checkSessionPod(
     if (!same(mountAt(control, SESSION_HC_MOUNT.volume), [SESSION_HC_MOUNT.dir])) push(cw(control), `${SESSION_HC_MOUNT.volume}이 ${SESSION_HC_MOUNT.dir}에 붙지 않았다(${show(mountAt(control, SESSION_HC_MOUNT.volume))})`);
     if (!same(mountAt(body, SESSION_CLAUDE_MOUNT.volume), [SESSION_CLAUDE_MOUNT.dir])) push(cw(body), `${SESSION_CLAUDE_MOUNT.volume}이 ${SESSION_CLAUDE_MOUNT.dir}에 붙지 않았다(${show(mountAt(body, SESSION_CLAUDE_MOUNT.volume))})`);
     const changes = get("reviewer.bodyTools") === true ? ["publish"] : get("author.bodyTools") === true ? ["author"] : [];
-    const wantBodyCommand = [get("session.body.initPath"), "/run/olive/relay", "/b", SESSION_CLAUDE_MOUNT.bin, String(SESSION_CONTROL_UID), ...changes, ...(get("reader.bodyTools") === true ? ["reading"] : []), ...(get("reviewer.pulls.bodyTools") === true ? ["pull-review"] : []), ...(get("memo.bodyTools") === true ? ["search-memory"] : []), ...(get("knowledge.bodyTools") === true ? ["knowledge"] : []), ...(get("replyStart.body") === true ? ["reply-start"] : []), ...(get("remember.bodyTools") === true ? ["remember"] : [])];
-    if (!same(body.command, wantBodyCommand)) push(cw(body), `본체 command(${show(body.command)})가 ${show(wantBodyCommand)}와 다르다. 셋째 인자는 fetch가 대조한 Claude 실행 파일이고, 그 뒤의 author는 본체의 변경 도구(author.bodyTools)를, 그 자리의 publish는 리뷰와 초안 PR까지(reviewer.bodyTools)를, reading은 읽기 도구(reader.bodyTools)를, pull-review는 공개 PR 리뷰의 도구(reviewer.pulls.bodyTools)를, search-memory는 지난 일 찾기(memo.bodyTools)를, knowledge는 지식 글 찾기(knowledge.bodyTools)를, reply-start는 시작 알림의 목적(replyStart.body)을, 맨 끝의 remember는 기억해 달라는 말의 안내(remember.bodyTools)를 켠 렌더에만 있다`);
+    const wantBodyCommand = [get("session.body.initPath"), "/run/olive/relay", "/b", SESSION_CLAUDE_MOUNT.bin, String(SESSION_CONTROL_UID), ...changes, ...(get("reader.bodyTools") === true ? ["reading"] : []), ...(get("reviewer.pulls.bodyTools") === true ? ["pull-review"] : []), ...(get("memo.bodyTools") === true ? ["search-memory"] : []), ...(get("memo.recallBodyTools") === true ? ["memos"] : []), ...(get("knowledge.bodyTools") === true ? ["knowledge"] : []), ...(get("replyStart.body") === true ? ["reply-start"] : []), ...(get("remember.bodyTools") === true ? ["remember"] : [])];
+    if (!same(body.command, wantBodyCommand)) push(cw(body), `본체 command(${show(body.command)})가 ${show(wantBodyCommand)}와 다르다. 셋째 인자는 fetch가 대조한 Claude 실행 파일이고, 그 뒤의 author는 본체의 변경 도구(author.bodyTools)를, 그 자리의 publish는 리뷰와 초안 PR까지(reviewer.bodyTools)를, reading은 읽기 도구(reader.bodyTools)를, pull-review는 공개 PR 리뷰의 도구(reviewer.pulls.bodyTools)를, search-memory는 지난 일 찾기(memo.bodyTools)를, memos는 앞의 진단을 메모에서 먼저 찾기(memo.recallBodyTools)를, knowledge는 지식 글 찾기(knowledge.bodyTools)를, reply-start는 시작 알림의 목적(replyStart.body)을, 맨 끝의 remember는 기억해 달라는 말의 안내(remember.bodyTools)를 켠 렌더에만 있다`);
     if (body.args !== undefined) push(cw(body), `본체 args(${show(body.args)})를 두지 않는다. 본체 init의 인자는 command가 다 준다`);
     // 감독 공개 키: 제어의 OLIVE_TRUST_DIR에 붙은 ConfigMap 볼륨을 따라가 그 폴더의 supervisor-signing.pub이 값 supervisor.signingKey.publicKeyPem인지 본다.
     const supKey = get?.("supervisor.signingKey.publicKeyPem");
@@ -6900,9 +6904,10 @@ const BODY_COMMAND = ["/opt/olive/olive-body-init", "/run/olive/relay", "/b", "/
 function memoTests(base: OliveInput): string[] {
   const bad: string[] = [];
   const defaults = getPath(readValues(`${OLIVE_CHART}/values.yaml`), "memo");
-  if (!same(defaults, { keep: "off", search: false, bodyTools: false })) bad.push(`차트 기본값 memo가 모두 끔이 아니다(${show(defaults)}). 올리브를 켠 모든 클러스터가 켜진다`);
+  if (!same(defaults, { keep: "off", search: false, bodyTools: false, recallBodyTools: false })) bad.push(`차트 기본값 memo가 모두 끔이 아니다(${show(defaults)}). 올리브를 켠 모든 클러스터가 켜진다`);
   const dir = tempDir("olive-memo");
-  for (const [name, overlay, match] of [
+  const search = { session: { bodyPort: "on", supervisorTarget: true }, memo: { search: true, bodyTools: true, recallBodyTools: true } };
+  for (const [name, overlay, match, ci = ["diagnosis"]] of [
     ["keep-no-diagnosis", { diagnosis: { enabled: false }, memo: { keep: "on" } }, "memo.keep on needs diagnosis.enabled"],
     ["keep-no-session", { memo: { keep: "on" } }, "memo.keep on needs session.supervisorTarget"],
     ["purge-no-front-door", { diagnosis: { enabled: false }, memo: { keep: "purge" } }, "memo.keep purge needs frontDoor.live or supervisor.test.frontDoor"],
@@ -6910,10 +6915,14 @@ function memoTests(base: OliveInput): string[] {
     ["keep-unknown", { memo: { keep: "yes" } }, "/memo/keep"],
     ["search-no-session", { memo: { search: true } }, "memo.search needs session.supervisorTarget and frontDoor.live"],
     ["body-no-search", { memo: { bodyTools: true } }, "memo.bodyTools needs memo.search"],
-  ] as [string, unknown, string][]) {
+    ["recall-no-keep", search, "memo.recallBodyTools needs memo.bodyTools and memo.keep on (got true, off)", ["session", "front-door"]],
+    ["recall-purge", mergeValues(search, { memo: { keep: "purge" } }), "memo.recallBodyTools needs memo.bodyTools and memo.keep on (got true, purge)", ["session", "front-door"]],
+    ["recall-no-body", mergeValues(search, { memo: { keep: "on", bodyTools: false } }), "memo.recallBodyTools needs memo.bodyTools and memo.keep on (got false, on)", ["diagnosis", "session", "front-door"]],
+    ["recall-quoted", { memo: { recallBodyTools: "on" } }, "/memo/recallBodyTools"],
+  ] as [string, unknown, string, string[]?][]) {
     const f = join(dir, `${name}.json`);
     writeFileSync(f, JSON.stringify(overlay));
-    const r = helmTemplate("olive", OLIVE_CHART, "olive-control", [`${OLIVE_CHART}/ci/diagnosis.yaml`, f]);
+    const r = helmTemplate("olive", OLIVE_CHART, "olive-control", [...ci.map((x) => `${OLIVE_CHART}/ci/${x}.yaml`), f]);
     if (r.ok || !r.out.includes(match)) bad.push(`${name}: 차트 렌더가 "${match}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 400)}`);
   }
 
@@ -6932,6 +6941,8 @@ function memoTests(base: OliveInput): string[] {
       ["search-no-session", { ...oliveOff("sessionTarget"), memoSearch: true }, "cluster.olive.memoSearch는 cluster.olive.sessionTarget·frontDoor가 모두 true일 때만 켠다(지금 false, true)"],
       ["search-no-front-door", { ...oliveOff("frontDoor"), memoSearch: true }, "cluster.olive.memoSearch는 cluster.olive.sessionTarget·frontDoor가 모두 true일 때만 켠다(지금 true, false)"],
       ["body-no-search", { memoSearch: false }, "cluster.olive.memoBodyTools는 cluster.olive.memoSearch가 true일 때만 켠다"],
+      // 메모를 끄거나 지우는 PR이 이 값에 걸렸을 때, 함께 끌 값을 오류 글이 말해 주는지까지 본다.
+      ...([["recall-no-keep", { memoKeep: "off" }, "true, off"], ["recall-purge", { memoKeep: "purge" }, "true, purge"], ["recall-no-body", { memoBodyTools: false }, "false, on"]] as const).map(([name, olive, now]) => [name, olive, `cluster.olive.memoRecallBodyTools는 cluster.olive.memoBodyTools가 true이고 memoKeep이 "on"일 때만 켠다(지금 ${now}). 앞의 것이 꺼지면 본체가 81로 끝나 세션이 서지 않고, 뒤의 것이 "on"이 아니면 본체가 메모를 찾을 때마다 거절당한다. 그 값을 바꾸려면 memoRecallBodyTools도 함께 끄고 세션 판을 올린다`]),
     ] as [string, Record<string, unknown>, string][]) {
       const f = join(dir, `root-${c}-${name}.json`);
       writeFileSync(f, JSON.stringify({ cluster: { olive: mergeValues(all, olive) } }));
@@ -6944,7 +6955,10 @@ function memoTests(base: OliveInput): string[] {
       ...(c === "vm" ? [["실제 현관과 진단을 끄고 시험 현관 대역으로 purge만", ["diagnosis", "frontDoor"], { workerExecutors: false, test: { jobs: true, frontDoor: true }, memoKeep: "purge" }, command, { OLIVE_MEMO_KEEP: "purge" }]] : []),
       ["보관만", ["author", "reader", "memoSearch"], {}, command, { OLIVE_MEMO_KEEP: "on" }],
       ["보관 없이 감독의 찾기만", ["author", "reader", "memoKeep", "memoBodyTools"], {}, command, { OLIVE_SEARCH_MEMORY: "on" }],
-      ["다른 본체 도구와 함께 모두", [], {}, [...command, "publish", "reading", "pull-review", "search-memory"], { OLIVE_MEMO_KEEP: "on", OLIVE_SEARCH_MEMORY: "on" }],
+      // 켜는 차례에서 보관이 본체의 인자 memos보다 먼저이고, 끄는 차례에서는 그 인자를 뺀 뒤에 지운다. 두 단계 모두 지난 일 찾기는 켜 둘 수 있다.
+      ["본체의 인자 memos만 빼고", ["author", "reader", "memoRecallBodyTools"], {}, [...command, "search-memory"], { OLIVE_MEMO_KEEP: "on", OLIVE_SEARCH_MEMORY: "on" }],
+      ["찾기를 켠 채 purge를", ["author", "reader", "memoKeep"], { memoKeep: "purge" }, [...command, "search-memory"], { OLIVE_MEMO_KEEP: "purge", OLIVE_SEARCH_MEMORY: "on" }],
+      ["다른 본체 도구와 함께 모두", [], {}, [...command, "publish", "reading", "pull-review", "search-memory", "memos"], { OLIVE_MEMO_KEEP: "on", OLIVE_SEARCH_MEMORY: "on" }],
     ] as [string, string[], Record<string, unknown>, string[], Record<string, string>][]) {
       const label = `${c}에서 진단 메모를 ${name} 켠 root 렌더`;
       const got = bodyAndSupervisor(base, c, { ...mergeValues(all, oliveOff(...off)), ...over });
@@ -6995,7 +7009,7 @@ function replyStartTests(base: OliveInput): string[] {
       ["감독만", [...plain, "replyStartBody"], BODY_COMMAND, "on"],
       ["본체만", [...plain, "replyStartSend"], [...BODY_COMMAND, "reply-start"], undefined],
       ["현관 없이 본체만", [...plain, "frontDoor"], [...BODY_COMMAND, "reply-start"], undefined],
-      ["다른 본체 도구와 함께 모두", [], [...BODY_COMMAND, "publish", "reading", "pull-review", "search-memory", "knowledge", "reply-start", "remember"], "on"],
+      ["다른 본체 도구와 함께 모두", [], [...BODY_COMMAND, "publish", "reading", "pull-review", "search-memory", "memos", "knowledge", "reply-start", "remember"], "on"],
     ] as [string, string[], string[], string | undefined][]) {
       const label = `${c}에서 시작 알림의 목적을 ${name} 켠 root 렌더`;
       const got = bodyAndSupervisor(base, c, mergeValues(all, oliveOff(...off)));
@@ -7088,7 +7102,8 @@ function knowledgeTests(base: OliveInput): string[] {
   }
   for (const c of clusterNames()) {
     // 본체의 지식 글 찾기와 "기억해 둬" 스위치 둘은 이 값에 기댄다. 켜 두면 이 값만 끈 렌더에서 본체 command도 함께 바뀐다. 본체의 것은 아래에서 따로 켜고, 뒤의 둘은 rememberTests가 본다.
-    const all = mergeValues(oliveAllOn(c), oliveOff("frontRemember", "knowledgeBodyTools"));
+    // 인자 memos는 뺀다. 그것 없이 knowledge가 search-memory 바로 뒤에 오는 차례를 여기서 보고, 함께 켠 차례는 replyStartTests와 rememberTests가 본다.
+    const all = mergeValues(oliveAllOn(c), oliveOff("frontRemember", "knowledgeBodyTools", "memoRecallBodyTools"));
     // 급히 끄는 PR이 이 값에 걸렸을 때, 함께 끌 값을 오류 글이 말해 주는지까지 본다.
     for (const [name, off, now] of [
       ["지난 일 찾기를 끔", "memoSearch", "false, true"],
@@ -7174,7 +7189,7 @@ function rememberTests(base: OliveInput): string[] {
       const v = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, f]);
       if (v.ok || !want.every((m) => v.out.includes(m))) bad.push(`${c} ${name}: root 렌더가 ${show(want)}로 멈추지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
     }
-    const tools = [...BODY_COMMAND, "publish", "reading", "pull-review", "search-memory", "knowledge", "reply-start"];
+    const tools = [...BODY_COMMAND, "publish", "reading", "pull-review", "search-memory", "memos", "knowledge", "reply-start"];
     const full = (d: Doc) => JSON.stringify(sortKeys({ origin: d.origin, ns: d.ns ?? null, obj: d.obj }));
     let on: Doc[] | undefined;
     for (const [name, off, wantBot, wantCommand, wantChanged] of [

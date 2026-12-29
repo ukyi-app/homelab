@@ -1685,6 +1685,20 @@ true
 {{- end }}
 
 {{/*
+본체 init의 인자 memos(values.yaml memo.recallBodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독 템플릿도 부르는 까닭은 olive.author.bodyTools와 같다.
+본체는 지난 일 찾기의 인자 없이 받으면 81로 끝난다. 감독이 메모를 보관하지 않으면(keep이 "off"나 "purge") 본체가 메모를 찾을 때마다 거절당한다. 보관만 켠 것은 멈추지 않는다. 켜는
+차례의 가운데 단계가 그 모양이다.
+*/}}
+{{- define "olive.memo.recallBodyTools" -}}
+{{- if .Values.memo.recallBodyTools -}}
+{{- if not (and .Values.memo.bodyTools (eq .Values.memo.keep "on")) -}}
+{{- fail (printf "memo.recallBodyTools needs memo.bodyTools and memo.keep on (got %v, %s): the body init exits 81 without the first, and every memo search is refused without the second. Turn memo.recallBodyTools off together with either one" .Values.memo.bodyTools .Values.memo.keep) -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
 본체 init의 인자 knowledge(values.yaml knowledge.bodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독 템플릿도 부르는 까닭은 olive.author.bodyTools와 같다.
 본체는 지난 일 찾기의 인자 없이 받으면 81로 끝난다. 감독의 지식 글 찾기가 꺼져 있으면 본체가 찾을 때마다 거절당한다. 감독만 켠 것(knowledge.search)은 멈추지 않는다. 켜는 차례의 가운데
 단계가 그 모양이다.

@@ -34,6 +34,7 @@ olive-supervisor-env의 표, 값은 olive-ledger-copy). 진단 env 일곱(OLIVE_
 {{- $_ := include "olive.reviewer.bodyTools" . }}
 {{- $_ := include "olive.reviewer.pullsBodyTools" . }}
 {{- $_ := include "olive.memo.bodyTools" . }}
+{{- $_ := include "olive.memo.recallBodyTools" . }}
 {{- $_ := include "olive.knowledge.bodyTools" . }}
 {{- $_ := include "olive.replyStart.body" . }}
 {{- $_ := include "olive.remember.bodyTools" . }}

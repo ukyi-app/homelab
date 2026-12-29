@@ -448,6 +448,17 @@ digest와 판의 꼴은 값을 받는 차트의 values.schema.json이 본다. */
 {{- if and $memoBodyTools (not $memoSearch) }}
 {{- fail "cluster.olive.memoBodyTools는 cluster.olive.memoSearch가 true일 때만 켠다. 본체만 켜면 지난 일을 찾을 수 있다고 말하고 늘 거절당한다" }}
 {{- end }}
+{{- /* 앞의 진단을 메모에서 먼저 찾는 본체. templates/olive.yaml이 참·거짓으로만 읽어 bool만 받는다.
+  - 본체의 찾기(memoBodyTools)가 켜져 있고 감독이 메모를 보관할 때(memoKeep "on")만 켠다. 본체 init은 앞의 인자 없이 받으면 81로 끝나고, 보관하지 않는 감독은 메모를 찾을 때마다 거절한다.
+    "purge"도 보관하지 않는 것이다.
+  - 보관만 켠 것은 받는다. 켤 때 감독이 먼저다. */}}
+{{- $memoRecallBodyTools := dig "olive" "memoRecallBodyTools" false $cluster }}
+{{- if not (kindIs "bool" $memoRecallBodyTools) }}
+{{- fail (printf "cluster.olive.memoRecallBodyTools는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $memoRecallBodyTools (kindOf $memoRecallBodyTools)) }}
+{{- end }}
+{{- if and $memoRecallBodyTools (not (and $memoBodyTools (eq $memoKeep "on"))) }}
+{{- fail (printf "cluster.olive.memoRecallBodyTools는 cluster.olive.memoBodyTools가 true이고 memoKeep이 \"on\"일 때만 켠다(지금 %v, %s). 앞의 것이 꺼지면 본체가 81로 끝나 세션이 서지 않고, 뒤의 것이 \"on\"이 아니면 본체가 메모를 찾을 때마다 거절당한다. 그 값을 바꾸려면 memoRecallBodyTools도 함께 끄고 세션 판을 올린다" $memoBodyTools $memoKeep) }}
+{{- end }}
 {{- /* 감독의 지식 글 찾기. templates/olive.yaml이 참·거짓으로만 읽어 bool만 받는다.
   - 지난 일 찾기와 봇의 지식 글 조회가 켜져 있을 때만 켠다. 감독은 지난 일 찾기 없이 켜면 91로 끝나고, 봇의 조회가 꺼져 있으면 물을 때마다 읽지 못했다고 답한다.
     현관과 세션 대상은 그 둘이 기대므로 위의 검사가 본다. 봇의 조회만 켠 것은 받는다. 켤 때 봇이 먼저다. */}}
