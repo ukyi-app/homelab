@@ -1638,7 +1638,7 @@ tests:
               namespace: app-homelab-bot
               words: "1"
             exp_annotations:
-              summary: '봇이 09:11 무렵에 받지 못한 말이 있으니 다시 보내 주세요'
+              summary: '봇이 09:11 무렵까지 받지 못한 말이 있으니 다시 보내 주세요'
               description: 이미 처리됐을 수도 있으니 반응도 답도 없는 말만 다시 보내 주세요. 자세한 것은 런북 15절에 있습니다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 190m
@@ -1650,7 +1650,7 @@ tests:
               namespace: app-homelab-bot
               words: "1"
             exp_annotations:
-              summary: '봇이 09:11 무렵에 받지 못한 말이 있으니 다시 보내 주세요'
+              summary: '봇이 09:11 무렵까지 받지 못한 말이 있으니 다시 보내 주세요'
               description: 이미 처리됐을 수도 있으니 반응도 답도 없는 말만 다시 보내 주세요. 자세한 것은 런북 15절에 있습니다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 192m
@@ -1674,7 +1674,7 @@ tests:
               namespace: app-homelab-bot
               words: "1"
             exp_annotations:
-              summary: '봇이 09:11 무렵에 받지 못한 말이 있으니 다시 보내 주세요'
+              summary: '봇이 09:11 무렵까지 받지 못한 말이 있으니 다시 보내 주세요'
               description: 이미 처리됐을 수도 있으니 반응도 답도 없는 말만 다시 보내 주세요. 자세한 것은 런북 15절에 있습니다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 12m
@@ -1686,7 +1686,7 @@ tests:
               namespace: app-homelab-bot
               words: "1"
             exp_annotations:
-              summary: '봇이 09:11 무렵에 받지 못한 말이 있으니 다시 보내 주세요'
+              summary: '봇이 09:11 무렵까지 받지 못한 말이 있으니 다시 보내 주세요'
               description: 이미 처리됐을 수도 있으니 반응도 답도 없는 말만 다시 보내 주세요. 자세한 것은 런북 15절에 있습니다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 190m
@@ -1698,7 +1698,7 @@ tests:
               namespace: app-homelab-bot
               words: "1"
             exp_annotations:
-              summary: '봇이 09:11 무렵에 받지 못한 말이 있으니 다시 보내 주세요'
+              summary: '봇이 09:11 무렵까지 받지 못한 말이 있으니 다시 보내 주세요'
               description: 이미 처리됐을 수도 있으니 반응도 답도 없는 말만 다시 보내 주세요. 자세한 것은 런북 15절에 있습니다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 192m
@@ -1722,7 +1722,7 @@ tests:
               namespace: app-homelab-bot
               words: "1"
             exp_annotations:
-              summary: '봇이 09:11 무렵에 받지 못한 말이 있으니 다시 보내 주세요'
+              summary: '봇이 09:11 무렵까지 받지 못한 말이 있으니 다시 보내 주세요'
               description: 이미 처리됐을 수도 있으니 반응도 답도 없는 말만 다시 보내 주세요. 자세한 것은 런북 15절에 있습니다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 21m
@@ -1734,7 +1734,7 @@ tests:
               namespace: app-homelab-bot
               words: "2"
             exp_annotations:
-              summary: '봇이 09:21 무렵에 받지 못한 말이 있으니 다시 보내 주세요'
+              summary: '봇이 09:21 무렵까지 받지 못한 말이 있으니 다시 보내 주세요'
               description: 이미 처리됐을 수도 있으니 반응도 답도 없는 말만 다시 보내 주세요. 자세한 것은 런북 15절에 있습니다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 31m
@@ -1746,7 +1746,7 @@ tests:
               namespace: app-homelab-bot
               words: "2"
             exp_annotations:
-              summary: '봇이 09:21 무렵에 받지 못한 말이 있으니 다시 보내 주세요'
+              summary: '봇이 09:21 무렵까지 받지 못한 말이 있으니 다시 보내 주세요'
               description: 이미 처리됐을 수도 있으니 반응도 답도 없는 말만 다시 보내 주세요. 자세한 것은 런북 15절에 있습니다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
       - eval_time: 41m
@@ -1758,7 +1758,7 @@ tests:
               namespace: app-homelab-bot
               words: "3"
             exp_annotations:
-              summary: '봇이 09:41 무렵에 받지 못한 말이 있으니 다시 보내 주세요'
+              summary: '봇이 09:41 무렵까지 받지 못한 말이 있으니 다시 보내 주세요'
               description: 이미 처리됐을 수도 있으니 반응도 답도 없는 말만 다시 보내 주세요. 자세한 것은 런북 15절에 있습니다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
 
@@ -1782,7 +1782,7 @@ tests:
               namespace: app-homelab-bot
               words: "1"
             exp_annotations:
-              summary: '봇이 09:10 무렵에 받지 못한 말이 있으니 다시 보내 주세요'
+              summary: '봇이 09:10 무렵까지 받지 못한 말이 있으니 다시 보내 주세요'
               description: 이미 처리됐을 수도 있으니 반응도 답도 없는 말만 다시 보내 주세요. 자세한 것은 런북 15절에 있습니다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
 
@@ -1806,7 +1806,7 @@ tests:
               namespace: app-homelab-bot
               words: "1"
             exp_annotations:
-              summary: '봇이 09:13 무렵에 받지 못한 말이 있으니 다시 보내 주세요'
+              summary: '봇이 09:13 무렵까지 받지 못한 말이 있으니 다시 보내 주세요'
               description: 이미 처리됐을 수도 있으니 반응도 답도 없는 말만 다시 보내 주세요. 자세한 것은 런북 15절에 있습니다.
               runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/olive-prod.md
 
