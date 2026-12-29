@@ -1,0 +1,12 @@
+# 대조군: path만 바꾸고 옛 폴더를 남겼다. 나눈 PR의 첫째다.
+want: []
+before:
+  apps:
+    vm: { web: { paths: [platform/web] } }
+  files:
+    platform/web/data.yaml: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }
+after:
+  apps:
+    vm: { web: { paths: [platform/site] } }
+  files:
+    platform/site/data.yaml: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }

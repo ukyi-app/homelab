@@ -1,20 +1,23 @@
 // homelab bot account use <이름> [--by subscription|api]: 봇이 쓰는 계정과 방식 바꾸기(봇 COLLEAGUE_SPEC §4.8 "계정 전환",
 // rotate.md 3e). 대화·리뷰·작업이 함께 바뀐다. 순서가 계약이다. 하나라도 실패하면 뒤 단계는 돌지 않는다(엔진). 그래서 작업자
 // 반영을 확인하기 전에는 멈춘 일을 해제하지 않는다.
-//  1. 계정 폴더에 그 방식의 두 레인 값이 있고, 두 작업자 ExternalSecret이 그 방식의 자격(API면 방식 표시도)을 Secret의 작업자
-//     파일 이름으로 옮기는지, 봇 DB에 그 계정·방식 기록이 있는지 본다. 하나라도 아니면 아무것도 쓰지 않는다. 옮기지 않는 배포에서
-//     쓰면 다음 동기화가 옛 방식 자리 표시값만 Secret에 들여 지금 돌던 작업자의 인증이 깨진다(sandbox PR 전의 --by api).
+// 레인 자격(토큰·API 키)은 레인 모델 중계 Secret에, 방식 표시는 중계 Secret과 작업자 Secret 둘에 있다(platform/sandbox, 올리브 O27).
+//  1. 계정 폴더에 그 방식의 두 레인 값이 있고, 두 중계 ExternalSecret이 그 방식의 자격(API면 방식 표시도)을 Secret의 중계
+//     파일 이름으로 옮기는지(API면 두 작업자 ExternalSecret도 방식 표시를 옮기는지), 봇 DB에 그 계정·방식 기록이 있는지 본다.
+//     하나라도 아니면 아무것도 쓰지 않는다. 옮기지 않는 배포에서 쓰면 다음 동기화가 옛 방식 자리 표시값만 Secret에 들여 지금 돌던
+//     중계의 인증이 깨진다.
 //  2. 작업자 키(/apps/homelab-bot/worker)에 그 방식의 두 값 → 방식 표시를 쓴다. 옛 방식 자격은 아직 그대로 둔다.
-//  3. 두 ExternalSecret을 즉시 동기화하고 그 방식의 Secret 키 해시가 계정 값과 같아질 때까지 기다린다. 방식 표시도 맞아야 한다.
-//  4. 두 작업자 파드의 자격 파일 지문과 방식 표시가 맞을 때까지 기다린다(kubelet 볼륨 갱신, 보통 1분 안팎).
+//  3. 중계·작업자 ExternalSecret 넷을 즉시 동기화하고, 중계 Secret의 그 방식 키 해시가 계정 값과 같고 네 Secret의 방식 표시가 맞을
+//     때까지 기다린다. 작업자와 중계의 표시가 갈리면 중계가 방식 불일치로 거절한다.
+//  4. 두 중계 파드의 자격 파일 지문과 방식 표시가 맞을 때까지 기다린다(kubelet 볼륨 갱신, 보통 1분 안팎). 작업자 파드는 꺼져 있을 수
+//     있어(replicas 0) 보지 않는다. 켜진 작업자 볼륨은 Secret 갱신 뒤 같은 주기로 따라온다.
 //  5. 그 뒤에만 다른 방식 두 키를 자리 표시값(unset)으로 비우고, 그 키를 옮기는 ExternalSecret이면 Secret에서도 비워질 때까지 본다.
 //     다 끝나면 작업자 키에 자격이 하나뿐이다(sandbox ExternalSecret 머리 주석).
 //  6. 관리 진입점으로 봇 DB의 지금 계정·방식을 바꾸고 모델 멈춤 작업(결제 멈춤 포함)을 해제한다.
-// 2~4 사이에는 한 Secret에 두 방식 자격이 함께 보인다. 이 틈은 허용한다: 작업자(봇 src/credentials.ts MethodEnvCredential)는
-// 방식 표시가 고른 자격만 실행 env에 넣고, 다른 방식 자격은 반사·유출 검사에만 쓴다. 반대로 자격이 없는 틈(옛 자격을 먼저
-// 비움)은 허용하지 않는다. ESO 주기 동기화(1시간)가 쓰기 도중에 끼거나 새 자격이 Secret에 오지 않아도, 새 자격이 볼륨에
-// 반영된 것을 확인하기 전에는 옛 자격이 Secret에 남아 있어야 작업자가 멈추지 않는다.
-// 구독은 방식 표시 키가 없는 Secret(sandbox가 아직 옮기지 않음)에서도 된다. 작업자는 표시가 없으면 구독으로 본다.
+// 2~4 사이에는 한 Secret에 두 방식 자격이 함께 보인다. 이 틈은 허용한다: 중계는 방식 표시가 고른 자격 하나만 업스트림에 넣는다.
+// 반대로 자격이 없는 틈(옛 자격을 먼저 비움)은 허용하지 않는다. ESO 주기 동기화(1시간)가 쓰기 도중에 끼거나 새 자격이 Secret에
+// 오지 않아도, 새 자격이 볼륨에 반영된 것을 확인하기 전에는 옛 자격이 Secret에 남아 있어야 중계가 멈추지 않는다.
+// 구독은 방식 표시 키가 없는 Secret에서도 된다. 표시가 없으면 구독으로 본다.
 // 이미 돌던 실행은 옛 자격으로 끝난다. 봇은 스스로 계정을 바꾸지 않는다(D-14 조건 5). 값은 해시로만 비교하고 출력하지 않는다.
 import { defineCommand, type BotAdminCommand, type BotAdminReport, type BotMethod, type Observation, type Step, type WorkerLane } from "../core/command";
 import { BOT_ACCOUNT_NAME, BOT_LANES, BOT_METHOD_KEY, BOT_UNSET, BOT_WORKER_FILE, BOT_WORKER_FOLDER, BOT_WORKER_NS, botAccountFolder, botLaneKey, publicHash } from "../core/names";
@@ -61,7 +64,7 @@ export default defineCommand({
   summary: "봇이 쓸 계정 바꾸기",
   help: {
     about:
-      "작업자가 쓸 계정과 방식을 바꿉니다. 새 자격이 두 작업자 파드에 반영된 것을 확인한 뒤에만 다른 방식의 자격을 비우고, 모델 문제로 멈춘 작업을 풉니다. 중간에 실패하면 같은 명령으로 이어 갑니다.",
+      "작업자가 쓸 계정과 방식을 바꿉니다. 새 자격이 두 모델 중계 파드에 반영된 것을 확인한 뒤에만 다른 방식의 자격을 비우고, 모델 문제로 멈춘 작업을 풉니다. 중간에 실패하면 같은 명령으로 이어 갑니다.",
     examples: ["homelab bot account use work --apply", "homelab bot account use work --by api --apply"],
     related: ["bot account add", "bot account list"],
     doc: "docs/runbooks-public/rotate.md 3e절",
@@ -84,7 +87,7 @@ export default defineCommand({
     const file = BOT_WORKER_FILE[method];
     const marker = publicHash(method);
     const unset = publicHash(BOT_UNSET);
-    // Secret·볼륨의 방식 표시가 이 방식인지. 구독은 표시가 없어도 된다(작업자가 없으면 구독으로 본다).
+    // Secret·볼륨의 방식 표시가 이 방식인지. 구독은 표시가 없어도 된다(없으면 구독으로 본다).
     const markerOk = (hash: string | null) => (method === "api" ? hash === marker : hash === null || hash === marker);
     const addHint = `homelab bot account add ${name}${method === "api" ? " --by api" : ""}`;
     // 계정 값의 해시. 읽기마다 다시 읽는다(다른 실행이 바꿨을 수 있다).
@@ -105,23 +108,27 @@ export default defineCommand({
         return same(`대화용·작업용 ${label} 자격 있음`);
       },
     };
-    // 확인 단계(apply 없음): 두 ExternalSecret이 이 방식의 자격을 옮기지 않으면 plan에서도 막고 아무것도 쓰지 않는다.
+    // 확인 단계(apply 없음): 중계 ExternalSecret이 이 방식의 자격을, API면 작업자 ExternalSecret도 방식 표시를 옮기지 않으면
+    // plan에서도 막고 아무것도 쓰지 않는다.
     const mapping: Step = {
       id: "worker-mapping",
-      target: `${BOT_WORKER_NS} ExternalSecret ${BOT_LANES.map((l) => l.secret).join("·")}의 ${label} 키 매핑`,
+      target: `${BOT_WORKER_NS} ExternalSecret ${BOT_LANES.flatMap((l) => [l.secret, l.markerSecret]).join("·")}의 ${label} 키 매핑`,
       async read(c) {
         const problems: string[] = [];
+        const check = (l: Lane, name: string, pairs: [string, string][]) => {
+          if (!pairs.length) return;
+          const map = esMapping(c.k8s.get("externalsecret", BOT_WORKER_NS, name));
+          if (typeof map === "string") { problems.push(`${l.label} ${name}: ${map}`); return; }
+          const lack = carries(map, pairs);
+          if (lack.length) problems.push(`${l.label} ${name}이 ${lack.map(([s, k]) => `${k}→${s}`).join("·")}를 옮기지 않는다`);
+        };
         for (const l of BOT_LANES) {
-          const map = esMapping(c.k8s.get("externalsecret", BOT_WORKER_NS, l.secret));
-          if (typeof map === "string") { problems.push(`${l.label} ${l.secret}: ${map}`); continue; }
-          const lack = carries(map, needs(l, method));
-          if (lack.length) problems.push(`${l.label} ${l.secret}이 ${lack.map(([s, k]) => `${k}→${s}`).join("·")}를 옮기지 않는다`);
+          check(l, l.secret, needs(l, method));
+          check(l, l.markerSecret, method === "api" ? [[BOT_METHOD_KEY, BOT_METHOD_KEY]] : []);
         }
-        if (!problems.length) return same(`두 ExternalSecret이 ${label} 자격${method === "api" ? "·방식 표시" : ""}를 옮긴다`);
-        return { state: "differs", action: "none", detail: `${problems.join(", ")}. 지금 배포의 작업자는 ${label} 방식으로 돌 수 없어 아무것도 쓰지 않는다`,
-          next: method === "api"
-            ? "sandbox 작업자 ExternalSecret에 대화용·작업용 API 키와 방식 표시를 더하는 sandbox PR(C23)이 병합·동기화된 뒤 같은 명령을 다시 실행한다"
-            : "kubectl -n sandbox get externalsecrets -o yaml로 작업자 ExternalSecret을 확인한다(platform/sandbox 템플릿과 같아야 한다)" };
+        if (!problems.length) return same(`중계 ExternalSecret 둘이 ${label} 자격${method === "api" ? "·방식 표시를, 작업자 ExternalSecret 둘이 방식 표시" : ""}를 옮긴다`);
+        return { state: "differs", action: "none", detail: `${problems.join(", ")}. 지금 배포는 ${label} 방식으로 돌 수 없어 아무것도 쓰지 않는다`,
+          next: "kubectl -n sandbox get externalsecrets -o yaml로 모델 중계·작업자 ExternalSecret을 확인한다(platform/sandbox 템플릿과 같아야 한다)" };
       },
     };
     const account: Step = {
@@ -163,25 +170,29 @@ export default defineCommand({
 
     const secrets: Step = {
       id: "worker-secrets",
-      target: `${BOT_WORKER_NS} Secret ${BOT_LANES.map((l) => l.secret).join("·")}`,
+      target: `${BOT_WORKER_NS} Secret ${BOT_LANES.flatMap((l) => [l.secret, l.markerSecret]).join("·")}`,
       async read(c) {
         const hashes = source(c);
         const now = BOT_LANES.map((l) => c.k8s.secretHash(BOT_WORKER_NS, l.secret, file));
-        const shown = BOT_LANES.map((l) => c.k8s.secretHash(BOT_WORKER_NS, l.secret, BOT_METHOD_KEY));
-        if (hashes.every((h, i) => h !== null && h === now[i]) && shown.every(markerOk)) return same(`두 Secret 모두 ${name}(${label}) 값`);
-        return { state: "differs", action: "update", detail: `ExternalSecret 즉시 동기화 → Secret의 ${file} 해시가 계정 값과 같고 방식 표시가 맞을 때까지` };
+        const shown = BOT_LANES.flatMap((l) => [l.secret, l.markerSecret].map((s) => c.k8s.secretHash(BOT_WORKER_NS, s, BOT_METHOD_KEY)));
+        if (hashes.every((h, i) => h !== null && h === now[i]) && shown.every(markerOk)) return same(`중계 Secret 둘 모두 ${name}(${label}) 값, 방식 표시 ${method}`);
+        return { state: "differs", action: "update", detail: `ExternalSecret 즉시 동기화 → 중계 Secret의 ${file} 해시가 계정 값과 같고 중계·작업자 Secret의 방식 표시가 맞을 때까지` };
       },
       async apply(w) {
         const hashes = source(w);
-        for (const l of BOT_LANES) w.k8s.forceSync(BOT_WORKER_NS, l.secret, { waitSec: SYNC_WAIT_SEC });
+        for (const l of BOT_LANES) for (const s of [l.secret, l.markerSecret]) w.k8s.forceSync(BOT_WORKER_NS, s, { waitSec: SYNC_WAIT_SEC });
         // 맞지 않으면 시간 초과로 둔다. 엔진이 다시 읽어 판단하고(재시도 없음) 다르면 여기서 멈춘다(해제하지 않는다).
         BOT_LANES.forEach((l, i) => { w.k8s.waitSecret(BOT_WORKER_NS, l.secret, file, { hash: hashes[i] as string }, SECRET_WAIT_SEC); });
+        // 방식 표시는 키가 있으면 이 방식이 될 때까지 본다. 구독인데 키가 없는 Secret은 그대로 구독이라 기다리지 않는다.
+        for (const l of BOT_LANES) for (const s of [l.secret, l.markerSecret]) {
+          if (method === "api" || w.k8s.secretHash(BOT_WORKER_NS, s, BOT_METHOD_KEY) !== null) w.k8s.waitSecret(BOT_WORKER_NS, s, BOT_METHOD_KEY, { hash: marker }, SECRET_WAIT_SEC);
+        }
       },
     };
 
     const mounted: Step = {
       id: "worker-volumes",
-      target: `${BOT_WORKER_NS} 작업자 두 파드의 자격 파일·방식 표시`,
+      target: `${BOT_WORKER_NS} 모델 중계 두 파드의 자격 파일·방식 표시`,
       async read() {
         if (volumes) return same("두 파드 모두 새 값의 지문과 방식 표시");
         return { state: "differs", action: "update", detail: `kubectl exec로 ${file}의 지문이 계정 값과 같고 방식 표시가 ${method}일 때까지 기다린다` };
@@ -189,13 +200,13 @@ export default defineCommand({
       async apply(w) {
         const seen = w.bot.waitWorkerCredentials(want(source(w)), VOLUME_WAIT_SEC, method);
         const late = BOT_LANES.filter((l) => !seen[l.lane]).map((l) => l.label);
-        if (late.length) throw new CliError(`${late.join("·")} 작업자에 ${VOLUME_WAIT_SEC}초 안에 반영되지 않았다. 멈춘 일은 해제하지 않았다`,
-          "kubectl -n sandbox get pods로 작업자 파드를 보고 같은 명령을 다시 실행한다(된 단계는 건너뛴다)");
+        if (late.length) throw new CliError(`${late.join("·")} 모델 중계에 ${VOLUME_WAIT_SEC}초 안에 반영되지 않았다. 멈춘 일은 해제하지 않았다`,
+          "kubectl -n sandbox get pods로 모델 중계 파드(model-relay-chat·model-relay-task)를 보고 같은 명령을 다시 실행한다(된 단계는 건너뛴다)");
         volumes = true;
       },
     };
 
-    // 새 자격이 두 작업자 볼륨에 들어온 것을 본 뒤에만 옛 방식 자격을 비운다(머리 주석 5).
+    // 새 자격이 두 중계 볼륨에 들어온 것을 본 뒤에만 옛 방식 자격을 비운다(머리 주석 5).
     const otherFile = BOT_WORKER_FILE[other];
     // Secret에 아직 옛 방식 자격이 있는 레인. 그 키를 옮기지 않는 ExternalSecret(sandbox PR 전의 API 키)이면 Secret에 키가 없다.
     const stale = (c: { k8s: { secretHash(ns: string, n: string, k: string): string | null } }) =>
@@ -239,16 +250,16 @@ export default defineCommand({
     return ctx.engine({
       command: "bot account use",
       steps: [tokens, mapping, account, workerKeys, secrets, mounted, clear, release],
-      ...(method === "api" ? { notes: ["API 크레딧 방식은 sandbox 작업자 ExternalSecret이 대화용·작업용 API 키와 CLAUDE_AUTH_METHOD를 옮기는 배포 뒤에만 된다(그 전에는 아무것도 쓰지 않고 거부한다)"] } : {}),
+      ...(method === "api" ? { notes: ["API 크레딧 방식은 sandbox 모델 중계 ExternalSecret이 대화용·작업용 API 키와 CLAUDE_AUTH_METHOD를 옮기는 배포 뒤에만 된다(그 전에는 아무것도 쓰지 않고 거부한다)"] } : {}),
       summary: {
         names: {
           "account-tokens": "계정 자격 확인", "worker-mapping": "작업자 설정(ExternalSecret) 확인", "account-record": "봇 DB의 계정 기록 확인",
-          "worker-keys": "작업자 자격 바꾸기", "worker-secrets": "작업자 Secret 동기화", "worker-volumes": "작업자 두 파드 반영 확인",
+          "worker-keys": "작업자 자격 바꾸기", "worker-secrets": "작업자 Secret 동기화", "worker-volumes": "모델 중계 두 파드 반영 확인",
           "worker-old-keys": `${METHOD_LABEL[other]} 자격 비우기`, "bot-account-use": "봇의 지금 계정 바꾸기와 멈춘 일 해제",
         },
         waits: {
           "worker-secrets": "작업자 Secret 동기화를 기다린다(최대 2분 30초)",
-          "worker-volumes": "작업자 두 파드에 새 자격이 반영되길 기다린다(보통 1분 안팎, 최대 3분)",
+          "worker-volumes": "모델 중계 두 파드에 새 자격이 반영되길 기다린다(보통 1분 안팎, 최대 3분)",
           "worker-old-keys": `${METHOD_LABEL[other]} 자격을 비우고 동기화를 기다린다(최대 2분 30초)`,
         },
         done: (r) => {
@@ -258,7 +269,7 @@ export default defineCommand({
             : s?.held === "queue_full" ? "대기열이 차 남은 일은 해제하지 않았다" : null;
           return {
             head: `지금 계정: ${name}(${label})`,
-            lines: [changed ? "작업자 두 파드에 새 자격 반영을 확인했다" : "작업자 자격은 이미 이 계정이었다(반영 확인)",
+            lines: [changed ? "모델 중계 두 파드에 새 자격 반영을 확인했다" : "작업자 자격은 이미 이 계정이었다(반영 확인)",
               s ? `멈춘 일 ${s.resumed}건 해제 · 아직 대기 ${s.waiting}건` : "멈춘 일 해제 결과를 받지 못했다", ...(held ? [held] : [])],
             next: s?.held === "emergency_stopped" ? "homelab bot resume emergency-stop --apply 뒤 같은 명령을 다시 실행한다"
               : s?.held === "queue_full" ? "대기열이 줄어든 뒤 같은 명령을 다시 실행한다" : null,

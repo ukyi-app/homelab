@@ -11,8 +11,12 @@ PV·DB·삭제 원장은 파일을 직접 지워 공간을 만드는 대상이 �
 
 ## 언제 쓰나
 
-- `NodeFilesystemAlmostFull`이 울렸을 때. 쓰기 가능한 ext4·xfs·btrfs의 **가용 공간이 전체의 10% 미만으로 15분** 이어지면 발화한다. [확인] [platform/observability/stack/vmalert/rules/core.yaml:69](../../platform/observability/stack/vmalert/rules/core.yaml#L69).
-- 아직 경보가 없어도 여유가 계속 줄어들 때. [확인] kubelet의 `nodefs.available<10%` 퇴거 설정도 있다([host/k3s-config.yaml:25](../../host/k3s-config.yaml#L25)). [추론] 경보가 울릴 때까지 기다리면 파드 퇴거와 겹칠 수 있다.
+- 디스크 경보 셋 가운데 하나가 울렸을 때. 셋 다 쓰기 가능한 ext4·xfs·btrfs만 본다. [확인] [platform/observability/stack/vmalert/rules/core.yaml:88](../../platform/observability/stack/vmalert/rules/core.yaml#L88)부터.
+  - `NodeFilesystemFillingUp`(warning): **최근 6시간 속도로 가면 24시간 뒤 여유가 15% 미만**인 상태가 30분 이어졌다. 지금 디스크에 쓰는 작업부터 찾는다. 한 번에 크게 받은 것만으로도 울 수 있고, 여유가 15% 넘게 남았으면 6시간 안에 풀린다.
+  - `NodeFilesystemSpaceLow`(warning): **여유가 20% 미만으로 15분** 이어졌다. 1절에서 늘어난 묶음을 찾고 3절의 청소를 준비한다.
+  - `NodeFilesystemAlmostFull`(critical): **여유가 10% 미만으로 15분** 이어졌다. 파드 퇴거가 이미 시작됐을 수 있다. 바로 본다.
+- 아직 경보가 없어도 여유가 계속 줄어들 때.
+- **루트 디스크에는 kubelet의 선이 둘 있다.** 사용 85%(여유 15%)부터 안 쓰는 이미지를 지우고, 여유 10%부터 파드를 쫓아낸다. 쫓아내기는 여유가 20%가 될 때까지 이어진다. [확인] 10%는 [host/k3s-config.yaml:27](../../host/k3s-config.yaml#L27)의 설정이고, 85%(kubelet 기본값)와 20%(`evictionMinimumReclaim: 10%`)는 2026-12-28에 실행 중인 노드에서 읽었다.
 - `/`와 `/mnt/bulk` 중 **찬 파일시스템을 먼저 고른다.** SSD에서 지운 파일은 루트의 여유를 늘리지 않는다.
 
 ## 1. 먼저 확인
@@ -69,12 +73,62 @@ node_filesystem_avail_bytes{mountpoint="/",fstype="ext4"} / 1024^3
 -deriv(node_filesystem_avail_bytes{mountpoint="/",fstype="ext4"}[10d]) * 86400 / 1024^3
 
 # 경보 발화 여부
-ALERTS{alertname="NodeFilesystemAlmostFull",alertstate="firing"}
+ALERTS{alertname=~"NodeFilesystem(FillingUp|SpaceLow|AlmostFull)",alertstate="firing"}
 ```
 
 [확인: 지표 저장소 질의, 2026-11-14] 최근 열흘 동안 약 **15GiB/일** 증가했다.
 [추론] 같은 속도라면 현재 가용 327GiB에서 10% 여유인 약 91GiB까지 `(327 - 91) / 15`, **약 16일**이다.
 예측 기한이 아니다. 최근 24시간과 10일 추세를 함께 보고, 청소·빌드 버스트·지표 누락이 있는 구간은 따로 해석한다.
+
+### 어느 묶음이 늘었나
+
+호스트 타이머(`homelab-disk-monitor.timer`)가 6시간마다 루트 파일시스템을 묶음으로 나눠 재고 지표로 낸다. Grafana의 메트릭 조회에서 다음 질의를 쓴다. [확인] 문법과 계산은 가짜 시계열로 돌려 봤다. 운영 값으로는 아직 돌려 보지 않았다.
+
+```promql
+# 하루 동안 묶음마다 늘어난 크기(GiB), 많이 는 것부터. 1d를 7d로 바꾸면 한 주다
+sort_desc(homelab_disk_group_bytes - homelab_disk_group_bytes offset 1d) / 1024^3
+
+# 지금 크기(GiB)
+sort_desc(homelab_disk_group_bytes) / 1024^3
+
+# 어제는 없다가 오늘 생긴 묶음
+(homelab_disk_group_present == 1) and (homelab_disk_group_present offset 1d == 0)
+
+# 위 값을 믿어도 되나. 차례로: 잰 지 몇 시간 됐나, 끝까지 못 잰 묶음, 루트 디스크에 폴더가 없는 묶음
+(time() - homelab_disk_group_measured_timestamp_seconds) / 3600
+homelab_disk_group_success == 0
+homelab_disk_group_present == 0
+```
+
+- **첫 질의는 어제와 오늘 모두 잰 묶음만 견준다.** 어제 없던 묶음은 오늘 가장 커도 나오지 않으니 "오늘 생긴 묶음" 질의를 함께 본다. 어제 재지 못했거나 어제가 설치 전이면 두 질의 어디에도 나오지 않는다. 그때는 지금 크기와 `success` 를 본다.
+- **잰 지 7시간을 넘으면** 마지막 실행이 실패했거나 타이머가 멈춘 것이다. `systemctl status homelab-disk-monitor.service homelab-disk-monitor.timer` 로 가른다.
+
+| 묶음 | 재는 것 |
+|---|---|
+| `crash` | 커널 덤프 `/var/crash` |
+| `logs` | `/var/log`(journald, 파드 로그) |
+| `kubelet` | `/var/lib/kubelet`(`emptyDir` 등). 안에 붙은 PV는 빼고 `volumes`에서 센다 |
+| `volumes` | local-path PV `/var/lib/rancher/k3s/storage` |
+| `containerd` | k3s 이미지·스냅샷 `/var/lib/rancher/k3s/agent/containerd` |
+| `podman` | rootless Podman 저장소(홈마다 `.local/share/containers`) |
+| `caches` | 패키지 캐시(홈마다 `.cache`, `.npm`, `.bun/install/cache`) |
+| `home` | `/home`에서 `podman`·`caches`를 뺀 나머지 |
+| `other` | 루트 파일시스템의 나머지 전부(`/usr`, `/opt`, `/root`, 스왑 파일, k3s 서버 데이터 등) |
+
+- **묶음끼리 겹치지 않아 더해도 된다.** 합과 `df` 사용량의 차이는 지웠지만 아직 열려 있는 파일, 파일시스템 메타데이터, 마운트에 가려진 폴더의 내용, 재는 동안 바뀐 몫이다. 다른 파일시스템(`/boot`, `/mnt/bulk`, 작업 상태 볼륨의 안쪽)은 넣지 않는다.
+- **묶음의 폴더나 그 위에 다른 디스크를 붙이면 그 묶음은 실패가 아니라 "없음"(`present` 0, `success` 1)이다.** 루트 디스크를 쓰지 않기 때문이다. 홈 하나만 그러면 그 홈만 빠지고 나머지 홈의 합이 나온다. 심링크로 옮긴 폴더도 그 묶음에서 빠지고, 옮겨 간 자리가 루트 디스크면 그 자리의 묶음이 센다. 다른 디스크를 뺀 수는 `journalctl -u homelab-disk-monitor` 에 남는다.
+- 하드 링크로 묶인 파일은 한 번만 센다. 캐시와 작업 폴더가 함께 쓰는 파일은 `caches`에 들어가고, 캐시를 지우면 그만큼 `home`으로 옮겨 간다. `caches`가 준 만큼 `home`이 늘었으면 새로 쓴 것이 아니다.
+- 읽지 못한 폴더가 있거나 시간 상한(40분)에 걸린 묶음은 그 회차의 바이트가 없다. 0이나 앞 값을 대신 내지 않는다. 까닭은 `journalctl -u homelab-disk-monitor`에 묶음 이름과 오류 종류로 남는다. 한 홈의 캐시 폴더를 열지 못하면 `caches`와 함께 그 폴더를 품은 `home`도 바이트가 없다. 재는 사이에 폴더 이름이 바뀌어 같은 폴더가 두 번 잡히면 그 폴더를 연 묶음도 그 회차의 바이트가 없다.
+- 홈 폴더 안의 폴더 이름은 지표에도 로그에도 나오지 않는다. `home`이 늘었으면 관리자가 2절의 명령으로 안을 본다.
+- **`home`이 늘었으면 worktree마다 받은 `node_modules`부터 본다.** worktree를 만들고 의존성을 받을 때마다 한 벌씩 는다. 끝난 worktree는 3.3으로 정리한다.
+- **`podman`이 늘었으면 태그 없는 이미지부터 본다.** 같은 태그로 다시 빌드하면 옛 이미지가 태그를 잃고 남는다. 3.1로 정리한다.
+- 켜기는 `sudo host/install.sh --cluster <이름> --disk-monitor`다([bootstrap.md](bootstrap.md) 1절). **끌 때는 아래 차례대로 한다.** 타이머만 끄면 이미 도는 측정이 끝나면서 결과 파일을 다시 쓰고, 파일을 남기면 마지막 값이 지금 값처럼 계속 나간다.
+
+  ```sh
+  sudo systemctl disable --now homelab-disk-monitor.timer
+  sudo systemctl stop homelab-disk-monitor.service
+  sudo rm -f /var/lib/homelab-disk-monitor/disk_usage.prom
+  ```
 
 ## 2. 무엇이 디스크를 쓰나
 
@@ -118,10 +172,10 @@ KUBECONFIG=$HOME/.kube/homelab.yaml kubectl get configmap local-path-config -n k
 ```
 
 특정 PVC 크기는 **[미확인: 돌려 보지 않음]** `sudo du -x -h -s '<위 조회의 HOSTPATH 또는 LOCAL 절대 경로>'`로 잰다.
-그 밖에 `grafana-data`·`adguard-data`도 같은 루트의 PV다([platform/observability/stack/grafana.yaml:16](../../platform/observability/stack/grafana.yaml#L16), [platform/adguard/templates/pvc.yaml:8](../../platform/adguard/templates/pvc.yaml#L8)).
+그 밖에 `grafana-data`·`adguard-data`도 같은 루트의 PV다([platform/observability/stack/grafana.yaml:20](../../platform/observability/stack/grafana.yaml#L20), [platform/adguard/templates/pvc.yaml:12](../../platform/adguard/templates/pvc.yaml#L12)).
 
-**VictoriaLogs·vmsingle.** [확인] `observability/victorialogs-data`는 요청량 **10Gi**, 보존 **14d**, 디스크 기반 보존 목표 **8GiB**다([platform/observability/stack/victorialogs.yaml:18](../../platform/observability/stack/victorialogs.yaml#L18), [같은 파일:61](../../platform/observability/stack/victorialogs.yaml#L61)).
-`observability/vmsingle-data`는 요청량 **20Gi**, 보존 **30d**다. 배포한 커뮤니티판에는 `retention.maxDiskSpaceUsageBytes`를 넣지 않는다([platform/observability/stack/vmsingle.yaml:49](../../platform/observability/stack/vmsingle.yaml#L49), [같은 파일:91](../../platform/observability/stack/vmsingle.yaml#L91)).
+**VictoriaLogs·vmsingle.** [확인] `observability/victorialogs-data`는 요청량 **10Gi**, 보존 **14d**, 디스크 기반 보존 목표 **8GiB**다([platform/observability/stack/victorialogs.yaml:18](../../platform/observability/stack/victorialogs.yaml#L18), [같은 파일:65](../../platform/observability/stack/victorialogs.yaml#L65)).
+`observability/vmsingle-data`는 요청량 **20Gi**, 보존 **30d**다. 배포한 커뮤니티판에는 `retention.maxDiskSpaceUsageBytes`를 넣지 않는다([platform/observability/stack/vmsingle.yaml:49](../../platform/observability/stack/vmsingle.yaml#L49), [같은 파일:95](../../platform/observability/stack/vmsingle.yaml#L95)).
 각 PVC의 실제 경로를 위 조회에서 골라 `du`로 잰다. VictoriaLogs의 8GiB도 하드 쿼터가 아니다. 최근 이틀 데이터를 남기는 동작 때문에 초과할 수 있다([공식 보존 문서](https://docs.victoriametrics.com/victorialogs/#retention-by-disk-space-usage)).
 
 **Postgres 데이터·WAL.** [확인] `database/pg-1` 요청량 **20Gi**, `database/pg-1-wal` **5Gi**이며 둘 다 `local-retain`이다.
@@ -328,7 +382,7 @@ worktree의 빌드 산출물·패키지 실행 파일·Podman 저장소를 그�
 
 ## 6. 끝난 뒤 확인
 
-1. **공간:** 1절의 `df`·`df -i`를 다시 실행해 대상 파일시스템의 전후 수치를 남긴다. [추론] 이번 대응의 목표는 10% 경보선만 넘기는 것보다 여유를 두는 것이다. 우선 **20% 이상 가용**을 권장하되 일일 증가량을 줄이지 못하면 청소 완료로 끝내지 않는다. 이는 새 경보 임계값이 아니라 운영 판단이다.
+1. **공간:** 1절의 `df`·`df -i`를 다시 실행해 대상 파일시스템의 전후 수치를 남긴다. [추론] 이번 대응의 목표는 10% 경보선만 넘기는 것보다 여유를 두는 것이다. 우선 **20% 이상 가용**을 권장하되 일일 증가량을 줄이지 못하면 청소 완료로 끝내지 않는다. 20% 아래면 `NodeFilesystemSpaceLow`가 풀리지 않는다.
 2. **경보:** 1절의 `ALERTS`와 가용 비율을 다시 본다. firing이 없어도 node-exporter 수집이 끊겼다면 해소 증거가 아니다. **[미확인: 돌려 보지 않음]** `up{job="node-exporter"}`가 1이고 파일시스템 지표가 최신인지 함께 본다(수집 누락 경보 근거: [platform/observability/stack/vmalert/rules/core.yaml:35](../../platform/observability/stack/vmalert/rules/core.yaml#L35)).
 3. **클러스터:** 아래 읽기 명령은 작성 시 실행 성공했다. 청소 뒤 관리자가 다시 확인한다.
 
@@ -349,9 +403,9 @@ worktree의 빌드 산출물·패키지 실행 파일·Podman 저장소를 그�
 ### 저장소 PR로 정할 것
 
 - **관측 보존:** `victorialogs.yaml`의 14d·8GiB, `vmsingle.yaml`의 30d를 실제 증가량과 필요한 조회 기간에 맞춘다. 로그를 과다 생성하는 앱·수집 범위도 함께 본다. 이 경로는 병합 뒤 Argo CD가 적용한다. 3.6의 데이터 유실 조건을 PR에 적는다.
-- **kubelet 이미지 GC·로그 회전:** [확인] 현재 [host/k3s-config.yaml:25](../../host/k3s-config.yaml#L25)에는 reserved·eviction만 명시돼 있고 이미지 GC·컨테이너 로그 회전의 별도 값은 없다. 기본값을 라이브 실측값이라고 쓰지 않는다. [추론] `imageGCHighThresholdPercent`·`imageGCLowThresholdPercent`, 필요하면 `imageMaximumGCAge`, `containerLogMaxSize`·`containerLogMaxFiles`를 검토한다([KubeletConfiguration 공식 필드](https://kubernetes.io/docs/reference/config-api/kubelet-config.v1beta1/), [K3s 설정 방법](https://docs.k3s.io/installation/configuration#kubelet-configuration-files)). `host/`의 설정·설치·검증을 함께 바꾸는 PR이며 **병합만으로 호스트에 적용되지 않는다.** 사용 중 이미지·홈 데이터는 이미지 GC가 줄이지 못한다.
+- **kubelet 이미지 GC·로그 회전:** [확인] 현재 [host/k3s-config.yaml:25](../../host/k3s-config.yaml#L25)에는 reserved·eviction만 명시돼 있고 이미지 GC·컨테이너 로그 회전의 별도 값은 없다. 이미지 GC가 시작하는 선은 1절 앞의 "언제 쓰나"에 있다. [추론] `imageGCHighThresholdPercent`·`imageGCLowThresholdPercent`, 필요하면 `imageMaximumGCAge`, `containerLogMaxSize`·`containerLogMaxFiles`를 검토한다([KubeletConfiguration 공식 필드](https://kubernetes.io/docs/reference/config-api/kubelet-config.v1beta1/), [K3s 설정 방법](https://docs.k3s.io/installation/configuration#kubelet-configuration-files)). `host/`의 설정·설치·검증을 함께 바꾸는 PR이며 **병합만으로 호스트에 적용되지 않는다.** 사용 중 이미지·홈 데이터는 이미지 GC가 줄이지 못한다.
 - **호스트 journal 목표:** [host/etc/systemd/journald.conf.d/10-k3s-node.conf:5](../../host/etc/systemd/journald.conf.d/10-k3s-node.conf#L5)의 512MiB가 이미 작다. [추론] 이번 측정에서는 우선 축소 대상이 아니다. 바꾸면 호스트 적용 단계도 필요하다.
-- **추세 경보·임시 저장소:** [추론] 10% 도달 전에 증가 속도로 알리는 규칙을 `vmalert/rules/core.yaml`에 추가할 수 있다. 재시작·빌드·수집 누락 반례와 `vmalert/tests/core.test.yaml`의 시험을 함께 둔다. 파드 임시 쓰기가 원인이면 위 `emptyDir`와 앱의 `ephemeral-storage` 요청·제한을 검토한다. PVC 요청량 축소로 대체하지 않는다.
+- **임시 저장소:** 파드 임시 쓰기가 원인이면 위 `emptyDir`와 앱의 `ephemeral-storage` 요청·제한을 검토한다. PVC 요청량 축소로 대체하지 않는다.
 
 ### 호스트에서 관리자가 적용·관리할 것
 

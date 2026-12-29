@@ -28,6 +28,11 @@
 {{- if not (kindIs "bool" $r08) }}
 {{- fail (printf "cluster.r08.enabled는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $r08 (kindOf $r08)) }}
 {{- end }}
+{{- /* templates/olive-o10m.yaml도 참·거짓으로만 읽어 문자열 "false"가 시험 파드를 켠다. 그래서 bool만 받는다. */}}
+{{- $o10mOn := dig "oliveO10m" "enabled" false $cluster }}
+{{- if not (kindIs "bool" $o10mOn) }}
+{{- fail (printf "cluster.oliveO10m.enabled는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $o10mOn (kindOf $o10mOn)) }}
+{{- end }}
 {{- /* templates/olive.yaml도 참·거짓으로만 읽어 문자열 "false"가 올리브나 발급 기관을 켠다(D-116). 그래서 bool만 받는다. */}}
 {{- $oliveOn := dig "olive" "enabled" false $cluster }}
 {{- if not (kindIs "bool" $oliveOn) }}
@@ -67,17 +72,257 @@
 {{- fail "cluster.olive.test.frontDoor는 jobs와 함께만 켠다. 감독은 jobs가 on이 아닌데 대역이 on이면 운영 값으로 보고 91로 끝난다" }}
 {{- end }}
 {{- /* 실제 현관(O08, D-227). _helpers.tpl homelab.frontDoorOn이 참·거짓으로만 읽어 문자열 "false"도 켬이 된다. 그래서 bool만 받는다.
-켜면 올리브 차트가 봇 ns에 현관 재료를 내고, ApplicationSet이 봇에 붙이고, bot-slot이 봇 → 감독 길을 연다. 후보 계약인 동안 운영 연결은
-금지라(D-87·D-202) 시험 클러스터(vm)에서만 켠다. 감독과 봇도 클러스터 이름으로 거절하지만, 운영에 재료와 길이 생기는 것부터 여기서 막는다.
+켜면 올리브 차트가 봇 ns에 현관 재료를 내고, ApplicationSet이 봇에 붙이고, bot-slot이 봇 → 감독 길을 연다. files/front-door-clusters.yaml에 있는
+클러스터에서만 켠다. 감독과 봇도 모르는 환경 이름을 거절하지만, 표 밖 클러스터에 재료와 길이 생기는 것부터 여기서 막는다.
+함정: 허용할 이름을 이 템플릿에 적지 않는다. CI(olive-front-door)가 표 밖 이름으로 렌더해 거절 문구 앞의 front-door-cluster-not-listed를 찾는다.
 여기서 멈추면 root 전체가 멈춰 자식이 하나도 바뀌지 않는다. 차트의 required로 미루면 올리브만 실패하고 봇에는 붙이기 칸이 들어가 봇이 뜨지 않는다.
 같은 판정을 tools/ci/olive.ts olive-front-door가 렌더에서 따로 본다. */}}
+{{- /* 자격 판(D-282)은 글만 받는다. 따옴표 없는 1.10은 YAML 수 1.1이 되어 적은 것과 다른 판 이름으로 넘어간다. */}}
+{{- $accountRevision := dig "olive" "accountRevision" "" $cluster }}
+{{- if not (kindIs "string" $accountRevision) }}
+{{- fail (printf "cluster.olive.accountRevision은 글이다(지금 %v, %s). 수로 읽히는 이름은 따옴표로 감싼다" $accountRevision (kindOf $accountRevision)) }}
+{{- end }}
+{{- /* 계정 상태 적기와 계정 바꾸기. templates/olive.yaml이 참·거짓으로만 읽어 문자열 "false"도 켬이 된다. 그래서 bool만 받는다. */}}
+{{- range $k := list "accountRecord" "accountSwitching" }}
+{{- $v := dig "olive" $k false $cluster }}
+{{- if not (kindIs "bool" $v) }}
+{{- fail (printf "cluster.olive.%s는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $k $v (kindOf $v)) }}
+{{- end }}
+{{- end }}
+{{- /* olive·olive-body·olive-diagnosis 이미지의 digest와 그 판(session·diagnosis의 profileRevision) 덮어쓰기. 새 이미지를 시험 클러스터에서 먼저
+돌려 보는 칸이라 vm에서만 받는다. 운영에 두면 공용 값(platform/olive/values.yaml)을 올리는 PR이 운영에 닿지 않는다.
+olive와 body는 세션 실행기와 본체가 나눠 가진 약속으로 묶인 짝이라 함께만 덮는다. 진단 이미지와 진단 판도 함께만 덮는다: 판이 그대로면 옛 이미지로
+받은 배정의 재전송을 새 역할이 받는다. 세션 판은 본체를 덮을 때만 받는다(빠뜨린 것은 tools/ci/image-revision.ts가 경고한다).
+digest와 판의 꼴은 값을 받는 차트의 values.schema.json이 본다. */}}
+{{- $imageDigests := dig "olive" "imageDigests" (dict) $cluster }}
+{{- if not (kindIs "map" $imageDigests) }}
+{{- fail (printf "cluster.olive.imageDigests는 olive·body·diagnosis를 가진 맵이다(지금 %v, %s)" $imageDigests (kindOf $imageDigests)) }}
+{{- end }}
+{{- range $k, $v := $imageDigests }}
+{{- if not (has $k (list "olive" "body" "diagnosis")) }}
+{{- fail (printf "cluster.olive.imageDigests.%s는 없는 키다. 키는 olive·body·diagnosis이고 digest만 덮는다(저장소 이름은 덮지 못한다)" $k) }}
+{{- end }}
+{{- end }}
+{{- if and (or $imageDigests.olive $imageDigests.body $imageDigests.diagnosis) (ne $name "vm") }}
+{{- fail (printf "cluster.olive.imageDigests는 시험 클러스터 vm에서만 채운다(지금 %s). 운영 이미지는 platform/olive/values.yaml의 공용 값이다" $name) }}
+{{- end }}
+{{- if ne (empty $imageDigests.olive) (empty $imageDigests.body) }}
+{{- fail "cluster.olive.imageDigests는 olive와 body를 함께 채우거나 함께 비운다. 두 이미지는 짝이라 하나만 바꾸면 세션 실행기와 본체의 약속이 어긋날 수 있다" }}
+{{- end }}
+{{- $profileRevisions := dig "olive" "profileRevisions" (dict) $cluster }}
+{{- if not (kindIs "map" $profileRevisions) }}
+{{- fail (printf "cluster.olive.profileRevisions는 session·diagnosis를 가진 맵이다(지금 %v, %s)" $profileRevisions (kindOf $profileRevisions)) }}
+{{- end }}
+{{- range $k, $v := $profileRevisions }}
+{{- if not (has $k (list "session" "diagnosis")) }}
+{{- fail (printf "cluster.olive.profileRevisions.%s는 없는 키다. 키는 session·diagnosis다" $k) }}
+{{- end }}
+{{- end }}
+{{- if and (or $profileRevisions.session $profileRevisions.diagnosis) (ne $name "vm") }}
+{{- fail (printf "cluster.olive.profileRevisions는 시험 클러스터 vm에서만 채운다(지금 %s). 운영의 판은 platform/olive/values.yaml의 공용 값이다" $name) }}
+{{- end }}
+{{- if and $profileRevisions.session (empty $imageDigests.body) }}
+{{- fail "cluster.olive.profileRevisions.session은 imageDigests의 olive·body와 함께만 채운다. 이미지를 비운 뒤 판만 남으면 공용 판을 올려도 시험 클러스터는 옛 판으로 돈다" }}
+{{- end }}
+{{- if ne (empty $imageDigests.diagnosis) (empty $profileRevisions.diagnosis) }}
+{{- fail "cluster.olive.imageDigests.diagnosis와 profileRevisions.diagnosis는 함께 채우거나 함께 비운다. 이미지만 바꾸면 옛 이미지로 받은 배정의 재전송을 새 역할이 받는다" }}
+{{- end }}
+{{- /* 작업자 실행기는 참·거짓이나 켤 대상 id의 목록만 받는다. 없으면 끔이다(root가 차트에 workerExecutors.enabled false를 넘긴다).
+빈 목록은 templates/olive.yaml의 default가 끔으로 바꿔 차트까지 가지 않으므로 여기서 막는다. id가 실행기 대상인지는 차트
+(platform/olive/templates/_helpers.tpl olive.targets)가 targets.yaml로 본다. 이 차트는 그 파일을 읽지 못하고, 이름을 여기 옮겨 적지 않는다. */}}
+{{- $workerExecutors := dig "olive" "workerExecutors" false $cluster }}
+{{- if not (or (kindIs "bool" $workerExecutors) (and (kindIs "slice" $workerExecutors) $workerExecutors)) }}
+{{- fail (printf "cluster.olive.workerExecutors는 true, false, 비지 않은 대상 id 목록 가운데 하나다(지금 %v, %s). 끄려면 따옴표 없는 false를 쓴다" $workerExecutors (kindOf $workerExecutors)) }}
+{{- end }}
+{{- /* templates/olive.yaml이 참·거짓으로만 읽어 문자열 "false"가 세션 출구 프록시를 켠다. 그래서 bool만 받는다. */}}
+{{- $sessionEgress := dig "olive" "sessionEgress" false $cluster }}
+{{- if not (kindIs "bool" $sessionEgress) }}
+{{- fail (printf "cluster.olive.sessionEgress는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $sessionEgress (kindOf $sessionEgress)) }}
+{{- end }}
+{{- /* templates/olive.yaml이 참·거짓으로만 읽어 문자열 "false"가 세션 파드를 켠다. 그래서 bool만 받는다. */}}
+{{- $session := dig "olive" "session" false $cluster }}
+{{- if not (kindIs "bool" $session) }}
+{{- fail (printf "cluster.olive.session은 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $session (kindOf $session)) }}
+{{- end }}
+{{- /* 세션 스위치 넷의 차례(D-263·O26). templates/olive.yaml이 넷 모두 참·거짓으로만 읽어 문자열 "false"도 켬이 된다. 그래서 bool만 받는다.
+  - sessionEgress: 세션 파드의 바깥 길(출구 프록시). 혼자 켜도 된다.
+  - session: 세션 파드. 올리브·발급 기관(세션 실행기 leaf)과 출구 프록시가 켜져 있어야 한다. 차트의 required로 미루면 올리브만 실패한다.
+  - sessionBody: 본체 포트(session.bodyPort "on"). 세션 파드가 없으면 받을 곳이 없다.
+  - sessionTarget: 감독 OLIVE_TARGETS의 세션 줄. 넣는 순간 감독이 세션 박자를 돌려 세션 실행기에 시작을 보낸다. 본체 포트가 꺼진 실행기는
+    session_start를 기록만 하고 자격 값을 버려 세션이 서지 않으므로, 앞의 셋이 모두 켜진 뒤에만 켠다.
+  같은 차례를 차트(platform/olive/templates/_helpers.tpl olive.session.switches)가 값에서 다시 본다. */}}
+{{- $sessionBody := dig "olive" "sessionBody" false $cluster }}
+{{- if not (kindIs "bool" $sessionBody) }}
+{{- fail (printf "cluster.olive.sessionBody는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $sessionBody (kindOf $sessionBody)) }}
+{{- end }}
+{{- $sessionTarget := dig "olive" "sessionTarget" false $cluster }}
+{{- if not (kindIs "bool" $sessionTarget) }}
+{{- fail (printf "cluster.olive.sessionTarget는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $sessionTarget (kindOf $sessionTarget)) }}
+{{- end }}
+{{- if and $session (not (and $oliveOn $pkiOn $sessionEgress)) }}
+{{- fail (printf "cluster.olive.session은 cluster.olive.enabled·pki.enabled·sessionEgress가 모두 true일 때만 켠다(지금 %v, %v, %v). 세션 실행기 인증서는 올리브 발급 기관이 내고, 바깥 길은 출구 프록시 하나다" $oliveOn $pkiOn $sessionEgress) }}
+{{- end }}
+{{- if and $sessionBody (not $session) }}
+{{- fail "cluster.olive.sessionBody는 cluster.olive.session이 true일 때만 켠다. 본체 포트는 세션 파드의 제어 컨테이너 값이다" }}
+{{- end }}
+{{- if and $sessionTarget (not (and $session $sessionEgress $sessionBody)) }}
+{{- fail (printf "cluster.olive.sessionTarget는 cluster.olive.session·sessionEgress·sessionBody가 모두 true일 때만 켠다(지금 %v, %v, %v). 감독은 세션 줄이 들어오는 순간 세션 박자를 돌린다" $session $sessionEgress $sessionBody) }}
+{{- end }}
+{{- /* templates/olive.yaml이 참·거짓으로만 읽어 문자열 "false"가 장부 사본 작업을 켠다. 그래서 bool만 받는다.
+작업은 올리브 발급 기관의 leaf로 감독에 붙어(D-266) 올리브·발급 기관이 함께 켜진 클러스터에서만 켠다. 차트의 required로 미루면 올리브만 실패한다. */}}
+{{- $ledgerCopy := dig "olive" "ledgerCopy" false $cluster }}
+{{- if not (kindIs "bool" $ledgerCopy) }}
+{{- fail (printf "cluster.olive.ledgerCopy는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $ledgerCopy (kindOf $ledgerCopy)) }}
+{{- end }}
+{{- if and $ledgerCopy (not (and $oliveOn $pkiOn)) }}
+{{- fail (printf "cluster.olive.ledgerCopy는 cluster.olive.enabled·pki.enabled가 모두 true일 때만 켠다(지금 %v, %v). 작업 인증서는 올리브 발급 기관이 낸다" $oliveOn $pkiOn) }}
+{{- end }}
+{{- /* templates/olive.yaml이 참·거짓으로만 읽어 문자열 "false"가 관측 중계를 켠다. 그래서 bool만 받는다.
+올리브가 꺼진 클러스터에서 true면 olive Application이 없어 아무것도 생기지 않는데 값은 켬으로 남는다. */}}
+{{- $observationRelay := dig "olive" "observationRelay" false $cluster }}
+{{- if not (kindIs "bool" $observationRelay) }}
+{{- fail (printf "cluster.olive.observationRelay는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $observationRelay (kindOf $observationRelay)) }}
+{{- end }}
+{{- if and $observationRelay (not $oliveOn) }}
+{{- fail (printf "cluster.olive.observationRelay는 cluster.olive.enabled가 true일 때만 켠다(지금 %v)" $oliveOn) }}
+{{- end }}
+{{- /* templates/olive.yaml이 참·거짓으로만 읽어 문자열 "false"가 진단 역할을 켠다. 그래서 bool만 받는다.
+진단은 클러스터를 관측 중계로만 보고, 바꿀 작업자 실행기가 있어야 한다. 그 목록에 진단이 들었는지는 targets.yaml을 읽는 차트
+(platform/olive/templates/_helpers.tpl olive.diagnosis.enabled)가 본다. */}}
+{{- $diagnosis := dig "olive" "diagnosis" false $cluster }}
+{{- if not (kindIs "bool" $diagnosis) }}
+{{- fail (printf "cluster.olive.diagnosis는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $diagnosis (kindOf $diagnosis)) }}
+{{- end }}
+{{- if and $diagnosis (not (and $oliveOn $observationRelay $workerExecutors)) }}
+{{- fail (printf "cluster.olive.diagnosis는 cluster.olive.enabled·observationRelay가 true이고 workerExecutors에 진단 실행기가 있을 때만 켠다(지금 %v, %v, %v)" $oliveOn $observationRelay $workerExecutors) }}
+{{- end }}
+{{- if and $diagnosis $testJobs }}
+{{- fail "cluster.olive.diagnosis는 시험 작업(cluster.olive.test.jobs)과 함께 켜지 않는다. 감독은 둘 다 켜면 91로 끝난다" }}
+{{- end }}
+{{- /* templates/olive.yaml이 참·거짓으로만 읽어 문자열 "false"가 코드 작성 실행기를 켠다. 그래서 bool만 받는다. 내부 인증서가 없으면 감독이
+실행기의 연결을 받지 않고 중계와 프록시만 뜬다. */}}
+{{- $author := dig "olive" "author" false $cluster }}
+{{- if not (kindIs "bool" $author) }}
+{{- fail (printf "cluster.olive.author는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $author (kindOf $author)) }}
+{{- end }}
+{{- if and $author (not (and $oliveOn (dig "olive" "pki" "enabled" false $cluster))) }}
+{{- fail (printf "cluster.olive.author는 cluster.olive.enabled와 pki.enabled가 true일 때만 켠다(지금 %v, %v)" $oliveOn (dig "olive" "pki" "enabled" false $cluster)) }}
+{{- end }}
+{{- if and $author (not $diagnosis) }}
+{{- fail "cluster.olive.author는 cluster.olive.diagnosis가 true일 때만 켠다. 감독은 진단 없이 작성의 환경을 받으면 91로 끝난다" }}
+{{- end }}
+{{- $authorBodyTools := dig "olive" "authorBodyTools" false $cluster }}
+{{- if not (kindIs "bool" $authorBodyTools) }}
+{{- fail (printf "cluster.olive.authorBodyTools는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $authorBodyTools (kindOf $authorBodyTools)) }}
+{{- end }}
+{{- if and $authorBodyTools (not (and $author $session)) }}
+{{- fail (printf "cluster.olive.authorBodyTools는 cluster.olive.author·session이 모두 true일 때만 켠다(지금 %v, %v). 본체만 켜면 변경을 맡길 수 있다고 말하고 늘 거절당한다" $author $session) }}
+{{- end }}
+{{- $reviewer := dig "olive" "reviewer" false $cluster }}
+{{- if not (kindIs "bool" $reviewer) }}
+{{- fail (printf "cluster.olive.reviewer는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $reviewer (kindOf $reviewer)) }}
+{{- end }}
+{{- if and $reviewer (not $author) }}
+{{- fail "cluster.olive.reviewer는 cluster.olive.author가 true일 때만 켠다. 리뷰할 변경 묶음은 작성만 내고, 원본도 작성의 출구 프록시로 받는다" }}
+{{- end }}
+{{- /* templates/olive.yaml이 참·거짓으로만 읽어 문자열 "false"가 격리 읽기를 켠다. 그래서 bool만 받는다. 작성과는 따로 켠다. */}}
+{{- $reader := dig "olive" "reader" false $cluster }}
+{{- if not (kindIs "bool" $reader) }}
+{{- fail (printf "cluster.olive.reader는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $reader (kindOf $reader)) }}
+{{- end }}
+{{- if and $reader (not (and $diagnosis $pkiOn)) }}
+{{- fail (printf "cluster.olive.reader는 cluster.olive.diagnosis와 pki.enabled가 true일 때만 켠다(지금 %v, %v). 감독은 진단 없이 읽기의 환경을 받으면 91로 끝난다" $diagnosis $pkiOn) }}
+{{- end }}
+{{- if and $reader (not (or (eq (toJson $workerExecutors) "true") (and (kindIs "slice" $workerExecutors) (has "reader" $workerExecutors)))) }}
+{{- fail (printf "cluster.olive.reader는 workerExecutors에 reader가 있을 때만 켠다(지금 %s)" (toJson $workerExecutors)) }}
+{{- end }}
+{{- $readerAssign := dig "olive" "readerAssign" false $cluster }}
+{{- if not (kindIs "bool" $readerAssign) }}
+{{- fail (printf "cluster.olive.readerAssign는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $readerAssign (kindOf $readerAssign)) }}
+{{- end }}
+{{- if and $readerAssign (not $reader) }}
+{{- fail "cluster.olive.readerAssign는 cluster.olive.reader가 true일 때만 켠다. 감독만 켜면 읽기를 받아 두고 맡길 실행기가 없다" }}
+{{- end }}
+{{- $readerRunTokens := toJson (dig "olive" "readerRunTokens" "" $cluster) }}
+{{- if and $readerAssign (not (regexMatch "^[1-9][0-9]{0,8}$" $readerRunTokens)) }}
+{{- fail (printf "cluster.olive.readerAssign를 켜려면 readerRunTokens(읽기 실행 하나의 토큰 예산)에 따옴표 없는 1~9자리 양의 정수를 적는다(지금 %s)" $readerRunTokens) }}
+{{- end }}
+{{- if and $readerAssign (lt (int64 $readerRunTokens) 200000) }}
+{{- fail (printf "cluster.olive.readerRunTokens는 200000 이상이다(지금 %s). 역할 프로그램의 고정 상한보다 작으면 감독이 91로 끝난다" $readerRunTokens) }}
+{{- end }}
+{{- $readerBodyTools := dig "olive" "readerBodyTools" false $cluster }}
+{{- if not (kindIs "bool" $readerBodyTools) }}
+{{- fail (printf "cluster.olive.readerBodyTools는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $readerBodyTools (kindOf $readerBodyTools)) }}
+{{- end }}
+{{- if and $readerBodyTools (not (and $readerAssign $session)) }}
+{{- fail (printf "cluster.olive.readerBodyTools는 cluster.olive.readerAssign·session이 모두 true일 때만 켠다(지금 %v, %v). 본체만 켜면 읽기를 맡길 수 있다고 말하고 늘 거절당한다" $readerAssign $session) }}
+{{- end }}
 {{- $frontDoor := dig "olive" "frontDoor" false $cluster }}
 {{- if not (kindIs "bool" $frontDoor) }}
 {{- fail (printf "cluster.olive.frontDoor는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $frontDoor (kindOf $frontDoor)) }}
 {{- end }}
+{{- /* 리뷰의 배정과 본체 도구. templates/olive.yaml이 참·거짓으로만 읽어 bool만 받는다. 전제가 꺼진 채 켜면 그 파일이 값을 넘기지 않아 켠 값이 말없이 꺼짐으로
+남으므로 여기서 멈춘다. 본체의 둘은 현관이 초안 PR을 만들고 PR의 커밋을 답해야 하므로 실제 현관도 본다. */}}
+{{- $reviewerAssign := dig "olive" "reviewerAssign" false $cluster }}
+{{- if not (kindIs "bool" $reviewerAssign) }}
+{{- fail (printf "cluster.olive.reviewerAssign는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $reviewerAssign (kindOf $reviewerAssign)) }}
+{{- end }}
+{{- if and $reviewerAssign (not $reviewer) }}
+{{- fail "cluster.olive.reviewerAssign는 cluster.olive.reviewer가 true일 때만 켠다. 감독은 리뷰 실행기의 대상 없이 리뷰의 환경을 받으면 91로 끝난다" }}
+{{- end }}
+{{- $reviewerRunTokens := toJson (dig "olive" "reviewerRunTokens" "" $cluster) }}
+{{- if and $reviewerAssign (not (regexMatch "^[1-9][0-9]{0,8}$" $reviewerRunTokens)) }}
+{{- fail (printf "cluster.olive.reviewerAssign를 켜려면 reviewerRunTokens(자체 리뷰 하나의 토큰 예산)에 따옴표 없는 1~9자리 양의 정수를 적는다(지금 %s)" $reviewerRunTokens) }}
+{{- end }}
+{{- if and $reviewerAssign (lt (int64 $reviewerRunTokens) 100000) }}
+{{- fail (printf "cluster.olive.reviewerRunTokens는 100000 이상이다(지금 %s). 작으면 감독이 91로 끝난다" $reviewerRunTokens) }}
+{{- end }}
+{{- $reviewerBodyTools := dig "olive" "reviewerBodyTools" false $cluster }}
+{{- if not (kindIs "bool" $reviewerBodyTools) }}
+{{- fail (printf "cluster.olive.reviewerBodyTools는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $reviewerBodyTools (kindOf $reviewerBodyTools)) }}
+{{- end }}
+{{- if and $reviewerBodyTools (not (and $reviewerAssign $authorBodyTools $frontDoor)) }}
+{{- fail (printf "cluster.olive.reviewerBodyTools는 cluster.olive.reviewerAssign·authorBodyTools·frontDoor가 모두 true일 때만 켠다(지금 %v, %v, %v). 본체만 켜면 리뷰와 초안 PR을 부탁할 수 있다고 말하고 늘 거절당한다" $reviewerAssign $authorBodyTools $frontDoor) }}
+{{- end }}
+{{- $pullReview := dig "olive" "pullReview" false $cluster }}
+{{- if not (kindIs "bool" $pullReview) }}
+{{- fail (printf "cluster.olive.pullReview는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $pullReview (kindOf $pullReview)) }}
+{{- end }}
+{{- if and $pullReview (not $reviewer) }}
+{{- fail "cluster.olive.pullReview는 cluster.olive.reviewer가 true일 때만 켠다. 리뷰 실행기의 프로필을 바꾸는 값이다" }}
+{{- end }}
+{{- $pullReviewAssign := dig "olive" "pullReviewAssign" false $cluster }}
+{{- if not (kindIs "bool" $pullReviewAssign) }}
+{{- fail (printf "cluster.olive.pullReviewAssign는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $pullReviewAssign (kindOf $pullReviewAssign)) }}
+{{- end }}
+{{- if and $pullReviewAssign (not $pullReview) }}
+{{- fail "cluster.olive.pullReviewAssign는 cluster.olive.pullReview가 true일 때만 켠다. 실행기가 받지 않으면 부탁마다 리뷰 없이 닫힌다" }}
+{{- end }}
+{{- $pullReviewRunTokens := toJson (dig "olive" "pullReviewRunTokens" "" $cluster) }}
+{{- if and $pullReviewAssign (not (regexMatch "^[1-9][0-9]{0,8}$" $pullReviewRunTokens)) }}
+{{- fail (printf "cluster.olive.pullReviewAssign를 켜려면 pullReviewRunTokens(공개 PR 리뷰 하나의 토큰 예산)에 따옴표 없는 1~9자리 양의 정수를 적는다(지금 %s)" $pullReviewRunTokens) }}
+{{- end }}
+{{- if and $pullReviewAssign (lt (int64 $pullReviewRunTokens) 100000) }}
+{{- fail (printf "cluster.olive.pullReviewRunTokens는 100000 이상이다(지금 %s). 작으면 감독이 91로 끝난다" $pullReviewRunTokens) }}
+{{- end }}
+{{- $pullReviewBodyTools := dig "olive" "pullReviewBodyTools" false $cluster }}
+{{- if not (kindIs "bool" $pullReviewBodyTools) }}
+{{- fail (printf "cluster.olive.pullReviewBodyTools는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $pullReviewBodyTools (kindOf $pullReviewBodyTools)) }}
+{{- end }}
+{{- if and $pullReviewBodyTools (not (and $pullReviewAssign $session $frontDoor)) }}
+{{- fail (printf "cluster.olive.pullReviewBodyTools는 cluster.olive.pullReviewAssign·session·frontDoor가 모두 true일 때만 켠다(지금 %v, %v, %v). 본체만 켜면 PR 리뷰를 맡길 수 있다고 말하고 늘 거절당한다" $pullReviewAssign $session $frontDoor) }}
+{{- end }}
 {{- if $frontDoor }}
-{{- if ne $name "vm" }}
-{{- fail (printf "cluster.olive.frontDoor는 시험 클러스터 vm에서만 켠다(지금 %s). 후보 계약인 동안 운영 연결은 금지다(D-87·D-202)" $name) }}
+{{- $frontDoorClusters := get (.Files.Get "files/front-door-clusters.yaml" | fromYaml) "environments" }}
+{{- if not (and $frontDoorClusters (kindIs "map" $frontDoorClusters)) }}
+{{- fail "platform/root/files/front-door-clusters.yaml의 environments를 읽지 못했다(실제 현관을 켤 수 있는 클러스터의 표)" }}
+{{- end }}
+{{- if not (hasKey $frontDoorClusters $name) }}
+{{- fail (printf "front-door-cluster-not-listed: cluster.olive.frontDoor는 platform/root/files/front-door-clusters.yaml에 있는 클러스터에서만 켠다(지금 %s)" $name) }}
+{{- end }}
+{{- $frontDoorEnvironment := get $frontDoorClusters $name }}
+{{- if not (and $frontDoorEnvironment (kindIs "string" $frontDoorEnvironment)) }}
+{{- fail (printf "front-door-table-row: platform/root/files/front-door-clusters.yaml의 %s 행이 환경 이름(빈 값이 아닌 문자열)이 아니다(지금 %s)" $name (toJson $frontDoorEnvironment)) }}
 {{- end }}
 {{- if not (and $oliveOn $pkiOn) }}
 {{- fail (printf "cluster.olive.frontDoor는 cluster.olive.enabled·pki.enabled가 모두 true일 때만 켠다(지금 %v, %v). 현관 인증서는 올리브 발급 기관이 낸다" $oliveOn $pkiOn) }}
@@ -90,6 +335,193 @@
 {{- if not (and $fdKey $v2Key) }}
 {{- fail "cluster.olive.frontDoor를 켜려면 공개 키 둘(cluster.olive.frontDoorSigningPublicKeyPem·supervisorV2SigningPublicKeyPem)이 있어야 한다. 짝 개인 키를 그 클러스터 Infisical에 먼저 둔다" }}
 {{- end }}
+{{- end }}
+{{- /* 현관 봇 스위치. templates/olive.yaml이 alertThreads와 frontInputVersion 밖의 스위치를 참·거짓으로만 읽어 문자열 "false"도 켬이 된다. 그래서 bool만 받는다.
+  - 모두 실제 현관을 켠 클러스터에서만 켠다. 봇은 현관과 함께 붙는 ConfigMap에서 이 값을 읽어, 현관이 꺼지면 값만 켬으로 남는다.
+  - frontHistoryReplies는 frontHistory와 함께만 켠다. 봇은 답 스위치만 켜면 아무것도 붙이지 않는다.
+  - frontHistoryReplies는 시험 클러스터(vm)에서만 켠다. 켜면 올리브의 답 글이 봇의 원문 보관소에 사본으로 남는다. 관리자가 그 보관소에 올리브의 답 글을
+    두지 않기로 정했고, 앞말에 붙이는 답을 예외로 두는 것을 아직 허락하지 않았다. 허락을 받은 PR이 이 조건과 tools/ci/olive.ts의 같은 거절을 함께 푼다.
+  - frontReread는 frontHistory·frontForget과 함께만 켠다. 봇은 둘 가운데 하나라도 꺼진 채 켜면 기동을 거절한다. 그래서 frontReread를 켠 채 둘 가운데 하나만 꺼도 멈춘다.
+  - frontApproval은 frontPublication 없이도 받는다. 봇은 그 조합으로 뜨고, 게시만 끌 때 남은 카드를 닫는 모양이다.
+  - frontKnowledgeLookup은 frontKnowledgeRepositoryId와 함께만 켠다. 봇은 번호 없이 켜면 기동을 거절한다. 번호만 적고 조회를 끈 것은 받는다. 켤 준비이고, 조회를 끄는 되돌림이
+    한 줄로 끝난다. 번호의 꼴은 조회가 꺼져 있어도 본다. 켜는 PR에서야 틀린 것이 드러나지 않게 한다.
+  - frontPublication, frontReview, frontKnowledgeLookup, frontRemember가 기대는 봇 앱의 env는 여기서 볼 수 없다. CI(tools/ci/olive.ts FRONT_SWITCH_APP_ENV)가 앱 렌더와 견준다.
+  - alertThreads는 따옴표를 붙인 "off"나 "post"다. 따옴표 없는 off는 Helm이 거짓으로 읽는다. 봇은 그 밖의 값(diagnose 포함)이면 기동을 거절한다.
+  - frontInputVersion은 따옴표 없는 1이나 2다. templates/olive.yaml은 숫자 2만 넘기므로, 따옴표 든 "2"를 받으면 켠 값이 말없이 판 1로 남는다.
+    숫자의 Go 종류(int64, float64)는 값이 온 길에 따라 달라 종류가 아니라 JSON 글자로 견준다. */}}
+{{- $frontHistory := dig "olive" "frontHistory" false $cluster }}
+{{- if not (kindIs "bool" $frontHistory) }}
+{{- fail (printf "cluster.olive.frontHistory는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $frontHistory (kindOf $frontHistory)) }}
+{{- end }}
+{{- $frontHistoryReplies := dig "olive" "frontHistoryReplies" false $cluster }}
+{{- if not (kindIs "bool" $frontHistoryReplies) }}
+{{- fail (printf "cluster.olive.frontHistoryReplies는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $frontHistoryReplies (kindOf $frontHistoryReplies)) }}
+{{- end }}
+{{- $alertThreads := dig "olive" "alertThreads" "off" $cluster }}
+{{- if not (and (kindIs "string" $alertThreads) (has $alertThreads (list "off" "post"))) }}
+{{- fail (printf "cluster.olive.alertThreads는 따옴표를 붙인 \"off\" 또는 \"post\"다(지금 %v, %s). 봇은 그 밖의 값이면 기동을 거절한다" $alertThreads (kindOf $alertThreads)) }}
+{{- end }}
+{{- $frontInputVersion := dig "olive" "frontInputVersion" 1 $cluster }}
+{{- if not (has (toJson $frontInputVersion) (list "1" "2")) }}
+{{- fail (printf "cluster.olive.frontInputVersion은 따옴표 없는 1 또는 2다(지금 %v, %s). 봇은 그 밖의 값이면 기동을 거절한다" $frontInputVersion (kindOf $frontInputVersion)) }}
+{{- end }}
+{{- $frontForget := dig "olive" "frontForget" false $cluster }}
+{{- if not (kindIs "bool" $frontForget) }}
+{{- fail (printf "cluster.olive.frontForget은 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $frontForget (kindOf $frontForget)) }}
+{{- end }}
+{{- $frontReread := dig "olive" "frontReread" false $cluster }}
+{{- if not (kindIs "bool" $frontReread) }}
+{{- fail (printf "cluster.olive.frontReread는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $frontReread (kindOf $frontReread)) }}
+{{- end }}
+{{- if and (or $frontHistory $frontHistoryReplies $frontForget $frontReread (ne $alertThreads "off") (eq (toJson $frontInputVersion) "2")) (not $frontDoor) }}
+{{- fail (printf "cluster.olive.frontInputVersion 2와 frontReread·frontForget·frontHistory·frontHistoryReplies·alertThreads는 cluster.olive.frontDoor가 true일 때만 켠다(지금 %v, %v, %v, %v, %v, %v). 봇은 현관과 함께 붙는 ConfigMap에서 이 값을 읽는다" $frontInputVersion $frontReread $frontForget $frontHistory $frontHistoryReplies $alertThreads) }}
+{{- end }}
+{{- if and $frontHistoryReplies (not $frontHistory) }}
+{{- fail "cluster.olive.frontHistoryReplies는 cluster.olive.frontHistory가 true일 때만 켠다. 봇은 답 스위치만 켜면 아무것도 붙이지 않는다" }}
+{{- end }}
+{{- if and $frontReread (not (and $frontHistory $frontForget)) }}
+{{- fail (printf "cluster.olive.frontReread는 cluster.olive.frontHistory·frontForget이 모두 true일 때만 켠다(지금 %v, %v). 하나라도 꺼지면 봇이 기동을 거절한다. 그 값을 끄려면 frontReread도 함께 끈다" $frontHistory $frontForget) }}
+{{- end }}
+{{- range $key := list "frontBaseLookup" "frontPublication" "frontApproval" "frontPullLookup" "frontReview" "frontKnowledgeLookup" "frontRemember" }}
+{{- $on := dig "olive" $key false $cluster }}
+{{- if not (kindIs "bool" $on) }}
+{{- fail (printf "cluster.olive.%s 값은 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $key $on (kindOf $on)) }}
+{{- end }}
+{{- if and $on (not $frontDoor) }}
+{{- fail (printf "cluster.olive.%s 값은 cluster.olive.frontDoor가 true일 때만 켠다. 봇은 현관과 함께 붙는 ConfigMap에서 이 값을 읽는다" $key) }}
+{{- end }}
+{{- end }}
+{{- $frontKnowledgeLookup := dig "olive" "frontKnowledgeLookup" false $cluster }}
+{{- $knowledgeRepositoryId := toJson (dig "olive" "frontKnowledgeRepositoryId" "" $cluster) }}
+{{- if not (regexMatch "^(\"\"|[1-9][0-9]{0,14})$" $knowledgeRepositoryId) }}
+{{- fail (printf "cluster.olive.frontKnowledgeRepositoryId는 따옴표 없는 1~15자리 양의 정수이거나 빈 \"\"다(지금 %s)" $knowledgeRepositoryId) }}
+{{- end }}
+{{- if and $frontKnowledgeLookup (eq $knowledgeRepositoryId "\"\"") }}
+{{- fail "cluster.olive.frontKnowledgeLookup 값은 cluster.olive.frontKnowledgeRepositoryId(지식 저장소의 GitHub 숫자 ID)를 적었을 때만 켠다. 번호가 없으면 봇이 기동을 거절한다. 번호를 비우려면 frontKnowledgeLookup도 함께 끈다" }}
+{{- end }}
+{{- /* 확인 카드로 물을 보호 파일. templates/olive.yaml이 참·거짓으로만 읽어 bool만 받는다.
+  - 자체 리뷰의 배정과 봇의 확인 카드가 켜져 있을 때만 켠다. 하나라도 꺼지면 감독은 보호 파일을 고친 변경을 맡아 작업자 자리와 토큰을 쓰고, PR은 언제나 나가지 않는다.
+    작성은 리뷰의 배정이, 실제 현관은 확인 카드가 기대므로 위의 검사가 본다.
+  - 봇의 게시(frontPublication)가 꺼진 것은 거절하지 않는다. 게시를 급히 끄는 PR은 봇만 다시 띄우면 되는데, 묶으면 감독까지 다시 떠 진행 중 대화가 끊긴다. */}}
+{{- $authorCardPaths := dig "olive" "authorCardPaths" false $cluster }}
+{{- if not (kindIs "bool" $authorCardPaths) }}
+{{- fail (printf "cluster.olive.authorCardPaths는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $authorCardPaths (kindOf $authorCardPaths)) }}
+{{- end }}
+{{- $frontApproval := dig "olive" "frontApproval" false $cluster }}
+{{- if and $authorCardPaths (not (and $reviewerAssign $frontApproval)) }}
+{{- fail (printf "cluster.olive.authorCardPaths는 cluster.olive.reviewerAssign·frontApproval이 모두 true일 때만 켠다(지금 %v, %v). 하나라도 꺼지면 보호 파일을 고친 변경은 PR이 되지 못한다. 그 값을 끄려면 authorCardPaths도 함께 끈다" $reviewerAssign $frontApproval) }}
+{{- end }}
+{{- if and $frontHistoryReplies (ne $name "vm") }}
+{{- fail (printf "cluster.olive.frontHistoryReplies는 시험 클러스터 vm에서만 켠다(지금 %s). 올리브의 답 글이 봇의 원문 보관소에 사본으로 남는 것을 관리자가 허락하지 않았다" $name) }}
+{{- end }}
+{{- /* 진단 메모와 지난 일 찾기. templates/olive.yaml이 memoSearch·memoBodyTools를 참·거짓으로만 읽어 bool만 받는다.
+  - memoKeep은 따옴표를 붙인 "off"·"on"·"purge"다. 따옴표 없는 off와 on은 Helm이 거짓과 참으로 읽는다. 감독은 그 밖의 값이면 91로 끝난다.
+  - "on"은 진단과 세션 대상이 켜져 있을 때만 받는다. 감독은 진단을 맡기는 도구를 본체의 세션에만 잇는다.
+  - "purge"는 진단이 꺼져 있어도 받는다. 진단을 끈 뒤에 남은 메모를 지우는 길이다.
+  - "on"과 "purge"는 현관(실제나 시험 대역)이 있어야 한다. 감독은 현관의 정지 기록을 받아야 복원을 마치고, 담기와 지우기는 그 뒤에만 돈다. 없으면 오류 없이 뜬 채 둘 다 하지 않는다.
+  - memoSearch는 세션 대상과 실제 현관이 있을 때만 켠다. 둘 가운데 하나라도 없으면 감독은 오류 없이 도구를 잇지 않는다.
+  - memoSearch는 memoKeep 없이도 받는다. 그때 감독은 장애 색인만 찾고 메모의 물음에는 보관하지 않는다고 답한다. 묶으면 메모를 지우는 동안 찾기도 꺼야 한다. */}}
+{{- $memoKeep := dig "olive" "memoKeep" "off" $cluster }}
+{{- if not (and (kindIs "string" $memoKeep) (has $memoKeep (list "off" "on" "purge"))) }}
+{{- fail (printf "cluster.olive.memoKeep은 따옴표를 붙인 \"off\", \"on\", \"purge\" 가운데 하나다(지금 %v, %s). 감독은 그 밖의 값이면 91로 끝난다" $memoKeep (kindOf $memoKeep)) }}
+{{- end }}
+{{- if and (eq $memoKeep "on") (not (and $diagnosis $sessionTarget)) }}
+{{- fail (printf "cluster.olive.memoKeep \"on\"은 cluster.olive.diagnosis·sessionTarget이 모두 true일 때만 켠다(지금 %v, %v). 담는 것은 끝난 진단의 메모뿐이고, 진단은 본체의 세션만 맡긴다. 남은 메모를 지우려면 \"purge\"를 쓴다" $diagnosis $sessionTarget) }}
+{{- end }}
+{{- if and (eq $memoKeep "purge") (not $oliveOn) }}
+{{- fail "cluster.olive.memoKeep \"purge\"는 cluster.olive.enabled가 true일 때만 쓴다. 메모를 지우는 것은 감독이다" }}
+{{- end }}
+{{- if and (ne $memoKeep "off") (not (or $frontDoor $testFrontDoor)) }}
+{{- fail (printf "cluster.olive.memoKeep %q 값은 cluster.olive.frontDoor나 test.frontDoor가 true일 때만 쓴다. 현관이 없으면 감독이 복원을 마치지 못해 메모를 담지도 지우지도 않는다" $memoKeep) }}
+{{- end }}
+{{- $memoSearch := dig "olive" "memoSearch" false $cluster }}
+{{- if not (kindIs "bool" $memoSearch) }}
+{{- fail (printf "cluster.olive.memoSearch는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $memoSearch (kindOf $memoSearch)) }}
+{{- end }}
+{{- if and $memoSearch (not (and $sessionTarget $frontDoor)) }}
+{{- fail (printf "cluster.olive.memoSearch는 cluster.olive.sessionTarget·frontDoor가 모두 true일 때만 켠다(지금 %v, %v). 감독은 하나라도 없으면 오류 없이 도구를 잇지 않는다" $sessionTarget $frontDoor) }}
+{{- end }}
+{{- $memoBodyTools := dig "olive" "memoBodyTools" false $cluster }}
+{{- if not (kindIs "bool" $memoBodyTools) }}
+{{- fail (printf "cluster.olive.memoBodyTools는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $memoBodyTools (kindOf $memoBodyTools)) }}
+{{- end }}
+{{- if and $memoBodyTools (not $memoSearch) }}
+{{- fail "cluster.olive.memoBodyTools는 cluster.olive.memoSearch가 true일 때만 켠다. 본체만 켜면 지난 일을 찾을 수 있다고 말하고 늘 거절당한다" }}
+{{- end }}
+{{- /* 앞의 진단을 메모에서 먼저 찾는 본체. templates/olive.yaml이 참·거짓으로만 읽어 bool만 받는다.
+  - 본체의 찾기(memoBodyTools)가 켜져 있고 감독이 메모를 보관할 때(memoKeep "on")만 켠다. 본체 init은 앞의 인자 없이 받으면 81로 끝나고, 보관하지 않는 감독은 메모를 찾을 때마다 거절한다.
+    "purge"도 보관하지 않는 것이다.
+  - 보관만 켠 것은 받는다. 켤 때 감독이 먼저다. */}}
+{{- $memoRecallBodyTools := dig "olive" "memoRecallBodyTools" false $cluster }}
+{{- if not (kindIs "bool" $memoRecallBodyTools) }}
+{{- fail (printf "cluster.olive.memoRecallBodyTools는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $memoRecallBodyTools (kindOf $memoRecallBodyTools)) }}
+{{- end }}
+{{- if and $memoRecallBodyTools (not (and $memoBodyTools (eq $memoKeep "on"))) }}
+{{- fail (printf "cluster.olive.memoRecallBodyTools는 cluster.olive.memoBodyTools가 true이고 memoKeep이 \"on\"일 때만 켠다(지금 %v, %s). 앞의 것이 꺼지면 본체가 81로 끝나 세션이 서지 않고, 뒤의 것이 \"on\"이 아니면 본체가 메모를 찾을 때마다 거절당한다. 그 값을 바꾸려면 memoRecallBodyTools도 함께 끄고 세션 판을 올린다" $memoBodyTools $memoKeep) }}
+{{- end }}
+{{- /* 감독의 지식 글 찾기. templates/olive.yaml이 참·거짓으로만 읽어 bool만 받는다.
+  - 지난 일 찾기와 봇의 지식 글 조회가 켜져 있을 때만 켠다. 감독은 지난 일 찾기 없이 켜면 91로 끝나고, 봇의 조회가 꺼져 있으면 물을 때마다 읽지 못했다고 답한다.
+    현관과 세션 대상은 그 둘이 기대므로 위의 검사가 본다. 봇의 조회만 켠 것은 받는다. 켤 때 봇이 먼저다. */}}
+{{- $knowledgeSearch := dig "olive" "knowledgeSearch" false $cluster }}
+{{- if not (kindIs "bool" $knowledgeSearch) }}
+{{- fail (printf "cluster.olive.knowledgeSearch는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $knowledgeSearch (kindOf $knowledgeSearch)) }}
+{{- end }}
+{{- if and $knowledgeSearch (not (and $memoSearch $frontKnowledgeLookup)) }}
+{{- fail (printf "cluster.olive.knowledgeSearch는 cluster.olive.memoSearch·frontKnowledgeLookup이 모두 true일 때만 켠다(지금 %v, %v). 앞의 것이 꺼지면 감독이 91로 끝나고, 뒤의 것이 꺼지면 지식 글을 읽지 못한다. 그 값을 끄려면 knowledgeSearch도 함께 끈다" $memoSearch $frontKnowledgeLookup) }}
+{{- end }}
+{{- /* 본체의 지식 글 찾기. templates/olive.yaml이 참·거짓으로만 읽어 bool만 받는다.
+  - 본체의 찾기(memoBodyTools)와 감독의 지식 글 찾기가 켜져 있을 때만 켠다. 본체 init은 앞의 인자 없이 받으면 81로 끝나고, 뒤의 것이 꺼져 있으면 감독이 물을 때마다 거절한다.
+  - 감독의 찾기만 켠 것은 받는다. 켤 때 감독이 먼저다. */}}
+{{- $knowledgeBodyTools := dig "olive" "knowledgeBodyTools" false $cluster }}
+{{- if not (kindIs "bool" $knowledgeBodyTools) }}
+{{- fail (printf "cluster.olive.knowledgeBodyTools는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $knowledgeBodyTools (kindOf $knowledgeBodyTools)) }}
+{{- end }}
+{{- if and $knowledgeBodyTools (not (and $memoBodyTools $knowledgeSearch)) }}
+{{- fail (printf "cluster.olive.knowledgeBodyTools는 cluster.olive.memoBodyTools·knowledgeSearch가 모두 true일 때만 켠다(지금 %v, %v). 앞의 것이 꺼지면 본체가 81로 끝나 세션이 서지 않고, 뒤의 것이 꺼지면 본체가 지식 글을 찾을 때마다 거절당한다. 그 값을 끄려면 knowledgeBodyTools와 rememberBodyTools도 함께 끄고 세션 판을 올린다. knowledgeSearch를 끄려면 frontRemember도 함께 끈다" $memoBodyTools $knowledgeSearch) }}
+{{- end }}
+{{- /* "기억해 둬" 스위치 둘. templates/olive.yaml이 참·거짓으로만 읽어 bool만 받는다. frontRemember의 꼴과 현관은 위의 봇 스위치 검사가 본다.
+  - frontRemember는 감독의 지식 글 찾기가 켜져 있을 때만 켠다. 꺼져 있으면 올리브가 병합한 글을 읽지 못해 봇의 답("병합하면 알아요")이 거짓이 된다.
+  - rememberBodyTools는 본체의 지식 글 찾기(knowledgeBodyTools)가 켜져 있을 때만 켠다. 본체 init은 그 인자 없이 받으면 81로 끝나 세션이 서지 않는다.
+  - 하나만 켠 것은 거절하지 않는다. 켤 때는 봇이 먼저다. 봇만 급히 끈 동안 본체는 저장하는 길이 꺼져 있다고 답하는데, 묶으면 급히 끄는 PR이 세션 판까지 올려야 한다. */}}
+{{- if and (dig "olive" "frontRemember" false $cluster) (not $knowledgeSearch) }}
+{{- fail "cluster.olive.frontRemember 값은 cluster.olive.knowledgeSearch가 true일 때만 켠다. 꺼져 있으면 올리브가 병합한 글을 읽지 못해 \"병합하면 알아요\"라는 봇의 답이 거짓이 된다. knowledgeSearch를 끄려면 frontRemember, knowledgeBodyTools, rememberBodyTools도 함께 끈다" }}
+{{- end }}
+{{- $rememberBodyTools := dig "olive" "rememberBodyTools" false $cluster }}
+{{- if not (kindIs "bool" $rememberBodyTools) }}
+{{- fail (printf "cluster.olive.rememberBodyTools는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $rememberBodyTools (kindOf $rememberBodyTools)) }}
+{{- end }}
+{{- if and $rememberBodyTools (not $knowledgeBodyTools) }}
+{{- fail "cluster.olive.rememberBodyTools는 cluster.olive.knowledgeBodyTools가 true일 때만 켠다. 꺼져 있으면 본체가 81로 끝나 세션이 서지 않는다. knowledgeBodyTools를 끄려면 rememberBodyTools도 함께 끄고 세션 판을 올린다" }}
+{{- end }}
+{{- /* 본체의 "잊어 줘" 안내. templates/olive.yaml이 참·거짓으로만 읽어 bool만 받는다.
+  - forgetBodyTools는 세션 파드가 있을 때만 켠다. 본체 init의 인자라 파드가 없으면 받을 곳이 없다. 본체의 다른 값에는 기대지 않는다.
+  - 봇의 frontForget이 꺼진 채 켠 것은 거절하지 않는다. 묶으면 봇만 급히 끄는 PR이 세션까지 다시 띄워 진행 중 대화가 끊긴다. 그동안 본체는 봇이 받지 않은 "잊어 줘"에 지우지
+    못했다고 답한다.
+  - frontForget만 켠 것도 받는다. 켤 때는 봇이 먼저다. */}}
+{{- $forgetBodyTools := dig "olive" "forgetBodyTools" false $cluster }}
+{{- if not (kindIs "bool" $forgetBodyTools) }}
+{{- fail (printf "cluster.olive.forgetBodyTools는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $forgetBodyTools (kindOf $forgetBodyTools)) }}
+{{- end }}
+{{- if and $forgetBodyTools (not $session) }}
+{{- fail "cluster.olive.forgetBodyTools는 cluster.olive.session이 true일 때만 켠다. 본체 init의 인자라 세션 파드가 없으면 받을 곳이 없다" }}
+{{- end }}
+{{- /* 시작 알림의 목적. templates/olive.yaml이 둘을 참·거짓으로만 읽어 bool만 받는다.
+  - replyStartSend는 세션 대상과 실제 현관이 있을 때만 켠다. 감독은 하나라도 없으면 답 도구를 잇지 않으면서 켰다고 기록한다.
+  - replyStartBody는 세션 파드가 있을 때만 켠다. 본체 init의 인자라 파드가 없으면 받을 곳이 없다.
+  - 하나만 켠 것은 거절하지 않는다. 그때 감독은 모든 글을 answer로 내고 거절하는 글이 없다. 켤 때는 감독이, 끌 때는 본체가 잠깐 혼자 켜져 있다. */}}
+{{- $replyStartSend := dig "olive" "replyStartSend" false $cluster }}
+{{- if not (kindIs "bool" $replyStartSend) }}
+{{- fail (printf "cluster.olive.replyStartSend는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $replyStartSend (kindOf $replyStartSend)) }}
+{{- end }}
+{{- if and $replyStartSend (not (and $sessionTarget $frontDoor)) }}
+{{- fail (printf "cluster.olive.replyStartSend는 cluster.olive.sessionTarget·frontDoor가 모두 true일 때만 켠다(지금 %v, %v). 감독은 하나라도 없으면 답 도구를 잇지 않으면서 켰다고 기록한다" $sessionTarget $frontDoor) }}
+{{- end }}
+{{- $replyStartBody := dig "olive" "replyStartBody" false $cluster }}
+{{- if not (kindIs "bool" $replyStartBody) }}
+{{- fail (printf "cluster.olive.replyStartBody는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $replyStartBody (kindOf $replyStartBody)) }}
+{{- end }}
+{{- if and $replyStartBody (not $session) }}
+{{- fail "cluster.olive.replyStartBody는 cluster.olive.session이 true일 때만 켠다. 본체 init의 인자라 세션 파드가 없으면 받을 곳이 없다" }}
 {{- end }}
 {{- if ne $name "prod" }}
 {{- /* 사용자 승인(2026-11-06)이 운영뿐이다. 봇 env는 클러스터 공용이라 VM 경로를 열면 서명 환경 값도 운영(prod)과 같다. */}}

@@ -1,8 +1,7 @@
 # 프록시: 들어오는 것은 sandbox 작업자에서 프록시 포트뿐, 나가는 것은 DNS와 인터넷 443뿐이다.
 # podSelector가 프록시 파드만 고르므로 egress ns의 다른 파드에는 걸리지 않는다. ns 기본 거부를 두지 않은 이유: 이 ns에는 프록시만 둔다.
-# 인터넷 443의 except는 공유 차트(platform/charts/app/templates/networkpolicy.yaml, 설계 C.4.5 "tailnet 차단")에
-# link-local(169.254.0.0/16)과 loopback 대역을 더한 것이다(lab 실험에서 쓴 목록).
-# 파드가 tailnet으로 나가면 출발 주소가 호스트의 Tailscale 주소로 바뀐다(U28). IPv6 허용 줄은 두지 않는다.
+# 인터넷 443 블록(except 목록)은 _helpers.tpl sandbox.internet443이고 모델 중계와 함께 쓴다(lab 실험에서 쓴 목록).
+# 파드가 tailnet으로 나가면 출발 주소가 호스트의 Tailscale 주소로 바뀐다(U28).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -39,28 +38,5 @@ spec:
           port: {{ .Values.proxy.port }}
   egress:
     # 목적지 이름은 프록시가 푼다(U29). CoreDNS가 공용 DNS에 재귀 질의하는 것은 작업자가 아니라 프록시의 허용 이름뿐이다.
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-            except:
-              - 10.0.0.0/8
-              - 172.16.0.0/12
-              - 192.168.0.0/16
-              - 100.64.0.0/10
-              - 169.254.0.0/16
-              - 127.0.0.0/8
-      ports:
-        - protocol: TCP
-          port: 443
+    {{- include "sandbox.dnsEgress" . | nindent 4 }}
+    {{- include "sandbox.internet443" . | nindent 4 }}

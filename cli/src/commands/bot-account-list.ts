@@ -3,18 +3,18 @@
 // 봇 DB는 관리 진입점(kubectl exec)으로만 읽는다. kubectl exec는 쓰기로 판정하므로(설계 C.7) 다른 homelab bot 명령처럼
 // plan은 대상 파드와 argv만 보이고 --apply에서만 실행한다.
 import { defineCommand, type BotAccount, type BotAdminCommand, type BotAdminReport, type BotPaused, type Observation, type Plan, type Step } from "../core/command";
+import { kst } from "../core/names";
 import { CliError } from "../core/result";
 
 const METHOD: Record<BotAccount["method"], string> = { subscription: "구독", api: "API 크레딧" };
-// 봇은 초 단위 UTC(…Z)만 낸다. 한국은 서머타임이 없어 +9시간이 늘 맞다.
-const kst = (iso: string | null) => (iso === null ? "모름" : `${new Date(Date.parse(iso) + 9 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")} KST`);
+const at = (iso: string | null) => (iso === null ? "모름" : kst(iso));
 
 function accountLine(a: BotAccount): string {
   const head = `- ${a.name}(${METHOD[a.method]}${a.current ? ", 지금 계정" : ""})`;
   const expiry = a.method === "subscription" ? ` · 토큰 만료 ${a.expiresAt === null ? "모름(CLI 밖에서 등록)" : kst(a.expiresAt)}` : "";
   const l = a.limit;
   const usage = l === null ? " · 사용률 관측 없음"
-    : ` · 사용률 ${l.utilization === null ? "모름" : `${Math.round(l.utilization * 100)}%`}(${[l.rateLimitType, l.status].filter(Boolean).join(", ") || "종류 모름"}) · 풀리는 시각 ${kst(l.resetsAt)} · 관측 ${kst(l.observedAt)}`;
+    : ` · 사용률 ${l.utilization === null ? "모름" : `${Math.round(l.utilization * 100)}%`}(${[l.rateLimitType, l.status].filter(Boolean).join(", ") || "종류 모름"}) · 풀리는 시각 ${at(l.resetsAt)} · 관측 ${at(l.observedAt)}`;
   return `${head}${expiry}${usage}`;
 }
 

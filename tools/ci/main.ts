@@ -4,26 +4,46 @@
 //
 // 모든 단계를 끝까지 돌리고 위반을 모아 한 번에 보인다. 하나라도 있으면 exit 1.
 // 로컬에서 일부만: bun run ci --only workflows,render
+//
+// 단계는 여러 프로세스로 나뉘어 함께 돈다(runPlanned). 출력은 그 프로세스가 끝날 때 모아 내므로 섞이지 않고, 단계의 차례는 끝난 차례다.
+// 함께 도는 수는 HOMELAB_CI_JOBS로 바꾼다(parallel.ts workers). 1이면 하나씩 돈다.
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { checkAlerting } from "./alerting";
+import { checkAppPathFixtures, checkAppPaths } from "./app-path";
 import { checkAttestationArgs } from "./attestation-args";
+import { checkCliMerge, cliJobs, mergeCliTests, quietly } from "./cli-tests";
+import { checkClusterIPRenders, checkClusterIPs } from "./cluster-ip";
 import { CLAIM_RULES, checkCommentClaims, scanned } from "./comment-claims";
 import { checkPgAclOrder, checkSecretPaths, checkValkeyWiring, checkVendoredCharts } from "./data";
+import { checkHandSecrets } from "./hand-secrets";
 import { IMAGE_COPY_RULES, checkImageCopies, repoImageCopyFiles } from "./image-copies";
+import { checkImageRevisionFixtures, checkImageRevisions } from "./image-revision";
+import { checkOliveMap, checkOliveMapFixtures } from "./olive-map";
+import { checkModelHostValues, checkModelRelay, checkModelRelayFixtures } from "./model-relay";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
-import { checkOliveFixtures, checkOliveIsolation, checkOliveTargets, oliveInput } from "./olive";
-import { checkAll, checkAppNames, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, imageMarkers, readTailnetPolicy, renovateDocker } from "./policy";
-import { appKeysError, helmTemplate, kubeconform, parseRendered, pathAtRevision, renderAll } from "./render";
+import { type OliveFixturePart, checkOliveFixtures, checkOliveFixtureMerge, checkOliveIsolation, checkOliveTargets, frontDoorLive, mergeOliveFixtures, oliveAllOn, oliveFixtureParts, oliveInput, oliveOff, renderFill, renderFrontDoorText, renderedValueFiles } from "./olive";
+import { type Job, type JobResult, badExit, checkRunner, runJobs, workers } from "./parallel";
+import { checkAll, checkAppNames, checkAppsetGuard, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkOliveAuthorPod, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, imageMarkers, readTailnetPolicy, renovateDocker } from "./policy";
+import { type RenderOptions, appKeysError, checkHelmReuse, helmTemplate, kubeconform, kustomizeBuild, loadValues, mergeValues, parseRendered, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
-import { FRONT_RAW, FRONT_RAW_ENV_CM, FRONT_RAW_SC, checkVolumes, claimMountErrors } from "./volume";
+import { checkUpstreamCases, useUpstreamFiles } from "./upstream";
+import { checkUpstreamOrigin, checkUpstreamOriginCases } from "./upstream-origin";
+import { HELM_YAML_FILES, type Reader, type YamlFile, checkValuesYaml, yamlDiffs } from "./values-yaml";
+import { FRONT_RAW, FRONT_RAW_CLUSTERS, FRONT_RAW_ENV_CM, FRONT_RAW_SC, checkVolumes, claimMountErrors } from "./volume";
 import { RULES, checkActionFile, checkBunPins, checkWorkflow, checkWorkflows } from "./workflow-guard";
 import { type Facts, evaluate } from "../deploy-merge/conditions";
 
 // needsDeps: npm 패키지(node_modules)가 있어야 도는 단계. NPM_DEPS 단계가 먼저 한 번 받는다.
-type Step = { name: string; run: () => Violation[]; needsDeps?: boolean };
+// weight: 걸리는 시간의 어림(초, parallel.ts Job). 긴 단계에만 적는다.
+// lane: 같은 이름의 단계는 한 프로세스에서 차례로 돈다. 전체 렌더(renderAll)를 함께 쓰는 단계가 저마다 다시 렌더하지 않게 한다.
+type Step = { name: string; needsDeps?: boolean; weight?: number; lane?: string } & ({ run: () => Violation[] | Promise<Violation[]> } | { split: Split });
+// 한 단계를 여러 프로세스로 나눈다. merge는 jobs의 결과 전부를 받아, 빠진 묶음과 0건을 위반으로 낸다.
+type Split = { jobs: () => Job[]; merge: (results: JobResult[]) => Violation[] };
 const NPM_DEPS = "npm deps";
+// olive fixtures를 나누는 수. 묶음마다 입력 렌더를 다시 만들어, 자리 수보다 많이 늘리면 전체 일이 는다.
+const OLIVE_PARTS = 4;
 
 function tool(rule: string, cmd: string[], env?: Record<string, string | undefined>): Violation[] {
   const r = run(cmd, { env });
@@ -46,6 +66,14 @@ const FRONT_DOOR_ON = {
   },
 };
 
+// 같은 검사의 꺼진 짝. 기본 렌더가 어느 쪽이든 꺼진 vm에서 봇에 원문이 붙지 않는지를 늘 본다. 올리브의 값을 모두 켠 vm에서 시작한다. 현관에 기대는 값을 켜는 PR이
+// 들어온 뒤의 값 파일에서도 이 렌더가 서는지를 지금 보기 위해서다. 비어 있는 이미지와 예산은 fill이 채운다.
+const FRONT_DOOR_OFF: RenderOptions = {
+  clusterBase: { vm: { cluster: { olive: oliveAllOn("vm") } } },
+  clusterOverlay: { vm: { cluster: { olive: { ...oliveOff("frontDoor"), frontDoorSigningPublicKeyPem: "", supervisorV2SigningPublicKeyPem: "" } } } },
+  fill: renderFill(),
+};
+
 // 정리 CronJob 렌더 검사. 가짜 digest다. 실제 값은 platform/root/values-vm.yaml frontRaw.purgeImage(사람 PR)다.
 const PURGE_IMAGE = `ghcr.io/ukyi-app/homelab-bot@sha256:${"0".repeat(64)}`;
 const FRONT_RAW_PURGE_ON = { vm: { cluster: { ...FRONT_DOOR_ON.vm.cluster, frontRaw: { purgeImage: PURGE_IMAGE } } } };
@@ -55,8 +83,9 @@ function frontRawRenders(): Violation[] {
   const v = (where: string, message: string) => out.push({ rule: "front-raw", where, message });
   const base = renderAll();
   const on = renderAll({ clusterOverlay: FRONT_DOOR_ON });
+  const off = renderAll(FRONT_DOOR_OFF);
   const purge = renderAll({ clusterOverlay: FRONT_RAW_PURGE_ON });
-  for (const [name, r] of [["기본", base], ["vm 현관 켬", on], ["vm 정리 켬", purge]] as const) {
+  for (const [name, r] of [["기본", base], ["vm 현관 켬", on], ["vm 현관 끔", off], ["vm 정리 켬", purge]] as const) {
     if (r.violations.length > 0) v(`${name} 렌더`, `렌더가 실패했다: ${r.violations.map(fmt).join("; ")}`);
   }
   if (out.length > 0) return out;
@@ -68,23 +97,55 @@ function frontRawRenders(): Violation[] {
         (["PersistentVolume", "PersistentVolumeClaim"].includes(d.obj.kind) && d.obj.spec?.storageClassName === FRONT_RAW_SC) ||
         (d.obj.kind === "ConfigMap" && d.obj.metadata?.name === FRONT_RAW_ENV_CM),
     );
-  const bot = (docs: Doc[]) => of(docs, "vm").find((d) => d.obj.kind === "Deployment" && d.obj.metadata?.name === "homelab-bot" && d.origin.startsWith("app:"));
+  const bot = (docs: Doc[], c = "vm") => of(docs, c).find((d) => d.obj.kind === "Deployment" && d.obj.metadata?.name === "homelab-bot" && d.origin.startsWith("app:"));
   const rawVols = (d: Doc | undefined) => (d?.obj.spec?.template?.spec?.volumes ?? []).filter((x: any) => FRONT_RAW.some((r) => r.claim === x?.persistentVolumeClaim?.claimName)).map((x: any) => x.name);
   const envFrom = (d: Doc | undefined) => (d?.obj.spec?.template?.spec?.containers ?? []).flatMap((c: any) => (c?.envFrom ?? []).map((e: any) => e?.configMapRef?.name));
   const count = (docs: Doc[], kind: string) => rawDocs(docs).filter((d) => d.obj.kind === kind).length;
 
-  // 기본 렌더: vm에는 볼륨·env만, 봇에는 붙지 않음. 운영 0.
-  const bv = of(base.docs, "vm");
-  const got = `SC ${count(bv, "StorageClass")}, PV ${count(bv, "PersistentVolume")}, PVC ${count(bv, "PersistentVolumeClaim")}, ConfigMap ${count(bv, "ConfigMap")}`;
-  if (got !== "SC 1, PV 2, PVC 2, ConfigMap 1") v("기본 렌더[vm]", `원문 리소스가 ${got}다(기대 SC 1, PV 2, PVC 2, ConfigMap 1, platform/root/values-vm.yaml frontRaw)`);
-  if (!bot(base.docs)) v("기본 렌더[vm]", "봇 Deployment를 찾지 못했다");
-  else if (rawVols(bot(base.docs)).length > 0 || envFrom(bot(base.docs)).includes(FRONT_RAW_ENV_CM)) v("기본 렌더[vm]", "실제 현관이 꺼졌는데 봇에 원문 볼륨·env가 붙었다(붙이기는 homelab.frontRawOn)");
-  for (const r of [base, on]) {
+  // 봇에 원문이 붙었는지. 켬이면 claim 둘과 env ConfigMap이 정확히, 끔이면 하나도 없어야 한다(붙이기는 homelab.frontRawOn).
+  const attachErrors = (docs: Doc[], want: boolean, c = "vm"): string[] => {
+    const b = bot(docs, c);
+    if (!b) return ["봇 Deployment를 찾지 못했다"];
+    const vols = rawVols(b).sort().join(",");
+    const env = envFrom(b).includes(FRONT_RAW_ENV_CM);
+    if (want) return vols === "claim-front-raw,claim-front-raw-copy" && env ? [] : [`실제 현관이 켜졌는데 봇 Deployment의 원문 볼륨(${vols || "없음"})·env(${JSON.stringify(envFrom(b))})가 claim 둘과 ${FRONT_RAW_ENV_CM}가 아니다`];
+    return vols === "" && !env ? [] : [`실제 현관이 꺼졌는데 봇에 원문 볼륨(${vols || "없음"})·env가 붙었다(붙이기는 homelab.frontRawOn)`];
+  };
+
+  // 값 파일을 따르는 렌더에서 클러스터 c의 봇. 원문이 붙어야 하는지는 그 렌더가 켠 현관(frontDoorLive)으로 정한다. 값 파일을 읽어 정하면
+  // Helm만 참으로 읽는 표기(따옴표 없는 on)에서 원문 없이 켜진 현관이 통과하고, 봇은 보관소가 없어 입력을 받지 못한다.
+  // 값과 렌더가 다르면 그것도 위반이다. text는 값 파일 위에 글자 그대로 얹은 YAML(RenderOptions clusterText)이다.
+  const frontDoorErrors = (docs: Doc[], c: string, text = ""): string[] => {
+    const file = `platform/root/values-${c}.yaml`;
+    const value = (loadValues(`${readText(file)}\n---\n${text}`) as any)?.cluster?.olive?.frontDoor ?? false;
+    const live = frontDoorLive(docs, c);
+    const differs = value === live ? [] : [`실제 현관이 렌더에서는 ${live ? "켜졌는데" : "꺼졌는데"} CI가 읽은 ${file} cluster.olive.frontDoor는 ${JSON.stringify(value)}다`];
+    return [...differs, ...attachErrors(docs, live, c)];
+  };
+  const RAW_SET = "SC 1, PV 2, PVC 2, ConfigMap 1";
+  const rawCounts = (docs: Doc[], c: string) => {
+    const mine = of(docs, c);
+    return `SC ${count(mine, "StorageClass")}, PV ${count(mine, "PersistentVolume")}, PVC ${count(mine, "PersistentVolumeClaim")}, ConfigMap ${count(mine, "ConfigMap")}`;
+  };
+  for (const [name, r] of [["기본", base], ["vm 현관 끔", off]] as const) {
+    const got = rawCounts(r.docs, "vm");
+    if (got !== RAW_SET) v(`${name} 렌더[vm]`, `원문 리소스가 ${got}다(기대 ${RAW_SET}, platform/root/values-vm.yaml frontRaw)`);
+  }
+  for (const e of frontDoorErrors(base.docs, "vm")) v("기본 렌더[vm]", e);
+  for (const e of attachErrors(off.docs, false)) v("vm 현관 끔 렌더[vm]", e);
+  // 운영: 표(FRONT_RAW_CLUSTERS)에 없으면 원문 리소스 0, 있으면 vm과 같은 한 벌이다. 값 파일만 채우거나 표만 바꾸면 어느 쪽이든 걸린다.
+  // 봇에 붙는지는 vm처럼 렌더가 켠 현관만 따른다. 표로도 거르면 원문 볼륨 없이 현관만 켠 운영이 통과한다.
+  const prodRaw = FRONT_RAW_CLUSTERS.includes("prod");
+  for (const [name, r] of [["기본", base], ["vm 현관 켬", on], ["vm 현관 끔", off]] as const) {
     const n = rawDocs(of(r.docs, "prod")).length;
-    if (n !== 0) v(r === base ? "기본 렌더[prod]" : "vm 현관 켬 렌더[prod]", `운영 렌더에 원문 리소스가 ${n}개다(0이어야 한다, D-234)`);
+    if (!prodRaw && n !== 0) v(`${name} 렌더[prod]`, `운영 렌더에 원문 리소스가 ${n}개다(0이어야 한다, D-234)`);
+    const got = rawCounts(r.docs, "prod");
+    if (prodRaw && got !== RAW_SET) v(`${name} 렌더[prod]`, `원문 리소스가 ${got}다(기대 ${RAW_SET}, platform/root/values-prod.yaml frontRaw)`);
+    for (const e of frontDoorErrors(r.docs, "prod")) v(`${name} 렌더[prod]`, e);
   }
   const full = (docs: Doc[]) => JSON.stringify(of(docs, "prod").map((d) => [d.origin, d.ns ?? null, d.obj]));
   if (full(base.docs) !== full(on.docs)) v("vm 현관 켬 렌더[prod]", "vm 값이 운영 렌더에 번졌다(기본 렌더와 다르다)");
+  if (full(base.docs) !== full(off.docs)) v("vm 현관 끔 렌더[prod]", "vm 값이 운영 렌더에 번졌다(기본 렌더와 다르다)");
   if (full(base.docs) !== full(purge.docs)) v("vm 정리 켬 렌더[prod]", "vm 정리 이미지 값이 운영 렌더에 번졌다(기본 렌더와 다르다)");
   // 정리 CronJob: purgeImage가 있는 클러스터에만. 기본 렌더의 vm은 값이 있을 때(1)와 비웠을 때(0, 정리 끄기·봇 되돌리기 첫 단계) 모두 받는다.
   const purgeJobs = (docs: Doc[], c: string) => of(docs, c).filter((d) => d.obj.kind === "CronJob" && d.obj.metadata?.name === "front-raw-purge");
@@ -99,11 +160,50 @@ function frontRawRenders(): Violation[] {
   // 켠 렌더: 위반 0, 봇에 claim 둘과 env.
   const onViol = checkVolumes(on.docs);
   for (const x of onViol) v(`vm 현관 켬 렌더 ${x.where}`, `${x.rule}: ${x.message}`);
-  const ob = bot(on.docs);
-  const vols = rawVols(ob).sort().join(",");
-  if (vols !== "claim-front-raw,claim-front-raw-copy" || !envFrom(ob).includes(FRONT_RAW_ENV_CM)) {
-    v("vm 현관 켬 렌더[vm]", `봇 Deployment의 원문 볼륨(${vols || "없음"})·env(${JSON.stringify(envFrom(ob))})가 claim 둘과 ${FRONT_RAW_ENV_CM}가 아니다`);
+  for (const e of attachErrors(on.docs, true)) v("vm 현관 켬 렌더[vm]", e);
+  const vols = rawVols(bot(on.docs)).sort().join(",");
+
+  // 붙음 판정의 변이: 켠 렌더에서 원문을 떼거나 끈 렌더에 붙이면 attachErrors가 걸려야 한다.
+  const isRawVol = (x: any) => FRONT_RAW.some((r) => r.claim === x?.persistentVolumeClaim?.claimName);
+  const attachMutants: [string, Doc[], boolean, (s: any) => void][] = [
+    ["켠 렌더 봇에서 원문 볼륨·env 떼기", on.docs, true, (s) => {
+      const names = s.volumes.filter(isRawVol).map((x: any) => x.name);
+      s.volumes = s.volumes.filter((x: any) => !isRawVol(x));
+      for (const c of s.containers) {
+        c.volumeMounts = (c.volumeMounts ?? []).filter((m: any) => !names.includes(m?.name));
+        c.envFrom = (c.envFrom ?? []).filter((e: any) => e?.configMapRef?.name !== FRONT_RAW_ENV_CM);
+      }
+    }],
+    ["끈 렌더 봇에 원문 볼륨·env 붙이기", off.docs, false, (s) => {
+      const src = bot(on.docs)!.obj.spec.template.spec;
+      s.volumes = [...(s.volumes ?? []), ...structuredClone(src.volumes.filter(isRawVol))];
+      s.containers[0].envFrom = [...(s.containers[0].envFrom ?? []), { configMapRef: { name: FRONT_RAW_ENV_CM } }];
+    }],
+  ];
+  for (const [name, src, want, mutate] of attachMutants) {
+    const docs = structuredClone(src);
+    mutate(bot(docs)!.obj.spec.template.spec);
+    if (attachErrors(docs, want).length === 0) v(`변이 ${name}`, "봇 원문 붙음 판정이 걸리지 않았다");
   }
+
+  // 원문 볼륨 없이 실제 현관만 켠 운영. Helm이 똑같이 참으로 읽는 두 표기에서 모두 원문 누락이 걸려야 한다. on은 CI가 읽은 값과 렌더도 다르다.
+  const noRaw = "실제 현관이 켜졌는데 봇 Deployment의 원문 볼륨(없음)";
+  for (const [live, want] of [["true", [noRaw]], ["on", ["실제 현관이 렌더에서는 켜졌는데", noRaw]]] as const) {
+    const r = renderFrontDoorText("prod", live, { frontRaw: null });
+    if (r.violations.length > 0) {
+      v(`운영 현관만 ${live} 렌더`, `렌더가 실패했다: ${r.violations.map(fmt).join("; ")}`);
+      continue;
+    }
+    const got = frontDoorErrors(r.docs, "prod", r.text);
+    if (got.length !== want.length || !want.every((w, i) => got[i].startsWith(w))) v(`운영 현관만 ${live} 렌더`, `기대한 위반(${want.join(" / ")})이 아니다: ${got.join(" / ") || "없음"}`);
+  }
+
+  // 표 밖 클러스터의 이름과 기대 문구(원문 PVC, 정리 CronJob). ci-unlisted는 표에 들어갈 일이 없는 가짜 이름이라 늘 본다. 운영은 표에 없을 때만
+  // 실제 이름으로도 본다. 가짜 이름만 쓰면 검사가 운영을 예외로 허용해도 드러나지 않고, 표에 든 운영에서는 다른 위반이 난다.
+  const offTable: [string, string, string][] = [
+    ["ci-unlisted", "ci-unlisted에는 현관 원문 리소스를 두지 않는다", "ci-unlisted에서 현관 원문 볼륨·env를 가리킨다"],
+    ...(prodRaw ? [] : [["prod", "prod에는 현관 원문 리소스를 두지 않는다", "prod에서 현관 원문 볼륨·env를 가리킨다"] as [string, string, string]]),
+  ];
 
   // 변이: 각 변이가 front-raw 위반으로 걸려야 한다. 검사가 조용히 빠지면 여기서 드러난다.
   const mutants: [string, (docs: Doc[]) => void, string][] = [
@@ -117,10 +217,10 @@ function frontRawRenders(): Violation[] {
       s.volumes = s.volumes.filter((x: any) => x?.name !== "claim-front-raw-copy");
       for (const c of s.containers) c.volumeMounts = (c.volumeMounts ?? []).filter((m: any) => m?.name !== "claim-front-raw-copy");
     }, "front-raw-copy가 없다"],
-    ["운영 렌더에 원문 PVC", (docs) => {
+    ...offTable.map(([c, want]): [string, (docs: Doc[]) => void, string] => [`표 밖 클러스터(${c}) 렌더에 원문 PVC`, (docs) => {
       const pvc = of(docs, "vm").find((d) => d.obj.kind === "PersistentVolumeClaim" && d.obj.metadata?.name === "front-raw")!;
-      docs.push({ ...structuredClone(pvc), origin: pvc.origin.replace("[vm]", "[prod]") });
-    }, "prod에는 현관 원문 리소스를 두지 않는다"],
+      docs.push({ ...structuredClone(pvc), origin: pvc.origin.replace("[vm]", `[${c}]`) });
+    }, want]),
     ["사본 PV가 주 폴더를 가리킴", (docs) => {
       const pv = of(docs, "vm").find((d) => d.obj.kind === "PersistentVolume" && d.obj.metadata?.name === "homelab-bot-front-raw-copy")!;
       pv.obj.spec.local.path = FRONT_RAW[0].hostPath;
@@ -129,10 +229,10 @@ function frontRawRenders(): Violation[] {
   // 정리 CronJob 변이는 실제 렌더한 CronJob에 건다(정책 fixture와 달리 템플릿이 내는 모양 그대로).
   const purgeSpec = (docs: Doc[]) => purgeJobs(docs, "vm")[0].obj.spec.jobTemplate.spec.template.spec;
   const purgeMutants: [string, (docs: Doc[]) => void, string][] = [
-    ["운영 렌더에 정리 CronJob", (docs) => {
+    ...offTable.map(([c, , want]): [string, (docs: Doc[]) => void, string] => [`표 밖 클러스터(${c}) 렌더에 정리 CronJob`, (docs) => {
       const job = purgeJobs(docs, "vm")[0];
-      docs.push({ ...structuredClone(job), origin: job.origin.replace("[vm]", "[prod]") });
-    }, "prod에서 현관 원문 볼륨·env를 가리킨다"],
+      docs.push({ ...structuredClone(job), origin: job.origin.replace("[vm]", `[${c}]`) });
+    }, want]),
     ["정리 파드에 fsGroup", (docs) => { purgeSpec(docs).securityContext.fsGroup = 65532; }, "fsGroup"],
     ["정리 command 바꾸기", (docs) => { purgeSpec(docs).containers[0].command = ["sh", "-c", "true"]; }, "command는 정확히"],
     ["정리 컨테이너에 postStart 훅", (docs) => { purgeSpec(docs).containers[0].lifecycle = { postStart: { exec: { command: ["sh", "-c", "true"] } } }; }, "허용 목록 밖 키(lifecycle)"],
@@ -149,7 +249,7 @@ function frontRawRenders(): Violation[] {
       if (!got.some((x) => x.rule === "front-raw" && x.message.includes(want))) v(`변이 ${name}`, `front-raw 위반(${want})이 나지 않았다: ${got.map(fmt).join("; ") || "위반 없음"}`);
     }
   }
-  console.log(`기본 렌더[vm] 원문 ${got}·정리 CronJob ${purgeJobs(base.docs, "vm").length}, 켠 렌더 봇 볼륨 ${vols || "없음"}, 정리 켠 렌더 CronJob ${purgeJobs(purge.docs, "vm").length}, 변이 ${mutants.length + purgeMutants.length}개`);
+  console.log(`기본 렌더[vm] 현관 ${frontDoorLive(base.docs, "vm") ? "켬" : "끔"}·정리 CronJob ${purgeJobs(base.docs, "vm").length}, 켠 렌더 봇 볼륨 ${vols || "없음"}, 정리 켠 렌더 CronJob ${purgeJobs(purge.docs, "vm").length}, 변이 ${mutants.length + purgeMutants.length + attachMutants.length}개`);
   return out;
 }
 
@@ -365,6 +465,7 @@ const steps: Step[] = [
   { name: "actionlint", run: () => tool("actionlint", ["actionlint"]) },
   {
     name: "shellcheck",
+    weight: 50,
     // 추적한 셸 스크립트 전부. -x로 source하는 파일까지 따라간다(host/lib.sh 등).
     run: () => {
       const files = gitFiles("*.sh");
@@ -399,16 +500,9 @@ const steps: Step[] = [
     // homelab CLI 시험(설계 C.4.6 CLI 행): PATH 스텁으로 plan의 쓰기 부명령 0건, 출력의 시크릿 0, 엔진의 재실행·실패 주입.
     // 0건 통과는 실패다(B.8 E7: 0건을 처리하고 성공하는 검사는 검사가 아니다).
     // 감싸개(cli/test/run.ts)가 전용 TMPDIR로 돌리고 끝나면 지운다. 시험이 남긴 임시 폴더가 /tmp에 쌓이지 않는다.
+    // 시험 대부분이 CLI와 스텁을 자식 프로세스로 띄워 CPU를 쓴다. 파일마다 나눠 함께 돌린다(cli-tests.ts).
     needsDeps: true,
-    run: () => {
-      const r = run(["bun", "cli/test/run.ts", "cli/"]);
-      const out = (r.stdout + r.stderr).trim();
-      console.log(out);
-      const pass = Number(out.match(/^\s*(\d+) pass$/m)?.[1] ?? 0);
-      if (r.code !== 0) return [{ rule: "cli", where: "cli/", message: `bun test exit ${r.code}` }];
-      if (pass === 0) return [{ rule: "cli", where: "cli/", message: "통과한 시험이 0건이다" }];
-      return [];
-    },
+    split: { jobs: () => cliJobs(), merge: (r) => mergeCliTests(r) },
   },
   {
     name: "cli typecheck",
@@ -423,6 +517,11 @@ const steps: Step[] = [
       }
       return tool("cli-typecheck", ["bun", "node_modules/typescript/bin/tsc", "-p", "cli/tsconfig.json"]);
     },
+  },
+  {
+    name: "ci runner",
+    // 단계와 묶음을 함께 돌리는 실행기(parallel.ts)와 나눈 결과를 합치는 자리. 묶음 하나가 돌지 않았거나 떨어졌는데 통과로 보이면 드러난다.
+    run: async () => [...(await checkRunner()), ...checkCliMerge(), ...checkOliveFixtureMerge(quietly), ...checkReports(), ...checkSelect()],
   },
   {
     name: "temp cleanup",
@@ -476,6 +575,12 @@ const steps: Step[] = [
     run: () => tool("host-tls-monitor", ["bash", "tools/host-tls-monitor.test.sh"]),
   },
   {
+    name: "host disk monitor",
+    // 폴더 묶음 크기 수집기를 임시 폴더 나무와 가짜 mountinfo로(겹침, 다른 파일시스템, 바인드 마운트, 하드 링크, 없는 폴더, 읽기 실패, 시간 상한,
+    // 이름 노출) 보고, install.sh --disk-monitor와 verify.sh 판정, node-exporter 글롭과 출력 폴더의 짝을 본다. root 없이 돈다.
+    run: () => tool("host-disk-monitor", ["bash", "tools/host-disk-monitor.test.sh"]),
+  },
+  {
     name: "host watchdog",
     // install.sh --watchdog(하드웨어 감시)의 WDAT 표·짝 대조 실패 때 변경 0, 유닛·설정 설치와 PID1에 값 걸기, 장치 확인, VM 건너뜀,
     // verify.sh 판정을 가짜 systemctl·busctl과 임시 sysfs로 본다.
@@ -487,6 +592,23 @@ const steps: Step[] = [
     // python3는 러너·로컬의 것이다(host tls monitor 시험과 같다. .tool-versions에 없다). -B: 불러온 모듈의 바이트코드를
     // 작업 트리에 남기지 않는다(-I는 PYTHONDONTWRITEBYTECODE를 읽지 않는다).
     run: () => tool("olive-o10m-selftest", ["python3", "-I", "-B", "tools/olive-o10m/selftest.py"]),
+  },
+  {
+    name: "olive-d50 selftest",
+    // 재시작 순서 점검 도구(tools/olive-d50/restart-watch.py)의 자체 시험. 가짜 cgroup·/proc 나무와 가짜 시계로 돈다.
+    run: () => tool("olive-d50-selftest", ["python3", "-I", "-B", "tools/olive-d50/selftest.py"]),
+  },
+  {
+    name: "olive-pki status",
+    weight: 68,
+    // 올리브 내부 인증서 상태 확인(tools/olive-pki/status.sh)의 시험. 녹화 모양의 가짜 응답과 가짜 kubectl로 돌아 클러스터에 닿지 않는다.
+    // 승인한 Secret 목록과 HEAD 렌더의 대조(targets)도 여기서 돈다. 차트가 바뀌어 읽을 Secret이 달라지면 이 단계가 실패한다.
+    run: () => tool("olive-pki-status", ["bash", "tools/olive-pki/status.test.sh"]),
+  },
+  {
+    name: "secret gone",
+    // Secret 삭제 확인(tools/secret-gone.sh)의 시험. 가짜 kubectl과 로컬 유닉스 소켓의 가짜 API로 돌아 클러스터에 닿지 않는다.
+    run: () => tool("secret-gone", ["bash", "tools/secret-gone.test.sh"]),
   },
   {
     name: "workflows",
@@ -591,6 +713,7 @@ const steps: Step[] = [
   },
   {
     name: "render, policy, kubeconform",
+    lane: "render",
     run: () => {
       const r = renderAll();
       for (const t of r.targets) console.log(`렌더: ${t.origin}`);
@@ -600,7 +723,72 @@ const steps: Step[] = [
     },
   },
   {
+    name: "schema fixtures",
+    // 위 단계의 스키마 검사가 틀린 매니페스트와 스키마 없는 kind를 거절하는지(tools/ci/fixtures/schemas/*.yaml), 저장소의 업스트림 묶음이
+    // 목록과 어긋나거나 원격 base가 묶음에 없거나 커밋 SHA로 고정되지 않으면 멈추는지(tools/ci/upstream.ts).
+    run: () => {
+      const out = checkUpstreamCases();
+      const remote = "tools/ci/fixtures/schemas/remote-base";
+      const built = kustomizeBuild(remote);
+      if (built.ok || !built.out.startsWith("원격 base가 업스트림 묶음에 없다")) out.push({ rule: "fixture", where: remote, message: `묶음에 없는 원격 base를 거절하지 않았다: ${built.ok ? "통과" : built.out}` });
+      const unpinned = "tools/ci/fixtures/schemas/remote-base-unpinned";
+      const configMap = (name: string) => `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ${name}\n`;
+      useUpstreamFiles({ "example/tag/v0.0.1/install.yaml": configMap("tag"), "example/branch/main/install.yaml": configMap("branch") });
+      const loose = kustomizeBuild(unpinned);
+      useUpstreamFiles(undefined);
+      const refusal = "저장소에 없는 base가 커밋 SHA로 고정한 주소도 아니다: https://raw.githubusercontent.com/example/tag/v0.0.1/install.yaml, https://raw.githubusercontent.com/example/branch/main/install.yaml ";
+      if (loose.ok || !loose.out.startsWith(refusal)) out.push({ rule: "fixture", where: unpinned, message: `커밋 SHA가 아닌 원격 base를 거절하지 않았다: ${loose.ok ? "통과" : loose.out}` });
+      const files = gitFiles(":(glob)tools/ci/fixtures/schemas/*.yaml");
+      const got = kubeconform(files.map((f) => ({ origin: f, text: readText(f) })));
+      const expects = { pass: 0, fail: 0 };
+      for (const f of files) {
+        const text = readText(f);
+        const expect = header(text, "expect");
+        const match = header(text, "match");
+        if ((expect !== "pass" && expect !== "fail") || (expect === "fail") !== (match !== undefined)) {
+          out.push({ rule: "fixture", where: f, message: "머리 주석 # expect: pass 또는 # expect: fail과 # match:(기대 오류 문구 일부)가 필요하다" });
+          continue;
+        }
+        expects[expect]++;
+        const mine = got.filter((v) => v.where.startsWith(`${f} `)).map((v) => v.message);
+        const ok = match === undefined ? mine.length === 0 : mine.length === 1 && mine[0].includes(match);
+        if (!ok) out.push({ rule: "fixture", where: f, message: `기대 ${match ?? "통과"}, 결과 ${mine.join("; ") || "통과"}` });
+      }
+      // 리소스가 아닌 실패(묶음을 읽지 못함, 출력을 읽지 못함)는 어느 fixture에도 걸리지 않으므로 그대로 올린다.
+      out.push(...got.filter((v) => !files.some((f) => v.where.startsWith(`${f} `))));
+      if (expects.pass === 0 || expects.fail === 0) out.push({ rule: "fixture", where: "tools/ci/fixtures/schemas", message: "대조군이나 음성 fixture가 없다" });
+      console.log(`schema fixture ${files.length}개`);
+      return out;
+    },
+  },
+  {
+    name: "upstream origin",
+    // 업스트림 묶음을 바꾼 실행에서만 원본을 받아 대조한다(tools/ci/upstream-origin.ts). 묶음과 목록을 함께 고친 PR은 다른 단계에 걸리지 않는다.
+    run: () => checkUpstreamOrigin(),
+  },
+  {
+    name: "upstream origin fixtures",
+    run: checkUpstreamOriginCases,
+  },
+  {
+    name: "cluster ip",
+    lane: "render",
+    // 클러스터마다 고정 clusterIP가 겹치지 않는지(tools/ci/cluster-ip.ts). 지금 렌더와, root 구성 요소·올리브 스위치를 모두 켠 렌더를 본다.
+    run: () => checkClusterIPRenders(),
+  },
+  {
+    name: "model relay",
+    lane: "render",
+    // 모델 API 중계(올리브 O27, tools/ci/model-relay.ts): 프록시 허용 이름에 모델 호스트 없음, 레인 모델 자격은 그 레인 중계에만,
+    // 중계 고정본. 저장소 sandbox values(기본과 ci/*.yaml), 위 단계의 렌더 캐시, fixture(tools/ci/fixtures/model-relay/)를 본다.
+    run: () => {
+      const values = gitFiles("platform/sandbox/values.yaml", "platform/sandbox/ci/*.yaml").flatMap((f) => checkModelHostValues(Bun.YAML.parse(readText(f)), f));
+      return [...values, ...checkModelRelay(renderAll().docs), ...checkModelRelayFixtures()];
+    },
+  },
+  {
     name: "olive targets",
+    lane: "render",
     // 올리브 실행 대상(platform/olive/targets.yaml)과 차트의 실행 Deployment(Git replicas 0, 소유 Application), root의 replicas 예외가
     // 맞는지(tools/ci/olive.ts). ci/*.yaml 렌더와 실제 Application 값 렌더(꺼 둔 구성 요소는 root에서 켜서)를 함께 본다.
     // 정지가 덮지 못하는 파드를 병합 전에 막는 자리다(D-38·D-39). 위 단계의 렌더 캐시를 함께 쓴다.
@@ -610,13 +798,34 @@ const steps: Step[] = [
     name: "olive fixtures",
     // 대조군 셋(지금 선언, 정상 O13 전환, 정상 O10 세션)마다 patch 하나를 얹은 사례(tools/ci/fixtures/olive/*.yaml)와 렌더 경로의
     // 작은 시험. 규칙마다 음성 사례가 하나 이상, 기대한 위반만 나야 한다.
-    run: () => checkOliveFixtures(oliveInput()),
+    // 일의 목록을 나눠 여러 프로세스로 돌린다. 묶음마다 입력 렌더를 따로 만든다.
+    split: {
+      jobs: () => oliveFixtureParts(OLIVE_PARTS).map((units, i) => workerJob(`olive fixtures ${i + 1}/${OLIVE_PARTS}`, { olive: units }, 60)),
+      merge: (results) => {
+        const out: Violation[] = [];
+        const parts: OliveFixturePart[] = [];
+        for (const r of results) {
+          const part = readReport<OliveFixturePart>(r);
+          if (typeof part === "string") out.push({ rule: "fixture", where: r.name, message: part });
+          else parts.push(part);
+        }
+        return [...out, ...mergeOliveFixtures(parts)];
+      },
+    },
   },
   {
     name: "external secrets switch",
+    lane: "render",
     // 복구 스위치 cluster.restore.externalSecrets(설계 C.6.4). 끄면 Store·ExternalSecret 0개, 켬과의 차이는 시크릿뿐,
     // 스위치가 없으면 렌더가 그대로인지(tools/ci/switch.ts). 위 단계의 렌더 캐시를 함께 쓴다.
     run: checkExternalSecretsSwitch,
+  },
+  {
+    name: "hand secrets",
+    lane: "render",
+    // 복구 스위치를 끌 때 손으로 만드는 Secret의 지도(restore.md 3.1, tools/ci/hand-secrets.ts). 클러스터마다 지도를 만들 수
+    // 있는지, 끌 때 빠지는 것과 같은지, fixture의 조립 결과가 기대와 같은지. 위 단계의 렌더 캐시를 함께 쓴다.
+    run: checkHandSecrets,
   },
   {
     name: "vendored charts",
@@ -673,9 +882,45 @@ const steps: Step[] = [
     },
   },
   {
+    name: "image revision",
+    // 올리브 본체·진단 이미지의 digest를 바꾼 PR이 프로필 판도 바꿨는지 기준 커밋과 견준다(tools/ci/image-revision.ts).
+    // 시험 클러스터만 덮어쓴 이미지는 경고로만 낸다. 까닭은 그 파일의 WARN_ONLY에 있다.
+    // 로컬에서는 origin/main이 있어야 한다. 없으면 통과가 아니라 실패다.
+    run: () => checkImageRevisions(),
+  },
+  {
+    name: "image revision fixtures",
+    // tools/ci/fixtures/image-revision/*.yaml의 before를 커밋하고 after를 작업 트리에 둔 가짜 저장소로 위 검사를 돌린다.
+    // 기준 커밋을 정하는 길(Actions의 얕은 checkout, 로컬)과 기준을 얻지 못한 경우도 본다.
+    run: () => checkImageRevisionFixtures(oliveOff),
+  },
+  {
+    name: "app path",
+    // Application이 옛 path나 옛 values로 새 커밋을 읽는 순간에 리소스가 지워졌다가 다시 생기는 PR을 막는다(tools/ci/app-path.ts).
+    // 기준 커밋을 얻는 길과 얻지 못하면 실패인 것은 image revision과 같다.
+    run: () => checkAppPaths(),
+  },
+  {
+    name: "app path fixtures",
+    // tools/ci/fixtures/app-path/*.yaml의 before를 커밋하고 after를 작업 트리에 둔 가짜 저장소로 위 검사를 돌린다.
+    run: checkAppPathFixtures,
+  },
+  {
     name: "alerting",
+    weight: 40,
     // 경보 룰 단위 시험과 Alertmanager 설정 검사(tools/ci/alerting.ts).
     run: checkAlerting,
+  },
+  {
+    name: "olive map",
+    // 올리브의 지도(앱·데이터·경보의 목록)를 만들어 허용한 칸만 있는지, 렌더와 배포되는 경보를 빠짐없이 담는지 본다(tools/ci/olive-map.ts).
+    // 만든 지도는 커밋하지 않는다. 까닭은 tools/olive-map/generate.ts 머리에 있다.
+    run: checkOliveMap,
+  },
+  {
+    name: "olive map fixtures",
+    // tools/ci/fixtures/olive-map의 가짜 저장소로 지도의 기대값, 경보의 앱을 정하는 규칙, 거절하는 모양을, 가짜 클러스터 목록으로 지도와의 대조(tools/olive-map/compare.ts)를 본다. 렌더하지 않고 클러스터에도 붙지 않는다.
+    run: checkOliveMapFixtures,
   },
   {
     name: "chart fixtures",
@@ -815,13 +1060,19 @@ const steps: Step[] = [
   },
   {
     name: "front raw",
-    // 현관 원문 볼륨(D-234, tools/ci/volume.ts checkFrontRaw). 기본 렌더에서는 시험 클러스터도 실제 현관이 꺼져 봇 파드에 붙지 않아
-    // 붙이는 쪽 규칙(env·마운트 짝, 둘 함께)을 지나지 않는다. 그래서 vm에 실제 현관을 켠 렌더를 따로 만들어 본다.
-    //   - 기본 렌더: vm에 원문 SC 1·PV 2·PVC 2·env ConfigMap 1, 정리 CronJob 0 또는 1(values-vm.yaml purgeImage), 봇 Deployment에는 원문 볼륨 없음.
-    //     운영 렌더는 원문 리소스 0.
+    lane: "render",
+    // 현관 원문 볼륨(D-234, tools/ci/volume.ts checkFrontRaw). 봇 파드에 붙는지는 렌더가 켠 현관이 정하므로, 값과 상관없이
+    // 붙는 쪽과 안 붙는 쪽을 모두 보려고 vm에 실제 현관을 켠 렌더와 끈 렌더를 따로 만든다.
+    //   - 기본 렌더: vm에 원문 SC 1·PV 2·PVC 2·env ConfigMap 1, 정리 CronJob 0 또는 1(values-vm.yaml purgeImage). 봇 Deployment의 원문 볼륨·env는
+    //     그 렌더의 현관이 켜졌으면 claim 둘과 env ConfigMap, 꺼졌으면 없음. 운영 렌더는 FRONT_RAW_CLUSTERS에 없으면 원문 리소스 0,
+    //     있으면 vm과 같은 한 벌이다. 봇의 원문은 표와 상관없이 그 렌더의 운영 현관을 따른다.
+    //     켜짐이 CI가 읽은 값 파일과 다르면 그것도 위반이다.
+    //   - 끈 렌더: vm 원문 리소스는 기본과 같고 봇에는 원문 볼륨·env가 없다. 운영 렌더는 기본 렌더와 글자까지 같다.
     //   - 켠 렌더: 위반 0, vm 봇 Deployment에 claim 둘과 env ConfigMap. 운영 렌더는 기본 렌더와 글자까지 같다.
     //   - 정리 켠 렌더(vm 실제 현관 + 가짜 digest purgeImage): 위반 0, vm 정리 CronJob 하나, 운영 렌더는 기본과 같고 CronJob 0.
-    //   - 변이 아홉(env 바꾸기, 사본 claim 빼기, 운영에 PVC, 같은 폴더 PV, 운영에 정리 CronJob, 정리 fsGroup, 정리 command, 정리 postStart 훅,
+    //   - 원문 볼륨 없이 운영 현관만 켠 렌더(값 표기 true와 on): 원문 누락이 걸린다.
+    //   - 붙음 판정 변이 둘(켠 렌더에서 떼기, 끈 렌더에 붙이기)이 각각 걸린다.
+    //   - 변이(env 바꾸기, 사본 claim 빼기, 표 밖 클러스터에 PVC, 같은 폴더 PV, 표 밖 클러스터에 정리 CronJob, 정리 fsGroup, 정리 command, 정리 postStart 훅,
     //     정리 마운트 맞바꿈)이 각각 걸린다(0건 통과 금지).
     run: () => frontRawRenders(),
   },
@@ -849,9 +1100,47 @@ const steps: Step[] = [
     },
   },
   {
+    name: "values yaml",
+    lane: "render",
+    // Helm과 CI의 파서가 값 파일을 같은 값으로 읽는지(tools/ci/values-yaml.ts). 이름 꼴로 찾은 파일에, 렌더가 Helm에 실제로 넘긴 값 파일을 더한다.
+    // fixture는 머리 주석 # reads:에 읽는 길(values, fromYaml)을, # differs:에 갈라져야 하는 자리를 모두 적는다.
+    run: () => {
+      const read = (path: string, reader: Reader): YamlFile => ({ path, text: readText(path), reader });
+      const rendered = renderedValueFiles();
+      const files = [...[...new Set([...gitFiles(...HELM_YAML_FILES.values), ...rendered])].map((p) => read(p, "values")), ...gitFiles(...HELM_YAML_FILES.fromYaml).map((p) => read(p, "fromYaml"))];
+      const out = checkValuesYaml(files);
+      // root는 늘 클러스터 값 파일을 넘긴다. 하나라도 없으면 렌더가 넘긴 경로를 모으는 자리(render.ts renderSource)가 깨진 것이다.
+      for (const f of gitFiles("platform/root/values-*.yaml")) if (!rendered.includes(f)) out.push({ rule: "values-yaml", where: f, message: "렌더가 넘긴 값 파일 목록에 없다. 이름 꼴 밖의 값 파일도 빠진다" });
+      const readers = Object.keys(HELM_YAML_FILES) as Reader[];
+      const cases: { f: YamlFile; want: string }[] = [];
+      for (const path of gitFiles("tools/ci/fixtures/values-yaml/*.yaml")) {
+        const text = readText(path);
+        const reads = header(text, "reads")?.split(", ") ?? [];
+        const want = header(text, "differs");
+        if (!want || reads.length === 0 || reads.some((r) => !readers.includes(r as Reader))) {
+          out.push({ rule: "fixture", where: path, message: `머리 주석 # reads:(${readers.join(", ")})와 # differs:가 필요하다` });
+          continue;
+        }
+        cases.push(...reads.map((r) => ({ f: { path, text, reader: r as Reader }, want: want.split(", ").sort().join(", ") })));
+      }
+      for (const [i, ds] of yamlDiffs(cases.map((c) => c.f)).entries()) {
+        const { f, want } = cases[i];
+        const got = ds.map((d) => d.path || "문서 전체").sort().join(", ") || "없음";
+        if (got !== want) out.push({ rule: "fixture", where: `${f.path}(${f.reader})`, message: `갈라진 자리가 # differs:와 다르다: ${got}(기대 ${want})` });
+      }
+      for (const r of readers) {
+        const mine = cases.filter((c) => c.f.reader === r);
+        if (!mine.some((c) => c.want === "없음") || !mine.some((c) => c.want !== "없음")) out.push({ rule: "fixture", where: "tools/ci/fixtures/values-yaml", message: `${r}의 음성 fixture와 대조군(# differs: 없음)이 모두 있어야 한다` });
+      }
+      console.log(`값 파일 ${files.length}개(렌더가 넘긴 것 ${rendered.length}개: ${rendered.join(", ")}), fixture ${cases.length}건`);
+      return out;
+    },
+  },
+  {
     name: "render parse fixtures",
     // 렌더 결과를 문서로 나누는 parseRendered(render.ts)의 음성 사례(tools/ci/fixtures/render/*.yaml).
     // Argo CD와 다르게 나뉘는 입력을 거절하지 않으면 적용되는 문서가 검사 없이 지나간다.
+    // 같은 입력의 helm 렌더만 다시 쓰는지도 여기서 본다(render.ts checkHelmReuse).
     run: () => {
       const out: Violation[] = [];
       const files = gitFiles("tools/ci/fixtures/render/*.yaml");
@@ -867,16 +1156,19 @@ const steps: Step[] = [
       }
       if (files.length === 0) out.push({ rule: "fixture", where: "tools/ci/fixtures/render", message: "렌더 파싱 음성 fixture가 없다" });
       console.log(`render parse fixture ${files.length}개`);
-      return out;
+      return [...out, ...checkHelmReuse()];
     },
   },
   {
     name: "root fixtures",
     // root 클러스터 값의 음성 값(tools/ci/fixtures/root/*.yaml). 머리 주석 # cluster: <클러스터>의 values-<클러스터>.yaml 위에
     // 얹어 root-<클러스터>로 렌더하면 실패해야 한다. VM 격리 단언(platform/root/templates/cluster-check.yaml)이 빠지면 드러난다.
+    // # off: <값, ...>이 있으면 올리브의 값을 모두 켠 뒤 그 값과 거기에 기대는 값을 끄고(tools/ci/olive.ts oliveOff) 그 위에 얹는다. 기대는 값이 하나라도 켜져 있으면
+    // 보려는 거절보다 그 값의 거절에 먼저 걸리므로, 끄는 목록을 사례 파일에 적지 않는다.
     run: () => {
       const out: Violation[] = [];
       const files = gitFiles("tools/ci/fixtures/root/*.yaml");
+      const dir = tempDir("root-fixtures");
       for (const f of files) {
         const text = readText(f);
         const cluster = header(text, "cluster");
@@ -885,7 +1177,13 @@ const steps: Step[] = [
           out.push({ rule: "fixture", where: f, message: "머리 주석 # expect: fail, # cluster:(values-<클러스터>.yaml이 있는 이름), # match:(기대 오류 문구 일부)가 필요하다" });
           continue;
         }
-        const r = run(["helm", "template", `root-${cluster}`, "platform/root", "--namespace", "argocd", "-f", `platform/root/values-${cluster}.yaml`, "-f", f]);
+        const off = header(text, "off");
+        const under: string[] = [];
+        if (off) {
+          under.push("-f", join(dir, `${basename(f)}.json`));
+          writeFileSync(under[1], JSON.stringify({ cluster: { olive: mergeValues(oliveAllOn(cluster), oliveOff(...off.split(",").map((x) => x.trim()))) } }));
+        }
+        const r = run(["helm", "template", `root-${cluster}`, "platform/root", "--namespace", "argocd", "-f", `platform/root/values-${cluster}.yaml`, ...under, "-f", f]);
         out.push(...unexpectedFailure(f, r, match));
       }
       if (files.length === 0) out.push({ rule: "fixture", where: "tools/ci/fixtures/root", message: "root 음성 fixture가 없다(VM 격리 단언)" });
@@ -943,12 +1241,15 @@ const steps: Step[] = [
         "readonly-rbac": checkReadonlyRbac,
         ingress: checkIngress,
         sandbox: checkSandbox,
+        "olive-author-pod": checkOliveAuthorPod,
         "secret-path": checkSecretPaths,
         "app-name": checkAppNames,
+        "appset-guard": checkAppsetGuard,
         // 렌더된 값에는 주석이 없어, Renovate 표시 줄은 fixture 파일 내용에서 같은 규칙(policy.ts imageMarkers)으로 읽는다.
         "chart-image": (d, text, file) => checkChartImages(d, () => imageMarkers(file, text)),
         "pg-acl-order": checkPgAclOrder,
         volume: checkVolumes,
+        "cluster-ip": checkClusterIPs,
       };
       const out: Violation[] = [];
       const covered = new Set<string>();
@@ -1048,44 +1349,52 @@ const steps: Step[] = [
   },
 ];
 
-function main(): number {
-  const only = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length) ?? (process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined);
+// 돌릴 단계를 고른다. 단계 선언이나 --only가 잘못됐으면 그 이유를 글로 돌려준다.
+function selectSteps(list: Step[], only: string | undefined): Step[] | string {
+  // 자식 프로세스는 단계를 이름으로 찾고 결과도 이름으로 모은다. 이름이 겹치면 첫 단계만 두 번 돌고 둘째도 통과로 보인다.
+  const names = list.map((s) => s.name);
+  const twice = names.filter((n, i) => names.indexOf(n) !== i);
+  if (twice.length > 0) return `단계 이름이 겹친다: ${twice.join(", ")}`;
   const wanted = only ? new Set(only.split(",")) : undefined;
-  const depsAt = steps.findIndex((s) => s.name === NPM_DEPS);
-  const early = steps.filter((s, i) => s.needsDeps && i < depsAt).map((s) => s.name);
-  if (depsAt < 0 || early.length > 0) {
-    errorLine(`${NPM_DEPS} 단계가 needsDeps 단계보다 앞에 있어야 한다: ${early.join(", ") || "단계 없음"}`);
-    return 2;
-  }
+  const depsAt = list.findIndex((s) => s.name === NPM_DEPS);
+  const early = list.filter((s, i) => s.needsDeps && i < depsAt).map((s) => s.name);
+  if (depsAt < 0 || early.length > 0) return `${NPM_DEPS} 단계가 needsDeps 단계보다 앞에 있어야 한다: ${early.join(", ") || "단계 없음"}`;
   // 모르는 이름을 조용히 빼면 오타 난 단계가 돌지 않았는데 통과로 보인다.
-  const unknown = [...(wanted ?? [])].filter((w) => !steps.some((s) => s.name === w || s.name.split(/[ ,]/)[0] === w));
-  if (unknown.length > 0) {
-    errorLine(`--only의 모르는 단계: ${unknown.join(", ")}. 단계: ${steps.map((s) => s.name).join(" | ")}`);
-    return 2;
-  }
-  const matched = wanted ? steps.filter((s) => wanted.has(s.name) || wanted.has(s.name.split(/[ ,]/)[0])) : steps;
-  if (matched.length === 0) {
-    errorLine(`--only에 맞는 단계가 없다. 단계: ${steps.map((s) => s.name).join(" | ")}`);
-    return 2;
-  }
+  const unknown = [...(wanted ?? [])].filter((w) => !list.some((s) => s.name === w || s.name.split(/[ ,]/)[0] === w));
+  if (unknown.length > 0) return `--only의 모르는 단계: ${unknown.join(", ")}. 단계: ${names.join(" | ")}`;
+  const matched = wanted ? list.filter((s) => wanted.has(s.name) || wanted.has(s.name.split(/[ ,]/)[0])) : list;
+  if (matched.length === 0) return `--only에 맞는 단계가 없다. 단계: ${names.join(" | ")}`;
   const needDeps = matched.some((s) => s.needsDeps);
-  const selected = steps.filter((s) => matched.includes(s) || (s.name === NPM_DEPS && needDeps));
-  const failed: { step: string; v: Violation }[] = [];
-  let depsFailed = false;
-  for (const s of selected) {
-    group(s.name);
-    let vs: Violation[];
-    try {
-      // 받지 못한 채 돌리면 같은 원인이 "Cannot find module"로 단계마다 흩어져 보인다.
-      vs = s.needsDeps && depsFailed ? [{ rule: "npm-deps", where: s.name, message: `${NPM_DEPS} 단계 실패로 건너뛰었다` }] : s.run();
-    } catch (e) {
-      vs = [{ rule: "error", where: s.name, message: (e as Error).message }];
-    }
-    if (s.name === NPM_DEPS && vs.length > 0) depsFailed = true;
-    endGroup();
-    for (const v of vs) failed.push({ step: s.name, v });
-    console.log(`${vs.length === 0 ? "통과" : `실패 ${vs.length}건`}: ${s.name}`);
+  return list.filter((s) => matched.includes(s) || (s.name === NPM_DEPS && needDeps));
+}
+
+async function main(): Promise<number> {
+  const only = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length) ?? (process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined);
+  const selected = selectSteps(steps, only);
+  if (typeof selected === "string") {
+    errorLine(selected);
+    return 2;
   }
+  let slots: number;
+  try {
+    slots = workers(process.env);
+  } catch (e) {
+    errorLine((e as Error).message);
+    return 2;
+  }
+  const found = new Map<string, Violation[]>();
+  // npm 패키지를 받는 동안 그것을 읽는 단계가 돌면 안 된다. 나머지를 띄우기 전에 혼자 끝낸다.
+  const deps = selected.find((s) => s.name === NPM_DEPS);
+  if (deps) found.set(deps.name, await runStep(deps));
+  let rest = selected.filter((s) => s !== deps);
+  if ((found.get(NPM_DEPS) ?? []).length > 0) {
+    // 받지 못한 채 돌리면 같은 원인이 "Cannot find module"로 단계마다 흩어져 보인다.
+    for (const s of rest.filter((s) => s.needsDeps)) found.set(s.name, finish(s.name, [{ rule: "npm-deps", where: s.name, message: `${NPM_DEPS} 단계 실패로 건너뛰었다` }]));
+    rest = rest.filter((s) => !s.needsDeps);
+  }
+  for (const [name, vs] of await runPlanned(rest, slots)) found.set(name, vs);
+
+  const failed = selected.flatMap((s) => (found.get(s.name) ?? [{ rule: "ci-runner", where: s.name, message: "단계가 돌지 않았다" }]).map((v) => ({ step: s.name, v })));
   if (failed.length > 0) {
     console.log("");
     for (const f of failed) errorLine(`${f.step}: ${fmt(f.v)}`);
@@ -1096,4 +1405,175 @@ function main(): number {
   return 0;
 }
 
-process.exit(main());
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}초`;
+function finish(name: string, vs: Violation[], ms?: number): Violation[] {
+  console.log(`${vs.length === 0 ? "통과" : `실패 ${vs.length}건`}: ${name}${ms === undefined ? "" : ` (${seconds(ms)})`}`);
+  return vs;
+}
+
+// 이 프로세스에서 단계 하나를 돌린다.
+async function runStep(s: Step): Promise<Violation[]> {
+  const t0 = performance.now();
+  group(s.name);
+  let vs: Violation[];
+  try {
+    if (!("run" in s)) throw new Error("나눠 도는 단계는 한 프로세스에서 돌리지 않는다");
+    vs = await s.run();
+  } catch (e) {
+    vs = [{ rule: "error", where: s.name, message: (e as Error).message }];
+  }
+  endGroup();
+  return finish(s.name, vs, performance.now() - t0);
+}
+
+// 자식 프로세스에 맡기는 일(인자 --worker). steps: 차례로 돌 단계. olive: 단계 olive fixtures의 일 묶음. report: 결과를 적을 파일.
+type Work = { report: string } & ({ steps: string[] } | { olive: string[] });
+type StepReport = Record<string, Violation[]>;
+const reports = new Map<string, string>();
+function workerJob(name: string, work: { steps: string[] } | { olive: string[] }, weight: number): Job {
+  const report = join(tempDir("report"), "report.json");
+  reports.set(name, report);
+  return { name, cmd: [process.execPath, import.meta.path, "--worker", JSON.stringify({ report, ...work } satisfies Work)], weight };
+}
+// 자식이 적은 결과. 자식이 0으로 끝나지 않았거나 결과를 남기지 않았으면 그 이유를 글로 돌려준다.
+function readReport<T>(r: JobResult): T | string {
+  const bad = badExit(r);
+  if (bad) return `자식 프로세스가 ${bad}`;
+  const path = reports.get(r.name);
+  if (!path || !existsSync(path)) return "자식 프로세스가 결과를 남기지 않고 끝났다";
+  return JSON.parse(readFileSync(path, "utf8")) as T;
+}
+
+async function work(w: Work): Promise<number> {
+  if ("olive" in w) {
+    const part = checkOliveFixtures(oliveInput(), w.olive);
+    writeFileSync(w.report, JSON.stringify(part));
+    console.log(`일 ${part.ran.length}개, 걸린 시간(ms) ${JSON.stringify(part.ms)}`);
+    return 0;
+  }
+  const report: StepReport = {};
+  for (const name of w.steps) {
+    report[name] = await runStep(steps.find((s) => s.name === name)!);
+    writeFileSync(w.report, JSON.stringify(report));
+  }
+  return 0;
+}
+
+// 단계를 프로세스로 나눠 돌리고 단계마다의 위반을 돌려준다. 단계나 묶음이 끝날 때마다 그 출력을 한 덩어리로 낸다.
+async function runPlanned(list: Step[], slots: number): Promise<Map<string, Violation[]>> {
+  const found = new Map<string, Violation[]>();
+  type Owner = { jobs: Job[]; done: JobResult[]; end: (results: JobResult[]) => void };
+  const owners: Owner[] = [];
+  const lanes = new Map<string, Step[]>();
+  for (const s of list) {
+    if ("split" in s) {
+      const t0 = performance.now();
+      let jobs: Job[];
+      try {
+        jobs = s.split.jobs();
+        if (jobs.length === 0) throw new Error("나눈 묶음이 0개다");
+      } catch (e) {
+        found.set(s.name, finish(s.name, [{ rule: "error", where: s.name, message: (e as Error).message }]));
+        continue;
+      }
+      owners.push({
+        jobs,
+        done: [],
+        end: (results) => {
+          group(s.name);
+          let vs: Violation[];
+          for (const r of results) console.log(`-- ${r.name}: ${badExit(r) ?? "끝"} (${seconds(r.ms)})\n${r.out.trim()}`);
+          try {
+            vs = s.split.merge(results);
+          } catch (e) {
+            vs = [{ rule: "error", where: s.name, message: (e as Error).message }];
+          }
+          endGroup();
+          found.set(s.name, finish(s.name, vs, performance.now() - t0));
+        },
+      });
+    } else {
+      const key = s.lane ? `lane ${s.lane}` : s.name;
+      lanes.set(key, [...(lanes.get(key) ?? []), s]);
+    }
+  }
+  for (const [key, ss] of lanes) {
+    const job = workerJob(key, { steps: ss.map((s) => s.name) }, ss.reduce((a, s) => a + (s.weight ?? 5), 0));
+    owners.push({
+      jobs: [job],
+      done: [],
+      end: ([r]) => {
+        // 단계의 제목과 통과·실패 줄은 자식이 이미 적었다.
+        console.log(r.out.trimEnd());
+        for (const [name, vs] of Object.entries(stepResults(r, ss.map((s) => s.name)))) found.set(name, vs);
+      },
+    });
+  }
+  const jobs = owners.flatMap((o) => o.jobs);
+  const ownerOf = new Map(owners.flatMap((o) => o.jobs.map((j) => [j.name, o] as const)));
+  if (ownerOf.size !== jobs.length) throw new Error("이름이 같은 묶음이 있다");
+  await runJobs(jobs, slots, (r) => {
+    const o = ownerOf.get(r.name)!;
+    o.done.push(r);
+    if (o.done.length === o.jobs.length) o.end(o.jobs.map((j) => o.done.find((d) => d.name === j.name)!));
+  });
+  return found;
+}
+
+// 자식이 맡은 단계마다의 위반. 자식이 도중에 죽었으면 끝낸 단계의 결과는 살리고 나머지는 위반으로 낸다.
+function stepResults(r: JobResult, names: string[]): StepReport {
+  const path = reports.get(r.name);
+  const got: StepReport = path && existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
+  const bad = badExit(r);
+  const lost = names.filter((n) => !Object.hasOwn(got, n));
+  const out: StepReport = Object.fromEntries(names.map((n) => [n, got[n] ?? [{ rule: "ci-runner", where: n, message: `단계가 끝나지 않았다(자식 프로세스가 ${bad ?? "결과를 남기지 않고 끝났다"})` }]]));
+  // 결과를 모두 적은 뒤에 죽은 자식도 통과로 두지 않는다.
+  if (bad && lost.length === 0) out[names[names.length - 1]].push({ rule: "ci-runner", where: names[names.length - 1], message: `자식 프로세스가 ${bad}` });
+  return out;
+}
+
+// stepResults와 readReport의 음성 사례.
+function checkReports(): Violation[] {
+  const out: Violation[] = [];
+  const end = (code: number | null, signal: string | null = null): JobResult => ({ name: "시험 묶음", code, signal, out: "", ms: 1 });
+  const cases: [string, StepReport | undefined, JobResult, number[]][] = [
+    ["모두 끝남", { a: [], b: [] }, end(0), [0, 0]],
+    ["단계의 위반", { a: [{ rule: "x", where: "x", message: "x" }], b: [] }, end(0), [1, 0]],
+    ["결과 없음", undefined, end(0), [1, 1]],
+    ["둘째 단계에서 죽음", { a: [] }, end(null, "SIGKILL"), [0, 1]],
+    ["결과를 적고 죽음", { a: [], b: [] }, end(1), [0, 1]],
+  ];
+  for (const [name, report, r, want] of cases) {
+    const path = join(tempDir("report"), "report.json");
+    if (report) writeFileSync(path, JSON.stringify(report));
+    reports.set(r.name, path);
+    const got = Object.values(stepResults(r, ["a", "b"])).map((v) => v.length);
+    if (JSON.stringify(got) !== JSON.stringify(want)) out.push({ rule: "ci-runner", where: `단계 결과: ${name}`, message: `단계마다의 위반 수가 ${JSON.stringify(got)}다(기대 ${JSON.stringify(want)})` });
+    const whole = r.code === 0 && report !== undefined;
+    if ((typeof readReport(r) !== "string") !== whole) out.push({ rule: "ci-runner", where: `묶음 결과: ${name}`, message: `결과를 ${whole ? "읽지 못했다" : "받아들였다"}` });
+  }
+  reports.delete("시험 묶음");
+  return out;
+}
+
+// selectSteps의 시험. 이름이 겹친 단계는 --only로 골라도, 전체로 돌려도 시작하지 않는다.
+function checkSelect(): Violation[] {
+  const step = (name: string, vs: Violation[] = []): Step => ({ name, run: () => vs });
+  const deps = step(NPM_DEPS);
+  const bad = step("a", [{ rule: "x", where: "x", message: "둘째 검사의 실패" }]);
+  const cases: [string, Step[], string | undefined, string[] | string][] = [
+    ["고유한 이름", [deps, step("a"), step("b")], undefined, [NPM_DEPS, "a", "b"]],
+    ["하나만 고름", [deps, step("a"), step("b")], "b", ["b"]],
+    ["겹친 이름", [deps, step("a"), bad], undefined, "단계 이름이 겹친다: a"],
+    ["겹친 이름을 고름", [deps, step("a"), bad], "a", "단계 이름이 겹친다: a"],
+    ["겹치지 않은 이름을 고름", [deps, step("a"), bad, step("b")], "b", "단계 이름이 겹친다: a"],
+  ];
+  return cases.flatMap(([name, list, only, want]) => {
+    const r = selectSteps(list, only);
+    const got = typeof r === "string" ? r : r.map((s) => s.name);
+    return JSON.stringify(got) === JSON.stringify(want) ? [] : [{ rule: "ci-runner", where: `단계 고르기: ${name}`, message: `${JSON.stringify(got)}다(기대 ${JSON.stringify(want)})` }];
+  });
+}
+
+const workerAt = process.argv.indexOf("--worker");
+process.exit(await (workerAt < 0 ? main() : work(JSON.parse(process.argv[workerAt + 1]))));

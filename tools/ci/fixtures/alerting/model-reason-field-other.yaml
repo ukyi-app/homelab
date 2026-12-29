@@ -1,0 +1,5 @@
+# match: model_auth_failed의 account_on_hold 지표가 다른 칸 billing_error를 읽는다
+# 다른 칸을 읽으면 알림 글이 엉뚱한 까닭을 적는다.
+vector:
+  - from: "field: account_on_hold"
+    to: "field: billing_error"

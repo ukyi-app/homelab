@@ -1,0 +1,16 @@
+# 리뷰 이미지를 바꾸면서 빌려 쓰는 진단의 판을 그대로 둔다. 옛 이미지로 접수된 리뷰를 새 이미지가 같은 판으로 받는다.
+want:
+  - "platform/olive/values.yaml: 리뷰 이미지(reviewer.image.digest)가 기준"
+before:
+  chart:
+    diagnosis:
+      profileRevision: diagnosis-a
+    reviewer:
+      profileRevision: ""
+      image:
+        digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+after:
+  chart:
+    reviewer:
+      image:
+        digest: sha256:2222222222222222222222222222222222222222222222222222222222222222

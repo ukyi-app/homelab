@@ -9,8 +9,8 @@ homelab.approverPolicyOn). ClusterIssuer 요청은 이 플러그인만 승인할
 외부 차트 하나라 platform/cert-manager-approver-policy 디렉터리는 없다(cert-manager와 같은 방식).
 
 켜기: values.yaml의 components.certManagerApproverPolicy.enabled와 클러스터 값 cluster.certManagerApproverPolicy.enabled가
-모두 true일 때만 낸다. 클러스터 값인 이유: 승인할 대상인 올리브 발급 기관(cluster.olive.pki.enabled)이 VM에만 있다. 운영은 올리브
-발급 기관을 켜는 PR이 이 값도 함께 켠다. 공용 값이면 운영에 쓸 곳 없는 Deployment와 webhook이 먼저 생긴다.
+모두 true일 때만 낸다. 클러스터 값인 이유: 승인할 대상인 올리브 발급 기관(cluster.olive.pki.enabled)을 클러스터마다 따로 켠다.
+공용 값이면 발급 기관이 없는 클러스터에도 쓸 곳 없는 Deployment와 webhook이 생긴다.
 함정: 이 Application을 끄거나 지워도 자식 Application에 finalizer가 없어 Deployment·webhook·CRD가 클러스터에 남는다(values.yaml 머리 주석).
 
 webhook은 CertificateRequestPolicy의 CREATE·UPDATE만 검사한다(failurePolicy Fail). 파드가 죽으면 규칙을 만들거나 고치지 못하고,

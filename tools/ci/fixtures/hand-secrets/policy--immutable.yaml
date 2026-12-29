@@ -1,0 +1,19 @@
+# 음성: immutable 대상은 ESO가 손 Secret을 넘겨받지 못한다.
+docs:
+  - apiVersion: external-secrets.io/v1
+    kind: ClusterSecretStore
+    metadata: { name: infisical-platform }
+    spec: { provider: { infisical: { secretsScope: { secretsPath: /platform } } } }
+  - apiVersion: external-secrets.io/v1
+    kind: ClusterSecretStore
+    metadata: { name: infisical-apps }
+    spec: { provider: { infisical: { secretsScope: { secretsPath: /apps } } } }
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata: { name: fx-app, namespace: app-fx }
+    spec:
+      secretStoreRef: { kind: ClusterSecretStore, name: infisical-apps }
+      target: { name: fx-app, immutable: true, template: { engineVersion: v2, mergePolicy: Merge } }
+      data:
+        - { secretKey: password, remoteRef: { key: fx/postgres/PASSWORD } }
+expect: { rule: policy, where: app-fx/fx-app, match: "target.immutable" }

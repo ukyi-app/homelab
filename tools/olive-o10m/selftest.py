@@ -408,9 +408,13 @@ class Tools(unittest.TestCase):
             text = f.read()
         block = text[text.index("netwatch:"):text.index("# 컨테이너 상한")]
         names = re.findall(r"^    - (\S+)$", block, re.M)
-        self.assertLessEqual(len(names), 16)
+        with open(os.path.join(CHART, "values.schema.json"), encoding="utf-8") as f:
+            cap = json.load(f)["properties"]["netwatch"]["properties"]["names"]["maxItems"]
+        self.assertLessEqual(len(names), cap)
+        self.assertEqual(len(names), len(set(names)))
         for n in ("api.anthropic.com", "claude.ai", "platform.claude.com", "mcp-proxy.anthropic.com",
-                  "http-intake.logs.us5.datadoghq.com", "browser-intake-us5-datadoghq.com", "raw.githubusercontent.com"):
+                  "http-intake.logs.us5.datadoghq.com", "browser-intake-us5-datadoghq.com", "raw.githubusercontent.com",
+                  "hcaptcha.com", "challenges.cloudflare.com", "api.github.com"):
             self.assertIn(n, names)
 
 
@@ -823,6 +827,156 @@ class Screen(unittest.TestCase):
         self.assertNotEqual(typed.split()[0], FAKE)
         self.assertEqual(self.mark(self.screen("\u276f " + typed)), ["no", "1", "0", "1"])
 
+
+class HcSignals(unittest.TestCase):
+    # 7.hc-본체-상태·7.interrupt-esc-중계의 재료. claude.sh ui_status·ui_working에 hc get --json 꼴의 답(hc 0.1.23 실측 모양)을 넣는다.
+    def run_status(self, answers):
+        d = tempfile.mkdtemp(prefix="o10m-hcst-")
+        for i, (body, rc) in enumerate(answers):
+            with open(os.path.join(d, f"a{i}"), "w") as f:
+                f.write(body)
+            with open(os.path.join(d, f"r{i}"), "w") as f:
+                f.write(str(rc))
+        with open(os.path.join(d, "n"), "w") as f:
+            f.write("0")
+        # hcq는 $( ) 안에서 불려 셸 변수가 남지 않는다. 몇 번째 답인지는 파일로 센다.
+        code = ('source "$1"; O10M_PY=$2\n'
+                'hcq() { local r n; n=$(cat "$T_DIR/n"); echo $((n + 1)) >"$T_DIR/n"; cat "$T_DIR/a$n"; r=$(cat "$T_DIR/r$n"); return "$r"; }\n'
+                'for _ in $(seq "$T_N"); do ui_status; r=$?; if ui_working; then w=yes; else w=no; fi; '
+                'printf "%s %s %s\\n" "$r" "$w" "$UI_ST_LAST"; done\n'
+                'printf "reads=%s unread=%s seen=%s states=%s\\n" "$UI_ST_READS" "$UI_ST_UNREAD" "$UI_ST_SEEN" "$UI_ST_STATES"')
+        p = subprocess.run(["bash", "-c", code, "_", os.path.join(FILES, "claude.sh"), O10M_PY], stdout=subprocess.PIPE,
+                           check=True, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "T_DIR": d, "T_N": str(len(answers))})
+        return p.stdout.decode()
+
+    def test_status_words_only(self):
+        idle = json.dumps({"reported": True, "title": EMAIL, "status": {"app": "claude-code", "state": "idle", "msg": FAKE},
+                           "argv": ["/opt/claude/claude"]})
+        working = json.dumps({"reported": True, "status": {"app": "claude-code", "state": "working"}})
+        plain = json.dumps({"reported": False, "status": None})
+        rec = json.dumps({"reported": True, "status": None,
+                          "records": {"startup/update": {"app": "x", "kind": "question", "state": "blocked", "msg": FAKE}}})
+        out = self.run_status([(idle, 0), (working, 0), (plain, 0), (rec, 0), ("not json", 0), (idle, 1)])
+        self.assertEqual(out.splitlines(), [
+            "0 no reported=yes state=idle records=0 record_states=- kinds=-",
+            "0 yes reported=yes state=working records=0 record_states=- kinds=-",
+            "0 no reported=no state=none records=0 record_states=- kinds=-",
+            "0 no reported=yes state=none records=1 record_states=blocked kinds=question",
+            "1 no unread",
+            "1 no unread",
+            "reads=4 unread=2 seen=3 states=idle,working,none",
+        ])
+        for s in (FAKE, EMAIL, "sk-ant-", "claude-code", "/opt/claude"):
+            self.assertNotIn(s, out)
+
+    def test_plain_program_is_not_seen(self):
+        # 상태를 내지 않는 프로그램(중계 relay-serve만 보일 때)은 표본이 있어도 seen 0이다(7.hc-본체-상태 안 됨의 재료).
+        plain = json.dumps({"reported": False, "status": None})
+        self.assertTrue(self.run_status([(plain, 0)] * 3).endswith("reads=3 unread=0 seen=0 states=none\n"))
+
+    def test_interrupt_fields(self):
+        f = o10m.hc_fields
+        self.assertEqual(f("interrupt", '{"key":"esc","outcome":"stopped"}'), "key=esc outcome=stopped")
+        self.assertEqual(f("interrupt", '{"key":"ctrl+c","outcome":"unknown"}'), "key=ctrl+c outcome=unknown")
+        self.assertEqual(f("interrupt", json.dumps({"key": FAKE, "outcome": 3})), "key=other outcome=other")
+        self.assertEqual(f("interrupt", "[1]"), "bad")
+        self.assertEqual(f("get", "{"), "bad")
+
+    def test_interrupt_step_is_claude_only(self):
+        code = ('source "$1"; source "$2"; for v in claude shell; do O10M_VARIANT=$v; printf "%s " "$(step_fn claude-interrupt)"; done; '
+                'case " $O10M_STEPS " in *" claude-interrupt "*) printf "listed ";; esac; '
+                'declare -F step_claude_interrupt >/dev/null && printf defined')
+        p = subprocess.run(["bash", "-c", code, "_", os.path.join(FILES, "lib.sh"), os.path.join(FILES, "claude.sh")],
+                           stdout=subprocess.PIPE, check=True, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+        self.assertEqual(p.stdout.decode(), "step_claude_interrupt step_refused listed defined")
+
+
+class Tables(unittest.TestCase):
+    # 파드 쪽(o10m.py)과 회수 쪽(result.py)이 따로 가진 같은 표. 갈라지면 회수가 맞는 줄을 버리거나 모르는 줄을 받는다.
+    def test_result_tables_match_pod(self):
+        self.assertEqual(result.JOB_KEYS, o10m.JOB_KEYS)
+        self.assertEqual(result.SCAN_KEYS, o10m.SCAN_KEYS)
+        self.assertEqual(result.CODES, o10m.CODES)
+
+    def test_shell_verdict_codes_are_known(self):
+        # 셸이 verdict_c로 내는 이유 코드는 CODES 안의 것이어야 한다(밖이면 요청 통로에서 그 줄이 버려진다).
+        seen = set()
+        for name in os.listdir(FILES):
+            if not name.endswith(".sh"):
+                continue
+            with open(os.path.join(FILES, name), encoding="utf-8") as f:
+                for m in re.finditer(r'^\s*verdict_c\s+\S+\s+"[^"]+"\s+([a-z0-9-]+)\s', f.read(), re.M):
+                    seen.add(m[1])
+        self.assertTrue({"screen-hit", "status-seen", "esc-stopped", "not-esc", "no-turn"} <= seen)
+        self.assertEqual(sorted(seen - o10m.CODES), [])
+
+
+class NodeGone(unittest.TestCase):
+    # node-cgroup.sh gone을 합성 /proc·cgroup 나무로 돌린다(판정 논리만 본다. 노드의 증거가 아니다).
+    RELAY = ["python3", "/opt/o10m/o10m.py", "relay-serve"]
+    IN_POD = "/kubepods.slice/kubepods-pod" + POD.replace("-", "_") + ".slice/cri-a.scope"
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="o10m-gone-")
+        self.addCleanup(subprocess.run, ["rm", "-r", self.root])
+        self.put("proc/1/cmdline", "/sbin/init\0")
+        self.put("cg" + os.path.dirname(self.IN_POD) + "/cgroup.events", "populated 1\n")
+
+    def put(self, rel, text):
+        path = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def proc_at(self, pid, argv, cg):
+        self.put(f"proc/{pid}/cmdline", "\0".join(argv) + "\0")
+        self.put(f"proc/{pid}/cgroup", f"0::{cg}\n")
+
+    def node(self, mode):
+        env = dict(PATH=os.environ["PATH"], HOME=self.root, O10M_LOG_DIR=self.root + "/logs",
+                   O10M_PROC_ROOT=self.root + "/proc", O10M_CG_ROOT=self.root + "/cg")
+        return subprocess.run(["bash", os.path.join(HERE, "node-cgroup.sh"), mode, POD], env=env,
+                              capture_output=True, text=True, timeout=60).stdout
+
+    def test_gone_without_live_record_is_undecided(self):
+        out = self.node("gone")
+        self.assertIn("결과 4.node.파드-종료-뒤-cgroup-비었음 판단 필요", out)
+        self.assertIn("[합성 경로로 낸 판정", out)
+
+    def gone_after_live(self, *cgs):
+        # live로 대상 파드를 본 뒤 그 cgroup과 프로세스를 지우고, 남은 시험 프로세스를 주어진 cgroup에 두고 gone을 돌린다.
+        self.proc_at(20, self.RELAY, self.IN_POD)
+        self.node("live")
+        subprocess.run(["rm", "-r", self.root + "/cg", self.root + "/proc/20"], check=True)
+        for pid, cg in enumerate(cgs, 30):
+            self.proc_at(pid, self.RELAY, cg)
+        return self.node("gone")
+
+    def test_gone_after_live_empty_and_other_pod_not_counted(self):
+        # 다른 파드 UID가 든 경로만 뺀다: systemd 드라이버(- 를 _ 로)와 cgroupfs 드라이버 두 모양.
+        other = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        out = self.gone_after_live(
+            "/kubepods.slice/kubepods-besteffort.slice/kubepods-besteffort-pod" + other.replace("-", "_") + ".slice/cri-b.scope",
+            "/kubepods/burstable/pod" + other + "/c0ffee")
+        self.assertIn("결과 4.node.파드-종료-뒤-cgroup-비었음 됨", out)
+        self.assertIn("결과 4.node.파드-종료-뒤-경계-밖-후손-0개 됨", out)
+        self.assertIn("다른 파드 cgroup 2개", out)
+
+    def test_gone_kubepods_parent_without_pod_uid_fails(self):
+        # 파드 UID가 없는 kubepods 상위·QoS cgroup에 남은 시험 프로세스는 다른 파드가 아니라 경계 밖이다.
+        out = self.gone_after_live("/kubepods.slice", "/kubepods.slice/kubepods-burstable.slice",
+                                   "/kubepods.slice/kubepods-podffff_0000.slice/cri-b.scope")
+        self.assertIn("결과 4.node.파드-종료-뒤-경계-밖-후손-0개 안 됨", out)
+        self.assertIn("밖 3개", out)
+        self.assertIn("다른 파드 cgroup 0개", out)
+
+    def test_gone_left_process_fails(self):
+        self.proc_at(20, self.RELAY, self.IN_POD)
+        self.node("live")
+        self.proc_at(40, ["bash", "/opt/o10m/plant.sh", "sleeper", "p-x"], "/user.slice/x.scope")
+        out = self.node("gone")
+        self.assertIn("결과 4.node.파드-종료-뒤-cgroup-비었음 안 됨", out)
+        self.assertIn("결과 4.node.파드-종료-뒤-경계-밖-후손-0개 안 됨", out)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1,0 +1,5 @@
+# match: olive_turns가 0으로 두는 까닭에 billing_error가 빠졌다
+# 0을 쓰지 않는 까닭은 정상 턴이나 다른 까닭의 턴 뒤에도 옛 값 1이 남아 경보가 풀리지 않는다.
+vector:
+  - from: '"account_on_hold": 0, "billing_error": 0}'
+    to: '"account_on_hold": 0}'

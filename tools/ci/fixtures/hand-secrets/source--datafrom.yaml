@@ -1,0 +1,21 @@
+# 음성: dataFrom은 어떤 키가 생길지 Infisical에 달려 손으로 같은 키를 정할 수 없다.
+docs:
+  - apiVersion: external-secrets.io/v1
+    kind: ClusterSecretStore
+    metadata: { name: infisical-platform }
+    spec: { provider: { infisical: { secretsScope: { secretsPath: /platform } } } }
+  - apiVersion: external-secrets.io/v1
+    kind: ClusterSecretStore
+    metadata: { name: infisical-apps }
+    spec: { provider: { infisical: { secretsScope: { secretsPath: /apps } } } }
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata: { name: fx-app, namespace: app-fx }
+    spec:
+      secretStoreRef: { kind: ClusterSecretStore, name: infisical-apps }
+      target: { name: fx-app, template: { engineVersion: v2, mergePolicy: Merge } }
+      dataFrom:
+        - { find: { path: fx } }
+      data:
+        - { secretKey: password, remoteRef: { key: fx/postgres/PASSWORD } }
+expect: { rule: source, where: app-fx/fx-app, match: "dataFrom·templateFrom" }

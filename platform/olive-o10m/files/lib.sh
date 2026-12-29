@@ -7,12 +7,12 @@
 # 실행기가 받는 단계 이름 전부. 이 목록에 없는 이름은 거절한다.
 # 자격 검사(cred)는 여기 없다. ctl.sh로 부르면 기다리는 exec 셸이 검사 대상으로 남아 읽지 못한다. 요청 통로로만 받는다
 # (o10m.py submit cred → control.sh serve_req). 자격 받기(cred-put)도 단계가 아니다(o10m.py cred-put → control.sh receive_cred).
-O10M_STEPS="preflight boot relay hide-control relay-kill false-exit plant restart ctl-crash after-restart shm body-term body-after summary net claude-first claude-prompt1 claude-prompt2 claude-exit-keys claude-term body-exit-mark"
+O10M_STEPS="preflight boot relay hide-control relay-kill false-exit plant restart ctl-crash after-restart shm body-term body-after summary net claude-first claude-prompt1 claude-prompt2 claude-interrupt claude-exit-keys claude-term body-exit-mark"
 # 본체 자리 변형(차트 body.variant, 환경변수 O10M_BODY_VARIANT). 중계로 셸 명령을 보내는 단계는 셸 변형에서만,
 # claude-* 단계와 body-exit-mark는 claude 변형에서만 돈다. Claude 입력란에 셸 명령이 들어가지 않게 실행기가 거절한다(run.sh도 앞에서 막는다).
 O10M_VARIANT=${O10M_BODY_VARIANT:-shell}
 O10M_SHELL_STEPS="relay false-exit plant body-term"
-O10M_CLAUDE_STEPS="claude-first claude-prompt1 claude-prompt2 claude-exit-keys claude-term body-exit-mark"
+O10M_CLAUDE_STEPS="claude-first claude-prompt1 claude-prompt2 claude-interrupt claude-exit-keys claude-term body-exit-mark"
 # step_fn <단계>: 실행할 함수 이름. 변형에 맞지 않으면 step_refused(거절 글만 남기고 아무것도 보내지 않는다).
 step_fn() {
   case "$O10M_VARIANT $1" in

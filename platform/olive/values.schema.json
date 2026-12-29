@@ -1,6 +1,18 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
   "definitions": {
+    "maskedAlias": {
+      "$comment": "감독이 계정 상태 줄에 이름 대신 hidden으로 싣는 별칭. 둘이면 한 줄로 합쳐져 둘째 계정의 잠김이 알려지지 않으므로 계정 이름으로 받지 않는다. 앞머리와 길이는 ukyi-app/olive src/secret-scan/scan.ts의 PREFIXED에서 별칭의 글자로 적을 수 있는 것이고, 앞에 다른 글자가 붙어도 걸리는 것은 같은 저장소 src/supervisor/accounts/watch.ts의 looksSecret을 따른다. 더 넓게 거절하는 쪽은 감독이다: 여기를 지난 별칭도 감독이 거절할 수 있다.",
+      "pattern": "^hidden$|(glpat|sk)-[a-z0-9-]{16}|(xox[abeoprs]|xapp|tskey)-[a-z0-9-]{8}"
+    },
+    "accountAlias": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$", "not": { "$ref": "#/definitions/maskedAlias" } },
+    "accountOrder": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/definitions/accountAlias" } },
+    "staticClusterIP": {
+      "$comment": "서비스 대역의 정적 구간(앞 256개) 주소. 거부 목록은 대역 첫 주소와 남이 고정한 주소다: k3s의 kubernetes·kube-dns, platform/sandbox의 proxy.clusterIP와 modelRelay chat·task(그 스키마의 const). 이 차트 안의 주소끼리와 렌더 전체의 겹침은 CI tools/ci/cluster-ip.ts가 본다.",
+      "type": "string",
+      "pattern": "^10\\.43\\.0\\.([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])$",
+      "not": { "enum": ["10.43.0.0", "10.43.0.1", "10.43.0.10", "10.43.0.28", "10.43.0.29", "10.43.0.30"] }
+    },
     "resources": {
       "type": "object",
       "additionalProperties": false,
@@ -87,7 +99,7 @@
   },
   "type": "object",
   "additionalProperties": false,
-  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "executors", "frontDoor", "externalSecrets"],
+  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "workerExecutors", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "observationRelay", "diagnosis", "author", "reviewer", "reader", "memo", "knowledge", "remember", "forget", "replyStart", "externalSecrets"],
   "if": {
     "required": ["pki"],
     "properties": { "pki": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } }
@@ -155,14 +167,10 @@
     "supervisor": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["port", "clusterIP", "resources", "ledger", "signingKey", "v2SigningKey", "account", "registry", "extraClientNamespaces", "tls", "test"],
+      "required": ["port", "clusterIP", "resources", "ledger", "signingKey", "v2SigningKey", "account", "extraAccounts", "accountOrders", "accountRecord", "accountSwitching", "registry", "extraClientNamespaces", "tls", "test"],
       "properties": {
         "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
-        "clusterIP": {
-          "type": "string",
-          "pattern": "^10\\.43\\.0\\.([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])$",
-          "not": { "enum": ["10.43.0.0", "10.43.0.1", "10.43.0.10", "10.43.0.28"] }
-        },
+        "clusterIP": { "$ref": "#/definitions/staticClusterIP" },
         "resources": { "$ref": "#/definitions/resources" },
         "ledger": {
           "type": "object",
@@ -210,11 +218,38 @@
           "additionalProperties": false,
           "required": ["name", "key", "revision"],
           "properties": {
-            "name": { "type": "string", "pattern": "^([a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?)?$" },
+            "name": { "type": "string", "pattern": "^([a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?)?$", "not": { "$ref": "#/definitions/maskedAlias" } },
             "key": { "const": "CLAUDE_CODE_OAUTH_TOKEN" },
             "revision": { "type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9._-]{0,63})?$" }
           }
         },
+        "extraAccounts": {
+          "$comment": "maxItems는 고정 계정을 더한 수가 ukyi-app/olive src/supervisor/accounts/registry.ts ACCOUNT_REGISTRY_LIMITS.maxAccounts를 넘지 않게 한다.",
+          "type": "array",
+          "maxItems": 7,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "revision"],
+            "properties": {
+              "name": { "$ref": "#/definitions/accountAlias" },
+              "revision": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+              "enabled": { "type": "boolean" }
+            }
+          }
+        },
+        "accountOrders": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["orchestrator", "diagnosis", "isolated_reader"],
+          "properties": {
+            "orchestrator": { "$ref": "#/definitions/accountOrder" },
+            "diagnosis": { "$ref": "#/definitions/accountOrder" },
+            "isolated_reader": { "$ref": "#/definitions/accountOrder" }
+          }
+        },
+        "accountRecord": { "type": "boolean" },
+        "accountSwitching": { "type": "boolean" },
         "extraClientNamespaces": { "type": "array", "items": { "$ref": "#/definitions/namespace" } },
         "tls": { "$ref": "#/definitions/tls" },
         "test": {
@@ -267,6 +302,19 @@
         }
       }
     },
+    "workerExecutors": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": {
+          "anyOf": [
+            { "type": "boolean" },
+            { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
+          ]
+        }
+      }
+    },
     "executors": {
       "type": "object",
       "additionalProperties": {
@@ -304,11 +352,368 @@
     "frontDoor": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["live", "namespace", "signingPublicKeyPem"],
+      "required": ["live", "namespace", "signingPublicKeyPem", "history", "historyReplies", "alertThreads", "inputVersion", "forget", "reread", "baseLookup", "publication", "approval", "pullLookup", "review", "knowledgeLookup", "knowledgeRepositoryId", "remember"],
       "properties": {
         "live": { "type": "boolean" },
         "namespace": { "type": "string", "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?$" },
-        "signingPublicKeyPem": { "$ref": "#/definitions/publicKeyPem" }
+        "signingPublicKeyPem": { "$ref": "#/definitions/publicKeyPem" },
+        "history": { "type": "boolean" },
+        "historyReplies": { "type": "boolean" },
+        "alertThreads": { "type": "string", "enum": ["off", "post"] },
+        "inputVersion": { "type": "integer", "enum": [1, 2] },
+        "forget": { "type": "boolean" },
+        "reread": { "type": "boolean" },
+        "baseLookup": { "type": "boolean" },
+        "publication": { "type": "boolean" },
+        "approval": { "type": "boolean" },
+        "pullLookup": { "type": "boolean" },
+        "review": { "type": "boolean" },
+        "knowledgeLookup": { "type": "boolean" },
+        "knowledgeRepositoryId": { "anyOf": [{ "type": "integer", "minimum": 1, "maximum": 999999999999999 }, { "const": "" }] },
+        "remember": { "type": "boolean" }
+      }
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "profileRevision", "bodyPort", "supervisorTarget", "resources", "init", "fetch", "body", "store"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "profileRevision": { "type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9._-]{0,63})?$" },
+        "bodyPort": { "type": "string", "enum": ["on", "off"] },
+        "supervisorTarget": { "type": "boolean" },
+        "resources": { "$ref": "#/definitions/summedResources" },
+        "init": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["resources"],
+          "properties": { "resources": { "$ref": "#/definitions/resources" } }
+        },
+        "fetch": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["resources", "claude", "hc"],
+          "properties": {
+            "resources": { "$ref": "#/definitions/resources" },
+            "claude": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["version", "url", "sha256", "size"],
+              "properties": {
+                "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+                "url": { "type": "string", "pattern": "^https://downloads\\.claude\\.ai/claude-code-releases/[0-9]+\\.[0-9]+\\.[0-9]+/linux-x64-musl/claude$" },
+                "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                "size": { "type": "integer", "minimum": 1, "maximum": 400000000 }
+              }
+            },
+            "hc": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["version", "url", "sha256", "size"],
+              "properties": {
+                "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+                "url": { "type": "string", "pattern": "^https://releases\\.herdr\\.dev/core/[0-9]+\\.[0-9]+\\.[0-9]+/herdr-core-linux-x86_64\\.tar\\.gz$" },
+                "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                "size": { "type": "integer", "minimum": 1, "maximum": 100000000 }
+              }
+            }
+          }
+        },
+        "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["image", "initPath", "resources"],
+          "properties": {
+            "image": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["repository", "digest"],
+              "properties": {
+                "repository": { "type": "string", "pattern": "^([a-z0-9][a-z0-9._/-]*)?$" },
+                "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" }
+              }
+            },
+            "initPath": { "type": "string", "pattern": "^(/[A-Za-z0-9._/-]+)?$" },
+            "resources": { "$ref": "#/definitions/summedResources" }
+          }
+        },
+        "store": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["storageClassName", "size", "mountPath"],
+          "properties": {
+            "storageClassName": { "const": "local-retain" },
+            "size": { "type": "string", "pattern": "^[1-9][0-9]*(Mi|Gi)$" },
+            "mountPath": { "type": "string", "pattern": "^/var/lib/[a-z0-9][-a-z0-9]*$" }
+          }
+        }
+      }
+    },
+    "sessionEgress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "clusterIP", "port", "allowedDomains"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "clusterIP": { "$ref": "#/definitions/staticClusterIP" },
+        "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+        "allowedDomains": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$" }
+        }
+      }
+    },
+    "ledgerCopy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "bucket", "resources"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "bucket": { "type": "string", "pattern": "^([a-z0-9][a-z0-9-]{1,61}[a-z0-9])?$" },
+        "resources": { "$ref": "#/definitions/resources" }
+      }
+    },
+    "observationRelay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "clusterIP", "port", "vmauthClusterIP", "freeText", "kubernetesApi", "resources"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "clusterIP": { "$ref": "#/definitions/staticClusterIP" },
+        "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+        "vmauthClusterIP": { "$ref": "#/definitions/staticClusterIP" },
+        "freeText": { "type": "boolean" },
+        "kubernetesApi": {
+          "$comment": "platform/bot-slot/values.schema.json kubernetesApi와 같은 꼴이다. 주소 하나(/32)만 받고, 파드·서비스 대역은 DNAT 뒤 목적지가 아니라 거절한다.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["endpointCIDRs"],
+          "properties": {
+            "endpointCIDRs": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}/32$",
+                "not": { "pattern": "^(0|127)\\.|^10\\.4[23]\\." }
+              }
+            }
+          }
+        },
+        "resources": { "$ref": "#/definitions/resources" }
+      }
+    },
+    "diagnosis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "image", "profileRevision", "limits", "resources", "fetch", "egress"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repository", "digest"],
+          "properties": {
+            "repository": { "const": "ghcr.io/ukyi-app/olive-diagnosis" },
+            "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" }
+          }
+        },
+        "profileRevision": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["programMs", "assignDeadlineMs", "runTokens", "outputTokens", "queries", "requestTokens"],
+          "properties": {
+            "programMs": { "type": "integer", "minimum": 1, "maximum": 999999999 },
+            "assignDeadlineMs": { "type": "integer", "minimum": 1, "maximum": 999999999 },
+            "runTokens": { "type": "integer", "minimum": 1, "maximum": 999999999 },
+            "outputTokens": { "type": "integer", "minimum": 1, "maximum": 999999999 },
+            "queries": { "type": "integer", "minimum": 1, "maximum": 999999999 },
+            "requestTokens": { "type": "integer", "minimum": 1, "maximum": 999999999 }
+          }
+        },
+        "resources": { "$ref": "#/definitions/summedResources" },
+        "fetch": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["resources", "claude"],
+          "properties": {
+            "resources": { "$ref": "#/definitions/resources" },
+            "claude": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["version", "sha256", "size"],
+              "properties": {
+                "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+                "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                "size": { "type": "integer", "minimum": 1, "maximum": 400000000 }
+              }
+            }
+          }
+        },
+        "egress": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["clusterIP", "port", "releasePort", "allowedDomains"],
+          "properties": {
+            "clusterIP": { "$ref": "#/definitions/staticClusterIP" },
+            "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+            "releasePort": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+            "allowedDomains": { "$ref": "#/properties/sessionEgress/properties/allowedDomains" }
+          }
+        }
+      }
+    },
+    "author": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "bodyTools", "cardPaths", "image", "profileRevision", "limits", "fetch", "egress", "relay"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "bodyTools": { "type": "boolean" },
+        "cardPaths": { "type": "boolean" },
+        "limits": {
+          "$comment": "빈 칸은 정하지 않았다는 뜻이다. 켠 렌더에서는 멈춘다(templates/_helpers.tpl olive.author.supervisorEnv).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["assignDeadlineMs", "runTokens"],
+          "properties": {
+            "assignDeadlineMs": { "anyOf": [{ "type": "integer", "minimum": 1, "maximum": 999999999 }, { "const": "" }] },
+            "runTokens": { "anyOf": [{ "type": "integer", "minimum": 1, "maximum": 999999999 }, { "const": "" }] }
+          }
+        },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repository", "digest"],
+          "properties": {
+            "repository": { "const": "ghcr.io/ukyi-app/olive-author" },
+            "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" }
+          }
+        },
+        "profileRevision": { "type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9._-]{0,63})?$" },
+        "fetch": { "$ref": "#/properties/diagnosis/properties/fetch" },
+        "egress": { "$ref": "#/properties/diagnosis/properties/egress" },
+        "relay": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["image", "clusterIP", "port", "account", "model"],
+          "properties": {
+            "image": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["repository", "digest"],
+              "properties": {
+                "repository": { "const": "ghcr.io/ukyi-app/homelab-bot" },
+                "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" }
+              }
+            },
+            "clusterIP": { "$ref": "#/definitions/staticClusterIP" },
+            "port": { "$comment": "중계 코드가 여는 포트로 고정이다(ukyi-app/homelab-bot src/http.ts PORTS.modelRelay).", "const": 8083 },
+            "account": { "type": "string", "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?$", "not": { "$ref": "#/definitions/maskedAlias" } },
+            "model": { "type": "string", "pattern": "^claude-[a-z0-9-]+$" }
+          }
+        }
+      }
+    },
+    "reviewer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "assign", "bodyTools", "image", "profileRevision", "limits", "pulls", "relay"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "assign": { "type": "boolean" },
+        "bodyTools": { "type": "boolean" },
+        "limits": { "$ref": "#/properties/author/properties/limits" },
+        "pulls": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "assign", "bodyTools", "limits"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "assign": { "type": "boolean" },
+            "bodyTools": { "type": "boolean" },
+            "limits": { "$ref": "#/properties/author/properties/limits" }
+          }
+        },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repository", "digest"],
+          "properties": {
+            "repository": { "const": "ghcr.io/ukyi-app/olive-reviewer" },
+            "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" }
+          }
+        },
+        "profileRevision": { "$ref": "#/properties/author/properties/profileRevision" },
+        "relay": { "$ref": "#/properties/author/properties/relay" }
+      }
+    },
+    "reader": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "assign", "bodyTools", "image", "profileRevision", "limits", "fetch", "egress", "relay"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "assign": { "type": "boolean" },
+        "bodyTools": { "type": "boolean" },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repository", "digest"],
+          "properties": {
+            "repository": { "const": "ghcr.io/ukyi-app/olive-reader" },
+            "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" }
+          }
+        },
+        "profileRevision": { "$ref": "#/properties/author/properties/profileRevision" },
+        "limits": { "$ref": "#/properties/author/properties/limits" },
+        "fetch": { "$ref": "#/properties/author/properties/fetch" },
+        "egress": { "$ref": "#/properties/author/properties/egress" },
+        "relay": { "$ref": "#/properties/author/properties/relay" }
+      }
+    },
+    "memo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["keep", "search", "bodyTools", "recallBodyTools"],
+      "properties": {
+        "keep": { "type": "string", "enum": ["off", "on", "purge"] },
+        "search": { "type": "boolean" },
+        "bodyTools": { "type": "boolean" },
+        "recallBodyTools": { "type": "boolean" }
+      }
+    },
+    "knowledge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["search", "bodyTools"],
+      "properties": {
+        "search": { "type": "boolean" },
+        "bodyTools": { "type": "boolean" }
+      }
+    },
+    "remember": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bodyTools"],
+      "properties": { "bodyTools": { "type": "boolean" } }
+    },
+    "forget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bodyTools"],
+      "properties": { "bodyTools": { "type": "boolean" } }
+    },
+    "replyStart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["send", "body"],
+      "properties": {
+        "send": { "type": "boolean" },
+        "body": { "type": "boolean" }
       }
     },
     "externalSecrets": {

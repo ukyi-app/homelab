@@ -1,0 +1,22 @@
+# 대조군: 공용 값과 같아진 시험 클러스터의 덮어쓰기를 지운다. 도는 이미지는 그대로다.
+want: []
+before:
+  chart:
+    session:
+      profileRevision: session-a
+      body:
+        image:
+          digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  vm:
+    cluster:
+      olive:
+        imageDigests:
+          olive: sha256:3333333333333333333333333333333333333333333333333333333333333333
+          body: sha256:1111111111111111111111111111111111111111111111111111111111111111
+after:
+  vm:
+    cluster:
+      olive:
+        imageDigests:
+          olive: ""
+          body: ""

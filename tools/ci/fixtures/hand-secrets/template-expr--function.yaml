@@ -1,0 +1,24 @@
+# 음성: 받는 두 꼴 밖의 템플릿 함수(b64enc)는 손 조립이 재현하지 않는다.
+docs:
+  - apiVersion: external-secrets.io/v1
+    kind: ClusterSecretStore
+    metadata: { name: infisical-platform }
+    spec: { provider: { infisical: { secretsScope: { secretsPath: /platform } } } }
+  - apiVersion: external-secrets.io/v1
+    kind: ClusterSecretStore
+    metadata: { name: infisical-apps }
+    spec: { provider: { infisical: { secretsScope: { secretsPath: /apps } } } }
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata: { name: fx-db, namespace: app-fx }
+    spec:
+      secretStoreRef: { kind: ClusterSecretStore, name: infisical-apps }
+      target:
+        name: fx-db
+        template:
+          engineVersion: v2
+          mergePolicy: Replace
+          data: { URL: "x{{ .password | b64enc }}" }
+      data:
+        - { secretKey: password, remoteRef: { key: fx/postgres/PASSWORD } }
+expect: { rule: template-expr, where: app-fx/fx-db, match: "받지 않는 액션" }

@@ -16,6 +16,17 @@ export function parseYaml(text: string): unknown {
   return Bun.YAML.parse(text);
 }
 
+// JSON 값의 구조 비교(키 순서 무시). Argo CD는 source를 reflect.DeepEqual로 비교한다. valuesObject는 API 서버가 키를
+// 정렬해 저장하므로 바이트 비교와 구조 비교가 같은 답을 낸다.
+export function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (isArray(a) || isArray(b)) return isArray(a) && isArray(b) && a.length === b.length && a.every((x, i) => sameJson(x, b[i]));
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  const ka = Object.keys(a).sort();
+  const kb = Object.keys(b).sort();
+  return ka.length === kb.length && ka.every((k, i) => k === kb[i] && sameJson((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
 // chartVersion 같은 semver(점 둘)는 YAML에서 수가 아니라 문자열이다. 사람이 쓴 꼴(chartVersion: 1.1.0)을 지킨다.
 const SEMVER = /^[0-9]+\.[0-9]+\.[0-9]+$/;
 

@@ -1,0 +1,9 @@
+# match: model_auth_failed의 oauth_org_not_allowed 지표는 kind가 login여야 한다
+# 규칙의 글은 login이 아니면 모두 계정 문제로 적는다. kind가 갈라지면 로그인 문제가 계정 문제로 보인다.
+vector:
+  - from: |2
+                kind: login
+                reason: oauth_org_not_allowed
+    to: |2
+                kind: signin
+                reason: oauth_org_not_allowed

@@ -1,0 +1,19 @@
+# 음성: v2가 아닌 템플릿 엔진은 다루지 않는다.
+docs:
+  - apiVersion: external-secrets.io/v1
+    kind: ClusterSecretStore
+    metadata: { name: infisical-platform }
+    spec: { provider: { infisical: { secretsScope: { secretsPath: /platform } } } }
+  - apiVersion: external-secrets.io/v1
+    kind: ClusterSecretStore
+    metadata: { name: infisical-apps }
+    spec: { provider: { infisical: { secretsScope: { secretsPath: /apps } } } }
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata: { name: fx-app, namespace: app-fx }
+    spec:
+      secretStoreRef: { kind: ClusterSecretStore, name: infisical-apps }
+      target: { name: fx-app, template: { engineVersion: v1, mergePolicy: Merge } }
+      data:
+        - { secretKey: password, remoteRef: { key: fx/postgres/PASSWORD } }
+expect: { rule: template, where: app-fx/fx-app, match: "engineVersion v1" }

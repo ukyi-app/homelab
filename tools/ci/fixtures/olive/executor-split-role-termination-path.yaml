@@ -1,6 +1,7 @@
-# expect: pass
-# role의 독립 종료 메시지 경로. role은 세대 표식 볼륨을 붙이지 않으므로 kubelet이 붙이는 빈 파일이 표식을 가릴 수 없다.
-# 이 모양은 위반 0건이어야 한다. executor-split-termination-path.yaml이 표식 경로를 가리는 음성 사례다.
+# expect: fail
+# rule: olive-executor-split
+# match: terminationMessagePath("/dev/role-termination-log")를 생략하거나 기본값 /dev/termination-log로 둔다(role
+# 역할 컨테이너의 종료 메시지 경로를 옮겼다. 대리는 실행 뒤 기본 경로만 비우므로 옮긴 파일에 쓴 글이 다음 실행에 보인다.
 patch:
   - in: chart
     select: {kind: Deployment, namespace: olive-reader, name: executor}

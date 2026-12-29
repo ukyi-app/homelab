@@ -1,0 +1,8 @@
+# expect: pass
+# input: values
+# 대조군(sandbox values 모양): 허용 목록에 모델 호스트가 없다.
+proxy:
+  allowedDomains: [codeload.github.com, pypi.org]
+worker:
+  profile:
+    egressHosts: []

@@ -1,0 +1,18 @@
+# check: appset-guard
+# expect: pass
+# origin: appset-apps[prod]:platform/appsets/apps
+# 두 값이 ApplicationSet의 metadata에 있다. 만들어진 Application에는 없어도 된다.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: apps
+  namespace: argocd
+  annotations: {argocd.argoproj.io/sync-options: "Prune=false,Delete=false"}
+spec:
+  goTemplate: true
+  generators: []
+  template:
+    metadata:
+      name: "{{ .values.app }}"
+    spec:
+      project: apps

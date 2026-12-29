@@ -1,0 +1,12 @@
+# match: olive_accounts의 지표 locked → account_locked{account={{ account }},line={{ message }}}는 정한 칸과 라벨이 아니다
+# 줄에서 계정 이름 말고 다른 글을 라벨로 옮기면 그 글이 지표 저장소에 남는다.
+vector:
+  - from: |2
+              name: account_locked
+              tags:
+                account: "{{ account }}"
+    to: |2
+              name: account_locked
+              tags:
+                account: "{{ account }}"
+                line: "{{ message }}"

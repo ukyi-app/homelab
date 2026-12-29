@@ -1,4 +1,5 @@
-# sandbox ns 기본 거부. 작업자가 나갈 수 있는 곳은 egress ns 프록시 파드의 프록시 포트 하나다. DNS(CoreDNS 53)는 열지 않는다.
+# sandbox ns 기본 거부. 작업자가 나갈 수 있는 곳은 egress ns 프록시 파드의 프록시 포트와 아래 레인 정책의 자기 레인 모델 중계뿐이다.
+# DNS(CoreDNS 53)는 열지 않는다.
 # CoreDNS는 임의 이름을 공용 DNS에 재귀 질의하므로, 열면 이름에 실은 자격이 허용 목록 밖으로 나간다(설계 C.8).
 # 작업 전달 ingress(봇 → 작업자 8080)는 bot-slot Application이 따로 더한다. 여기는 기본 거부만 둔다.
 #
@@ -26,3 +27,32 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.proxy.port }}
+{{- /* 레인마다 그 레인 작업자 → 그 레인 중계 파드 포트 하나(templates/model-relay.yaml). 다른 레인 중계는 열지 않는다. */}}
+{{- range $lane := list "chat" "task" }}
+{{- if and (include "sandbox.modelRelayIP" (dict "root" $ "lane" $lane)) (or (eq $lane "chat") $.Values.task.enabled) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "sandbox.modelRelayName" $lane }}-client
+  namespace: sandbox
+spec:
+  podSelector:
+    matchLabels:
+      {{- if eq $lane "chat" }}
+      {{- include "sandbox.workerLabels" $ | nindent 6 }}
+      {{- else }}
+      {{- include "sandbox.taskWorkerLabels" $ | nindent 6 }}
+      {{- end }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "sandbox.modelRelayLabels" $lane | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ $.Values.modelRelay.port }}
+{{- end }}
+{{- end }}

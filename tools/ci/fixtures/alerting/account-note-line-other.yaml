@@ -1,0 +1,5 @@
+# match: olive_account_note가 받는 줄의 꼴이 olive의 상태 줄과 다르다
+# 칸의 차례가 다르면 줄이 통째로 버려진다. 하루 글이 확인하지 못했다고 적을 때까지 드러나지 않는다.
+vector:
+  - from: "account_note picked=(?P<picked>[01]) expiring=(?P<expiring>[01])"
+    to: "account_note expiring=(?P<expiring>[01]) picked=(?P<picked>[01])"

@@ -1,0 +1,13 @@
+# 대조군: 차트가 새 필수 values를 요구한다. 옛 values로는 렌더가 실패해 Argo CD가 아무것도 지우지 않는다.
+want: []
+before:
+  apps:
+    vm: { web: { paths: [platform/web], values: { size: 1Gi } } }
+  files:
+    platform/web/Chart.yaml: { apiVersion: v2, name: web, version: 0.0.0 }
+    platform/web/templates/data.yaml: '{ apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }'
+after:
+  apps:
+    vm: { web: { paths: [platform/web], values: { class: fast } } }
+  files:
+    platform/web/templates/data.yaml: '{{ $c := required "class가 필요하다" .Values.class }}{ apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }'

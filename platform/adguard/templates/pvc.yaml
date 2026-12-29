@@ -3,6 +3,10 @@ kind: PersistentVolumeClaim
 metadata:
   name: adguard-data
   namespace: adguard
+  annotations:
+    # UI에서 바꾼 설정과 질의 로그가 여기 있다. 이 차트에서 빠지거나 Application이 cascade로 지워져도 남긴다. 지워지면 새 PVC는 빈 폴더라
+    # AdGuard가 시드(templates/configmap.yaml)로 다시 시작하고, 옛 폴더는 PV를 손으로 다시 묶어야 쓴다.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   accessModes: ["ReadWriteOnce"]
   storageClassName: local-retain

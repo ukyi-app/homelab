@@ -6,6 +6,7 @@ worker-deployment.yaml에 있는 env·프로브 설명은 여기서 되풀이하
 {{- if .Values.task.enabled }}
 {{- $proxy := printf "http://%s:%d" .Values.proxy.clusterIP (int .Values.proxy.port) }}
 {{- $profile := .Values.worker.profile }}
+{{- $relayIP := include "sandbox.modelRelayIP" (dict "root" . "lane" "task") }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -48,7 +49,7 @@ spec:
         fsGroup: 10001
         fsGroupChangePolicy: OnRootMismatch
       initContainers:
-        {{- include "sandbox.egressFirewall" . | nindent 8 }}
+        {{- include "sandbox.egressFirewall" (dict "root" . "relayIP" $relayIP) | nindent 8 }}
       containers:
         - name: worker
           image: {{ .Values.task.image }}
@@ -61,7 +62,12 @@ spec:
             - name: HTTPS_PROXY
               value: {{ $proxy | quote }}
             - name: NO_PROXY
-              value: 127.0.0.1,localhost
+              value: {{ list "127.0.0.1" "localhost" $relayIP | compact | join "," | quote }}
+            {{- with $relayIP }}
+            # 작업 레인 중계. 대화 레인 중계 주소는 init 규칙이 막는다(레인마다 자격이 다르다).
+            - name: MODEL_RELAY_URL
+              value: {{ printf "http://%s:%d" . (int $.Values.modelRelay.port) | quote }}
+            {{- end }}
             - name: WORKER_EXECUTOR
               value: {{ $profile.executor | quote }}
             - name: WORKER_MODEL
@@ -107,7 +113,7 @@ spec:
           volumeMounts:
             - name: worker-state
               mountPath: /worker-state
-            # 샌드박스 안 명령에서 가린다(denyRead). 실행기 자식 env로 토큰을 넣는 쪽은 worker와 같다.
+            # 방식 표시 파일 하나다(토큰·API 키는 작업 레인 중계 Secret). 샌드박스 안 명령에서 가린다(denyRead).
             - name: credential
               mountPath: /run/worker-credential
               readOnly: true

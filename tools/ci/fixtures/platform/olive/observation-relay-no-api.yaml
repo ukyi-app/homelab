@@ -1,0 +1,45 @@
+# expect: fail
+# match: observationRelay.kubernetesApi.endpointCIDRs is empty
+# API 서버 주소 없이 켜면 egress의 to가 비고, 빈 to는 모든 목적지의 6443을 연다(templates/observation-relay.yaml).
+# 나머지 칸은 다른 템플릿이 먼저 멈추지 않게 채운 가짜다.
+infisical:
+  projectSlug: ci-project
+  environmentSlug: ci
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+roleImages:
+  diagnosis:
+    repository: example.invalid/olive-role-diagnosis
+    digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  isolated_reader:
+    repository: example.invalid/olive-role-isolated-reader
+    digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+policy:
+  revision: ci-policy
+roleProfiles:
+  diagnosis:
+    revision: ci-profile
+    program: /ci/role-program
+    cwd: /tmp
+    credentialEnv: CI_CREDENTIAL
+  isolated_reader:
+    revision: ci-profile
+    program: /ci/role-program
+    cwd: /tmp
+    credentialEnv: CI_CREDENTIAL
+supervisor:
+  account:
+    name: ci-account
+    revision: ci-account-rev
+  registry:
+    key: CI_REGISTRY
+    environment: ci
+  signingKey:
+    publicKeyPem: |
+      -----BEGIN PUBLIC KEY-----
+      ci-placeholder
+      -----END PUBLIC KEY-----
+observationRelay:
+  enabled: true
+  kubernetesApi:
+    endpointCIDRs: []

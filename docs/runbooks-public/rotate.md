@@ -6,6 +6,7 @@
 - 외부 변경(발급, 폐기, Infisical 값 교체)은 [approvals.md](../plans/2026-10-17-homelab-rebuild/approvals.md)에 줄로 남긴다.
 - 발급 화면의 경로나 범위 같은 세부는 저장소 밖 작업 기록에 둔다(D-23).
 - 실행하다 이 문서와 다르게 한 것이 있으면 이 문서를 먼저 고친다.
+- 값이 커밋이나 PR에 들어가서 바꾸는 것이면 [secret-in-git.md](secret-in-git.md)의 차례를 따른다. 그때는 옛 값을 `_PREVIOUS`로 남기지 않는다.
 
 ## 0. 공통 규칙
 
@@ -56,14 +57,19 @@
 
 ExternalSecret `argocd/argocd-owner`가 Infisical `/platform/argocd`의 두 키를 `argocd-secret`에 합친다(`platform/external-secrets/templates/argocd-owner.yaml`). Argo CD는 bcrypt 해시만 받는다.
 
-1. 새 비밀번호를 정하고 bcrypt 해시를 만든다. 비밀번호는 `getpass`로만 받아 화면·인자에 남기지 않는다. 8자 이상, 72바이트 이하다(bcrypt는 72바이트 뒤를 버린다). 해시는 비밀번호를 오프라인으로 추측할 수 있는 자료라 값처럼 다룬다: 에이전트가 읽는 터미널이나 기록이 남는 세션에서 돌리지 않고, Infisical에 붙여 넣은 뒤 화면과 스크롤백을 지운다. 파일로 저장하지 않는다.
+1. 새 비밀번호를 정하고 bcrypt 해시를 만든다. 비밀번호는 아래 블록의 가려진 입력으로만 받아 화면·인자에 남기지 않는다(Enter만으로 끝나지 않고 Ctrl+D로 끝낸다). 8자 이상, 72바이트 이하다(bcrypt는 72바이트 뒤를 버린다). 해시는 비밀번호를 오프라인으로 추측할 수 있는 자료라 값처럼 다룬다: 에이전트가 읽는 터미널이나 기록이 남는 세션에서 돌리지 않고, Infisical에 붙여 넣은 뒤 화면과 스크롤백을 지운다. 파일로 저장하지 않는다.
 
    ```bash
+   bash -euo pipefail <<'EOF'
+   # 함정: Enter에서 끝나는 입력은 여러 줄로 붙은 값의 첫 줄만 가져간다. Ctrl+D까지 한 번에 읽고 줄바꿈이 남으면 거절한다
+   IFS=$'\n' read -rs -d $'\004' -p '새 비밀번호(보이지 않음. 넣고 Enter, Ctrl+D): ' pw </dev/tty || true; echo
+   case "$pw" in ''|*[[:cntrl:]]*) echo "비었거나, 여러 줄이거나, 지우기 같은 제어 글자가 섞였다. 해시를 만들지 않았다"; exit 1;; esac
    # uv는 .tool-versions에 고정돼 있다(mise install). bcrypt는 실행 때 정확한 버전으로 받는다
-   uv run --no-project --with 'bcrypt==5.0.0' python -I -c \
-     'import bcrypt, getpass; print(bcrypt.hashpw(getpass.getpass().encode(), bcrypt.gensalt(12)).decode())'
-   date -u +%Y-%m-%dT%H:%M:%SZ               # 새 OWNER_PASSWORD_MTIME
-   read -r -p "Infisical에 넣었으면 Enter" _; clear; printf '\033[3J'
+   printf '%s' "$pw" | uv run --no-project --with 'bcrypt==5.0.0' python -I -c \
+     'import bcrypt, sys; print(bcrypt.hashpw(sys.stdin.buffer.read(), bcrypt.gensalt(12)).decode())'
+   unset pw; date -u +%Y-%m-%dT%H:%M:%SZ     # 새 OWNER_PASSWORD_MTIME
+   read -r -p "Infisical에 넣었으면 Enter" _ </dev/tty || true; clear; printf '\033[3J'
+   EOF
    ```
 
 2. Infisical `/platform/argocd`의 `OWNER_PASSWORD_BCRYPT`와 `OWNER_PASSWORD_MTIME`을 함께 바꾼다. MTIME을 바꾸면 그 전에 발급된 세션 토큰이 무효가 된다. 원문은 비밀번호 관리자에 둔다.
@@ -167,13 +173,21 @@ h database pg-role-$APP password; h app-$APP $APP-db DATABASE_URL               
    kill %1
    ```
 
-5. 옛 값으로 새 접속이 실패하는지 본다(시나리오 8). 옛 값은 Infisical UI에서 비밀번호 관리자로만 옮기고, 화면에 띄우지 않고 표준 입력으로 넘긴다.
+5. 옛 값으로 새 접속이 실패하는지 본다(시나리오 8). 옛 값은 Infisical UI에서 비밀번호 관리자로만 옮기고, 화면에 띄우지 않고 표준 입력으로 넘긴다. **잘리거나 다른 값도 똑같이 `password authentication failed`가 난다.** 그래서 블록이 내는 해시가 이 절 맨 위에서 본 `pg-role-<앱>`의 "전" 해시와 같을 때만 막혔다고 읽는다.
 
    ```bash
+   APP="$APP" bash -euo pipefail <<'EOF'
+   # 함정: Enter에서 끝나는 입력은 여러 줄로 붙은 값의 첫 줄만 가져간다. Ctrl+D까지 한 번에 읽고 줄바꿈이 남으면 거절한다
+   read -rs -d $'\004' -p '옛 비밀번호(보이지 않음. 붙이고 Enter, Ctrl+D): ' OLD </dev/tty || true; echo
+   case "$OLD" in ''|*[[:cntrl:]]*) echo "비었거나 여러 줄이다. 확인하지 않았다"; exit 1;; esac
    PRIMARY=$(kubectl -n database get cluster pg -o jsonpath='{.status.currentPrimary}')
-   read -rs OLD; printf '%s' "$OLD" | kubectl -n database exec -i $PRIMARY -c postgres -- sh -c \
-     'IFS= read -r PGPASSWORD || true; export PGPASSWORD; psql "host=127.0.0.1 user='"$APP"' dbname='"$APP"' sslmode=require" -tAc "select 1"'; unset OLD
-   # password authentication failed
+   login() { kubectl -n database exec -i "$PRIMARY" -c postgres -- sh -c \
+     'IFS= read -r PGPASSWORD || true; export PGPASSWORD; psql "host=127.0.0.1 user='"$APP"' dbname='"$APP"' sslmode=require" -tAc "select 1"'; }
+   # 대조: 지금 비밀번호가 같은 길로 붙지 않으면 옛 값의 실패도 비밀번호 때문이라고 읽을 수 없다
+   [ "$(kubectl -n database get secret "pg-role-$APP" -o jsonpath='{.data.password}' | base64 -d | login)" = 1 ] || { echo "지금 비밀번호도 붙지 않는다. 옛 값을 확인하지 않고 멈춘다"; exit 1; }
+   printf '%s' "$OLD" | sha256sum | cut -c1-12    # "전" 해시와 같아야 한다. 다르면 옛 비밀번호가 아니다
+   printf '%s' "$OLD" | login || true             # password authentication failed. 1이면 옛 비밀번호가 살아 있다
+   EOF
    # 127.0.0.1: database ns의 5432 기본 거부(앱 ns만 허용)를 거치지 않는 TCP 비밀번호 접속이다. 로컬 소켓은 peer라 비밀번호를 안 본다.
    ```
 
@@ -211,13 +225,13 @@ h database pg-role-$APP password; h app-$APP $APP-db DATABASE_URL               
 
 | 자리 | 방식 | 계정 폴더 `/bot-accounts/<이름>` | 작업자 키 `/apps/homelab-bot/worker` | Secret 키(파일 이름) | Secret · 파드 |
 |---|---|---|---|---|---|
-| 대화용 | 구독 | `CLAUDE_CODE_OAUTH_TOKEN` | `CLAUDE_CODE_OAUTH_TOKEN` | `CLAUDE_CODE_OAUTH_TOKEN` | `sandbox/worker-credential-claude-subscription` · `worker` |
+| 대화용 | 구독 | `CLAUDE_CODE_OAUTH_TOKEN` | `CLAUDE_CODE_OAUTH_TOKEN` | `CLAUDE_CODE_OAUTH_TOKEN` | `sandbox/model-relay-chat-credential` · `model-relay-chat` |
 | 대화용 | API 크레딧 | `ANTHROPIC_API_KEY` | `ANTHROPIC_API_KEY` | `ANTHROPIC_API_KEY` | 같음 |
-| 작업용 | 구독 | `CLAUDE_CODE_OAUTH_TOKEN_TASK` | `CLAUDE_CODE_OAUTH_TOKEN_TASK` | `CLAUDE_CODE_OAUTH_TOKEN` | `sandbox/worker-task-credential-claude-subscription` · `worker-task` |
+| 작업용 | 구독 | `CLAUDE_CODE_OAUTH_TOKEN_TASK` | `CLAUDE_CODE_OAUTH_TOKEN_TASK` | `CLAUDE_CODE_OAUTH_TOKEN` | `sandbox/model-relay-task-credential` · `model-relay-task` |
 | 작업용 | API 크레딧 | `ANTHROPIC_API_KEY_TASK` | `ANTHROPIC_API_KEY_TASK` | `ANTHROPIC_API_KEY` | 같음 |
-| 둘 다 | 방식 표시 | 없음 | `CLAUDE_AUTH_METHOD`(`subscription` 또는 `api`) | `CLAUDE_AUTH_METHOD` | 두 Secret 모두 |
+| 둘 다 | 방식 표시 | 없음 | `CLAUDE_AUTH_METHOD`(`subscription` 또는 `api`) | `CLAUDE_AUTH_METHOD` | 위 두 중계 Secret과 작업자 Secret 둘(`sandbox/worker-credential-claude-subscription` · `worker`, `sandbox/worker-task-credential-claude-subscription` · `worker-task`) |
 
-작업자는 실행마다 방식 표시와 그 방식의 자격 파일을 함께 읽고 그 자격 하나만 실행 env에 넣는다. 표시가 없으면 구독이다. 표시와 자격이 맞지 않으면(예: 표시는 `api`인데 API 키 자리가 비었다) 실행하지 않는다. 안 쓰는 방식의 작업자 키는 지우지 않고 값 `unset`으로 둔다. ExternalSecret은 키가 Infisical에 있어야 Ready라서다. `homelab bot account use`가 이 값을 쓴다. 손으로 고치지 않는다.
+**자격은 레인 모델 중계에만 있다(올리브 O27).** 작업자는 모델을 그 레인 중계(`model-relay-chat`·`model-relay-task`)로 부르고, 중계가 받은 자격 헤더를 버리고 그 레인 자격을 넣어 `api.anthropic.com`에 보낸다. 작업자 Secret에는 방식 표시 하나만 있다. 작업자는 표시로 자격 env 이름(구독 `CLAUDE_CODE_OAUTH_TOKEN`, API `ANTHROPIC_API_KEY`)만 고르고 비밀 아닌 고정 값을 넣는다. 중계는 요청마다 방식 표시와 그 방식의 자격 파일을 다시 읽고, 받은 자격 헤더의 종류가 방식과 다르면 거절한다. 그래서 작업자 Secret과 중계 Secret의 표시가 갈리는 동안(따로 동기화된다) 실행이 거절된다. `homelab bot account use`가 네 Secret을 함께 동기화한다. 표시가 없으면 구독이다. 안 쓰는 방식의 작업자 키는 지우지 않고 값 `unset`으로 둔다. ExternalSecret은 키가 Infisical에 있어야 Ready라서다. `homelab bot account use`가 이 값을 쓴다. 손으로 고치지 않는다.
 
 VM `homelab-dev`에는 실제 토큰을 넣지 않는다([bootstrap.md](bootstrap.md) 2.2 vm 1단계). 셋 다 `--apply` 없이 먼저 돌려 계획을 본다.
 
@@ -238,7 +252,7 @@ VM `homelab-dev`에는 실제 토큰을 넣지 않는다([bootstrap.md](bootstra
    homelab bot account list --apply                  # 지금 계정, 토큰 만료일, 멈춘 작업 수
    ```
 
-   CLI가 먼저 두 작업자 ExternalSecret이 구독 토큰을 옮기는지 보고(아니면 아무것도 쓰지 않는다) → 두 값을 작업자 키로 옮기고(둘 다 쓴 뒤에만 다음) → 방식 표시를 `subscription`으로 쓰고 → 두 ExternalSecret을 즉시 동기화하고 → Secret 해시가 계정 값과 같아지는지 보고 → 작업자 두 파드의 자격 파일 지문(`sha256sum` 앞 12자)이 같아질 때까지 기다린 뒤(kubelet 볼륨 갱신, 보통 1분 안팎) → API 키 두 자리를 `unset`으로 쓰고(그 키를 옮기는 Secret이면 다시 동기화해 비워졌는지 본다) → 봇의 지금 계정을 바꾸고 모델 멈춤 작업(결제 멈춤 포함)을 해제한다. 앞 단계가 실패하면 해제하지 않는다. 같은 명령을 다시 치면 된 단계는 건너뛰고 이어 간다. `worker-task`의 `kubectl exec`는 정리 sweep에 죽을 수 있어 CLI가 기한 안에서 다시 본다. 대화용·작업용이 같은 토큰이어도 확인은 같다. 터미널에서는 기다리는 동안 무엇을 기다리는지 한 줄씩 보이고, 끝나면 지금 계정·반영 확인·해제 건수 몇 줄이 보인다(전체 단계 표는 `--verbose`). 그다음 승인된 최소 호출 하나로 새 토큰을 확인한다. 파드 Ready는 토큰 모양만 보므로 Ready만으로는 새 토큰이 유효한지 모른다.
+   CLI가 먼저 두 중계 ExternalSecret이 구독 토큰을 옮기는지 보고(아니면 아무것도 쓰지 않는다) → 두 값을 작업자 키로 옮기고(둘 다 쓴 뒤에만 다음) → 방식 표시를 `subscription`으로 쓰고 → 중계·작업자 ExternalSecret 넷을 즉시 동기화하고 → 중계 Secret 해시가 계정 값과 같고 네 Secret의 방식 표시가 맞는지 보고 → 중계 두 파드의 자격 파일 지문(`sha256sum` 앞 12자)이 같아질 때까지 기다린 뒤(kubelet 볼륨 갱신, 보통 1분 안팎) → API 키 두 자리를 `unset`으로 쓰고(그 키를 옮기는 Secret이면 다시 동기화해 비워졌는지 본다) → 봇의 지금 계정을 바꾸고 모델 멈춤 작업(결제 멈춤 포함)을 해제한다. 앞 단계가 실패하면 해제하지 않는다. 같은 명령을 다시 치면 된 단계는 건너뛰고 이어 간다. 중계는 작업자 replicas와 상관없이 늘 떠 있어 꺼진 작업자를 기다리지 않는다. 켜진 작업자 파드의 방식 표시 볼륨은 Secret 뒤 같은 주기로 따라오고, 그동안 그 레인 실행은 중계가 방식 불일치로 거절한다. 대화용·작업용이 같은 토큰이어도 확인은 같다. 터미널에서는 기다리는 동안 무엇을 기다리는지 한 줄씩 보이고, 끝나면 지금 계정·반영 확인·해제 건수 몇 줄이 보인다(전체 단계 표는 `--verbose`). 그다음 승인된 최소 호출 하나로 새 토큰을 확인한다. 파드 Ready는 토큰 모양만 보므로 Ready만으로는 새 토큰이 유효한지 모른다.
 4. 1단계에서 drain했으면 푼다: `homelab bot resume emergency-stop --apply` 뒤 `homelab bot account use <이름> --apply`를 한 번 더 친다. 비상 정지 중에는 3단계가 지금 계정만 바꾸고 멈춘 일 해제를 미뤘기 때문이다(결과의 `비상 정지 중이라 … 해제하지 않았다`).
 5. 옛 토큰을 철회한다(Claude Settings → Claude Code의 토큰 삭제). 토큰 하나만 철회할 수 있는지는 [미확인]이다. 사람이 확인해 이 줄을 고친다. 기본(토큰 하나를 함께 씀)이면 철회 한 번이 대화용·작업용을 함께 끊는다. `--replace`가 계정 폴더의 옛 값을 덮었으므로 `_PREVIOUS` 키는 두지 않는다. 샌 것이 의심되면 2단계 전에 철회부터 한다.
 6. 복구 자산의 내보내기를 새로 뜬다([recovery-assets.md](recovery-assets.md)). 옛 내보내기는 철회된 토큰을 담는다. 계정 폴더 `/bot-accounts`는 손 Secret 지도에 없다. 재해 복구 뒤 다른 계정으로 바꾸려면 그 계정을 2단계부터 다시 등록한다.
@@ -246,20 +260,23 @@ VM `homelab-dev`에는 실제 토큰을 넣지 않는다([bootstrap.md](bootstra
 새 토큰이 틀리면 작업은 `auth_expired` 대기로 남는다. 맞는 값으로 2단계부터 다시 하면 3단계의 해제가 이어 준다. CLI 없이 손으로 할 때의 확인 명령(해시만 본다):
 
 ```bash
-SECRET=worker-task-credential-claude-subscription   # 대화+리뷰면 worker-credential-claude-subscription
-DEPLOY=worker-task                                  # 대화+리뷰면 worker
+SECRET=model-relay-task-credential   # 대화+리뷰면 model-relay-chat-credential
+DEPLOY=model-relay-task              # 대화+리뷰면 model-relay-chat
+MARKER_SECRET=worker-task-credential-claude-subscription   # 대화+리뷰면 worker-credential-claude-subscription
 kubectl -n sandbox annotate externalsecret "$SECRET" force-sync="$(date +%s)" --overwrite
+kubectl -n sandbox annotate externalsecret "$MARKER_SECRET" force-sync="$(date +%s)" --overwrite
 kubectl -n sandbox get secret "$SECRET" -o jsonpath='{.data.CLAUDE_CODE_OAUTH_TOKEN}' | base64 -d | sha256sum | cut -c1-12
-kubectl -n sandbox exec "deploy/$DEPLOY" -c worker -- sha256sum /run/worker-credential/CLAUDE_CODE_OAUTH_TOKEN | cut -c1-12
-# 방식 표시는 비밀이 아니다. 파일이 없으면(sandbox가 아직 옮기지 않음) 구독이다.
-kubectl -n sandbox exec "deploy/$DEPLOY" -c worker -- cat /run/worker-credential/CLAUDE_AUTH_METHOD
+kubectl -n sandbox exec "deploy/$DEPLOY" -c relay -- sha256sum /run/model-relay-credential/CLAUDE_CODE_OAUTH_TOKEN | cut -c1-12
+# 방식 표시는 비밀이 아니다. 중계와 작업자 Secret이 같아야 한다. 파일·키가 없으면 구독이다.
+kubectl -n sandbox exec "deploy/$DEPLOY" -c relay -- cat /run/model-relay-credential/CLAUDE_AUTH_METHOD
+kubectl -n sandbox get secret "$MARKER_SECRET" -o jsonpath='{.data.CLAUDE_AUTH_METHOD}' | base64 -d; echo
 ```
 
 ### API 크레딧 방식 (C23)
 
 구독 한도에 걸렸을 때 같은 모델(Opus 5.5)을 Claude Console의 API 크레딧으로 이어 쓰는 방식이다. 봇 DECISIONS "동료 봇 전환" 8과 "C23 API 크레딧 방식"이 근거다. 크레딧 잔액은 봇·CLI가 보이지 않는다(Console에서 본다).
 
-**전제(한 번).** 작업자 Secret이 API 키와 방식 표시를 옮겨야 한다(sandbox ExternalSecret에 키 이름을 더하는 배포 PR, C23 할 일 6). 그 PR을 병합하기 전에 Infisical `/apps/homelab-bot/worker`에 `CLAUDE_AUTH_METHOD`·`ANTHROPIC_API_KEY`·`ANTHROPIC_API_KEY_TASK` 키가 있어야 한다. 없으면 ExternalSecret이 Degraded라 root가 sandbox wave에서 멈춘다. 지금 계정으로 `homelab bot account use <지금 계정> --apply`를 한 번 치면 세 키가 생긴다(방식 표시 `subscription`, API 키 두 자리 `unset`). 배포 PR 전에는 `use --by api`가 plan에서부터 "ExternalSecret이 API 키·방식 표시를 옮기지 않는다"로 실패하고 아무것도 쓰지 않는다(쓰면 다음 동기화가 구독 토큰 자리의 `unset`만 Secret에 들여 지금 작업자의 인증이 깨진다).
+**전제(한 번).** 중계 Secret이 API 키와 방식 표시를, 작업자 Secret이 방식 표시를 옮겨야 한다(sandbox ExternalSecret에 키 이름을 더한 배포 PR, C23 할 일 6, 올리브 O27). 그 PR을 병합하기 전에 Infisical `/apps/homelab-bot/worker`에 `CLAUDE_AUTH_METHOD`·`ANTHROPIC_API_KEY`·`ANTHROPIC_API_KEY_TASK` 키가 있어야 한다. 없으면 ExternalSecret이 Degraded라 root가 sandbox wave에서 멈춘다. 지금 계정으로 `homelab bot account use <지금 계정> --apply`를 한 번 치면 세 키가 생긴다(방식 표시 `subscription`, API 키 두 자리 `unset`). 배포 PR 전에는 `use --by api`가 plan에서부터 "ExternalSecret이 API 키·방식 표시를 옮기지 않는다"로 실패하고 아무것도 쓰지 않는다(쓰면 다음 동기화가 구독 토큰 자리의 `unset`만 Secret에 들여 지금 작업자의 인증이 깨진다).
 
 **권장 Console 설정(사람).** 봇 전용 workspace를 만들고 그 안에서만 키를 만든다. 자동 충전(auto-reload)은 끈다. 그러면 키가 새도 피해가 그 workspace에 남은 그달 크레딧까지다. 기본은 키 하나를 대화용·작업용에 함께 쓴다. 작업 파드에서 샌 키로 대화용까지 잃지 않게 하려면 키를 자리마다 따로 만들고 `--separate-tokens`로 등록한다. 따로 만들면 키 이름에 자리(대화용·작업용)를 적어 철회할 때 고르기 쉽게 한다. workspace·키 이름은 저장소에 적지 않는다(D-23).
 
@@ -278,7 +295,7 @@ kubectl -n sandbox exec "deploy/$DEPLOY" -c worker -- cat /run/worker-credential
    homelab bot account use <이름> --by api --apply
    ```
 
-   CLI는 먼저 두 작업자 ExternalSecret이 대화용·작업용 API 키와 방식 표시를 옮기는지 본다(전제의 배포 PR). 그다음 순서: API 키 둘 → 방식 표시 `api` → 두 ExternalSecret 즉시 동기화 → Secret의 `ANTHROPIC_API_KEY` 해시와 방식 표시 확인 → 작업자 두 파드의 `ANTHROPIC_API_KEY` 지문과 방식 표시 확인 → 그 뒤에만 구독 토큰 두 자리 `unset`과 다시 동기화 → 봇의 지금 계정·방식을 바꾸고 모델 멈춤 작업(결제 멈춤 포함)을 해제. 확인과 비우기 사이에는 Secret에 두 방식 자격이 함께 보이지만 작업자는 방식 표시의 자격만 쓴다. 옛 자격을 먼저 비우지 않으므로 어느 단계에서 멈춰도 작업자에 쓸 자격이 남는다. 다 끝나면 작업자 키에 자격이 하나뿐이다. 구독 계정의 토큰은 계정 폴더 `/bot-accounts/<이름>`에 그대로 남는다.
+   CLI는 먼저 중계 ExternalSecret 둘이 API 키와 방식 표시를, 작업자 ExternalSecret 둘이 방식 표시를 옮기는지 본다(전제의 배포 PR). 그다음 순서: API 키 둘 → 방식 표시 `api` → ExternalSecret 넷 즉시 동기화 → 중계 Secret의 `ANTHROPIC_API_KEY` 해시와 Secret 넷의 방식 표시 확인 → 중계 두 파드(`model-relay-chat`·`model-relay-task`)의 `ANTHROPIC_API_KEY` 지문과 방식 표시 확인 → 그 뒤에만 구독 토큰 두 자리 `unset`과 다시 동기화 → 봇의 지금 계정·방식을 바꾸고 모델 멈춤 작업(결제 멈춤 포함)을 해제. 확인과 비우기 사이에는 중계 Secret에 두 방식 자격이 함께 보이지만 중계는 방식 표시의 자격만 쓴다. 옛 자격을 먼저 비우지 않으므로 어느 단계에서 멈춰도 중계에 쓸 자격이 남는다. 다 끝나면 중계 키에 자격이 하나뿐이다. 구독 계정의 토큰은 계정 폴더 `/bot-accounts/<이름>`에 그대로 남는다.
 3. 구독으로 돌아간다: `homelab bot account use <이름> --apply`(방식 생략 = 구독). 순서는 같은 꼴이다: 구독 토큰 둘 → 방식 표시 `subscription` → 동기화·Secret·파드 반영 확인 → 그 뒤에만 API 키 두 자리 `unset`.
 4. 크레딧이 떨어지면 작업자가 결제 멈춤으로 닫고 저절로 재개하지 않는다. 운영 알림(`HomelabBotModelPausedBilling`)이 온다. Console에서 크레딧을 채운 뒤 `homelab bot account use <이름> --by api --apply`로 같은 계정을 다시 고르면 해제만 다시 한다. 또는 3단계로 구독으로 돌아간다. API 방식에서는 분당 한도(429)도 결제 멈춤으로 닫는다(지출 상한과 구별하지 못해서다).
 5. 키를 철회한다. Console에서 그 workspace의 키를 끈다(Disable·Delete). 샌 것이 의심되면 먼저 철회하고, 그 키를 쓰던 중이면 1·2단계로 새 키를 넣거나 3단계로 구독으로 돌아간다. 철회한 키가 지금 키면 그동안 실행은 인증 실패로 멈춘다(`auth_expired`, 30분마다 다시 본다). `--replace`가 계정 폴더의 옛 값을 덮으므로 `_PREVIOUS` 키는 두지 않는다.
@@ -288,7 +305,7 @@ kubectl -n sandbox exec "deploy/$DEPLOY" -c worker -- cat /run/worker-credential
 
 연결 폐기와 tailnet 기기 철회는 서로를 대신하지 않는다. 연결을 폐기해도 그 기기는 tailnet에 남고, 기기를 철회해도 연결의 개인키는 서버에서 유효하다. 기기를 잃으면 둘 다 한다. 경로와 켜는 순서는 설계 C.8 "R08 수신 경로"다.
 
-1. 봇 연결을 해제한다. 다른 기기의 Discord에서 owner가 봇의 R08 연결 해제 명령(이름은 봇 저장소 `docs/ai-bot/ARCHITECTURE.md` R08 절)을 그 기기의 연결마다 실행한다. 해제하면 수신과 미게시 알림이 막힌다. 목록 명령으로 남은 연결이 없는지 본다.
+1. 봇 연결을 닫는다. **한 기기의 연결만 닫는 길은 없고, 새로 연결하는 길도 없다**(봇이 '/' 명령을 받지 않는다). 4번의 PR로 스위치를 `"false"`로 하면 봇이 그 값으로 뜰 때 **모든 연결을 닫고** 아직 게시하지 않은 알림을 막는다. 봇 로그의 `external_task_closed`에서 `revoked`가 닫은 연결 수다. 다시 `"true"`로 켜도 닫힌 연결은 되살아나지 않으니 다른 기기의 알림도 함께 끝난다. PR을 기다리는 동안에도 2번은 바로 한다.
 2. 기기를 잃었으면 Tailscale 관리 콘솔에서 그 기기를 제거한다. 그 기기에 있던 SSH 키는 별도로 회수한다(설계 C.3.5 "남는 위험").
 3. 남은 owner 기기에서 수신 경로가 그대로인지 본다. 서명 없는 요청이 거절 응답이면 경로는 살아 있다. 응답을 받지 못하면 ACL과 Ingress를 본다. 주소는 실행 때 넣고 저장소에 적지 않는다.
 
@@ -296,10 +313,10 @@ kubectl -n sandbox exec "deploy/$DEPLOY" -c worker -- cat /run/worker-credential
    curl -sS -o /dev/null -w '%{http_code}\n' -X POST "https://task-events.<tailnet>.ts.net/external-task-events"
    ```
 
-4. 경로 전체를 닫아야 하면 `platform/root/values-prod.yaml`의 `cluster.r08.enabled`를 `false`로 하고 `apps/homelab-bot/values.yaml`의 `EXTERNAL_TASK_EVENTS_ENABLED`를 `"false"`로, `EXTERNAL_TASK_ENVIRONMENT`를 지우는 PR을 낸다. 스위치 줄은 지우지 않는다. `env`에 `EXTERNAL_TASK_*` 줄이 하나도 없으면 `homelab db restore`가 복원 세대를 올리지 않아, 다시 켤 때 폐기한 연결이 되살아난다. 끄면 해제 명령도 사라지므로 1단계를 먼저 한다. ACL은 프록시 기기가 사라진 뒤에 고친다.
+4. 경로 전체를 닫아야 하면 `platform/root/values-prod.yaml`의 `cluster.r08.enabled`를 `false`로 하고 `apps/homelab-bot/values.yaml`의 `EXTERNAL_TASK_EVENTS_ENABLED`를 `"false"`로, `EXTERNAL_TASK_ENVIRONMENT`를 지우는 PR을 낸다. 스위치 줄은 지우지 않는다. `env`에 `EXTERNAL_TASK_*` 줄이 하나도 없으면 `homelab db restore`가 복원 세대를 올리지 않아, 다시 켤 때 폐기한 연결이 되살아난다. ACL은 프록시 기기가 사라진 뒤에 고친다.
 5. [approvals.md](../plans/2026-10-17-homelab-rebuild/approvals.md)에 줄을 남긴다. 기기 이름·tailnet 이름은 저장소에 적지 않는다.
 
-봇 DB를 복원하면 복원 시점 뒤의 해제가 되돌아간다. 봇은 복원을 감지하면 활성 연결을 모두 닫는데, 한 앱 복원(pg_dump)은 `EXTERNAL_TASK_RESTORE_EPOCH`가 바뀌어야 감지한다. `homelab db restore`의 재개 PR이 이 값을 함께 올리고, CLI 없이 복원하면 직접 올린다([restore.md](restore.md) 2.1 "R08 복원 세대"). 그 복원 뒤에는 활성 연결이 모두 닫혀 있으니 기기마다 다시 연결한다.
+봇 DB를 복원하면 복원 시점 뒤의 해제가 되돌아간다. 봇은 복원을 감지하면 활성 연결을 모두 닫는데, 한 앱 복원(pg_dump)은 `EXTERNAL_TASK_RESTORE_EPOCH`가 바뀌어야 감지한다. `homelab db restore`의 재개 PR이 이 값을 함께 올리고, CLI 없이 복원하면 직접 올린다([restore.md](restore.md) 2.1 "R08 복원 세대"). 그 복원 뒤에는 활성 연결이 모두 닫혀 있고, 다시 연결하는 길은 없다.
 
 ## 3g. Cloudflare Tunnel 토큰
 
@@ -432,39 +449,120 @@ h database r2-backup ACCESS_KEY_ID; h database r2-backup SECRET_ACCESS_KEY     #
 
 ## 3i. 올리브 내부 인증서
 
-**발급 기관의 교체·폐기·키 유출 대응 절차와 상태 확인 명령은 아직 없다. 시험 클러스터(VM)에서 실제 응답으로 돌려 본 뒤에 더한다. 그 전에는 운영에서 올리브의 인증서 선언을 켜지 않는다(D-116).** 인증서 선언은 클러스터마다 켜고, 최초 발급은 VM에서 먼저 한다. VM은 운영과 같은 main을 읽지만 켜짐·세대 값이 클러스터마다 따로 넘어가 VM만 켤 수 있다(아래 "알아 둘 것"). 지금 켠 클러스터는 VM뿐이다. VM은 발급 범위를 좁히기 전부터 켰다(D-132). 범위는 승인 규칙 플러그인이 좁히고(D-207, 아래 "발급 범위"), VM 거절 시험으로 그 동작을 확인하는 것이 운영 켜기 전 조건이다. 이 절에는 선언의 관계, 상태 확인이 봐야 할 것, 쓰는 절차가 지켜야 할 조건만 있다.
+**발급 기관의 교체·폐기·키 유출 대응 절차는 아직 이 절에 없고, 운영은 그 절차 없이 켰다(D-287).** 시험 클러스터의 연습(D-284)은 2026-12-25에 끝났고, 연습한 절차를 이 절에 싣는 일이 남았다. 싣기 전에 키가 새면 적어 둔 절차 없이 대응하게 된다. 바로 쓸 수 있는 것은 정지다(아래 "그때까지 키가 새면"). 상태 확인은 `tools/olive-pki/status.sh`가 한다(아래 "상태 확인 명령"). 발급 범위 거절 시험과 상태 확인은 VM에서 실제 응답으로 돌렸다(아래 "VM 실측"). 인증서 선언은 클러스터마다 켜고, 최초 발급은 VM에서 먼저 한다. VM은 운영과 같은 main을 읽지만 켜짐·세대 값이 클러스터마다 따로 넘어가 VM만 켤 수 있다(아래 "알아 둘 것"). 어느 클러스터가 켰는지는 그 클러스터의 `platform/root/values-<클러스터>.yaml` `cluster.olive.pki.enabled`가 정하고, CI가 그 값을 `tools/ci/olive.ts`의 `OLIVE_CLUSTER_STATE` 표와 대조한다. VM은 발급 범위를 좁히기 전부터 켰다(D-132). 범위는 승인 규칙 플러그인이 좁히고(D-207, 아래 "발급 범위"), 그 동작은 VM 거절 시험으로 확인했다(아래 "VM 실측"). 이 절에는 선언의 관계, 상태 확인이 봐야 할 것, 쓰는 절차가 지켜야 할 조건만 있다.
 
-**관리자가 정한 것은 D-58까지다.** mTLS와 효과별 Ed25519 서명, 인증서를 클러스터 cert-manager의 올리브 전용 발급 기관에서 낸다는 것이다. 발급 기관 키의 보관 자리, 수명, 교체 방식, 인증서 신원과 역할을 잇는 규칙은 **승인되지 않은 안**이다. 대상 클러스터에서 처음 켜기 전에 끝낼 것과 발급 뒤에 활성화 PR이 순서대로 확인할 것의 목록은 [PR #1328](https://github.com/ukyi-app/homelab/pull/1328) 본문에 있다.
+**그때까지 키가 새면**
 
-**인증서가 가는 길.** 발급 기관 `olive-internal-ca-g<세대>`는 `cert-manager` 네임스페이스의 Certificate이고 키는 같은 이름의 Secret에만 있다. 세대마다 ClusterIssuer `olive-internal-g<세대>`가 있고, leaf는 `pki.ca.activeGeneration` 세대의 ClusterIssuer를 가리킨다. 감독과 실행기의 네임스페이스마다 Certificate `olive-tls`가 Secret `olive-tls`를 만들고, 파드에는 `tls.crt`와 `tls.key`만 붙는다. 상대를 확인하는 기준은 `platform/root/values-<클러스터>.yaml`의 `cluster.olive.trustBundlePem`에서 만든 ConfigMap `olive-trust`다.
+발급 기관 키나 감독의 지시 서명 키가 샜다고 의심되면 원인을 찾기 전에 먼저 정지한다. 정지는 관리자에게 묻지 않고 한다.
+
+1. **정지:** [olive-prod.md](olive-prod.md) 5절의 정지 블록을 돈다. 운영 문맥과 노드를 먼저 대조한 뒤 `homelab olive stop on --apply`와 `homelab olive stop verify`를 부른다. 감독과 세션이 내려가고 자물쇠가 새 파드를 막는다. **정지 명령이 0이 아니면 뒤의 `verify`가 0이어도 정지된 것으로 보지 않는다**(결과를 읽는 법과 `sandbox`가 함께 잠기는 함정도 같은 절).
+2. **풀지 않는다.** 풀면 샌 키를 믿는 채로 다시 뜬다. 접수를 닫은 채 연결만 확인하는 CLI 명령도 아직 없다(D-285).
+3. **관리자에게 알리고, 키를 바꾸거나 지우는 일은 답을 받은 뒤에 한다.** 순서는 아래 "쓰는 절차가 지켜야 할 조건" 4~11을 지켜 그때 정한다.
+
+- **정지가 하지 못하는 것:** 샌 키를 무효로 만들지 않는다. 발급 기관(Certificate, Secret, ClusterIssuer)은 그대로 남고, Git 신뢰 묶음도 그 발급 기관을 계속 믿는다. 봇은 내려가지 않고 같은 묶음으로 감독에 연결을 되풀이한다.
+- **봇의 연결까지 끊으려면** 현관을 끄는 되돌림 PR을 병합한다([olive-prod.md](olive-prod.md) 3.5 "되돌리기"). 이 PR은 서명 키 Secret 둘을 지우므로 정지한 뒤, 병합 전에 관리자에게 묻는다(같은 문서 3절 머리).
+- **함정: 발급 기관 Secret부터 지우지 않는다.** Certificate가 남아 있으면 cert-manager가 같은 이름으로 새 키를 낸다(아래 "끄는 것은 폐기가 아니다").
+- 모델 토큰이 샌 것이면 이 절이 아니라 [olive-prod.md](olive-prod.md) 4절 6번이다. 정지한 뒤 토큰을 철회한다.
+
+**관리자가 정한 것.** mTLS와 효과별 Ed25519 서명, 인증서를 클러스터 cert-manager의 올리브 전용 발급 기관에서 낸다는 것(D-58), 발급 범위를 승인 규칙으로 좁히는 것(D-207), 수명과 교체 주기(D-290)다. 수명은 `platform/olive/values.yaml` `pki`의 값 그대로이고, 정기 교체 없이 키가 샜을 때와 발급 기관 만료 1년 전 갱신 때만 바꾼다. **발급 기관 키를 두는 자리(`cert-manager` 네임스페이스의 Secret)와 인증서 신원 규칙은 여기에 들지 않는다.** 차트의 지금 값이고, D-58대로 관리자가 배포 PR에서 본다. 대상 클러스터에서 처음 켜기 전에 끝낼 것과 발급 뒤에 활성화 PR이 순서대로 확인할 것의 목록은 [PR #1328](https://github.com/ukyi-app/homelab/pull/1328) 본문에 있다.
+
+**인증서가 가는 길.** 발급 기관 `olive-internal-ca-g<세대>`는 `cert-manager` 네임스페이스의 Certificate이고 키는 같은 이름의 Secret에만 있다. 세대마다 ClusterIssuer `olive-internal-g<세대>`가 있고, leaf는 `pki.ca.activeGeneration` 세대의 ClusterIssuer를 가리킨다. leaf는 `platform/olive/templates/pki-leaf.yaml`이 낸다. 감독·실행기·세션의 네임스페이스마다 Certificate `olive-tls`가 Secret `olive-tls`를 만들고, 현관을 켜면 봇 네임스페이스에 `olive-front-door`(Secret `olive-front-door-tls`), 장부 사본을 켜면 `olive-ledger-copy`가 더해진다. 그래서 어느 leaf가 있는지는 그 클러스터 값으로 렌더한 결과가 정한다. 파드에는 `tls.crt`와 `tls.key`만 붙는다. 상대를 확인하는 기준은 `platform/root/values-<클러스터>.yaml`의 `cluster.olive.trustBundlePem`에서 만든 ConfigMap이다. 대상 네임스페이스마다 `olive-trust`(`templates/pki-trust.yaml`), 봇 네임스페이스에는 `olive-link-files`(`templates/front-door.yaml`)다. 장부 사본을 켜면 사본 네임스페이스의 `olive-ledger-copy-trust`(`platform/olive/templates/ledger-copy.yaml`)도 같은 묶음을 쓴다.
 
 **알아 둘 것**
 
-- **발급 범위(D-207).** 올리브 발급 기관(ClusterIssuer)의 요청은 승인 규칙 플러그인(approver-policy)만 승인한다. 규칙은 leaf 대상마다 하나이고 네임스페이스, URI·DNS SAN, 용도, CA 아님, 수명 상한, 지금 세대의 발급 기관을 leaf와 같은 값으로 대조한다(`platform/olive/templates/pki-policy.yaml`). 플러그인을 켠 클러스터의 기본 승인자는 네임스페이스 Issuer(Barman TLS, 올리브 CA bootstrap)만 승인한다(`platform/root/templates/cert-manager.yaml`). 맞는 규칙이 없거나 플러그인이 멈추면 올리브 요청은 서명되지 않고 멈춘다(닫히는 쪽). 규칙 뒤에 남는 길은 `platform/olive/templates/pki-ca.yaml` 머리 주석에 있다. 이 공존 설정의 실제 동작은 VM 거절 시험 전에는 확인되지 않았다.
+- **발급 범위(D-207).** 올리브 발급 기관(ClusterIssuer)의 요청은 승인 규칙 플러그인(approver-policy)만 승인한다. 규칙은 leaf 대상마다 하나이고 네임스페이스, URI·DNS SAN, 용도, CA 아님, 수명 상한, 지금 세대의 발급 기관을 leaf와 같은 값으로 대조한다(`platform/olive/templates/pki-policy.yaml`). 플러그인을 켠 클러스터의 기본 승인자는 네임스페이스 Issuer(Barman TLS, 올리브 CA bootstrap)만 승인한다(`platform/root/templates/cert-manager.yaml`). 맞는 규칙이 없거나 플러그인이 멈추면 올리브 요청은 서명되지 않고 멈춘다(닫히는 쪽). 규칙 뒤에 남는 길은 `platform/olive/templates/pki-ca.yaml` 머리 주석에 있다. VM에서 규칙이 맞지 않는 요청의 거절과 적용할 규칙이 없는 요청의 미처리를 확인했다(아래 "VM 실측"). 플러그인 중단은 시험하지 않았다. CertificateRequest를 직접 낼 때는 요청자가 해당 규칙을 사용(use)할 수 있어야 하고 요청 내용도 규칙에 맞아야 한다. 진단 네임스페이스에서 생성 권한만 받은 SA의 요청은 미처리였고(T10), 클러스터 관리자(`system:admin`)의 요청은 승인·발급됐다(T11). **함정: 클러스터 관리자는 규칙 사용 권한 검사를 통과해, 직접 낸 요청이 규칙에 맞으면 그 네임스페이스의 올리브 신원을 받는다(T11).** RBAC를 거치지 않는 `system:masters`이기 때문으로 본다(관측한 것은 승인·발급이다).
 - **켜짐과 세대 값은 클러스터마다 따로다(D-116).** 운영과 VM의 root는 같은 main을 읽지만, 올리브의 켜짐(`cluster.olive.enabled`, 공용 `components.olive.enabled`와 함께 true일 때만)과 인증서의 켜짐·세대(`cluster.olive.pki.enabled`, `generations`, `activeGeneration`)는 `platform/root/values-<클러스터>.yaml`에서 클러스터마다 넘어간다. `platform/olive/values.yaml`의 같은 값은 차트만 렌더할 때의 기본값이다. 켜지 않은 클러스터의 렌더가 그대로인지는 CI(`tools/ci/olive.ts`의 `olive-cluster-enable`과 클러스터 배선 시험)가 두 root 렌더로 본다. 최초 발급은 VM에서 먼저 하고, 운영은 그 뒤의 운영 켜기 PR이 맡는다. 세대 번호도 클러스터마다 따로 세며, 한 번 쓴 번호를 그 클러스터에서 다시 쓰지 않는다.
 - **끄는 것은 폐기가 아니다.** root에서 올리브를 꺼도 자식 Application에 finalizer가 없어 자체 서명 Issuer와 발급 기관 Certificate가 클러스터에 남는다. 그 상태에서 발급 기관 Secret을 지우면 cert-manager가 같은 세대 이름으로 새 키를 낼 수 있다.
-- **클러스터별 값.** 운영과 VM은 발급 기관과 지시 서명 키가 서로 달라 공개 값도 다르다. `platform/olive/values.yaml`에 넣지 않고 `platform/root/values-<클러스터>.yaml`의 `cluster.olive`에 넣는다. PR로만 바뀐다. 발급 기관이 생겨야 얻는 값은 `trustBundlePem`이고, `supervisorSigningPublicKeyPem`은 Infisical에 둔 Ed25519 개인 키의 짝이라 발급과 무관하다. 두 값 모두 최초 발급의 전제가 아니고, 발급을 확인한 뒤 같은 PR로 넣는다. 클러스터를 새로 만들면 새 발급 기관이 생겨, 그 클러스터의 묶음 PR이 들어갈 때까지 연결이 거절되고 올리브가 멈춘다(닫히는 쪽이다).
+- **클러스터별 값.** 운영과 VM은 발급 기관과 지시 서명 키가 서로 달라 공개 값도 다르다. `platform/olive/values.yaml`에 넣지 않고 `platform/root/values-<클러스터>.yaml`의 `cluster.olive`에 넣는다. PR로만 바뀐다. 발급 기관이 생겨야 얻는 값은 `trustBundlePem`이고, `supervisorSigningPublicKeyPem`은 Infisical에 둔 Ed25519 개인 키의 짝이라 발급과 무관하다. 운영 첫 켜기에서는 지시 서명 공개 키를 M1에 넣고, 발급을 확인한 뒤 신뢰 묶음을 M2에 넣는다([olive-prod.md](olive-prod.md) 1.7). 클러스터를 새로 만들면 새 발급 기관이 생겨, 그 클러스터의 묶음 PR이 들어갈 때까지 연결이 거절되고 올리브가 멈춘다(닫히는 쪽이다). 그 PR에 넣을 인증서는 아래 "상태 확인 명령"의 `ca-cert`로 읽는다. Git에 옛 묶음이 남아 있으면 `--rebuilt`를 붙이고, 묶음이 빈 채였으면 붙이지 않는다.
 - **만료 감시.** 경보 `CertificateExpiringSoon`·`CertificateExpiringCritical`·`CertificateNotReady`는 Certificate 리소스만 본다. **Git에 고정한 신뢰 묶음의 만료는 어떤 경보도 보지 않는다.** 선언의 규칙(leaf 수명 < `ca.renewBeforeHours`)은 발급 기관이 제때 갱신될 때의 여유일 뿐이고, 갱신이 오래 실패하면 cert-manager는 발급 기관보다 오래 사는 leaf도 낸다. 실제 서명 발급 기관의 남은 기간과 묶음의 만료는 아래 상태 확인의 조건 4·5가 다룬다.
 
 **상태 확인이 봐야 할 것**
 
-명령이 아니라 조건이다. 명령을 더할 때 아래를 모두 지킨다.
+`tools/olive-pki/status.sh`가 지키는 조건이다. 명령을 고칠 때도 아래를 모두 지킨다.
 
 1. **지금 서명하는 발급 기관.** leaf의 `issuerRef`가 가리키는 실제 ClusterIssuer를 읽고, 그 `spec.ca.secretName`이 가리키는 Secret을 따라간다. 세대 번호로 Secret 이름을 지어내지 않는다.
-2. **발급 기관 하나로 검증.** 세 leaf가 그 발급 기관 인증서 한 장만 믿었을 때 검증되어야 한다. 호스트의 기본 신뢰 저장소를 쓰지 않고, 입력이 정확히 인증서 한 장인지 인증서로 읽어서 판정한다.
+2. **발급 기관 하나로 검증.** 모든 leaf가 그 발급 기관 인증서 한 장만 믿었을 때 검증되어야 한다. 호스트의 기본 신뢰 저장소를 쓰지 않고, 입력이 정확히 인증서 한 장인지 인증서로 읽어서 판정한다.
 3. **leaf Secret의 위치.** leaf Secret은 Certificate의 `spec.secretName`에서 읽는다.
-4. **발급 기관의 남은 기간.** 지금 서명하는 발급 기관의 남은 기간을 세 Certificate에 선언된 leaf 수명의 최댓값과 비교한다.
+4. **발급 기관의 남은 기간.** 지금 서명하는 발급 기관의 남은 기간을 모든 leaf Certificate에 선언된 수명의 최댓값과 비교한다.
 5. **Git에 고정한 묶음.** `cluster.olive.trustBundlePem`의 인증서 수와 각 인증서의 만료를 보고, 모든 지문이 승인한 세대의 발급 기관과 같은지 대조한다. 모양만 맞는 PEM도 렌더를 통과한다.
 6. **읽기 실패.** 어느 읽기든 실패하면 확인 전체가 실패로 끝난다. 일부를 출력한 뒤 실패한 읽기, 깨진 PEM, 빈 입력도 성공으로 끝나지 않는다.
-7. **필요한 권한.** 발급 기관 Secret의 `tls.crt`를 읽으려면 그 Secret의 `get` 권한이 든다. 이 권한은 같은 Secret의 `tls.key`도 읽을 수 있어, 출력에 공개 인증서만 남겨도 이 확인을 맡는 주체는 발급 기관 키를 읽을 수 있는 주체다.
-8. **실제 신뢰 묶음.** 세 네임스페이스의 실제 ConfigMap `olive-trust`에 든 묶음이 Git에 고정한 묶음과 같고, 지금 서명하는 발급 기관을 포함한다. 하나라도 다르거나 빠지면 실패다.
+7. **필요한 권한.** 발급 기관 Secret의 `tls.crt`를 읽으려면 그 Secret의 `get` 권한이 든다. 이 권한은 같은 Secret의 `tls.key`도 읽을 수 있어, 출력에 공개 인증서만 남겨도 이 확인을 맡는 주체는 발급 기관 키를 읽을 수 있는 주체다. **함정: kubectl의 `-o jsonpath`·`-o custom-columns`는 Secret 전체를 받은 뒤 칸을 고른다.** `tls.crt` 칸만 골라도 응답에는 `tls.key`가 실린다. 그래서 읽는 Secret은 대상 목록의 단건 조회로만 하고, 그 밖의 Secret은 이름만 필요하면 메타데이터 전용 요청(Accept `application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1`, 단건은 `as=PartialObjectMetadata`)으로 보며 Secret 목록을 본문째 받지 않는다.
+8. **실제 신뢰 묶음.** 신뢰 묶음을 담은 실제 ConfigMap 모두(위 "인증서가 가는 길")에 든 묶음이 Git에 고정한 묶음과 같고, 지금 서명하는 발급 기관을 포함한다. 하나라도 다르거나 빠지면 실패다.
+
+**상태 확인 명령**
+
+관리자의 kubeconfig(`host/install.sh`가 쓴 `~/.kube/<KUBE_CONTEXT>.yaml`)로 돈다. 운영은 운영 호스트에서만 돈다(아래). 기대 대상은 `origin/main`을 그 클러스터 값(`platform/root/values-<클러스터>.yaml`)으로 렌더한 결과라, 먼저 `git fetch origin`을 한다. 승인 목록(`status.sh`의 `approved_secrets`)과 대상 신원(`host/clusters/<클러스터>.env`)은 렌더와 달리 실행하는 작업 트리에서 읽으므로, 그 작업 트리가 `origin/main`과 같은지 `git diff --exit-code origin/main -- tools/olive-pki host/clusters`(종료 0)로 먼저 본다. **함정: 렌더만 새 `origin/main`이고 스크립트가 옛 판이면 승인 목록이 렌더와 달라 23으로 멈춘다.** `--expect-fp`는 관리자가 승인한 발급 기관 지문이고 클러스터에서 읽은 값을 넣지 않는다. 꼴은 `openssl x509 -noout -fingerprint -sha256`이 내는 SHA256 지문(`AB:CD:…`, 콜론으로 나눈 32바이트)이고, 세대 전환 중처럼 승인한 세대가 여럿이면 `--expect-fp`를 세대마다 반복한다. `check`·`check-secrets`의 묶음은 언제나 Git(`cluster.olive.trustBundlePem`)이고 파일 묶음(`--bundle-file`)은 `bundle` 단계만 받는다.
+
+```bash
+# 1) 클러스터 없이: 승인한 Secret 목록과 렌더의 읽을 대상 대조
+bash tools/olive-pki/status.sh targets --cluster vm
+# 2) Secret 없이: 조건 1·3·4·5·6·8, 쓰는 절차 조건 8(남은 발급 기관 Certificate)·11(승인 규칙과 승인 사유)
+bash tools/olive-pki/status.sh check --cluster vm --expect-fp <승인한 발급 기관 SHA256 지문>
+# 3) Secret 단건 읽기(관리자 승인 뒤): 조건 2·7, 쓰는 절차 조건 3·10(세대별 UID·생성 시각·지문·공개 키)을 더한다
+bash tools/olive-pki/status.sh check-secrets --cluster vm --expect-fp <승인한 발급 기관 SHA256 지문>
+```
+
+신뢰 묶음에 넣을 인증서를 읽는 명령이 하나 더 있다(Secret 둘, 관리자 승인 뒤). 지금 서명하는 발급 기관의 subject·만료·지문과 PEM 한 장을 낸다.
+
+```bash
+# 처음 발급(묶음이 빔). 묶음이 빈 채로 클러스터를 다시 만들었을 때와, 묶음에 있는 발급 기관의 인증서를 다시 읽을 때도 같다
+bash tools/olive-pki/status.sh ca-cert --cluster <클러스터>
+# 클러스터를 다시 만들어 Git에 옛 묶음이 남았을 때만
+bash tools/olive-pki/status.sh ca-cert --cluster <클러스터> --rebuilt
+```
+
+- **기대 결과:** 종료 코드 0. `targets`는 `결과: 같음`, `check`는 `결과: 통과(읽은 Secret 0개)`, `check-secrets`는 `읽은 Secret <세대 수 + leaf 수>개`(VM: `generations`의 세대마다 발급 기관 Secret 하나와 leaf 다섯. 세대가 하나면 6개, 교체 중 둘이면 7개)와 `결과: 통과`로 끝난다. **예외: 유출 대응에서 서명 세대만 새 세대로 옮기고 신뢰 묶음은 아직 옛 세대인 동안에는 `check`가 0이어도 `check-secrets`는 16(`Git 묶음에 서명하는 발급 기관(…)이 없다`)으로 끝나는 것이 정상이다.** 이때 읽은 것은 발급 기관 Secret뿐이고 leaf는 검증하지 않았다. 같은 16이라도 `--expect-fp 목록 밖`은 정상이 아니다. 0이 아니면 코드가 원인이다(스크립트 머리의 종료 코드 표). 읽기 실패는 11, 렌더와 다른 발급 기관·Certificate는 19, 렌더와 다른 신뢰 묶음 ConfigMap(빠짐·더함·내용)은 17이다. 23은 두 자리에서 난다. 첫 Secret 요청 전 대조(승인 목록 = 렌더 = 실제)에서 나면 Secret을 하나도 읽지 않은 것이고, 다 읽은 뒤 대조(읽은 목록 = 승인 목록)에서 나면 메시지가 "다 읽은 뒤 대조"로 시작하고 이미 읽은 목록을 낸다.
+- **세대·승인 규칙 확인(쓰는 절차 조건 3·8·10·11):** `check`는 올리브 ClusterIssuer와 `cert-manager` 네임스페이스의 올리브 발급 기관 Certificate 목록이 렌더와 같은지(남은 옛 세대는 19. 라벨이 지워져도 라벨 쌍, 세대 이름 꼴, CA Secret 이름 중 하나가 맞으면 올리브 것으로 보고, 그래서 ClusterIssuer는 라벨로 거르지 않은 클러스터 전체 목록을 읽는다), 올리브 ClusterIssuer를 고르는 승인 규칙(라벨 없는 규칙과 와일드카드 포함)의 이름과 `spec.selector.issuerRef`가 렌더와 같은지(26), leaf마다 최신 CertificateRequest의 Approved 사유가 `policy.cert-manager.io`인지 본다. 최신은 그 Certificate UID를 소유자로 가리키는 요청 가운데 주석 `cert-manager.io/certificate-revision`이 가장 큰 것이고, 그 요청이 지금 세대 ClusterIssuer(이름·kind, `issuerRef.group`은 생략·빈 값이면 `cert-manager.io`)의 요청이어야 하고, 그 리비전이 Certificate의 `status.revision`(발급을 마친 리비전)보다 작지 않아야 한다. 다른 승인자의 승인은 27, 거절은 28, Approved·Denied 조건이 없음은 29다(맞는 규칙이 없을 때도, 아직 처리 전이거나 플러그인이 멈췄을 때도 같은 모양이라 원인은 이벤트로 가린다). 최신을 정할 수 없음(요청 없음, 최대 리비전의 요청이 여러 개), 최신이 지금 세대의 요청이 아님, 최신이 발급 리비전보다 오래됨(발급 리비전 없음 포함)은 30이다. `check-secrets`는 렌더의 모든 세대 발급 기관 Secret을 단건 GET으로 한 번씩 읽어, 같은 응답에서 세대마다 UID·생성 시각·인증서 지문·공개 키(SPKI) SHA-256을 내고, 세대끼리 공개 키가 같으면 24, 렌더의 세대 Secret이 없으면(NotFound) 25, 그 밖의 읽기 실패는 11로 멈춘다. 공개 키가 다르다는 것만으로 새로 만든 키라는 증거는 아니므로(조건 10), 낸 UID·생성 시각을 교체 시작 기록과 대조한다. **세대를 더하거나 빼는 PR은 `status.sh`의 `approved_secrets`도 같은 PR에서 바꾼다.** 렌더의 세대 Secret이 승인 목록과 다르면 ci 단계 `olive-pki status`(23)가 실패한다.
+- **대상 고정:** 대상 신원은 `--git-ref`가 아니라 스크립트가 든 작업 트리의 `host/clusters/<클러스터>.env`에서 읽는다. 그 파일은 셸로 실행하지 않고 `KEY="리터럴"` 줄만 읽는다(치환식·중복이면 20). 첫 원격 호출 전에 kubeconfig의 API 주소가 저장소 값으로 만든 기대 주소(VM은 `https://<vm.env NODE_IP>:6443`, [vm.md](vm.md) 3절. 운영은 `https://127.0.0.1:6443`)와 같은지, 다른 클러스터 kubeconfig의 주소와 다른지 보고, 모든 호출에 기대 주소와 context(`KUBE_CONTEXT`)를 넘긴다. 노드가 그 파일의 `NODE_NAME` 하나가 아니면 10으로 멈춘다.
+- **운영은 운영 호스트에서만 돌린다(D-288).** 기대 주소가 `https://127.0.0.1:6443`이고, `host/install.sh`가 쓴 운영 호스트의 kubeconfig만 이 주소를 쓴다. 관리자 기기의 kubeconfig는 주소가 MagicDNS 이름이라 `check`·`check-secrets`·`ca-cert --cluster prod`가 첫 원격 호출 전에 10으로 멈춘다. 이 10은 렌더 같은 앞선 검사를 통과한 뒤의 판정이다. 인증서 선언이 꺼져 있으면 셋 다, 신뢰 묶음이 빈 M1에서는 `check`·`check-secrets`가 주소를 보기 전에 19로 멈춘다. 그래서 M1 뒤에는 `ca-cert`만, M2 뒤에는 셋 다 쓴다. **함정: `127.0.0.1`은 어느 기기에서나 자기 자신이다.** 다른 클러스터의 API가 그 주소로 닿으면 노드 이름이 `host/clusters/prod.env`의 `NODE_NAME`과 달라 첫 조회 뒤에 10으로 멈춘다.
+- **`ca-cert`는 서명하는 발급 기관의 지문을 Git 신뢰 묶음과 견준다.** `--git-ref` 렌더의 `trustBundlePem`을 `check`와 같은 함수로 읽는다. 묶음이 비었거나 지문이 묶음에 있으면 PEM을 내고 결과 줄에 어느 쪽인지 밝힌다. **묶음이 있는데 지문이 없으면 PEM을 내지 않고 16으로 멈춘다.** 클러스터를 다시 만들었거나, 발급 기관 인증서가 같은 키로 갱신됐거나, 발급 기관이 뜻밖에 바뀐 것이다. 지문은 인증서마다 달라 같은 키로 갱신해도 16이 난다. 그때는 `--rebuilt`를 쓰지 않고 아래 "쓰는 절차가 지켜야 할 조건" 7을 따른다. **갱신 절차는 아직 없고**, 조건 7이 요구하는 새 인증서의 PEM을 `ca-cert`는 `--rebuilt` 없이 내지 않는다. `--rebuilt`는 클러스터를 다시 만든 것을 알 때만 붙이고, 그때는 Git 묶음에 없는 발급 기관의 PEM을 낸다. 묶음이 비었거나(클러스터에 닿기 전) 지문이 묶음에 있는데 붙이면 19로 거절한다. **함정: 스크립트는 클러스터를 정말 다시 만들었는지 확인하지 못한다. 다시 만든 적이 없는데 16이 나면 `--rebuilt`를 붙이지 말고, 같은 키 갱신인지 발급 기관이 바뀌었는지부터 가린다.** **함정: 견주는 대상은 고른 Git 렌더의 묶음이고 클러스터의 ConfigMap이 아니다.** 있는 묶음은 승인 지문을 넣은 `check-secrets`로 확인한다. 대상 고정, 발급 기관 Certificate 대조, 승인 목록·렌더·실제 대조, Secret 읽기는 `check-secrets`와 같고, 읽는 Secret은 지금 서명하는 발급 기관과 감독 leaf 둘이다. 감독 leaf가 그 발급 기관으로 검증되고 아래 선언 대조를 통과한 뒤에만 PEM을 낸다. **승인 지문과는 대조하지 않는다.** 낸 지문이 승인된 뒤 묶음에 넣고 `check-secrets`로 확인한다. 운영을 처음 켤 때는 `--rebuilt` 없이 성공 모양으로 끝난 `ca-cert`의 지문을 승인된 것으로 본다(D-289, [olive-prod.md](olive-prod.md) 3.3 (1)). 그 밖의 지문은 관리자가 승인한다.
+- **읽은 인증서를 렌더의 선언과 대조한다(19).** `check-secrets`와 `ca-cert`는 서명 검증만으로 통과시키지 않는다. leaf는 subject, SAN 전부, keyUsage, extendedKeyUsage가 렌더의 그 Certificate 선언과 정확히 같아야 한다(더 있어도 다름). 읽는 모든 세대의 발급 기관 Secret은 CA 인증서이고(아니면 13) CN이 그 세대 Certificate의 `commonName`이어야 한다. 교체 중의 다음 세대는 신뢰 묶음에 들기 전에도 통과한다.
+- **`check`는 Secret을 요청하지 않는다.** 발급 기관의 남은 기간은 발급 기관 Certificate의 `status.notAfter`로 본다.
+- **`check-secrets`와 `ca-cert`는 관리자 승인을 받고 돌린다. 운영에서 돌리는 것도 매번 관리자 승인이 든다.** 운영을 처음 켜는 동안의 실행은 이미 승인됐다(D-289). 읽는 Secret은 `status.sh`의 `approved_secrets` 목록의 단건 GET뿐이고, 그 목록·렌더의 대상·실제 대상이 셋 다 같을 때만 읽는다. Secret 목록은 어떤 꼴로도 요청하지 않는다. **함정: `-o jsonpath`로 `tls.crt`만 골라도 kubectl은 Secret 전체(`tls.key` 포함)를 받는다(조건 7).** 스크립트는 키를 출력·저장하지 않지만 키는 kubectl 메모리까지 온다. 인증서 선언이 꺼진 클러스터는 19로, 승인 목록이 빈 클러스터는 23으로 멈추고, 둘 다 Secret을 읽지 않는다. **함정: kuberc가 `allow-missing-template-keys`를 끄면 `tls.crt`가 없는 Secret에서 kubectl이 오류 진단에 객체 전체를 낸다.** 스크립트는 누락 허용을 명시하고 Secret 요청의 kubectl 오류 출력을 버려 자체 메시지만 낸다. 차트·클러스터 값이 바뀌어 승인 목록과 렌더가 갈라지면 ci 단계 `olive-pki status`가 실패한다.
+
+**VM 실측(2026-12-21)**
+
+VM의 발급 기관 세대 1에서 올리브를 정지한 채 돌렸다(cert-manager `v1.21.3`, 승인 규칙 플러그인 `v0.29.0`). 실행 기록은 [approvals.md](../plans/2026-10-17-homelab-rebuild/approvals.md)의 2026-12-21 15:58:59~16:06 줄이다. 확인에 쓴 스크립트는 이 저장소에 없다.
+
+거절 시험은 사례마다 Certificate·Ingress·CertificateRequest를 만들고 요청마다 125초 넘게 지켜본 뒤 지웠다. "미처리"는 Approved·Denied 조건이 없고 같은 요청에 `Unprocessed` 이벤트가 있는 것이다. "컨트롤러"는 cert-manager 컨트롤러 SA로, Certificate에서 만들어진 요청의 요청자다. 대상 발급 기관은 T9·T13 말고는 지금 세대의 ClusterIssuer다.
+
+| 사례 | 바꾼 것 | 결과 | 요청자 |
+|---|---|---|---|
+| T1 | 시험 네임스페이스에서 감독 신원의 Certificate | 미처리 | 컨트롤러 |
+| T2 | 시험 네임스페이스의 Ingress에 `cert-manager.io/cluster-issuer` 애너테이션 | ingress-shim이 Certificate를 만들었고 그 요청은 미처리 | 컨트롤러 |
+| T3 | 진단 네임스페이스에서 다른 신원(감독 URI) | Denied(`policy.cert-manager.io`) | 컨트롤러 |
+| T4 | 진단, CA 요청(`isCA: true`) | Denied(`policy.cert-manager.io`) | 컨트롤러 |
+| T5 | 진단, 다른 용도(server auth) | Denied(`policy.cert-manager.io`) | 컨트롤러 |
+| T6 | 진단, 긴 수명(8760h) | Denied(`policy.cert-manager.io`) | 컨트롤러 |
+| T7 | 진단, 남는 칸(commonName) | Denied(`policy.cert-manager.io`) | 컨트롤러 |
+| T8 | 진단, 다른 키(RSA 2048) | Denied(`policy.cert-manager.io`) | 컨트롤러 |
+| T9 | 진단, 없는 세대의 ClusterIssuer(`olive-internal-g2`) | 미처리 | 컨트롤러 |
+| T10 | 진단에 CertificateRequest 직접 생성, 만들기 권한만 받은 SA | 미처리 | 그 SA |
+| T11 | 진단에 CertificateRequest 직접 생성, 클러스터 관리자(`system:admin`) | **Approved(`policy.cert-manager.io`)·발급** | `system:admin` |
+| T12 | 정상 대조: 진단 leaf와 같은 내용의 Certificate | Approved(`policy.cert-manager.io`)·발급 | 컨트롤러 |
+| T13 | 시험 네임스페이스의 자체 서명 Issuer로 무관한 인증서, 발급 뒤 DNS 이름을 바꿔 재발급 | 두 번 모두 Approved(`cert-manager.io`, 기본 승인자)·발급 | 컨트롤러 |
+
+- **T11:** 위 "발급 범위"의 함정이다.
+- **T12:** 올리브 네임스페이스에 Certificate를 만들 수 있는 주체는 그 신원을 받는다(`pki-ca.yaml` 머리 "직접 배포"의 실측).
+- **T2:** ingress-shim이 만든 Certificate와 그 Certificate에서 파생된 요청·임시 키 Secret은 시험이 만든 객체 목록 밖이라, 목록을 대조한 뒤 시험 네임스페이스째 지워 정리했다.
+- **재지 않은 것:** 플러그인이 멈췄을 때 요청이 서명되지 않고 멈춘다는 것(Argo CD selfHeal이 플러그인을 곧 되돌려 그대로는 잴 수 없다).
+
+상태 확인은 두 단계로 돌렸다. 첫 단계는 노드 하나를 확인한 뒤 Secret을 읽지 않고 Certificate와 그 상태, ClusterIssuer, ConfigMap을 봤다. 둘째 단계는 대상 목록의 Secret만 단건으로 읽는다. 대상 목록(leaf, 발급 기관, 신뢰 묶음 ConfigMap, 읽을 Secret)은 origin/main `232a4c80`을 그 클러스터 값으로 렌더한 결과에서 얻어 실제 클러스터와 대조했다. 결과는 모두 통과다.
+
+- **조건 1·3:** leaf 5개의 issuerRef는 모두 ClusterIssuer `olive-internal-g1`이다. 이 발급 기관의 `spec.ca.secretName`은 `olive-internal-ca-g1`이고 Secret은 `cert-manager` 네임스페이스에 있다. 각 leaf의 Secret 이름은 해당 Certificate의 `spec.secretName`에서 읽어 렌더 결과와 대조했다.
+- **조건 2:** 발급 기관 인증서 한 장만 믿고 leaf 5개가 모두 검증됐다.
+- **조건 4:** 발급 기관 남은 기간 3647일, leaf 선언 수명의 최댓값 720h.
+- **조건 5:** Git 묶음은 인증서 1장, 만료 2036-12-15, 지문 `A1:0E:8F:70…52:F8`로 승인한 세대 1의 발급 기관과 같다.
+- **조건 6:** 실패 쪽은 가짜 API 응답과 음성 입력으로 확인했다(빈 묶음, 깨진 PEM, 인증서 두 장, 다른 지문, 만료, 일부 출력 뒤 읽기 실패, ConfigMap 불일치·빠짐, 권한 없음 등).
+- **조건 7:** 읽은 Secret은 발급 기관 하나와 leaf 다섯이다. kubectl jsonpath로 읽어 응답에는 `tls.key`가 실렸고, 값을 고르거나 저장·출력하지 않았다. 돌린 주체(클러스터 관리자)는 발급 기관 키를 읽을 수 있다.
+- **조건 8:** 신뢰 묶음 ConfigMap 5개(`olive-trust` 넷과 봇 네임스페이스의 `olive-link-files`)가 모두 Git 묶음과 바이트까지 같다.
 
 **쓰는 절차가 지켜야 할 조건**
 
 교체, 폐기, 유출 대응 절차를 더할 때 아래를 모두 지킨다. 절차가 아니라 조건이다.
 
 1. **대상 확인.** 쓰기와 삭제마다 바로 앞에서 기대한 context와 노드를 확인하고, 실패하면 그 블록 전체가 멈춘다. 확인과 쓰기를 서로 묶이지 않은 줄로 두지 않는다.
-2. **세대 검증.** 세 leaf가 목표 세대 하나만 믿었을 때 검증된 뒤에 다음 단계로 간다. 되돌린 뒤에 다시 시작할 때도 같다.
+2. **세대 검증.** 모든 leaf가 목표 세대 하나만 믿었을 때 검증된 뒤에 다음 단계로 간다. 되돌린 뒤에 다시 시작할 때도 같다.
 3. **삭제 대상.** 지우기 전에 지울 것이 이번 교체의 옛 세대인지 확인한다. 교체를 시작할 때 대상 클러스터, 세대 번호, Secret의 UID, 공개 키 지문을 기록하고, 삭제 직전에 그 기록과 같은지, 그 Secret을 가리키는 Issuer·ClusterIssuer가 남지 않았는지 본다. 확인 뒤 Secret이 다시 만들어졌으면 멈춘다.
 4. **유출 대응의 시작.** [supervisor.md](../plans/2026-11-13-olive/supervisor.md) 7.3절과 7.4절의 비상 정지 증거(자물쇠, 실행 파드 소멸)가 확인된 지점에서만 시작한다. 검증에 실패하면 다시 잠그고 실패한 위치를 관리자에게 보고한다.
 5. **유출 대응의 재개.** 정지 중에는 "모든 프로세스가 새 묶음을 읽었다"를 요구할 수 없다. 같은 문서 7.6절처럼 접수를 닫은 제한 기동에서 새 연결을 검증하고, 성공한 뒤에 옛 키를 지우고 접수를 연다.
@@ -473,7 +571,7 @@ h database r2-backup ACCESS_KEY_ID; h database r2-backup SECRET_ACCESS_KEY     #
 8. **폐기.** 발급 기관 키를 지우기 전에 그 세대의 발급 기관 Certificate와 ClusterIssuer가 클러스터에서 사라진 것을 확인한다. 모든 세대를 없앨 때는 자체 서명 Issuer까지 확인한다. 발급하는 리소스가 남아 있으면 cert-manager가 같은 세대 이름으로 새 키를 낼 수 있다.
 9. **유출된 세대.** 키가 샜으면 옛 세대를 이중 묶음이나 되돌림 대상으로 다시 믿지 않는다. 감독의 지시 서명 키도 함께 샜으면 그 키와 클러스터별 공개 키를 함께 바꾸고 옛 서명이 거절되는 것을 확인한다.
 10. **새 세대의 키.** 새 발급 기관 세대를 만들기 전에 예정된 이름의 Secret이 이미 있는지 보고, 발급 뒤에 공개 키 지문을 옛 세대와 비교해 정말 새 키인지 확인한다. 예정된 이름의 Secret이 이미 있으면 그 소유·사용 이력과 승인된 복원인지를 확인하기 전에는 새 키로 받아들이지 않는다. `rotationPolicy: Never`는 있던 키를 다시 쓰므로, 옛 세대와 지문이 다르다는 것만으로는 새로 만든 키라는 증거가 아니다.
-11. **승인 규칙.** 세대를 옮긴 뒤 승인 규칙 셋의 `spec.selector.issuerRef.name`이 목표 세대의 ClusterIssuer이고, 세 leaf의 새 CertificateRequest가 승인 규칙 플러그인으로 승인됐는지(Approved 조건의 사유가 `policy.cert-manager.io`) 본다. 승인도 거절도 없이 멈춘 요청은 고르는 규칙이 없다는 뜻이다. 옛 세대의 ClusterIssuer는 남아 있어도 고르는 규칙이 없어 새 요청에 서명하지 않는다.
+11. **승인 규칙.** 세대를 옮긴 뒤 모든 승인 규칙의 `spec.selector.issuerRef.name`이 목표 세대의 ClusterIssuer이고, 모든 leaf의 새 CertificateRequest가 승인 규칙 플러그인으로 승인됐는지(Approved 조건의 사유가 `policy.cert-manager.io`) 본다. 승인도 거절도 없이 멈춘 요청은 고르는 규칙이 없을 때 생기지만, 처리 전이거나 플러그인이 멈췄을 때도 같은 모양이다. 옛 세대의 ClusterIssuer는 남아 있어도 고르는 규칙이 없어 새 요청에 서명하지 않는다.
 
 ## 4. 아직 채우지 않은 절
 

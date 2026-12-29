@@ -4,6 +4,7 @@ init 방화벽은 _helpers.tpl sandbox.egressFirewall이다. 작업 레인 작�
 */}}
 {{- $proxy := printf "http://%s:%d" .Values.proxy.clusterIP (int .Values.proxy.port) }}
 {{- $profile := .Values.worker.profile }}
+{{- $relayIP := include "sandbox.modelRelayIP" (dict "root" . "lane" "chat") }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -36,7 +37,7 @@ spec:
         # 자격 Secret 볼륨(0440)을 본 컨테이너 사용자가 그룹으로 읽게 한다.
         fsGroup: 10001
       initContainers:
-        {{- include "sandbox.egressFirewall" . | nindent 8 }}
+        {{- include "sandbox.egressFirewall" (dict "root" . "relayIP" $relayIP) | nindent 8 }}
       containers:
         - name: worker
           image: {{ .Values.worker.image }}
@@ -51,21 +52,26 @@ spec:
               protocol: TCP
           env:
             # 이름 해석은 프록시가 한다(U29). 작업자는 대문자 HTTPS_PROXY·NO_PROXY만 읽어 모델 CLI 프로세스에만 넘긴다(모델 셸에는 안 넘김).
-            # claude CLI는 DNS 없는 파드에서 HTTPS_PROXY만으로 붙는다(S12 첫 대화, 프록시 CONNECT api.anthropic.com:443 200).
             # 소문자 변수는 읽는 쪽이 없어 두지 않는다. HTTP_PROXY는 두지 않는다. 프록시가 평문 HTTP를 거부한다.
             - name: HTTPS_PROXY
               value: {{ $proxy | quote }}
-            # loopback은 프록시를 거치지 않는다. 없으면 127.0.0.1로 가는 HTTPS 요청이 프록시에서 거부된다.
+            # loopback과 레인 모델 중계는 프록시를 거치지 않는다. 중계 IP가 빠지면 모델 요청이 프록시로 가서 평문 HTTP 403이다.
             - name: NO_PROXY
-              value: 127.0.0.1,localhost
+              value: {{ list "127.0.0.1" "localhost" $relayIP | compact | join "," | quote }}
+            {{- with $relayIP }}
+            # 모델 요청을 보낼 레인 중계(templates/model-relay.yaml). 있으면 봇 작업자가 모델 CLI 자식 env의 ANTHROPIC_BASE_URL로 넣고
+            # 자격 자리에는 비밀 아닌 고정 값을 넣는다(실제 자격은 중계 Secret에만 있다). tools/ci/policy.ts가 중계 Service 주소와 맞춘다.
+            - name: MODEL_RELAY_URL
+              value: {{ printf "http://%s:%d" . (int $.Values.modelRelay.port) | quote }}
+            {{- end }}
             # 실행기 프로필 세 값(values.yaml worker.profile). 봇 표에 없는 조합이면 profile_unsupported로 기동하지 못한다.
             - name: WORKER_EXECUTOR
               value: {{ $profile.executor | quote }}
             - name: WORKER_MODEL
               value: {{ $profile.model | quote }}
-            # 자격은 <WORKER_CREDENTIAL_DIR>/<WORKER_CREDENTIAL_KEY> 파일(아래 credential 볼륨, 키 이름은 Infisical 그대로)이다.
-            # Claude 프로필은 같은 디렉터리의 방식 표시·API 키 파일(worker.profile.methods)도 읽는다. 그 이름은 봇 프로필 표에 고정돼
-            # env로 넘기지 않는다. 실행마다 다시 읽어 표시가 고른 자격 하나만 그 실행의 claude 자식 env에 넣는다. 파일·argv·로그·PVC에 쓰지 않는다.
+            # Codex 프로필의 자격은 <WORKER_CREDENTIAL_DIR>/<WORKER_CREDENTIAL_KEY> 파일(아래 credential 볼륨)이다.
+            # Claude 프로필은 그 디렉터리에 방식 표시 파일(worker.profile.methods.marker) 하나만 있다. 토큰·API 키는 중계 Secret에 있고,
+            # 작업자는 실행마다 방식 표시를 다시 읽어 그 방식의 자격 env 이름에 고정 가짜 값을 넣는다(MODEL_RELAY_URL이 있을 때 봇 동작).
             - name: WORKER_CREDENTIAL_DIR
               value: /run/worker-credential
             - name: WORKER_CREDENTIAL_KEY
@@ -82,9 +88,8 @@ spec:
               value: /codex-home/.homelab-worker/nonces
             - name: WORKER_CONTROL_PUBLIC_KEY
               value: {{ .Values.worker.controlPublicKey | quote }}
-          # /readyz는 자격이 쓸 수 있는 모양일 때만 200이다(모델 호출 없음). Claude는 방식 표시(없으면 구독)가 고른 자격 파일이
-          # 인쇄 가능한 ASCII 한 줄(공백 없이 16~8192자, unset 아님)이고 표시가 subscription·api 중 하나일 때, Codex는 PVC에
-          # auth.json(일반 파일)일 때다. 실행 기록을 지우지 못한 동안도 503이다.
+          # /readyz는 모델을 부르지 않는다. 자격 모양 판정은 봇 작업자가 MODEL_RELAY_URL 유무로 가른다(중계 모드에서는 방식 표시만 본다).
+          # Codex는 PVC에 auth.json(일반 파일)일 때다. 실행 기록을 지우지 못한 동안도 503이다.
           # kubelet 프로브는 노드에서 오므로 NetworkPolicy에 막히지 않는다(설계 B.8). 응답 패킷은 init 규칙의 ESTABLISHED로 나간다.
           readinessProbe:
             httpGet:
@@ -123,8 +128,8 @@ spec:
         - name: codex-home
           persistentVolumeClaim:
             claimName: codex-home
-        # 모델 자격 Secret 하나. optional을 두지 않는다(기본 false): Claude 토큰은 대신할 사본이 없어(PVC에 복사하지 않는다) 없으면
-        # 어차피 작업자가 credential_missing으로 종료 1 → CrashLoop다. false면 파드가 FailedMount(Secret 없음)로 컨테이너 생성 전에
+        # 작업자 자격 Secret 하나(Claude는 방식 표시만, Codex는 자격). optional을 두지 않는다(기본 false): 없으면 어차피 작업자가
+        # credential_missing으로 종료 1 → CrashLoop다. false면 파드가 FailedMount(Secret 없음)로 컨테이너 생성 전에
         # 멈춰 원인이 이벤트에 바로 보인다. 평소에는 ExternalSecret(wave 1)이 Ready여야 이 Deployment(wave 2)로 넘어오고,
         # 복구 스위치를 끈 동안은 restore.md 3.1 4)가 root apply 전에 같은 이름으로 만든다.
         # subPath로 붙이지 않는다. subPath면 kubelet이 Secret 갱신을 반영하지 않아 토큰 교체가 파드 재시작까지 안 보인다.

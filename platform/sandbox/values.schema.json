@@ -5,16 +5,21 @@
       "type": "string",
       "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$",
       "not": {
-        "allOf": [
-          { "pattern": "(^|\\.)github\\.com$" },
-          { "not": { "const": "codeload.github.com" } }
+        "anyOf": [
+          {
+            "allOf": [
+              { "pattern": "(^|\\.)github\\.com$" },
+              { "not": { "const": "codeload.github.com" } }
+            ]
+          },
+          { "const": "api.anthropic.com" }
         ]
       }
     }
   },
   "type": "object",
   "additionalProperties": false,
-  "required": ["infisical", "proxy", "worker", "task"],
+  "required": ["infisical", "proxy", "modelRelay", "worker", "task"],
   "if": {
     "properties": { "task": { "properties": { "enabled": { "const": true } }, "required": ["enabled"] } },
     "required": ["task"]
@@ -68,7 +73,7 @@
                 "apiKey": { "type": "string" }
               }
             },
-            "egressHosts": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/definitions/host" } }
+            "egressHosts": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/definitions/host" } }
           },
           "oneOf": [
             {
@@ -97,6 +102,16 @@
         }
       }
     },
+    "modelRelay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port", "chat", "task"],
+      "properties": {
+        "port": { "const": 8083 },
+        "chat": { "type": "object", "additionalProperties": false, "required": ["clusterIP"], "properties": { "clusterIP": { "const": "10.43.0.29" } } },
+        "task": { "type": "object", "additionalProperties": false, "required": ["clusterIP"], "properties": { "clusterIP": { "const": "10.43.0.30" } } }
+      }
+    },
     "externalSecrets": {
       "type": "object",
       "additionalProperties": false,
@@ -122,7 +137,7 @@
         "clusterIP": {
           "type": "string",
           "pattern": "^10\\.43\\.0\\.([2-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-4])$",
-          "not": { "const": "10.43.0.10" }
+          "not": { "enum": ["10.43.0.10", "10.43.0.29", "10.43.0.30"] }
         },
         "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
         "allowedDomains": {

@@ -1,0 +1,34 @@
+# check: chart-image
+# expect: pass
+# 대조군: 차트 v1.21.3과 네 이미지 v1.21.3(jetstack 차트는 버전과 appVersion이 같다).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cert-manager
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://charts.jetstack.io
+    chart: cert-manager
+    targetRevision: v1.21.3
+    helm:
+      valuesObject:
+        image:
+          # renovate: image=quay.io/jetstack/cert-manager-controller:v1.21.3
+          digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        acmesolver:
+          image:
+            # renovate: image=quay.io/jetstack/cert-manager-acmesolver:v1.21.3
+            digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        webhook:
+          image:
+            # renovate: image=quay.io/jetstack/cert-manager-webhook:v1.21.3
+            digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+        cainjector:
+          image:
+            # renovate: image=quay.io/jetstack/cert-manager-cainjector:v1.21.3
+            digest: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cert-manager

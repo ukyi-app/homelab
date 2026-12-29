@@ -10,18 +10,20 @@
 // 3. 위에서 안 다룬 추적 kustomization도 모두 build한다(꺼진 구성 요소도 깨지지 않게).
 // 4. 차트의 시험 values(platform/charts/<차트>/ci/*.yaml)로 렌더한다. 공유 차트 PR은 어느 앱에도 바로 적용되지 않으므로
 //    이것이 그 PR의 렌더 검사다(설계 C.4.5).
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
-import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, effectiveSources, gitFiles, parseAll, run, sameRepo, tempDir, toolVersion } from "./lib";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, deepFreeze, effectiveSources, gitFetch, gitFiles, parseAll, readText, run, sameRepo, tempDir, toolVersion } from "./lib";
+import { UPSTREAM, UPSTREAM_UPDATE, isPinnedBase, schemaLocations, upstreamFiles } from "./upstream";
 
 export type Rendered = { origin: string; text: string };
-export type RenderResult = { targets: Rendered[]; docs: Doc[]; violations: Violation[]; skipped: string[] };
+// valueFiles: Application source의 렌더가 Helm에 넘긴 저장소 값 파일(helm.valueFiles를 푼 경로, 저장소 기준). 시험용으로 얹은 값은 들지 않는다.
+export type RenderResult = { targets: Rendered[]; docs: Doc[]; violations: Violation[]; skipped: string[]; valueFiles: string[] };
 
 // 자기 저장소 source에서 받아들이는 키. 나머지는 Argo CD 렌더를 바꾸는데 여기서 재현하지 않으므로 실패로 둔다.
 const SOURCE_KEYS = new Set(["repoURL", "targetRevision", "path", "helm", "ref"]);
 const HELM_KEYS = new Set(["valuesObject", "valueFiles", "releaseName"]);
 // Kustomize가 찾는 파일 이름 셋(kustomize의 konfig.RecognizedKustomizationFileNames).
-const KUSTOMIZATION_FILES = ["kustomization.yaml", "kustomization.yml", "Kustomization"];
+export const KUSTOMIZATION_FILES = ["kustomization.yaml", "kustomization.yml", "Kustomization"];
 
 export function kubeVersion(): string {
   return toolVersion("kubectl");
@@ -34,35 +36,140 @@ export function helmTemplate(release: string, chartDir: string, namespace: strin
   // 시험 Pod가 그 예다. 렌더에 남기면 클러스터에 생기지 않는 Pod를 정책이 검사한다.
   const args = ["helm", "template", release, chartDir, "--include-crds", "--skip-tests", "--kube-version", kubeVersion()];
   if (namespace) args.push("--namespace", namespace);
-  for (const f of valueFiles) args.push("-f", f);
-  const r = run(args);
+  const key = helmKey(args, chartDir, valueFiles);
+  const hit = key === undefined ? undefined : helmResults.get(key);
+  if (hit) return { ...hit };
+  const r = run([...args, ...valueFiles.flatMap((f) => ["-f", f])]);
+  const res = { ok: r.code === 0, out: r.code === 0 ? r.stdout : r.stderr || r.stdout };
+  // 실패는 담지 않는다. 오류 문구에 값 파일의 경로가 들어가, 내용이 같은 다른 파일의 이름으로 보고된다.
+  if (key !== undefined && res.ok) helmResults.set(key, res);
+  return { ...res };
+}
+
+// helm template 결과를 이 프로세스 안에서 다시 쓴다. 클러스터 하나의 값만 바꾼 렌더도 앱·데이터 차트를 모두 다시 렌더하기 때문이다.
+// 열쇠에는 결과를 바꾸는 입력이 모두 든다: 인자, 차트 폴더의 모든 파일(경로와 내용), 값 파일의 내용과 순서. 경로만 넣으면 시험이 같은
+// 자리에서 고친 차트나 값 파일이 고치기 전 결과를 받는다. 시험: checkHelmReuse.
+// 읽지 못하는 것(없는 값 파일, 폴더를 가리키는 링크)이 있으면 undefined다. 그때는 다시 쓰지 않고 helm이 판단한다.
+// 값 파일 경로에 쉼표·큰따옴표·CR·LF가 있어도 그렇다. helm은 -f의 값을 CSV로 나눠 읽어, 여기서 읽은 파일이 아닌 것을 열거나 거절한다.
+const helmResults = new Map<string, { ok: boolean; out: string }>();
+function helmKey(args: string[], chartDir: string, valueFiles: string[]): string | undefined {
+  if (valueFiles.some((f) => /[,"\r\n]/.test(f))) return undefined;
+  const h = new Bun.CryptoHasher("sha256");
+  // 길이를 함께 넣는다. 이어 붙이기만 하면 경계가 다른 두 입력이 같은 열쇠가 된다.
+  const add = (label: string, body: string | Uint8Array) => h.update(`${label}\0${body.length}\0`).update(body);
+  try {
+    add("args", JSON.stringify(args));
+    const dir = resolve(ROOT, chartDir);
+    for (const f of walkFiles(dir).sort()) add(`chart ${relative(dir, f)}`, readFileSync(f));
+    for (const f of valueFiles) add("values", readFileSync(resolve(ROOT, f)));
+  } catch {
+    return undefined;
+  }
+  return h.digest("hex");
+}
+
+// helmKey의 시험. 결과를 바꾸는 입력을 하나씩 바꾸면 새로 렌더하고, 내용이 같으면 경로가 달라도 다시 쓴다.
+export function checkHelmReuse(): Violation[] {
+  const out: Violation[] = [];
+  const chart = join(tempDir("helm-reuse"), "chart");
+  const put = (f: string, text: string) => {
+    mkdirSync(dirname(join(chart, f)), { recursive: true });
+    writeFileSync(join(chart, f), text);
+    return join(chart, f);
+  };
+  const vals = tempDir("helm-reuse-values");
+  const val = (f: string, text: string) => {
+    writeFileSync(join(vals, f), text);
+    return join(vals, f);
+  };
+  put("Chart.yaml", "apiVersion: v2\nname: reuse\nversion: 0.0.1\n");
+  put("values.yaml", "a: chart\nb: chart\n");
+  put("files/x.txt", "file-1");
+  put("templates/cm.yaml", 'kind: ConfigMap\ndata:\n  got: "{{ .Release.Name }}/{{ .Release.Namespace }}/{{ .Values.a }}/{{ .Values.b }}/{{ .Files.Get "files/x.txt" }}"\n');
+  const [one, two] = [val("one.yaml", "a: one\n"), val("two.yaml", "a: two\n")];
+  // [바꾼 것, 렌더 전에 할 일, 인자, 기대 값, 새로 렌더해야 하는지]
+  const cases: [string, () => void, [string, string | undefined, string[]], string, boolean][] = [
+    ["첫 렌더", () => {}, ["r", "ns", [one]], "r/ns/one/chart/file-1", true],
+    ["같은 입력", () => {}, ["r", "ns", [one]], "r/ns/one/chart/file-1", false],
+    ["내용이 같은 다른 값 파일", () => val("copy.yaml", "a: one\n"), ["r", "ns", [join(vals, "copy.yaml")]], "r/ns/one/chart/file-1", false],
+    ["릴리스 이름", () => {}, ["r2", "ns", [one]], "r2/ns/one/chart/file-1", true],
+    ["네임스페이스", () => {}, ["r", "ns2", [one]], "r/ns2/one/chart/file-1", true],
+    ["값 파일 더하기", () => {}, ["r", "ns", [one, two]], "r/ns/two/chart/file-1", true],
+    ["값 파일 순서", () => {}, ["r", "ns", [two, one]], "r/ns/one/chart/file-1", true],
+    ["같은 경로의 값 파일 내용", () => val("one.yaml", "a: one\nb: one\n"), ["r", "ns", [one]], "r/ns/one/one/file-1", true],
+    ["차트 기본값", () => put("values.yaml", "a: chart\nb: chart2\n"), ["r", "ns", [two]], "r/ns/two/chart2/file-1", true],
+    ["차트의 다른 파일", () => put("files/x.txt", "file-2"), ["r", "ns", [two]], "r/ns/two/chart2/file-2", true],
+    ["내용이 같은 파일의 이름", () => renameSync(join(chart, "files/x.txt"), join(chart, "files/y.txt")), ["r", "ns", [two]], "r/ns/two/chart2/", true],
+    ["템플릿", () => put("templates/cm.yaml", 'kind: ConfigMap\ndata:\n  got: "changed"\n'), ["r", "ns", [two]], "changed", true],
+  ];
+  for (const [name, prepare, [release, ns, files], want, fresh] of cases) {
+    prepare();
+    const before = helmResults.size;
+    const r = helmTemplate(release, chart, ns, files);
+    const got = r.ok ? (parseAll(r.out)[0] as any)?.data?.got : r.out.trim();
+    if (got !== want) out.push({ rule: "helm-reuse", where: name, message: `렌더가 ${JSON.stringify(got)}다(기대 ${JSON.stringify(want)})` });
+    if (helmResults.size - before !== (fresh ? 1 : 0)) out.push({ rule: "helm-reuse", where: name, message: fresh ? "바뀐 입력을 새로 렌더하지 않았다" : "같은 입력을 다시 렌더했다" });
+  }
+  const missing = join(vals, "missing.yaml");
+  if (helmTemplate("r", chart, "ns", [missing]).ok) out.push({ rule: "helm-reuse", where: "없는 값 파일", message: "helm이 거절하지 않았다" });
+  writeFileSync(missing, "a: late\n");
+  if (!helmTemplate("r", chart, "ns", [missing]).ok) out.push({ rule: "helm-reuse", where: "뒤에 생긴 값 파일", message: "앞의 실패를 다시 썼다" });
+  // 이미 렌더한 값과 내용이 같아도 helm은 이 이름들을 열지 못한다. 다시 쓰면 통과로 보인다.
+  const split = [",", '"', "\r", "\n"];
+  for (const c of split) {
+    if (helmTemplate("r", chart, "ns", [val(`split.yaml${c}`, readFileSync(two, "utf8"))]).ok) out.push({ rule: "helm-reuse", where: `값 파일 경로의 ${JSON.stringify(c)}`, message: "helm이 거절할 경로에 앞의 렌더를 다시 썼다" });
+  }
+  console.log(`helm 렌더 다시 쓰기 ${cases.length + 2 + split.length}건`);
+  return out;
+}
+
+// kustomize가 주소를 받아 다른 매니페스트를 끌어오는 목록. bases는 옛 이름이지만 아직 resources처럼 읽는다.
+const BASE_KEYS = ["resources", "bases", "components"];
+
+// dir의 kustomization과, 위 목록의 항목 가운데 그 트리에 파일이 없는 것(원격 base). dir은 저장소 기준 경로거나 꺼낸 트리의 절대 경로다.
+export function readKustomization(dir: string): { file: string; doc: Record<string, any>; remote: string[] } {
+  const abs = resolve(ROOT, dir);
+  const file = KUSTOMIZATION_FILES.find((f) => existsSync(join(abs, f)));
+  if (!file) throw new Error(`${dir}에 kustomization이 없다`);
+  const doc = Bun.YAML.parse(readFileSync(join(abs, file), "utf8")) as Record<string, any>;
+  return { file, doc, remote: BASE_KEYS.flatMap((k) => doc[k] ?? []).filter((r: string) => !existsSync(join(abs, r))) };
+}
+
+// 원격 base는 저장소의 묶음(upstream.ts)에서 읽는다. kustomize에 주소를 넘기면 렌더마다 바깥에서 받고, 그 요청 하나가 실패하면
+// 이 렌더를 함께 쓰는 단계가 모두 실패한다. 폴더의 파일을 임시 폴더에 옮기고 그 주소만 파일 이름으로 바꾼 kustomization으로 build한다.
+export function kustomizeBuild(dir: string): { ok: boolean; out: string } {
+  const { file, doc, remote } = readKustomization(dir);
+  let target = dir;
+  if (remote.length > 0) {
+    // 클러스터의 Argo CD는 이 주소에서 다시 받는다. 내용이 바뀔 수 있는 주소면 묶음에 있어도 ci가 검사한 것과 다른 것이 적용될 수 있다.
+    const unpinned = remote.filter((r) => !isPinnedBase(r));
+    if (unpinned.length > 0) return { ok: false, out: `저장소에 없는 base가 커밋 SHA로 고정한 주소도 아니다: ${unpinned.join(", ")} (${UPSTREAM}<소유자>/<저장소>/<40자 커밋 SHA>/<경로>만 받는다)` };
+    const files = upstreamFiles();
+    const missing = remote.filter((r) => !Object.hasOwn(files, r.slice(UPSTREAM.length)));
+    if (missing.length > 0) return { ok: false, out: `원격 base가 업스트림 묶음에 없다: ${missing.join(", ")} (${UPSTREAM_UPDATE}로 묶음에 더한다)` };
+    target = tempDir("kustomize");
+    for (const f of filesUnder(dir)) {
+      const dst = join(target, relative(resolve(ROOT, dir), f));
+      mkdirSync(dirname(dst), { recursive: true });
+      cpSync(f, dst);
+    }
+    const local = new Map(remote.map((r, i) => [r, `upstream-${i}.yaml`]));
+    for (const [r, name] of local) writeFileSync(join(target, name), files[r.slice(UPSTREAM.length)]);
+    writeFileSync(join(target, file), JSON.stringify({ ...doc, ...Object.fromEntries(BASE_KEYS.filter((k) => doc[k]).map((k) => [k, doc[k].map((r: string) => local.get(r) ?? r)])) }));
+  }
+  const r = run(["kustomize", "build", target]);
   return { ok: r.code === 0, out: r.code === 0 ? r.stdout : r.stderr || r.stdout };
 }
 
-// install.yaml 같은 원격 base는 네트워크가 잠깐 끊겨도 필수 검사가 빨개지지 않게 몇 번 다시 시도한다.
-function kustomizeBuild(dir: string): { ok: boolean; out: string } {
-  let last = "";
-  for (let i = 0; i < 3; i++) {
-    const r = run(["kustomize", "build", dir]);
-    if (r.code === 0) return { ok: true, out: r.stdout };
-    last = r.stderr || r.stdout;
-    if (!/(dial|timeout|TLS|EOF|connection|50[0-9])/i.test(last)) break;
-    Bun.sleepSync(2000 * (i + 1));
-  }
-  return { ok: false, out: last };
-}
-
 function isKustomizeDir(dir: string): boolean {
-  return KUSTOMIZATION_FILES.some((f) => existsSync(join(ROOT, dir, f)));
+  return KUSTOMIZATION_FILES.some((f) => existsSync(resolve(ROOT, dir, f)));
 }
 
 // 차트 트리 전체에서 Helm이 템플릿으로 읽는 파일: 루트와 의존 차트(charts/<dep>/...)의 templates/ 아래 전부.
-// 묶음 의존 차트(charts/*.tgz)는 풀어서 같은 규칙으로 본다. 작업 트리면 추적 파일만, 태그 트리면 꺼낸 파일 전부.
+// 묶음 의존 차트(charts/*.tgz)는 풀어서 같은 규칙으로 본다.
 function templateFiles(dir: string, tmp: string): string[] {
-  const abs = dir.startsWith("/") ? dir : join(ROOT, dir);
-  const files = dir.startsWith("/")
-    ? walkFiles(abs)
-    : gitFiles(`${dir}/`).map((f) => join(ROOT, f));
+  const abs = resolve(ROOT, dir);
+  const files = filesUnder(dir);
   const out = files.filter((f) => /(^|\/)templates\//.test(relative(abs, f)));
   for (const tgz of files.filter((f) => /(^|\/)charts\/[^/]+\.tgz$/.test(relative(abs, f)))) {
     const dst = join(tmp, "deps", relative(ROOT, tgz).replaceAll("/", "_"));
@@ -72,6 +179,11 @@ function templateFiles(dir: string, tmp: string): string[] {
     out.push(...templateFiles(dst, tmp));
   }
   return [...new Set(out)];
+}
+
+// dir 아래 파일의 절대 경로. 작업 트리(저장소 기준 경로)면 추적 파일만, 꺼낸 트리(절대 경로)면 전부다.
+function filesUnder(dir: string): string[] {
+  return dir.startsWith("/") ? walkFiles(dir) : gitFiles(`${dir}/`).map((f) => join(ROOT, f));
 }
 
 function walkFiles(d: string): string[] {
@@ -94,7 +206,7 @@ export function pathAtRevision(tag: string, path: string, tmp: string): string {
   if (hit) return hit;
   if (!/^[a-z-]+-v\d+\.\d+\.\d+$/.test(tag)) throw new Error(`차트 태그 형식이 아니다: ${tag}`);
   if (run(["git", "rev-parse", "--verify", "--quiet", `refs/tags/${tag}`]).code !== 0) {
-    const f = run(["git", "fetch", "--depth=1", "--no-tags", "origin", `refs/tags/${tag}:refs/tags/${tag}`]);
+    const f = gitFetch(ROOT, "--depth=1", "--no-tags", "origin", `refs/tags/${tag}:refs/tags/${tag}`);
     if (f.code !== 0) throw new Error(`태그 ${tag}가 없다: ${f.stderr.trim()}`);
   }
   const dst = join(tmp, "rev", tag);
@@ -112,11 +224,93 @@ export function pathAtRevision(tag: string, path: string, tmp: string): string {
   return out;
 }
 
-function plainDir(dir: string): { ok: boolean; out: string } {
+// dir이 절대 경로면 꺼낸 트리라 추적 파일을 따로 고르지 않는다(filesUnder와 같다).
+function plainDir(dir: string): SourceRender {
   // Argo CD directory 소스의 기본값(recurse 없음)과 같이 바로 아래 .yaml·.yml·.json. JSON은 YAML로도 읽힌다.
-  const files = gitFiles(`${dir}/*.yaml`, `${dir}/*.yml`, `${dir}/*.json`).filter((f) => dirname(f) === dir);
-  if (files.length === 0) return { ok: false, out: `${dir}에 매니페스트가 없다` };
-  return { ok: true, out: files.map((f) => readFileSync(join(ROOT, f), "utf8")).join("\n---\n") };
+  const files = dir.startsWith("/")
+    ? readdirSync(dir).filter((f) => /\.(ya?ml|json)$/.test(f)).sort().map((f) => join(dir, f))
+    : gitFiles(`${dir}/*.yaml`, `${dir}/*.yml`, `${dir}/*.json`).filter((f) => dirname(f) === dir);
+  if (files.length === 0) return { ok: false, why: "empty", out: `${dir}에 매니페스트가 없다` };
+  return { ok: true, out: files.map((f) => readFileSync(resolve(ROOT, f), "utf8")).join("\n---\n") };
+}
+
+// 로컬 차트가 Capabilities를 쓰면 그 이유. Argo CD는 대상 클러스터의 API 목록·버전을 Helm에 넘기고 CI는 그것을 재현하지 않으므로
+// Capabilities 자체를 막는다. 별칭($c := .Capabilities)이나 index로 돌아가도 이름은 남으므로 토큰으로 찾는다. 의존 차트(charts/<dep>, charts/*.tgz)도 본다.
+function capsError(chartDir: string, tmp: string): string | undefined {
+  const caps = templateFiles(chartDir, tmp).filter((f) => /\bCapabilities\b/.test(readFileSync(f, "utf8")));
+  if (caps.length === 0) return undefined;
+  return `로컬 차트가 Capabilities를 쓴다(CI 렌더와 Argo CD 렌더가 달라진다): ${caps.map((f) => (f.startsWith(tmp) ? `(묶음 의존 차트) ${relative(join(tmp, "deps"), f)}` : relative(ROOT, f))).join(", ")}`;
+}
+
+// 렌더 실패의 종류. 중간 상태를 보는 검사(tools/ci/app-path.ts)가 이것으로 Argo CD의 다음 동작을 가른다.
+//   absent: path가 없다. empty: 폴더는 있는데 바로 읽을 매니페스트가 없다. helm: 차트가 이 값의 렌더를 거절했다. other: 나머지.
+export type SourceRender = { ok: true; out: string } | { ok: false; why: "absent" | "empty" | "helm" | "other"; out: string };
+
+// Application의 자기 저장소 source 하나를 tree(저장소 뿌리)의 내용으로 렌더한다. tree가 ROOT가 아니면 추적 파일만 든 트리여야 한다.
+// extra는 valueFiles 뒤, valuesObject 앞에 얹는 YAML이다(RenderOptions clusterText). valueFiles에는 Helm에 넘긴 저장소 값 파일을 더한다.
+export function renderLocalSource(tree: string, app: any, cluster: string, src: any, tmp: string, o: { extra?: string; fill?: Record<string, unknown>; valueFiles?: string[] } = {}): SourceRender {
+  const other = (out: string): SourceRender => ({ ok: false, why: "other", out });
+  const name = app.metadata?.name;
+  const path: string = src.path;
+  const unknownKeys = Object.keys(src).filter((k) => !SOURCE_KEYS.has(k));
+  if (unknownKeys.length > 0) return other(`render.ts가 재현하지 않는 source 필드: ${unknownKeys.join(", ")}. Argo CD와 같게 렌더하도록 이 파일을 넓힌다`);
+  if (!path || !existsSync(join(tree, path))) return { ok: false, why: "absent", out: "source path가 저장소에 없다" };
+  const ns = app.spec?.destination?.namespace;
+  // main이 아닌 revision(공유 차트 태그, 정책이 그것만 허용)은 그 태그의 트리로 렌더한다. 작업 트리로 렌더하면
+  // 태그 뒤에 바뀐 차트를 검사해 Argo CD가 실제로 쓰는 옛 차트를 놓친다.
+  const tagged = src.targetRevision !== "main";
+  let srcDir = tree === ROOT ? path : join(tree, path);
+  if (tagged) {
+    const rev = String(src.targetRevision);
+    if (!rev.startsWith("refs/tags/")) return other(`main이 아닌 revision은 태그의 전체 ref(refs/tags/...)여야 한다: ${rev}`);
+    try {
+      srcDir = pathAtRevision(rev.slice("refs/tags/".length), path, tmp);
+    } catch (e) {
+      return other((e as Error).message);
+    }
+  }
+  const isChart = existsSync(resolve(ROOT, srcDir, "Chart.yaml"));
+  if (src.helm && !isChart) return other("helm 필드가 있는데 Chart.yaml이 없다");
+  if (isChart) {
+    const caps = capsError(srcDir, tmp);
+    if (caps) return other(caps);
+    const helm = src.helm ?? {};
+    const unknown = Object.keys(helm).filter((k) => !HELM_KEYS.has(k));
+    if (unknown.length > 0) return other(`render.ts가 재현하지 않는 helm 필드: ${unknown.join(", ")}`);
+    const files: string[] = [];
+    for (const f of helm.valueFiles ?? []) {
+      if (String(f).startsWith("$")) return other(`ref 값 파일(${f})은 렌더하지 않는다. 같은 저장소의 다른 revision 참조는 Argo CD가 거부한다`);
+      const file = join(srcDir, f);
+      files.push(file);
+      // 렌더가 실패해도 남긴다. 두 파서가 갈라진 값이 실패의 원인일 수 있다(단계 values yaml). 없는 파일은 렌더가 실패로 낸다.
+      const abs = resolve(ROOT, file);
+      if (existsSync(abs)) o.valueFiles?.push(relative(ROOT, abs));
+    }
+    if (o.extra !== undefined) {
+      const efile = join(tmp, `${name}-${cluster}-extra.yaml`);
+      writeFileSync(efile, o.extra);
+      files.push(efile);
+    }
+    const valuesObject = filledValuesObject(srcDir, files, helm.valuesObject, o.fill);
+    if (valuesObject) {
+      const vfile = join(tmp, `${name}-${cluster}-values.json`);
+      writeFileSync(vfile, JSON.stringify(valuesObject));
+      files.push(vfile);
+    }
+    const release = helm.releaseName ?? name;
+    const key = JSON.stringify(["helm", srcDir, ns, release, helm.valueFiles ?? [], valuesObject ?? null, o.extra ?? null]);
+    const r = cache.get(key) ?? helmTemplate(release, srcDir, ns, files);
+    cache.set(key, r);
+    return r.ok ? { ok: true, out: r.out } : { ok: false, why: "helm", out: r.out.trim() };
+  }
+  if (tagged) return other("main이 아닌 revision은 공유 차트만 받는다");
+  if (isKustomizeDir(srcDir)) {
+    const key = JSON.stringify(["kustomize", srcDir]);
+    const r = cache.get(key) ?? kustomizeBuild(srcDir);
+    cache.set(key, r);
+    return r.ok ? { ok: true, out: r.out } : other(r.out.trim());
+  }
+  return plainDir(srcDir);
 }
 
 // ApplicationSet 이름 → 그 모양이 render.ts의 전개와 같은지 보는 함수(true 또는 어긋난 이유).
@@ -153,27 +347,31 @@ export function clusterRestore(vf: string, overlay?: RootOverlay): Restore {
 // 끈 렌더(tools/ci/switch.ts). root 값 위에 얹는 값과, 로컬 차트 시험 values 위에 얹는 값이다.
 // 덧씌우기가 있으면 3.(남은 kustomization) build는 건너뛴다. 배포되지 않는 디렉터리라 스위치와 상관없고, 켠 렌더가 이미 본다.
 // components와 cluster.olive는 꺼 둔 구성 요소를 켠 렌더(tools/ci/olive.ts)가 쓴다.
-export type RootOverlay = { cluster?: { restore?: Record<string, unknown>; olive?: Record<string, unknown>; frontRaw?: Record<string, unknown> }; components?: Record<string, { enabled: boolean }> };
+export type RootOverlay = { cluster?: { restore?: Record<string, unknown>; olive?: Record<string, unknown>; frontRaw?: Record<string, unknown>; oliveO10m?: { enabled: boolean } }; components?: Record<string, { enabled: boolean }> };
 // fill: source path → 최종 값이 비었을 때만 채울 값. 배포 전이라 비어 있는 필수 입력(digest 등)을 보충해 실제 Application 값으로
 // 렌더한다(tools/ci/olive.ts RENDER_FILL). 최종 값은 Helm과 같은 순서(차트 values.yaml → valueFiles → valuesObject)로 합친 것이다.
 // rootText: 시험용. root 파일 경로 → 저장소 파일 대신 읽을 내용(tools/ci/olive.ts renderSelfTests가 root 파일 자체의 목록을 넣는다).
 // clusterOverlay: 시험용. 클러스터 이름 → 그 클러스터의 root에만 rootOverlay 위에 더 얹는 값(tools/ci/olive.ts 클러스터 배선 시험이
 // 한 클러스터만 켠 렌더를 만든다). rootOverlay는 모든 root에 같은 값을 얹으므로 클러스터 값의 분리를 보이지 못한다.
-export type RenderOptions = { rootOverlay?: RootOverlay; clusterOverlay?: Record<string, RootOverlay>; chartOverlay?: Record<string, unknown>; fill?: Record<string, Record<string, unknown>>; rootText?: Record<string, string> };
+// clusterBase: 시험용. rootOverlay와 clusterOverlay 사이에 얹는 클러스터별 값이다. clusterOverlay를 통째로 갈아 끼우는 시험에도 남는다(tools/ci/olive.ts readerOffBase).
+// clusterText: 시험용. 클러스터 이름 → 그 root의 값 파일 바로 뒤에 글자 그대로 얹는 YAML. 덧씌우기는 JSON으로 넘어가 따옴표 없는 on처럼
+// Helm과 CI 파서가 다르게 읽는 표기를 만들지 못한다. root 렌더에만 닿고, 값 파일을 따로 읽는 검사(clusterRestore 등)에는 닿지 않는다.
+export type RenderOptions = { rootOverlay?: RootOverlay; clusterBase?: Record<string, RootOverlay>; clusterOverlay?: Record<string, RootOverlay>; chartOverlay?: Record<string, unknown>; fill?: Record<string, Record<string, unknown>>; rootText?: Record<string, string>; clusterText?: Record<string, string> };
 
 // 그 클러스터의 root에 얹을 값. Helm 값 합치기처럼 맵은 깊게, 나머지는 뒤 값이 이긴다.
 function rootOverlayFor(opts: RenderOptions, cluster: string): RootOverlay | undefined {
-  const extra = opts.clusterOverlay?.[cluster];
-  if (!extra) return opts.rootOverlay;
-  const merge = (a: Record<string, unknown>, b: Record<string, unknown>): Record<string, unknown> => {
-    const out = { ...a };
-    for (const [k, v] of Object.entries(b)) out[k] = isMap(v) && isMap(out[k]) ? merge(out[k] as Record<string, unknown>, v) : v;
-    return out;
-  };
-  return merge(structuredClone(opts.rootOverlay ?? {}), structuredClone(extra)) as RootOverlay;
+  const layers = [opts.clusterBase?.[cluster], opts.clusterOverlay?.[cluster]].filter((x) => x !== undefined);
+  if (layers.length === 0) return opts.rootOverlay;
+  return layers.reduce<Record<string, unknown>>((a, b) => mergeValues(a, structuredClone(b)), structuredClone(opts.rootOverlay ?? {})) as RootOverlay;
 }
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+// Helm이 값의 두 층을 겹치는 규칙: 양쪽이 맵이면 깊게 합치고, 나머지는 뒤 값이 이긴다. 뒤 층의 null은 앞 층의 맵을 통째로 지운다.
+export function mergeValues(a: Record<string, unknown>, b: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...a };
+  for (const [k, v] of Object.entries(b)) out[k] = isMap(v) && isMap(out[k]) ? mergeValues(out[k] as Record<string, unknown>, v) : v;
+  return out;
+}
 const isEmptyValue = (v: unknown) => v === undefined || v === null || v === "";
 // layers: 차트 values.yaml과 valueFiles를 읽은 값(앞이 먼저). fill의 잎마다 layers와 valuesObject를 차례로 덮어 본 최종 값이 비었을 때만
 // valuesObject에 그 잎을 쓴다. valuesObject의 명시적 빈 값("", null)도 비었다고 보고 덮는다. 아무것도 채우지 않으면 base를 그대로 돌려준다.
@@ -211,14 +409,19 @@ export function fillEmpty(layers: unknown[], base: Record<string, unknown> | und
 // LoadValues·MergeMaps, pkg/cli/values/options.go). 한 번에 파싱하면 여러 문서가 배열로 와 fillEmpty가 안의 정상 값을 보지 못하고
 // 시험값으로 덮는다.
 export function loadValues(text: string): Record<string, unknown> {
-  const merge = (a: Record<string, unknown>, b: Record<string, unknown>): Record<string, unknown> => {
-    const out = { ...a };
-    for (const [k, v] of Object.entries(b)) out[k] = isMap(v) && isMap(out[k]) ? merge(out[k] as Record<string, unknown>, v) : v;
-    return out;
-  };
   let out: Record<string, unknown> = {};
-  for (const doc of parseAll(text)) if (isMap(doc)) out = merge(out, doc);
+  for (const doc of parseAll(text)) if (isMap(doc)) out = mergeValues(out, doc);
   return out;
+}
+
+// 저장소 값 파일 하나를 loadValues로 읽은 값. 검사마다 같은 파일을 읽으므로 파싱을 다시 쓴다. 열쇠가 내용이라 파일이 바뀌면 다시 파싱한다.
+// 돌려주는 값은 얼려 둔다. 고쳐 쓸 때는 structuredClone한다.
+const parsedValues = new Map<string, Record<string, unknown>>();
+export function readValues(path: string): Record<string, unknown> {
+  const text = readText(path);
+  const v = parsedValues.get(text) ?? deepFreeze(loadValues(text));
+  parsedValues.set(text, v);
+  return v;
 }
 
 // 로컬 차트 source의 최종 valuesObject. fill이 있으면 차트 values.yaml → valueFiles(files) → valuesObject 순서의 최종 값이 빈 잎만
@@ -271,8 +474,8 @@ function esSwitchUnsupported(kind: "app" | "data", app: string, version: unknown
 export const APP_RESERVED_KEYS = ["path", "values", "tailnetPrefix", "cacheServer", "global", "externalSecrets", "attach"];
 export const APP_IMAGE_KEYS = ["repository", "digest", "revision", "hold"];
 // 올리브 실제 현관의 env 이름(봇 OLIVE_LINK*, 감독 OLIVE_LIVE_FRONTDOOR·OLIVE_FRONTDOOR_*·OLIVE_V2_SIGNING_KEY_FILE). 대소문자는 가리지 않는다.
-// 앱 values.yaml은 운영·VM 공용이라 env·secrets에 이 이름을 두면 운영 파드에 닿는다. 봇의 링크 값은 시험 클러스터에서만 붙이기 칸
-// (olive-link-env)으로 들어간다(D-227). 차트 env는 envFrom보다 이겨서, 공용 env에 같은 이름을 두면 VM에서도 붙인 값을 조용히 덮는다.
+// 앱 values.yaml은 운영·VM 공용이라 env·secrets에 이 이름을 두면 운영 파드에 닿는다. 봇의 링크 값은 실제 현관을 켠 클러스터에서만 붙이기 칸
+// (olive-link-env)으로 들어간다(D-227). 차트 env는 envFrom보다 이겨서, 공용 env에 같은 이름을 두면 켠 클러스터에서도 붙인 값을 조용히 덮는다.
 export const FRONT_DOOR_ENV_LIKE = /^(olive_link|olive_live_frontdoor$|olive_frontdoor_|olive_v2_signing_key_file$)/i;
 export function appKeysError(human: Record<string, unknown>, image: Record<string, unknown>): string | undefined {
   const badHuman = Object.keys(human).filter((k) => APP_RESERVED_KEYS.includes(k) || APP_IMAGE_KEYS.includes(k));
@@ -282,7 +485,7 @@ export function appKeysError(human: Record<string, unknown>, image: Record<strin
   const env = human.env && typeof human.env === "object" && !Array.isArray(human.env) ? Object.keys(human.env) : [];
   const secrets = Array.isArray(human.secrets) ? human.secrets.map(String) : [];
   const link = [...env, ...secrets].filter((k) => FRONT_DOOR_ENV_LIKE.test(k));
-  if (link.length > 0) return `values.yaml의 env·secrets에 올리브 현관 키를 두지 않는다: ${link.join(", ")}(운영·VM 공용 값이라 운영 파드에 닿는다. 링크 값은 시험 클러스터에서만 붙이기 칸으로 들어간다, D-227)`;
+  if (link.length > 0) return `values.yaml의 env·secrets에 올리브 현관 키를 두지 않는다: ${link.join(", ")}(운영·VM 공용 값이라 두 클러스터의 파드에 모두 닿는다. 링크 값은 실제 현관을 켠 클러스터에서만 붙이기 칸으로 들어간다, D-227)`;
   return undefined;
 }
 
@@ -318,6 +521,21 @@ export function dataValues(app: string, human: Record<string, any>, bucket: stri
   return values;
 }
 
+// ApplicationSet 템플릿이 정하는 Application의 이름과 기본 네임스페이스. 아래 두 생성기 검사와 클러스터 대조(tools/olive-map/compare.ts)가 함께 쓴다.
+const APP_VAR = "{{ .values.app }}";
+const APPSET_TARGETS = {
+  app: { name: APP_VAR, namespace: `app-${APP_VAR}` },
+  data: { name: `${APP_VAR}-data`, namespace: `app-${APP_VAR}` },
+} as const;
+export function appsetNamespace(kind: keyof typeof APPSET_TARGETS, application: string): string {
+  const { name, namespace } = APPSET_TARGETS[kind];
+  const [head, tail] = name.split(APP_VAR);
+  return namespace.replace(APP_VAR, () => application.slice(head.length, application.length - tail.length));
+}
+
+// root가 읽는 값 파일은 그 클러스터의 것 하나다. renderAll은 선언 파일을, 클러스터 대조(tools/olive-map/compare.ts)는 클러스터의 root를 이것으로 본다.
+export const rootHelmOk = (cluster: string, helm: any): boolean => JSON.stringify(helm?.valueFiles) === JSON.stringify([`values-${cluster}.yaml`]) && !helm?.valuesObject;
+
 // ApplicationSet apps(platform/appsets/apps/files/applicationset.yaml). 아래 5.가 그 Application을 대신 렌더하므로
 // 생성기·템플릿·값 합치기가 그 전개와 같은지 본다. 하나를 바꾸면 이 함수와 5.를 함께 바꾼다.
 APPSET_RENDERERS.apps = (set, restore, attach) => {
@@ -332,8 +550,8 @@ APPSET_RENDERERS.apps = (set, restore, attach) => {
   const t = set.spec?.template ?? {};
   const src = t.spec?.source ?? {};
   if (
-    t.metadata?.name !== "{{ .values.app }}" ||
-    t.spec?.destination?.namespace !== "app-{{ .values.app }}" ||
+    t.metadata?.name !== APPSET_TARGETS.app.name ||
+    t.spec?.destination?.namespace !== APPSET_TARGETS.app.namespace ||
     src.path !== "platform/charts/app" ||
     src.targetRevision !== "refs/tags/app-chart-v{{ .chartVersion }}" ||
     t.spec?.sources !== undefined
@@ -370,8 +588,8 @@ APPSET_RENDERERS.data = (set, restore, _attach) => {
   const t = set.spec?.template ?? {};
   const src = t.spec?.source ?? {};
   if (
-    t.metadata?.name !== "{{ .values.app }}-data" ||
-    t.spec?.destination?.namespace !== "app-{{ .values.app }}" ||
+    t.metadata?.name !== APPSET_TARGETS.data.name ||
+    t.spec?.destination?.namespace !== APPSET_TARGETS.data.namespace ||
     src.path !== "platform/charts/app-data" ||
     src.targetRevision !== "refs/tags/data-chart-v{{ .chartVersion }}" ||
     JSON.stringify(src.helm) !== '{"releaseName":"{{ .values.app }}"}' ||
@@ -466,14 +684,14 @@ export function parseRendered(origin: string, text: string, ns?: string): { docs
 }
 
 // 렌더 결과 캐시. 같은 차트·값이면 결과가 같으므로 켠 렌더와 끈 렌더(tools/ci/switch.ts)가 함께 쓴다.
-// kustomize 원격 base(argocd install.yaml)를 두 번 받지 않는다. 기본 렌더 결과도 한 번만 만든다.
+// 기본 렌더 결과도 한 번만 만든다.
 const cache = new Map<string, { ok: boolean; out: string }>();
 let defaultResult: RenderResult | undefined;
 
 export function renderAll(opts: RenderOptions = {}): RenderResult {
-  const plain = !opts.rootOverlay && !opts.clusterOverlay && !opts.chartOverlay && !opts.fill && !opts.rootText;
+  const plain = !opts.rootOverlay && !opts.clusterBase && !opts.clusterOverlay && !opts.chartOverlay && !opts.fill && !opts.rootText && !opts.clusterText;
   if (plain && defaultResult) return defaultResult;
-  const res: RenderResult = { targets: [], docs: [], violations: [], skipped: [] };
+  const res: RenderResult = { targets: [], docs: [], violations: [], skipped: [], valueFiles: [] };
   const tmp = tempDir("render");
   const covered = new Set<string>();
 
@@ -485,18 +703,8 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
   };
   const fail = (origin: string, message: string) => res.violations.push({ rule: "render", where: origin, message });
 
-  // 모든 로컬 차트 렌더(Application source, 시험 values) 앞의 공통 검사. Argo CD는 대상 클러스터의 API 목록·버전을
-  // Helm에 넘기고 CI는 그것을 재현하지 않으므로 Capabilities 자체를 막는다. 별칭($c := .Capabilities)이나 index로
-  // 돌아가도 이름은 남으므로 토큰으로 찾는다. 의존 차트(charts/<dep>, charts/*.tgz)도 본다. 지금 쓰는 차트는 없다.
-  const capsOk = (where: string, chartDir: string): boolean => {
-    const caps = templateFiles(chartDir, tmp).filter((f) => /\bCapabilities\b/.test(readFileSync(f, "utf8")));
-    if (caps.length === 0) return true;
-    fail(where, `로컬 차트가 Capabilities를 쓴다(CI 렌더와 Argo CD 렌더가 달라진다): ${caps.map((f) => (f.startsWith(tmp) ? `(묶음 의존 차트) ${relative(join(tmp, "deps"), f)}` : relative(ROOT, f))).join(", ")}`);
-    return false;
-  };
-
   // Application 하나의 자기 저장소 source를 렌더한다. 렌더한 텍스트를 돌려준다(실패·외부 source면 undefined).
-  const renderSource = (app: any, cluster: string, src: any): string | undefined => {
+  const renderSource = (app: any, cluster: string, src: any, extra?: string): string | undefined => {
     const name = app.metadata?.name;
     if (!sameRepo(src.repoURL)) {
       // 외부 Helm 차트만 렌더하지 않는다(revision은 정책이 정확한 semver로 묶는다). 외부 git source는 렌더하지 않으면
@@ -511,83 +719,13 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
     if (src.ref && !src.path) return undefined; // 값 파일 참조용 source는 렌더 대상이 아니다
     const path: string = src.path;
     const where = `${name}[${cluster}]:${path}`;
-    const unknownKeys = Object.keys(src).filter((k) => !SOURCE_KEYS.has(k));
-    if (unknownKeys.length > 0) {
-      fail(where, `render.ts가 재현하지 않는 source 필드: ${unknownKeys.join(", ")}. Argo CD와 같게 렌더하도록 이 파일을 넓힌다`);
-      return undefined;
-    }
-    if (!path || !existsSync(join(ROOT, path))) {
-      fail(where, "source path가 저장소에 없다");
-      return undefined;
-    }
-    covered.add(path);
-    const ns = app.spec?.destination?.namespace;
-    // main이 아닌 revision(공유 차트 태그, 정책이 그것만 허용)은 그 태그의 트리로 렌더한다. 작업 트리로 렌더하면
-    // 태그 뒤에 바뀐 차트를 검사해 Argo CD가 실제로 쓰는 옛 차트를 놓친다.
-    let srcDir = path;
-    if (src.targetRevision !== "main") {
-      const rev = String(src.targetRevision);
-      if (!rev.startsWith("refs/tags/")) {
-        fail(where, `main이 아닌 revision은 태그의 전체 ref(refs/tags/...)여야 한다: ${rev}`);
-        return undefined;
-      }
-      try {
-        srcDir = pathAtRevision(rev.slice("refs/tags/".length), path, tmp);
-      } catch (e) {
-        fail(where, (e as Error).message);
-        return undefined;
-      }
-    }
-    const isChart = existsSync(join(srcDir.startsWith("/") ? srcDir : join(ROOT, srcDir), "Chart.yaml"));
-    if (src.helm && !isChart) {
-      fail(where, "helm 필드가 있는데 Chart.yaml이 없다");
-      return undefined;
-    }
-    let r: { ok: boolean; out: string };
-    if (isChart) {
-      // Argo CD는 대상 클러스터의 API 목록·버전을 Helm에 넘긴다. CI는 그것을 재현하지 않으므로 Capabilities 자체를 막는다.
-      // 별칭($c := .Capabilities)이나 index로 돌아가도 이름은 남으므로 토큰으로 찾는다. 의존 차트(charts/)도 본다.
-      // 지금 쓰는 차트는 없다.
-      if (!capsOk(where, srcDir)) return undefined;
-      const helm = src.helm ?? {};
-      const unknown = Object.keys(helm).filter((k) => !HELM_KEYS.has(k));
-      if (unknown.length > 0) {
-        fail(where, `render.ts가 재현하지 않는 helm 필드: ${unknown.join(", ")}`);
-        return undefined;
-      }
-      const files: string[] = [];
-      for (const f of helm.valueFiles ?? []) {
-        if (String(f).startsWith("$")) {
-          fail(where, `ref 값 파일(${f})은 렌더하지 않는다. 같은 저장소의 다른 revision 참조는 Argo CD가 거부한다`);
-          return undefined;
-        }
-        files.push(join(srcDir, f));
-      }
-      const valuesObject = filledValuesObject(srcDir, files, helm.valuesObject, opts.fill?.[path]);
-      if (valuesObject) {
-        const vfile = join(tmp, `${name}-${cluster}-values.json`);
-        writeFileSync(vfile, JSON.stringify(valuesObject));
-        files.push(vfile);
-      }
-      const release = helm.releaseName ?? name;
-      const key = JSON.stringify(["helm", srcDir, ns, release, helm.valueFiles ?? [], valuesObject ?? null]);
-      r = cache.get(key) ?? helmTemplate(release, srcDir, ns, files);
-      cache.set(key, r);
-    } else if (srcDir !== path) {
-      fail(where, "main이 아닌 revision은 공유 차트만 받는다");
-      return undefined;
-    } else if (isKustomizeDir(path)) {
-      const key = JSON.stringify(["kustomize", path]);
-      r = cache.get(key) ?? kustomizeBuild(path);
-      cache.set(key, r);
-    } else {
-      r = plainDir(path);
-    }
+    const r = renderLocalSource(ROOT, app, cluster, src, tmp, { extra, fill: opts.fill?.[path], valueFiles: res.valueFiles });
+    if (r.ok || r.why !== "absent") covered.add(path);
     if (!r.ok) {
-      fail(where, r.out.trim());
+      fail(where, r.out);
       return undefined;
     }
-    add(where, r.out, ns);
+    add(where, r.out, app.spec?.destination?.namespace);
     return r.out;
   };
 
@@ -615,7 +753,7 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
     }
     const src = roots[0].spec?.source ?? {};
     const want = `values-${cluster}.yaml`;
-    if (src.path !== "platform/root" || JSON.stringify(src.helm?.valueFiles) !== JSON.stringify([want]) || src.helm?.valuesObject) {
+    if (src.path !== "platform/root" || !rootHelmOk(cluster, src.helm)) {
       fail(rf, `root-${cluster}는 platform/root를 helm.valueFiles [${want}] 하나로만 렌더한다`);
       continue;
     }
@@ -623,7 +761,7 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
     clusterFiles.push(`platform/root/${want}`);
     // 덧씌우기는 valuesObject로 넘긴다. Argo CD와 같이 valueFiles 위에 합쳐진다(renderSource). root 파일 검사는 위에서 끝났다.
     const overlay = rootOverlayFor(opts, cluster);
-    const out = renderSource(roots[0], cluster, overlay ? { ...src, helm: { ...src.helm, valuesObject: overlay } } : src);
+    const out = renderSource(roots[0], cluster, overlay ? { ...src, helm: { ...src.helm, valuesObject: overlay } } : src, opts.clusterText?.[cluster]);
     if (out === undefined) continue;
     const attach = appsetAttach(parseAll(out));
     attachOf.set(cluster, attach);
@@ -736,7 +874,11 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
       continue;
     }
     const chart = relative(dirname(dir), dir);
-    if (!capsOk(`chart:${relative("platform", dir)}`, dir)) continue;
+    const caps = capsError(dir, tmp);
+    if (caps) {
+      fail(`chart:${relative("platform", dir)}`, caps);
+      continue;
+    }
     for (const f of ciFiles) {
       const origin = `chart:${relative("platform", dir)}/${relative(dir, f)}`;
       const files = [f];
@@ -828,22 +970,11 @@ export function renderAll(opts: RenderOptions = {}): RenderResult {
   return res;
 }
 
-// 렌더 결과를 파일로 써서 kubeconform에 넘긴다. 스키마는 커밋 SHA로 고정한 주소에서 받는다(태그·브랜치는 움직인다).
-// CRD 스키마가 없는 kind는 실패로 둔다. 빠뜨리면 CRD 오타가 초록으로 지나간다. 건너뛰는 kind는 없다.
-// 이 커밋에 .tool-versions kubectl 판의 디렉터리(v<판>-standalone-strict)가 있어야 한다. 없으면 모든 리소스가
-// 스키마를 못 찾아 실패한다. kubectl을 올릴 때 이 저장소에 그 판이 생긴 뒤의 커밋으로 함께 옮긴다.
-const K8S_SCHEMAS =
-  "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/8f3a9bddccbbf525cf0ec3580f752659011e1fa8/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json";
-// standalone 묶음에 없는 kind(CustomResourceDefinition)만 $ref를 쓰는 묶음에서 찾는다. 같은 커밋이다.
-const K8S_SCHEMAS_REFS =
-  "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/8f3a9bddccbbf525cf0ec3580f752659011e1fa8/{{.NormalizedKubernetesVersion}}/{{.ResourceKind}}{{.KindSuffix}}.json";
-const CRD_SCHEMAS =
-  "https://raw.githubusercontent.com/datreeio/CRDs-catalog/501527ab9c40c827144c8f45945b25a023e344ce/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json";
-
+// 렌더 결과를 파일로 써서 kubeconform에 넘긴다. 스키마는 저장소의 묶음(upstream.ts)만 읽는다. 주소를 넘기지 않으므로 바깥에서 받지 않는다.
+// 스키마가 없는 kind는 실패로 둔다. 빠뜨리면 CRD 오타가 초록으로 지나간다. 건너뛰는 kind는 없다.
 export function kubeconform(targets: Rendered[]): Violation[] {
   const dir = tempDir("kubeconform");
   targets.forEach((t, i) => writeFileSync(join(dir, `${String(i).padStart(3, "0")}.yaml`), t.text));
-  const cacheDir = process.env.KUBECONFORM_CACHE ?? tempDir("kubeconform-cache");
   const r = run([
     "kubeconform",
     "-strict",
@@ -852,15 +983,7 @@ export function kubeconform(targets: Rendered[]): Violation[] {
     "json",
     "-kubernetes-version",
     kubeVersion(),
-    "-cache",
-    cacheDir,
-
-    "-schema-location",
-    K8S_SCHEMAS,
-    "-schema-location",
-    CRD_SCHEMAS,
-    "-schema-location",
-    K8S_SCHEMAS_REFS,
+    ...schemaLocations().flatMap((l) => ["-schema-location", l]),
     dir,
   ]);
   const out: Violation[] = [];
@@ -874,7 +997,8 @@ export function kubeconform(targets: Rendered[]): Violation[] {
     if (res.status === "statusValid") continue;
     const idx = Number(String(res.filename).match(/(\d+)\.yaml$/)?.[1]);
     const origin = targets[idx]?.origin ?? res.filename;
-    out.push({ rule: "kubeconform", where: `${origin} ${res.kind}/${res.name}`, message: `${res.status}: ${res.msg}` });
+    const hint = String(res.msg).startsWith("could not find schema") ? ` (새 kind·apiVersion이면 ${UPSTREAM_UPDATE}로 묶음에 더한다)` : "";
+    out.push({ rule: "kubeconform", where: `${origin} ${res.kind}/${res.name}`, message: `${res.status}: ${res.msg}${hint}` });
   }
   const summary = report.summary ?? {};
   console.log(`kubeconform: valid ${summary.valid ?? 0}, invalid ${summary.invalid ?? 0}, errors ${summary.errors ?? 0}, skipped ${summary.skipped ?? 0}`);

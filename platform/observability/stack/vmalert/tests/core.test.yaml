@@ -88,6 +88,7 @@ tests:
               instance: host
             exp_annotations:
               summary: 노드 host 메모리 사용률이 15분 넘게 90%를 넘는다(MemAvailable 기준)
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/node-memory.md
 
   - name: NodeFilesystemAlmostFull은 읽기 전용과 tmpfs를 빼고 본다
     interval: 1m
@@ -122,6 +123,7 @@ tests:
               fstype: ext4
             exp_annotations:
               summary: host / 여유가 10% 아래다
+              runbook: https://github.com/ukyi-app/homelab/blob/main/docs/runbooks-public/disk.md
 
   - name: NodeSystemdUnitFailed
     interval: 1m
@@ -194,6 +196,8 @@ tests:
         values: "1x15"
       - series: 'up{job="kubelet-cadvisor", instance="host"}'
         values: "1x15"
+      - series: 'up{job="kubelet", instance="host"}'
+        values: "1x15"
       - series: 'up{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot"}'
         values: "1x15"
       - series: 'up{job="cnpg", cluster="pg", instance="pg-1", namespace="database"}'
@@ -242,6 +246,8 @@ tests:
         values: "1x15"
       - series: 'up{job="kubelet-cadvisor", instance="host"}'
         values: "1x15"
+      - series: 'up{job="kubelet", instance="host"}'
+        values: "1x15"
       - series: 'up{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot"}'
         values: "1x15"
       - series: 'up{job="cnpg", cluster="pg", instance="pg-1", namespace="database"}'
@@ -286,6 +292,8 @@ tests:
       - series: 'up{job="cert-manager", instance="cert-manager"}'
         values: "1x30"
       - series: 'up{job="kubelet-cadvisor", instance="host"}'
+        values: "1x30"
+      - series: 'up{job="kubelet", instance="host"}'
         values: "1x30"
       - series: 'up{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot"}'
         values: "1x30"
@@ -335,6 +343,8 @@ tests:
       - series: 'up{job="cert-manager", instance="cert-manager"}'
         values: "1x30"
       - series: 'up{job="kubelet-cadvisor", instance="host"}'
+        values: "1x30"
+      - series: 'up{job="kubelet", instance="host"}'
         values: "1x30"
       - series: 'up{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot"}'
         values: "1x30"

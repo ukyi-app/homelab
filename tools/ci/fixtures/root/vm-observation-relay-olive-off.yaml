@@ -1,0 +1,8 @@
+# expect: fail
+# cluster: vm
+# match: cluster.olive.observationRelay는 cluster.olive.enabled가 true일 때만 켠다
+# off: enabled
+# 올리브가 꺼진 클러스터에서 켜면 olive Application이 없어 아무것도 생기지 않는데 값은 켬으로 남는다.
+cluster:
+  olive:
+    observationRelay: true

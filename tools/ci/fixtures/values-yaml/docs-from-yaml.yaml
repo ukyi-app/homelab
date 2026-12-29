@@ -1,0 +1,8 @@
+# reads: fromYaml
+# differs: 문서 전체
+# .Files.Get | fromYaml은 첫 문서만 읽는다. 둘째 문서는 차트에 닿지 않는데 CI는 읽는다.
+environments:
+  vm: vm
+---
+environments:
+  prod: prod

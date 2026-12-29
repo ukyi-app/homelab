@@ -12,3 +12,5 @@ patch:
           volumeMounts:
             - {name: agent-bin, mountPath: /opt/olive-agent, readOnly: true}
             - {name: agent-link, mountPath: /run/olive/agent, readOnly: true}
+            - {name: role-shm, mountPath: /dev/shm, readOnly: true}
+            - {name: role-mqueue, mountPath: /dev/mqueue, readOnly: true}

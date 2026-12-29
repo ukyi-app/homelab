@@ -1,0 +1,5 @@
+# match: OliveRoleSlotStuck가 읽는 olive_supervisor_role_held_seconds는 자리마다 target을 =로 맞춰야 한다
+# 라벨을 빼면 세 역할의 나이가 섞여, 기한이 더 긴 작성의 정상 실행에 다른 역할의 묶임이 운다.
+replace:
+  - from: 'olive_supervisor_role_held_seconds{target="pr_review"}[5m]'
+    to: 'olive_supervisor_role_held_seconds[5m]'

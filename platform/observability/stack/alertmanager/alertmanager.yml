@@ -23,6 +23,17 @@ route:
         # 함정: 정지가 5일을 넘기면 5일마다 한 번, Alertmanager 파드가 바뀌면(기록이 emptyDir) 한 번 더 온다.
         - matchers: ['alertname="OliveStopEngaged"']
           repeat_interval: 120h
+        # 멈춤 하나에 글 하나다. 고친 뒤에도 정상 턴이 올 때까지 우는 경보라, 되풀이하면 이미 본 멈춤이 새 멈춤처럼 읽힌다. 위 함정이 여기에도 맞다.
+        - matchers: ['alertname="OliveSessionStalled"']
+          repeat_interval: 120h
+        # 급하지 않고, 고치는 길이 olive 이미지를 새로 내는 것이라 며칠 갈 수 있다. 위 함정이 여기에도 맞다.
+        - matchers: ['alertname="OliveModelCheckUnknown"']
+          repeat_interval: 120h
+        # 계정의 상태(vmalert/rules/olive-account.yaml)는 며칠 이어질 수 있어 걸릴 때와 풀릴 때만 알린다. 위 함정이 여기에도 맞다.
+        # 계정과 역할로도 묶는다. 경보 이름으로만 묶으면 둘째 계정이 잠길 때 첫 계정의 글이 함께 또 온다.
+        - matchers: ['alertname=~"OliveAccount.+"']
+          group_by: ["alertname", "account", "role"]
+          repeat_interval: 120h
     # 봇(설계 C.8, T16b). 두 route는 함께 둔다. continue: true는 다음 형제 route를 계속 검사하게 할 뿐,
     # 일치한 자식이 있으면 부모 receiver(telegram)로는 보내지 않는다. Telegram 형제 route가 없으면 warning·critical이
     # 봇에만 가고, 봇이 멈추면 아무 데도 안 온다(D-10). tools/ci/alerting.ts가 route 결과를 시험한다.
@@ -31,11 +42,22 @@ route:
       continue: true
     - matchers: ['severity=~"warning|critical"']
       receiver: telegram
+      routes:
+        # 잃은 말 한 건은 24시간 동안 운다(vmalert/rules/bot.yaml의 front-words). 기본 간격이면 같은 한 건이 여섯 번쯤 온다.
+        # 함정: 24시간 이상으로 늘리지 않는다. 한 건이 빠질 때 다른 한 건이 들어오면 건수가 같아 새 글이 없고, 그 한 건은 다음 되풀이에만 실린다.
+        - matchers: ['alertname=~"HomelabBotFrontWords(Unanswered|Uncounted)"']
+          repeat_interval: 12h
+        # 봇이 접수하다 실패한 말(vmalert/rules/bot.yaml의 HomelabBotFrontWordDropped). 그 경보는 3시간 동안 더 없으면 풀릴 뿐 그 말을 받은 것이 아니라서 해소 글을 보내지 않는다.
+        # 2분: 1분 사이에 잃은 여러 말이 글 하나로 온다. 기본 30초면 첫 말의 글이 먼저 나가고 나머지가 5분 뒤에 또 온다.
+        - matchers: ['alertname="HomelabBotFrontWordDropped"']
+          receiver: telegram-no-resolved
+          group_wait: 2m
 
 receivers:
   - name: telegram
     telegram_configs:
-      - bot_token_file: /etc/alertmanager/secrets/telegram/token
+      - &telegram
+        bot_token_file: /etc/alertmanager/secrets/telegram/token
         # 0.34.1부터 있다(notify/telegram/config.go). chat ID를 공개 저장소에 두지 않으려고 파일로 읽는다.
         chat_id_file: /etc/alertmanager/secrets/telegram/chat_id
         parse_mode: HTML
@@ -61,6 +83,11 @@ receivers:
           {{- end }}
           {{- end }}
           {{- end }}
+  # telegram과 같고 해소 글만 보내지 않는다.
+  - name: telegram-no-resolved
+    telegram_configs:
+      - <<: *telegram
+        send_resolved: false
   - name: bot
     webhook_configs:
       # 봇 경보 수신(봇 저장소 src/http.ts, POST /alerts만 받음). Service는 bot-slot이 만든다

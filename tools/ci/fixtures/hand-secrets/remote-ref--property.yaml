@@ -1,0 +1,19 @@
+# 음성: remoteRef.property처럼 값의 일부를 고르는 필드는 내보내기 값 그대로와 다르다.
+docs:
+  - apiVersion: external-secrets.io/v1
+    kind: ClusterSecretStore
+    metadata: { name: infisical-platform }
+    spec: { provider: { infisical: { secretsScope: { secretsPath: /platform } } } }
+  - apiVersion: external-secrets.io/v1
+    kind: ClusterSecretStore
+    metadata: { name: infisical-apps }
+    spec: { provider: { infisical: { secretsScope: { secretsPath: /apps } } } }
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata: { name: fx-app, namespace: app-fx }
+    spec:
+      secretStoreRef: { kind: ClusterSecretStore, name: infisical-apps }
+      target: { name: fx-app, template: { engineVersion: v2, mergePolicy: Merge } }
+      data:
+        - { secretKey: password, remoteRef: { key: fx/postgres/PASSWORD, property: inner } }
+expect: { rule: remote-ref, where: app-fx/fx-app, match: "remoteRef.key 하나만" }

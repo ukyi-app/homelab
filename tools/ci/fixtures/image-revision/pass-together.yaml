@@ -1,0 +1,28 @@
+# 대조군: 이미지와 판을 함께 바꾼다. 시험 클러스터의 덮어쓰기도 같은 판으로 덮인다.
+want: []
+before:
+  chart:
+    session:
+      profileRevision: session-a
+      body:
+        image:
+          digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  vm:
+    cluster:
+      olive:
+        imageDigests:
+          olive: ""
+          body: ""
+after:
+  chart:
+    session:
+      profileRevision: session-b
+      body:
+        image:
+          digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
+  vm:
+    cluster:
+      olive:
+        imageDigests:
+          olive: sha256:4444444444444444444444444444444444444444444444444444444444444444
+          body: sha256:3333333333333333333333333333333333333333333333333333333333333333

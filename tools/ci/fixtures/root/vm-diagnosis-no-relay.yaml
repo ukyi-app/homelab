@@ -1,0 +1,8 @@
+# expect: fail
+# cluster: vm
+# match: cluster.olive.diagnosis는 cluster.olive.enabled·observationRelay가 true이고
+# 관측 중계 없이 켜면 역할 프로그램이 클러스터를 하나도 보지 못한 채 모델만 부른다.
+cluster:
+  olive:
+    observationRelay: false
+    diagnosis: true

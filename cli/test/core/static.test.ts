@@ -56,7 +56,7 @@ export function importsOf(text: string): string[] {
   return transpiler.scanImports(text).map((i) => i.path);
 }
 
-// node:fs를 import해도 되는 파일과 그 이름. 파일을 바꾸는 곳은 둘뿐이다: temp.ts(임시 폴더)와
+// node:fs를 import해도 되는 파일과 그 이름. 파일을 바꾸는 곳은 둘뿐이다: temp.ts(임시 폴더, 잠금 파일)와
 // infisical-backup.ts(Infisical 로컬 백업 폴더 잠금·비우기). 나머지는 읽기만.
 const FS_WRITERS = new Set(["core/temp.ts", "core/infisical-backup.ts"]);
 const FS_IMPORTERS: Record<string, Set<string> | "any"> = {
@@ -66,8 +66,8 @@ const FS_IMPORTERS: Record<string, Set<string> | "any"> = {
   "core/github.ts": new Set(["existsSync", "readFileSync", "realpathSync"]),
   "core/tools.ts": new Set(["realpathSync"]),
   "core/input.ts": new Set(["readFileSync", "readSync"]),
-  // 노드 정지 확인: /etc/machine-id와 파드 cgroup의 cgroup.events(sudo 없이 읽기).
-  "core/node.ts": new Set(["readFileSync", "statSync"]),
+  // 노드 정지 확인: /etc/machine-id, 파드 cgroup 폴더 목록과 cgroup.events(sudo 없이 읽기).
+  "core/node.ts": new Set(["readFileSync", "readdirSync", "statSync"]),
   "main.ts": new Set(["readSync"]),
 };
 // 어디서도 import하지 않는 모듈(프로세스·네트워크·Bun 내장 API. 실행은 exec.ts의 전역 Bun.spawnSync 하나로만).
@@ -243,6 +243,9 @@ describe("소스 규칙", () => {
 
   test("exec 생성·문맥 조립·비밀번호 생성·쓰기 문맥 내부는 정해진 core 파일만", () => {
     expect(offenders(/\b(makeExec|makePipe|makeForward|makeTerminalLogin)\b/, ["core/exec.ts", "core/runtime.ts"])).toEqual([]);
+    expect(offenders(/\bmakeTokenClaude\b/, ["core/exec.ts", "core/olive-token.ts"])).toEqual([]);
+    // 제품이 잠금의 자리를 바꾸면 두 창이 서로 다른 파일을 잠근다.
+    expect(offenders(/\bsetLockDirForTests\b/, ["core/temp.ts"])).toEqual([]);
     expect(offenders(/\bmakeRuntime\b/, ["core/runtime.ts", "main.ts"])).toEqual([]);
     expect(offenders(/\bnewPassword\b/, ["core/secret.ts", "core/runtime.ts"])).toEqual([]);
     expect(offenders(/\b(writeExecOf|registerWriteExec)\b/, ["core/runtime-internal.ts", "core/runtime.ts", "core/pr.ts"])).toEqual([]);
@@ -259,9 +262,10 @@ describe("소스 규칙", () => {
     expect(offenders(/["'`]scale["'`]/, ["core/olive.ts"])).toEqual([]);
     // k3s 런처는 crictl을 부르기 전에 호스트의 도구·링크를 바꿀 수 있다(core/node.ts 머리 주석). 읽기 경로가 확인되기 전까지 없다.
     expect(offenders(/["'`](sudo|crictl)["'`]|\/usr\/local\/bin\/(k3s|crictl)/, [])).toEqual([]);
-    // 노드 경로 뿌리를 바꾸는 인자는 시험만 준다(runtime.ts는 기본값으로 부른다).
+    // 노드 경로 뿌리를 바꾸는 인자는 시험만 준다(core는 기본값으로 부른다).
     expect(body(join(SRC, "core", "runtime.ts"))).toContain("nodeRead(readExec)");
-    expect(body(join(SRC, "core", "runtime.ts"))).not.toMatch(/nodeRead\([^)]*,/);
+    expect(body(join(SRC, "core", "olive-admin.ts"))).toContain("nodeRead(readAt)");
+    expect(offenders(/\bnodeRead\([^)]*,/, ["core/node.ts"])).toEqual([]);
   });
 
   test("정적: 명령 파일이 이 어댑터를 문맥으로만 쓰고 외부 명령을 직접 부르지 못한다", () => {
