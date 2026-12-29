@@ -335,7 +335,7 @@ cluster:
     memoKeep: "on"
     memoSearch: true
     memoBodyTools: true
-    memoRecallBodyTools: true
+    memoRecallBodyTools: false
     knowledgeSearch: false
     knowledgeBodyTools: false
     rememberBodyTools: false
