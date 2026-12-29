@@ -67,7 +67,8 @@ function reportedSupervisor(admin: OliveAdminWrite, context: string): Supervisor
   const target = supervisorTarget(context, r.pod);
   if (r.state === "exit") return { ...exited(r), target };
   const s = r.status;
-  return { line: `감독: ${s.alive ? "살아 있음" : "응답했지만 살아 있지 않음"}, 대기 ${s.queued}, 실행 ${s.running}, 자동 진단 ${s.diagnosis === "active" ? "켜짐" : "멈춤"}, 정지 ${s.stop}(세대 ${s.stopGeneration}), 접수 ${s.intakeOpen ? "열림" : "닫힘"}`, status: "ok", target };
+  // diagnosis는 감독이 자동 진단을 잠시 멈췄는지만 말한다. 자동 진단을 쓰는 설정인지는 봇이 정하므로(bot auto-diagnosis) "켜짐"으로 내지 않는다.
+  return { line: `감독: ${s.alive ? "살아 있음" : "응답했지만 살아 있지 않음"}, 대기 ${s.queued}, 실행 ${s.running}, 자동 진단 잠시 멈춤 ${s.diagnosis === "active" ? "없음" : "있음"}, 정지 ${s.stop}(세대 ${s.stopGeneration}), 접수 ${s.intakeOpen ? "열림" : "닫힘"}`, status: "ok", target };
 }
 
 const FRONT_WHY: Record<Extract<BotFrontStop, { state: "unreached" }>["why"], string> = {
