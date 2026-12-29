@@ -363,6 +363,19 @@ EOF
 5. 부팅 때 규칙이 못 올라와도 k3s는 뜬다(fail-open, 유닛에 `Requires`를 두지 않음). 그때는 NetworkPolicy만 남은 이전 상태이고 `verify`가 커널 표로 잡는다. k3s만 다시 시작해도 규칙은 되살아나지 않는다. `--egress`를 다시 실행한다.
 6. 규칙을 켜기 전에 맺힌 연결은 `established`로 계속 통과한다. 그래서 적용 뒤 확인에서 cloudflared와 Tailscale 프록시를 다시 띄운다.
 
+**`NetworkPolicyEnforcerMissing` 경보가 울면.** k3s 안에서 NetworkPolicy를 거는 부분(kube-router)이 뜨지 않았거나 멈췄다. 고칠 때까지 믿을 수 있는 것은 이 절의 노드 규칙뿐이다. 파드끼리의 연결과 공개 443은 정책이 막지 않는다고 본다. 까닭은 k3s의 로그에만 남는다.
+
+```bash
+sudo journalctl -u k3s -b --no-pager -g 'network policy controller' | tail -n 20
+sudo journalctl -u k3s -b --no-pager -g 'aborting sync|failed to create ipset handler' | tail -n 20
+```
+
+- **`Skipping network policy controller start, ipset …` 줄이 마지막이다:** `ipset`을 쓰지 못해 시작하지 않았다. 그 줄 끝의 까닭을 고치고 `sudo systemctl restart k3s`를 한다.
+- **그 줄이 없다:** 떠 있다가 멈췄다. 둘째 명령의 오류를 본 뒤 k3s를 다시 시작한다.
+- **고쳐졌는지:** 첫 명령에 `Starting network policy controller version` 줄이 새로 나오고, 10분 안에 경보가 풀린다.
+
+이 경보가 알리지 못하는 것이 둘 있다. 규칙을 맞추다 중간에 실패한 것도 횟수에 들어, 매번 실패하면 울지 않는다(둘째 명령에 `Aborting sync`가 되풀이된다). 그리고 바로 울지 않는다. 노드가 새로 켜진 뒤에는 10분, 돌다가 멈추면 25분 남짓이 지나야 운다.
+
 ## 2. Argo CD 설치와 root
 
 순서는 설계 C.3.3 그대로다: Argo CD 설치 → (T09 이후) 손으로 넣는 Secret → root apply. root가 먼저 생기면 자동 동기화가 Secret 없이 시작해 Store와 뒤 Application이 오류 상태로 들어간다.
