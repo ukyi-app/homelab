@@ -318,7 +318,7 @@ cluster:
     observationRelay: true
     diagnosis: true
     author: true
-    authorBodyTools: false
+    authorBodyTools: true
     authorCardPaths: false
     reviewer: true
     reviewerAssign: false
