@@ -369,14 +369,14 @@ EOF
 
 ```bash
 sudo journalctl -u k3s -b --no-pager -g 'network policy controller' | tail -n 20
-sudo journalctl -u k3s -b --no-pager -g 'aborting sync|failed to create ipset handler' | tail -n 20
+sudo journalctl -u k3s -b --no-pager -g 'full sync of network policies failed|failed to create ipset handler' | tail -n 20
 ```
 
 - **`Skipping network policy controller start, ipset …` 줄이 마지막이다:** `ipset`을 쓰지 못해 시작하지 않았다. 그 줄 끝의 까닭을 고치고 `sudo systemctl restart k3s`를 한다.
 - **그 줄이 없다:** 떠 있다가 멈췄다. 둘째 명령의 오류를 본 뒤 k3s를 다시 시작한다.
 - **고쳐졌는지:** 첫 명령에 `Starting network policy controller version` 줄이 새로 나오고, 10분 안에 경보가 풀린다.
 
-이 경보가 알리지 못하는 것이 둘 있다. 규칙을 맞추다 중간에 실패한 것도 횟수에 들어, 매번 실패하면 울지 않는다(둘째 명령에 `Aborting sync`가 되풀이된다). 그리고 바로 울지 않는다. 노드가 새로 켜진 뒤에는 10분, 돌다가 멈추면 25분 남짓이 지나야 운다.
+이 경보가 알리지 못하는 것이 둘 있다. 규칙을 맞추다 중간에 실패한 것도 횟수에 들어, 매번 실패하면 울지 않는다(둘째 명령에 `full sync of network policies failed`가 되풀이된다). 그리고 바로 울지 않는다. 노드가 새로 켜진 뒤에는 10분, 돌다가 멈추면 25분 남짓이 지나야 운다.
 
 ## 2. Argo CD 설치와 root
 
