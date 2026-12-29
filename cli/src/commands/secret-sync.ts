@@ -5,20 +5,9 @@
 // resourceVersion과 같고 rollout이 끝났는지(core restartForSecrets). 값이 그대로면 다시 실행해도 재시작하지 않는다.
 import { defineCommand, type Observation, type ReadCtx, type Step } from "../core/command";
 import { APP_NAME } from "../core/names";
-import { parseYaml } from "../core/values";
+import { parseYaml, sameJson } from "../core/values";
 
 const same = (detail: string, extra: Partial<Observation> = {}): Observation => ({ state: "same", action: "none", detail, ...extra });
-
-// JSON 값의 구조 비교(키 순서 무시). Argo CD는 source를 reflect.DeepEqual로 비교한다. valuesObject는 API 서버가 키를
-// 정렬해 저장하므로 바이트 비교와 구조 비교가 같은 답을 낸다.
-function sameJson(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => sameJson(x, b[i]));
-  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
-  const ka = Object.keys(a).sort();
-  const kb = Object.keys(b).sort();
-  return ka.length === kb.length && ka.every((k, i) => k === kb[i] && sameJson((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
-}
 
 export default defineCommand({
   path: ["secret", "sync"],

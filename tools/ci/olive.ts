@@ -3,8 +3,8 @@
 // CLI가 내리고 올리는 대상이 이 목록과 어긋나면 정지가 덮지 못하는 파드가 생긴다. 규칙 이름은 OLIVE_RULES, 각 함수 머리 주석이 이유다.
 // 구성 요소를 root에서 꺼 둬도 돈다. 차트의 ci/*.yaml 렌더, 지금 root와 대상 차트를 켠 root의 실제 Application 값 렌더,
 // 호스트가 설치하는 매니페스트(host/k3s-manifests)를 함께 본다.
-// CLI의 올리브 명령(cli/src/commands/olive-*.ts)이 쓰는 대상은 이 검사가 대조하지 않는다. 그 명령은 대상을 이 파일에서 읽어야 하고,
-// 손으로 적은 목록을 두면 이 검사가 그 목록을 보지 못한다.
+// CLI의 올리브 명령(cli/src/commands/olive-*.ts)이 쓰는 대상은 이 검사가 대조하지 않는다(켜기가 건너뛰는 대상만 checkStartSkips가 본다).
+// 그 명령은 대상을 이 파일에서 읽어야 하고, 손으로 적은 목록을 두면 이 검사가 그 목록을 보지 못한다.
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix, relative, resolve } from "node:path";
@@ -14,6 +14,7 @@ import { AUTHOR_ALLOW, OBSERVATION, WORKLOAD_KINDS, checkOliveAuthorPod, checkRe
 import { type RenderOptions, type RootOverlay, clusterRestore, fillEmpty, filledValuesObject, helmTemplate, listShapeErrors, listedArgoApps, loadValues, mergeValues, parseRendered, readValues, renderAll } from "./render";
 import { balance } from "./parallel";
 import { FRONT_RAW_ENV_CM } from "./volume";
+import { canBeOff } from "../../cli/src/core/olive-targets";
 
 export const OLIVE_TARGETS_FILE = "platform/olive/targets.yaml";
 const OLIVE_CHART = "platform/olive";
@@ -1306,7 +1307,20 @@ function checkIgnoreDifferences(targets: Target[], deployed: Record<string, Doc[
 // olive targets 단계. 규칙 검사에 더해 값 파일의 복구 스위치가 올리브 Application까지 전달됐는지 본다.
 // 배선 검사는 저장소의 값 파일을 읽으므로 fixture·합성 사례가 쓰는 oliveChecks(allChecks)에는 넣지 않는다.
 export function checkOliveTargets(input: OliveInput): Violation[] {
-  return [...oliveChecks(input), ...checkKeySwitchWiring(input.keySwitch, restoreOffClusters()), ...checkClusterEnable(input.deployed[REAL] ?? [], targetList(input.targets), clusterNames()), ...checkAccountRevision(input.deployed[REAL] ?? [], clusterNames()), ...checkOlivePki(input), ...checkTestValueFiles(), ...checkFrontDoorDefault(), ...checkFrontDoorRoot()];
+  return [...oliveChecks(input), ...checkKeySwitchWiring(input.keySwitch, restoreOffClusters()), ...checkClusterEnable(input.deployed[REAL] ?? [], targetList(input.targets), clusterNames()), ...checkAccountRevision(input.deployed[REAL] ?? [], clusterNames()), ...checkOlivePki(input), ...checkTestValueFiles(), ...checkFrontDoorDefault(), ...checkFrontDoorRoot(), ...checkStartSkips(targetList(input.targets), input.deployed)];
+}
+
+// CLI의 켜기(homelab olive start)가 이 클러스터에 없으면 건너뛰는 대상(cli/src/core/olive-targets.ts canBeOff)과 실제 클러스터 값의 대조.
+// 제 스위치가 있는 대상(세션, 작성, 리뷰)과 지금 어느 클러스터가 끈 대상은 건너뛸 수 있어야 한다. 아니면 그 클러스터에서 비상 정지를 푼 뒤 켜기가
+// 통째로 막힌다. 반대쪽(감독과 진단은 건너뛰지 않음)은 cli/test/core/olive-targets.test.ts가 본다: 모든 클러스터가 켰다는 것만으로는 늘 있어야 하는지 알 수 없다.
+function checkStartSkips(targets: Target[], deployed: Record<string, Doc[]>): Violation[] {
+  const values = clusterNames().map((c) => [c, clusterValues(c, deployed, REAL)] as const);
+  return targets.filter((t) => t.declaredBy === OLIVE_CHART).flatMap((t) => {
+    const off = values.filter(([, get]) => get !== undefined && targetOff(t, get)).map(([c]) => c);
+    if (t.kind !== SESSION_KIND && switchOf(t) === undefined && off.length === 0) return [];
+    if (canBeOff({ kind: t.kind, declaredBy: t.declaredBy, role: isString(t.role) ? t.role : undefined })) return [];
+    return [{ rule: "olive-targets", where: `cli/src/core/olive-targets.ts canBeOff(${t.id})`, message: `클러스터 값으로 켜고 끄는 대상${off.length > 0 ? `(끈 클러스터: ${off.join(", ")})` : ""}인데 CLI의 켜기가 건너뛰지 않는다. 끈 클러스터에서 homelab olive start가 아무것도 켜지 못한다` }];
+  });
 }
 
 // 자격 판(D-282). 감독 env OLIVE_ACCOUNT_REVISION은 클러스터마다 그 Infisical 환경의 토큰을 가리키므로 값은 클러스터 값

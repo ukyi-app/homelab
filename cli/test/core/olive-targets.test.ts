@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { oliveTargets, parseOliveTargets } from "../../src/core/olive-targets";
+import { canBeOff, oliveTargets, parseOliveTargets } from "../../src/core/olive-targets";
 
 const FILE = join(import.meta.dir, "..", "..", "..", "platform", "olive", "targets.yaml");
 const good = { id: "a", kind: "executor", namespace: "ns-a", deployment: "dep", declaredBy: "", stop: true, start: false };
@@ -31,6 +31,21 @@ describe("올리브 대상 목록", () => {
       { targets: [{ ...good, role: "isolated_reader" }] },
     ];
     for (const raw of bad) expect(() => parseOliveTargets(raw)).toThrow("올리브 대상");
+  });
+
+  test("켜고 끌 수 있는 대상은 세션과 진단이 아닌 실행기다. 감독과 진단은 늘 있어야 한다", () => {
+    const always = oliveTargets().filter((t) => t.declaredBy === "platform/olive" && !canBeOff(t));
+    expect(always.map((t) => t.id).sort()).toEqual(["diagnosis", "supervisor"]);
+    const rows: [string, string | undefined, string, boolean][] = [
+      ["supervisor", undefined, "platform/olive", false],
+      ["executor", "diagnosis", "platform/olive", false],
+      ["session", undefined, "platform/olive", true],
+      ["executor", "isolated_reader", "platform/olive", true],
+      ["executor", "code_author", "platform/olive", true],
+      ["executor", "pr_review", "platform/olive", true],
+      ["writer", undefined, "platform/sandbox", false],
+    ];
+    for (const [kind, role, declaredBy, off] of rows) expect([kind, role, canBeOff({ kind, role, declaredBy })]).toEqual([kind, role, off]);
   });
 
   test("허용 역할 목록(roles)은 길이를 막지 않고 배정 역할(role)은 그 안의 값 하나로 들고 있다", () => {
