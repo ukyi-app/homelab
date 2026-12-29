@@ -17,6 +17,8 @@ const TARGETS = [
   { id: "diagnosis", ns: "olive-diagnosis", dep: "executor" },
   { id: "reader", ns: "olive-reader", dep: "executor" },
   { id: "session", ns: "olive-session", dep: "session" },
+  { id: "author", ns: "olive-author", dep: "executor" },
+  { id: "reviewer", ns: "olive-reviewer", dep: "executor" },
   { id: "writer", ns: "sandbox", dep: "worker-task" },
 ];
 const NAMESPACES = TARGETS.map((t) => t.ns);
@@ -40,7 +42,7 @@ const lockDoc = (ns: string) =>
 // 작성 작업자는 올리브 차트가 아니라 platform/sandbox가 선언해 파드 라벨이 다르다.
 const podLabels = (t: (typeof TARGETS)[number]): Record<string, string> => (t.id === "writer" ? { app: "worker-task" } : { "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": t.id });
 const deploymentSelector = (t: (typeof TARGETS)[number]) => Object.entries(podLabels(t)).map(([k, v]) => `${k}=${v}`).sort().join(",");
-const OLIVE_CHART_TARGETS = new Set(["supervisor", "diagnosis", "reader"]);
+const OLIVE_CHART_TARGETS = new Set(["supervisor", "diagnosis", "reader", "author", "reviewer"]);
 const ADMIN_SELECTOR = "app.kubernetes.io/name=olive,app.kubernetes.io/component=supervisor,homelab.ukyi.app/olive-target=supervisor";
 // status --apply는 시작에 한 번 읽은 문맥을 대상별 읽기와 감독 호출(파드 찾기·소유 대조·exec)에 모두 --context로 넘긴다. plan의 읽기는 기본 문맥이다.
 const CTX = "homelab";
@@ -219,7 +221,7 @@ describe("stop status", () => {
     const r = await runCli(["olive", "stop", "status", "--verbose", "--json"], world({ locks: heldLocks(), replicas: zeroed() }));
     expect(r.code).toBe(0);
     expectPlanReadOnly(r);
-    expect(r.json.body).toContain("정지 중: 자물쇠 5/5곳 걸림");
+    expect(r.json.body).toContain("정지 중: 자물쇠 7/7곳 걸림");
     expect(r.json.body).toContain("supervisor olive-control/supervisor: replicas 0, 자물쇠 걸림, 실행 파드 0개");
     expect(r.json.body).toContain(INTAKE_HINT);
     const bad = await runCli(["olive", "stop", "status", "--json"], world({ locks: { ...heldLocks(), sandbox: [denied] }, replicas: zeroed() }));
@@ -233,11 +235,11 @@ describe("stop status", () => {
       const r = await runCli(["olive", ...args, "--json"], world({ locks, replicas: zeroed() }));
       expect([args, r.code]).toEqual([args, 1]);
       const text = `${r.json.error.message}\n${r.json.body}`;
-      expect([args, text.includes("0/5곳 걸림")]).toEqual([args, false]);
-      expect([args, text.includes("자물쇠 상태 미상 5곳")]).toEqual([args, true]);
+      expect([args, text.includes("0/7곳 걸림")]).toEqual([args, false]);
+      expect([args, text.includes("자물쇠 상태 미상 7곳")]).toEqual([args, true]);
     }
     const some = await runCli(["olive", "stop", "status", "--json"], world({ locks: { ...heldLocks(), sandbox: [denied] }, replicas: zeroed() }));
-    expect(some.json.error.message).toContain("자물쇠 읽은 4곳 중 4곳 걸림, 미상 1곳");
+    expect(some.json.error.message).toContain("자물쇠 읽은 6곳 중 6곳 걸림, 미상 1곳");
   }, 30_000);
 });
 
@@ -292,7 +294,7 @@ describe("stop verify", () => {
     expect(locked.json.body).toContain("이 가운데 reader는 자물쇠가 새 파드만 막고 있다");
   });
 
-  test("다섯 네임스페이스가 전부 없으면 정지됨이 아니고 1이다", async () => {
+  test("대상 네임스페이스가 전부 없으면 정지됨이 아니고 1이다", async () => {
     const verify = await runCli(["olive", "stop", "verify", "--json"], world({ noNs: NAMESPACES }));
     expect(verify.code).toBe(1);
     expect(verify.json.error.message).toContain("확인할 네임스페이스가 하나도 없다");
@@ -468,7 +470,7 @@ describe("status", () => {
     const kubectl = r.calls.filter((c) => c.argv[0] === "kubectl");
     expect(kubectl.filter((c) => line(c) === CURRENT.join(" ")).length).toBe(1);
     expect(kubectl.filter((c) => line(c) !== CURRENT.join(" ") && c.argv[1] !== PIN).map(line)).toEqual([]);
-    expect(r.json.body.split("\n")[0]).toStartWith("정지 아님: 자물쇠 0/5곳 걸림");
+    expect(r.json.body.split("\n")[0]).toStartWith("정지 아님: 자물쇠 0/7곳 걸림");
     expect(r.json.body.split("\n")[1]).toBe(TARGET);
   });
 
@@ -491,7 +493,7 @@ describe("status", () => {
   test("status: 기본 출력에 관측한 replicas를 넣고 없는 대상과 미상을 구별한다", async () => {
     const seen = await runCli(["olive", "status", "--json"], world({ replicas: { ...zeroed(), supervisor: [depDoc(TARGETS[0], 1)] }, noNs: ["olive-session"], noDep: ["reader"] }));
     expect(seen.code).toBe(0);
-    expect(seen.json.body).toContain("replicas: supervisor 1, diagnosis 0, reader 없음, session 없음, writer 0");
+    expect(seen.json.body).toContain("replicas: supervisor 1, diagnosis 0, reader 없음, session 없음, author 0, reviewer 0, writer 0");
     const unread = await runCli(["olive", "status", "--json"], world({ replicas: { ...zeroed(), diagnosis: [denied] } }));
     expect(unread.code).toBe(1);
     expect(unread.json.body).toContain("diagnosis 미상");
@@ -514,7 +516,7 @@ describe("status", () => {
   test("일부만 읽으면 읽은 수와 미상 수를 가른다", async () => {
     const r = await runCli(["olive", "status", "--json"], world({ replicas: zeroed(), pods: { sandbox: [denied] } }));
     expect(r.code).toBe(1);
-    expect(r.json.error.message).toContain("읽은 대상 4곳의 실행 파드 0개");
+    expect(r.json.error.message).toContain("읽은 대상 6곳의 실행 파드 0개");
     expect(r.json.error.message).toContain("읽지 못한 대상 1곳");
   });
 
@@ -553,7 +555,7 @@ describe("status", () => {
       const r = await runCli(["olive", "status", "--apply", "--json"], world(withFront(front)));
       expect([name, r.code]).toEqual([name, 0]);
       expect([name, frontLine(r)]).toEqual([name, want]);
-      expect([name, r.json.body.split("\n")[0]]).toEqual([name, expect.stringMatching(/^정지 아님: 자물쇠 0\/5곳 걸림/)]);
+      expect([name, r.json.body.split("\n")[0]]).toEqual([name, expect.stringMatching(/^정지 아님: 자물쇠 0\/7곳 걸림/)]);
       expect([name, execCalls(r).map((c) => c.argv)]).toEqual([name, [applyExec, frontExecAt(PIN)]]);
     }
   }, 30_000);
@@ -561,7 +563,7 @@ describe("status", () => {
   test("status --apply: 접수 줄은 정지 판정(자물쇠·파드)과 섞지 않는다", async () => {
     const r = await runCli(["olive", "status", "--apply", "--json"], world({ ...withFront(ledger({ state: "absent" }), supervisor({ stdout: report })), locks: heldLocks() }));
     expect(r.code).toBe(0);
-    expect(r.json.body.split("\n")[0]).toStartWith("정지 중: 자물쇠 5/5곳 걸림");
+    expect(r.json.body.split("\n")[0]).toStartWith("정지 중: 자물쇠 7/7곳 걸림");
     expect(frontLine(r)).toBe("접수(현관): 열림(정지 기록 없음)");
   }, 30_000);
 
@@ -590,7 +592,7 @@ describe("status", () => {
       expect([name, r.code]).toEqual([name, 0]);
       expect([name, r.json.status]).toEqual([name, "done"]);
       expect([name, frontLine(r)]).toEqual([name, want]);
-      expect([name, r.json.body.split("\n")[0]]).toEqual([name, expect.stringMatching(/^정지 아님: 자물쇠 0\/5곳 걸림/)]);
+      expect([name, r.json.body.split("\n")[0]]).toEqual([name, expect.stringMatching(/^정지 아님: 자물쇠 0\/7곳 걸림/)]);
       expect([name, `${r.stdout}${r.stderr}`.includes("canary-raw-output-7f3a")]).toEqual([name, false]);
     }
   }, 90_000);
@@ -642,8 +644,11 @@ describe("start", () => {
   const DIAG = TARGETS[1];
   const READER = TARGETS[2];
   const SES = TARGETS[3];
+  const AUTHOR = TARGETS[4];
+  const REVIEWER = TARGETS[5];
   // 진단 실행기의 start는 진단을 켜고 끄는 PR이 바꾼다. 어느 값에서도 같은 시험이 돌도록 표를 직접 읽고, startWorld의 진단은 따로 주지 않으면
-  // 이미 켜져 준비된 대상이다(쓸 것이 없다). diag(글)은 켤 수 있는 대상을 이름으로 적는 줄에서 진단 몫이고, 자리는 표의 차례(감독, 진단, 세션)다.
+  // 이미 켜져 준비된 대상이다(쓸 것이 없다). diag(글)은 켤 수 있는 대상을 이름으로 적는 줄에서 진단 몫이고, 자리는 표의 차례(감독, 진단, 세션, 작성, 리뷰)다.
+  // 작성과 리뷰도 따로 주지 않으면 이미 켜져 준비된 대상이라 쓸 것이 없다.
   const DIAG_STARTABLE = (Bun.YAML.parse(readFileSync(join(import.meta.dir, "..", "..", "..", "platform", "olive", "targets.yaml"), "utf8")) as { targets: { id: string; start: boolean }[] }).targets.some((t) => t.id === "diagnosis" && t.start);
   const diag = (s: string) => (DIAG_STARTABLE ? s : "");
   const MARK_ARG = `${STARTED_MARK}=${STARTED_MARK_VALUE}`;
@@ -668,7 +673,7 @@ describe("start", () => {
   // ns·dep는 --apply의 읽기 차례(쓰기 전, 쓴 뒤)이고 plan은 첫 응답을 쓴다.
   // session: 세션 대상의 ns·dep 응답. 없으면 세션 값을 켜지 않은 클러스터(세션 네임스페이스 없음)다.
   type Side = { ns: Resp[]; dep?: Resp[]; annotate?: Resp; scale?: Resp };
-  type Start = { ns?: Resp[]; dep?: Resp[]; annotate?: Resp; scale?: Resp; locks?: Record<string, Resp[]>; extra?: Rule[]; diagnosis?: Side; session?: Side };
+  type Start = { ns?: Resp[]; dep?: Resp[]; annotate?: Resp; scale?: Resp; locks?: Record<string, Resp[]>; extra?: Rule[]; diagnosis?: Side; session?: Side; author?: Side; reviewer?: Side };
   const sideRules = (t: (typeof TARGETS)[number], s: Side): Rule[] => [
     kubectlRule(nsGetOf(t), s.ns[0]),
     kubectlRule([PIN, ...nsGetOf(t)], s.ns),
@@ -685,6 +690,8 @@ describe("start", () => {
         ...sideRules(SUP, { ns: s.ns ?? [nsDoc(), nsDoc("true")], dep: s.dep ?? [dep(0), dep(1, true)], annotate: s.annotate, scale: s.scale }),
         ...sideRules(DIAG, s.diagnosis ?? { ns: [nsDocOf(DIAG, "true")], dep: [depOf(DIAG, 1, true)] }),
         ...sideRules(SES, s.session ?? { ns: [notFound] }),
+        ...sideRules(AUTHOR, s.author ?? { ns: [nsDocOf(AUTHOR, "true")], dep: [depOf(AUTHOR, 1, true)] }),
+        ...sideRules(REVIEWER, s.reviewer ?? { ns: [nsDocOf(REVIEWER, "true")], dep: [depOf(REVIEWER, 1, true)] }),
       ],
     });
   const writes = (r: { writes: Call[] }) => r.writes.map((c) => c.argv);
@@ -700,7 +707,7 @@ describe("start", () => {
     for (const c of r.calls) expect([line(c), /--force|--grace-period|delete|\bcreate\b|--replicas=0/.test(line(c))]).toEqual([line(c), false]);
     const kubectl = r.calls.filter((c) => c.argv[0] === "kubectl" && line(c) !== CURRENT.join(" "));
     expect(kubectl.filter((c) => c.argv[1] !== PIN).map(line)).toEqual([]);
-    expect(r.json.body.split("\n").slice(0, 4)).toEqual([`켜짐: supervisor${diag(", diagnosis")} 준비된 파드 있음`, `대상: 문맥 ${CTX}, 켤 대상 olive-control/supervisor${diag(", olive-diagnosis/executor")}, olive-session/session`, "쓴 것: 표식 olive-control, replicas 0 → 1 supervisor", SKIP_LINE]);
+    expect(r.json.body.split("\n").slice(0, 4)).toEqual([`켜짐: supervisor${diag(", diagnosis")}, author, reviewer 준비된 파드 있음`, `대상: 문맥 ${CTX}, 켤 대상 olive-control/supervisor${diag(", olive-diagnosis/executor")}, olive-session/session, olive-author/executor, olive-reviewer/executor`, "쓴 것: 표식 olive-control, replicas 0 → 1 supervisor", SKIP_LINE]);
     expectNoSecrets(r);
   }, 30_000);
 
@@ -813,7 +820,7 @@ describe("start", () => {
     const long = await runCli(["olive", "start", "--apply", "--verbose", "--json"], startWorld());
     expect(long.json.body).toContain("supervisor olive-control/supervisor: 표식 있음, replicas 1, 준비된 파드 있음");
     expect(long.json.body).toContain("session olive-session/session: 이 클러스터에 없음(건너뜀)");
-    expect(long.json.body).toContain("자물쇠: olive-control 없음, olive-diagnosis 없음, olive-reader 없음, olive-session 없음, sandbox 없음");
+    expect(long.json.body).toContain("자물쇠: olive-control 없음, olive-diagnosis 없음, olive-reader 없음, olive-session 없음, olive-author 없음, olive-reviewer 없음, sandbox 없음");
   }, 30_000);
 
   // 세션 값을 켠 클러스터: 세션 네임스페이스와 replicas 0의 Deployment가 있다.
@@ -826,7 +833,7 @@ describe("start", () => {
     expect(r.code).toBe(0);
     expect(writes(r)).toEqual([ANNOTATE, SCALE, SES_ANNOTATE, SES_SCALE]);
     expect(r.unmatched).toEqual([]);
-    expect(r.json.body.split("\n").slice(0, 3)).toEqual([`켜짐: supervisor${diag(", diagnosis")}, session 준비된 파드 있음`, `대상: 문맥 ${CTX}, 켤 대상 olive-control/supervisor${diag(", olive-diagnosis/executor")}, olive-session/session`, "쓴 것: 표식 olive-control, replicas 0 → 1 supervisor, 표식 olive-session, replicas 0 → 1 session"]);
+    expect(r.json.body.split("\n").slice(0, 3)).toEqual([`켜짐: supervisor${diag(", diagnosis")}, session, author, reviewer 준비된 파드 있음`, `대상: 문맥 ${CTX}, 켤 대상 olive-control/supervisor${diag(", olive-diagnosis/executor")}, olive-session/session, olive-author/executor, olive-reviewer/executor`, "쓴 것: 표식 olive-control, replicas 0 → 1 supervisor, 표식 olive-session, replicas 0 → 1 session"]);
     expect(r.json.body).not.toContain("건너뜀");
     // 세션 파드가 아직 준비 전이면 3이고 그 대상을 이름으로 말한다.
     const waiting = await runCli(["olive", "start", "--apply", "--json"], startWorld({ session: sessionOn({ dep: [depOf(SES, 0), depOf(SES, 1, false)] }) }));
@@ -840,6 +847,16 @@ describe("start", () => {
     expect(writes(r)).toEqual([ANNOTATE, SCALE, ...(DIAG_STARTABLE ? [kubectlArgv(annotateArgsOf(DIAG)), kubectlArgv(scaleArgsOf(DIAG))] : [])]);
     expect(r.unmatched).toEqual([]);
   }, 30_000);
+
+  test("start --only --apply: 작성과 리뷰는 저마다 그 표식과 replicas만 쓰고, 켜지 않은 클러스터에서는 아무것도 쓰지 않는다", async () => {
+    for (const [t, key] of [[AUTHOR, "author"], [REVIEWER, "reviewer"]] as const) {
+      const off = { ns: [nsDocOf(t), nsDocOf(t, "true")], dep: [depOf(t, 0), depOf(t, 1, true)] };
+      const r = await runCli(["olive", "start", "--only", key, "--apply", "--json"], startWorld({ [key]: off }));
+      expect([key, r.code, writes(r)]).toEqual([key, 0, [kubectlArgv(annotateArgsOf(t)), kubectlArgv(scaleArgsOf(t))]]);
+      const none = await runCli(["olive", "start", "--only", key, "--apply", "--json"], startWorld({ [key]: { ns: [notFound] } }));
+      expect([key, none.code, writes(none)]).toEqual([key, 1, []]);
+    }
+  }, 60_000);
 
   test("start plan: 세션을 켠 클러스터의 계획에 세션 줄이 있고, 끈 클러스터의 계획은 건너뜀을 말한다", async () => {
     const on = await runCli(["olive", "start", "--json"], startWorld({ session: sessionOn() }));
@@ -860,7 +877,7 @@ describe("start", () => {
     expect(r.json.body).toContain(SKIP_LINE);
     // 이미 켜 둔 감독만 있으면 쓸 것이 없다(세션 없음을 미완으로 보지 않는다).
     const same = await runCli(["olive", "start", "--json"], startWorld({ ns: [nsDoc("true")], dep: [dep(1, true)] }));
-    expect([same.code, same.json.body.split("\n")[0]]).toEqual([0, `이미 켜 둠: 쓸 것 없음. supervisor replicas 1, 준비된 파드 있음${diag(", diagnosis replicas 1, 준비된 파드 있음")}`]);
+    expect([same.code, same.json.body.split("\n")[0]]).toEqual([0, `이미 켜 둠: 쓸 것 없음. supervisor replicas 1, 준비된 파드 있음${diag(", diagnosis replicas 1, 준비된 파드 있음")}, author replicas 1, 준비된 파드 있음, reviewer replicas 1, 준비된 파드 있음`]);
   }, 30_000);
 
   test("start --apply: 세션 네임스페이스가 있는데 Deployment가 없거나 지우는 중이면 건너뛰지 않고 아무것도 쓰지 않는다", async () => {
@@ -918,7 +935,7 @@ describe("start", () => {
       const r = await runCli(["olive", "start", "--apply", "--json"], startWorld({ session: leftNs(SES, "true"), extra: appRules(app) }));
       expect([name, r.code, writes(r), r.json.error.message]).toEqual([name, 1, [], "켤 수 없음: 네임스페이스나 Deployment가 없거나 지우는 중이다(session)"]);
       expect([name, r.json.body.split("\n").filter((l: string) => l.startsWith("session: "))]).toEqual([name, [`session: Deployment가 없는데 일부러 끈 것인지 확인하지 못했다. ${why}`]]);
-      expect(r.json.next).toBe(`올리브 배포(Argo CD Application olive)를 확인한다. 나머지는 하나씩 켤 수 있다(supervisor${diag(", diagnosis")}): homelab olive start --only <대상> --apply`);
+      expect(r.json.next).toBe(`올리브 배포(Argo CD Application olive)를 확인한다. 나머지는 하나씩 켤 수 있다(supervisor${diag(", diagnosis")}, author, reviewer): homelab olive start --only <대상> --apply`);
     }
   }, 90_000);
 
@@ -1028,7 +1045,7 @@ describe("start", () => {
 
   test("start --only: 받는 값은 대상 표의 start: true 줄이고 start: false 줄은 모두 거절한다", async () => {
     const table = oliveTargets();
-    expect(table.filter((t) => t.start).map((t) => t.id)).toEqual(["supervisor", ...(DIAG_STARTABLE ? ["diagnosis"] : []), "session"]);
+    expect(table.filter((t) => t.start).map((t) => t.id)).toEqual(["supervisor", ...(DIAG_STARTABLE ? ["diagnosis"] : []), "session", "author", "reviewer"]);
     for (const t of table) {
       if (t.start) expect([t.id, pickStart(t.id)]).toEqual([t.id, t.id]);
       else expect(() => pickStart(t.id)).toThrow(`--only ${t.id}: 켤 수 있는 대상이 아니다`);
@@ -1037,7 +1054,7 @@ describe("start", () => {
   });
 
   test("start --only: 대상 표에 없는 이름, start: false 대상, start 밖의 동작은 클러스터를 읽기 전에 서로 다른 사용법 오류다", async () => {
-    const STARTABLE = `켤 수 있는 대상: supervisor${diag(", diagnosis")}, session`;
+    const STARTABLE = `켤 수 있는 대상: supervisor${diag(", diagnosis")}, session, author, reviewer`;
     const rows: [string[], string][] = [
       [["start", "--only", "no-such-target"], `--only: 대상 표에 없는 이름이다(${STARTABLE})`],
       [["start", "--only", "reader", "--apply"], `--only reader: 켤 수 있는 대상이 아니다(대상 표에서 start: false). ${STARTABLE}`],

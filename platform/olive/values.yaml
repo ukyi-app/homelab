@@ -318,7 +318,7 @@ executors:
       storageClassName: local-retain
       size: 256Mi
       mountPath: /var/lib/olive-executor
-  # 코드 작성 실행기(아래 author). 줄은 author-target.yaml에 있고 author.enabled일 때만 렌더된다.
+  # 코드 작성 실행기(아래 author). 줄은 author.enabled일 때만 렌더된다.
   #   role: 상한까지 찬 저장소에서 역할 컨테이너의 메모리 최고값이 468~646MiB였다(볼륨을 메모리로 센 값, ukyi-app/olive src/author/author.md의 실행).
   #     긴 대화와 큰 시험 명령은 재지 않아, 같은 일을 하는 platform/sandbox 작업 레인의 2Gi를 따른다 [가정]. 제어와 합쳐 CPU 2개·2304Mi라
   #     도는 작업 하나의 몫(S-09: CPU 2개·메모리 4GB) 안이다. 넘으면 OOM으로 그 실행만 실패한다.
@@ -355,7 +355,7 @@ executors:
       storageClassName: local-retain
       size: 256Mi
       mountPath: /var/lib/olive-executor
-  # 자체 리뷰 실행기(아래 reviewer). 줄은 reviewer-target.yaml에 있고 reviewer.enabled일 때만 렌더된다.
+  # 자체 리뷰 실행기(아래 reviewer). 줄은 reviewer.enabled일 때만 렌더된다.
   #   role: 역할 프로그램과 Claude Code의 상주 메모리 합이 최고 392MiB였다(ukyi-app/olive src/reviewer/role.md, 하한 768MiB). /tmp도 이 상한에 들고 컨테이너
   #     전체는 재지 않아 1Gi를 준다 [가정]. 넘으면 OOM으로 그 실행만 실패한다.
   reviewer:
@@ -717,7 +717,7 @@ diagnosis:
     allowedDomains:
       - api.anthropic.com
 
-# 코드 작성 실행기(author-target.yaml, 역할 code_author, ns olive-author). 켜면 그 실행기와 전용 출구 프록시(ns olive-author-egress), 모델 중계(ns
+# 코드 작성 실행기(targets.yaml의 author, 역할 code_author, ns olive-author). 켜면 그 실행기와 전용 출구 프록시(ns olive-author-egress), 모델 중계(ns
 # olive-author-relay)가 한꺼번에 렌더되고, 끄면 하나도 렌더되지 않는다. workerExecutors는 이 실행기를 켜지 못한다.
 #   enabled: 기본 false. root는 클러스터 값 cluster.olive.author가 true일 때만 true를 넘긴다(platform/root/templates/olive.yaml).
 #     여기를 true로 바꾸면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts olive-author)가 기본값 false를 본다.
@@ -764,7 +764,7 @@ author:
   profileRevision: ""
   limits:
     assignDeadlineMs: 2700000
-    runTokens: ""
+    runTokens: 160000
   fetch:
     resources:
       requests:
@@ -786,13 +786,13 @@ author:
   relay:
     image:
       repository: ghcr.io/ukyi-app/homelab-bot
-      digest: ""
+      digest: sha256:133f51f292c75059a25d298749c8895dcb6f0233732218d823d9f45b050da1c7
     clusterIP: 10.43.0.37
     port: 8083
-    account: ""
+    account: claude-olive
     model: claude-opus-5-5
 
-# 리뷰 실행기(reviewer-target.yaml, 역할 pr_review, ns olive-reviewer). 작성이 만든 변경 묶음(자체 리뷰)과 공개 PR(pulls)을 작성과 다른 Claude 모델이 도구 없이 한 번
+# 리뷰 실행기(targets.yaml의 reviewer, 역할 pr_review, ns olive-reviewer). 작성이 만든 변경 묶음(자체 리뷰)과 공개 PR(pulls)을 작성과 다른 Claude 모델이 도구 없이 한 번
 # 본다. 켜면 그 실행기와 모델 중계(ns olive-reviewer-relay)가 렌더되고 작성 출구 프록시의 두 문이 이 실행기에도 열린다. 끄면 셋 다 없다.
 # 한계: 두 모델이 같은 회사의 것이라 같은 실수를 함께 놓칠 수 있다.
 #   enabled: 기본 false. root는 클러스터 값 cluster.olive.reviewer가 true일 때만 true를 넘긴다(platform/root/templates/olive.yaml).
@@ -852,7 +852,7 @@ reviewer:
   relay:
     image:
       repository: ghcr.io/ukyi-app/homelab-bot
-      digest: ""
+      digest: sha256:133f51f292c75059a25d298749c8895dcb6f0233732218d823d9f45b050da1c7
     clusterIP: 10.43.0.38
     port: 8083
     account: ""

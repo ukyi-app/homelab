@@ -88,7 +88,7 @@ function verify(o: Node) {
   return { ...r, code: EXIT[r.status], node: r.lines.find((l) => l.startsWith("노드: ")) };
 }
 
-const FACTS = "자물쇠 5/5곳 걸림, 실행 파드 0개(삭제 중 0개, 강제 삭제 중 0개)";
+const FACTS = "자물쇠 7/7곳 걸림, 실행 파드 0개(삭제 중 0개, 강제 삭제 중 0개)";
 const UNCONFIRMED = `정지됨(노드 미확인): ${FACTS}`;
 
 describe("stop verify의 노드 단계", () => {

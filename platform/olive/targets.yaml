@@ -69,6 +69,31 @@ targets:
     declaredBy: platform/olive
     stop: true
     start: true
+  # 코드 작성 실행기와 자체 리뷰 실행기. 클러스터 값 cluster.olive.author, cluster.olive.reviewer를 켠 클러스터에만 리소스가 있다.
+  # 켜고 끄는 차례와 함께 고칠 것은 docs/runbooks-public/olive-author.md에 있다.
+  # 함정: 두 id는 감독 이미지의 역할 표(ukyi-app/olive src/supervisor/roles/policy.ts)가 code_author, pr_review에 적은 대상 이름과 같아야 배정된다.
+  # 함정: session 줄보다 앞이면 감독이 받는 대상의 차례가 CI의 표(tools/ci/olive.ts supervisorTable)와 달라 막힌다.
+  # 켜지 않은 클러스터에서는 homelab olive start가 이 두 줄을 건너뛰고 나머지를 켠다.
+  # 함정: 켰다가 끄면 네임스페이스와 "켠 적 있음" 표식이 남아 꺼짐 경보(OliveDownWhileEnabled)가 계속 운다.
+  # author는 아래 writer(platform/sandbox의 작업자)와 다른 Deployment라 이름을 나눈다.
+  - id: author
+    kind: executor
+    namespace: olive-author
+    deployment: executor
+    declaredBy: platform/olive
+    stop: true
+    start: true
+    roles: [code_author]
+    role: code_author
+  - id: reviewer
+    kind: executor
+    namespace: olive-reviewer
+    deployment: executor
+    declaredBy: platform/olive
+    stop: true
+    start: true
+    roles: [pr_review]
+    role: pr_review
   # 코드 작성 작업자(platform/sandbox의 작업 레인). 자물쇠는 sandbox 네임스페이스 전체라 대화·리뷰 작업자(worker)도 함께 막는다.
   # 켜기는 O13이 이미지·자격 전달·계약 전환을 마친 뒤다. 그 전에는 sandbox의 Argo CD 예외(ignoreDifferences)도 없다.
   - id: writer
