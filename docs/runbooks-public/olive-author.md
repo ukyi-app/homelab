@@ -75,12 +75,27 @@ kubectl -n argocd get application olive -o jsonpath='{range .status.resources[*]
 
 ### 1.3 앞 대화, 입력 판, 잊기
 
-**할 것:** `platform/root/values-<클러스터>.yaml` 에서 `frontHistory`, `frontInputVersion`, `frontForget` 을 본다. 값만 바꾸면 떠 있는 봇은 옛 값으로 돌므로, olive-prod.md 9절 켜기 4번의 봇 로그로 **떠 있는 봇의 값**도 본다. 켠 스위치마다 한 줄이 있고, 줄이 없으면 꺼짐(판 1)이다.
+**할 것:** `platform/root/values-<클러스터>.yaml` 에서 `frontHistory`, `frontInputVersion`, `frontForget` 을 보고, 봇의 기동 로그와 견준다. 값만 바꾸면 떠 있는 봇은 옛 값으로 돈다.
 
-**바로 볼 것:** 둘 다 "아니오"여야 한다.
+```bash
+kubectl config current-context
+logs="$(kubectl -n app-homelab-bot logs deploy/homelab-bot)" &&
+  grep -E '"event":"(olive_link|front_input_version|front_history_mode|front_forget_mode|task_gate)"' <<<"$logs"
+```
+
+- **`olive_link` 줄과 그 뒤의 `task_gate` 줄 가운데 하나라도 없으면 확인하지 못한 것이니 멈춘다.** 봇은 뜰 때 이 둘을 늘 한 번씩 내고, 켠 스위치의 줄은 그 사이에 낸다.
+- 둘 다 있으면 켠 스위치마다 사이에 한 줄이 있고, 줄이 없는 것은 꺼짐(판 1)이다. "잊어 줘"는 `front_forget_mode` 의 `mode` on이다.
+- **로그가 값과 다르면 멈춘다.** 봇이 옛 값으로 떠 있는 것이다.
+
+**바로 볼 것:** 첫째가 "예"면 켜지 않는다. 둘째가 "예"면 관리자에게 묻고 답을 받은 뒤에만 넘어간다.
 
 - **`frontHistory: true` 에 `frontInputVersion: 1` 인가.** 앞 대화와 입력 판에서는 이 조합만 안 된다.
-- **`frontForget: true` 인가("잊어 줘"를 켠 클러스터).** 그러면 멈추고 관리자에게 묻는다. 잊은 말로 만든 변경 묶음은 감독이 지우지만, 같은 세션의 다른 말로 만든 묶음에 옮겨진 내용은 PR로 나갈 수 있다(olive-prod.md 9.1).
+- **"잊어 줘"가 켜져 있는가.** 켜져 있으면 묻기 전에 **아래 두 감독이 모두 olive #313을 담은 판인지** 본다. olive 커밋에서 `git grep -c peekForgottenBesideStrict <커밋> -- src/supervisor/frontdoor/candidates.ts` 가 줄을 내면 담은 것이다.
+  - **2.1에서 올릴 이미지:** 그 이미지를 지은 olive 커밋으로 본다.
+  - **작성을 켜기 직전의 실제 감독:** 2.2의 병합 직전에 다시 본다. 2.1이 감독을 바꾸므로 앞에서 본 것으로 대신하지 않는다. 떠 있는 `supervisor` 의 digest와 그 커밋을 보는 법은 olive-prod.md 9.1절 "켜기 전 조건" 1번에 있다.
+  - **하나라도 담지 않았거나 모르면 작성을 켜지 않는다.** 같은 세션의 다른 말로 만든 변경에 옮겨진 잊은 내용이 PR로 나갈 수 있다.
+  - **두 기능을 켠 채 이미지를 되돌릴 때도 같다.** 되돌릴 커밋이 담지 않은 판이면 작성을 먼저 끈다(4절).
+  - **둘 다 담았으면 이것을 함께 알린다:** 말 하나를 잊으면 그 세션에서 맡겨 아직 올라가지 않은 변경이 상관없는 것까지 모두 버려져, 다시 부탁해야 한다. 현관이 이미 다 받은 변경은 PR이 될 수 있다.
 
 **이상하면 할 것:** 앞 대화를 끄거나 판을 2로 올린 뒤 다시 온다(olive-prod.md 9절). **렌더와 CI는 금지 조합을 막지 않는다.** 판 1은 앞 대화를 인용 칸에 섞어, 본체가 옛말과 이번 말을 가르지 못한다.
 
@@ -105,7 +120,7 @@ kubectl -n argocd get application olive -o jsonpath='{range .status.resources[*]
 
 시험 클러스터만 켤 때는 감독, 본체, 세션 판을 공용 값에 적지 않는다. `platform/root/values-vm.yaml` 의 `cluster.olive.imageDigests` (`olive`, `body`)와 `profileRevisions.session` 에 적는다. 공용 값을 바꾸면 켜지 않은 클러스터도 다시 뜬다. `author.image.digest` 는 켠 클러스터에만 렌더되므로 공용 값에 적는다. 같은 이미지를 운영에도 올릴 때 이 덮어쓰기를 비운다. 이미 적혀 있던 작성 이미지를 바꿀 때는 `diagnosis.profileRevision` 도 올리고, 시험 클러스터의 `roleProfiles.isolated_reader.revision` 을 같은 값으로 맞춘다.
 
-**병합 직전:** 감독이 다시 뜬다. [직전 확인](#감독을-다시-띄우기-직전에)을 한다.
+**병합 직전:** 감독이 다시 뜬다. [직전 확인](#감독을-다시-띄우기-직전에)을 한다. "잊어 줘"를 켠 클러스터면 올릴 커밋이 1.3의 조건에 맞는지도 본다.
 
 **바로 볼 것:** 두 명령이 모두 `successfully rolled out` 으로 끝나고, 짧은 대화 한 번에 답이 온다.
 
@@ -126,7 +141,7 @@ kubectl -n olive-session rollout status deploy/session --timeout=10m
 4. 경보 규칙(`platform/observability/stack/vmalert/rules/olive.yaml`, 시험 `tests/olive.test.yaml`)과 CLI 시험(`cli/test/commands/olive.test.ts` 의 대상 목록과 정지 대상 수)을 새 줄에 맞춘다.
 5. `cluster.olive.author: true`. **`authorBodyTools` 는 `false` 그대로 둔다.**
 
-**병합 직전:** 감독이 다시 뜬다. [직전 확인](#감독을-다시-띄우기-직전에)을 한다.
+**병합 직전:** 감독이 다시 뜬다. [직전 확인](#감독을-다시-띄우기-직전에)을 한다. **1.3의 봇 로그를 다시 보고, "잊어 줘"가 켜져 있으면 떠 있는 감독의 판도 본다.**
 
 병합한 뒤 관리자 CLI를 `cli/README.md` 머리의 명령으로 다시 설치한다. 옛 CLI는 새 대상을 켜지도 멈추지도 못한다.
 
