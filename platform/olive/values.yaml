@@ -760,7 +760,7 @@ author:
   cardPaths: false
   image:
     repository: ghcr.io/ukyi-app/olive-author
-    digest: sha256:3421623259248490dde36bb5a6c22d5888fb8946b39cb87ac6e8a2b3bab036ed
+    digest: sha256:4c487563134ce25ef39cd725cff703b58d89d34f00dbcac76096dce17ce321a1
   profileRevision: ""
   limits:
     assignDeadlineMs: 2700000
@@ -837,7 +837,7 @@ reviewer:
   bodyTools: false
   image:
     repository: ghcr.io/ukyi-app/olive-reviewer
-    digest: sha256:a3b53d0b45630b8376c0c07df57102207e92b762db7d48376938a62a75cb0b8c
+    digest: sha256:c02db471f92dd986c3d08e541906c6ced93fcb7588508d487b63a5455c3f8855
   profileRevision: ""
   limits:
     assignDeadlineMs: 1500000
