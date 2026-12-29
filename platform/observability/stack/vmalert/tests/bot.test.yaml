@@ -1617,3 +1617,234 @@ tests:
         groupname: front-words
         alertname: HomelabBotFrontWordsUncounted
         exp_alerts: []
+
+  # 11분에 한 건이 는다. 3시간 창이라 191분에 그 한 건이 창에서 빠진다.
+  - name: HomelabBotFrontWordHidden은 한 건이 늘면 바로 울고 3시간 뒤 풀린다
+    interval: 1m
+    input_series:
+      - series: 'homelab_bot_front_late_words_total{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="hidden"}'
+        values: "0x10 1x200"
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts: []
+      - eval_time: 11m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "1"
+            exp_annotations:
+              summary: 봇이 관리자의 말을 받지 못했고 그 사실도 알리지 못했다
+              description: "봇 로그의 front_late_word_failed와 discord_event_failed에서 오류 이름을, discord_rest_slow에서 멈춘 단계를 본다. 앞의 둘이 없으면 대개 Discord가 그 채널의 조회를 거절한 것이다(채널 삭제, 봇 권한). 어느 말인지는 기록에 없고, 시각은 front_late_word의 result가 hidden인 줄에 있다. 최근에 보낸 말 가운데 받았다는 반응도 답도 없는 말이 있으면 다시 보낸다. 지난 24시간에 이런 말이 1건이다. 3시간 동안 더 없으면 풀리므로 해소가 그 말을 받았다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다."
+      - eval_time: 190m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "1"
+            exp_annotations:
+              summary: 봇이 관리자의 말을 받지 못했고 그 사실도 알리지 못했다
+              description: "봇 로그의 front_late_word_failed와 discord_event_failed에서 오류 이름을, discord_rest_slow에서 멈춘 단계를 본다. 앞의 둘이 없으면 대개 Discord가 그 채널의 조회를 거절한 것이다(채널 삭제, 봇 권한). 어느 말인지는 기록에 없고, 시각은 front_late_word의 result가 hidden인 줄에 있다. 최근에 보낸 말 가운데 받았다는 반응도 답도 없는 말이 있으면 다시 보낸다. 지난 24시간에 이런 말이 1건이다. 3시간 동안 더 없으면 풀리므로 해소가 그 말을 받았다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다."
+      - eval_time: 192m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts: []
+
+  # 11분에 한 건이 늘고 다음 수집 전에 봇이 다시 떠 12분부터 0이다. 지금 값만 보면 여기서 풀려, 알림이 나가기 전(group_wait)에 사라진다.
+  - name: HomelabBotFrontWordHidden은 늘어난 뒤 봇이 다시 떠 0이 돼도 이어서 운다
+    interval: 1m
+    input_series:
+      - series: 'homelab_bot_front_late_words_total{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="hidden"}'
+        values: "0x10 1 0x200"
+    alert_rule_test:
+      - eval_time: 11m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "1"
+            exp_annotations:
+              summary: 봇이 관리자의 말을 받지 못했고 그 사실도 알리지 못했다
+              description: "봇 로그의 front_late_word_failed와 discord_event_failed에서 오류 이름을, discord_rest_slow에서 멈춘 단계를 본다. 앞의 둘이 없으면 대개 Discord가 그 채널의 조회를 거절한 것이다(채널 삭제, 봇 권한). 어느 말인지는 기록에 없고, 시각은 front_late_word의 result가 hidden인 줄에 있다. 최근에 보낸 말 가운데 받았다는 반응도 답도 없는 말이 있으면 다시 보낸다. 지난 24시간에 이런 말이 1건이다. 3시간 동안 더 없으면 풀리므로 해소가 그 말을 받았다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다."
+      - eval_time: 12m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "1"
+            exp_annotations:
+              summary: 봇이 관리자의 말을 받지 못했고 그 사실도 알리지 못했다
+              description: "봇 로그의 front_late_word_failed와 discord_event_failed에서 오류 이름을, discord_rest_slow에서 멈춘 단계를 본다. 앞의 둘이 없으면 대개 Discord가 그 채널의 조회를 거절한 것이다(채널 삭제, 봇 권한). 어느 말인지는 기록에 없고, 시각은 front_late_word의 result가 hidden인 줄에 있다. 최근에 보낸 말 가운데 받았다는 반응도 답도 없는 말이 있으면 다시 보낸다. 지난 24시간에 이런 말이 1건이다. 3시간 동안 더 없으면 풀리므로 해소가 그 말을 받았다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다."
+      - eval_time: 190m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "1"
+            exp_annotations:
+              summary: 봇이 관리자의 말을 받지 못했고 그 사실도 알리지 못했다
+              description: "봇 로그의 front_late_word_failed와 discord_event_failed에서 오류 이름을, discord_rest_slow에서 멈춘 단계를 본다. 앞의 둘이 없으면 대개 Discord가 그 채널의 조회를 거절한 것이다(채널 삭제, 봇 권한). 어느 말인지는 기록에 없고, 시각은 front_late_word의 result가 hidden인 줄에 있다. 최근에 보낸 말 가운데 받았다는 반응도 답도 없는 말이 있으면 다시 보낸다. 지난 24시간에 이런 말이 1건이다. 3시간 동안 더 없으면 풀리므로 해소가 그 말을 받았다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다."
+      - eval_time: 192m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts: []
+
+  # 11분에 한 건, 21분에 한 건 더, 31분에 봇이 다시 떠 0, 41분에 다시 뜬 봇에서 한 건. 모두 3건이다.
+  - name: HomelabBotFrontWordHidden은 우는 중에 더해진 건마다 새 경보가 된다
+    interval: 1m
+    input_series:
+      - series: 'homelab_bot_front_late_words_total{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="hidden"}'
+        values: "0x10 1x9 2x9 0x9 1x30"
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "1"
+            exp_annotations:
+              summary: 봇이 관리자의 말을 받지 못했고 그 사실도 알리지 못했다
+              description: "봇 로그의 front_late_word_failed와 discord_event_failed에서 오류 이름을, discord_rest_slow에서 멈춘 단계를 본다. 앞의 둘이 없으면 대개 Discord가 그 채널의 조회를 거절한 것이다(채널 삭제, 봇 권한). 어느 말인지는 기록에 없고, 시각은 front_late_word의 result가 hidden인 줄에 있다. 최근에 보낸 말 가운데 받았다는 반응도 답도 없는 말이 있으면 다시 보낸다. 지난 24시간에 이런 말이 1건이다. 3시간 동안 더 없으면 풀리므로 해소가 그 말을 받았다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다."
+      - eval_time: 21m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "2"
+            exp_annotations:
+              summary: 봇이 관리자의 말을 받지 못했고 그 사실도 알리지 못했다
+              description: "봇 로그의 front_late_word_failed와 discord_event_failed에서 오류 이름을, discord_rest_slow에서 멈춘 단계를 본다. 앞의 둘이 없으면 대개 Discord가 그 채널의 조회를 거절한 것이다(채널 삭제, 봇 권한). 어느 말인지는 기록에 없고, 시각은 front_late_word의 result가 hidden인 줄에 있다. 최근에 보낸 말 가운데 받았다는 반응도 답도 없는 말이 있으면 다시 보낸다. 지난 24시간에 이런 말이 2건이다. 3시간 동안 더 없으면 풀리므로 해소가 그 말을 받았다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다."
+      - eval_time: 31m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "2"
+            exp_annotations:
+              summary: 봇이 관리자의 말을 받지 못했고 그 사실도 알리지 못했다
+              description: "봇 로그의 front_late_word_failed와 discord_event_failed에서 오류 이름을, discord_rest_slow에서 멈춘 단계를 본다. 앞의 둘이 없으면 대개 Discord가 그 채널의 조회를 거절한 것이다(채널 삭제, 봇 권한). 어느 말인지는 기록에 없고, 시각은 front_late_word의 result가 hidden인 줄에 있다. 최근에 보낸 말 가운데 받았다는 반응도 답도 없는 말이 있으면 다시 보낸다. 지난 24시간에 이런 말이 2건이다. 3시간 동안 더 없으면 풀리므로 해소가 그 말을 받았다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다."
+      - eval_time: 41m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "3"
+            exp_annotations:
+              summary: 봇이 관리자의 말을 받지 못했고 그 사실도 알리지 못했다
+              description: "봇 로그의 front_late_word_failed와 discord_event_failed에서 오류 이름을, discord_rest_slow에서 멈춘 단계를 본다. 앞의 둘이 없으면 대개 Discord가 그 채널의 조회를 거절한 것이다(채널 삭제, 봇 권한). 어느 말인지는 기록에 없고, 시각은 front_late_word의 result가 hidden인 줄에 있다. 최근에 보낸 말 가운데 받았다는 반응도 답도 없는 말이 있으면 다시 보낸다. 지난 24시간에 이런 말이 3건이다. 3시간 동안 더 없으면 풀리므로 해소가 그 말을 받았다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다."
+
+  # 이 지표를 내지 않는 앞 봇이 바뀐 직후라 시계열의 첫 값이 이미 1이다.
+  - name: HomelabBotFrontWordHidden은 처음 나타난 값이 1이어도 운다
+    interval: 1m
+    input_series:
+      - series: 'homelab_bot_front_late_words_total{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="hidden"}'
+        values: "_x10 1x10"
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts: []
+      - eval_time: 10m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "1"
+            exp_annotations:
+              summary: 봇이 관리자의 말을 받지 못했고 그 사실도 알리지 못했다
+              description: "봇 로그의 front_late_word_failed와 discord_event_failed에서 오류 이름을, discord_rest_slow에서 멈춘 단계를 본다. 앞의 둘이 없으면 대개 Discord가 그 채널의 조회를 거절한 것이다(채널 삭제, 봇 권한). 어느 말인지는 기록에 없고, 시각은 front_late_word의 result가 hidden인 줄에 있다. 최근에 보낸 말 가운데 받았다는 반응도 답도 없는 말이 있으면 다시 보낸다. 지난 24시간에 이런 말이 1건이다. 3시간 동안 더 없으면 풀리므로 해소가 그 말을 받았다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다."
+
+  # 11분부터 두 번 수집하지 못했고 그 사이에 한 건이 늘었다.
+  - name: HomelabBotFrontWordHidden은 수집이 빠진 사이에 는 한 건에도 운다
+    interval: 1m
+    input_series:
+      - series: 'homelab_bot_front_late_words_total{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="hidden"}'
+        values: "0x10 _x2 1x10"
+    alert_rule_test:
+      - eval_time: 12m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts: []
+      - eval_time: 13m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app-homelab-bot
+              words: "1"
+            exp_annotations:
+              summary: 봇이 관리자의 말을 받지 못했고 그 사실도 알리지 못했다
+              description: "봇 로그의 front_late_word_failed와 discord_event_failed에서 오류 이름을, discord_rest_slow에서 멈춘 단계를 본다. 앞의 둘이 없으면 대개 Discord가 그 채널의 조회를 거절한 것이다(채널 삭제, 봇 권한). 어느 말인지는 기록에 없고, 시각은 front_late_word의 result가 hidden인 줄에 있다. 최근에 보낸 말 가운데 받았다는 반응도 답도 없는 말이 있으면 다시 보낸다. 지난 24시간에 이런 말이 1건이다. 3시간 동안 더 없으면 풀리므로 해소가 그 말을 받았다는 뜻은 아니다. 건수가 바뀌면 앞 건수의 해소와 새 건수의 발생이 함께 온다."
+
+  # 안내가 나간 말(notified, lost)은 관리자가 이미 안다.
+  - name: HomelabBotFrontWordHidden은 다른 갈래만 늘면 울지 않는다
+    interval: 1m
+    input_series:
+      - series: 'homelab_bot_front_late_words_total{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="hidden"}'
+        values: "0x60"
+      - series: 'homelab_bot_front_late_words_total{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="received"}'
+        values: "0+1x60"
+      - series: 'homelab_bot_front_late_words_total{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="notified"}'
+        values: "0+1x60"
+      - series: 'homelab_bot_front_words{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="lost"}'
+        values: "0+1x60"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts: []
+
+  # 앞 봇은 다른 지표만 내고, 꺼진 봇은 아무것도 내지 않는다. absent()를 쓰면 여기서 운다.
+  - name: HomelabBotFrontWordHidden은 이 지표가 없으면 울지 않는다
+    interval: 1m
+    input_series:
+      - series: 'homelab_bot_gateway_connected{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot"}'
+        values: "1x30"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts: []
+
+  # 1분에 한 건이 늘고, 하루 뒤인 1451분부터 20분 동안 수집이 빈다. 1645분은 3시간 창의 시작이 그 빈 곳에 걸려, 3시간의 건수는 1로 보이고 24시간의 건수는 0인 때다.
+  - name: HomelabBotFrontWordHidden은 하루가 지난 건을 0건으로 울지 않는다
+    interval: 1m
+    input_series:
+      - series: 'homelab_bot_front_late_words_total{job="bot-slot", instance="homelab-bot-metrics", namespace="app-homelab-bot", result="hidden"}'
+        values: "0 1x1449 _x20 1x200"
+    alert_rule_test:
+      - eval_time: 1645m
+        groupname: front-words
+        alertname: HomelabBotFrontWordHidden
+        exp_alerts: []
