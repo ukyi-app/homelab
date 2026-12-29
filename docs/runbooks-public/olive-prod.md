@@ -1209,6 +1209,13 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 
 **남은 부탁이 0으로 돌아오지 않으면** 봇 로그 `front_forget_failed` 의 까닭(디스크, 원장)을 본다. 그 줄이 없으면 감독의 답을 기다리는 것이다. 봇은 스스로 다시 한다. **까닭이 `ledger:fenced` 면 기다려도 풀리지 않는다.** 데이터베이스가 다시 뜬 뒤에 생기고, 5분 뒤 `HomelabBotLedgerFailed` 가 운다. 봇 파드를 다시 띄우면 이어서 지운다. **두 폴더의 파일을 손으로 지우지 않는다.** 까닭을 적어 관리자에게 알린다.
 
+**경보 `HomelabBotFrontForgetStuck` 이 오면** 남은 부탁이 한 시간 넘게 0이 되지 않은 것이다. 차례로 본다.
+
+1. **까닭(읽기):** `kubectl -n app-homelab-bot logs deploy/homelab-bot --since=1h --timestamps | grep -E 'front_forget(_tick)?_failed' | tail -5`. 까닭은 `front_forget_failed` 의 `failures` 에 있다. `front_forget_tick_failed` 는 봇이 데이터베이스를 읽지 못한 것이다.
+2. **`ledger:fenced` 면** 위 9절 "켜기" 3번의 명령으로 봇 파드를 다시 띄운다 [쓰기]. 다른 까닭이면 그 디스크나 원장을 고친다. 그 뒤에는 봇이 스스로 이어서 지운다. **파일은 손으로 지우지 않는다.**
+3. **줄이 없으면** 감독이 떠 있고 봇과 이어져 있는지 본다. 올리브를 일부러 정지해 둔 동안에도 울 수 있고, 다시 켜면 이어서 끝난다.
+4. **풀린 뒤 확인:** 위 "켠 뒤 볼 것" 1번의 명령에서 `homelab_bot_front_forget_pending` 이 0이고, Discord에 다 지웠다는 글이 왔는지 본다. 지표가 사라져도 경보는 풀리므로 해소만 보고 끝났다고 하지 않는다.
+
 ### 9.2 "잊어 줘" 끄기와 되돌리기
 
 1. **남은 부탁이 0인지 먼저 본다(읽기).** 9.1 "켠 뒤 볼 것" 1번의 명령이다. 끄면 지우기와 끝 알림이 멈춘다. 남은 채 껐으면 그 원문은 받은 지 7일이 될 때 정리가 지운다. **감독이 정지해 있으면 0이 되지 않을 수 있다**(감독의 확인을 기다린다). 그때는 봇 로그의 마지막 `front_forget_erased` 에서 `left` 가 0이고 그 뒤에 `front_forget_failed` 가 없는지 본다. 그러면 원문은 다 지운 것이다.
