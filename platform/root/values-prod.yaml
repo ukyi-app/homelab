@@ -307,8 +307,8 @@ cluster:
     frontForget: false
     frontReread: false
     frontBaseLookup: true
-    frontPublication: false
-    frontApproval: false
+    frontPublication: true
+    frontApproval: true
     frontPullLookup: false
     frontReview: false
     frontKnowledgeLookup: false
