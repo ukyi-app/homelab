@@ -432,6 +432,8 @@ export function checkAlerting(): Violation[] {
     // 봇이 받지 못한 말을 알리는 유일한 길이라 Telegram이 빠지면 안 된다. 해소 글이 없는 receiver로 간다.
     [["alertname=HomelabBotFrontWordDropped", "severity=warning", "words=1"], "bot,telegram-no-resolved"],
     [["alertname=HomelabBotFrontChannelChanged", "severity=warning", "channel=conversation"], "bot,telegram"],
+    // 잊어 달라고 한 말의 지우기가 멈춘 것을 관리자에게 알리는 길이라 Telegram이 빠지면 안 된다.
+    [["alertname=HomelabBotFrontForgetStuck", "severity=warning"], "bot,telegram"],
     [["alertname=Watchdog", "severity=none"], "healthchecks"],
     // 올리브 자신의 경보는 심각도와 상관없이 Telegram으로만 간다. 봇 receiver가 끼면 올리브가 자기 장애 알림을 받는 되먹임이 된다.
     [["alertname=OliveDownWhileEnabled", "severity=warning", "olive_self=true"], "telegram"],
