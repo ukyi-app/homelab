@@ -1201,6 +1201,11 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 
    - **바뀐 모양:** `잊어 줘` 보다 늦은 시각에 `input_forgotten` 이 든 줄, `kind=sent`, `본체의 첫 idle을 봤다` 가 차례로 있다.
 5. **본체의 안내:** 지울 말을 하나 보내 답을 받은 뒤, **답장이 아닌 새 글로** 봇을 멘션해 `방금 한 말 지워 줘` 라고 쓴다. 지울 수 없다고 밝히고, 지울 말에 답장으로 `잊어 줘` 라고만 보내라는 안내가 오면 통과다. 지웠다거나 잊었다고 답하면 9.2로 끄고 관리자에게 알린다.
+6. **진단 메모(메모를 보관하는 클러스터만):** 새 세션이 열린 뒤 다른 진단이 없을 때 한다. 같은 세션의 다른 메모까지 지워지기 때문이다. 작은 진단 하나를 부탁해 답을 받고, 감독 로그에 `memo_keep` 의 `outcome=kept` 가 나오면 다른 말을 하기 전에 그 부탁에 답장으로 `잊어 줘` 라고 쓴다. `store_sweep` 의 `sweep=memos` 줄에 `deleted=1` 이 나오면 파일까지 지워진 것이다. 보통 몇 분 안이고, 감독이 한 시간 넘게 꺼져 있다 떴으면 한 시간쯤 늦다. 읽히지 않게 닫는 것은 바로다.
+
+   ```bash
+   logs="$(kubectl -n olive-control logs deploy/supervisor --timestamps)"; grep -E 'memo_keep |store_sweep .*sweep=memos' <<<"$logs" | tail -5
+   ```
 
 **남은 부탁이 0으로 돌아오지 않으면** 봇 로그 `front_forget_failed` 의 까닭(디스크, 원장)을 본다. 그 줄이 없으면 감독의 답을 기다리는 것이다. 봇은 스스로 다시 한다. **까닭이 `ledger:fenced` 면 기다려도 풀리지 않는다.** 데이터베이스가 다시 뜬 뒤에 생기고, 5분 뒤 `HomelabBotLedgerFailed` 가 운다. 봇 파드를 다시 띄우면 이어서 지운다. **두 폴더의 파일을 손으로 지우지 않는다.** 까닭을 적어 관리자에게 알린다.
 
