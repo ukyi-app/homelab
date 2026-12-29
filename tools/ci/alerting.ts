@@ -429,8 +429,9 @@ export function checkAlerting(): Violation[] {
     // 되풀이 간격만 다른 자식 route를 지난다. 봇 receiver에도 가지만 service 라벨이 없어 봇이 버린다.
     [["alertname=HomelabBotFrontWordsUnanswered", "severity=warning", "words=1"], "bot,telegram"],
     [["alertname=HomelabBotFrontWordsUncounted", "severity=warning"], "bot,telegram"],
-    // 위 자식 route의 이름에 들지 않아 기본 되풀이 간격을 쓴다. 관리자가 모르는 말을 알리는 유일한 길이라 Telegram이 빠지면 안 된다.
-    [["alertname=HomelabBotFrontWordHidden", "severity=warning", "words=1"], "bot,telegram"],
+    // 봇이 받지 못한 말을 알리는 유일한 길이라 Telegram이 빠지면 안 된다.
+    [["alertname=HomelabBotFrontWordDropped", "severity=warning", "words=1"], "bot,telegram"],
+    [["alertname=HomelabBotFrontChannelChanged", "severity=warning", "channel=conversation"], "bot,telegram"],
     [["alertname=Watchdog", "severity=none"], "healthchecks"],
     // 올리브 자신의 경보는 심각도와 상관없이 Telegram으로만 간다. 봇 receiver가 끼면 올리브가 자기 장애 알림을 받는 되먹임이 된다.
     [["alertname=OliveDownWhileEnabled", "severity=warning", "olive_self=true"], "telegram"],
