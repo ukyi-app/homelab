@@ -1246,7 +1246,7 @@ VM 시험(시나리오 13, 설계 E8 VM 격리)도 같은 순서다. 다른 점�
    - `recoverySource.serverName`에 지금 Git의 `serverName`을 옮겨 적고,
    - `serverName`을 새 세대 `pg-<복구일 YYYYMMDD>`로 바꾼다.
    - 영속 Valkey가 있는 앱마다 `data/<앱>/values.yaml`에 `valkey.running: false`, `apps/<앱>/values.yaml`에 `suspended: true`(앱 차트 1.1.0 이상)를 같은 PR에 넣는다. root apply가 ApplicationSet을 바로 동기화하므로, 넣지 않으면 빈 PVC 위의 Valkey와 앱이 먼저 떠 빈 큐로 돌거나 새로 쓴 데이터가 RDB 복원에서 사라진다.
-   - 삭제 원장을 쓰는 `homelab-bot`은 `apps/homelab-bot/values.yaml`에 `suspended: true`를 같은 PR에 넣는다. 원장 SSD를 확인하기 전에 봇이 뜨지 않게 한다(4.1). VM 시험에서는 공용 values 대신 아래 VM 줄의 `suspendedApps`에 `homelab-bot`을 넣는다. VM에도 원장 디스크와 PV가 있어(4절 머리) 멈추지 않으면 봇이 복구한 DB로 VM 원장을 연다.
+   - 삭제 원장을 쓰는 `homelab-bot`은 `apps/homelab-bot/values.yaml`에 `suspended: true`를 같은 PR에 넣는다. 원장 SSD를 확인하고 현관 원문을 되살리기(5.1 B) 전에 봇이 뜨지 않게 한다(4.1). VM 시험에서는 공용 values 대신 아래 VM 줄의 `suspendedApps`에 `homelab-bot`을 넣는다. VM에도 원장 디스크와 PV가 있어(4절 머리) 멈추지 않으면 봇이 복구한 DB로 VM 원장을 연다.
    - **VM 시험(시나리오 13)은 위 두 값을 공용 `apps/`·`data/` values에 넣지 않는다**(운영 앱·Valkey도 멈춘다). `platform/root/values-vm.yaml`의 `cluster.restore`에 `suspendedApps: [<앱>]`와 `valkey: {<앱>: stopped}`를 넣는다. 1절 3단계(복원 모드로 올림)는 `valkey: {<앱>: restoreMode}`, 1절 5단계와 아래 5단계의 앱 재개는 그 항목을 지우는 values-vm PR이다. 공용 values를 고치는 CLI(`homelab cache restore`·`db restore`)는 VM에 쓰지 않는다.
    - **VM 시험의 복구 PR은 `values-vm.yaml` 하나만 고친다.** `values-prod.yaml`·`apps/`·`data/`는 그대로라 운영 렌더가 바뀌지 않는다. VM 격리 값은 root 렌더가 단언한다(`platform/root/templates/cluster-check.yaml`: 접두 `vm-`, `homelab-dev`/`dev`, 운영과 다른 버킷, 운영과 다른 `pg-vm-<YYYYMMDD>`).
 
@@ -1523,7 +1523,7 @@ VM 시험(시나리오 13, 설계 E8 VM 격리)도 같은 순서다. 다른 점�
    echo "가져옴: VM 버킷 valkey/$APP/$obj (1절 2단계에 OBJECT=$obj)"
    EOF
    ```
-6. 앱이 뜬 뒤 시나리오 1·10을 확인한다. `homelab-bot`은 4.1의 원장 확인 뒤에 재개하고, 재개 뒤 2.1의 재개 확인 블록이 통과해야 복구 완료다.
+6. 앱이 뜬 뒤 시나리오 1·10을 확인한다. `homelab-bot`은 4.1의 원장 확인과 5.1 B(현관 원문) 뒤에 재개하고, 재개 뒤 2.1의 재개 확인 블록이 통과해야 복구 완료다.
 7. **정리 PR:** `recoverySource`를 지워 렌더 결과를 `initdb`로 되돌린다(새 serverName은 그대로). recovery를 남기면 나중에 볼륨을 잃고 Cluster를 다시 만들 때 옛 아카이브에서 낡은 데이터로 조용히 복구된다. 떠 있는 클러스터에는 영향이 없다(U26).
    - VM 시험: `values-vm.yaml`에서 `recoverySource`를 지우고, `cluster.restore`가 빈 값(`suspendedApps: []`, `valkey: {}`)인지 본다. 이 PR이 동기화되면 ObjectStore `r2-source`가 prune된다. 그 뒤 복구 원본 자격 Secret을 지운다. 컨테이너가 다시 시작될 때 참조하는 Secret이 없으면 `CreateContainerConfigError`가 나므로, 이 Secret을 참조하는 리소스가 0일 때만 지운다. 남아 있으면 그 파드를 VM에서만 지워 지금 spec으로 다시 띄운 뒤(단일 인스턴스라 잠깐 끊긴다) 다시 돌린다. 읽기 전용 토큰 자체는 Cloudflare에서 폐기한다(복구 자산 정리).
 
@@ -2029,7 +2029,7 @@ EOF
    ```
 
    경로가 `/mnt/bulk/homelab-bot/deletion-ledger`, claimRef가 `app-homelab-bot/deletion-ledger`여야 한다. PVC는 `volumeName`으로 이 PV를 직접 고르므로 봇이 멈춰 있어도 `Bound`가 되는 것으로 안다(실측 전). 다른 PV에 묶였거나 `Lost`면 멈춘다.
-4. **DB 복구 확인 뒤 봇 재개.** 3절 4단계(Cluster healthy, 표식 행)가 끝난 뒤 `suspended` 줄을 지우는 PR을 올린다. 봇은 기동 장벽에서 SSD 원장을 R2에서 돌아온 DB에 다시 적용한다. 원장 세대가 복구한 DB의 행과 다르면 봇이 원장을 열지 않는다(2.1 "원장 세대"). R08 연결은 timeline이 올라가 봇이 스스로 모두 닫고, 다시 연결하는 길은 없다(2.1 "R08 복원 세대").
+4. **DB 복구 확인 뒤 봇 재개.** 3절 4단계(Cluster healthy, 표식 행)가 끝나면 **먼저 5.1 B로 SSD에 남은 현관 원문을 되살린다.** 설치 사슬이 만든 주 폴더는 비어 있어, 그대로 재개하면 처리 중이던 부탁에 원문이 없다고 답한다. 그 뒤 `suspended` 줄을 지우는 PR을 올린다. 봇은 기동 장벽에서 SSD 원장을 R2에서 돌아온 DB에 다시 적용한다. 원장 세대가 복구한 DB의 행과 다르면 봇이 원장을 열지 않는다(2.1 "원장 세대"). R08 연결은 timeline이 올라가 봇이 스스로 모두 닫고, 다시 연결하는 길은 없다(2.1 "R08 복원 세대").
 5. **재개 확인.** 2.1의 재개 확인 블록(원장 `ready`, 삭제 대기 0)이 통과해야 복구 완료다. 원장 파일을 R2 DB 백업으로 대체하지 않는다.
 
 ### 4.2 SSD를 잃었을 때 (받아들인 위험)
@@ -2049,7 +2049,7 @@ EOF
    sudo mkfs.ext4 -L bulk-ssd /dev/<새 파티션>
    ```
 
-4. **새 원장 초기화:** `sudo host/install.sh --cluster prod --bulk-ssd`. 빈 디렉터리라 빈 `deletions.jsonl`과 새 `ledger.json`을 만들고 "첫 초기화: … generation `<값>`"을 낸다. 이 `<값>`을 다음 단계에 쓴다. 그다음 `sudo -v && host/verify.sh --cluster prod`.
+4. **새 원장 초기화:** `sudo host/install.sh --cluster prod --bulk-ssd`. 빈 디렉터리라 빈 `deletions.jsonl`과 새 `ledger.json`을 만들고 "첫 초기화: … generation `<값>`"을 낸다. 이 `<값>`을 다음 단계에 쓴다. 현관(`cluster.olive.frontDoor`)이 켜져 있으면 이어서 `sudo host/install.sh --cluster prod --front-raw`를 돌린다. 새 SSD에 원문 사본 폴더가 없으면 봇 파드가 마운트에서 멈춘다. 그다음 `sudo -v && host/verify.sh --cluster prod`.
 5. **새 세대 수용 PR(한시).** 같은 PR에서 `suspended` 줄을 지우고 `env`에 `MEMORY_LEDGER_ACCEPT_GENERATION: "<값>"`을 넣는다. 봇은 이 값이 SSD 표식과 같을 때만 DB의 세대 행을 바꾸고 감사 `memory_ledger_generation_accepted`를 남긴다. 다르면 `generation_accept_mismatch`로 열지 않는다. 병합 뒤 2.1의 재개 확인 블록으로 `ready`를 본다.
 6. **해제 PR:** `MEMORY_LEDGER_ACCEPT_GENERATION` 줄을 지운다. 운영 값은 평소 이 키가 없는 상태다. 남겨 두면 다음 세대 변경 때 옛 값과 달라 열기가 거부되고, 언제 무엇을 받아들였는지가 값 파일에 남아 헷갈린다.
 7. **기록:** approvals.md에 새 세대 시작 시각과 "그 전 삭제는 DB 복원 때 되살아날 수 있음"을 남긴다. 되살아난 기억을 찾았으면 다시 지운다(새 원장에 기록된다).
@@ -2131,6 +2131,122 @@ PVC `deletion-ledger`만 지워지고 PV·SSD·원장은 그대로인 경우다.
 
 **경보를 받고 왔으면 디스크를 잃은 것부터 확인한다.** 두 디스크가 멀쩡한데 지우기가 밀리거나 실패한 경보면 아래 복원과 폴더 다시 만들기를 하지 않는다. 경보 본문의 로그 단계를 보고, 그 폴더가 마운트돼 있는지와 권한을 확인한다.
 
-- **루트 디스크(주 폴더)를 잃었을 때:** 4절대로 삭제 원장을 먼저 다시 적용하고(봇 기동 장벽이 지운 기억을 다시 지운다), 그다음 SSD 사본에서 **머리의 만료가 지나지 않았고 잊기(삭제) 기록이 없는 파일만** 주 폴더로 되돌리고, 곧바로 정리를 한 번 돌린다. 만료는 머리에서만 읽는다(수정 시각·복사 시각으로 다시 세면 만료된 원문이 다시 열린다). 사본에만 남은 파일은 짝이 없다는 이유로 지우지 않는다(이 복원의 출발점이다). **지금은 이 복원을 하지 않는다:** 만료·잊기를 판정할 봇 쪽 정리 진입점이 아직 없어, 셸로 판정을 다시 짜면 봇과 판정이 갈라진다. 시험 클러스터의 원문은 시험 입력이라 잃어도 된다. **운영의 원문은 시험 입력이 아니다. 운영에서 주 폴더를 잃었을 때 사본에 남은 원문을 어떻게 할지는 정하지 않았다. 폴더를 다시 만들기 전에 멈추고 관리자에게 묻는다.** 시험 클러스터에서는 `sudo host/install.sh --cluster vm --front-raw`로 폴더를 다시 만든다. 주 폴더는 빈 폴더에 새 표식으로 생기고, 사본 폴더는 남은 원문과 표식을 그대로 둔다. 남은 원문은 봇이 보관소를 연 뒤 머리의 만료로 지운다.
-- **두 디스크를 함께 잃으면** 처리 중이던 원문도 잃는다(D-201에서 받아들인 대가). VM은 두 디스크가 같은 호스트 디스크 위 파일이라 이 경우를 시험하지 못한다(D-235).
+- **루트 디스크(주 폴더)를 잃었을 때:** 5.1대로 봇을 멈추고 SSD 사본의 원문 파일을 주 폴더로 복사한다. 폴더를 다시 만들어도 사본은 남는다. **복사하기 전에 봇을 띄우지 않는다**(5.1 B의 첫 기동만 예외다).
+- **두 디스크를 함께 잃으면** 되살릴 사본이 없어 처리 중이던 원문도 잃는다(D-201에서 받아들인 대가). VM은 두 디스크가 같은 호스트 디스크 위 파일이라 이 경우를 시험하지 못한다(D-235).
 - 원문 파일 이름·내용을 출력하거나 기록에 옮기지 않는다. 확인은 개수와 머리의 시각만 본다.
+
+### 5.1 주 폴더를 잃었을 때 SSD 사본으로 되살리기
+
+**이 차례는 아직 실제로 해 본 적이 없다.** 4번의 복사 블록은 임시 폴더의 가짜 파일로만 돌려 봤고(`sudo` 없이), 만료와 잊기는 봇 시험(`test/front-forget-runner.test.ts` "주 폴더를 잃은 날")으로만 봤다. 시험 클러스터에서 한 바퀴 도는 법은 [vm.md](vm.md) 5.1절이다. 하다가 다른 것을 보면 멈추고 이 절을 먼저 고친다.
+
+**봇을 멈춘 채 사본의 원문 파일을 모두 복사한다. 만료와 잊기는 셸이 고르지 않고 봇이 뜰 때 판정한다.** 셸로 고르면 봇과 판정이 갈라진다. 되살아나는 것은 처리 중이던 부탁의 원문과, 새 말에 붙는 최근 앞말이다.
+
+**먼저 고른다.**
+
+- **잃은 지 7일이 지났으면 복사(4번)를 건너뛴다.** 원문은 받은 때부터 168시간만 두므로 되살릴 것이 없다.
+- **두 디스크를 함께 잃었으면 복사할 사본이 없다.** 4번을 건너뛰고 폴더만 다시 만든다. SSD는 4.2를 먼저 한다.
+- **DB는 멀쩡하고 주 폴더만 잃었으면 A다.**
+- **DB도 R2에서 되돌렸으면 B의 표를 먼저 본다.** 루트 디스크를 통째로 잃은 날이 이쪽이다. DB만 되돌렸고 주 폴더가 멀쩡하면 이 절을 하지 않는다.
+
+**A. 주 폴더만 잃었을 때**
+
+명령은 저장소 루트에서 친다. 시험 클러스터면 `prod`를 `vm`으로, `homelab.yaml`을 `homelab-vm.yaml`로 바꾼다.
+
+1. **봇을 멈춘다 [쓰기]:** `apps/homelab-bot/values.yaml`에 `suspended: true`를 넣는 PR을 병합한다. 그 파일 머리의 주석이 말하는 경보 제외는 몇 시간 안의 멈춤이라 넣지 않는다. 시험 클러스터는 이 파일 대신 `platform/root/values-vm.yaml`의 `cluster.restore.suspendedApps`에 `homelab-bot`을 넣는다(앞의 파일은 운영도 읽는다). **폴더 만들기(3번)보다 먼저 한다.** 빈 폴더로 봇이 뜨면 처리 중이던 부탁에 원문이 없다고 답해 버린다. 멈춘 동안 봇은 답하지 않고 `TargetDown`(`bot-slot`) 경보가 운다.
+2. **멈춘 것을 본다 [읽기].** "통과"가 나와야 다음으로 간다.
+
+   ```bash
+   ( set -euo pipefail
+     export KUBECONFIG=~/.kube/homelab.yaml
+     kubectl config current-context
+     r=$(kubectl -n app-homelab-bot get deploy homelab-bot -o jsonpath='{.spec.replicas}')
+     pods=$(kubectl -n app-homelab-bot get pods -l homelab.ukyi.app/app=homelab-bot --field-selector=status.phase!=Succeeded,status.phase!=Failed -o name)
+     if [ "$r" != 0 ] || [ -n "$pods" ]; then echo "멈춤: 봇이 아직 떠 있다(replicas $r). PR이 반영된 뒤 다시 본다" >&2; exit 1; fi
+     echo "통과: 봇이 멈춰 있다" )
+   ```
+
+3. **폴더와 새 표식을 만든다 [사람 sudo] [쓰기].**
+
+   ```bash
+   sudo host/install.sh --cluster prod --front-raw
+   ```
+
+   - **성공:** 주 폴더에 "첫 초기화(primary)", 사본에 "copy 폴더가 이미 있다. 내용을 그대로 둔다"가 나온다. 빈 호스트를 다시 깔 때는 [bootstrap.md](bootstrap.md) 1절 사슬이 이미 만들었으므로 주 폴더도 "이미 있다"이고 다른 항목이 0개다.
+   - **"첫 초기화(copy)"가 나오면 복사하지 않는다.** 사본 폴더가 비어 있었다는 뜻이다. 다른 디스크가 붙었는지 먼저 본다.
+   - 설치기가 멈추면 그 메시지대로 사람이 확인한다. 남은 폴더를 지우거나 권한을 고치지 않는다.
+4. **사본을 복사하고 대조한다 [사람 sudo] [쓰기].** 이름이 UUIDv4인 파일만 옮긴다. 표식(`front-raw.json`)과 시각 하한(`front-raw-clock.json`), 임시 파일은 옮기지 않는다. 사본은 읽기만 한다. 파일 이름은 출력하지 않는다.
+
+   ```bash
+   sudo bash -euo pipefail -s -- prod <<'EOF'
+   . "host/clusters/$1.env"
+   P="$FRONT_RAW_HOST_DIR"; C="$BULK_MOUNT/homelab-bot/front-raw-copy"
+   stop() { echo "멈춤: $1" >&2; exit 1; }
+   mountpoint -q "$BULK_MOUNT" || stop "$BULK_MOUNT 가 마운트돼 있지 않다"
+   # 방향이 바뀌면 새 폴더로 사본을 덮는다. 표식의 역할로 막는다
+   grep -q '"role":"primary"' "$P/front-raw.json" || stop "주 폴더의 표식이 없거나 역할이 다르다. 3번을 먼저 한다"
+   grep -q '"role":"copy"' "$C/front-raw.json" || stop "사본 폴더의 표식이 없거나 역할이 다르다"
+   [ "$(stat -c %d "$P")" != "$(stat -c %d "$C")" ] || stop "두 폴더가 같은 장치다"
+   # 봇과 정리 작업이 여는 동안 쥐는 폴더 잠금이다. 이 블록이 끝날 때까지 쥔다
+   exec 8<"$P" 9<"$C"
+   { flock -n 8 && flock -n 9; } || stop "봇이나 정리 작업, 또는 앞서 끊긴 이 블록이 폴더를 쥐고 있다. 2번을 다시 보고 1분 뒤 다시 돌린다"
+   raws() { find "$C" -maxdepth 1 -type f -regextype posix-extended \
+     -regex '.*/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}' "$@"; }
+   n=$(raws -printf . | wc -c)
+   [ "$n" -gt 0 ] || stop "사본에 원문 파일이 없다. 되살릴 것이 없다"
+   # cp의 오류에는 파일 이름이 들어 있어 가린다. --remove-destination: 같은 이름의 링크를 따라가 쓰지 않는다
+   raws -exec cp -p --remove-destination -t "$P" -- {} + 2>&1 | sed -E 's/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/<원문>/g' >&2 \
+     || stop "복사하지 못한 파일이 있다. 까닭을 고치고 이 블록을 다시 돌린다"
+   sync -f "$P"
+   seen=0; bad=0
+   while IFS= read -r -d '' f; do
+     g="$P/${f##*/}"; seen=$((seen + 1))
+     a=$(stat -c '%u:%g %a %Y' -- "$f" 2>/dev/null) || a=   # stat의 오류에도 파일 이름이 들어 있다
+     cmp -s -- "$f" "$g" 2>/dev/null && [ -n "$a" ] && [ "$a" = "$(stat -c '%u:%g %a %Y' -- "$g" 2>/dev/null)" ] || bad=$((bad + 1))
+   done < <(raws -print0)
+   [ "$seen" = "$n" ] && [ "$bad" = 0 ] || stop "대조 어긋남 ${bad}개(처음 ${n}개, 대조 ${seen}개). 봇을 켜지 말고 이 블록을 다시 돌린다"
+   echo "통과: 원문 파일 ${n}개, 대조 어긋남 0개"
+   EOF
+   ```
+
+   - **성공:** "통과: 원문 파일 N개, 대조 어긋남 0개".
+   - **"멈춤"이거나 중간에 끊겼으면 봇을 켜지 않는다.** 까닭을 고치고 블록을 다시 돌린다. 이미 있는 파일은 새로 덮으므로 몇 번 돌려도 같다. "되살릴 것이 없다"면 복사 없이 5번으로 간다.
+5. **봇을 다시 켠다 [쓰기]:** 1번에서 넣은 값을 빼는 PR을 병합한다.
+6. **보관소가 열렸는지 본다 [읽기].**
+
+   ```bash
+   ( set -euo pipefail
+     export KUBECONFIG=~/.kube/homelab.yaml
+     kubectl config current-context
+     logs="$(kubectl -n app-homelab-bot logs deploy/homelab-bot)"
+     grep -E '"event":"(front_raw_ready|front_raw_purged|front_raw_alert|front_forget_reapplied|front_forget_reapply_failed|front_forget_failed)"' <<<"$logs" )
+   ```
+
+   - **성공:** `front_raw_ready`의 마지막 줄이 `"ready":true`다. 봇은 두 폴더를 끝까지 정리한 뒤에만 이 줄을 낸다. `front_raw_purged`는 만료된 것을 지웠을 때만 나온다. `frontForget`이 켜져 있으면 `front_forget_reapplied`의 `"left":0`도 본다.
+   - **멈출 때:** `front_raw_alert`가 1분마다 이어지면 1번으로 봇을 다시 멈추고 그 `reason`과 `stage`를 관리자에게 알린다.
+
+**B. DB도 R2에서 되돌렸을 때**
+
+**DB를 되돌리면 잊은 말의 기록도 되돌아간다.** 원장을 다시 적용하기 전에 원문을 복사하면 잊은 말이 나갈 수 있어, "잊어 줘"(`frontForget`)를 켠 적이 있는지부터 본다 [읽기]. 시험 클러스터면 두 줄의 `values-prod.yaml`을 `values-vm.yaml`로 바꾼다.
+
+```bash
+git fetch -q origin main
+git show origin/main:platform/root/values-prod.yaml | yq '.cluster.olive.frontForget'
+git log origin/main --format='%h %cI %s' -G'frontForget: true' -- platform/root/values-prod.yaml   # 켜고 끈 커밋. 맨 위가 마지막이다
+```
+
+| 지금 값 | 켠 적 | 할 일 |
+|---|---|---|
+| `false` | 없음(`git log`가 비었다) | A의 차례. 원장에 원문을 잊은 기록이 없다 |
+| `true` | 있음 | 아래의 첫 기동을 먼저 한다 |
+| `false` | 있음, 끄고 봇을 다시 띄운 지 8일이 안 됐거나 그때를 모름 | **복사하지 않는다.** 꺼진 봇은 원장을 원문에 적용하지 않아 잊은 말이 되살아난다. A의 4번만 건너뛴다 |
+| `false` | 있음, 끄고 봇을 다시 띄운 지 8일이 지남 | A의 차례. 그때 잊은 말은 모두 만료됐다 |
+
+- **빈 호스트 복구(3절)와 함께 할 때:** A의 1번은 3절 1단계의 복구 PR이, 3번은 bootstrap.md 1절 사슬이 이미 했다. DB 복구를 확인한 뒤(4.1의 4단계) 봇을 재개하기 전에 A의 2번과 4번을 한다. A의 5번이 4.1의 재개 PR이다.
+- **올리브 장부를 새로 만드는 일([olive-ledger.md](olive-ledger.md))은 이 절 뒤에 한다.** 먼저 하면 올리브가 새 부탁을 받는 동안 봇을 다시 멈추게 된다.
+
+**첫 기동(`frontForget`이 `true`일 때만):**
+
+1. A의 1~3번까지 한다. 복사는 아직 하지 않는다.
+2. **봇을 한 번 띄운다 [쓰기]:** 멈춤을 빼는 PR을 병합한다. 주 폴더가 비어 있어 잊은 말이 나갈 수 없고, 그동안 봇이 원장을 DB와 사본에 적용한다. 처리 중이던 부탁에는 원문이 없다고 답할 수 있다.
+3. **적용이 끝났는지 본다 [읽기]:** 2.1의 재개 확인 블록이 통과하고, A의 6번 블록에서 `front_raw_ready`가 `"ready":true`, `front_forget_reapplied`가 `"left":0`이어야 한다. `left`가 0이 아니거나 `front_forget_reapply_failed`가 나오면 **복사하지 않고** 관리자에게 알린다.
+4. 봇을 다시 멈추고(A의 1~2번) A의 4~6번을 한다.

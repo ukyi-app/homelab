@@ -39,7 +39,7 @@
 
 **병합 직전:** 감독이 다시 뜬다. [직전 확인](olive-author.md#감독을-다시-띄우기-직전에)을 한다.
 
-**함정:** `start: true` 는 두 클러스터에 함께 걸린다. `olive-reader` 네임스페이스가 없는 클러스터에서는 `homelab olive start` 가 아무것도 켜지 않으므로 olive-author.md 2.5처럼 대상을 하나씩 켠다.
+**함정:** `start: true` 는 두 클러스터에 함께 걸린다. 읽기를 켜지 않은 클러스터에서는 `homelab olive start` 가 읽기를 건너뛰고 나머지를 켠다. 출력에서 볼 것은 olive-author.md 2.5에 있다.
 
 **바로 볼 것:** 감독이 `successfully rolled out` 이고, 다음 줄에 `"target":"reader"` 가 있고, 나머지 두 줄의 끝이 `SecretSynced` 다.
 
