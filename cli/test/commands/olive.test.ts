@@ -637,6 +637,7 @@ describe("status", () => {
 describe("start", () => {
   const SUP = TARGETS[0];
   const DIAG = TARGETS[1];
+  const READER = TARGETS[2];
   const SES = TARGETS[3];
   // 진단 실행기의 start는 진단을 켜고 끄는 PR이 바꾼다. 어느 값에서도 같은 시험이 돌도록 표를 직접 읽고, startWorld의 진단은 따로 주지 않으면
   // 이미 켜져 준비된 대상이다(쓸 것이 없다). diag(글)은 켤 수 있는 대상을 이름으로 적는 줄에서 진단 몫이고, 자리는 표의 차례(감독, 진단, 세션)다.
@@ -868,6 +869,93 @@ describe("start", () => {
       const r = await runCli(["olive", "start", "--apply", "--json"], startWorld({ session }));
       expect([name, r.code, writes(r)]).toEqual([name, 1, []]);
       expect([name, r.json.error.message]).toEqual([name, "켤 수 없음: 네임스페이스나 Deployment가 없거나 지우는 중이다(session)"]);
+    }
+  }, 60_000);
+
+  // 켰다가 끈 세션: 네임스페이스는 Prune=false라 남고 Deployment만 없다. Argo CD v3.6.6은 Git에서 빠졌는데 남은 리소스를
+  // status.resources에 OutOfSync와 requiresPruning: true로 적고, 비교에 실패하면 Unknown으로 적는다(controller/state.go).
+  const APP_SOURCE = { repoURL: "https://example.invalid/homelab.git", path: "platform/olive", targetRevision: "main", helm: { valuesObject: { session: { enabled: false } } } };
+  const pruned = (t: (typeof TARGETS)[number], o: object = {}) => ({ version: "v1", kind: "Namespace", name: t.ns, status: "OutOfSync", requiresPruning: true, ...o });
+  const appDoc = (resources: object[], status: object = {}) =>
+    json({
+      kind: "Application",
+      metadata: { name: "olive", namespace: "argocd" },
+      spec: { source: APP_SOURCE },
+      status: { sync: { status: "OutOfSync", comparedTo: { source: APP_SOURCE } }, resources, ...status },
+    });
+  const APP_GET = ["-n", "argocd", "get", "applications.argoproj.io", "olive", "-o", "json"];
+  const appRules = (r: Resp): Rule[] => [kubectlRule(APP_GET, r), kubectlRule([PIN, ...APP_GET], r)];
+  const leftNs = (t: (typeof TARGETS)[number], mark?: string): Side => ({ ns: [nsDocOf(t, mark)], dep: [notFound] });
+
+  test("start: 켰다가 끈 세션은 네임스페이스가 남아도 건너뛰고 그 네임스페이스에 표식을 쓰지 않는다", async () => {
+    const LINE = "건너뜀: session(네임스페이스 olive-session만 남음). 이 클러스터는 그 대상을 켜지 않았다";
+    for (const mark of ["true", undefined]) {
+      const w = startWorld({ session: leftNs(SES, mark), extra: appRules(appDoc([pruned(SES)])) });
+      const plan = await runCli(["olive", "start", "--json"], w);
+      expect([mark, plan.code, plan.json.body.split("\n").slice(0, 2)]).toEqual([mark, 0, ["켤 계획: 표식 쓰기 olive-control, replicas 0 → 1 supervisor. 아직 쓰지 않았다", LINE]]);
+      const r = await runCli(["olive", "start", "--apply", "--json"], w);
+      expect([mark, r.code, writes(r), r.unmatched]).toEqual([mark, 0, [ANNOTATE, SCALE], []]);
+      expect(r.json.body).toContain(LINE);
+    }
+  }, 60_000);
+
+  test("start: 세션의 네임스페이스만 있고 일부러 껐다는 증거가 없으면 막고, 까닭과 --only를 알린다", async () => {
+    const stale = { sync: { status: "OutOfSync", comparedTo: { source: { ...APP_SOURCE, helm: { valuesObject: { session: { enabled: true } } } } } } };
+    const NOT_PRUNED = "Argo CD가 이 네임스페이스를 Git에서 빠진 것으로 적지 않았다";
+    const rows: [string, Resp, string][] = [
+      ["Application 읽지 못함", denied, "Argo CD Application olive를 읽지 못했다"],
+      ["Application 없음", notFound, "Argo CD Application olive가 없다"],
+      ["비교 실패", appDoc([pruned(SES)], { conditions: [{ type: "ComparisonError" }] }), "Argo CD가 Git과 비교하지 못했다(ComparisonError)"],
+      ["새 값 비교 전", appDoc([pruned(SES)], stale), "Argo CD가 지금 값을 아직 비교하지 않았다"],
+      ["상태 모름", appDoc([pruned(SES, { status: "Unknown" })]), NOT_PRUNED],
+      ["Git이 원하는 네임스페이스", appDoc([pruned(SES, { status: "Synced", requiresPruning: undefined })]), NOT_PRUNED],
+      ["다른 대상만 빠짐", appDoc([pruned(READER)]), NOT_PRUNED],
+    ];
+    for (const [name, app, why] of rows) {
+      const r = await runCli(["olive", "start", "--apply", "--json"], startWorld({ session: leftNs(SES, "true"), extra: appRules(app) }));
+      expect([name, r.code, writes(r), r.json.error.message]).toEqual([name, 1, [], "켤 수 없음: 네임스페이스나 Deployment가 없거나 지우는 중이다(session)"]);
+      expect([name, r.json.body.split("\n").filter((l: string) => l.startsWith("session: "))]).toEqual([name, [`session: Deployment가 없는데 일부러 끈 것인지 확인하지 못했다. ${why}`]]);
+      expect(r.json.next).toBe(`올리브 배포(Argo CD Application olive)를 확인한다. 나머지는 하나씩 켤 수 있다(supervisor${diag(", diagnosis")}): homelab olive start --only <대상> --apply`);
+    }
+  }, 90_000);
+
+  test("start: 감독과 진단은 Argo CD가 빠졌다고 적어도 건너뛰지 않고, 지우는 중이거나 읽지 못한 세션을 없음으로 보지 않는다", async () => {
+    const terminating = json({ kind: "Namespace", metadata: { name: SES.ns, deletionTimestamp: "2026-12-01T00:00:00Z" } });
+    const gone = (id: string) => `켤 수 없음: 네임스페이스나 Deployment가 없거나 지우는 중이다(${id})`;
+    const UNREAD = "확인 실패: 자물쇠·표식·replicas 가운데 읽지 못한 것이 있어 켜지 않았다";
+    const rows: [string, Start, string][] = [
+      ["감독 네임스페이스 없음", { ns: [notFound] }, gone("supervisor")],
+      ["감독 네임스페이스만 남음", { ns: [nsDoc("true")], dep: [notFound] }, gone("supervisor")],
+      ...(DIAG_STARTABLE ? ([["진단 네임스페이스 없음", { diagnosis: { ns: [notFound] } }, gone("diagnosis")], ["진단 네임스페이스만 남음", { diagnosis: leftNs(DIAG, "true") }, gone("diagnosis")]] as [string, Start, string][]) : []),
+      ["세션 네임스페이스 지우는 중", { session: { ns: [terminating] } }, gone("session")],
+      ["세션 Deployment 지우는 중", { session: { ns: [nsDocOf(SES, "true")], dep: [depOf(SES, 0, false, true)] } }, gone("session")],
+      ["세션 네임스페이스 읽지 못함", { session: { ns: [denied] } }, UNREAD],
+      ["세션 Deployment 읽지 못함", { session: { ns: [nsDocOf(SES, "true")], dep: [denied] } }, UNREAD],
+    ];
+    for (const [name, s, message] of rows) {
+      const r = await runCli(["olive", "start", "--apply", "--json"], startWorld({ ...s, extra: appRules(appDoc([SUP, DIAG, SES].map((t) => pruned(t)))) }));
+      expect([name, r.code, writes(r), r.json.error?.message]).toEqual([name, 1, [], message]);
+    }
+  }, 90_000);
+
+  test("start --only session: 켰다가 끈 클러스터에서도 건너뛰지 않고 1이며 아무것도 쓰지 않는다", async () => {
+    const r = await runCli(["olive", "start", "--only", "session", "--apply", "--json"], startWorld({ session: leftNs(SES, "true"), extra: appRules(appDoc([pruned(SES)])) }));
+    expect([r.code, writes(r)]).toEqual([1, []]);
+    expect(r.json.error.message).toBe("켤 수 없음: session(네임스페이스 olive-session만 남음). 이 클러스터는 그 대상을 켜지 않았다");
+    expect(r.json.body).not.toContain("건너뜀");
+  }, 30_000);
+
+  test("start: 켜는 사이 세션이 꺼져 네임스페이스만 남거나 통째로 사라지면 건너뛰지 않고 켜기 미완(1)이다", async () => {
+    const rows: [string, Side, string][] = [
+      ["네임스페이스만 남음", { ns: [nsDocOf(SES, "true")], dep: [depOf(SES, 0), notFound] }, "표식 있음"],
+      ["네임스페이스도 없음", { ns: [nsDocOf(SES, "true"), notFound], dep: [depOf(SES, 0)] }, "표식 네임스페이스 없음"],
+    ];
+    for (const [name, session, mark] of rows) {
+      for (const only of [["--only", "session"], []]) {
+        const r = await runCli(["olive", "start", ...only, "--apply", "--json"], startWorld({ ns: [nsDoc("true")], dep: [dep(1, true)], session, extra: appRules(appDoc([pruned(SES)])) }));
+        expect([name, only, r.code, r.json.error?.message]).toEqual([name, only, 1, `켜기 미완: session olive-session/session: ${mark}, Deployment 없음`]);
+        expect(r.json.body).not.toContain("건너뜀");
+      }
     }
   }, 60_000);
 
