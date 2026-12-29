@@ -68,19 +68,34 @@ kubectl -n argocd get application olive -o jsonpath='{range .status.resources[*]
 **할 것:** 아래를 하나씩 확인한다.
 
 1. **올리브 이미지.** 감독, 본체, 작성 이미지가 작성 배정을 담은 **같은 olive 커밋**의 빌드다. 커밋이 달라 검증 명령의 판이 갈리면 작성 결과가 `unverified`(까닭 `commands_changed`)로 끝난다. 그 커밋의 `src/supervisor/roles/policy.ts` 에서 `code_author` 의 대상 이름이 `author` 여야 한다.
-2. **현관(봇) 이미지.** 지금 떠 있는 봇이 저장소 기준(`base_lookup`)에 답하는 판이고, 봇의 변경 기능이 켜져 있으며 정책이 대상 저장소를 허용한다.
+2. **현관(봇)의 저장소 기준 조회.** 그 클러스터의 `cluster.olive.frontBaseLookup` 이 `true` 이고, 지금 떠 있는 봇이 이 스위치를 아는 판이며 그 값으로 떴고(값을 바꾼 뒤 다시 띄우는 법은 olive-prod.md 9절 켜기 3번), 봇 정책의 `change` 절이 대상 저장소를 허용한다. 봇의 `CHANGE_PR_ENABLED` 는 이 조회에 필요 없다.
 3. **승인 방식.** 봇의 코드가 변경 승인을 관리자의 **이번 메시지 ID나 버튼**에 묶는다. 앞 대화나 인용만으로는 실행되지 않는다는 시험 결과도 있어야 한다. 올리브는 입력의 ID와 출처만 보므로, 본체가 인용 속의 옛 부탁을 이번 부탁으로 잘못 옮기는 것은 막지 못한다.
 
 **바로 볼 것:** 셋에 모두 "예"라고 답하고, 근거로 삼은 커밋과 시험 결과를 켜는 PR 본문에 적었다. 아니면 시작하지 않는다. 기준 조회가 안 되는 채로 켜면 작성 부탁마다 `base_unavailable` 로 끝난다.
 
 ### 1.3 앞 대화, 입력 판, 잊기
 
-**할 것:** `platform/root/values-<클러스터>.yaml` 에서 `frontHistory`, `frontInputVersion`, `frontForget` 을 본다. 값만 바꾸면 떠 있는 봇은 옛 값으로 돌므로, olive-prod.md 9절 켜기 4번의 봇 로그로 **떠 있는 봇의 값**도 본다. 켠 스위치마다 한 줄이 있고, 줄이 없으면 꺼짐(판 1)이다.
+**할 것:** `platform/root/values-<클러스터>.yaml` 에서 `frontHistory`, `frontInputVersion`, `frontForget` 을 보고, 봇의 기동 로그와 견준다. 값만 바꾸면 떠 있는 봇은 옛 값으로 돈다.
 
-**바로 볼 것:** 둘 다 "아니오"여야 한다.
+```bash
+kubectl config current-context
+logs="$(kubectl -n app-homelab-bot logs deploy/homelab-bot)" &&
+  grep -E '"event":"(olive_link|front_input_version|front_history_mode|front_forget_mode|task_gate)"' <<<"$logs"
+```
+
+- **`olive_link` 줄과 그 뒤의 `task_gate` 줄 가운데 하나라도 없으면 확인하지 못한 것이니 멈춘다.** 봇은 뜰 때 이 둘을 늘 한 번씩 내고, 켠 스위치의 줄은 그 사이에 낸다.
+- 둘 다 있으면 켠 스위치마다 사이에 한 줄이 있고, 줄이 없는 것은 꺼짐(판 1)이다. "잊어 줘"는 `front_forget_mode` 의 `mode` on이다.
+- **로그가 값과 다르면 멈춘다.** 봇이 옛 값으로 떠 있는 것이다.
+
+**바로 볼 것:** 첫째가 "예"면 켜지 않는다. 둘째가 "예"면 관리자에게 묻고 답을 받은 뒤에만 넘어간다.
 
 - **`frontHistory: true` 에 `frontInputVersion: 1` 인가.** 앞 대화와 입력 판에서는 이 조합만 안 된다.
-- **`frontForget: true` 인가("잊어 줘"를 켠 클러스터).** 그러면 멈추고 관리자에게 묻는다. 잊은 말로 만든 변경 묶음은 감독이 지우지만, 같은 세션의 다른 말로 만든 묶음에 옮겨진 내용은 PR로 나갈 수 있다(olive-prod.md 9.1).
+- **"잊어 줘"가 켜져 있는가.** 켜져 있으면 묻기 전에 **아래 두 감독이 모두 olive #313을 담은 판인지** 본다. olive 커밋에서 `git grep -c peekForgottenBesideStrict <커밋> -- src/supervisor/frontdoor/candidates.ts` 가 줄을 내면 담은 것이다.
+  - **2.1에서 올릴 이미지:** 그 이미지를 지은 olive 커밋으로 본다.
+  - **작성을 켜기 직전의 실제 감독:** 2.2의 병합 직전에 다시 본다. 2.1이 감독을 바꾸므로 앞에서 본 것으로 대신하지 않는다. 떠 있는 `supervisor` 의 digest와 그 커밋을 보는 법은 olive-prod.md 9.1절 "켜기 전 조건" 1번에 있다.
+  - **하나라도 담지 않았거나 모르면 작성을 켜지 않는다.** 같은 세션의 다른 말로 만든 변경에 옮겨진 잊은 내용이 PR로 나갈 수 있다.
+  - **두 기능을 켠 채 이미지를 되돌릴 때도 같다.** 되돌릴 커밋이 담지 않은 판이면 작성을 먼저 끈다(4절).
+  - **둘 다 담았으면 이것을 함께 알린다:** 말 하나를 잊으면 그 세션에서 맡겨 아직 올라가지 않은 변경이 상관없는 것까지 모두 버려져, 다시 부탁해야 한다. 현관이 이미 다 받은 변경은 PR이 될 수 있다.
 
 **이상하면 할 것:** 앞 대화를 끄거나 판을 2로 올린 뒤 다시 온다(olive-prod.md 9절). **렌더와 CI는 금지 조합을 막지 않는다.** 판 1은 앞 대화를 인용 칸에 섞어, 본체가 옛말과 이번 말을 가르지 못한다.
 
@@ -105,7 +120,7 @@ kubectl -n argocd get application olive -o jsonpath='{range .status.resources[*]
 
 시험 클러스터만 켤 때는 감독, 본체, 세션 판을 공용 값에 적지 않는다. `platform/root/values-vm.yaml` 의 `cluster.olive.imageDigests` (`olive`, `body`)와 `profileRevisions.session` 에 적는다. 공용 값을 바꾸면 켜지 않은 클러스터도 다시 뜬다. `author.image.digest` 는 켠 클러스터에만 렌더되므로 공용 값에 적는다. 같은 이미지를 운영에도 올릴 때 이 덮어쓰기를 비운다. 이미 적혀 있던 작성 이미지를 바꿀 때는 `diagnosis.profileRevision` 도 올리고, 시험 클러스터의 `roleProfiles.isolated_reader.revision` 을 같은 값으로 맞춘다.
 
-**병합 직전:** 감독이 다시 뜬다. [직전 확인](#감독을-다시-띄우기-직전에)을 한다.
+**병합 직전:** 감독이 다시 뜬다. [직전 확인](#감독을-다시-띄우기-직전에)을 한다. "잊어 줘"를 켠 클러스터면 올릴 커밋이 1.3의 조건에 맞는지도 본다.
 
 **바로 볼 것:** 두 명령이 모두 `successfully rolled out` 으로 끝나고, 짧은 대화 한 번에 답이 온다.
 
@@ -126,7 +141,7 @@ kubectl -n olive-session rollout status deploy/session --timeout=10m
 4. 경보 규칙(`platform/observability/stack/vmalert/rules/olive.yaml`, 시험 `tests/olive.test.yaml`)과 CLI 시험(`cli/test/commands/olive.test.ts` 의 대상 목록과 정지 대상 수)을 새 줄에 맞춘다.
 5. `cluster.olive.author: true`. **`authorBodyTools` 는 `false` 그대로 둔다.**
 
-**병합 직전:** 감독이 다시 뜬다. [직전 확인](#감독을-다시-띄우기-직전에)을 한다.
+**병합 직전:** 감독이 다시 뜬다. [직전 확인](#감독을-다시-띄우기-직전에)을 한다. **1.3의 봇 로그를 다시 보고, "잊어 줘"가 켜져 있으면 떠 있는 감독의 판도 본다.**
 
 병합한 뒤 관리자 CLI를 `cli/README.md` 머리의 명령으로 다시 설치한다. 옛 CLI는 새 대상을 켜지도 멈추지도 못한다.
 
@@ -175,11 +190,15 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 ### 2.5 한 클러스터에서만 켰을 때
 
-**할 것:** 켜지 않은 클러스터의 올리브를 켤 때는 `homelab olive start --only <대상> --apply` 로 감독, 진단, 세션을 하나씩 켠다.
+**할 것:** 켜지 않은 클러스터의 올리브도 `homelab olive start --apply` 로 한 번에 켠다. 비상 정지를 푼 뒤에도 같다. 그 클러스터에 없는 작성, 리뷰, 읽기, 세션은 건너뛰고 나머지를 켠다. **먼저 이 동작이 든 판으로 CLI를 다시 설치한다**(`cli/README.md` 머리). 옛 CLI는 작성이 없으면 아무것도 켜지 않는다.
 
-**바로 볼 것:** 대상마다 0으로 끝난 뒤 다음 대상으로 간다. **`--apply` 를 빼도 0이 나오지만 아무것도 켜지 않는다.**
+**바로 볼 것:** 0으로 끝나고 `건너뜀: author(네임스페이스 olive-author 없음)…` 줄에 **켜지 않은 대상만** 있다. 켰다가 끈 대상은 `(네임스페이스 olive-author만 남음)` 으로 나온다. **켠 대상의 이름이 건너뜀에 있으면** 배포가 아직 네임스페이스를 만들지 못한 것이니 Argo CD Application `olive` 부터 본다. `--apply` 를 빼도 0이 나오지만 아무것도 켜지 않는다.
 
-**이상하면 할 것:** 3이면 같은 명령을 다시 부르고, 1이면 출력의 까닭부터 본다. `--only` 없이 부르면 "켤 수 없음: 네임스페이스나 Deployment가 없거나…(author)"로 아무것도 켜지 않는다. 고장이 아니라 CLI의 대상 표를 두 클러스터가 함께 쓰기 때문이다.
+**이상하면 할 것:** 3이면 같은 명령을 다시 부르고, 1이면 출력의 까닭부터 본다.
+
+- **`켤 수 없음: …(author)` 와 `일부러 끈 것인지 확인하지 못했다` 가 함께 나오면** 네임스페이스만 있고 Deployment가 없는데, Argo CD에서 일부러 끈 것임을 확인하지 못한 것이다. 줄 끝의 까닭을 본다. `아직 비교하지 않았다` 면 잠시 뒤 다시 부른다.
+- **급하면** `homelab olive start --only <대상> --apply` 로 감독, 진단, 세션을 하나씩 켠다. 대상마다 0으로 끝난 뒤 다음으로 간다.
+- **감독이나 진단이 없으면 건너뛰지 않는다.** 배포가 빠진 것이다.
 
 ## 3. 리뷰 켜기
 
@@ -203,8 +222,8 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 4. **계정.** `reviewer.relay.account` 를 비우면 작성과 같은 계정이다. 새 토큰이 필요 없는 대신 **한도가 차면 그 계정을 쓰는 다른 작업도 함께 멈춘다.** 다른 계정으로 나누려면 그 별칭의 토큰이 먼저 있어야 한다(6.2).
 5. **예산.** 관리자가 켤 리뷰마다 `reviewerRunTokens`, `pullReviewRunTokens` 를 정한다. 100,000 이상이고, 작거나 비면 렌더가 멈춘다. **장부에 예약하는 양이라 도는 동안의 사용량은 막지 않는다.** 응답이 끊겨 다시 물으면 136,000까지 쓸 수 있다.
 6. **현관과 승인.** 두 본체 도구는 실제 현관(`frontDoor: true`)이 켜져 있어야 렌더된다.
-   - **`reviewerBodyTools` 는 초안 PR을 부탁하는 도구도 함께 연다. 리뷰만 여는 값은 없다.** 초안 PR까지 여는 관리자의 승인이 먼저 있어야 하고, 봇이 게시 후보를 받아 초안 PR을 만들 수 있어야 한다(olive `src/supervisor/frontdoor/publication-tool.md` 의 "켜기").
-   - **공개 PR 리뷰**는 봇에서 PR 고정 조회, 리뷰할 저장소의 정책, PR 리뷰의 게시가 켜져 있어야 한다. 앞의 둘이 꺼져 있으면 부탁이 `not_configured` 나 `repository_not_allowed` 로 끝나고, 게시가 꺼져 있으면 리뷰는 끝나지만 PR에 달리지 않는다.
+   - **`reviewerBodyTools` 는 초안 PR을 부탁하는 도구도 함께 연다. 리뷰만 여는 값은 없다.** 초안 PR까지 여는 관리자의 승인이 먼저 있어야 하고, 봇이 게시 후보를 받아 초안 PR을 만들 수 있어야 한다(`cluster.olive.frontPublication`, 보호 파일의 확인 카드까지 쓰면 `cluster.olive.frontApproval`. olive `src/supervisor/frontdoor/publication-tool.md` 의 "켜기").
+   - **공개 PR 리뷰**는 봇에서 PR 고정 조회(`cluster.olive.frontPullLookup`), 리뷰할 저장소의 정책, PR 리뷰의 게시(`cluster.olive.frontReview`)가 켜져 있어야 한다. 앞의 둘이 꺼져 있으면 부탁이 `not_configured` 나 `repository_not_allowed` 로 끝나고, 게시가 꺼져 있으면 리뷰는 끝나지만 PR에 달리지 않는다.
 7. **네트워크 차단.** 모델을 돌리기 전에 정하기로 한 차단 방법(`platform/olive/templates/networkpolicy-executors.yaml` 머리 주석)을 리뷰 실행기에 대해 정했고, 켜는 PR에 들어 있다.
 
 **바로 볼 것:** 작성이 2.4까지 끝나 잘 돌고, 위 일곱이 모두 "예"다.
@@ -257,6 +276,29 @@ for e in review_tools pull_review_tools worker_executors; do grep " $e " <<<"$lo
 
 **이상하면 할 것:** 본체가 81로 끝나면 이 인자를 모르는 이미지다. 이 PR을 되돌린다. 리뷰가 `mismatch_version` 이면 받은 Claude Code의 판이, `request_forbidden` 이면 중계의 모델이 리뷰 이미지와 다르다(3.1의 3). 바로 고칠 수 없으면 4절의 끄기를 `reviewer` 만 한다. 작성은 그대로 둔다.
 
+### 3.5 확인 카드로 물을 보호 파일 켜기 [PR]
+
+**경고: 작성과 리뷰 실행기의 이미지보다 먼저 켜면 보통 부탁까지 모두 실패한다.** 켠 감독은 부탁마다 칸을 하나 더 싣는데, 그 칸을 모르는 작성 실행기는 모든 부탁을 `request_invalid` 로 끝낸다. 리뷰 실행기만 모르면 리뷰가 그렇게 끝나 PR이 나가지 않는다. 렌더와 CI는 이미지의 판을 보지 않는다.
+
+`cluster.olive.authorCardPaths: true` 면 `AGENTS.md` 나 `CLAUDE.md` 를 고친 변경이 버려지지 않고 관리자의 확인 카드로 간다. **켜는 것은 관리자가 따로 정한다.** 이 두 파일은 다음 작성과 리뷰의 규칙이 되고, 자체 리뷰는 변경이 부탁과 다른지 보지 않는다. 막는 것은 카드와 PR에서 사람이 보는 일이다.
+
+**할 것:** 한 번에 하나씩, 반영을 보고 다음으로 간다.
+
+1. **봇:** `frontPublication` 과 `frontApproval` 이 켜져 있고 떠 있는 봇이 그 값으로 떴다(olive-prod.md 9절 켜기 3번). 카드가 꺼져 있으면 렌더가 멈춘다. **게시가 꺼진 것은 렌더가 막지 않는다.** 그때는 카드도 PR도 없다. 봇 정책의 `deniedPaths` 에 이 파일들이 있으면 카드 없이 거절된다.
+2. **네 이미지 [PR]:** 작성, 리뷰, 감독, 본체를 olive #314가 든 같은 커밋으로 올린다(2.1, 3.2의 이미지 PR). 세션 판도 2.1처럼 함께 올린다. 스위치는 꺼 둔다. 작성과 리뷰의 파드가 새 digest로 떴는지까지 본다.
+3. **스위치는 마지막 [PR]:** `authorCardPaths: true` 만 바꾼다. 감독이 다시 뜬다. 병합 직전에 [직전 확인](#감독을-다시-띄우기-직전에)을 한다.
+
+```bash
+for t in author reviewer; do kubectl -n "olive-$t" get pods -o jsonpath='{range .items[*]}{.metadata.name}{range .spec.containers[*]} {.name}={.image}{end}{"\n"}{end}'; done
+logs="$(kubectl -n olive-control logs deploy/supervisor -c supervisor)"; grep -w card_paths <<<"$logs" | tail -1
+```
+
+**바로 볼 것:** 감독 로그에 `card_paths` 가 `mode=on` 으로 있다. 그다음 시험 저장소에 두 가지를 부탁한다. 보통 파일의 작은 변경은 전처럼 끝나고, `AGENTS.md` 를 고쳐 PR로 올려 달라는 부탁은 확인 카드가 뜬다.
+
+**이상하면 할 것:** 보통 부탁이 `request_invalid` 로 끝나면 바로 4.1.2로 끈다. 이미지가 앞 판이다.
+
+**미확인:** 어느 클러스터에서도 켜 보지 않았다. 올리브와 봇의 코드, 차트의 렌더로만 확인했다.
+
 ## 4. 끄기
 
 **리뷰를 켰으면 리뷰를 먼저 끄고, 반영된 것을 본 뒤 작성을 끈다.** 켤 때의 거꾸로다. 4.1에서 4.4까지를 `reviewer` 로 한 번, `author` 로 한 번 한다. 로그와 목록에서 볼 이름은 작성이 `executor/code_author/`, 리뷰가 `executor/pr_review/` 다.
@@ -283,7 +325,7 @@ for e in review_tools pull_review_tools worker_executors; do grep " $e " <<<"$lo
 
 작성을 끌 때는 건너뛴다. 작성에는 배정만 끄는 값이 없다.
 
-**할 것:** `cluster.olive.reviewerAssign: false`, `cluster.olive.pullReviewAssign: false` 만 바꾼다. 감독의 리뷰 환경만 빠지고 감독이 같은 이미지로 다시 뜬다. **`reviewer` 와 `pullReview` 는 지금 값 그대로 둔다.** 실행기와 등록 줄이 남아야 감독이 남은 리뷰의 끝을 확인한다. **자체 리뷰만 썼으면 `pullReview` 는 `false` 그대로다.** 여기서 `true` 로 바꾸면 실행기 파드까지 다시 뜬다.
+**할 것:** `cluster.olive.reviewerAssign: false`, `cluster.olive.pullReviewAssign: false` 만 바꾼다. `authorCardPaths` 를 켰으면 같은 PR에서 `false` 로 둔다(4.1.2). 켠 채면 렌더가 멈춘다. 감독의 리뷰 환경만 빠지고 감독이 같은 이미지로 다시 뜬다. **`reviewer` 와 `pullReview` 는 지금 값 그대로 둔다.** 실행기와 등록 줄이 남아야 감독이 남은 리뷰의 끝을 확인한다. **자체 리뷰만 썼으면 `pullReview` 는 `false` 그대로다.** 여기서 `true` 로 바꾸면 실행기 파드까지 다시 뜬다.
 
 **병합 직전:** 4.1의 배포가 끝난 뒤 [직전 확인](#감독을-다시-띄우기-직전에)을 한다. **실행기를 남겨 두어도 도는 리뷰는 감독이 다시 뜨면 실패로 끝난다.** 4.1에서 본 `대기 0` 으로 대신하지 않는다. 이미 도는 작업은 `대기` 에 세지 않는다.
 
@@ -304,6 +346,16 @@ done
 이 감독은 시작하지 않은 리뷰를 닫고(로그 `assign_held` 의 `review_off`, `pull_off`), 새 리뷰를 시작하지 않는다.
 
 **이상하면 할 것:** 렌더가 본체 도구의 값을 대며 멈추면 4.1이 끝나지 않은 것이다. 4.1부터 한다.
+
+### 4.1.2 확인 카드로 물을 보호 파일 끄기 [PR]
+
+**할 것:** `cluster.olive.authorCardPaths: false` 로 바꾼다. 감독이 다시 뜨므로 병합 직전에 [직전 확인](#감독을-다시-띄우기-직전에)을 한다. `reviewerAssign`, `author`, `frontApproval`, `frontDoor` 가운데 하나를 끄는 PR이면 거기에 함께 넣는다. 켠 채면 렌더가 멈추고 함께 끌 값을 말한다. 먼저 따로 끌 필요는 없다.
+
+- **이미 떠 있는 카드는 사라지지 않는다.** 감독은 이미 낸 후보를 거두지 않는다. 올리지 않을 카드에는 `취소` 로 답한다.
+- 켠 동안 맡긴 변경에 보호 파일이 있으면 끈 뒤에 거절된다. 필요하면 다시 부탁한다.
+- **이미지를 olive #314보다 앞 판으로 되돌릴 때는 이 값을 먼저 끄고,** 켠 동안 맡긴 부탁이 모두 끝난 뒤에 되돌린다. 앞 판의 감독은 남은 부탁의 결과를 `request_unreadable` 로 읽는다.
+
+**바로 볼 것:** 새로 뜬 감독의 로그에 `card_paths` 줄이 없다(3.5의 명령).
 
 ### 4.2 대기와 점유가 0인지 보기
 
@@ -363,7 +415,7 @@ kubectl -n olive-control rollout status deploy/supervisor --timeout=10m
 
 **모델 호출이 모두 403이다.** 중계의 `author.relay.model` 이 올리브의 작성 프로그램이 쓰는 모델(`src/author/claude.ts`)과 다르다.
 
-**작성이나 리뷰가 끊겼는데 경보가 없다.** `olive-worker.yaml` 의 경보는 진단만 본다. 작성과 리뷰는 2.3의 `worker_executors` 줄과 4.2의 두 명령으로 직접 본다.
+**작성이나 리뷰의 자리 묶임, 끊김, 줄 없음 경보가 왔다.** `olive-worker.yaml` 의 `OliveRoleSlotStuck`, `OliveRoleDetached`, `OliveRoleWatchMissing` 이고, 할 일은 olive-prod.md 7절이다. **역할마다 상태 줄을 내지 않는 감독 이미지에서는 줄 없음만 울고 묶임과 끊김은 조용하다.** 그때는 2.3의 `worker_executors` 줄과 4.2의 두 명령으로 직접 본다.
 
 **작업자 자리가 풀리지 않는다.** olive-prod.md 7절. 실행기를 지우는 것으로 풀지 않는다.
 

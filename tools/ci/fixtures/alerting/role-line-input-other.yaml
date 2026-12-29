@@ -1,0 +1,11 @@
+# match: olive_role_watch의 inputs는 fields 하나여야 한다
+# 진단의 변환 뒤에 이으면 역할의 줄은 앞에서 버려지고 진단의 줄은 칸이 달라 버려져, 세 역할의 지표가 하나도 나오지 않는다.
+vector:
+  - from: |2
+        olive_role_watch:
+          type: remap
+          inputs: [fields]
+    to: |2
+        olive_role_watch:
+          type: remap
+          inputs: [olive_watch]

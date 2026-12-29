@@ -43,6 +43,7 @@ import type {
   OliveSupervisorTarget,
   OliveTestJob,
   OliveTestJobOutcome,
+  OliveTokenExpiry,
   OliveWorkerPod,
 } from "./command";
 import { ExecTimeout, type Exec, type ExecResult } from "./exec";
@@ -635,6 +636,10 @@ const nullOr = <T extends string>(v: unknown, list: readonly T[]): v is T | null
 const isAccountName = (v: unknown): v is string => typeof v === "string" && fullMatch(OLIVE_ACCOUNT_NAME, v);
 const isAccountRef = (doc: any): doc is OliveAccountRef => isAccountName(doc.account) && oneOf(doc.method, ACCOUNT_METHODS);
 
+const ACCOUNT_ROW_KEYS = ["account", "method", "registered", "enabled", "state", "cause", "seenAt", "recheckAt", "lastSuccessAt", "waits"] as const;
+const ACCOUNT_ROW_KEYS_EXPIRY = [...ACCOUNT_ROW_KEYS, "tokenExpiry"] as const;
+const isTokenExpiry = (v: any): v is OliveTokenExpiry | null => v === null || (exactKeys(v, ["kind"]) && v.kind === "unknown") || (exactKeys(v, ["kind", "at"]) && v.kind === "known" && isTime(v.at));
+
 const ACCOUNTS_KEYS_V2 = ["schema", "at", "source", "creditsEnabled", "accounts", "seats", "omitted"] as const;
 const ACCOUNTS_KEYS_V1 = [...ACCOUNTS_KEYS_V2, "switching"] as const;
 const ACCOUNT_SEAT_KEYS_V1 = ["seat", "next", "idle", "manual", "pick"] as const;
@@ -642,6 +647,7 @@ const ACCOUNT_SEAT_KEYS_V2 = [...ACCOUNT_SEAT_KEYS_V1, "switching"] as const;
 
 // 계정 목록 한 줄(olive-accounts/v2, 옛 판 v1도). 칸·꼴은 olive protocol.ts accountsOf와 같다. 정해진 칸만 타입 있는 값으로 옮긴다.
 // switching은 v1이면 맨 위에만, v2면 역할 줄마다 있다. 다른 판의 자리에 있으면 꼴 틀림이다. v1의 값은 모든 역할에 옮긴다.
+// tokenExpiry는 v2의 계정 줄에만 있고, 만료일을 알려 주지 않는 감독의 답이면 모든 줄에 없다. 일부 줄에만 있으면 꼴 틀림이다.
 export function parseAccounts(stdout: string): OliveAccounts {
   const fail = () => new Error("감독 관리 진입점 출력이 정해진 꼴이 아니다");
   const doc = strictLine(stdout, ACCOUNTS_DEPTH);
@@ -649,8 +655,11 @@ export function parseAccounts(stdout: string): OliveAccounts {
   if ((!v2 && doc.schema !== OLIVE_ADMIN_ACCOUNTS_SCHEMA_V1) || !exactKeys(doc, v2 ? ACCOUNTS_KEYS_V2 : ACCOUNTS_KEYS_V1)) throw fail();
   if (!isTime(doc.at) || !oneOf(doc.source, ["fixed", "file"] as const) || !(v2 || typeof doc.switching === "boolean") || typeof doc.creditsEnabled !== "boolean") throw fail();
   if (!isInt(doc.omitted, 0) || !isArray(doc.accounts) || !isArray(doc.seats)) throw fail();
+  const withExpiry = v2 && doc.accounts.some((row: any) => typeof row === "object" && row !== null && Object.hasOwn(row, "tokenExpiry"));
   const accounts: OliveAccountRow[] = doc.accounts.map((row: any) => {
-    if (!exactKeys(row, ["account", "method", "registered", "enabled", "state", "cause", "seenAt", "recheckAt", "lastSuccessAt", "waits"]) || !isAccountRef(row)) throw fail();
+    if (!exactKeys(row, withExpiry ? ACCOUNT_ROW_KEYS_EXPIRY : ACCOUNT_ROW_KEYS) || !isAccountRef(row)) throw fail();
+    const { tokenExpiry } = row as any;
+    if (withExpiry && !isTokenExpiry(tokenExpiry)) throw fail();
     const { registered, enabled, state, cause, seenAt, recheckAt, lastSuccessAt, waits } = row as any;
     if (typeof registered !== "boolean" || typeof enabled !== "boolean" || !oneOf(state, ACCOUNT_STATES) || !nullOr(cause, ACCOUNT_CAUSES)) throw fail();
     if (!isTimeOrNull(seenAt) || !isTimeOrNull(recheckAt) || !isTimeOrNull(lastSuccessAt) || !isArray(waits)) throw fail();
@@ -668,6 +677,7 @@ export function parseAccounts(stdout: string): OliveAccounts {
         if (!exactKeys(wait, ["seat", "cause", "since"]) || !oneOf(wait.seat, ACCOUNT_SEATS) || !oneOf(wait.cause, ACCOUNT_WAIT_CAUSES) || !isTime(wait.since)) throw fail();
         return { seat: wait.seat, cause: wait.cause, since: wait.since };
       }),
+      ...(withExpiry ? { tokenExpiry } : {}),
     };
   });
   const seats: OliveAccountSeatRow[] = doc.seats.map((row: any) => {

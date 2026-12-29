@@ -57,14 +57,19 @@
 
 ExternalSecret `argocd/argocd-owner`가 Infisical `/platform/argocd`의 두 키를 `argocd-secret`에 합친다(`platform/external-secrets/templates/argocd-owner.yaml`). Argo CD는 bcrypt 해시만 받는다.
 
-1. 새 비밀번호를 정하고 bcrypt 해시를 만든다. 비밀번호는 `getpass`로만 받아 화면·인자에 남기지 않는다. 8자 이상, 72바이트 이하다(bcrypt는 72바이트 뒤를 버린다). 해시는 비밀번호를 오프라인으로 추측할 수 있는 자료라 값처럼 다룬다: 에이전트가 읽는 터미널이나 기록이 남는 세션에서 돌리지 않고, Infisical에 붙여 넣은 뒤 화면과 스크롤백을 지운다. 파일로 저장하지 않는다.
+1. 새 비밀번호를 정하고 bcrypt 해시를 만든다. 비밀번호는 아래 블록의 가려진 입력으로만 받아 화면·인자에 남기지 않는다(Enter만으로 끝나지 않고 Ctrl+D로 끝낸다). 8자 이상, 72바이트 이하다(bcrypt는 72바이트 뒤를 버린다). 해시는 비밀번호를 오프라인으로 추측할 수 있는 자료라 값처럼 다룬다: 에이전트가 읽는 터미널이나 기록이 남는 세션에서 돌리지 않고, Infisical에 붙여 넣은 뒤 화면과 스크롤백을 지운다. 파일로 저장하지 않는다.
 
    ```bash
+   bash -euo pipefail <<'EOF'
+   # 함정: Enter에서 끝나는 입력은 여러 줄로 붙은 값의 첫 줄만 가져간다. Ctrl+D까지 한 번에 읽고 줄바꿈이 남으면 거절한다
+   IFS=$'\n' read -rs -d $'\004' -p '새 비밀번호(보이지 않음. 넣고 Enter, Ctrl+D): ' pw </dev/tty || true; echo
+   case "$pw" in ''|*[[:cntrl:]]*) echo "비었거나, 여러 줄이거나, 지우기 같은 제어 글자가 섞였다. 해시를 만들지 않았다"; exit 1;; esac
    # uv는 .tool-versions에 고정돼 있다(mise install). bcrypt는 실행 때 정확한 버전으로 받는다
-   uv run --no-project --with 'bcrypt==5.0.0' python -I -c \
-     'import bcrypt, getpass; print(bcrypt.hashpw(getpass.getpass().encode(), bcrypt.gensalt(12)).decode())'
-   date -u +%Y-%m-%dT%H:%M:%SZ               # 새 OWNER_PASSWORD_MTIME
-   read -r -p "Infisical에 넣었으면 Enter" _; clear; printf '\033[3J'
+   printf '%s' "$pw" | uv run --no-project --with 'bcrypt==5.0.0' python -I -c \
+     'import bcrypt, sys; print(bcrypt.hashpw(sys.stdin.buffer.read(), bcrypt.gensalt(12)).decode())'
+   unset pw; date -u +%Y-%m-%dT%H:%M:%SZ     # 새 OWNER_PASSWORD_MTIME
+   read -r -p "Infisical에 넣었으면 Enter" _ </dev/tty || true; clear; printf '\033[3J'
+   EOF
    ```
 
 2. Infisical `/platform/argocd`의 `OWNER_PASSWORD_BCRYPT`와 `OWNER_PASSWORD_MTIME`을 함께 바꾼다. MTIME을 바꾸면 그 전에 발급된 세션 토큰이 무효가 된다. 원문은 비밀번호 관리자에 둔다.
@@ -168,13 +173,21 @@ h database pg-role-$APP password; h app-$APP $APP-db DATABASE_URL               
    kill %1
    ```
 
-5. 옛 값으로 새 접속이 실패하는지 본다(시나리오 8). 옛 값은 Infisical UI에서 비밀번호 관리자로만 옮기고, 화면에 띄우지 않고 표준 입력으로 넘긴다.
+5. 옛 값으로 새 접속이 실패하는지 본다(시나리오 8). 옛 값은 Infisical UI에서 비밀번호 관리자로만 옮기고, 화면에 띄우지 않고 표준 입력으로 넘긴다. **잘리거나 다른 값도 똑같이 `password authentication failed`가 난다.** 그래서 블록이 내는 해시가 이 절 맨 위에서 본 `pg-role-<앱>`의 "전" 해시와 같을 때만 막혔다고 읽는다.
 
    ```bash
+   APP="$APP" bash -euo pipefail <<'EOF'
+   # 함정: Enter에서 끝나는 입력은 여러 줄로 붙은 값의 첫 줄만 가져간다. Ctrl+D까지 한 번에 읽고 줄바꿈이 남으면 거절한다
+   read -rs -d $'\004' -p '옛 비밀번호(보이지 않음. 붙이고 Enter, Ctrl+D): ' OLD </dev/tty || true; echo
+   case "$OLD" in ''|*[[:cntrl:]]*) echo "비었거나 여러 줄이다. 확인하지 않았다"; exit 1;; esac
    PRIMARY=$(kubectl -n database get cluster pg -o jsonpath='{.status.currentPrimary}')
-   read -rs OLD; printf '%s' "$OLD" | kubectl -n database exec -i $PRIMARY -c postgres -- sh -c \
-     'IFS= read -r PGPASSWORD || true; export PGPASSWORD; psql "host=127.0.0.1 user='"$APP"' dbname='"$APP"' sslmode=require" -tAc "select 1"'; unset OLD
-   # password authentication failed
+   login() { kubectl -n database exec -i "$PRIMARY" -c postgres -- sh -c \
+     'IFS= read -r PGPASSWORD || true; export PGPASSWORD; psql "host=127.0.0.1 user='"$APP"' dbname='"$APP"' sslmode=require" -tAc "select 1"'; }
+   # 대조: 지금 비밀번호가 같은 길로 붙지 않으면 옛 값의 실패도 비밀번호 때문이라고 읽을 수 없다
+   [ "$(kubectl -n database get secret "pg-role-$APP" -o jsonpath='{.data.password}' | base64 -d | login)" = 1 ] || { echo "지금 비밀번호도 붙지 않는다. 옛 값을 확인하지 않고 멈춘다"; exit 1; }
+   printf '%s' "$OLD" | sha256sum | cut -c1-12    # "전" 해시와 같아야 한다. 다르면 옛 비밀번호가 아니다
+   printf '%s' "$OLD" | login || true             # password authentication failed. 1이면 옛 비밀번호가 살아 있다
+   EOF
    # 127.0.0.1: database ns의 5432 기본 거부(앱 ns만 허용)를 거치지 않는 TCP 비밀번호 접속이다. 로컬 소켓은 peer라 비밀번호를 안 본다.
    ```
 
@@ -292,7 +305,7 @@ kubectl -n sandbox get secret "$MARKER_SECRET" -o jsonpath='{.data.CLAUDE_AUTH_M
 
 연결 폐기와 tailnet 기기 철회는 서로를 대신하지 않는다. 연결을 폐기해도 그 기기는 tailnet에 남고, 기기를 철회해도 연결의 개인키는 서버에서 유효하다. 기기를 잃으면 둘 다 한다. 경로와 켜는 순서는 설계 C.8 "R08 수신 경로"다.
 
-1. 봇 연결을 해제한다. 다른 기기의 Discord에서 owner가 봇의 R08 연결 해제 명령(이름은 봇 저장소 `docs/ai-bot/ARCHITECTURE.md` R08 절)을 그 기기의 연결마다 실행한다. 해제하면 수신과 미게시 알림이 막힌다. 목록 명령으로 남은 연결이 없는지 본다.
+1. 봇 연결을 닫는다. **한 기기의 연결만 닫는 길은 없고, 새로 연결하는 길도 없다**(봇이 '/' 명령을 받지 않는다). 4번의 PR로 스위치를 `"false"`로 하면 봇이 그 값으로 뜰 때 **모든 연결을 닫고** 아직 게시하지 않은 알림을 막는다. 봇 로그의 `external_task_closed`에서 `revoked`가 닫은 연결 수다. 다시 `"true"`로 켜도 닫힌 연결은 되살아나지 않으니 다른 기기의 알림도 함께 끝난다. PR을 기다리는 동안에도 2번은 바로 한다.
 2. 기기를 잃었으면 Tailscale 관리 콘솔에서 그 기기를 제거한다. 그 기기에 있던 SSH 키는 별도로 회수한다(설계 C.3.5 "남는 위험").
 3. 남은 owner 기기에서 수신 경로가 그대로인지 본다. 서명 없는 요청이 거절 응답이면 경로는 살아 있다. 응답을 받지 못하면 ACL과 Ingress를 본다. 주소는 실행 때 넣고 저장소에 적지 않는다.
 
@@ -300,10 +313,10 @@ kubectl -n sandbox get secret "$MARKER_SECRET" -o jsonpath='{.data.CLAUDE_AUTH_M
    curl -sS -o /dev/null -w '%{http_code}\n' -X POST "https://task-events.<tailnet>.ts.net/external-task-events"
    ```
 
-4. 경로 전체를 닫아야 하면 `platform/root/values-prod.yaml`의 `cluster.r08.enabled`를 `false`로 하고 `apps/homelab-bot/values.yaml`의 `EXTERNAL_TASK_EVENTS_ENABLED`를 `"false"`로, `EXTERNAL_TASK_ENVIRONMENT`를 지우는 PR을 낸다. 스위치 줄은 지우지 않는다. `env`에 `EXTERNAL_TASK_*` 줄이 하나도 없으면 `homelab db restore`가 복원 세대를 올리지 않아, 다시 켤 때 폐기한 연결이 되살아난다. 끄면 해제 명령도 사라지므로 1단계를 먼저 한다. ACL은 프록시 기기가 사라진 뒤에 고친다.
+4. 경로 전체를 닫아야 하면 `platform/root/values-prod.yaml`의 `cluster.r08.enabled`를 `false`로 하고 `apps/homelab-bot/values.yaml`의 `EXTERNAL_TASK_EVENTS_ENABLED`를 `"false"`로, `EXTERNAL_TASK_ENVIRONMENT`를 지우는 PR을 낸다. 스위치 줄은 지우지 않는다. `env`에 `EXTERNAL_TASK_*` 줄이 하나도 없으면 `homelab db restore`가 복원 세대를 올리지 않아, 다시 켤 때 폐기한 연결이 되살아난다. ACL은 프록시 기기가 사라진 뒤에 고친다.
 5. [approvals.md](../plans/2026-10-17-homelab-rebuild/approvals.md)에 줄을 남긴다. 기기 이름·tailnet 이름은 저장소에 적지 않는다.
 
-봇 DB를 복원하면 복원 시점 뒤의 해제가 되돌아간다. 봇은 복원을 감지하면 활성 연결을 모두 닫는데, 한 앱 복원(pg_dump)은 `EXTERNAL_TASK_RESTORE_EPOCH`가 바뀌어야 감지한다. `homelab db restore`의 재개 PR이 이 값을 함께 올리고, CLI 없이 복원하면 직접 올린다([restore.md](restore.md) 2.1 "R08 복원 세대"). 그 복원 뒤에는 활성 연결이 모두 닫혀 있으니 기기마다 다시 연결한다.
+봇 DB를 복원하면 복원 시점 뒤의 해제가 되돌아간다. 봇은 복원을 감지하면 활성 연결을 모두 닫는데, 한 앱 복원(pg_dump)은 `EXTERNAL_TASK_RESTORE_EPOCH`가 바뀌어야 감지한다. `homelab db restore`의 재개 PR이 이 값을 함께 올리고, CLI 없이 복원하면 직접 올린다([restore.md](restore.md) 2.1 "R08 복원 세대"). 그 복원 뒤에는 활성 연결이 모두 닫혀 있고, 다시 연결하는 길은 없다.
 
 ## 3g. Cloudflare Tunnel 토큰
 

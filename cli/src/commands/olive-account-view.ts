@@ -12,6 +12,7 @@ export type Outcome = { status: Status; label: string; head: string; lines: stri
 const SELF = "homelab olive account";
 export const LIST = `${SELF} list --apply`;
 const SUPERVISOR = "감독을 확인한다: homelab olive status --apply";
+const TOKEN_RUNBOOK = "docs/runbooks-public/olive-prod.md 4절(더한 계정은 14절)";
 const AGAIN = "잠시 뒤 같은 명령을 다시 실행한다";
 
 // 감독의 자리 이름마다 사람이 치는 낱말과 화면의 이름.
@@ -75,6 +76,23 @@ function left(until: number, now: number): string {
   return `${parts.filter(([n]) => n > 0).slice(0, 2).map(([n, unit]) => `${n}${unit}`).join(" ")} 남음`;
 }
 
+const DAY_MS = 86_400_000;
+// 감독의 안내 줄(olive src/supervisor/accounts/note.ts EXPIRING_AFTER_MS)과 같은 경계다: 꼭 30일 남은 때부터 알린다.
+const EXPIRY_NOTICE_MS = 30 * DAY_MS;
+const expiresSoon = (until: number, now: number) => until - now <= EXPIRY_NOTICE_MS;
+
+// 계정 줄 아래에 붙는 토큰 만료 한 줄. 셀 대상이 아니거나 감독이 알려 주지 않으면 줄이 없다.
+function expiryLines({ tokenExpiry }: OliveAccountRow, now: number): string[] {
+  if (tokenExpiry === undefined || tokenExpiry === null) return [];
+  if (tokenExpiry.kind === "unknown") return ["  토큰 만료일을 모름"];
+  const until = tokenExpiry.at;
+  const date = at(until).slice(0, 10);
+  if (until <= now) return [`  주의: 토큰 만료됨(${date})`];
+  const days = Math.floor((until - now) / DAY_MS);
+  const remaining = days < 1 ? "1일 미만 남음" : `${days}일 남음`;
+  return [`  ${expiresSoon(until, now) ? "주의: 토큰 만료일이 가까움," : "토큰 만료일"} ${date}(${remaining})`];
+}
+
 function pickWords({ manual, pick, idle }: OliveAccountSeatRow, now: number): string {
   if (pick === null) return "";
   switch (manual) {
@@ -102,6 +120,10 @@ function listNext(list: OliveAccounts): string | null {
   for (const row of list.accounts) for (const wait of row.waits) return `거절된 까닭(${WAIT_CAUSE[wait.cause]})을 고친 뒤 기다림을 푼다: ${resume(row.account, wait.seat)}`;
   const locked = list.accounts.find((row) => row.state === "locked" && row.method === "subscription" && row.enabled);
   if (locked !== undefined) return `로그인 토큰을 고친 뒤 잠금을 푼다: ${unlock(locked.account)}`;
+  const expiring = list.accounts
+    .flatMap(({ account, tokenExpiry }) => (tokenExpiry?.kind === "known" && expiresSoon(tokenExpiry.at, list.at) ? [{ account, until: tokenExpiry.at }] : []))
+    .sort((a, b) => a.until - b.until)[0];
+  if (expiring !== undefined) return `${expiring.account}의 새 토큰을 발급해 넣는다: ${TOKEN_RUNBOOK}`;
   return list.omitted > 0 ? `빠진 계정은 이름으로 본다: ${SELF} status <계정> --apply` : null;
 }
 
@@ -115,7 +137,7 @@ export function listed(list: OliveAccounts, only: string | null): Outcome {
   // 후보가 없는 역할은 이름만 한 줄로 모은다.
   const unused = seats.filter((row) => row.idle === "no_candidate" && row.pick === null);
   const shown = seats.filter((row) => !unused.includes(row));
-  const lines = accounts.map((row) => `${named(row)}: ${accountWords(row, list)}`);
+  const lines = accounts.flatMap((row) => [`${named(row)}: ${accountWords(row, list)}`, ...expiryLines(row, list.at)]);
   if (omitted > 0) lines.push(`답이 길어 계정 ${omitted}줄이 빠졌다. 빠진 계정은 이름으로 본다: ${SELF} status <계정> --apply`);
   const group = (title: string, rows: OliveAccountSeatRow[]) => {
     if (rows.length > 0) lines.push(title, ...rows.map((row) => `  ${role(row.seat)}: ${seatWords(row, list.at)}`));
@@ -144,10 +166,13 @@ function listDetails(list: OliveAccounts): string[] {
   const own = (row: OliveAccountSeatRow) => (list.switching === null ? ` switching=${row.switching}` : "");
   const time = (ms: number | null) => (ms === null ? "none" : atMs(ms));
   const ref = (r: OliveAccountRef | null) => (r === null ? "none" : `${r.account}/${r.method}`);
+  const expiry = ({ tokenExpiry: t }: OliveAccountRow) => (t === undefined ? "" : ` tokenExpiry=${t === null ? "none" : t.kind === "unknown" ? "unknown" : atMs(t.at)}`);
+  const silent = list.accounts.some((r) => r.registered && r.method === "subscription" && r.tokenExpiry === undefined);
   return [
     `감독의 답: at=${atMs(list.at)} source=${list.source}${top} creditsEnabled=${list.creditsEnabled} omitted=${list.omitted}`,
-    ...list.accounts.map((r) => `계정 ${ref(r)}: registered=${r.registered} enabled=${r.enabled} state=${r.state} cause=${r.cause ?? "none"} seen=${time(r.seenAt)} recheck=${time(r.recheckAt)} lastSuccess=${time(r.lastSuccessAt)}${r.waits.map((w) => ` wait=${w.seat}/${w.cause}/${atMs(w.since)}`).join("")}`),
+    ...list.accounts.map((r) => `계정 ${ref(r)}: registered=${r.registered} enabled=${r.enabled} state=${r.state} cause=${r.cause ?? "none"} seen=${time(r.seenAt)} recheck=${time(r.recheckAt)} lastSuccess=${time(r.lastSuccessAt)}${expiry(r)}${r.waits.map((w) => ` wait=${w.seat}/${w.cause}/${atMs(w.since)}`).join("")}`),
     ...list.seats.map((r) => `역할 ${r.seat}: next=${ref(r.next)} idle=${r.idle ?? "none"} manual=${r.manual} pick=${ref(r.pick)}${r.pick === null ? "" : ` picked=${atMs(r.pick.pickedAt)} until=${atMs(r.pick.until)}`}${own(r)}`),
+    ...(silent ? ["이 올리브는 만료일을 알려 주지 않는다"] : []),
   ];
 }
 

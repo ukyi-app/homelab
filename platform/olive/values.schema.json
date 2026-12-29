@@ -99,7 +99,7 @@
   },
   "type": "object",
   "additionalProperties": false,
-  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "workerExecutors", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "observationRelay", "diagnosis", "author", "reviewer", "reader", "memo", "replyStart", "externalSecrets"],
+  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "workerExecutors", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "observationRelay", "diagnosis", "author", "reviewer", "reader", "memo", "knowledge", "remember", "forget", "replyStart", "externalSecrets"],
   "if": {
     "required": ["pki"],
     "properties": { "pki": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } }
@@ -352,7 +352,7 @@
     "frontDoor": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["live", "namespace", "signingPublicKeyPem", "history", "historyReplies", "alertThreads", "inputVersion", "forget", "reread"],
+      "required": ["live", "namespace", "signingPublicKeyPem", "history", "historyReplies", "alertThreads", "inputVersion", "forget", "reread", "baseLookup", "publication", "approval", "pullLookup", "review", "knowledgeLookup", "knowledgeRepositoryId", "remember"],
       "properties": {
         "live": { "type": "boolean" },
         "namespace": { "type": "string", "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?$" },
@@ -362,7 +362,15 @@
         "alertThreads": { "type": "string", "enum": ["off", "post"] },
         "inputVersion": { "type": "integer", "enum": [1, 2] },
         "forget": { "type": "boolean" },
-        "reread": { "type": "boolean" }
+        "reread": { "type": "boolean" },
+        "baseLookup": { "type": "boolean" },
+        "publication": { "type": "boolean" },
+        "approval": { "type": "boolean" },
+        "pullLookup": { "type": "boolean" },
+        "review": { "type": "boolean" },
+        "knowledgeLookup": { "type": "boolean" },
+        "knowledgeRepositoryId": { "anyOf": [{ "type": "integer", "minimum": 1, "maximum": 999999999999999 }, { "const": "" }] },
+        "remember": { "type": "boolean" }
       }
     },
     "session": {
@@ -561,10 +569,11 @@
     "author": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "bodyTools", "image", "profileRevision", "limits", "fetch", "egress", "relay"],
+      "required": ["enabled", "bodyTools", "cardPaths", "image", "profileRevision", "limits", "fetch", "egress", "relay"],
       "properties": {
         "enabled": { "type": "boolean" },
         "bodyTools": { "type": "boolean" },
+        "cardPaths": { "type": "boolean" },
         "limits": {
           "$comment": "빈 칸은 정하지 않았다는 뜻이다. 켠 렌더에서는 멈춘다(templates/_helpers.tpl olive.author.supervisorEnv).",
           "type": "object",
@@ -669,12 +678,34 @@
     "memo": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["keep", "search", "bodyTools"],
+      "required": ["keep", "search", "bodyTools", "recallBodyTools"],
       "properties": {
         "keep": { "type": "string", "enum": ["off", "on", "purge"] },
         "search": { "type": "boolean" },
+        "bodyTools": { "type": "boolean" },
+        "recallBodyTools": { "type": "boolean" }
+      }
+    },
+    "knowledge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["search", "bodyTools"],
+      "properties": {
+        "search": { "type": "boolean" },
         "bodyTools": { "type": "boolean" }
       }
+    },
+    "remember": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bodyTools"],
+      "properties": { "bodyTools": { "type": "boolean" } }
+    },
+    "forget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bodyTools"],
+      "properties": { "bodyTools": { "type": "boolean" } }
     },
     "replyStart": {
       "type": "object",
