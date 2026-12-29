@@ -328,7 +328,7 @@ cluster:
     diagnosis: true
     author: true
     authorBodyTools: true
-    authorCardPaths: false
+    authorCardPaths: true
     authorChangeNotesBody: true
     authorChangeNotes: true
     authorStopTokens: ""
