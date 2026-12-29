@@ -1,5 +1,5 @@
 # VictoriaMetrics single. 저장과 수집을 함께 한다(vmagent 없음, 설계 C.3.7 [S167]).
-# 수집 대상은 vmsingle/scrape.yaml. 파드·노드 발견과 kubelet cAdvisor 수집에 아래 읽기 권한을 쓴다.
+# 수집 대상은 vmsingle/scrape.yaml. 파드·노드 발견과 kubelet 수집에 아래 읽기 권한을 쓴다.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -14,7 +14,7 @@ rules:
   - apiGroups: [""]
     resources: ["pods", "nodes", "services"]
     verbs: ["get", "list", "watch"]
-  # kubelet /metrics/cadvisor는 nodes/metrics로 인가된다. nodes/proxy는 kubelet exec까지 열어 주지 않는다.
+  # kubelet /metrics와 /metrics/cadvisor는 nodes/metrics로 인가된다. nodes/proxy는 kubelet exec까지 열어 주지 않는다.
   - apiGroups: [""]
     resources: ["nodes/metrics"]
     verbs: ["get"]
