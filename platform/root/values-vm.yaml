@@ -170,12 +170,12 @@ cluster:
       jobs: false
       frontDoor: false
     imageDigests:
-      olive: "sha256:0841c52d04520d7204146c062c1bdbae568bbef7082b0a60bbca4340c8f33e34"
-      body: "sha256:d0b850dd3d4b73e8d1745a8273fbbec3563eeba2b5fc14745399c1bbfff074e4"
-      diagnosis: "sha256:44f34dad4c2194e860de86e899a99764d5d4ec9e04e36601f3443842a97cd911"
+      olive: ""
+      body: ""
+      diagnosis: ""
     profileRevisions:
-      session: "session-34"
-      diagnosis: "diagnosis-15"
+      session: ""
+      diagnosis: ""
     roleImages:
       diagnosis:
         repository: docker.io/library/debian
