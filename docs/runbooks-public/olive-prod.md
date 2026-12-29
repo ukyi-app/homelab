@@ -1404,6 +1404,12 @@ logs="$(kubectl -n olive-control logs deploy/supervisor -c supervisor)"
 grep -E ' account_(registry|recording|switching) ' <<<"$logs"
 ```
 
+7. **더한 계정이 되는지 진단 하나로 본다 [쓰기].** 고정 계정이 멀쩡하면 답은 모두 그쪽에서 나와, 6번까지 통과해도 더한 계정의 토큰이나 요금제 문제는 고정 계정이 막힌 날에야 드러난다. 진단의 질문과 클러스터 자료가 그 계정으로 한 번 간다.
+   - `homelab olive account use <새 별칭> diagnosis --for 30m --apply` 뒤 진단 하나를 부탁한다. **통과:** 진단 메모가 오고 `멈춘 까닭` 에 모델 오류나 추가 과금이 없으며, 목록에서 그 계정이 잠기지 않았다. 대화는 끊기지 않는다.
+   - 끝나면 `homelab olive account auto diagnosis --apply` 로 지운다.
+   - **이것으로 보지 못하는 것:** 본체가 그 계정으로 도는 것과, 추가 과금이 꺼졌다는 것. 본체는 추가 과금이 켜진 구독을 가려내지 못한다.
+   - **본체를 더한 계정으로 돌려 봤으면** 돌아올 때 `auto` 만 쓰지 않는다. 60분 제한에 걸려 더한 계정에 머문다. `homelab olive account use <고정 계정> main --apply` 로 고르고 새 대화가 열린 뒤 `auto` 로 지운다.
+
 **끄기**
 
 1. **고정 계정부터 본다(읽기).** 끄면 본체와 진단이 모두 고정 계정으로 돌아간다. **`homelab olive account list --apply` 에서 고정 계정이 잠겼거나, 쉬는 중이거나, 본체나 진단의 일이 거절당해 기다림이면 끄자마자 그 역할이 멈춘다.** 끈 감독은 장부를 보지 않고 고정 계정에 바로 요청해 같은 거절을 받는다. 토큰이나 결제를 고치고 목록이 알려 주는 명령으로 푼 뒤, 한도는 풀리는 시각까지 기다린 뒤 끈다. 고정 계정이 목록에 없으면 `homelab olive account status <별칭> --apply` 로 본다.
