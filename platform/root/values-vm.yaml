@@ -170,11 +170,11 @@ cluster:
       jobs: false
       frontDoor: false
     imageDigests:
-      olive: ""
-      body: ""
+      olive: sha256:0841c52d04520d7204146c062c1bdbae568bbef7082b0a60bbca4340c8f33e34
+      body: sha256:d0b850dd3d4b73e8d1745a8273fbbec3563eeba2b5fc14745399c1bbfff074e4
       diagnosis: ""
     profileRevisions:
-      session: ""
+      session: session-36
       diagnosis: ""
     roleImages:
       diagnosis:
@@ -233,7 +233,7 @@ cluster:
     observationRelay: true
     diagnosis: true
     author: true
-    authorBodyTools: false
+    authorBodyTools: true
     authorCardPaths: false
     reviewer: true
     reviewerAssign: true
