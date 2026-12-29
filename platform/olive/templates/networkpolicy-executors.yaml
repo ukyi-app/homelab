@@ -11,8 +11,8 @@ DNS(CoreDNS 53)는 열지 않는다. 실행기 파드에서는 모델 프로세�
 
 함정: kube-router는 새 파드의 규칙을 늦게 건다(B.8 E4). 그 사이에는 노드 IP의 6443·10250, 공개 443, DNS가 열려 있다. 나머지는 노드의 nftables가
 따로 막는다(host/egress). 규칙이 걸린 뒤에는 노드 IP로 가는 연결도 이 정책이 본다. 작성 실행기의 ns는 그 틈까지 NET_ADMIN init 방화벽으로 닫는다
-(templates/_helpers.tpl olive.author.firewall). 나머지 실행기의 ns는 restricted라 그 init을 쓸 수 없다. 리뷰 실행기를 진짜 자격으로 켜기 전에
-이 틈을 어떻게 닫을지 정한다.
+(templates/_helpers.tpl olive.author.firewall). 나머지 실행기의 ns는 restricted라 그 init을 쓸 수 없다. 그 틈에
+도는 것은 olive-init뿐이고 모델은 감독이 배정한 뒤에 뜨므로 받아들인다. 남이 쓴 글을 읽는 역할의 모델에 도구나 진짜 자격을 주면 이 전제가 깨진다.
 */}}
 {{- $sup := include "olive.supervisorTarget" . | fromYaml }}
 {{- range (include "olive.targets" . | fromYaml).items }}
