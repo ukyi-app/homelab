@@ -211,7 +211,7 @@ cluster:
     alertThreads: "off"
     frontInputVersion: 2
     frontForget: true
-    frontReread: false
+    frontReread: true
     frontBaseLookup: true
     frontPublication: false
     frontApproval: false
