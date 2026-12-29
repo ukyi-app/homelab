@@ -971,6 +971,16 @@ knowledge:
 remember:
   bodyTools: false
 
+# 지워 달라는 말에 하는 본체의 답. 봇의 스위치(frontDoor.forget)와 짝이다. 켜고 끄는 차례와 확인 말은 docs/runbooks-public/olive-prod.md 9.1·9.2절이다.
+# 여기를 켜면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts forgetTests)가 기본값을 본다. 이 인자를 읽는 이미지인지는 CI가 보지 않는다.
+#   bodyTools: 봇이 지우는 말의 꼴(답장으로 "잊어 줘")을 안내하는 지시를 준다(본체 init의 인자 forget. 도구는 늘지 않는다). root는 클러스터 값
+#     cluster.olive.forgetBodyTools가 true일 때만 true를 넘긴다. session.enabled가 꺼져 있으면 렌더가 멈춘다. 켜고 끌 때 session.profileRevision도 올린다.
+#     함정: frontDoor.forget이 꺼진 채 켜면 안내대로 보낸 글이 지워지지 않는다. 렌더는 받는다: 봇만 급히 끄는 길이 세션을 다시 띄우는 일과 묶이지 않게 한다.
+#       그동안 본체는 봇이 받지 않은 "잊어 줘"에 지우지 못했다고 답한다.
+#     함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다. 본체 이미지를 되돌리기 전에 이 값부터 끈다.
+forget:
+  bodyTools: false
+
 # 시작 알림의 목적. 맡긴 일이 끝나기 전에 보내는 첫 알림을 감독이 현관에 목적 start로 내, 현관이 답으로 세지 않게 한다(ukyi-app/olive README "시작 알림의 목적").
 # 둘 다 켜야 start가 나간다. 하나만 켜면 나가는 글은 모두 answer다. 켜고 끄는 차례와 볼 기록은 docs/runbooks-public/olive-prod.md 13절이다.
 # 여기를 켜면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts replyStartTests)가 기본값을 본다. 이 env와 인자를 읽는 이미지인지는 CI가 보지 않는다.

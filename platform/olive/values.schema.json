@@ -99,7 +99,7 @@
   },
   "type": "object",
   "additionalProperties": false,
-  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "workerExecutors", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "observationRelay", "diagnosis", "author", "reviewer", "reader", "memo", "knowledge", "remember", "replyStart", "externalSecrets"],
+  "required": ["infisical", "image", "roleImages", "roleProfiles", "policy", "supervisor", "pki", "workerExecutors", "executors", "frontDoor", "sessionEgress", "session", "ledgerCopy", "observationRelay", "diagnosis", "author", "reviewer", "reader", "memo", "knowledge", "remember", "forget", "replyStart", "externalSecrets"],
   "if": {
     "required": ["pki"],
     "properties": { "pki": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } }
@@ -696,6 +696,12 @@
       }
     },
     "remember": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bodyTools"],
+      "properties": { "bodyTools": { "type": "boolean" } }
+    },
+    "forget": {
       "type": "object",
       "additionalProperties": false,
       "required": ["bodyTools"],

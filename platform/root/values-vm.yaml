@@ -86,7 +86,7 @@ cluster:
   #   함정: 가짜 토큰의 판만 vm-fake-로 시작하게 짓는다. 차트가 이 이름을 보고 경보 OliveModelAuthFailed에서 이 클러스터를 뺀다
   #   (platform/olive/templates/namespaces.yaml). 다르게 지으면 시험으로 말을 걸 때마다 Telegram에 경보가 간다.
   # extraAccounts·accountOrders·accountRecord·accountSwitching: values-prod.yaml 주석과 같다.
-  # memoKeep·memoSearch·memoBodyTools·memoRecallBodyTools·knowledgeSearch·knowledgeBodyTools·rememberBodyTools: values-prod.yaml 주석과 같다.
+  # memoKeep·memoSearch·memoBodyTools·memoRecallBodyTools·knowledgeSearch·knowledgeBodyTools·rememberBodyTools·forgetBodyTools: values-prod.yaml 주석과 같다.
   # replyStartSend·replyStartBody: values-prod.yaml 주석과 같다.
   # test(values-prod.yaml 주석): 시험 값을 켤 수 있는 유일한 클러스터다. frontDoor는 jobs와 함께만 켠다
   #   (jobs 없이 켜면 감독이 91로 끝나 root 렌더가 먼저 멈춘다). 함정: 대역을 켠 장부를 나중에 실제 현관과 쓰지 않는다.
@@ -254,6 +254,7 @@ cluster:
     knowledgeSearch: false
     knowledgeBodyTools: false
     rememberBodyTools: false
+    forgetBodyTools: false
     replyStartSend: true
     replyStartBody: true
 

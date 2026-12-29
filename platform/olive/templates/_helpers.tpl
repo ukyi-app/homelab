@@ -1727,6 +1727,19 @@ true
 {{- end }}
 
 {{/*
+본체 init의 인자 forget(values.yaml forget.bodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독 템플릿도 부르는 까닭은 olive.author.bodyTools와 같다.
+본체는 다른 인자 없이도 이 인자를 받는다. 봇의 스위치(frontDoor.forget)가 꺼진 것은 멈추지 않는다. 봇만 급히 끄는 단계가 그 모양이다.
+*/}}
+{{- define "olive.forget.bodyTools" -}}
+{{- if .Values.forget.bodyTools -}}
+{{- if not .Values.session.enabled -}}
+{{- fail "forget.bodyTools needs session.enabled (it is an argument of the body init in the session pod)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
 감독의 시작 알림 env(values.yaml replyStart.send). 받는 값: root. 끔이면 빈 결과다. 감독은 세션 대상과 실제 현관이 모두 있을 때만 답 도구를 잇고, 없어도 켰다고
 기록하므로 둘 다 본다.
 */}}
