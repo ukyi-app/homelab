@@ -1106,7 +1106,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
    | `front_history` | 뜻 |
    |---|---|
    | 줄이 없음, `pairs` 0 | 붙일 수 있는 앞말이 없었다. 취소했거나 지운 말, 비밀로 보이는 말은 세지 않는다 |
-   | `continued` | 같은 세션이 이어진다고 보고 붙이지 않았다. 이어받기를 확인한 것이 아니다 |
+   | `continued` | 앞말을 골라 붙이던 앞 판의 봇에서만 나온다. 같은 세션이 이어진다고 보고 붙이지 않은 것이고, 이어받기를 확인한 것이 아니다 |
    | `unread`, `reason` `empty_page` | Discord에서 **읽을 것이 0건**이었다. 봇에 지난 메시지를 읽을 권한(Read Message History)이 없어도, 그 앞의 글이 모두 지워졌어도 나온다. 권한은 Discord에서 따로 본다. 새 말은 `(앞 대화를 읽지 못함)` 한 줄이 붙어 그대로 간다 |
 
 **끄기와 되돌리기**
