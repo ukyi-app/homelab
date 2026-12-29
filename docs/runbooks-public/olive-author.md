@@ -29,7 +29,7 @@ kubectl -n argocd get application olive -o jsonpath='{range .status.resources[*]
 - **성공 모양:** 꺼 둔 대상의 `OutOfSync Namespace /olive-<대상>` 과 `OutOfSync PersistentVolumeClaim olive-<대상>/executor-store` 뿐이다. 그러면 `Synced` 로 치고 "바로 볼 것"으로 간다. 이 둘은 지우지 않는다.
 - **다른 줄이 하나라도 있으면 멈춘다.** 켜져 있는 대상의 네임스페이스나 PVC도 다른 줄이다. 병합 직후라 지우는 중일 수 있으니 잠시 뒤 다시 보고, 그대로면 다음 단계로 가지 않는다. 아무 줄도 없으면 차이를 읽지 못한 것이니 역시 멈춘다.
 
-**아직 실제로 해 보지 않았다.** 6절의 블록은 가짜 `infisical`, `kubectl` 로만 돌려 봤다. 작성을 켜고 끄는 전체 순서도 클러스터에서 해 본 적이 없다. 시험 클러스터에서 먼저 하고, 다르게 된 것이 있으면 이 문서부터 고친다.
+**진짜 자격으로는 아직 해 보지 않았다.** 작성과 리뷰를 켜는 순서(2절, 3절)와 6.3의 넣기는 2026-12-29에 시험 클러스터에서 가짜 자격으로 해 봤다. 두 실행기의 재시작 순서([olive-restart-check.md](olive-restart-check.md) 2절, D-283)는 2026-12-30에 같은 클러스터에서 통과했다. 끄는 순서(4절)는 클러스터에서 해 본 적이 없고, 6절의 나머지 블록(6.3의 빼기 포함)은 가짜 `infisical`, `kubectl` 로만 돌려 봤다. 시험 클러스터에서 먼저 하고, 다르게 된 것이 있으면 이 문서부터 고친다.
 
 ## 감독을 다시 띄우기 직전에
 
@@ -224,7 +224,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 6. **현관과 승인.** 두 본체 도구는 실제 현관(`frontDoor: true`)이 켜져 있어야 렌더된다.
    - **`reviewerBodyTools` 는 초안 PR을 부탁하는 도구도 함께 연다. 리뷰만 여는 값은 없다.** 초안 PR까지 여는 관리자의 승인이 먼저 있어야 하고, 봇이 게시 후보를 받아 초안 PR을 만들 수 있어야 한다(`cluster.olive.frontPublication`, 보호 파일의 확인 카드까지 쓰면 `cluster.olive.frontApproval`. olive `src/supervisor/frontdoor/publication-tool.md` 의 "켜기").
    - **공개 PR 리뷰**는 봇에서 PR 고정 조회(`cluster.olive.frontPullLookup`), 리뷰할 저장소의 정책, PR 리뷰의 게시(`cluster.olive.frontReview`)가 켜져 있어야 한다. 앞의 둘이 꺼져 있으면 부탁이 `not_configured` 나 `repository_not_allowed` 로 끝나고, 게시가 꺼져 있으면 리뷰는 끝나지만 PR에 달리지 않는다.
-7. **네트워크 차단.** 모델을 돌리기 전에 정하기로 한 차단 방법(`platform/olive/templates/networkpolicy-executors.yaml` 머리 주석)을 리뷰 실행기에 대해 정했고, 켜는 PR에 들어 있다.
+7. **네트워크 차단.** 우리가 만든 변경의 자체 리뷰만 켜면 더할 것이 없다. 지금의 NetworkPolicy를 그대로 쓴다(올리브 `spec.md` D-375). **공개 PR 리뷰까지 켜면 D-376의 조건 셋이 먼저 차야 한다.**
 
 **바로 볼 것:** 작성이 2.4까지 끝나 잘 돌고, 위 일곱이 모두 "예"다.
 
@@ -267,6 +267,8 @@ for e in review_tools pull_review_tools worker_executors; do grep " $e " <<<"$lo
 
 **할 것:** 자체 리뷰는 `cluster.olive.reviewerBodyTools: true`, 공개 PR 리뷰는 `cluster.olive.pullReviewBodyTools: true` 로 바꾸고 세션 판을 올린다(2.4와 같다). `authorBodyTools` 는 `true` 그대로다. **3.3과 한 PR에 넣지 않는다.** `reviewerBodyTools` 를 켜면 이때부터 초안 PR도 부탁할 수 있다.
 
+**경고: 올라간 PR은 닫을 수만 있고, 그 브랜치(`bot/change/…`)는 관리자도 화면에서 지우거나 고치지 못한다.** 대상 저장소의 `bot-branches` 규칙이 쓰기 App 말고는 모두 막고(`infra/github/rulesets.tf`), 봇에는 브랜치를 지우는 기능이 없다. 남겨 두어도 배포되지 않는다. 지울지와 지우는 방법은 켜기 전에 관리자가 정한다. 규칙을 잠깐 끄고 지우지 않는다.
+
 **바로 볼 것:** 2.4의 명령에서 인자를 보고, 실제로 하나씩 부탁해 본다.
 
 - **자체 리뷰:** `65532` 바로 뒤의 인자가 `publish` 다. **시험 저장소의 작은 변경 하나를 PR로 올려 달라고 부탁해 리뷰 결과가 실제로 왔다.** PR을 부탁하지 않은 변경은 본체가 리뷰에 맡기지 않는다. 리뷰가 통과하면 초안 PR이 생길 수 있다.
@@ -286,7 +288,7 @@ for e in review_tools pull_review_tools worker_executors; do grep " $e " <<<"$lo
 
 1. **봇:** `frontPublication` 과 `frontApproval` 이 켜져 있고 떠 있는 봇이 그 값으로 떴다(olive-prod.md 9절 켜기 3번). 카드가 꺼져 있으면 렌더가 멈춘다. **게시가 꺼진 것은 렌더가 막지 않는다.** 그때는 카드도 PR도 없다. 봇 정책의 `deniedPaths` 에 이 파일들이 있으면 카드 없이 거절된다.
 2. **네 이미지 [PR]:** 작성, 리뷰, 감독, 본체를 olive #314가 든 같은 커밋으로 올린다(2.1, 3.2의 이미지 PR). 세션 판도 2.1처럼 함께 올린다. 스위치는 꺼 둔다. 작성과 리뷰의 파드가 새 digest로 떴는지까지 본다.
-3. **스위치는 마지막 [PR]:** `authorCardPaths: true` 만 바꾼다. 감독이 다시 뜬다. 병합 직전에 [직전 확인](#감독을-다시-띄우기-직전에)을 한다.
+3. **스위치는 마지막 [PR]:** `authorCardPaths: true` 만 바꾼다. 감독이 다시 뜬다. 네 이미지가 이미 떠 있고 본체의 도구(3.4)가 아직 꺼져 있으면, 배정(3.3)과 봇의 게시·카드, 이 값을 한 PR로 묶어 감독을 한 번만 띄울 수 있다. 봇은 저절로 뜨지 않으니 반영 뒤 손으로 띄운다. 병합 직전에 [직전 확인](#감독을-다시-띄우기-직전에)을 한다.
 
 ```bash
 for t in author reviewer; do kubectl -n "olive-$t" get pods -o jsonpath='{range .items[*]}{.metadata.name}{range .spec.containers[*]} {.name}={.image}{end}{"\n"}{end}'; done
