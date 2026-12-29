@@ -1,0 +1,5 @@
+# match: OliveWorkerSlotStuck가 읽는 olive_supervisor_worker_held_seconds를
+# vector가 내는 이름만 바뀌면 규칙은 없는 지표를 읽어 조용하다.
+vector:
+  - from: "name: worker_held_seconds"
+    to: "name: worker_held"

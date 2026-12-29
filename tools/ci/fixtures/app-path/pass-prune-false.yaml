@@ -1,0 +1,13 @@
+# 대조군: 사라지는 리소스가 Prune=false다. Argo CD가 지우지 않는다.
+want: []
+before:
+  apps:
+    vm: { web: { paths: [platform/web] } }
+  files:
+    platform/web/data.yaml: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data, annotations: { argocd.argoproj.io/sync-options: "Delete=false,Prune=false" } } }
+after:
+  apps:
+    vm: { web: { paths: [platform/site] } }
+  files:
+    platform/web/data.yaml: null
+    platform/site/data.yaml: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data, annotations: { argocd.argoproj.io/sync-options: "Delete=false,Prune=false" } } }

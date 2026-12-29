@@ -61,6 +61,9 @@ spec:
               mountPath: /opt/olive-agent
             - name: olive-generation
               mountPath: /opt/olive-generation
+            - name: role-shm
+              mountPath: /dev/shm
+              readOnly: true
         # 고정 hc·Claude Code를 받아 크기·sha256을 대조하고, 맞는 파일만 제 이름을 갖는다. 꼴은 platform/olive-o10m templates/session.yaml의
         # fetch-hc와 같다. 파드 전체 재시작(94)에도 init부터 다시 돌지만 emptyDir은 남으므로, 그때는 남은 파일을 다시 대조만 하고 받지 않는다
         # (재시작마다 배포처에 기대지 않게). 대조가 틀리면 지우고 다시 받는다.
@@ -74,28 +77,7 @@ spec:
           args:
             - |
               umask 022
-              # get <경로> <url> <크기> <sha256> <받기 상한 초> <모드>. <경로>에는 크기·sha256이 맞은 파일만 남는다. 받는 중은 <경로>.part다.
-              get() {
-                if [ -f "$1" ] && [ "$(stat -c %s "$1")" = "$3" ] && echo "$4  $1" | sha256sum -c - >/dev/null 2>&1; then
-                  echo "$1: reuse verified file"
-                  return 0
-                fi
-                rm -f "$1" "$1.part"
-                curl -fsS --proto '=https' --tlsv1.2 --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 15 --max-time "$5" --max-filesize "$3" -o "$1.part" "$2"
-                if [ "$(stat -c %s "$1.part")" != "$3" ]; then
-                  echo "$1: size mismatch" >&2
-                  rm -f "$1.part"
-                  exit 1
-                fi
-                if ! echo "$4  $1.part" | sha256sum -c - >/dev/null; then
-                  echo "$1: sha256 mismatch" >&2
-                  rm -f "$1.part"
-                  exit 1
-                fi
-                chmod "$6" "$1.part"
-                mv "$1.part" "$1"
-                echo "$1: fetched"
-              }
+              {{- include "olive.fetch.get" (dict "tls" "--proto '=https' --tlsv1.2") | nindent 14 }}
               get /hc/hc.tar.gz "$HC_URL" "$HC_SIZE" "$HC_SHA256" 180 0444
               rm -f /hc/hc /hc/herdr-core
               tar -xzf /hc/hc.tar.gz -C /hc herdr-core
@@ -147,6 +129,9 @@ spec:
               mountPath: /hc
             - name: claude-bin
               mountPath: /cl
+            - name: role-shm
+              mountPath: /dev/shm
+              readOnly: true
       containers:
         - name: control
           image: {{ include "olive.image" $ }}
@@ -226,17 +211,53 @@ spec:
             - name: hc-bin
               mountPath: /opt/hc
               readOnly: true
+            - name: role-shm
+              mountPath: /dev/shm
+              readOnly: true
         # 본체. 프로브·lifecycle·ports를 두지 않는다(kubelet이 이 컨테이너 안에서 무엇도 실행하지 않게, D-74와 같은 이유).
         # 관리 설정은 이미지 안 /etc/claude-code다(D-256). 그 자리에 무엇도 붙이지 않는다.
         - name: body
           image: {{ include "olive.session.bodyImage" $ }}
           # 본체 init의 인자 넷: 중계 폴더, 본체 폴더, Claude 실행 파일, 소켓을 연 쪽이어야 하는 제어 uid(SO_PEERCRED).
+          # 다섯째는 author.bodyTools면 author, reviewer.bodyTools까지 켜면 publish다. 함정: 뒤의 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다.
           command:
             - {{ $s.body.initPath | quote }}
             - /run/olive/relay
             - /b
             - /opt/claude/claude
             - "65532"
+            {{- if include "olive.reviewer.bodyTools" $ }}
+            - publish
+            {{- else if include "olive.author.bodyTools" $ }}
+            - author
+            {{- end }}
+            {{- /* 읽기 도구(reader.bodyTools), 공개 PR 리뷰의 도구(reviewer.pulls.bodyTools), 지난 일 찾기(memo.bodyTools), 앞의 진단을 메모에서 먼저 찾기(memo.recallBodyTools), 지식 글 찾기(knowledge.bodyTools), 시작 알림의 목적(replyStart.body), 기억해 달라는 말의 안내(remember.bodyTools), 지워 달라는 말의 안내(forget.bodyTools). 저마다 있거나
+            없고, 본체 init은 이 차례만 받는다(ukyi-app/olive src/body/config.ts bodySettingsFromArgv): author나 publish, reading, pull-review, search-memory, memos, knowledge, reply-start, remember, forget.
+            차례는 여기에만 적는다. 다른 파일의 주석은 이 자리를 가리킨다. */}}
+            {{- if include "olive.reader.bodyTools" $ }}
+            - reading
+            {{- end }}
+            {{- if include "olive.reviewer.pullsBodyTools" $ }}
+            - pull-review
+            {{- end }}
+            {{- if include "olive.memo.bodyTools" $ }}
+            - search-memory
+            {{- end }}
+            {{- if include "olive.memo.recallBodyTools" $ }}
+            - memos
+            {{- end }}
+            {{- if include "olive.knowledge.bodyTools" $ }}
+            - knowledge
+            {{- end }}
+            {{- if include "olive.replyStart.body" $ }}
+            - reply-start
+            {{- end }}
+            {{- if include "olive.remember.bodyTools" $ }}
+            - remember
+            {{- end }}
+            {{- if include "olive.forget.bodyTools" $ }}
+            - forget
+            {{- end }}
           env:
             # 본체 쪽 바깥 길은 이 프록시 하나다(D-263). 세션 ns에는 DNS가 없어 Service 고정 주소로 준다.
             # 본체 init이 이 값을 Claude 환경에 넘긴다. 함정: http://<호스트>:<포트> 꼴만 받고 자격·경로·질의가 들면 Claude를 띄우지 않고 81로 끝난다
@@ -269,6 +290,9 @@ spec:
             # init fetch가 대조한 Claude Code(본체 이미지의 빈 /opt/claude 자리). 읽기 전용이라 본체는 이 파일을 바꾸거나 옆에 다른 파일을 두지 못한다.
             - name: claude-bin
               mountPath: /opt/claude
+              readOnly: true
+            - name: role-shm
+              mountPath: /dev/shm
               readOnly: true
       volumes:
         # 0444(십진 292)의 이유는 templates/executor-deployments.yaml과 같다(fsGroup 없음, 제어에만 붙음).
@@ -306,6 +330,13 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
+        # /dev/shm을 덮는 빈 폴더. 이름과 꼴은 templates/executor-deployments.yaml과 같다(CI가 두 파드를 한 표로 본다).
+        # 함정: 붙이지 않은 컨테이너에는 런타임이 파드가 함께 쓰는 쓰기 가능한 /dev/shm을 준다(readOnlyRootFilesystem이 막지 않는다).
+        # 파드 전체 재시작(94)은 파드 샌드박스를 유지하고 지우는 코드도 없어, 본체가 쓴 파일이 제어와 다음 세션에 보일 수 있다.
+        - name: role-shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
         # 소켓 파일과 실행마다의 하위 폴더만 두는 자리.
         - name: relay
           emptyDir:

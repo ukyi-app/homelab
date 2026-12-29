@@ -1,0 +1,11 @@
+# expect: fail
+# cluster: vm
+# match: cluster.olive.diagnosis는 시험 작업(cluster.olive.test.jobs)과 함께 켜지 않는다
+# 둘 다 켜면 감독이 91로 끝나 진단뿐 아니라 대화까지 멈춘다.
+cluster:
+  olive:
+    workerExecutors: true
+    observationRelay: true
+    diagnosis: true
+    test:
+      jobs: true

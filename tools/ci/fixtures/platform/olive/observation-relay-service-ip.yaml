@@ -1,0 +1,16 @@
+# expect: fail
+# match: endpointCIDRs
+# 정책은 DNAT 뒤 목적지를 본다. Service 주소를 적으면 렌더는 되는데 중계가 API 서버에 닿지 못한다(values.schema.json).
+infisical:
+  projectSlug: ci-project
+  environmentSlug: ci
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+supervisor:
+  account:
+    name: ci-account
+observationRelay:
+  enabled: true
+  kubernetesApi:
+    endpointCIDRs:
+      - 10.43.0.1/32

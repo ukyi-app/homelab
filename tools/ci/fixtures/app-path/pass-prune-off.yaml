@@ -1,0 +1,13 @@
+# 대조군: 자동 prune을 켜지 않은 Application이 폴더를 옮긴다.
+want: []
+before:
+  apps:
+    vm: { web: { paths: [platform/web], prune: false } }
+  files:
+    platform/web/data.yaml: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }
+after:
+  apps:
+    vm: { web: { paths: [platform/site], prune: false } }
+  files:
+    platform/web/data.yaml: null
+    platform/site/data.yaml: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }

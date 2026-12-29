@@ -1,0 +1,60 @@
+# check: readonly-rbac
+# expect: pass
+# 관측 중계의 역할과 바인딩(platform/olive/templates/observation-relay.yaml)의 정상 모양. 아래 readonly-rbac--observation-* 의 대조군이다.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: olive-observation-relay
+  labels:
+    app.kubernetes.io/name: olive
+    app.kubernetes.io/component: observation-relay
+    app.kubernetes.io/part-of: olive
+    homelab.ukyi.app/readonly: "true"
+rules:
+  - apiGroups: [""]
+    resources: [pods, services, events, nodes, namespaces, persistentvolumes, persistentvolumeclaims]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets, daemonsets]
+    verbs: [get, list]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters, databases, backups, scheduledbackups]
+    verbs: [get, list]
+  - apiGroups: [external-secrets.io]
+    resources: [externalsecrets]
+    verbs: [get, list]
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [get, list]
+  - apiGroups: [cert-manager.io]
+    resources: [certificates, certificaterequests, issuers, clusterissuers]
+    verbs: [get, list]
+  - apiGroups: [acme.cert-manager.io]
+    resources: [orders, challenges]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: olive-observation-relay
+  labels:
+    app.kubernetes.io/name: olive
+    app.kubernetes.io/component: observation-relay
+    app.kubernetes.io/part-of: olive
+subjects:
+  - kind: ServiceAccount
+    name: observation-relay
+    namespace: olive-observation
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: olive-observation-relay

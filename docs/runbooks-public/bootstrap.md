@@ -109,6 +109,7 @@ host/preflight.sh --cluster <이름> --before \
   && sudo host/install.sh --cluster <이름> --sandbox-profiles \
   && sudo host/install.sh --cluster <이름> --task-state-volume \
   && sudo host/install.sh --cluster <이름> --tls-monitor \
+  && sudo host/install.sh --cluster <이름> --disk-monitor \
   && sudo host/install.sh --cluster <이름> --watchdog \
   && sudo host/install.sh --cluster <이름> --k3s \
   && sudo host/install.sh --cluster <이름> --bulk-ssd \
@@ -120,11 +121,12 @@ host/preflight.sh --cluster <이름> --before \
 - `--host-config`: `host/etc/` drop-in 복사, sysctl(inotify 인스턴스 한도 8192)을 `sysctl --load`로 바로 걸기, 스왑 끄기, 타임존, `tailscale set --accept-dns=false`(`TAILNET_JOIN=true`일 때), resolv.conf, networkd drop-in 적용. **이때 클러스터 인터페이스가 약 2초 끊긴다.** 원격 세션이 잠깐 멈췄다 돌아오는 것이 정상이다.
 - `--after`: 스왑 없음, 타임존, resolved 스텁 꺼짐, resolv.conf가 loopback·tailnet·자기 주소 아님, 링크가 DHCP DNS를 거부.
 - `--bulk-ssd`: T20 삭제 원장 SSD(설계 F D-12 "T20 후속"). `host/clusters/<이름>.env`의 `BULK_SSD_LABEL`이 비면 건너뛴다. VM은 SSD 대신 VM 안 가상 둘째 디스크(라벨 `vm-bulk`)를 같은 `/mnt/bulk`에 쓴다([vm.md](vm.md) 2절). 라벨 장치가 정확히 하나이고 ext4인지 보고, fstab에 `LABEL=… /mnt/bulk … nofail …` 한 줄을 멱등하게 더한 뒤(백업 `/etc/fstab.pre-host-install.<시각>`, 같은 지점의 다른 줄이 있으면 멈춤) 마운트하고, `findmnt --mountpoint` 원본이 그 장치일 때만 `/mnt/bulk/homelab-bot/deletion-ledger`(65532 0750)를 만든다. 디렉터리가 비었을 때만 빈 `deletions.jsonl`과 `ledger.json`을 만들고, 있으면 그대로 둔다. 비어 있지 않은데 하나라도 없으면 멈춘다(복구는 [restore.md](restore.md)). **포맷하지 않는다.** 장치 UUID를 출력하지만 저장소·공개 기록에 옮기지 않는다. k3s와 순서가 묶이지 않아 이미 도는 클러스터에는 이것만 따로 실행한다. `--k3s` 뒤에 두는 까닭: SSD가 없거나 원장이 어긋나 여기서 멈춰도 플랫폼은 이미 떠 있고, 봇만 원장 PV가 붙지 않아 열리지 않는다.
-- `--front-raw`: 현관 원문 보관소의 주 폴더(루트 디스크, `host/clusters/<이름>.env`의 `FRONT_RAW_HOST_DIR`)와 사본 폴더(`/mnt/bulk/homelab-bot/front-raw-copy`, SSD). `FRONT_RAW_HOST_DIR`가 비면 건너뛴다(운영은 운영 연결 PR까지 빈 값, 올리브 D-234). `--bulk-ssd`가 끝난 마운트·fstab을 대조만 하고 바꾸지 않으며, 대조가 맞을 때만 두 폴더를 65532 0700으로 만들고 비었을 때만 역할 표식 `front-raw.json`(0600)을 쓴다. 있으면 내용을 그대로 두고, 표식 없이 무언가 있거나 소유·모드·역할이 다르거나 두 폴더가 같은 장치면 고치지 않고 멈춘다. **포맷하지 않는다.** VM 대조는 [vm.md](vm.md) 2절이다.
+- `--front-raw`: 현관 원문 보관소의 주 폴더(루트 디스크, `host/clusters/<이름>.env`의 `FRONT_RAW_HOST_DIR`)와 사본 폴더(`/mnt/bulk/homelab-bot/front-raw-copy`, SSD). `FRONT_RAW_HOST_DIR`가 비면 건너뛴다. `--bulk-ssd`가 끝난 마운트·fstab을 대조만 하고 바꾸지 않으며, 대조가 맞을 때만 두 폴더를 65532 0700으로 만들고 비었을 때만 역할 표식 `front-raw.json`(0600)을 쓴다. 있으면 내용을 그대로 두고, 표식 없이 무언가 있거나 소유·모드·역할이 다르거나 두 폴더가 같은 장치면 고치지 않고 멈춘다. **포맷하지 않는다.** VM 대조는 [vm.md](vm.md) 2절이다. **루트 디스크를 잃고 다시 깔 때는 주 폴더가 빈 채로 생긴다.** 봇은 복구 PR의 `suspended: true`로 멈춘 채 두고, 재개하기 전에 [restore.md](restore.md) 5.1 B로 SSD 사본을 되살린다.
 - `--egress`: 파드 egress 규칙(1.1절)을 `/etc/homelab/egress.nft`로 렌더하고 `homelab-egress.service`(k3s보다 먼저 뜸)로 올린다. k3s보다 먼저 두어 첫 파드부터 규칙 아래서 뜬다.
 - `--sandbox-profiles`: 봇 작업 레인 worker와 node-exporter의 Localhost 프로필, containerd 기본 AppArmor 프로필의 덮개를 깐다. seccomp `/var/lib/kubelet/seccomp/homelab/sandbox-worker-v<버전>.json`, AppArmor `/etc/apparmor.d/homelab-sandbox-worker-v<버전>`, `/etc/apparmor.d/homelab-sandbox-node-exporter-v<버전>`(root:root 0644)을 두고 `apparmor_parser -r`로 올린 뒤 enforce 적재와 해시를 본다. 부팅 때는 `apparmor.service`가 다시 올린다. 멱등이고 옛 버전을 지우지 않는다. 깔린 파일이 Git과 다르면 덮지 않고 멈춘다. 덮개 `/etc/apparmor.d/cri-containerd.apparmor.d`만 예외다. containerd가 정한 이름이라 버전이 없어 내용이 달라도 덮고, 프로필을 지정하지 않은 모든 파드의 규칙이 그 자리에서 바뀐다. 이 덮개가 없으면 커널 `7.0.0-42`·`7.0.0-44`에서 컨테이너 안 시그널이 막혀 Postgres가 멈춘다([kernel-pin.md](kernel-pin.md)). `apparmor.service`가 꺼져 있거나 Ubuntu `bwrap` 프로필이 없으면 아무것도 바꾸지 않고 멈춘다. k3s보다 먼저 두는 까닭: 프로필을 참조하는 파드는 프로필이 없으면 뜨지 않는다. k3s를 다시 시작하지 않아 이미 도는 클러스터에는 이것만 따로 실행한다. `k3s-uninstall.sh`가 `/var/lib/kubelet`을 지우므로 k3s를 다시 깔면 이 단계도 다시 돈다. k3s를 올릴 때는 `tools/sandbox-profiles/regen.sh`로 프로필을 다시 만들고 다시 잰다.
 - `--task-state-volume`: 봇 작업 레인 저장 공간의 2GiB 고정 크기 볼륨(설계 C.8). `/var/lib/taskstate/volume.img`를 미리 할당한 ext4로 만들고, systemd 유닛 `var-lib-taskstate-mnt.mount`(k3s보다 먼저)로 `/var/lib/taskstate/mnt`에 loop 마운트한 뒤, 마운트를 대조하고 `data`(10001:10001 2770)를 만든다. 이미 도는 클러스터에도 따로 돌릴 수 있고 k3s를 다시 시작하지 않는다. **있는 이미지는 다시 포맷하지 않는다.** 크기·미리 할당·ext4·UUID 기록이 다르면 고치지 않고 멈춘다. 멱등이다. 루트 디스크에 약 2GiB 여유가 필요하다. `platform/sandbox`의 `task.enabled`가 켜져 있어 운영·VM 모두 root 전에 끝나 있어야 한다. 없으면 작업 파드가 뜨지 않아 root가 sandbox wave에서 멈춘다. `k3s-uninstall.sh`는 이 볼륨을 지우지 않는다. 이 단계를 아직 안 돈 클러스터는 `verify`가 실패한다.
 - `--tls-monitor`: tailnet TLS 인증서 감시. `homelab-tls-monitor.timer`가 5분마다 `tailscale status`의 `tag:k8s` 기기에 붙어 인증서를 검증하고 결과를 `/var/lib/homelab-tls-monitor/tailnet_tls.prom`에 쓴다. node-exporter가 이 파일을 읽는다. 대상을 저장소에 적지 않아 tailnet Ingress가 늘어도 고칠 것이 없다. 전용 시스템 사용자 `homelab-tls-monitor`로 돈다. `TAILNET_JOIN=false`인 클러스터는 타이머 없이 끔 표시만 쓴다(그 클러스터의 `TailnetTLSMissing`이 조용하다). 멱등이고 k3s를 다시 시작하지 않아 이미 도는 클러스터에는 이것만 따로 실행한다.
+- `--disk-monitor`: 폴더 묶음 크기 수집. `homelab-disk-monitor.timer`가 6시간마다 루트 파일시스템을 정해 둔 묶음으로 나눠 재고 `/var/lib/homelab-disk-monitor/disk_usage.prom`에 쓴다. node-exporter가 이 파일을 읽는다. 묶음과 질의, 끄는 법은 [disk.md](disk.md) 1절이다. 전용 시스템 사용자 `homelab-disk-monitor`로 돌고 권한은 모든 파일을 읽는 것(`CAP_DAC_READ_SEARCH`) 하나다. **첫 측정이 끝날 때까지 기다린다.** 가장 낮은 우선순위로 재서 파일이 많으면 오래 걸리고, 상한은 50분이다. 아직 없는 폴더는 "없음"으로 적으므로 k3s 앞에 돌려도 된다. 멱등이고 k3s를 다시 시작하지 않아 이미 도는 클러스터에는 이것만 따로 실행한다. 이 단계를 아직 안 돈 클러스터는 `verify`가 실패한다.
 - `--watchdog`: 하드웨어 감시. `homelab-watchdog.service`가 부팅 때 ACPI WDAT 드라이버(`wdat_wdt`)를 올리고, `/etc/systemd/system.conf.d/10-homelab-watchdog.conf`가 PID1에 `RuntimeWatchdogSec=300s`를 건다. 호스트가 통째로 멈춰 PID1이 300초 동안 장치를 건드리지 못하면 보드가 재부팅한다. 300초는 커널 패닉 뒤 kdump가 끝날 시간이다. 장치는 kdump 커널에서도 계속 세고, 덤프는 2026-12-04 운영에서 58~108초 걸렸다. 설치 때는 같은 값을 D-Bus로 다시 걸어 재부팅 없이 켜고, 커널의 감시 장치가 `wdat_wdt`·켜짐·300초인지 본다. ACPI WDAT 표가 없거나 두 파일의 모듈 이름·초가 `host/lib.sh`와 다르면 아무것도 바꾸지 않고 멈춘다. `HW_WATCHDOG=false`인 클러스터(VM)는 건너뛴다. 멱등이고 k3s를 다시 시작하지 않아 이미 도는 클러스터에는 이것만 따로 실행한다. 끄는 명령은 설치 출력 끝에 있다.
 - `--k3s`: `host/versions.env`의 `INSTALL_K3S_VERSION` 고정 설치(채널 없음), `host/k3s-config.yaml`을 렌더해 `/etc/rancher/k3s/config.yaml`(0600)로 씀, `local-retain` StorageClass를 자동 배포 매니페스트로 둠, `/readyz` 뒤 노드에 podCIDR가 배정될 때까지 기다림(처음 설치 포함, 120초 상한. 2026-10-28 VM 첫 설치에서는 바로 돌린 verify가 "podCIDR 없음"으로 실패했다), kubeconfig를 `~/.kube/<KUBE_CONTEXT>.yaml`(0600)로 씀. 이미 깔린 k3s에 다시 돌려 config 값이 바뀌면 이전 config를 `/var/lib/homelab/backup/k3s-config.<시각>.yaml`(root 0600)에 두고 경로를 출력한다. 같은 버전에서 tls-san만 바뀌면 설치 스크립트 없이 config만 바꿔 재시작한다(1절 끝).
 - `verify`: 노드 Ready, k3s 버전, 라이브 node-args = 렌더한 config, serving cert SAN, `local-retain`, egress 유닛·규칙 파일·대역·커널 표, inotify 인스턴스 한도(설치된 sysctl 파일과 커널 값), 삭제 원장 SSD(라벨 장치 1개, fstab 줄, 마운트 원본·ext4·rw, 원장 디렉터리·파일 소유와 모드, 표식 형식), 샌드박스 프로필(containerd 판, `apparmor.service`, Ubuntu `bwrap` 프로필, 깔린 파일 소유·모드·해시, enforce 적재). 커널 표, 원장 파일, 샌드박스 프로필은 `sudo -n`으로 읽는다. 앞 단계의 sudo 자격이 남아 있으면 그대로 읽고, 없으면 실패 없이 **종료 코드 2(미검증)** 로 끝난다. 2는 통과가 아니다.
@@ -354,12 +356,27 @@ EOF
 
 **남는 한계.**
 
-1. 파드 → 노드 자신은 kube API 6443과 kubelet 10250만 열려 있다. 모든 파드(1초 공백의 새 파드 포함)가 이 둘에 닿고, 각자의 인증만 남는다. 앱 파드만 골라 막으려면 출발 파드를 가리는 장치가 따로 필요하다. 파드 대역만으로는 컨트롤러·vmsingle과 앱을 가를 수 없다.
+1. 파드 → 노드 자신은 kube API 6443과 kubelet 10250만 열려 있다. 모든 파드(1초 공백의 새 파드 포함)가 이 둘에 닿고, 각자의 인증만 남는다. 앱 파드만 골라 막으려면 출발 파드를 가리는 장치가 따로 필요하다. 파드 대역만으로는 컨트롤러·vmsingle과 앱을 가를 수 없다. 이것은 노드의 nftables 규칙만 볼 때의 말이고, NetworkPolicy가 걸린 파드는 허용이 없으면 이 둘에도 닿지 못한다(설계 B.8 E4. 새 파드에 규칙이 걸리기 전의 틈은 남는다).
 2. 업스트림 DNS 53(1.1.1.1·9.9.9.9)은 모든 파드에 열려 있다. AdGuard를 거치지 않는 평문 DNS와 그 위의 유출 경로가 남는다.
 3. 공개 443·7844는 모든 파드에 열려 있다(정상 정책도 대부분 공개 443을 연다).
 4. Tailscale 프록시는 DERP로만 붙는다(direct·STUN 막음). 지연이 늘 수 있다. 공개 UDP 443(QUIC)도 막혀 TCP로 넘어간다.
 5. 부팅 때 규칙이 못 올라와도 k3s는 뜬다(fail-open, 유닛에 `Requires`를 두지 않음). 그때는 NetworkPolicy만 남은 이전 상태이고 `verify`가 커널 표로 잡는다. k3s만 다시 시작해도 규칙은 되살아나지 않는다. `--egress`를 다시 실행한다.
 6. 규칙을 켜기 전에 맺힌 연결은 `established`로 계속 통과한다. 그래서 적용 뒤 확인에서 cloudflared와 Tailscale 프록시를 다시 띄운다.
+
+**`NetworkPolicyEnforcerMissing` 경보가 울면.** k3s 안에서 NetworkPolicy를 거는 부분(kube-router)이 뜨지 않았거나 멈췄다. 고칠 때까지 믿을 수 있는 것은 이 절의 노드 규칙뿐이다. 파드끼리의 연결과 공개 443은 정책이 막지 않는다고 본다. 까닭은 k3s의 로그에만 남는다.
+
+**올리브가 켜져 있으면 먼저 정지한다**([olive-prod.md](olive-prod.md) 5절). 올리브의 작업자들은 네트워크 규칙이 있다는 전제로 돈다. 다시 켜는 것은 경보가 풀린 뒤다.
+
+```bash
+sudo journalctl -u k3s -b --no-pager -g 'network policy controller' | tail -n 20
+sudo journalctl -u k3s -b --no-pager -g 'aborting sync|failed to create ipset handler' | tail -n 20
+```
+
+- **`Skipping network policy controller start, ipset …` 줄이 마지막이다:** `ipset`을 쓰지 못해 시작하지 않았다. 그 줄 끝의 까닭을 고치고 `sudo systemctl restart k3s`를 한다.
+- **그 줄이 없다:** 떠 있다가 멈췄다. 둘째 명령의 오류를 본 뒤 k3s를 다시 시작한다.
+- **고쳐졌는지:** 첫 명령에 `Starting network policy controller version` 줄이 새로 나오고, 10분 안에 경보가 풀린다.
+
+이 경보가 알리지 못하는 것이 둘 있다. 규칙을 맞추다 중간에 실패한 것도 횟수에 들어, 매번 실패하면 울지 않는다(둘째 명령에 `Aborting sync`가 되풀이된다). 그리고 바로 울지 않는다. 노드가 새로 켜진 뒤에는 10분, 돌다가 멈추면 25분 남짓이 지나야 운다.
 
 ## 2. Argo CD 설치와 root
 
@@ -458,7 +475,16 @@ EOF
 
    **작업자 자격 `/apps/homelab-bot/worker/CLAUDE_CODE_OAUTH_TOKEN`에는 실제 토큰을 넣지 않는다.** sandbox가 실제 작업자로 바뀐 뒤(T16b S11) 이 대조에 들어가는 키다(키 이름은 `platform/sandbox/values.yaml`의 `worker.profile.credentialKey`). 실제 토큰을 넣으면 VM에서도 운영 봇과 같은 구독 한도를 쓰고, 개발 프로젝트에 운영 자격 사본이 하나 더 생긴다. 이 값은 레인 모델 중계(`model-relay-chat`·`model-relay-task`, 올리브 O27)만 읽는다. 중계가 받는 모양의 가짜 문자열을 넣는다: 인쇄 가능한 ASCII 한 줄, 공백 없이 16자 이상(예: `homelab-dev-fake-token-0000`). 중계 `/healthz`는 이 모양만 보므로 VM 중계 파드가 Ready가 된다(모델 호출은 인증 실패). 모양이 다르면(짧음, 공백·줄바꿈 포함 등) 중계가 Ready가 되지 못해 sandbox Degraded → root가 wave -2에서 멈춘다. 중계는 작업자 replicas와 상관없이 늘 떠 있어 VM에서도 이 모양이 바로 쓰인다. 위 대조는 키 이름만 보므로 모양은 잡지 못한다. 작업 레인이 켜져 있어(`platform/sandbox/values.yaml`의 `task.enabled: true`) `/apps/homelab-bot/worker/CLAUDE_CODE_OAUTH_TOKEN_TASK`도 같은 규칙이다. 같은 폴더의 인증 방식 키 셋도 있어야 한다(`worker.profile.methods`, `task.remoteApiKey`): 방식 표시 `CLAUDE_AUTH_METHOD`는 가짜가 아니라 글자 그대로 `subscription`, API 키 자리 `ANTHROPIC_API_KEY`·`ANTHROPIC_API_KEY_TASK`는 `unset`이다. 표시가 `subscription`·`api` 말고 다른 값이면 작업자·중계가 그 방식을 받지 않아 멈춘다(작업자 사유 코드 `credential_method_invalid`). 키가 없으면 그 ExternalSecret이 Degraded라 root가 wave -2에서 멈춘다. VM에도 Localhost 프로필과 고정 크기 볼륨이 있어야 작업 파드가 뜬다(`--sandbox-profiles`, `--task-state-volume`).
 
-2. **ESO Secret의 값은 `eso-homelab-dev`이다.** VM 준비 자산의 client ID·secret을 대화형 셸에서 `read -rs ESO_CLIENT_ID`, `read -rs ESO_CLIENT_SECRET`로 받고 `export ESO_CLIENT_ID ESO_CLIENT_SECRET`한 뒤 돌린다. 운영 자격을 잘못 넣으면 그 identity가 `homelab-dev`에 없어 Store가 Ready가 되지 않는다(조용히 운영 값을 읽지 않는다).
+2. **ESO Secret의 값은 `eso-homelab-dev`이다.** VM 준비 자산의 client ID·secret을 대화형 셸에서 아래 입력 블록으로 받아 export한 뒤, 그 아래 Secret 블록을 돌린다. 운영 자격을 잘못 넣으면 그 identity가 `homelab-dev`에 없어 Store가 Ready가 되지 않는다(조용히 운영 값을 읽지 않는다).
+
+   값마다 붙이고 Enter, Ctrl+D를 누른다. Enter에서 끝나는 `read -rs`는 여러 줄로 붙은 값의 첫 줄만 가져가고 뒷줄은 셸 화면에 찍힌다. "받지 않았다"가 나오면 블록을 처음부터 다시 돌린다.
+
+   ```bash
+   for v in ESO_CLIENT_ID ESO_CLIENT_SECRET; do
+     unset "$v"; printf '%s(보이지 않음. 붙이고 Enter, Ctrl+D): ' "$v"; read -rs -d $'\004' x; echo
+     case "$x" in ''|*[[:cntrl:]]*) echo "비었거나 여러 줄이다. 받지 않았다";; *) export "$v=$x";; esac
+   done; unset x
+   ```
 
    **선택: 넣기 전에 호스트에서 로그인해 본다.** 같은 셸에서 [rotate.md](rotate.md) 1절 2단계 블록을 돌려 200인지 본다(토큰은 버리고 응답 코드만). Client ID 자리에 identity ID를 넣는 실수(T09에서 401 두 번, approvals 2026-10-19 20:55 행)를 Store가 Ready가 안 되는 것으로 VM에서 처음 알게 되는 대신 여기서 잡는다. U40 시험(2026-10-29)에서도 했다(200). VM 클러스터 DNS만 막은 시험이라 호스트에서는 Infisical에 닿는다.
 
@@ -475,7 +501,7 @@ EOF
    EOF
    ```
 
-3. **root apply 전에 복구 원본 R2 읽기 전용 Secret을 넣는다.** **DB 복구를 시험할 때만 한다.** DB 복구가 없는 VM 시험(예: 올리브 T1, D-133)은 이 단계(아래 쓰기 거부 시험 포함)를 건너뛰고 4단계로 간다. **토큰은 운영 버킷 `homelab-backups`에 묶인 읽기 전용 토큰이다. VM 버킷(`homelab-backups-vm`) 토큰을 넣지 않는다**(같은 계정·같은 endpoint라 헷갈리기 쉽다. 2026-10-28 시험에서 두 번 잘못 넣었고 restore.md 3절의 쓰기 거부 시험이 읽기 403으로 막았다. 그때는 맞는 토큰으로 이 블록을 다시 돌린다). 복구 자산의 그 토큰을 2단계처럼 `R2_RO_ACCESS_KEY_ID`·`R2_RO_SECRET_ACCESS_KEY`·`R2_RO_ENDPOINT`(S3 API endpoint URL)로 export한다. Infisical에 두지 않는 Secret 하나다(설계 E8 VM 격리 3번). 이름과 키는 values-vm의 `recoverySource.credentialsSecret`, CNPG 차트가 읽는 키(`platform/cnpg/cluster/templates/_helpers.tpl`)와 같다. 그래서 main의 values-vm에 복구 PR이 없으면 넣지 않고 멈춘다. `database` ns는 root의 namespaces(wave -9)가 만들기 전이라 여기서 만들고, 나중에 root가 라벨을 붙여 인수한다. 같은 블록이 [restore.md](restore.md) 3절에도 있다. 고치면 둘을 함께 고친다.
+3. **root apply 전에 복구 원본 R2 읽기 전용 Secret을 넣는다.** **DB 복구를 시험할 때만 한다.** DB 복구가 없는 VM 시험(예: 올리브 T1, D-133)은 이 단계(아래 쓰기 거부 시험 포함)를 건너뛰고 4단계로 간다. **토큰은 운영 버킷 `homelab-backups`에 묶인 읽기 전용 토큰이다. VM 버킷(`homelab-backups-vm`) 토큰을 넣지 않는다**(같은 계정·같은 endpoint라 헷갈리기 쉽다. 2026-10-28 시험에서 두 번 잘못 넣었고 restore.md 3절의 쓰기 거부 시험이 읽기 403으로 막았다. 그때는 맞는 토큰으로 이 블록을 다시 돌린다). 복구 자산의 그 토큰을 2단계의 입력 블록으로 받아 export한다. 첫 줄만 `for v in R2_RO_ACCESS_KEY_ID R2_RO_SECRET_ACCESS_KEY R2_RO_ENDPOINT; do`로 바꾼다(`R2_RO_ENDPOINT`는 S3 API endpoint URL). Infisical에 두지 않는 Secret 하나다(설계 E8 VM 격리 3번). 이름과 키는 values-vm의 `recoverySource.credentialsSecret`, CNPG 차트가 읽는 키(`platform/cnpg/cluster/templates/_helpers.tpl`)와 같다. 그래서 main의 values-vm에 복구 PR이 없으면 넣지 않고 멈춘다. `database` ns는 root의 namespaces(wave -9)가 만들기 전이라 여기서 만들고, 나중에 root가 라벨을 붙여 인수한다. 같은 블록이 [restore.md](restore.md) 3절에도 있다. 고치면 둘을 함께 고친다.
 
    ```bash
    bash -euo pipefail <<'EOF'

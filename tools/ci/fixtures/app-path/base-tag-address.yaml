@@ -1,0 +1,17 @@
+# 기준의 원격 base가 태그 주소다. 새 머리에서 커밋 SHA로 고치면서 폴더도 옮겨 기준 트리를 렌더해야 한다. 태그 주소가 묶음에 있어도 읽지 않고 실패한다.
+want:
+  - ["platform", "기준 트리를 렌더하지 못해", "web[vm]:platform/web", "커밋 SHA로 고정한 주소도 아니다: https://raw.githubusercontent.com/example/base/v1.0.0/install.yaml", "그 변경만 먼저 병합하고"]
+upstream:
+  example/base/v1.0.0/install.yaml: { apiVersion: v1, kind: ConfigMap, metadata: { name: remote } }
+  example/base/1111111111111111111111111111111111111111/install.yaml: { apiVersion: v1, kind: ConfigMap, metadata: { name: remote } }
+before:
+  apps:
+    vm: { web: { paths: [platform/web] } }
+  files:
+    platform/web/kustomization.yaml: { resources: ["https://raw.githubusercontent.com/example/base/v1.0.0/install.yaml"] }
+after:
+  apps:
+    vm: { web: { paths: [platform/site] } }
+  files:
+    platform/web/kustomization.yaml: null
+    platform/site/kustomization.yaml: { resources: ["https://raw.githubusercontent.com/example/base/1111111111111111111111111111111111111111/install.yaml"] }

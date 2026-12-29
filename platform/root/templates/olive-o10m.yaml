@@ -1,7 +1,9 @@
 {{- /*
 olive-o10m: 올리브 계획 O10 첫 단계의 임시 측정 파드(로그인한 Claude Code의 동작, D-198·D-199). 구조는 O25 시험 파드와 같다(본체를
 같은 세션 파드의 다른 uid 컨테이너로 떼는 구조, D-47). 원본 platform/olive-o10m, ns olive-o10m-test.
-켜기: values.yaml의 components.oliveO10m.enabled(기본 false). 꺼져 있으면 아무것도 렌더하지 않는다. 클러스터 값은 받지 않는다.
+켜기: values.yaml의 components.oliveO10m.enabled와 클러스터 값 cluster.oliveO10m.enabled(values-<클러스터>.yaml)가 모두 true일 때만 낸다.
+클러스터 값인 이유: 재시작 순서 점검(D-239)은 시험 클러스터에서만 이 파드를 켠다. 공용 값이면 운영에도 같은 파드가 뜬다.
+그 밖의 클러스터 값은 차트에 넘기지 않는다(차트 렌더는 클러스터와 무관하다).
 Secret·ExternalSecret·SA 토큰이 없다. 모델 자격은 관리자가 실행 때 표준 입력으로 제어 컨테이너에 넘기므로 클러스터 저장소에 남지 않는다.
 ExternalSecret이 없어 복구 스위치도 받지 않는다.
 
@@ -11,9 +13,10 @@ resources-finalizer를 붙인다. root의 다른 자식과 달리 시험 ns를 �
 안의 것(emptyDir의 세대 기록 포함)의 삭제로 번져야 한다.
 함정: ns 삭제가 끝나지 않으면 Application이 Terminating으로 남는다. 그때는 kubectl get all -n olive-o10m-test로 남은 것을 본다.
 
-VM: components는 운영과 VM이 함께 쓴다. VM 클러스터가 떠 있을 때 켜면 VM에도 같은 파드가 뜬다(자격은 넘기지 않으면 없다).
+함정: 클러스터 값은 따옴표 없는 true·false만 받는다(templates/cluster-check.yaml). 문자열 "false"는 켬으로 읽힌다.
 */}}
-{{- if .Values.components.oliveO10m.enabled }}
+{{- $o10m := .Values.cluster.oliveO10m | default dict }}
+{{- if and .Values.components.oliveO10m.enabled $o10m.enabled }}
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:

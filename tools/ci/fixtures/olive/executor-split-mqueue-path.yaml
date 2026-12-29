@@ -1,0 +1,17 @@
+# expect: fail
+# rule: olive-executor-split
+# match: role-mqueue의 mountPath "/mnt/mqueue"가 표의 고정 경로 /dev/mqueue가 아니다(role)
+# 덮는 볼륨을 다른 자리에 붙였다. 볼륨은 있지만 /dev/mqueue는 런타임이 준 쓰기 가능한 것 그대로다.
+patch:
+  - in: chart
+    select: {kind: Deployment, namespace: olive-reader, name: executor}
+    edit:
+      spec.template.spec.containers:
+        match: {name: role}
+        set:
+          volumeMounts:
+            - {name: agent-bin, mountPath: /opt/olive-agent, readOnly: true}
+            - {name: agent-link, mountPath: /run/olive/agent, readOnly: true}
+            - {name: role-tmp, mountPath: /tmp}
+            - {name: role-shm, mountPath: /dev/shm, readOnly: true}
+            - {name: role-mqueue, mountPath: /mnt/mqueue, readOnly: true}

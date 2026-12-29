@@ -1,0 +1,14 @@
+# expect: fail
+# rule: olive-isolation
+# match: 아직 선언되지 않은 대상 session의 ns olive-session 수신을 연다
+# 세션 자리가 아직 선언되지 않았는데(declaredBy 빈 값) 감독 허용 정책이 그 ns를 받는다. 그 ns에 누가 파드를 내든 감독 포트에 닿는다.
+# 전제(session 미선언, 그 자리에 Deployment 없음, 세션 replicas 예외 없음)는 owner-undeclared.yaml과 같게 직접 만들고, 허용 정책은 그대로 둔다.
+patch:
+  - in: targets
+    select: {id: session}
+    set: {declaredBy: "", start: false}
+  - in: all
+    select: {kind: Deployment, namespace: olive-session, name: session}
+    drop: true
+  - in: apps
+    remove: {spec.ignoreDifferences: {kind: Deployment, namespace: olive-session, name: session}}

@@ -1,0 +1,15 @@
+# 작성 이미지만 바꾸고, 그 실행기가 함께 쓰는 진단의 판을 그대로 둔 PR.
+want:
+  - 'platform/olive/values.yaml: 작성 이미지(author.image.digest)'
+before:
+  chart:
+    diagnosis:
+      profileRevision: diagnosis-a
+    author:
+      image:
+        digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+after:
+  chart:
+    author:
+      image:
+        digest: sha256:2222222222222222222222222222222222222222222222222222222222222222

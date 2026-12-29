@@ -1,0 +1,22 @@
+# 본체 이미지만 바꾸고 판을 그대로 둔 PR. 두 클러스터가 같은 공용 값을 쓰므로 위반은 하나다.
+want:
+  - 'platform/olive/values.yaml: session.profileRevision이 그대로 "session-a"이다'
+before:
+  chart:
+    session:
+      profileRevision: session-a
+      body:
+        image:
+          digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  vm:
+    cluster:
+      olive:
+        imageDigests:
+          olive: ""
+          body: ""
+after:
+  chart:
+    session:
+      body:
+        image:
+          digest: sha256:2222222222222222222222222222222222222222222222222222222222222222

@@ -1,0 +1,11 @@
+# root가 아닌 Application이 Application을 낸다. 검사가 따라가지 않으므로 통과가 아니라 실패다.
+want:
+  - ["platform", "중간 상태를 판정하지 못했다", "argocd/inner, 만든 곳 web[vm]"]
+before:
+  apps:
+    vm: { web: { paths: [platform/web] } }
+  files:
+    platform/web/settings.yaml: { apiVersion: v1, kind: ConfigMap, metadata: { name: settings } }
+after:
+  files:
+    platform/web/inner.yaml: { apiVersion: argoproj.io/v1alpha1, kind: Application, metadata: { name: inner, namespace: argocd }, spec: { source: { repoURL: "https://github.com/ukyi-app/homelab", targetRevision: main, path: platform/web } } }

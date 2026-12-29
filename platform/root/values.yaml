@@ -26,7 +26,7 @@ components:
 
   # cert-manager-approver-policy(승인 규칙 플러그인, D-207), wave -6. 이 값과 클러스터 값 cluster.certManagerApproverPolicy.enabled
   # (values-<클러스터>.yaml)가 모두 true인 클러스터에만 Application이 생긴다. 승인할 올리브 발급 기관이 있는 클러스터만 켜기 위해서다
-  # (위 "두 클러스터가 같아야 한다"의 예외, olive와 같다). 지금 켠 클러스터는 vm뿐이다. 켠 클러스터는 cert-manager 기본 승인자도
+  # (위 "두 클러스터가 같아야 한다"의 예외, olive와 같다). 켠 클러스터는 cert-manager 기본 승인자도
   # 네임스페이스 Issuer만 승인하도록 좁혀진다(templates/cert-manager.yaml). cluster.olive.pki.enabled를 켠 클러스터는 이 플러그인도 켠다(CI olive-pki-approver).
   certManagerApproverPolicy:
     enabled: true
@@ -78,20 +78,21 @@ components:
 
   # olive(올리브 감독과 역할별 작업자 실행기, D-37), wave 1. 이 값과 클러스터 값 cluster.olive.enabled(values-<클러스터>.yaml)가
   # 모두 true인 클러스터에만 Application·ns·리소스가 생긴다(D-116). 한 클러스터씩(VM 먼저) 켜기 위해서다(위 "두 클러스터가 같아야 한다"의 예외).
-  # 지금 켠 클러스터는 vm뿐이다. 운영은 운영 켜기 결정과 관리자 승인 전까지 클러스터 값이 false다(켜짐 표: tools/ci/olive.ts OLIVE_CLUSTER_STATE).
+  # 어느 클러스터가 켜져 있는지는 켜짐 표(tools/ci/olive.ts OLIVE_CLUSTER_STATE)가 기준이고 CI가 렌더와 대조한다.
   # 함정: 이 값을 끄면 켠 클러스터 모두의 olive Application이 prune된다(리소스는 클러스터에 남는다, 위 머리 주석).
   # 클러스터를 켜는 PR 전에 그 클러스터에 모두 있어야 한다(platform/olive):
-  #   1. 이미지: platform/olive/values.yaml image.digest(ukyi-app/olive main 빌드). 비면 렌더가 실패한다.
+  #   1. 이미지: platform/olive/values.yaml image.digest(ukyi-app/olive main 빌드). 비면 렌더가 실패한다. 시험 클러스터는 cluster.olive.imageDigests로 먼저 돌려 볼 수 있다.
   #   2. 계정: 같은 파일 supervisor.account.name과 Infisical /bot-accounts/<그 이름>/CLAUDE_CODE_OAUTH_TOKEN(운영은 올리브 전용 발급,
-  #      VM은 가짜 값, D-118), 그 Secret의 판 supervisor.account.revision(D-111, 비면 감독이 새 실행을 시작하지 않는다).
+  #      VM은 가짜 값, D-118), 그 Secret의 판 cluster.olive.accountRevision(D-111·D-282, 비면 렌더가 실패한다).
   #   3. 등록표와 정책 판: 같은 파일 supervisor.registry.key·policy.revision, 그 클러스터의 cluster.olive.registryEnvironment
   #      (감독 env OLIVE_ENVIRONMENT, D-125). 비면 렌더가 실패한다.
-  #   4. Infisical 폴더 /olive/supervisor의 INSTRUCTION_SIGNING_KEY와 등록표 문서(키 이름은 위 registry.key), 실행기마다
+  #   4. Infisical 폴더 /olive/supervisor의 INSTRUCTION_SIGNING_KEY와 등록표 문서(키 이름은 위 registry.key), 렌더하는 실행기마다
   #      /olive/executors/<인스턴스>/EFFECT_SIGNING_KEY(운영 homelab/prod, VM homelab-dev/dev는 가짜 값).
   #   5. mTLS 인증서의 최초 발급 전제: 그 클러스터의 cluster.olive.pki.enabled와 세대 값(values-<클러스터>.yaml, docs/runbooks-public/rotate.md 3i).
   #      켜짐과 세대 값은 클러스터마다 따로 넘어가고, 켜지 않은 클러스터의 렌더가 그대로인지는 CI(tools/ci/olive.ts)가 두 root 렌더로 본다.
   #      최초 발급은 VM에서 먼저 한다(D-116). 발급 범위의 조건은 platform/olive/templates/pki-ca.yaml 머리 주석이다.
-  #   6. 역할 이미지·프로필: 그 클러스터의 cluster.olive.roleImages·roleProfiles(values-<클러스터>.yaml). 비면 렌더가 실패한다.
+  #   6. 역할 이미지·프로필: 그 클러스터의 cluster.olive.roleImages·roleProfiles(values-<클러스터>.yaml). 켠 작업자 실행기
+  #      (cluster.olive.workerExecutors)의 역할만 요구하고, 그때 비면 렌더가 실패한다.
   #   7. 관리자 승인(approvals.md). 켜도 실행 Deployment는 replicas 0이라 파드는 관리자가 켤 때 생긴다(D-38, VM 시험은 kubectl scale, D-117).
   # 발급 뒤에 넣는 값: 클러스터별 공개 값 두 칸(values-<클러스터>.yaml cluster.olive). 발급 기관이 생겨야 얻는 값은 trustBundlePem이고, supervisorSigningPublicKeyPem은 Infisical에 둔 Ed25519 개인 키의 짝이라 발급과 무관하다. 두 값을 발급을 확인한 뒤 같은 PR로 넣고, 그 전에는 파드를 켜지 않는다.
   # 키나 폴더가 빠지면 olive만 Degraded다(맨 뒤 wave라 다른 구성 요소는 막지 않는다).
@@ -99,8 +100,11 @@ components:
     enabled: true
 
   # olive-o10m(올리브 계획 O10 첫 단계의 임시 측정 파드: 로그인한 Claude Code의 동작, D-198·D-199), wave 1
-  # 평소 false다. 켜는 것은 관리자 승인 뒤 이 한 줄만 바꾸는 PR로 한다. 측정이 끝나면 false로 되돌린다.
-  # 끄면 시험 ns와 안의 것이 함께 지워진다(templates/olive-o10m.yaml의 resources-finalizer).
+  # 이 값과 클러스터 값 cluster.oliveO10m.enabled(values-<클러스터>.yaml)가 모두 true인 클러스터에만 Application·시험 ns·파드가 생긴다.
+  # 시험 클러스터에서만 켜는 회차(재시작 순서 점검 3절, docs/runbooks-public/olive-restart-check.md)가 운영에 파드를 띄우지 않게
+  # 하기 위해서다(위 "두 클러스터가 같아야 한다"의 예외, olive와 같다). 켜고 끄는 것은 관리자 승인 뒤 그 클러스터 값을 바꾸는 PR로 한다.
+  # 재시작 점검 때 같은 PR에서 함께 바꿀 값(차트의 본체 변형)은 그 런북 3절이 정한다.
+  # 함정: 이 값을 끄면 켠 클러스터 모두의 시험 ns와 안의 것이 함께 지워진다(templates/olive-o10m.yaml의 resources-finalizer).
   # 켜고 끄는 순서와 치우는 PR은 platform/olive-o10m/values.yaml 머리 주석. 진짜 자격 사용 승인은 켜기와 따로 실행 직전에 받는다.
   oliveO10m:
-    enabled: false
+    enabled: true

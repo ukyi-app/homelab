@@ -3,7 +3,7 @@
 leaf와 승인 규칙은 templates/pki-leaf.yaml·pki-policy.yaml, store는 templates/clustersecretstore.yaml, 감독 쪽 ingress는 templates/networkpolicy-supervisor.yaml이다.
 작업은 장부 볼륨을 붙이지 않는다(볼륨은 Secret·ConfigMap·emptyDir만). 장부는 감독만 열 수 있어 감독 포트로 붙어 사본을 받는다(D-266).
 실행 ns(targets.yaml)가 아니다: 비상 정지가 내릴 대상이 아니고(모델 프로세스·모델 자격이 없다), 정지 중에도 사본은 돈다.
-CI(tools/ci/olive.ts olive-ledger-copy)가 이 ns의 문서 목록, 일정, 볼륨 종류, 자격 경로, egress를 렌더에서 본다.
+CI(tools/ci/olive.ts olive-ledger-copy)가 이 ns의 문서 목록, 일정, 볼륨 종류, init의 모양, 자격 경로, egress를 렌더에서 본다.
 */}}
 {{- if include "olive.ledgerCopy.enabled" . }}
 {{- $ns := include "olive.ledgerCopy.namespace" . }}
@@ -106,7 +106,7 @@ spec:
     spec:
       # 재시도는 다음 날이 한다. 시도마다 감독 쓰기가 다시 막히고, 같은 날 두 번째 사본이 얻는 것이 적다.
       backoffLimit: 0
-      # 감독 연결·사본·업로드·대조·지우기 한 바퀴의 상한 [가정]. 넘으면 실패로 끝나 다음 날 다시 돈다.
+      # 감독 기다리기(init, 길어야 1분 남짓)·연결·사본·업로드·대조·지우기 한 바퀴의 상한 [가정]. 넘으면 실패로 끝나 다음 날 다시 돈다.
       activeDeadlineSeconds: 1800
       template:
         metadata:
@@ -121,10 +121,24 @@ spec:
             runAsNonRoot: true
             runAsUser: 65532
             runAsGroup: 65532
-            # Secret 볼륨(0440)을 그룹으로 읽게 한다. 컨테이너가 하나라 다른 uid에 번질 그룹이 없다.
+            # Secret 볼륨(0440)을 그룹으로 읽게 한다. 컨테이너가 모두 이 uid라 다른 uid에 번질 그룹이 없다.
             fsGroup: 65532
             seccompProfile:
               type: RuntimeDefault
+          initContainers:
+            # 감독 포트에 닿을 때까지 기다린다. 새 파드는 시작 직후 잠깐 감독 NetworkPolicy의 허용 집합에 없어 첫 접속이 거부되는데
+            # (k3s kube-router, 설계 B.8 E6), 본 작업은 한 번만 붙어 보고 112로 끝난다. init과 본 컨테이너는 파드 IP가 같아 여기서 열린 길이 그대로 쓰인다.
+            # 감독이 정말 없어도 0으로 끝난다(files/wait-supervisor.js). 실패 코드는 본 작업만 낸다.
+            # 자격·볼륨을 붙이지 않는다. 자원은 본 컨테이너와 같은 값이다(파드의 실효 limits는 max(일반 컨테이너 합, 가장 큰 init)라 늘지 않는다).
+            - name: wait-supervisor
+              image: {{ include "olive.image" . }}
+              command: ["bun", "-e", {{ .Files.Get "files/wait-supervisor.js" | quote }}]
+              env:
+                - name: OLIVE_SUPERVISOR_ADDR
+                  value: {{ printf "%s:%d" .Values.supervisor.clusterIP (int .Values.supervisor.port) | quote }}
+              {{- include "olive.containerSecurity" . | nindent 14 }}
+              resources:
+                {{- toYaml .Values.ledgerCopy.resources | nindent 16 }}
           containers:
             - name: copy
               image: {{ include "olive.image" . }}

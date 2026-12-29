@@ -9,7 +9,7 @@
 // 함정: 감독의 "자리 사용 가능"은 감독 장부만 본다. 실행기 저장소에 남은 기록 때문에 실행기가 새 시작을 거절하는 것은 보이지 않는다.
 // 관리 기능이라 이 CLI에만 있다(Discord에서 하지 않는다).
 import { defineCommand, type OliveAdminExit, type OliveAdminWrite, type OliveHoldObservation, type OliveHoldRun, type OliveHolds, type OliveReleaseCall, type OliveSupervisorMissing, type OliveSupervisorTarget, type OliveWorkerPod, type ReadCtx, type Step, type WriteCtx } from "../core/command";
-import { oliveTargets, shellWord, supervisorTarget } from "../core/names";
+import { OLIVE_HOLD_WORD, OLIVE_STATE_WORD, oliveTime as at, oliveWorkerTarget as workerTarget, shellWord, supervisorTarget } from "../core/names";
 import { UsageError, type Result, type Status } from "../core/result";
 
 type Outcome = { status: Status; label: string; headline: string; lines: string[]; next?: string | null };
@@ -25,6 +25,8 @@ const REREAD = "다시 쓰기 전에 homelab olive release --apply로 자리를 
 const EXECUTOR_SIDE = "실행기 쪽: 감독 장부의 자리가 풀려도 실행기 저장소에 그 기록이 남아 있으면 실행기가 새 시작을 거절할 수 있다(이 명령은 실행기 저장소를 보지 않는다)";
 // D-94. 받은 적 없는 실행은 실행기가 다시 답하면 자동 닫기로 풀릴 수 있다.
 const NOT_ACCEPTED = "주의: 실행기가 이 실행을 받았다고 알린 적이 없다. 실행기가 다시 답하면 저절로 풀릴 수 있고, 지금 닫으면 실패로 남아 시작 예산이 같은 요청의 한도에서 빠진 채 남는다";
+// 닫은 실행에 뒤늦게 온 종료 영수증과 결과 보고를 감독은 받기만 하고 반영하지 않는다. 받았다고 알린 실행도 같다.
+const LATE_LOST = "(닫으면 늦게 온 결과를 잃음)";
 const ABANDON_WARNING = [
   "경고: 이 실행의 결과를 버린다. 뒤에 결과 보고가 와도 쓰지 않고, 확정은 실패(요청한 취소였으면 취소)다",
   "경고: 장부는 사유를 확인하지 못한다. 곧 실행기의 답으로 풀릴 실행이나, 결과가 있는데 보관만 못 한 실행에 쓰면 그 결과를 잃는다",
@@ -71,21 +73,6 @@ const abandonWarning = (run: OliveHoldRun): string[] => [...ABANDON_WARNING, run
 
 const REASON_WORD: Record<string, string> = { no_answer: "실행기가 답하지 않는다", not_known: "실행기가 그 실행을 모른다고 답했다", unstorable: "결과가 왔지만 감독이 보관하지 못한다" };
 
-const STATE_WORD: Record<string, string> = {
-  queued: "자리를 받기 전",
-  preparing: "준비 중",
-  running: "도는 중",
-  stopping: "멈추는 중이고 종료를 확인하지 못함",
-  checking: "종료는 확인됐고 결과를 기다림",
-  ready_result: "결과를 받았고 정리를 기다림",
-  finalized: "끝남",
-  not_started: "시작하지 않음으로 닫힘",
-  failed_stopped: "실패로 끝났고 정리를 기다림",
-  unknown_running: "끝났는지 모름",
-  cleanup_pending: "정리를 기다림",
-};
-const WHY_WORD: Record<string, string> = { outside_ledger: "장부에 없는 실행을 실행기가 쥐고 있었다", ended_in_ledger: "장부에서 끝난 실행의 시작 영수증이 늦게 왔다" };
-
 // 장부의 거절 이름(olive ledger REFUSALS) 가운데 자리 풀기 쓰기가 낼 수 있는 것의 쉬운 말. 목록 밖은 "장부가 거절했다"와 원래 낱말이다.
 const REFUSAL: Record<string, { why: string; next?: string }> = {
   unknown_run: { why: "장부에 그 실행이 없다" },
@@ -101,7 +88,7 @@ const REFUSAL: Record<string, { why: string; next?: string }> = {
   reference_mismatch: { why: "종료 영수증이나 관측이 지금 장부와 다르다", next: LIST },
   slot_not_held: { why: "그 관측은 이미 자리를 막지 않는다", next: LIST },
   report_pending: { why: "판정 전 결과 보고가 있다", next: "결과 검사가 그 보고를 판정하기를 기다린 뒤 homelab olive release --apply로 다시 읽는다" },
-  outcome_unknown: { why: "사유 없는 취소만 있어 확정 결과를 정할 수 없다", next: "결과를 기다리거나, 그 실행기 저장소를 비우고 작업자 파드를 새로 띄운 뒤 --store-reset으로 닫는다" },
+  outcome_unknown: { why: "사유 없는 취소만 있어 확정 결과를 정할 수 없다", next: "결과를 기다리거나, 그 실행기 저장소를 비우고 작업자 파드를 새로 띄운 뒤 --store-reset으로 닫는다" + LATE_LOST },
   failed_at_unknown: { why: "실패 시각이 없는 옛 줄이다", next: "이 명령으로는 풀 수 없다. 장부 초기화로 넘긴다" },
   ledger_unwritable: { why: "장부에 쓸 수 없는 상태다(한 번 실패한 장부)" },
   invariant_violation: { why: "장부 규칙에 어긋난다" },
@@ -139,24 +126,10 @@ const MISSING_WORD: Record<OliveSupervisorMissing["state"], string> = {
   multiple: "감독 파드가 여럿이라 고르지 않았다",
 };
 
-// 감독 시계 epoch ms를 사람이 읽는 시각으로. 홈랩의 시간대(KST)로 적는다.
-// 함정: 안전 정수라도 Date 범위(±8.64e15) 밖이면 toISOString이 던진다. 그런 값(사람이 넣은 --same-pod, 감독이 실은 시각)은 epoch ms 그대로 보인다.
-const at = (ms: number) => {
-  const d = new Date(ms + 9 * 3_600_000);
-  return Number.isNaN(d.getTime()) ? `${ms}(epoch ms, 날짜로 나타낼 수 없음)` : `${d.toISOString().slice(0, 19).replace("T", " ")} KST`;
-};
 // 파드 근거처럼 밀리초까지 대조하는 값은 초 단위 표시만으로는 다른 두 값이 같아 보여 원래 밀리초를 함께 보인다.
 const atMs = (ms: number) => (at(ms).endsWith(" KST") ? `${at(ms)}(${ms})` : at(ms));
 const yesNo = (v: boolean | null) => (v === true ? "예" : v === false ? "아니오" : "모름");
-const short = (id: string) => id.slice(0, 8);
 
-// executor/<역할>/<인스턴스>/<저장소 ID>(olive 계약 principal). 대상 목록의 kind executor 줄과 인스턴스·역할이 같아야 한다.
-function workerTarget(executorId: string): { id: string; namespace: string; deployment: string } | null {
-  const m = /^executor\/([a-z_]+)\/([a-z0-9][a-z0-9-]{0,62})\/[a-z0-9][a-z0-9-]{0,62}$/.exec(executorId);
-  if (m === null || m[1] === "session") return null;
-  const t = oliveTargets().find((x) => x.kind === "executor" && x.id === m[2] && x.role === m[1]);
-  return t === undefined ? null : { id: t.id, namespace: t.namespace, deployment: t.deployment };
-}
 const workerName = (executorId: string) => workerTarget(executorId)?.id ?? "모르는";
 // 확정 멈춤의 실행기는 사람이 장부 실행기 ID 전체로 준다(대상 실행이 holds에 없어 읽을 곳이 없다). 대상 목록 id만으로는 저장소 ID를
 // 알 수 없어(저장소를 비우면 바뀐다) 장부 값을 만들 수 없다. 닫기 결과와 자리 목록 안내가 그 값을 그대로 보인다.
@@ -171,8 +144,8 @@ function replaceSteps(executorId: string, after: number | null, what: "close" | 
 }
 
 // 실행 줄 하나의 안내. 명령 줄(cmd)은 그대로 붙여 쓸 수 있는 꼴이다.
-const runHead = (run: OliveHoldRun) => `실행 ${run.runId}(${workerName(run.executorId)} 실행기): ${STATE_WORD[run.state] ?? run.state}(${run.state})`;
-const holdHead = (hold: OliveHoldObservation) => `점유 관측 ${hold.observation}(${workerName(hold.executorId)} 실행기, 실행 ${hold.runId}): ${WHY_WORD[hold.why] ?? "자리를 막는 관측"}(${hold.why})`;
+const runHead = (run: OliveHoldRun) => `실행 ${run.runId}(${workerName(run.executorId)} 실행기): ${OLIVE_STATE_WORD[run.state] ?? run.state}(${run.state})`;
+const holdHead = (hold: OliveHoldObservation) => `점유 관측 ${hold.observation}(${workerName(hold.executorId)} 실행기, 실행 ${hold.runId}): ${OLIVE_HOLD_WORD[hold.why] ?? "자리를 막는 관측"}(${hold.why})`;
 
 function runGuide(run: OliveHoldRun, verbose: boolean): string[] {
   const head = runHead(run);
@@ -189,22 +162,22 @@ function runGuide(run: OliveHoldRun, verbose: boolean): string[] {
       add("다음: 없음. 시작 지시 이력이 없거나 세션 시작이 섞여 관리자 닫기로 닫히지 않는다(기다려도 풀리지 않는다, 남은 길은 장부 초기화)");
       return lines;
     }
-    add("다음: 작업자 파드를 바꾼 뒤 실패로 닫는다", ...replaceSteps(run.executorId, run.closableAt, "close"), `절차 3) ${cmd("--pod-replaced").slice(4)}`, `실행기 ID: ${run.executorId}(닫은 뒤 확정 멈춤을 쓰면 --executor에 그대로)`);
+    add(`다음: 작업자 파드를 바꾼 뒤 실패로 닫는다${LATE_LOST}`, ...replaceSteps(run.executorId, run.closableAt, "close"), `절차 3) ${cmd("--pod-replaced").slice(4)}`, `실행기 ID: ${run.executorId}(닫은 뒤 확정 멈춤을 쓰면 --executor에 그대로)`);
     if (!run.accepted) add(NOT_ACCEPTED);
     return lines;
   }
   if (run.next === "abandon_result") {
     add("다음: 결과를 기다리거나 결과를 버린다", cmd("--abandon-result <no_answer|not_known|unstorable>"), ...abandonWarning(run));
-    add("실행기가 영영 돌아오지 않으면: 그 실행기 저장소를 비우고 작업자 파드를 새로 띄운 뒤 --store-reset으로 닫는다");
+    add(`실행기가 영영 돌아오지 않으면: 그 실행기 저장소를 비우고 작업자 파드를 새로 띄운 뒤 --store-reset으로 닫는다${LATE_LOST}`);
     return lines;
   }
   if (run.next === "wait_cleanup") {
     add("다음: 기다린다. 실행기가 확정과 정리 영수증을 내면 저절로 풀린다");
-    if (run.state !== "cleanup_pending") add("실행기가 영영 돌아오지 않으면: 그 실행기 저장소를 비우고 작업자 파드를 새로 띄운 뒤 닫는다", cmd("--store-reset"), ...STORE_RESET_WARNING);
+    if (run.state !== "cleanup_pending") add(`실행기가 영영 돌아오지 않으면: 그 실행기 저장소를 비우고 작업자 파드를 새로 띄운 뒤 닫는다${LATE_LOST}`, cmd("--store-reset"), ...STORE_RESET_WARNING);
     return lines;
   }
   if (run.next === "close_store_reset") {
-    add("다음: 기다려도 풀리지 않는다(확정 결과를 장부 사실로 정할 수 없다). 그 실행기 저장소를 비우고 작업자 파드를 새로 띄운 뒤 닫는다", cmd("--store-reset"), ...STORE_RESET_WARNING);
+    add(`다음: 기다려도 풀리지 않는다(확정 결과를 장부 사실로 정할 수 없다). 그 실행기 저장소를 비우고 작업자 파드를 새로 띄운 뒤 닫는다${LATE_LOST}`, cmd("--store-reset"), ...STORE_RESET_WARNING);
     return lines;
   }
   if (run.state === "failed_stopped") add("다음: 없음. 실패 시각이 없는 옛 줄이라 이 명령으로 풀 수 없다(장부 초기화로 넘긴다)");

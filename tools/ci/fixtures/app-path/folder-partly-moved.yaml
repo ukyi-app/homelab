@@ -1,0 +1,16 @@
+# 옛 폴더에 일부만 남긴 PR. 옮긴 것만 걸린다.
+want:
+  - ["web[vm]", "platform/web(새 머리에서 옛 정의로는 아래 리소스를 내지 않는다)", "리소스 1개", ": PersistentVolumeClaim demo/data."]
+before:
+  apps:
+    vm: { web: { paths: [platform/web] } }
+  files:
+    platform/web/settings.yaml: { apiVersion: v1, kind: ConfigMap, metadata: { name: settings } }
+    platform/web/data.yaml: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }
+after:
+  apps:
+    vm: { web: { paths: [platform/site] } }
+  files:
+    platform/web/data.yaml: null
+    platform/site/settings.yaml: { apiVersion: v1, kind: ConfigMap, metadata: { name: settings } }
+    platform/site/data.yaml: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: data } }

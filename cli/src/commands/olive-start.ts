@@ -8,13 +8,17 @@
 // --only <id>는 start: true 대상 하나만 켠다. 세션 파드의 첫 기동은 감독이 0인 동안 세션만 띄워 저장소 ID를 읽고, 등록표에 줄을 넣은 뒤
 // 감독을 켜야 한다(감독은 등록표를 기동 때만 읽는다). 골라도 자물쇠는 모든 정지 대상 네임스페이스에서 본다: 한 곳이라도 정지 중이면 켜지 않는다.
 import type { KubeRead, OliveRead, OliveWrite, ReadCtx, StartMark, StopLockState, WriteCtx } from "../core/command";
-import { contextTarget, oliveTargets, type OliveTarget } from "../core/names";
+import { canBeOff, contextTarget, oliveTargets, type OliveTarget } from "../core/names";
 import { UsageError } from "../core/result";
+import { sameJson } from "../core/values";
 import type { Action, Outcome } from "./olive-state";
+import { DECLARED_APP } from "./olive-stop-write";
 
 type Reader = { k8s: KubeRead; olive: OliveRead };
 type Dep = { state: "present"; replicas: number; ready: boolean; deleting: boolean } | { state: "absent" } | { state: "unread" };
-type Spot = { target: OliveTarget; mark: StartMark | "unread"; dep: Dep };
+// 이 클러스터가 그 대상을 켜지 않았다는 근거. none은 근거가 없는 것이고, why는 네임스페이스만 있을 때 확인하지 못한 까닭이다.
+type Off = { state: "no-namespace" | "left" } | { state: "none"; why?: string };
+type Spot = { target: OliveTarget; mark: StartMark | "unread"; dep: Dep; off: Off };
 // only: --only로 고른 대상 id. null이면 start: true 대상 전부다.
 type Seen = { locks: { ns: string; state: StopLockState | "unread" }[]; spots: Spot[]; only: string | null };
 
@@ -33,16 +37,42 @@ export function pickStart(only: string | undefined): string | null {
   return t.id;
 }
 
-// 세션 대상은 세션 값을 켠 클러스터에만 네임스페이스가 있다(platform/olive/templates/_helpers.tpl olive.targets, CI tools/ci/olive.ts의
-// sessionOff가 렌더마다 대조한다). 그래서 세션 네임스페이스가 없으면 고장이 아니라 "이 클러스터에 없음"으로 보고 건너뛴다.
-// 다른 대상의 네임스페이스가 없는 것은 배포가 빠진 것이라 그대로 켜기를 막는다.
-// 함정: 세션을 켠 클러스터에서 Argo CD가 아직 네임스페이스를 만들지 못했어도 같은 모양이라 건너뛴다. 건너뜀은 출력의 한 줄로만 보인다.
-const absentHere = (s: Spot) => s.target.kind === "session" && s.mark === "no-namespace";
+// 클러스터마다 켜고 끄는 대상(canBeOff)이 이 클러스터에 없으면 고장이 아니라 "켜지 않음"으로 보고 건너뛴다. 다른 대상이 없는 것은
+// 배포가 빠진 것이라 켜기를 막는다.
+// 함정: 켠 클러스터에서 Argo CD가 아직 네임스페이스를 만들지 못했어도 "네임스페이스 없음"과 같은 모양이라 건너뛴다. 건너뜀은 출력의 한 줄로만 보인다.
+const absentHere = (s: Spot) => s.off.state !== "none";
 const live = (seen: Seen) => seen.spots.filter((s) => !absentHere(s));
+const offWord = (s: Spot) => `${s.target.id}(네임스페이스 ${s.target.namespace}${s.off.state === "left" ? "만 남음" : " 없음"})`;
 const skipped = (seen: Seen): string[] => {
-  const off = seen.spots.filter(absentHere).map((s) => `${s.target.id}(네임스페이스 ${s.target.namespace} 없음)`);
+  const off = seen.spots.filter(absentHere).map(offWord);
   return off.length > 0 ? [`건너뜀: ${names(off)}. 이 클러스터는 그 대상을 켜지 않았다`] : [];
 };
+
+// 네임스페이스는 있는데 Deployment가 없는 대상이 일부러 끈 것인지 Argo CD에 묻는다. 켰다가 끄면 네임스페이스와 PVC는 Prune=false라 남고,
+// "켠 적 있음" 표식도 남아 네임스페이스만 봐서는 배포가 빠진 것과 가를 수 없다.
+// Argo CD는 Git에서 빠졌는데 클러스터에 남은 리소스를 requiresPruning: true와 OutOfSync로 적는다. 비교하지 못하면 requiresPruning은 그대로 true일 수
+// 있고 상태만 Unknown이다(v3.6.6 controller/state.go CompareAppState). 그래서 둘을 함께 본다.
+// 비교한 source가 지금 source와 다르면 값을 바꾼 직후의 옛 결과라 믿지 않는다. 확인하지 못하면 건너뛰지 않고 그 까닭을 돌려준다.
+function leftBehind(c: Reader, t: OliveTarget): Off {
+  const app = DECLARED_APP[t.declaredBy];
+  const none = (why: string): Off => ({ state: "none", why });
+  const a = attempt(() => c.k8s.get("application", "argocd", app));
+  if (a === null) return none(`Argo CD Application ${app}가 없다`);
+  if (a === "unread" || a?.kind !== "Application" || a?.metadata?.name !== app) return none(`Argo CD Application ${app}를 읽지 못했다`);
+  const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+  // SyncError는 비교가 끝난 뒤 적용하다 난 오류라 비교 결과는 그대로 맞다.
+  const broken = list(a.status?.conditions).find((x) => typeof x?.type === "string" && x.type.endsWith("Error") && x.type !== "SyncError");
+  if (broken) return none(`Argo CD가 Git과 비교하지 못했다(${broken.type})`);
+  if (!a.spec?.source || !sameJson(a.spec.source, a.status?.sync?.comparedTo?.source)) return none("Argo CD가 지금 값을 아직 비교하지 않았다");
+  const row = list(a.status?.resources).find((x) => !x?.group && x?.kind === "Namespace" && x?.name === t.namespace);
+  return row?.requiresPruning === true && row.status === "OutOfSync" ? { state: "left" } : none("Argo CD가 이 네임스페이스를 Git에서 빠진 것으로 적지 않았다");
+}
+
+function readOff(c: Reader, target: OliveTarget, mark: Spot["mark"], dep: Dep): Off {
+  if (!canBeOff(target)) return { state: "none" };
+  if (mark === "no-namespace") return { state: "no-namespace" };
+  return (mark === "set" || mark === "unset") && dep.state === "absent" ? leftBehind(c, target) : { state: "none" };
+}
 
 function attempt<T>(read: () => T): T | "unread" {
   try {
@@ -80,7 +110,7 @@ function read(c: Reader, only: string | null): Seen {
     .map((target) => {
       const mark = attempt(() => c.olive.startMark(target.namespace));
       const dep: Dep = mark === "no-namespace" ? { state: "absent" } : readDep(c, target);
-      return { target, mark, dep };
+      return { target, mark, dep, off: readOff(c, target, mark, dep) };
     });
   return { locks, spots, only };
 }
@@ -98,7 +128,7 @@ function depWord(d: Dep): string {
 }
 
 // --only로 고른 대상은 건너뛰지 않으므로(refused의 "이 클러스터에 없음") 건너뜀이라고 적지 않는다.
-const spotLine = (s: Spot, only: string | null = null) => (absentHere(s) ? `${s.target.id} ${s.target.namespace}/${s.target.deployment}: 이 클러스터에 없음${only === null ? "(건너뜀)" : ""}` : `${s.target.id} ${s.target.namespace}/${s.target.deployment}: 표식 ${MARK_WORD[s.mark]}, ${depWord(s.dep)}`);
+const spotLine = (s: Spot, only: string | null = null) => (absentHere(s) ? `${s.target.id} ${s.target.namespace}/${s.target.deployment}: 이 클러스터에 없음${s.off.state === "left" ? ", 네임스페이스만 남음" : ""}${only === null ? "(건너뜀)" : ""}` : `${s.target.id} ${s.target.namespace}/${s.target.deployment}: 표식 ${MARK_WORD[s.mark]}, ${depWord(s.dep)}`);
 const detail = (seen: Seen): string[] => [...seen.spots.map((s) => spotLine(s, seen.only)), `자물쇠: ${seen.locks.map((l) => `${l.ns} ${LOCK_WORD[l.state]}`).join(", ")}`];
 const names = (xs: string[]) => xs.join(", ");
 
@@ -117,10 +147,17 @@ function refused(seen: Seen, head: string[]): Outcome | null {
   }
   // 골라서 부른 대상이 이 클러스터에 없으면 건너뛰지 않고 거절한다. 건너뛰고 0을 내면 세션 파드가 떴다고 오해한 채 다음 차례로 간다.
   const here = seen.only === null ? [] : seen.spots.filter(absentHere);
-  if (here.length > 0) return failed("이 클러스터에 없음", `켤 수 없음: ${names(here.map((s) => `${s.target.id}(네임스페이스 ${s.target.namespace} 없음)`))}. 이 클러스터는 그 대상을 켜지 않았다`, seen, `클러스터 값(platform/root/values-<클러스터>.yaml cluster.olive)과 kubectl 문맥을 확인한다`, head);
+  if (here.length > 0) return failed("이 클러스터에 없음", `켤 수 없음: ${names(here.map(offWord))}. 이 클러스터는 그 대상을 켜지 않았다`, seen, `클러스터 값(platform/root/values-<클러스터>.yaml cluster.olive)과 kubectl 문맥을 확인한다`, head);
   if (seen.spots.length === 0) return failed("대상 없음", "켤 대상이 없다(대상 목록에 start: true인 줄이 없다)", seen, "platform/olive/targets.yaml을 확인한다", head);
-  const gone = live(seen).filter((s) => s.mark === "no-namespace" || s.mark === "terminating" || s.dep.state === "absent" || (s.dep.state === "present" && s.dep.deleting)).map((s) => s.target.id);
-  if (gone.length > 0) return failed("대상 없음", `켤 수 없음: 네임스페이스나 Deployment가 없거나 지우는 중이다(${names(gone)})`, seen, "올리브 배포(Argo CD Application olive)를 확인한다", head);
+  const missing = (s: Spot) => s.mark === "no-namespace" || s.mark === "terminating" || s.dep.state === "absent" || (s.dep.state === "present" && s.dep.deleting);
+  const gone = live(seen).filter(missing);
+  if (gone.length > 0) {
+    const why = gone.flatMap((s) => (s.off.state === "none" && s.off.why !== undefined ? [`${s.target.id}: Deployment가 없는데 일부러 끈 것인지 확인하지 못했다. ${s.off.why}`] : []));
+    // 늘 있어야 하는 대상(감독, 진단)이 빠졌으면 하나씩 켜기를 권하지 않는다.
+    const rest = live(seen).filter((s) => !missing(s)).map((s) => s.target.id);
+    const oneByOne = seen.only === null && gone.every((s) => canBeOff(s.target)) && rest.length > 0 ? `. 나머지는 하나씩 켤 수 있다(${names(rest)}): homelab olive start --only <대상> --apply` : "";
+    return failed("대상 없음", `켤 수 없음: 네임스페이스나 Deployment가 없거나 지우는 중이다(${names(gone.map((s) => s.target.id))})`, seen, `올리브 배포(Argo CD Application olive)를 확인한다${oneByOne}`, [...head, ...why]);
+  }
   const odd2 = live(seen).filter((s) => s.dep.state === "present" && s.dep.replicas > 1).map((s) => s.target.id);
   if (odd2.length > 0) return failed("replicas 다름", `켜지 않음: replicas가 0·1이 아니다(${names(odd2)}). 손대지 않았다`, seen, "homelab olive status --verbose로 대상별 상태를 본다", head);
   return null;
@@ -129,8 +166,8 @@ function refused(seen: Seen, head: string[]): Outcome | null {
 type Todo = { mark: string[]; scale: string[] };
 function todo(seen: Seen): Todo {
   return {
-    mark: seen.spots.filter((s) => s.mark === "unset").map((s) => s.target.namespace),
-    scale: seen.spots.filter((s) => s.dep.state === "present" && s.dep.replicas === 0).map((s) => s.target.id),
+    mark: live(seen).filter((s) => s.mark === "unset").map((s) => s.target.namespace),
+    scale: live(seen).filter((s) => s.dep.state === "present" && s.dep.replicas === 0).map((s) => s.target.id),
   };
 }
 
@@ -164,7 +201,7 @@ function tryWrite(what: string, done: string[], unknown: string[], write: () => 
 function writeAll(o: OliveWrite, seen: Seen): { done: string[]; unknown: string[] } {
   const done: string[] = [];
   const unknown: string[] = [];
-  for (const s of seen.spots) {
+  for (const s of live(seen)) {
     const { namespace: ns, deployment, id } = s.target;
     // 표식을 쓰지 못했으면 그 대상의 replicas는 쓰지 않는다(표식 없이 켜진 상태를 만들지 않는다).
     if (s.mark === "unset" && !tryWrite(`표식 ${ns}`, done, unknown, () => o.markStarted(ns))) continue;
@@ -174,6 +211,12 @@ function writeAll(o: OliveWrite, seen: Seen): { done: string[]; unknown: string[
 }
 
 const chosen = (only: string | null): string[] => (only === null ? [] : [`고른 대상: ${only}(--only). 다른 대상의 표식·replicas는 읽거나 쓰지 않는다(자물쇠는 모든 정지 대상에서 본다)`]);
+
+// 쓰기 전에 켤 대상이던 것은 다시 읽었을 때 사라졌어도 건너뛰지 않는다. 건너뛰면 켜는 사이 꺼진 대상을 켜졌다고 보고한다.
+function stillWanted(before: Seen, after: Seen): Seen {
+  const wanted = new Set(live(before).map((s) => s.target.id));
+  return { ...after, spots: after.spots.map((s): Spot => (wanted.has(s.target.id) ? { ...s, off: { state: "none" } } : s)) };
+}
 
 function verdict(after: Seen, head: string[], verbose: boolean): Outcome {
   const AGAIN = again(after.only);
@@ -211,7 +254,7 @@ function applied(w: WriteCtx, verbose: boolean, only: string | null): Outcome {
   if (stop) return stop;
   const { done, unknown } = writeAll(pin.write.olive, before);
   const wrote = [`쓴 것: ${done.length > 0 ? names(done) : "없음(이미 켜 둠)"}`, ...(unknown.length > 0 ? [`결과 미상(실패 또는 시간 초과): ${names(unknown)}`] : [])];
-  return verdict(read(pin.read, only), [where, ...wrote], verbose);
+  return verdict(stillWanted(before, read(pin.read, only)), [where, ...wrote], verbose);
 }
 
 export function startAction(verbose: boolean, only: string | null = null): Action {

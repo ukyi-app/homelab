@@ -1,0 +1,5 @@
+# match: olive_role_watch가 받는 역할에 pr_review가 빠졌다
+# 받지 않는 역할의 줄은 버려져 그 역할의 줄 없음이 거짓으로 운다.
+vector:
+  - from: "(?P<target>isolated_reader|code_author|pr_review)"
+    to: "(?P<target>isolated_reader|code_author)"

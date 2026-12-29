@@ -9,12 +9,23 @@ pki.enabled는 true일 때만 넘긴다(bot-slot의 r08과 같다). 차트 기�
 세대 값은 늘 넘긴다. 차트 기본값을 두 클러스터가 함께 읽으면 한 클러스터의 세대를 옮기는 PR이 다른 클러스터의 leaf도 다시 발급한다.
 역할 이미지·프로필(cluster.olive.roleImages·roleProfiles → roleImages·roleProfiles)도 클러스터마다 따로 넘긴다. 시험 클러스터는 모델 없는
 고정 프로그램(D-118)이고 운영은 모델 CLI가 든 이미지라 한 값을 함께 쓸 수 없다. 비지 않을 때만 넘기고, 비면 차트 렌더가 required로 멈춘다.
+작업자 실행기(cluster.olive.workerExecutors → workerExecutors.enabled)는 다른 스위치와 반대로 true가 아닐 때만 넘긴다. 차트 기본값이 true라
+모두 켠 클러스터의 값에는 이 칸이 없다. 값은 true(모두), false(없음), 켤 대상 id의 목록이고 목록은 그대로 넘긴다. id가 targets.yaml의 실행기인지는 차트가 본다.
+끈 실행기는 줄과 그 replicas 예외가 없고 역할 이미지·프로필이 비어도 렌더된다.
+이미지 digest 덮어쓰기(cluster.olive.imageDigests.olive·body·diagnosis → image.digest·session.body.image.digest·diagnosis.image.digest)와 판 덮어쓰기
+(cluster.olive.profileRevisions.session·diagnosis → session.profileRevision·diagnosis.profileRevision)는 비지 않을 때만 넘긴다. 비면 차트의 공용
+값이다. 차트의 모든 자리가 그 값에서 읽는다(tools/ci/olive.ts imageOverrideTests). vm에서만 채우고, 함께 채울 짝은 templates/cluster-check.yaml이 본다.
 시험 값 둘(cluster.olive.test.jobs·frontDoor → supervisor.test, D-98·D-101·D-109)도 true일 때만 넘긴다. 시험 클러스터(vm)만 켤 수 있고
 운영에서 켜면 templates/cluster-check.yaml이 렌더를 멈춘다. 차트 기본값이 false라 넘기지 않으면 꺼짐이다(tools/ci/olive.ts가 본다).
 등록표 environment(cluster.olive.registryEnvironment → supervisor.registry.environment, 감독 env OLIVE_ENVIRONMENT)도 클러스터 이름이라
-클러스터마다 넘긴다. 비면 넘기지 않고 차트 렌더가 required로 멈춘다. 시험 현관 대역의 이름 대조(D-125)는 tools/ci/olive.ts olive-test-values가 본다.
+클러스터마다 넘긴다. 비면 넘기지 않고 차트 렌더가 required로 멈춘다.
+자격 판(cluster.olive.accountRevision → supervisor.account.revision, 감독 env OLIVE_ACCOUNT_REVISION, D-282)도 클러스터마다 넘긴다. 클러스터마다
+Infisical 환경의 토큰이 다르고, 공용 값이면 한 클러스터의 판을 올리는 PR이 다른 클러스터의 감독도 다시 띄운다. 비면 넘기지 않고 차트 렌더가 required로 멈춘다. 더 붙이는 계정(cluster.olive.extraAccounts·accountOrders·accountRecord·accountSwitching → supervisor의 같은 이름)도 같은 까닭으로 클러스터마다 넘긴다. 빈 값과 꺼진 스위치는
+넘기지 않는다. 내용과 서로의 짝은 차트(_helpers.tpl olive.extraAccounts)가 본다. 시험 현관 대역의 이름 대조(D-125)는 tools/ci/olive.ts olive-test-values가 본다.
 실제 현관(cluster.olive.frontDoor, O08 D-227)은 _helpers.tpl homelab.frontDoorOn이 켬일 때만 frontDoor(live, 봇 ns, 현관 공개 키)와
 supervisor.v2SigningKey.publicKeyPem을 넘긴다. 같은 판정이 appset-apps.yaml의 붙이기 칸과 bot-slot.yaml의 egress를 켠다. 차트 기본값이 false라 넘기지 않으면 꺼짐이다.
+현관 봇 스위치(cluster.olive.frontHistory·frontHistoryReplies·alertThreads·frontInputVersion·frontForget·frontReread·frontBaseLookup·frontPublication·frontApproval·frontPullLookup·frontReview·frontKnowledgeLookup·frontRemember
+→ frontDoor.history·historyReplies·alertThreads·inputVersion·forget·reread·baseLookup·publication·approval·pullLookup·review·knowledgeLookup·remember)는 켠 것만 넘긴다. 지식 저장소의 번호(cluster.olive.frontKnowledgeRepositoryId → frontDoor.knowledgeRepositoryId)는 그 조회와 함께만 넘긴다.
 세션 출구 프록시(cluster.olive.sessionEgress → sessionEgress.enabled, D-263)와 세션 파드(cluster.olive.session → session.enabled)도 true일 때만
 넘긴다. 차트 기본값이 false라 넘기지 않으면 꺼짐이다. 세션 파드의 replicas 예외도 그때만 둔다(꺼진 동안 그 Deployment가 없다).
 세션 파드를 켠 클러스터에서만 두 스위치를 더 읽는다. 본체 포트(cluster.olive.sessionBody → session.bodyPort "on")와 감독의 세션 대상
@@ -22,6 +33,25 @@ supervisor.v2SigningKey.publicKeyPem을 넘긴다. 같은 판정이 appset-apps.
 돌리므로 대상은 마지막에 켠다. 켜는 차례(출구 프록시 → 세션 파드 → 본체 포트 → 세션 대상)는 templates/cluster-check.yaml이 멈춤으로 강제한다.
 장부 사본 정기 작업(cluster.olive.ledgerCopy → ledgerCopy.enabled, D-266)도 true일 때만 그 클러스터의 버킷(cluster.olive.ledgerCopyBucket)과 함께 넘긴다.
 CronJob이라 replicas 예외가 없다.
+관측 중계(cluster.olive.observationRelay → observationRelay.enabled)도 true일 때만 API 서버의 실제 목적지(cluster.kubernetesApi.endpointCIDRs, bot-slot과
+같은 값)와 함께 넘긴다. 실행 대상이 아니라 replicas를 Git이 정한다(예외가 없다).
+진단 역할의 실제 모양(cluster.olive.diagnosis → diagnosis.enabled)도 true일 때만 넘긴다. 켜면 차트가 그 클러스터의 roleImages·roleProfiles diagnosis 칸
+대신 차트의 diagnosis 값을 쓴다. 전제(진단 실행기와 관측 중계가 켜짐)는 templates/cluster-check.yaml과 차트가 본다.
+코드 작성 실행기(cluster.olive.author → author.enabled)도 true일 때만 넘기고, 그 Deployment의 replicas 예외도 그때만 둔다. workerExecutors와 따로다.
+본체의 변경 도구(cluster.olive.authorBodyTools → author.bodyTools)는 작성을 켠 클러스터에서만 읽는다. 등록표에 작성 실행기가 든 뒤에 켜려고 나눈다.
+확인 카드로 물을 보호 파일(cluster.olive.authorCardPaths → author.cardPaths)도 작성을 켠 클러스터에서만 읽는다. 전제는 templates/cluster-check.yaml이 본다.
+격리 읽기 역할의 실제 모양(cluster.olive.reader → reader.enabled)도 true일 때만 넘긴다. 그 실행기는 workerExecutors가 켜고, 이 값은 진단처럼 이미지와
+프로필을 바꾼다. 감독의 읽기 배정(cluster.olive.readerAssign → reader.assign)은 true일 때만 토큰 예산(cluster.olive.readerRunTokens →
+reader.limits.runTokens)과 함께 넘긴다. 실행기를 남긴 채 배정만 끄려고 나눈다. 본체의 읽기 도구(cluster.olive.readerBodyTools → reader.bodyTools)는
+authorBodyTools와 같은 까닭으로 나눈다.
+리뷰(cluster.olive.reviewer → reviewer.enabled)의 스위치는 모두 그 실행기를 켠 클러스터에서만 읽고 읽기와 같은 까닭으로 나눈다. 자체 리뷰는 배정(reviewerAssign → assign,
+예산 reviewerRunTokens → limits.runTokens)과 본체(reviewerBodyTools → bodyTools)이고, 공개 PR 리뷰는 실행기의 프로필(pullReview → pulls.enabled), 배정(pullReviewAssign →
+pulls.assign, 예산 pullReviewRunTokens → pulls.limits.runTokens), 본체(pullReviewBodyTools → pulls.bodyTools)다. 전제는 templates/cluster-check.yaml이 본다.
+진단 메모와 지난 일 찾기(cluster.olive.memoKeep·memoSearch·memoBodyTools·memoRecallBodyTools → memo.keep·search·bodyTools·recallBodyTools)는 켠 것만 넘긴다. 진단을 끈 뒤에도 메모를 지울 수 있게 진단의 켜짐과 따로 읽는다.
+지식 글 찾기(cluster.olive.knowledgeSearch·knowledgeBodyTools → knowledge.search·bodyTools)도 켠 것만 넘긴다. 켤 때 감독이 먼저라 나눈다. 전제는 templates/cluster-check.yaml이 본다.
+본체의 "기억해 둬" 안내(cluster.olive.rememberBodyTools → remember.bodyTools)도 켠 것만 넘긴다. 봇의 스위치(frontRemember)만 급히 끌 수 있게 나눈다. 전제는 templates/cluster-check.yaml이 본다.
+본체의 "잊어 줘" 안내(cluster.olive.forgetBodyTools → forget.bodyTools)도 켠 것만 넘긴다. 봇의 스위치(frontForget)만 급히 끌 수 있게 나눈다. 전제는 templates/cluster-check.yaml이 본다.
+시작 알림의 목적(cluster.olive.replyStartSend·replyStartBody → replyStart.send·body)도 켠 것만 넘긴다. 감독만 먼저 끌 수 있게 나눈다.
 
 wave 1(맨 뒤, 봇 자리·go와 같다): 올리브에 기대는 구성 요소가 없다. root sync는 마지막 wave의 health를 기다리지 않으므로
 올리브의 Degraded(Infisical 키 누락, 이미지 문제)가 플랫폼·앱 wave를 막지 않는다(설계 C.3.1). 앞에 두면 그 실패로 root가
@@ -34,6 +64,9 @@ appset-apps(0)·bot-slot(1)에 닿지 못한다. 필요한 앞 wave는 ESO(-8)·
 {{- $pki := $olive.pki | default dict }}
 {{- $test := $olive.test | default dict }}
 {{- $frontDoor := include "homelab.frontDoorOn" . }}
+{{- $images := $olive.imageDigests | default dict }}
+{{- $revisions := $olive.profileRevisions | default dict }}
+{{- $workers := $olive.workerExecutors | default false }}
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -62,6 +95,10 @@ spec:
           {{- with $olive.trustBundlePem }}
           trustBundlePem: {{ . | quote }}
           {{- end }}
+        {{- with $images.olive }}
+        image:
+          digest: {{ . | quote }}
+        {{- end }}
         {{- with $olive.roleImages }}
         roleImages:
           {{- toYaml . | nindent 10 }}
@@ -70,11 +107,31 @@ spec:
         roleProfiles:
           {{- toYaml . | nindent 10 }}
         {{- end }}
-        {{- if or $olive.supervisorSigningPublicKeyPem $olive.registryEnvironment $test.jobs $test.frontDoor $frontDoor }}
+        {{- if ne (toJson $workers) "true" }}
+        workerExecutors:
+          enabled: {{ toJson $workers }}
+        {{- end }}
+        {{- if or $olive.supervisorSigningPublicKeyPem $olive.registryEnvironment $olive.accountRevision $olive.extraAccounts $olive.accountOrders $olive.accountRecord $olive.accountSwitching $test.jobs $test.frontDoor $frontDoor }}
         supervisor:
           {{- with $olive.registryEnvironment }}
           registry:
             environment: {{ . | quote }}
+          {{- end }}
+          {{- with $olive.accountRevision }}
+          account:
+            revision: {{ . | quote }}
+          {{- end }}
+          {{- with $olive.extraAccounts }}
+          extraAccounts: {{ toJson . }}
+          {{- end }}
+          {{- with $olive.accountOrders }}
+          accountOrders: {{ toJson . }}
+          {{- end }}
+          {{- if $olive.accountRecord }}
+          accountRecord: true
+          {{- end }}
+          {{- if $olive.accountSwitching }}
+          accountSwitching: true
           {{- end }}
           {{- with $olive.supervisorSigningPublicKeyPem }}
           signingKey:
@@ -98,8 +155,9 @@ spec:
         sessionEgress:
           enabled: true
         {{- end }}
-        {{- if $olive.session }}
+        {{- if or $olive.session $images.body }}
         session:
+          {{- if $olive.session }}
           enabled: true
           {{- if $olive.sessionBody }}
           bodyPort: "on"
@@ -107,17 +165,174 @@ spec:
           {{- if $olive.sessionTarget }}
           supervisorTarget: true
           {{- end }}
+          {{- end }}
+          {{- with $revisions.session }}
+          profileRevision: {{ . | quote }}
+          {{- end }}
+          {{- with $images.body }}
+          body:
+            image:
+              digest: {{ . | quote }}
+          {{- end }}
         {{- end }}
         {{- if $olive.ledgerCopy }}
         ledgerCopy:
           enabled: true
           bucket: {{ required "cluster.olive.ledgerCopyBucket is missing in values-<cluster>.yaml (R2 bucket for ledger copies, D-267)" $olive.ledgerCopyBucket | quote }}
         {{- end }}
+        {{- if $olive.observationRelay }}
+        observationRelay:
+          enabled: true
+          kubernetesApi:
+            endpointCIDRs:
+              {{- required "cluster.kubernetesApi.endpointCIDRs is required in values-<cluster>.yaml when cluster.olive.observationRelay is true" (.Values.cluster.kubernetesApi | default dict).endpointCIDRs | toYaml | nindent 14 }}
+        {{- end }}
+        {{- if or $olive.diagnosis $images.diagnosis }}
+        diagnosis:
+          {{- if $olive.diagnosis }}
+          enabled: true
+          {{- end }}
+          {{- with $images.diagnosis }}
+          image:
+            digest: {{ . | quote }}
+          {{- end }}
+          {{- with $revisions.diagnosis }}
+          profileRevision: {{ . | quote }}
+          {{- end }}
+        {{- end }}
+        {{- if $olive.author }}
+        author:
+          enabled: true
+          {{- if $olive.authorBodyTools }}
+          bodyTools: true
+          {{- end }}
+          {{- if $olive.authorCardPaths }}
+          cardPaths: true
+          {{- end }}
+        {{- end }}
+        {{- if $olive.reviewer }}
+        reviewer:
+          enabled: true
+          {{- if $olive.reviewerAssign }}
+          assign: true
+          limits:
+            runTokens: {{ printf "%d" (int64 $olive.reviewerRunTokens) }}
+          {{- end }}
+          {{- if $olive.reviewerBodyTools }}
+          bodyTools: true
+          {{- end }}
+          {{- if $olive.pullReview }}
+          pulls:
+            enabled: true
+            {{- if $olive.pullReviewAssign }}
+            assign: true
+            limits:
+              runTokens: {{ printf "%d" (int64 $olive.pullReviewRunTokens) }}
+            {{- end }}
+            {{- if $olive.pullReviewBodyTools }}
+            bodyTools: true
+            {{- end }}
+          {{- end }}
+        {{- end }}
+        {{- if $olive.reader }}
+        reader:
+          enabled: true
+          {{- if $olive.readerAssign }}
+          assign: true
+          limits:
+            runTokens: {{ printf "%d" (int64 $olive.readerRunTokens) }}
+          {{- end }}
+          {{- if $olive.readerBodyTools }}
+          bodyTools: true
+          {{- end }}
+        {{- end }}
+        {{- $memoKeep := $olive.memoKeep | default "off" }}
+        {{- if or (ne $memoKeep "off") $olive.memoSearch $olive.memoBodyTools $olive.memoRecallBodyTools }}
+        memo:
+          {{- if ne $memoKeep "off" }}
+          keep: {{ $memoKeep | quote }}
+          {{- end }}
+          {{- if $olive.memoSearch }}
+          search: true
+          {{- end }}
+          {{- if $olive.memoBodyTools }}
+          bodyTools: true
+          {{- end }}
+          {{- if $olive.memoRecallBodyTools }}
+          recallBodyTools: true
+          {{- end }}
+        {{- end }}
+        {{- if or $olive.knowledgeSearch $olive.knowledgeBodyTools }}
+        knowledge:
+          {{- if $olive.knowledgeSearch }}
+          search: true
+          {{- end }}
+          {{- if $olive.knowledgeBodyTools }}
+          bodyTools: true
+          {{- end }}
+        {{- end }}
+        {{- if $olive.rememberBodyTools }}
+        remember:
+          bodyTools: true
+        {{- end }}
+        {{- if $olive.forgetBodyTools }}
+        forget:
+          bodyTools: true
+        {{- end }}
+        {{- if or $olive.replyStartSend $olive.replyStartBody }}
+        replyStart:
+          {{- if $olive.replyStartSend }}
+          send: true
+          {{- end }}
+          {{- if $olive.replyStartBody }}
+          body: true
+          {{- end }}
+        {{- end }}
         {{- if $frontDoor }}
         frontDoor:
           live: true
           namespace: {{ printf "app-%s" (include "homelab.frontDoorApp" .) | quote }}
           signingPublicKeyPem: {{ $olive.frontDoorSigningPublicKeyPem | quote }}
+          {{- if $olive.frontHistory }}
+          history: true
+          {{- end }}
+          {{- if $olive.frontHistoryReplies }}
+          historyReplies: true
+          {{- end }}
+          {{- if ne ($olive.alertThreads | default "off") "off" }}
+          alertThreads: {{ $olive.alertThreads | quote }}
+          {{- end }}
+          {{- if eq (toJson $olive.frontInputVersion) "2" }}
+          inputVersion: 2
+          {{- end }}
+          {{- if $olive.frontForget }}
+          forget: true
+          {{- end }}
+          {{- if $olive.frontReread }}
+          reread: true
+          {{- end }}
+          {{- if $olive.frontBaseLookup }}
+          baseLookup: true
+          {{- end }}
+          {{- if $olive.frontPublication }}
+          publication: true
+          {{- end }}
+          {{- if $olive.frontApproval }}
+          approval: true
+          {{- end }}
+          {{- if $olive.frontPullLookup }}
+          pullLookup: true
+          {{- end }}
+          {{- if $olive.frontReview }}
+          review: true
+          {{- end }}
+          {{- if $olive.frontKnowledgeLookup }}
+          knowledgeLookup: true
+          knowledgeRepositoryId: {{ printf "%d" (int64 $olive.frontKnowledgeRepositoryId) }}
+          {{- end }}
+          {{- if $olive.frontRemember }}
+          remember: true
+          {{- end }}
         {{- end }}
         {{- with include "homelab.externalSecretsValues" . }}{{ . | nindent 8 }}{{- end }}
   destination:
@@ -136,18 +351,32 @@ spec:
       name: supervisor
       jsonPointers:
         - /spec/replicas
+    {{- range $id := list "diagnosis" "reader" }}
+    {{- if or (eq (toJson $workers) "true") (and (kindIs "slice" $workers) (has $id $workers)) }}
     - group: apps
       kind: Deployment
-      namespace: olive-diagnosis
+      namespace: olive-{{ $id }}
       name: executor
       jsonPointers:
         - /spec/replicas
+    {{- end }}
+    {{- end }}
+    {{- if $olive.author }}
     - group: apps
       kind: Deployment
-      namespace: olive-reader
+      namespace: olive-author
       name: executor
       jsonPointers:
         - /spec/replicas
+    {{- end }}
+    {{- if $olive.reviewer }}
+    - group: apps
+      kind: Deployment
+      namespace: olive-reviewer
+      name: executor
+      jsonPointers:
+        - /spec/replicas
+    {{- end }}
     {{- if $olive.session }}
     - group: apps
       kind: Deployment

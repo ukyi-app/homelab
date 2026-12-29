@@ -1,0 +1,12 @@
+# 대조군: path를 그대로 두고 리소스를 더하고 지운다.
+want: []
+before:
+  apps:
+    vm: { web: { paths: [platform/web] } }
+  files:
+    platform/web/old.yaml: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: old } }
+    platform/web/settings.yaml: { apiVersion: v1, kind: ConfigMap, metadata: { name: settings } }
+after:
+  files:
+    platform/web/old.yaml: null
+    platform/web/new.yaml: { apiVersion: v1, kind: PersistentVolumeClaim, metadata: { name: new } }

@@ -1,0 +1,714 @@
+{
+    "apiVersion": "v1",
+    "items": [
+        {
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "CertificateRequest",
+            "metadata": {
+                "annotations": {
+                    "cert-manager.io/certificate-name": "olive-front-door",
+                    "cert-manager.io/certificate-revision": "1",
+                    "cert-manager.io/private-key-secret-name": "olive-front-door-hjd8q"
+                },
+                "creationTimestamp": "2026-12-18T09:56:34Z",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/component": "front-door",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive"
+                },
+                "name": "olive-front-door-1",
+                "namespace": "app-homelab-bot",
+                "ownerReferences": [
+                    {
+                        "apiVersion": "cert-manager.io/v1",
+                        "blockOwnerDeletion": true,
+                        "controller": true,
+                        "kind": "Certificate",
+                        "name": "olive-front-door",
+                        "uid": "2a11a4dd-260a-448c-a068-6e1b5995eb7f"
+                    }
+                ],
+                "resourceVersion": "33563",
+                "uid": "e6a6873d-df83-4d11-8ceb-bc382e78dbdd"
+            },
+            "spec": {
+                "duration": "720h0m0s",
+                "extra": {
+                    "authentication.kubernetes.io/credential-id": [
+                        "JTI=b91c1479-47f2-413b-8ea0-5a1ea8ab71d2"
+                    ],
+                    "authentication.kubernetes.io/node-name": [
+                        "vm-node"
+                    ],
+                    "authentication.kubernetes.io/node-uid": [
+                        "9e82e6cf-754d-4dcc-ac00-445499003e1b"
+                    ],
+                    "authentication.kubernetes.io/pod-name": [
+                        "cert-manager-5d7b7d8b56-5ndmv"
+                    ],
+                    "authentication.kubernetes.io/pod-uid": [
+                        "ac0a32a1-db75-49c4-af69-f18bce9bb365"
+                    ]
+                },
+                "groups": [
+                    "system:serviceaccounts",
+                    "system:serviceaccounts:cert-manager",
+                    "system:authenticated"
+                ],
+                "issuerRef": {
+                    "group": "cert-manager.io",
+                    "kind": "ClusterIssuer",
+                    "name": "olive-internal-g1"
+                },
+                "request": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0KTUlJQk5qQ0IzUUlCQURBQU1Ga3dFd1lIS29aSXpqMENBUVlJS29aSXpqMERBUWNEUWdBRTVjQnUyRXdHcjhuZQpzaFlLbXdHUnJ3Zm9rZlpqME0vbTdzODU5eXVkTlBuc3ZSSzZ1R0NXQmFRTURBRlc2MnNEaVdQcEJwVDcrdnh5Ci9zbUoyNmdKTUtCN01Ia0dDU3FHU0liM0RRRUpEakZzTUdvd1F3WURWUjBSQVFIL0JEa3dONFkxYzNCcFptWmwKT2k4dmIyeHBkbVV1YVc1MFpYSnVZV3d2Ym5NdllYQndMV2h2YldWc1lXSXRZbTkwTDJaeWIyNTBMV1J2YjNJdwpEZ1lEVlIwUEFRSC9CQVFEQWdlQU1CTUdBMVVkSlFRTU1Bb0dDQ3NHQVFVRkJ3TUNNQW9HQ0NxR1NNNDlCQU1DCkEwZ0FNRVVDSVFEdkxVWFFKYTJrdGoyci9XNy9kZHlpVlNLbEozN2F4RmRPV2ZhQmlzV0cyUUlnWnd3OVZLODQKQmx0dmVsUU5XSzlabW02NXdtRCtQMmtKLzdFZjl4VGVZSms9Ci0tLS0tRU5EIENFUlRJRklDQVRFIFJFUVVFU1QtLS0tLQo=",
+                "uid": "74be66c0-6280-461d-991b-b08296cb8a2b",
+                "usages": [
+                    "digital signature",
+                    "client auth"
+                ],
+                "username": "system:serviceaccount:cert-manager:cert-manager"
+            },
+            "status": {
+                "ca": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJnekNDQVNpZ0F3SUJBZ0lVRWxKMzQxenlIdnNueksybHpYaXVhbGVzaVdBd0NnWUlLb1pJemowRUF3SXcKSHpFZE1Cc0dBMVVFQXhNVWIyeHBkbVV0YVc1MFpYSnVZV3d0WTJFdFp6RXdIaGNOTWpZeE1qRTRNRGN5T0RFNApXaGNOTXpZeE1qRTFNRGN5T0RFNFdqQWZNUjB3R3dZRFZRUURFeFJ2YkdsMlpTMXBiblJsY201aGJDMWpZUzFuCk1UQlpNQk1HQnlxR1NNNDlBZ0VHQ0NxR1NNNDlBd0VIQTBJQUJEMnh4QTJ5TWdKU1pkb0UvcU1jUjkwRmx6aWMKWmprLzc1WU9CNzNhTnBVbktvb2JPT09UdmJiN2NqNFh6bUZDYXQrelFyL3V3VXZCMlhaOEJjQkFxMTZqUWpCQQpNQTRHQTFVZER3RUIvd1FFQXdJQkJqQVBCZ05WSFJNQkFmOEVCVEFEQVFIL01CMEdBMVVkRGdRV0JCUkRoRU9FCjZSTjB1ODNrdU9nMXpERGQrWWlKa2pBS0JnZ3Foa2pPUFFRREFnTkpBREJHQWlFQThSWEZHdjl1UmFHT3dGS2EKUDM1WmxnM2h5Zkdra1JzSVRQVTJUeEdLZVRRQ0lRRGt3OExpbVRUNzRiOFBKL1E2QmlrWXdwMks4MGY3bFJhUAoxd0xETDBkNVB3PT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=",
+                "certificate": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJ2akNDQVdTZ0F3SUJBZ0lVRk54TURCZHFic20rbWllcWhTMldWdkRrRUlvd0NnWUlLb1pJemowRUF3SXcKSHpFZE1Cc0dBMVVFQXhNVWIyeHBkbVV0YVc1MFpYSnVZV3d0WTJFdFp6RXdIaGNOTWpZeE1qRTRNRGsxTmpNMApXaGNOTWpjd01URTNNRGsxTmpNMFdqQUFNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUU1Y0J1CjJFd0dyOG5lc2hZS213R1Jyd2Zva2ZaajBNL203czg1OXl1ZE5QbnN2Uks2dUdDV0JhUU1EQUZXNjJzRGlXUHAKQnBUNyt2eHkvc21KMjZnSk1LT0JuRENCbVRBT0JnTlZIUThCQWY4RUJBTUNCNEF3RXdZRFZSMGxCQXd3Q2dZSQpLd1lCQlFVSEF3SXdEQVlEVlIwVEFRSC9CQUl3QURBZkJnTlZIU01FR0RBV2dCUkRoRU9FNlJOMHU4M2t1T2cxCnpERGQrWWlKa2pCREJnTlZIUkVCQWY4RU9UQTNoalZ6Y0dsbVptVTZMeTl2YkdsMlpTNXBiblJsY201aGJDOXUKY3k5aGNIQXRhRzl0Wld4aFlpMWliM1F2Wm5KdmJuUXRaRzl2Y2pBS0JnZ3Foa2pPUFFRREFnTklBREJGQWlBcQp5QVhnSHJuTGhNcWhmVXZOa2dIY2hkUlVyT0FqeG1CTlMyaGJxa0tyaUFJaEFMV1RhaEFnVHhmcElsbHVUWHo4CldXSUFqek5FK21KZ29HL3pqRVRrUmRzNAotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==",
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T09:56:34Z",
+                        "message": "Approved by CertificateRequestPolicy: \"olive-tls-front-door\"",
+                        "reason": "policy.cert-manager.io",
+                        "status": "True",
+                        "type": "Approved"
+                    },
+                    {
+                        "lastTransitionTime": "2026-12-18T09:56:34Z",
+                        "message": "Certificate fetched from issuer successfully",
+                        "reason": "Issued",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ]
+            }
+        },
+        {
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "CertificateRequest",
+            "metadata": {
+                "annotations": {
+                    "cert-manager.io/certificate-name": "olive-internal-ca-g1",
+                    "cert-manager.io/certificate-revision": "1",
+                    "cert-manager.io/private-key-secret-name": "olive-internal-ca-g1-74tk9"
+                },
+                "creationTimestamp": "2026-12-18T07:28:18Z",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/component": "pki",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive"
+                },
+                "name": "olive-internal-ca-g1-1",
+                "namespace": "cert-manager",
+                "ownerReferences": [
+                    {
+                        "apiVersion": "cert-manager.io/v1",
+                        "blockOwnerDeletion": true,
+                        "controller": true,
+                        "kind": "Certificate",
+                        "name": "olive-internal-ca-g1",
+                        "uid": "72275cce-322b-4efe-970c-f86bfe8b9315"
+                    }
+                ],
+                "resourceVersion": "4974",
+                "uid": "00508f98-3a8c-4755-8d63-d3952f749896"
+            },
+            "spec": {
+                "duration": "87600h0m0s",
+                "extra": {
+                    "authentication.kubernetes.io/credential-id": [
+                        "JTI=abbb2969-0fc1-4c2a-98c3-0523edf9dfe8"
+                    ],
+                    "authentication.kubernetes.io/node-name": [
+                        "vm-node"
+                    ],
+                    "authentication.kubernetes.io/node-uid": [
+                        "9e82e6cf-754d-4dcc-ac00-445499003e1b"
+                    ],
+                    "authentication.kubernetes.io/pod-name": [
+                        "cert-manager-5d7b7d8b56-5ndmv"
+                    ],
+                    "authentication.kubernetes.io/pod-uid": [
+                        "ac0a32a1-db75-49c4-af69-f18bce9bb365"
+                    ]
+                },
+                "groups": [
+                    "system:serviceaccounts",
+                    "system:serviceaccounts:cert-manager",
+                    "system:authenticated"
+                ],
+                "isCA": true,
+                "issuerRef": {
+                    "group": "cert-manager.io",
+                    "kind": "Issuer",
+                    "name": "olive-ca-bootstrap"
+                },
+                "request": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0KTUlINk1JR2lBZ0VBTUI4eEhUQWJCZ05WQkFNVEZHOXNhWFpsTFdsdWRHVnlibUZzTFdOaExXY3hNRmt3RXdZSApLb1pJemowQ0FRWUlLb1pJemowREFRY0RRZ0FFUGJIRURiSXlBbEpsMmdUK294eEgzUVdYT0p4bU9UL3ZsZzRICnZkbzJsU2NxaWhzNDQ1Tzl0dnR5UGhmT1lVSnEzN05Ddis3QlM4SFpkbndGd0VDclhxQWhNQjhHQ1NxR1NJYjMKRFFFSkRqRVNNQkF3RGdZRFZSMFBBUUgvQkFRREFnRUdNQW9HQ0NxR1NNNDlCQU1DQTBjQU1FUUNJSDJUZUhmeQpjVExmeVBTYXBiVGNDd2hvS1daWSt4b1haVW5OSWhTMEs4c1hBaUI2RVdFckFFZFhMaXpxVEVKYmVzSi9TcGdmClpMZmswLzlMc3ZlbXBqZ2kvZz09Ci0tLS0tRU5EIENFUlRJRklDQVRFIFJFUVVFU1QtLS0tLQo=",
+                "uid": "74be66c0-6280-461d-991b-b08296cb8a2b",
+                "usages": [
+                    "cert sign",
+                    "crl sign"
+                ],
+                "username": "system:serviceaccount:cert-manager:cert-manager"
+            },
+            "status": {
+                "ca": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJnekNDQVNpZ0F3SUJBZ0lVRWxKMzQxenlIdnNueksybHpYaXVhbGVzaVdBd0NnWUlLb1pJemowRUF3SXcKSHpFZE1Cc0dBMVVFQXhNVWIyeHBkbVV0YVc1MFpYSnVZV3d0WTJFdFp6RXdIaGNOTWpZeE1qRTRNRGN5T0RFNApXaGNOTXpZeE1qRTFNRGN5T0RFNFdqQWZNUjB3R3dZRFZRUURFeFJ2YkdsMlpTMXBiblJsY201aGJDMWpZUzFuCk1UQlpNQk1HQnlxR1NNNDlBZ0VHQ0NxR1NNNDlBd0VIQTBJQUJEMnh4QTJ5TWdKU1pkb0UvcU1jUjkwRmx6aWMKWmprLzc1WU9CNzNhTnBVbktvb2JPT09UdmJiN2NqNFh6bUZDYXQrelFyL3V3VXZCMlhaOEJjQkFxMTZqUWpCQQpNQTRHQTFVZER3RUIvd1FFQXdJQkJqQVBCZ05WSFJNQkFmOEVCVEFEQVFIL01CMEdBMVVkRGdRV0JCUkRoRU9FCjZSTjB1ODNrdU9nMXpERGQrWWlKa2pBS0JnZ3Foa2pPUFFRREFnTkpBREJHQWlFQThSWEZHdjl1UmFHT3dGS2EKUDM1WmxnM2h5Zkdra1JzSVRQVTJUeEdLZVRRQ0lRRGt3OExpbVRUNzRiOFBKL1E2QmlrWXdwMks4MGY3bFJhUAoxd0xETDBkNVB3PT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=",
+                "certificate": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJnekNDQVNpZ0F3SUJBZ0lVRWxKMzQxenlIdnNueksybHpYaXVhbGVzaVdBd0NnWUlLb1pJemowRUF3SXcKSHpFZE1Cc0dBMVVFQXhNVWIyeHBkbVV0YVc1MFpYSnVZV3d0WTJFdFp6RXdIaGNOTWpZeE1qRTRNRGN5T0RFNApXaGNOTXpZeE1qRTFNRGN5T0RFNFdqQWZNUjB3R3dZRFZRUURFeFJ2YkdsMlpTMXBiblJsY201aGJDMWpZUzFuCk1UQlpNQk1HQnlxR1NNNDlBZ0VHQ0NxR1NNNDlBd0VIQTBJQUJEMnh4QTJ5TWdKU1pkb0UvcU1jUjkwRmx6aWMKWmprLzc1WU9CNzNhTnBVbktvb2JPT09UdmJiN2NqNFh6bUZDYXQrelFyL3V3VXZCMlhaOEJjQkFxMTZqUWpCQQpNQTRHQTFVZER3RUIvd1FFQXdJQkJqQVBCZ05WSFJNQkFmOEVCVEFEQVFIL01CMEdBMVVkRGdRV0JCUkRoRU9FCjZSTjB1ODNrdU9nMXpERGQrWWlKa2pBS0JnZ3Foa2pPUFFRREFnTkpBREJHQWlFQThSWEZHdjl1UmFHT3dGS2EKUDM1WmxnM2h5Zkdra1JzSVRQVTJUeEdLZVRRQ0lRRGt3OExpbVRUNzRiOFBKL1E2QmlrWXdwMks4MGY3bFJhUAoxd0xETDBkNVB3PT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=",
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:18Z",
+                        "message": "Certificate request has been approved by cert-manager.io",
+                        "reason": "cert-manager.io",
+                        "status": "True",
+                        "type": "Approved"
+                    },
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:18Z",
+                        "message": "Certificate fetched from issuer successfully",
+                        "reason": "Issued",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ]
+            }
+        },
+        {
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "CertificateRequest",
+            "metadata": {
+                "annotations": {
+                    "cert-manager.io/certificate-name": "barman-cloud-client",
+                    "cert-manager.io/certificate-revision": "1",
+                    "cert-manager.io/private-key-secret-name": "barman-cloud-client-9hz7s"
+                },
+                "creationTimestamp": "2026-12-18T07:26:13Z",
+                "generation": 1,
+                "name": "barman-cloud-client-1",
+                "namespace": "cnpg-system",
+                "ownerReferences": [
+                    {
+                        "apiVersion": "cert-manager.io/v1",
+                        "blockOwnerDeletion": true,
+                        "controller": true,
+                        "kind": "Certificate",
+                        "name": "barman-cloud-client",
+                        "uid": "c5254557-760f-4b8d-a0fa-1a5a5878e630"
+                    }
+                ],
+                "resourceVersion": "3384",
+                "uid": "ded24b50-0456-443a-9213-b74dcb4aacce"
+            },
+            "spec": {
+                "duration": "2160h0m0s",
+                "extra": {
+                    "authentication.kubernetes.io/credential-id": [
+                        "JTI=abbb2969-0fc1-4c2a-98c3-0523edf9dfe8"
+                    ],
+                    "authentication.kubernetes.io/node-name": [
+                        "vm-node"
+                    ],
+                    "authentication.kubernetes.io/node-uid": [
+                        "9e82e6cf-754d-4dcc-ac00-445499003e1b"
+                    ],
+                    "authentication.kubernetes.io/pod-name": [
+                        "cert-manager-5d7b7d8b56-5ndmv"
+                    ],
+                    "authentication.kubernetes.io/pod-uid": [
+                        "ac0a32a1-db75-49c4-af69-f18bce9bb365"
+                    ]
+                },
+                "groups": [
+                    "system:serviceaccounts",
+                    "system:serviceaccounts:cert-manager",
+                    "system:authenticated"
+                ],
+                "issuerRef": {
+                    "group": "cert-manager.io",
+                    "kind": "Issuer",
+                    "name": "cnpg-operator-plugin-barman-cloud-selfsigned-issuer"
+                },
+                "request": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0KTUlJQ2lUQ0NBWEVDQVFBd0hqRWNNQm9HQTFVRUF4TVRZbUZ5YldGdUxXTnNiM1ZrTFdOc2FXVnVkRENDQVNJdwpEUVlKS29aSWh2Y05BUUVCQlFBRGdnRVBBRENDQVFvQ2dnRUJBSzA4LzVJYTUwU0lhd1ZrLzZSZzRjdmlldlBSCmgwRTVYSUl3OU0rN3JQUDFsRmZJUUllNEQ1VGVwL1gwOFVJelNIU3hZekFTemFuSjhDL0NnNTNKUHNlRVFwaDIKbXJ6SWxPcHdyTjV1QXZGNldURlVIa0xIR0xLZkJ0SGdpdlJVblZ2dzFvWDRrVEdkaVRmcWt1aC9lb3pIS2cvSgpZVUl1MWx3UkRjdEZXNFFoVGRQd1B6NEY0ZXFzcWVObnBlQXdQRWxua3poZ2NIUVBGNVVhRVBaUzdzOTArRU1aCkZyQU00Uy94VTB5Y3RYQVB0bFFJQmN1QU9jZ1dOamRDTm9zNGpYNnF5Vzh4M0lZbDdXd3hLT0RieFA5TDVWL2IKMjJURDZ4TnZ2K0FsRjFPWXptRTFMMjI3ZEQ4TmNHUnVIRllrcTJ3eWhVTFdEbGc5TXloWFlMalFPS2tDQXdFQQpBYUFtTUNRR0NTcUdTSWIzRFFFSkRqRVhNQlV3RXdZRFZSMGxCQXd3Q2dZSUt3WUJCUVVIQXdJd0RRWUpLb1pJCmh2Y05BUUVMQlFBRGdnRUJBR3k0d05jVjQrVkZPZUR2Vml0Z0dxSkV6QU9HdGZkSU1qcmNWRnV1NDZFaVRKTFUKTVpJYkU5dUwxaFpmd3ZMb1pLc0ZzemVHSGJ2MnVtWmRyOS83Y3NzbFhjakJQRVBIV3lUdWVWeHZhQ3hRNURmUwpDK2pBMGE3V3puNVhyUE5qcVZsTk5yMFJoc1Bhb21wbTJiMlFmcGIzdmhsNXhPV2ZnSkoyNExZNDk5c0V6OWFLCnB4U0pHbmczRHZHWXVmK3BabzRiQWlxQkZIL0FJc0RkaWpPQWp2MXZ6ZnQ0K3djZm5ZWGZMVzgzMWRUdEZwNkwKdVM3Mk9KcjdNNldPVGpNbEIyVW1MYy9TOE9MQ1pwbnRFY0V6RytQek15bitJVWZuS2FpV2FINFVLb3lHQXdJQwp6Zm83SXEyLy9Rbkoxd2gzN29yUkNxT0ZCV0NLY29tSlRia3lBK3M9Ci0tLS0tRU5EIENFUlRJRklDQVRFIFJFUVVFU1QtLS0tLQo=",
+                "uid": "74be66c0-6280-461d-991b-b08296cb8a2b",
+                "usages": [
+                    "client auth"
+                ],
+                "username": "system:serviceaccount:cert-manager:cert-manager"
+            },
+            "status": {
+                "ca": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUM3ekNDQWRlZ0F3SUJBZ0lVZUlGNUkxdDF1T2QzTnlBNlMweVRQTGgzbjdzd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0hqRWNNQm9HQTFVRUF4TVRZbUZ5YldGdUxXTnNiM1ZrTFdOc2FXVnVkREFlRncweU5qRXlNVGd3TnpJMgpNVE5hRncweU56QXpNVGd3TnpJMk1UTmFNQjR4SERBYUJnTlZCQU1URTJKaGNtMWhiaTFqYkc5MVpDMWpiR2xsCmJuUXdnZ0VpTUEwR0NTcUdTSWIzRFFFQkFRVUFBNElCRHdBd2dnRUtBb0lCQVFDdFBQK1NHdWRFaUdzRlpQK2sKWU9ITDRucnowWWRCT1Z5Q01QVFB1Nnp6OVpSWHlFQ0h1QStVM3FmMTlQRkNNMGgwc1dNd0VzMnB5ZkF2d29PZAp5VDdIaEVLWWRwcTh5SlRxY0t6ZWJnTHhlbGt4VkI1Q3h4aXlud2JSNElyMFZKMWI4TmFGK0pFeG5ZazM2cExvCmYzcU14eW9QeVdGQ0x0WmNFUTNMUlZ1RUlVM1Q4RDgrQmVIcXJLbmpaNlhnTUR4Slo1TTRZSEIwRHhlVkdoRDIKVXU3UGRQaERHUmF3RE9FdjhWTk1uTFZ3RDdaVUNBWExnRG5JRmpZM1FqYUxPSTErcXNsdk1keUdKZTFzTVNqZwoyOFQvUytWZjI5dGt3K3NUYjcvZ0pSZFRtTTVoTlM5dHUzUS9EWEJrYmh4V0pLdHNNb1ZDMWc1WVBUTW9WMkM0CjBEaXBBZ01CQUFHakpUQWpNQk1HQTFVZEpRUU1NQW9HQ0NzR0FRVUZCd01DTUF3R0ExVWRFd0VCL3dRQ01BQXcKRFFZSktvWklodmNOQVFFTEJRQURnZ0VCQUpvRTRvTDBLbDlmSEY1ZCsweHVhQlpRcFlHREdIU2RiR2FJMG94Wgpoc2pUUlJubDA3SmhIRGMvVVFjM1Q4REN1Qmk2TmZxV2YrRXQ4SWR6d1JaaUR2QkJyVkhzOC9GR2VJZytUb01RClkzSSt0Q2p6U0F6RDdubGtkYkx1bCtzeUt3UjNkcnlWWGovV1JFVU5VM0hIUHdSTzJqZWRZUDdJMmNvRUVOVUYKN0k0bG5LR0djWnorVXhITFNoaldmY2ZoVFV1Ly9jQ05WS0lDWXZSdGtCU1NTRVM3VzFBblkyalpHeHBKRkRUMgo1bkF3Q29PWTl5djlnbEtxU05vRUt3cXpmMjc5ZUp1VEovdUVIbTluc2dYK0Mxb3BVenBOZXRGdmVPaldhc1d6CjUyOFlyVG5IVE9Ka0hkY0ZuNVBpWFducjRlSitsdnlxR3NjZ2dsKzM5TUVhTExZPQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==",
+                "certificate": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUM3ekNDQWRlZ0F3SUJBZ0lVZUlGNUkxdDF1T2QzTnlBNlMweVRQTGgzbjdzd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0hqRWNNQm9HQTFVRUF4TVRZbUZ5YldGdUxXTnNiM1ZrTFdOc2FXVnVkREFlRncweU5qRXlNVGd3TnpJMgpNVE5hRncweU56QXpNVGd3TnpJMk1UTmFNQjR4SERBYUJnTlZCQU1URTJKaGNtMWhiaTFqYkc5MVpDMWpiR2xsCmJuUXdnZ0VpTUEwR0NTcUdTSWIzRFFFQkFRVUFBNElCRHdBd2dnRUtBb0lCQVFDdFBQK1NHdWRFaUdzRlpQK2sKWU9ITDRucnowWWRCT1Z5Q01QVFB1Nnp6OVpSWHlFQ0h1QStVM3FmMTlQRkNNMGgwc1dNd0VzMnB5ZkF2d29PZAp5VDdIaEVLWWRwcTh5SlRxY0t6ZWJnTHhlbGt4VkI1Q3h4aXlud2JSNElyMFZKMWI4TmFGK0pFeG5ZazM2cExvCmYzcU14eW9QeVdGQ0x0WmNFUTNMUlZ1RUlVM1Q4RDgrQmVIcXJLbmpaNlhnTUR4Slo1TTRZSEIwRHhlVkdoRDIKVXU3UGRQaERHUmF3RE9FdjhWTk1uTFZ3RDdaVUNBWExnRG5JRmpZM1FqYUxPSTErcXNsdk1keUdKZTFzTVNqZwoyOFQvUytWZjI5dGt3K3NUYjcvZ0pSZFRtTTVoTlM5dHUzUS9EWEJrYmh4V0pLdHNNb1ZDMWc1WVBUTW9WMkM0CjBEaXBBZ01CQUFHakpUQWpNQk1HQTFVZEpRUU1NQW9HQ0NzR0FRVUZCd01DTUF3R0ExVWRFd0VCL3dRQ01BQXcKRFFZSktvWklodmNOQVFFTEJRQURnZ0VCQUpvRTRvTDBLbDlmSEY1ZCsweHVhQlpRcFlHREdIU2RiR2FJMG94Wgpoc2pUUlJubDA3SmhIRGMvVVFjM1Q4REN1Qmk2TmZxV2YrRXQ4SWR6d1JaaUR2QkJyVkhzOC9GR2VJZytUb01RClkzSSt0Q2p6U0F6RDdubGtkYkx1bCtzeUt3UjNkcnlWWGovV1JFVU5VM0hIUHdSTzJqZWRZUDdJMmNvRUVOVUYKN0k0bG5LR0djWnorVXhITFNoaldmY2ZoVFV1Ly9jQ05WS0lDWXZSdGtCU1NTRVM3VzFBblkyalpHeHBKRkRUMgo1bkF3Q29PWTl5djlnbEtxU05vRUt3cXpmMjc5ZUp1VEovdUVIbTluc2dYK0Mxb3BVenBOZXRGdmVPaldhc1d6CjUyOFlyVG5IVE9Ka0hkY0ZuNVBpWFducjRlSitsdnlxR3NjZ2dsKzM5TUVhTExZPQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==",
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T07:26:13Z",
+                        "message": "Certificate request has been approved by cert-manager.io",
+                        "reason": "cert-manager.io",
+                        "status": "True",
+                        "type": "Approved"
+                    },
+                    {
+                        "lastTransitionTime": "2026-12-18T07:26:13Z",
+                        "message": "Certificate fetched from issuer successfully",
+                        "reason": "Issued",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ]
+            }
+        },
+        {
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "CertificateRequest",
+            "metadata": {
+                "annotations": {
+                    "cert-manager.io/certificate-name": "barman-cloud-server",
+                    "cert-manager.io/certificate-revision": "1",
+                    "cert-manager.io/private-key-secret-name": "barman-cloud-server-5bptk"
+                },
+                "creationTimestamp": "2026-12-18T07:26:13Z",
+                "generation": 1,
+                "name": "barman-cloud-server-1",
+                "namespace": "cnpg-system",
+                "ownerReferences": [
+                    {
+                        "apiVersion": "cert-manager.io/v1",
+                        "blockOwnerDeletion": true,
+                        "controller": true,
+                        "kind": "Certificate",
+                        "name": "barman-cloud-server",
+                        "uid": "b5d3fa91-0f3d-467a-bc5f-96f74eec23a7"
+                    }
+                ],
+                "resourceVersion": "3398",
+                "uid": "faf84a8a-bc92-4482-a1aa-c5f45068b106"
+            },
+            "spec": {
+                "duration": "2160h0m0s",
+                "extra": {
+                    "authentication.kubernetes.io/credential-id": [
+                        "JTI=abbb2969-0fc1-4c2a-98c3-0523edf9dfe8"
+                    ],
+                    "authentication.kubernetes.io/node-name": [
+                        "vm-node"
+                    ],
+                    "authentication.kubernetes.io/node-uid": [
+                        "9e82e6cf-754d-4dcc-ac00-445499003e1b"
+                    ],
+                    "authentication.kubernetes.io/pod-name": [
+                        "cert-manager-5d7b7d8b56-5ndmv"
+                    ],
+                    "authentication.kubernetes.io/pod-uid": [
+                        "ac0a32a1-db75-49c4-af69-f18bce9bb365"
+                    ]
+                },
+                "groups": [
+                    "system:serviceaccounts",
+                    "system:serviceaccounts:cert-manager",
+                    "system:authenticated"
+                ],
+                "issuerRef": {
+                    "group": "cert-manager.io",
+                    "kind": "Issuer",
+                    "name": "cnpg-operator-plugin-barman-cloud-selfsigned-issuer"
+                },
+                "request": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0KTUlJQ216Q0NBWU1DQVFBd0Z6RVZNQk1HQTFVRUF4TU1ZbUZ5YldGdUxXTnNiM1ZrTUlJQklqQU5CZ2txaGtpRwo5dzBCQVFFRkFBT0NBUThBTUlJQkNnS0NBUUVBc2NLNWlkeXlzSGw4R0JqYmtIMTJSUEJFMXVQcmh0dTdjajB6CmU2eGVVVWlQTG80bEtTQURJZGJBWmhsOVVLME5wWnc2dmR0eGdrQUVtK0JOQmVjbmsrK2huVktrTlJMOEhzbUMKSHNsNHBTbS9NTmJtQ3ZqdjIwdzhaSjNUR0pENUVtakVWTkduS3BRbnpydFJ4Wnk4M0trcnJXTkNISklXdkNBcgpKN1V1YUhuODNaWEU4MGgveEM0QStRdUV3TjE5ZExtSUdRaW5TY3hOTE1ySXZsUS95ZWJ1Yks0ZEtnUW9MUmNTCnBSNll0VU5FSUU5N1pmR3hYbFRieUI3VGlRdjM2dWYxM0NxTzZveHptZ1dOTFg0dGt4VURqcVQ0SENqZkxhem8KQ2RIMERDRENxS2x1WGluajVMZEpBd1gzVmxHNjVtb1Y2bVNLK0owbDk4bWdVbWRUeXdJREFRQUJvRDh3UFFZSgpLb1pJaHZjTkFRa09NVEF3TGpBWEJnTlZIUkVFRURBT2dneGlZWEp0WVc0dFkyeHZkV1F3RXdZRFZSMGxCQXd3CkNnWUlLd1lCQlFVSEF3RXdEUVlKS29aSWh2Y05BUUVMQlFBRGdnRUJBRGNydUhSQitVQ3dEdklZR1lXUlhXQlgKYWtGNzFNejg1eXU0am90a0ZpaVJUVTJYNlNmZS81djNHNnRtYmpKWEk0VVdKdHFKeVNlbXVvRUFLN3VRTVR5WgpYYXptTGhIMlVLam9VYzJwaGNZdXNvQ3RoQUM2L2pTdUEyRDdiSzBUZEl3NUVtcWovcWdvREo3bkk1RlZtTUNCCkxudnFkeVZ3dzJObVEwRVc1YlVsY2IzTDdlYS9TSlR3N01EbkF5UDJCWkV6d0JERm9kZ21VOEZNNWFIZG11R3EKVlNiNFVNdEZ6bUZjR2U2MlJ2eHJjNW1RTkFXVVlYS1ROaFZ6T0lyK0h3S1RTck9IcWdFME9CMm9vOTEySVlKWQpiV3FmVjNUZmRHUEpkRE04bkxxNVMxNHlOY1hwdExrd0grb0tGM0VxeGtaVjJvdVdYSmVDT3NXYkl5T3BOS1U9Ci0tLS0tRU5EIENFUlRJRklDQVRFIFJFUVVFU1QtLS0tLQo=",
+                "uid": "74be66c0-6280-461d-991b-b08296cb8a2b",
+                "usages": [
+                    "server auth"
+                ],
+                "username": "system:serviceaccount:cert-manager:cert-manager"
+            },
+            "status": {
+                "ca": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUMrakNDQWVLZ0F3SUJBZ0lVSmJiOXRqVXhSSzlTM3grbEtFM25idkQzV0tNd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0Z6RVZNQk1HQTFVRUF4TU1ZbUZ5YldGdUxXTnNiM1ZrTUI0WERUSTJNVEl4T0RBM01qWXhNMW9YRFRJMwpNRE14T0RBM01qWXhNMW93RnpFVk1CTUdBMVVFQXhNTVltRnliV0Z1TFdOc2IzVmtNSUlCSWpBTkJna3Foa2lHCjl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUFzY0s1aWR5eXNIbDhHQmpia0gxMlJQQkUxdVByaHR1N2NqMHoKZTZ4ZVVVaVBMbzRsS1NBRElkYkFaaGw5VUswTnBadzZ2ZHR4Z2tBRW0rQk5CZWNuaysraG5WS2tOUkw4SHNtQwpIc2w0cFNtL01OYm1Ddmp2MjB3OFpKM1RHSkQ1RW1qRVZOR25LcFFuenJ0UnhaeTgzS2tycldOQ0hKSVd2Q0FyCko3VXVhSG44M1pYRTgwaC94QzRBK1F1RXdOMTlkTG1JR1FpblNjeE5MTXJJdmxRL3llYnViSzRkS2dRb0xSY1MKcFI2WXRVTkVJRTk3WmZHeFhsVGJ5QjdUaVF2MzZ1ZjEzQ3FPNm94em1nV05MWDR0a3hVRGpxVDRIQ2pmTGF6bwpDZEgwRENEQ3FLbHVYaW5qNUxkSkF3WDNWbEc2NW1vVjZtU0srSjBsOThtZ1VtZFR5d0lEQVFBQm96NHdQREFUCkJnTlZIU1VFRERBS0JnZ3JCZ0VGQlFjREFUQU1CZ05WSFJNQkFmOEVBakFBTUJjR0ExVWRFUVFRTUE2Q0RHSmgKY20xaGJpMWpiRzkxWkRBTkJna3Foa2lHOXcwQkFRc0ZBQU9DQVFFQVNqb3YwbTBNMGRYb1FYZ2NQUnRVUTdzLwpKUlp6NGd4bC9OMTFodFhVdnA5NE9hZWFSZFhUK3poclZ3dUlraVFoSnJiaG0xNEFPc1RtUUNxVFJXZDVXWm9xClJUN205WEZjRFo4TnRERmxxZUgxbjhneEcwbFpvQTQzT1RVd3g1QlNVMysva2k0M2s3bVdsbHBuaDFWczdWNUwKUW15Zm40ZXVVZzBvZnY3VEUwNzBDWEJQWjB3N08rTVhLM29xY3NESTJvZkVmbkhsK3lCSE9jK0hFeDZRTHhLdwpEdVVNSXZlaGQxRWJHSDIxbjNnUjdhYUpSbWJOY3JjL2Y1UzhyV2xveUxUUWc5RXZHcHpuK3BYUHoza1cvMC95CjNaQ3VjZmx2SFUxY2NJVnF4NXpsZmV2ZEtINWJvR2dXLzFFb080WVczNndkQWpBRmFzNEJ6L1JtRE1NcEtRPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=",
+                "certificate": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUMrakNDQWVLZ0F3SUJBZ0lVSmJiOXRqVXhSSzlTM3grbEtFM25idkQzV0tNd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0Z6RVZNQk1HQTFVRUF4TU1ZbUZ5YldGdUxXTnNiM1ZrTUI0WERUSTJNVEl4T0RBM01qWXhNMW9YRFRJMwpNRE14T0RBM01qWXhNMW93RnpFVk1CTUdBMVVFQXhNTVltRnliV0Z1TFdOc2IzVmtNSUlCSWpBTkJna3Foa2lHCjl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUFzY0s1aWR5eXNIbDhHQmpia0gxMlJQQkUxdVByaHR1N2NqMHoKZTZ4ZVVVaVBMbzRsS1NBRElkYkFaaGw5VUswTnBadzZ2ZHR4Z2tBRW0rQk5CZWNuaysraG5WS2tOUkw4SHNtQwpIc2w0cFNtL01OYm1Ddmp2MjB3OFpKM1RHSkQ1RW1qRVZOR25LcFFuenJ0UnhaeTgzS2tycldOQ0hKSVd2Q0FyCko3VXVhSG44M1pYRTgwaC94QzRBK1F1RXdOMTlkTG1JR1FpblNjeE5MTXJJdmxRL3llYnViSzRkS2dRb0xSY1MKcFI2WXRVTkVJRTk3WmZHeFhsVGJ5QjdUaVF2MzZ1ZjEzQ3FPNm94em1nV05MWDR0a3hVRGpxVDRIQ2pmTGF6bwpDZEgwRENEQ3FLbHVYaW5qNUxkSkF3WDNWbEc2NW1vVjZtU0srSjBsOThtZ1VtZFR5d0lEQVFBQm96NHdQREFUCkJnTlZIU1VFRERBS0JnZ3JCZ0VGQlFjREFUQU1CZ05WSFJNQkFmOEVBakFBTUJjR0ExVWRFUVFRTUE2Q0RHSmgKY20xaGJpMWpiRzkxWkRBTkJna3Foa2lHOXcwQkFRc0ZBQU9DQVFFQVNqb3YwbTBNMGRYb1FYZ2NQUnRVUTdzLwpKUlp6NGd4bC9OMTFodFhVdnA5NE9hZWFSZFhUK3poclZ3dUlraVFoSnJiaG0xNEFPc1RtUUNxVFJXZDVXWm9xClJUN205WEZjRFo4TnRERmxxZUgxbjhneEcwbFpvQTQzT1RVd3g1QlNVMysva2k0M2s3bVdsbHBuaDFWczdWNUwKUW15Zm40ZXVVZzBvZnY3VEUwNzBDWEJQWjB3N08rTVhLM29xY3NESTJvZkVmbkhsK3lCSE9jK0hFeDZRTHhLdwpEdVVNSXZlaGQxRWJHSDIxbjNnUjdhYUpSbWJOY3JjL2Y1UzhyV2xveUxUUWc5RXZHcHpuK3BYUHoza1cvMC95CjNaQ3VjZmx2SFUxY2NJVnF4NXpsZmV2ZEtINWJvR2dXLzFFb080WVczNndkQWpBRmFzNEJ6L1JtRE1NcEtRPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=",
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T07:26:13Z",
+                        "message": "Certificate request has been approved by cert-manager.io",
+                        "reason": "cert-manager.io",
+                        "status": "True",
+                        "type": "Approved"
+                    },
+                    {
+                        "lastTransitionTime": "2026-12-18T07:26:13Z",
+                        "message": "Certificate fetched from issuer successfully",
+                        "reason": "Issued",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ]
+            }
+        },
+        {
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "CertificateRequest",
+            "metadata": {
+                "annotations": {
+                    "cert-manager.io/certificate-name": "olive-tls",
+                    "cert-manager.io/certificate-revision": "1",
+                    "cert-manager.io/private-key-secret-name": "olive-tls-q4t4b"
+                },
+                "creationTimestamp": "2026-12-18T07:28:25Z",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/component": "supervisor",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive",
+                    "homelab.ukyi.app/olive-target": "supervisor"
+                },
+                "name": "olive-tls-1",
+                "namespace": "olive-control",
+                "ownerReferences": [
+                    {
+                        "apiVersion": "cert-manager.io/v1",
+                        "blockOwnerDeletion": true,
+                        "controller": true,
+                        "kind": "Certificate",
+                        "name": "olive-tls",
+                        "uid": "cbc1ec27-5a4c-4e8f-8f86-edfad72651c7"
+                    }
+                ],
+                "resourceVersion": "5231",
+                "uid": "0ea0984e-a8c6-4266-8fd6-ceab5f999b18"
+            },
+            "spec": {
+                "duration": "720h0m0s",
+                "extra": {
+                    "authentication.kubernetes.io/credential-id": [
+                        "JTI=abbb2969-0fc1-4c2a-98c3-0523edf9dfe8"
+                    ],
+                    "authentication.kubernetes.io/node-name": [
+                        "vm-node"
+                    ],
+                    "authentication.kubernetes.io/node-uid": [
+                        "9e82e6cf-754d-4dcc-ac00-445499003e1b"
+                    ],
+                    "authentication.kubernetes.io/pod-name": [
+                        "cert-manager-5d7b7d8b56-5ndmv"
+                    ],
+                    "authentication.kubernetes.io/pod-uid": [
+                        "ac0a32a1-db75-49c4-af69-f18bce9bb365"
+                    ]
+                },
+                "groups": [
+                    "system:serviceaccounts",
+                    "system:serviceaccounts:cert-manager",
+                    "system:authenticated"
+                ],
+                "issuerRef": {
+                    "group": "cert-manager.io",
+                    "kind": "ClusterIssuer",
+                    "name": "olive-internal-g1"
+                },
+                "request": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0KTUlJQlZ6Q0IvUUlCQURBQU1Ga3dFd1lIS29aSXpqMENBUVlJS29aSXpqMERBUWNEUWdBRTVIUFo3UHp4U1RwOApCRk1uOFBSbTdzcnFRNFVpeU10QXdBSHNjYW1Jem9TZEpqUHluQitxNnM4VGxyTGVpWGpqd2FGYnNRMDNvbUJXCm9sSW5sR1B6TzZDQm1qQ0Jsd1lKS29aSWh2Y05BUWtPTVlHSk1JR0dNRjhHQTFVZEVRRUIvd1JWTUZPQ0hITjEKY0dWeWRtbHpiM0l1YjJ4cGRtVXRZMjl1ZEhKdmJDNXpkbU9HTTNOd2FXWm1aVG92TDI5c2FYWmxMbWx1ZEdWeQpibUZzTDI1ekwyOXNhWFpsTFdOdmJuUnliMnd2YzNWd1pYSjJhWE52Y2pBT0JnTlZIUThCQWY4RUJBTUNCNEF3CkV3WURWUjBsQkF3d0NnWUlLd1lCQlFVSEF3RXdDZ1lJS29aSXpqMEVBd0lEU1FBd1JnSWhBTzhmKzNRNzkyaGEKcjhFUEVob0RPdXUreHp1U3owZTMySjQ3cTdFVmZJK0lBaUVBZ1loVjVnU29BbUFNNVhMc1VBRWR0dUQ3eDdHMQoralRVYTZwZHQ3V2hlK1k9Ci0tLS0tRU5EIENFUlRJRklDQVRFIFJFUVVFU1QtLS0tLQo=",
+                "uid": "74be66c0-6280-461d-991b-b08296cb8a2b",
+                "usages": [
+                    "digital signature",
+                    "server auth"
+                ],
+                "username": "system:serviceaccount:cert-manager:cert-manager"
+            },
+            "status": {
+                "ca": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJnekNDQVNpZ0F3SUJBZ0lVRWxKMzQxenlIdnNueksybHpYaXVhbGVzaVdBd0NnWUlLb1pJemowRUF3SXcKSHpFZE1Cc0dBMVVFQXhNVWIyeHBkbVV0YVc1MFpYSnVZV3d0WTJFdFp6RXdIaGNOTWpZeE1qRTRNRGN5T0RFNApXaGNOTXpZeE1qRTFNRGN5T0RFNFdqQWZNUjB3R3dZRFZRUURFeFJ2YkdsMlpTMXBiblJsY201aGJDMWpZUzFuCk1UQlpNQk1HQnlxR1NNNDlBZ0VHQ0NxR1NNNDlBd0VIQTBJQUJEMnh4QTJ5TWdKU1pkb0UvcU1jUjkwRmx6aWMKWmprLzc1WU9CNzNhTnBVbktvb2JPT09UdmJiN2NqNFh6bUZDYXQrelFyL3V3VXZCMlhaOEJjQkFxMTZqUWpCQQpNQTRHQTFVZER3RUIvd1FFQXdJQkJqQVBCZ05WSFJNQkFmOEVCVEFEQVFIL01CMEdBMVVkRGdRV0JCUkRoRU9FCjZSTjB1ODNrdU9nMXpERGQrWWlKa2pBS0JnZ3Foa2pPUFFRREFnTkpBREJHQWlFQThSWEZHdjl1UmFHT3dGS2EKUDM1WmxnM2h5Zkdra1JzSVRQVTJUeEdLZVRRQ0lRRGt3OExpbVRUNzRiOFBKL1E2QmlrWXdwMks4MGY3bFJhUAoxd0xETDBkNVB3PT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=",
+                "certificate": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUIyakNDQVlDZ0F3SUJBZ0lVY0dqbGN3aXFsVFJRbDJBMUZvRnYrRStDbFAwd0NnWUlLb1pJemowRUF3SXcKSHpFZE1Cc0dBMVVFQXhNVWIyeHBkbVV0YVc1MFpYSnVZV3d0WTJFdFp6RXdIaGNOTWpZeE1qRTRNRGN5T0RJMQpXaGNOTWpjd01URTNNRGN5T0RJMVdqQUFNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUU1SFBaCjdQenhTVHA4QkZNbjhQUm03c3JxUTRVaXlNdEF3QUhzY2FtSXpvU2RKalB5bkIrcTZzOFRsckxlaVhqandhRmIKc1EwM29tQldvbElubEdQek82T0J1RENCdFRBT0JnTlZIUThCQWY4RUJBTUNCNEF3RXdZRFZSMGxCQXd3Q2dZSQpLd1lCQlFVSEF3RXdEQVlEVlIwVEFRSC9CQUl3QURBZkJnTlZIU01FR0RBV2dCUkRoRU9FNlJOMHU4M2t1T2cxCnpERGQrWWlKa2pCZkJnTlZIUkVCQWY4RVZUQlRnaHh6ZFhCbGNuWnBjMjl5TG05c2FYWmxMV052Ym5SeWIyd3UKYzNaamhqTnpjR2xtWm1VNkx5OXZiR2wyWlM1cGJuUmxjbTVoYkM5dWN5OXZiR2wyWlMxamIyNTBjbTlzTDNOMQpjR1Z5ZG1semIzSXdDZ1lJS29aSXpqMEVBd0lEU0FBd1JRSWdFZ2VBdktHUEx5UTFDMGYvVGFURURIUVFQenVUCmFLd0R1b0hucHFQZmQ2Z0NJUURCVkdDcFM5TzcwOTBDbHF2bzNDMUJWd2NDNmUzcUZBa1hZb21WUUl0YnBnPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=",
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:25Z",
+                        "message": "Approved by CertificateRequestPolicy: \"olive-tls-supervisor\"",
+                        "reason": "policy.cert-manager.io",
+                        "status": "True",
+                        "type": "Approved"
+                    },
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:25Z",
+                        "message": "Certificate fetched from issuer successfully",
+                        "reason": "Issued",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ]
+            }
+        },
+        {
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "CertificateRequest",
+            "metadata": {
+                "annotations": {
+                    "cert-manager.io/certificate-name": "olive-tls",
+                    "cert-manager.io/certificate-revision": "1",
+                    "cert-manager.io/private-key-secret-name": "olive-tls-97gbp"
+                },
+                "creationTimestamp": "2026-12-18T07:28:25Z",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/component": "executor",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive",
+                    "homelab.ukyi.app/olive-target": "diagnosis"
+                },
+                "name": "olive-tls-1",
+                "namespace": "olive-diagnosis",
+                "ownerReferences": [
+                    {
+                        "apiVersion": "cert-manager.io/v1",
+                        "blockOwnerDeletion": true,
+                        "controller": true,
+                        "kind": "Certificate",
+                        "name": "olive-tls",
+                        "uid": "601cb9b7-e5f2-49da-aea3-ffb80b823c54"
+                    }
+                ],
+                "resourceVersion": "5227",
+                "uid": "aa1a4f31-0fe2-4dde-b963-d16f9370baef"
+            },
+            "spec": {
+                "duration": "720h0m0s",
+                "extra": {
+                    "authentication.kubernetes.io/credential-id": [
+                        "JTI=abbb2969-0fc1-4c2a-98c3-0523edf9dfe8"
+                    ],
+                    "authentication.kubernetes.io/node-name": [
+                        "vm-node"
+                    ],
+                    "authentication.kubernetes.io/node-uid": [
+                        "9e82e6cf-754d-4dcc-ac00-445499003e1b"
+                    ],
+                    "authentication.kubernetes.io/pod-name": [
+                        "cert-manager-5d7b7d8b56-5ndmv"
+                    ],
+                    "authentication.kubernetes.io/pod-uid": [
+                        "ac0a32a1-db75-49c4-af69-f18bce9bb365"
+                    ]
+                },
+                "groups": [
+                    "system:serviceaccounts",
+                    "system:serviceaccounts:cert-manager",
+                    "system:authenticated"
+                ],
+                "issuerRef": {
+                    "group": "cert-manager.io",
+                    "kind": "ClusterIssuer",
+                    "name": "olive-internal-g1"
+                },
+                "request": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0KTUlJQlB6Q0I1d0lCQURBQU1Ga3dFd1lIS29aSXpqMENBUVlJS29aSXpqMERBUWNEUWdBRUYvRVBZTzBOdHI3cApPWWwzdWowSVhSMjNQMkwwMHV6S1JYeUtvZEZsdjF4MlhtNHpkeEtOK3Q5TGdxK3V6NnRWWnBTYzZ6cGpoLzlMCktGUFZrdXBlbmFDQmhEQ0JnUVlKS29aSWh2Y05BUWtPTVhRd2NqQkxCZ05WSFJFQkFmOEVRVEEvaGoxemNHbG0KWm1VNkx5OXZiR2wyWlM1cGJuUmxjbTVoYkM5dWN5OXZiR2wyWlMxa2FXRm5ibTl6YVhNdlpYaGxZM1YwYjNJdgpaR2xoWjI1dmMybHpNQTRHQTFVZER3RUIvd1FFQXdJSGdEQVRCZ05WSFNVRUREQUtCZ2dyQmdFRkJRY0RBakFLCkJnZ3Foa2pPUFFRREFnTkhBREJFQWlCMTdEc0J5ZG9STWxCdmZaTUdTMktvR0pTeGVGMUFOUHM4SmtLRHVCeWEKN0FJZ0JNdmVvSHVkTHR0OHl0ckRQL1ZvelBUSjBxcnp0ZWYybGIyTUxrKytpa2s9Ci0tLS0tRU5EIENFUlRJRklDQVRFIFJFUVVFU1QtLS0tLQo=",
+                "uid": "74be66c0-6280-461d-991b-b08296cb8a2b",
+                "usages": [
+                    "digital signature",
+                    "client auth"
+                ],
+                "username": "system:serviceaccount:cert-manager:cert-manager"
+            },
+            "status": {
+                "ca": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJnekNDQVNpZ0F3SUJBZ0lVRWxKMzQxenlIdnNueksybHpYaXVhbGVzaVdBd0NnWUlLb1pJemowRUF3SXcKSHpFZE1Cc0dBMVVFQXhNVWIyeHBkbVV0YVc1MFpYSnVZV3d0WTJFdFp6RXdIaGNOTWpZeE1qRTRNRGN5T0RFNApXaGNOTXpZeE1qRTFNRGN5T0RFNFdqQWZNUjB3R3dZRFZRUURFeFJ2YkdsMlpTMXBiblJsY201aGJDMWpZUzFuCk1UQlpNQk1HQnlxR1NNNDlBZ0VHQ0NxR1NNNDlBd0VIQTBJQUJEMnh4QTJ5TWdKU1pkb0UvcU1jUjkwRmx6aWMKWmprLzc1WU9CNzNhTnBVbktvb2JPT09UdmJiN2NqNFh6bUZDYXQrelFyL3V3VXZCMlhaOEJjQkFxMTZqUWpCQQpNQTRHQTFVZER3RUIvd1FFQXdJQkJqQVBCZ05WSFJNQkFmOEVCVEFEQVFIL01CMEdBMVVkRGdRV0JCUkRoRU9FCjZSTjB1ODNrdU9nMXpERGQrWWlKa2pBS0JnZ3Foa2pPUFFRREFnTkpBREJHQWlFQThSWEZHdjl1UmFHT3dGS2EKUDM1WmxnM2h5Zkdra1JzSVRQVTJUeEdLZVRRQ0lRRGt3OExpbVRUNzRiOFBKL1E2QmlrWXdwMks4MGY3bFJhUAoxd0xETDBkNVB3PT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=",
+                "certificate": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJ4akNDQVd5Z0F3SUJBZ0lVVDJycTJINXhNMVB0Q0cxeTFOQzRwN2wreUZVd0NnWUlLb1pJemowRUF3SXcKSHpFZE1Cc0dBMVVFQXhNVWIyeHBkbVV0YVc1MFpYSnVZV3d0WTJFdFp6RXdIaGNOTWpZeE1qRTRNRGN5T0RJMQpXaGNOTWpjd01URTNNRGN5T0RJMVdqQUFNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVGL0VQCllPME50cjdwT1lsM3VqMElYUjIzUDJMMDB1ektSWHlLb2RGbHYxeDJYbTR6ZHhLTit0OUxncSt1ejZ0VlpwU2MKNnpwamgvOUxLRlBWa3VwZW5hT0JwRENCb1RBT0JnTlZIUThCQWY4RUJBTUNCNEF3RXdZRFZSMGxCQXd3Q2dZSQpLd1lCQlFVSEF3SXdEQVlEVlIwVEFRSC9CQUl3QURBZkJnTlZIU01FR0RBV2dCUkRoRU9FNlJOMHU4M2t1T2cxCnpERGQrWWlKa2pCTEJnTlZIUkVCQWY4RVFUQS9oajF6Y0dsbVptVTZMeTl2YkdsMlpTNXBiblJsY201aGJDOXUKY3k5dmJHbDJaUzFrYVdGbmJtOXphWE12WlhobFkzVjBiM0l2WkdsaFoyNXZjMmx6TUFvR0NDcUdTTTQ5QkFNQwpBMGdBTUVVQ0lRRFJwOTV6bi9RVkpsZjdOc2NxZGo3SFEvMDdmT0tHMENFbGcxSXppLytab0FJZ0QyK0dxOXZmCjQvMEtDZmVERGRvK24yclpuenBXakZHMjloSXU4ZTRqNzhnPQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==",
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:25Z",
+                        "message": "Approved by CertificateRequestPolicy: \"olive-tls-diagnosis\"",
+                        "reason": "policy.cert-manager.io",
+                        "status": "True",
+                        "type": "Approved"
+                    },
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:25Z",
+                        "message": "Certificate fetched from issuer successfully",
+                        "reason": "Issued",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ]
+            }
+        },
+        {
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "CertificateRequest",
+            "metadata": {
+                "annotations": {
+                    "cert-manager.io/certificate-name": "olive-tls",
+                    "cert-manager.io/certificate-revision": "1",
+                    "cert-manager.io/private-key-secret-name": "olive-tls-qhd4n"
+                },
+                "creationTimestamp": "2026-12-18T07:28:24Z",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/component": "executor",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive",
+                    "homelab.ukyi.app/olive-target": "reader"
+                },
+                "name": "olive-tls-1",
+                "namespace": "olive-reader",
+                "ownerReferences": [
+                    {
+                        "apiVersion": "cert-manager.io/v1",
+                        "blockOwnerDeletion": true,
+                        "controller": true,
+                        "kind": "Certificate",
+                        "name": "olive-tls",
+                        "uid": "9d38707d-cdf4-410f-b518-81738d25d501"
+                    }
+                ],
+                "resourceVersion": "5195",
+                "uid": "89a81574-d26b-479b-949e-597ab51c0e8a"
+            },
+            "spec": {
+                "duration": "720h0m0s",
+                "extra": {
+                    "authentication.kubernetes.io/credential-id": [
+                        "JTI=abbb2969-0fc1-4c2a-98c3-0523edf9dfe8"
+                    ],
+                    "authentication.kubernetes.io/node-name": [
+                        "vm-node"
+                    ],
+                    "authentication.kubernetes.io/node-uid": [
+                        "9e82e6cf-754d-4dcc-ac00-445499003e1b"
+                    ],
+                    "authentication.kubernetes.io/pod-name": [
+                        "cert-manager-5d7b7d8b56-5ndmv"
+                    ],
+                    "authentication.kubernetes.io/pod-uid": [
+                        "ac0a32a1-db75-49c4-af69-f18bce9bb365"
+                    ]
+                },
+                "groups": [
+                    "system:serviceaccounts",
+                    "system:serviceaccounts:cert-manager",
+                    "system:authenticated"
+                ],
+                "issuerRef": {
+                    "group": "cert-manager.io",
+                    "kind": "ClusterIssuer",
+                    "name": "olive-internal-g1"
+                },
+                "request": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0KTUlJQk9UQ0Izd0lCQURBQU1Ga3dFd1lIS29aSXpqMENBUVlJS29aSXpqMERBUWNEUWdBRWhZQ0I3ZmVzT1hWSgpnaUpuTnlsK1IwWG5CQlBQaDNNbFkwUFFJYTFHUnFyQUxQY0pGSzNkcG5KdzVURFliblN6Ym1DODh0V25iMjBJCk0wajZEUUxEaktCOU1Ic0dDU3FHU0liM0RRRUpEakZ1TUd3d1JRWURWUjBSQVFIL0JEc3dPWVkzYzNCcFptWmwKT2k4dmIyeHBkbVV1YVc1MFpYSnVZV3d2Ym5NdmIyeHBkbVV0Y21WaFpHVnlMMlY0WldOMWRHOXlMM0psWVdSbApjakFPQmdOVkhROEJBZjhFQkFNQ0I0QXdFd1lEVlIwbEJBd3dDZ1lJS3dZQkJRVUhBd0l3Q2dZSUtvWkl6ajBFCkF3SURTUUF3UmdJaEFPVFJYcHF3clJTSGFabnlKb2luSnRvcTRiTFEvdXBBa09Cb0FybWwyRUFWQWlFQXRnbU0KMzNzampuNWFhbVlOWC9ONm16eGkxZ3M5K0RkNW1UUDJIODAzNFlNPQotLS0tLUVORCBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0K",
+                "uid": "74be66c0-6280-461d-991b-b08296cb8a2b",
+                "usages": [
+                    "digital signature",
+                    "client auth"
+                ],
+                "username": "system:serviceaccount:cert-manager:cert-manager"
+            },
+            "status": {
+                "ca": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJnekNDQVNpZ0F3SUJBZ0lVRWxKMzQxenlIdnNueksybHpYaXVhbGVzaVdBd0NnWUlLb1pJemowRUF3SXcKSHpFZE1Cc0dBMVVFQXhNVWIyeHBkbVV0YVc1MFpYSnVZV3d0WTJFdFp6RXdIaGNOTWpZeE1qRTRNRGN5T0RFNApXaGNOTXpZeE1qRTFNRGN5T0RFNFdqQWZNUjB3R3dZRFZRUURFeFJ2YkdsMlpTMXBiblJsY201aGJDMWpZUzFuCk1UQlpNQk1HQnlxR1NNNDlBZ0VHQ0NxR1NNNDlBd0VIQTBJQUJEMnh4QTJ5TWdKU1pkb0UvcU1jUjkwRmx6aWMKWmprLzc1WU9CNzNhTnBVbktvb2JPT09UdmJiN2NqNFh6bUZDYXQrelFyL3V3VXZCMlhaOEJjQkFxMTZqUWpCQQpNQTRHQTFVZER3RUIvd1FFQXdJQkJqQVBCZ05WSFJNQkFmOEVCVEFEQVFIL01CMEdBMVVkRGdRV0JCUkRoRU9FCjZSTjB1ODNrdU9nMXpERGQrWWlKa2pBS0JnZ3Foa2pPUFFRREFnTkpBREJHQWlFQThSWEZHdjl1UmFHT3dGS2EKUDM1WmxnM2h5Zkdra1JzSVRQVTJUeEdLZVRRQ0lRRGt3OExpbVRUNzRiOFBKL1E2QmlrWXdwMks4MGY3bFJhUAoxd0xETDBkNVB3PT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=",
+                "certificate": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJ3VENDQVdhZ0F3SUJBZ0lVYTJEa1d6VVlMb0FJMUJRYmd5c2xhdnFISjU4d0NnWUlLb1pJemowRUF3SXcKSHpFZE1Cc0dBMVVFQXhNVWIyeHBkbVV0YVc1MFpYSnVZV3d0WTJFdFp6RXdIaGNOTWpZeE1qRTRNRGN5T0RJMQpXaGNOTWpjd01URTNNRGN5T0RJMVdqQUFNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVoWUNCCjdmZXNPWFZKZ2lKbk55bCtSMFhuQkJQUGgzTWxZMFBRSWExR1JxckFMUGNKRkszZHBuSnc1VERZYm5TemJtQzgKOHRXbmIyMElNMGo2RFFMRGpLT0JuakNCbXpBT0JnTlZIUThCQWY4RUJBTUNCNEF3RXdZRFZSMGxCQXd3Q2dZSQpLd1lCQlFVSEF3SXdEQVlEVlIwVEFRSC9CQUl3QURBZkJnTlZIU01FR0RBV2dCUkRoRU9FNlJOMHU4M2t1T2cxCnpERGQrWWlKa2pCRkJnTlZIUkVCQWY4RU96QTVoamR6Y0dsbVptVTZMeTl2YkdsMlpTNXBiblJsY201aGJDOXUKY3k5dmJHbDJaUzF5WldGa1pYSXZaWGhsWTNWMGIzSXZjbVZoWkdWeU1Bb0dDQ3FHU000OUJBTUNBMGtBTUVZQwpJUUNKMmdsV29hN2VtMmcrNGUzOG9CUUVRM3ZSYXM0NjF2WU9uUzdhYnV5OGR3SWhBS2F5c2FLcnpWWjNiU3NCCklYUFdyRlhtUktSOTZtcDBZUXVqbkJBdHJhR0YKLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=",
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:24Z",
+                        "message": "Approved by CertificateRequestPolicy: \"olive-tls-reader\"",
+                        "reason": "policy.cert-manager.io",
+                        "status": "True",
+                        "type": "Approved"
+                    },
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:25Z",
+                        "message": "Certificate fetched from issuer successfully",
+                        "reason": "Issued",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ]
+            }
+        },
+        {
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "CertificateRequest",
+            "metadata": {
+                "annotations": {
+                    "cert-manager.io/certificate-name": "olive-tls",
+                    "cert-manager.io/certificate-revision": "1",
+                    "cert-manager.io/private-key-secret-name": "olive-tls-5gfjw"
+                },
+                "creationTimestamp": "2026-12-18T07:28:25Z",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/component": "session",
+                    "app.kubernetes.io/name": "olive",
+                    "app.kubernetes.io/part-of": "olive",
+                    "homelab.ukyi.app/olive-target": "session"
+                },
+                "name": "olive-tls-1",
+                "namespace": "olive-session",
+                "ownerReferences": [
+                    {
+                        "apiVersion": "cert-manager.io/v1",
+                        "blockOwnerDeletion": true,
+                        "controller": true,
+                        "kind": "Certificate",
+                        "name": "olive-tls",
+                        "uid": "1f533f6f-c911-4d97-bc78-cccb2b66c609"
+                    }
+                ],
+                "resourceVersion": "5242",
+                "uid": "e3930d45-3df6-4b65-8210-bbc69b4f939b"
+            },
+            "spec": {
+                "duration": "720h0m0s",
+                "extra": {
+                    "authentication.kubernetes.io/credential-id": [
+                        "JTI=abbb2969-0fc1-4c2a-98c3-0523edf9dfe8"
+                    ],
+                    "authentication.kubernetes.io/node-name": [
+                        "vm-node"
+                    ],
+                    "authentication.kubernetes.io/node-uid": [
+                        "9e82e6cf-754d-4dcc-ac00-445499003e1b"
+                    ],
+                    "authentication.kubernetes.io/pod-name": [
+                        "cert-manager-5d7b7d8b56-5ndmv"
+                    ],
+                    "authentication.kubernetes.io/pod-uid": [
+                        "ac0a32a1-db75-49c4-af69-f18bce9bb365"
+                    ]
+                },
+                "groups": [
+                    "system:serviceaccounts",
+                    "system:serviceaccounts:cert-manager",
+                    "system:authenticated"
+                ],
+                "issuerRef": {
+                    "group": "cert-manager.io",
+                    "kind": "ClusterIssuer",
+                    "name": "olive-internal-g1"
+                },
+                "request": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0KTUlJQk9qQ0I0UUlCQURBQU1Ga3dFd1lIS29aSXpqMENBUVlJS29aSXpqMERBUWNEUWdBRVZ6SExseHRBekJ2agpSYWF1WHZxb211cXBNSHpWNjM5MVgxSlR4VUhJSEhKdVVIaHlnS3lSS2NJZERVQmN0MmxObGprRzJtMlRFWmlrCm56ZkZtV01BUWFCL01IMEdDU3FHU0liM0RRRUpEakZ3TUc0d1J3WURWUjBSQVFIL0JEMHdPNFk1YzNCcFptWmwKT2k4dmIyeHBkbVV1YVc1MFpYSnVZV3d2Ym5NdmIyeHBkbVV0YzJWemMybHZiaTlsZUdWamRYUnZjaTl6WlhOegphVzl1TUE0R0ExVWREd0VCL3dRRUF3SUhnREFUQmdOVkhTVUVEREFLQmdnckJnRUZCUWNEQWpBS0JnZ3Foa2pPClBRUURBZ05JQURCRkFpRUEreFBtY2lpUWFHZ1ZJMUlaR1dqam1FTnlXSnFTWkIvNUJiaGM3RUFGQTNFQ0lCMVMKUk9xRnhMenNZUTJicTNQbEtaR3lCcVBPRGdBU3pSK0tTYjBoU2JUQgotLS0tLUVORCBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0K",
+                "uid": "74be66c0-6280-461d-991b-b08296cb8a2b",
+                "usages": [
+                    "digital signature",
+                    "client auth"
+                ],
+                "username": "system:serviceaccount:cert-manager:cert-manager"
+            },
+            "status": {
+                "ca": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJnekNDQVNpZ0F3SUJBZ0lVRWxKMzQxenlIdnNueksybHpYaXVhbGVzaVdBd0NnWUlLb1pJemowRUF3SXcKSHpFZE1Cc0dBMVVFQXhNVWIyeHBkbVV0YVc1MFpYSnVZV3d0WTJFdFp6RXdIaGNOTWpZeE1qRTRNRGN5T0RFNApXaGNOTXpZeE1qRTFNRGN5T0RFNFdqQWZNUjB3R3dZRFZRUURFeFJ2YkdsMlpTMXBiblJsY201aGJDMWpZUzFuCk1UQlpNQk1HQnlxR1NNNDlBZ0VHQ0NxR1NNNDlBd0VIQTBJQUJEMnh4QTJ5TWdKU1pkb0UvcU1jUjkwRmx6aWMKWmprLzc1WU9CNzNhTnBVbktvb2JPT09UdmJiN2NqNFh6bUZDYXQrelFyL3V3VXZCMlhaOEJjQkFxMTZqUWpCQQpNQTRHQTFVZER3RUIvd1FFQXdJQkJqQVBCZ05WSFJNQkFmOEVCVEFEQVFIL01CMEdBMVVkRGdRV0JCUkRoRU9FCjZSTjB1ODNrdU9nMXpERGQrWWlKa2pBS0JnZ3Foa2pPUFFRREFnTkpBREJHQWlFQThSWEZHdjl1UmFHT3dGS2EKUDM1WmxnM2h5Zkdra1JzSVRQVTJUeEdLZVRRQ0lRRGt3OExpbVRUNzRiOFBKL1E2QmlrWXdwMks4MGY3bFJhUAoxd0xETDBkNVB3PT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=",
+                "certificate": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJ3VENDQVdpZ0F3SUJBZ0lVWCs4TE51OUNmS2dxakxwNWZiSklZRm1PNVcwd0NnWUlLb1pJemowRUF3SXcKSHpFZE1Cc0dBMVVFQXhNVWIyeHBkbVV0YVc1MFpYSnVZV3d0WTJFdFp6RXdIaGNOTWpZeE1qRTRNRGN5T0RJMQpXaGNOTWpjd01URTNNRGN5T0RJMVdqQUFNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVWekhMCmx4dEF6QnZqUmFhdVh2cW9tdXFwTUh6VjYzOTFYMUpUeFVISUhISnVVSGh5Z0t5UktjSWREVUJjdDJsTmxqa0cKMm0yVEVaaWtuemZGbVdNQVFhT0JvRENCblRBT0JnTlZIUThCQWY4RUJBTUNCNEF3RXdZRFZSMGxCQXd3Q2dZSQpLd1lCQlFVSEF3SXdEQVlEVlIwVEFRSC9CQUl3QURBZkJnTlZIU01FR0RBV2dCUkRoRU9FNlJOMHU4M2t1T2cxCnpERGQrWWlKa2pCSEJnTlZIUkVCQWY4RVBUQTdoamx6Y0dsbVptVTZMeTl2YkdsMlpTNXBiblJsY201aGJDOXUKY3k5dmJHbDJaUzF6WlhOemFXOXVMMlY0WldOMWRHOXlMM05sYzNOcGIyNHdDZ1lJS29aSXpqMEVBd0lEUndBdwpSQUlnYUxDdlZYek8yRi9NdUpQZ1Z0bkRsQlFrSmlnUG9zZm9udTBhelFMK1Jic0NJSEsxT3M2Nmh4NDdWZjFZCkNhcmtYTTM4dU1MdmN2OEQ0VFpBdElQMVZEMCsKLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=",
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:25Z",
+                        "message": "Approved by CertificateRequestPolicy: \"olive-tls-session\"",
+                        "reason": "policy.cert-manager.io",
+                        "status": "True",
+                        "type": "Approved"
+                    },
+                    {
+                        "lastTransitionTime": "2026-12-18T07:28:25Z",
+                        "message": "Certificate fetched from issuer successfully",
+                        "reason": "Issued",
+                        "status": "True",
+                        "type": "Ready"
+                    }
+                ]
+            }
+        }
+    ],
+    "kind": "List",
+    "metadata": {
+        "resourceVersion": ""
+    }
+}

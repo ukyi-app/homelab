@@ -12,7 +12,7 @@ wf="$here/../.github/workflows/app-build.yaml"
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 
-# yq는 CI가 받지 않는다. ci와 같은 bun 내장 YAML 파서로 꺼낸다.
+# ci와 같은 bun 내장 YAML 파서로 꺼낸다.
 bun -e 'const w = Bun.YAML.parse(await Bun.file(process.argv[1]).text());
 const s = (w.jobs?.["deploy-pr"]?.steps ?? []).filter((x) => x.name === "배포 PR(deploy/<앱>)");
 if (s.length === 1 && typeof s[0].run === "string") process.stdout.write(s[0].run);' "$wf" >"$t/step.sh"
