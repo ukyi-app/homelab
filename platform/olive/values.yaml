@@ -15,7 +15,7 @@ infisical:
 # 작업자 실행기의 init(olive-init)도 이 이미지다. 이 이미지에 든 대리(/opt/olive/olive-agent)를 역할 컨테이너에 놓는다(D-103).
 image:
   repository: ghcr.io/ukyi-app/olive
-  digest: sha256:0841c52d04520d7204146c062c1bdbae568bbef7082b0a60bbca4340c8f33e34
+  digest: sha256:aad03fd4d79316b17d381e1f1a60698305d022b44b3aa0fe67b9a4451baffb20
 
 # 작업자 실행기 역할 컨테이너의 이미지(D-103 역할별 이미지). 키는 v1 역할 이름(targets.yaml role)이다. 대상 id가 아니다.
 # 출처(누가 빌드하고 서명을 어떻게 확인하는지)는 정하지 않았다. 빈 값이면 렌더가 실패한다(templates/_helpers.tpl olive.roleImage).
@@ -528,7 +528,7 @@ sessionEgress:
 # CI(olive-session-pod)가 OLIVE_TARGETS의 세션 줄 수를 그 값과 대조한다(켬이면 정확히 하나, 끔이면 0).
 session:
   enabled: false
-  profileRevision: session-34
+  profileRevision: session-40
   bodyPort: "off"
   supervisorTarget: false
   resources:
@@ -572,7 +572,7 @@ session:
   body:
     image:
       repository: ghcr.io/ukyi-app/olive-body
-      digest: sha256:d0b850dd3d4b73e8d1745a8273fbbec3563eeba2b5fc14745399c1bbfff074e4
+      digest: sha256:0b2c7fab263cafc0b30a675aca5449be3a568ddbe6d5cc0fd28f073fd9b9b3d2
     initPath: /opt/olive/olive-body-init
     resources:
       requests:
@@ -680,8 +680,8 @@ diagnosis:
   enabled: false
   image:
     repository: ghcr.io/ukyi-app/olive-diagnosis
-    digest: sha256:44f34dad4c2194e860de86e899a99764d5d4ec9e04e36601f3443842a97cd911
-  profileRevision: diagnosis-15
+    digest: sha256:1eabd634f55dd90752fffeec5d8b0d8ac69d105159ede5f3438bb4e99c747fbe
+  profileRevision: diagnosis-18
   limits:
     programMs: 300000
     assignDeadlineMs: 420000
@@ -760,7 +760,7 @@ author:
   cardPaths: false
   image:
     repository: ghcr.io/ukyi-app/olive-author
-    digest: sha256:3421623259248490dde36bb5a6c22d5888fb8946b39cb87ac6e8a2b3bab036ed
+    digest: sha256:4c487563134ce25ef39cd725cff703b58d89d34f00dbcac76096dce17ce321a1
   profileRevision: ""
   limits:
     assignDeadlineMs: 2700000
@@ -837,7 +837,7 @@ reviewer:
   bodyTools: false
   image:
     repository: ghcr.io/ukyi-app/olive-reviewer
-    digest: sha256:a3b53d0b45630b8376c0c07df57102207e92b762db7d48376938a62a75cb0b8c
+    digest: sha256:c02db471f92dd986c3d08e541906c6ced93fcb7588508d487b63a5455c3f8855
   profileRevision: ""
   limits:
     assignDeadlineMs: 1500000
