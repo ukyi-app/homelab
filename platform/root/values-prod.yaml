@@ -297,7 +297,7 @@ cluster:
     frontInputVersion: 2
     frontForget: false
     frontReread: false
-    frontBaseLookup: false
+    frontBaseLookup: true
     frontPublication: false
     frontApproval: false
     frontPullLookup: false
