@@ -317,10 +317,10 @@ cluster:
     ledgerCopyBucket: homelab-olive-ledger
     observationRelay: true
     diagnosis: true
-    author: true
+    author: false
     authorBodyTools: false
     authorCardPaths: false
-    reviewer: true
+    reviewer: false
     reviewerAssign: false
     reviewerRunTokens: ""
     reviewerBodyTools: false
