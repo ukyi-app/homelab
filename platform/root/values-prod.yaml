@@ -307,8 +307,8 @@ cluster:
     frontForget: false
     frontReread: false
     frontBaseLookup: true
-    frontPublication: true
-    frontApproval: true
+    frontPublication: false
+    frontApproval: false
     frontPullLookup: false
     frontReview: false
     frontKnowledgeLookup: false
@@ -328,14 +328,14 @@ cluster:
     diagnosis: true
     author: true
     authorBodyTools: true
-    authorCardPaths: true
+    authorCardPaths: false
     authorChangeNotesBody: true
     authorChangeNotes: true
     authorStopTokens: ""
     authorGitNotes: true
     reviewer: true
-    reviewerAssign: true
-    reviewerRunTokens: 100000
+    reviewerAssign: false
+    reviewerRunTokens: ""
     reviewerBodyTools: false
     pullReview: false
     pullReviewAssign: false
