@@ -7,7 +7,7 @@
 //
 // 단계는 여러 프로세스로 나뉘어 함께 돈다(runPlanned). 출력은 그 프로세스가 끝날 때 모아 내므로 섞이지 않고, 단계의 차례는 끝난 차례다.
 // 함께 도는 수는 HOMELAB_CI_JOBS로 바꾼다(parallel.ts workers). 1이면 하나씩 돈다.
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { checkAlerting } from "./alerting";
@@ -29,6 +29,7 @@ import { type Job, type JobResult, badExit, checkRunner, runJobs, workers } from
 import { checkAll, checkAppNames, checkAppsetGuard, checkBotSlotLastWave, checkChartImages, checkIngress, checkNoSecrets, checkOliveAuthorPod, checkReadonlyRbac, checkRevisions, checkSandbox, checkTailnetPolicy, checkTailnetTags, checkWorkloads, imageMarkers, readTailnetPolicy, renovateDocker } from "./policy";
 import { type RenderOptions, appKeysError, checkHelmReuse, helmTemplate, kubeconform, kustomizeBuild, loadValues, mergeValues, parseRendered, pathAtRevision, renderAll } from "./render";
 import { checkExternalSecretsSwitch } from "./switch";
+import { checkApplyOrder, checkApplyOrderCases } from "./terraform-order";
 import { checkUpstreamCases, useUpstreamFiles } from "./upstream";
 import { checkUpstreamOrigin, checkUpstreamOriginCases } from "./upstream-origin";
 import { HELM_YAML_FILES, type Reader, type YamlFile, checkValuesYaml, yamlDiffs } from "./values-yaml";
@@ -1298,10 +1299,11 @@ const steps: Step[] = [
   },
   {
     name: "terraform",
-    // 자격 없이 하는 것만(설계 C.3.9): fmt, backend 없는 init, validate, tests/가 있는 root의 terraform test(mock).
+    // 자격 없이 하는 것만(설계 C.3.9): fmt, backend 없는 init, validate, tests/가 있는 root의 terraform test(mock),
+    // infra/github의 적용 순서(tools/ci/terraform-order.ts).
     // plan은 하지 않는다. 작업 사본의 .terraform(owner의 backend 설정)을 건드리지 않게 추적 파일만 임시 사본으로 옮겨 돈다.
     run: () => {
-      const out: Violation[] = [];
+      const out: Violation[] = checkApplyOrderCases();
       const fmtRes = tool("terraform-fmt", ["terraform", "fmt", "-check", "-recursive", "-diff", "infra"]);
       out.push(...fmtRes);
       const roots = [...new Set(gitFiles(":(glob)infra/*/*.tf").map(dirname))];
@@ -1353,6 +1355,16 @@ const steps: Step[] = [
             console.log((r.stdout + r.stderr).trim());
             out.push({ rule: "terraform-test", where: root, message: `app-repos.json에 ${extra}를 더한 사본에서 terraform test exit ${r.code}(목록만 고친 app new PR의 ci가 이렇게 실패한다. 위 출력에서 어느 run·guard인지 본다)` });
           } else console.log(`app-repos.json에 ${extra}를 더한 사본: 통과`);
+          // terraform graph는 init된 backend를 요구한다. state를 읽지 않으므로 임시 사본에서 backend 선언을 빼면 자격 없이 돈다.
+          // backend 선언이 다른 파일로 옮겨지면 graph가 실패해 여기서 멈춘다.
+          rmSync(join(dst, "backend.tf"), { force: true });
+          const graph = run(["terraform", `-chdir=${dst}`, "graph"], { env });
+          const [fence, bot] = ["github_repository_ruleset.writer_fence", "github_repository_ruleset.bot_branches"];
+          // 함정: 울타리가 bot-branches보다 먼저 bot/을 비우면, bot-branches 만들기가 실패했을 때 bot/에 걸린 규칙이 없다.
+          const order = graph.code === 0 ? checkApplyOrder(graph.stdout, root, fence, bot) : [{ rule: "terraform-order", where: root, message: `terraform graph exit ${graph.code}` }];
+          if (graph.code !== 0) console.log((graph.stdout + graph.stderr).trim());
+          else if (order.length === 0) console.log(`적용 순서: ${bot} 다음에 ${fence}`);
+          out.push(...order);
         }
       }
       return out;

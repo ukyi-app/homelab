@@ -1068,7 +1068,7 @@ receivers:
 
 - 옛 state 키(`<root>/prod/terraform.tfstate`)를 쓰지 않는다. 같은 키면 옛 state를 물려받아 plan이 옛 자원 삭제를 제안한다(design-prompt §1 6항).
 - 잠금은 Terraform S3 backend `use_lockfile = true`다. R2의 PutObject `If-None-Match`는 커밋된 버킷 상태에 원자적으로 평가되고[S37], S3 backend는 잠금 파일 `<key>.tflock`을 `If-None-Match: *`로 만든다[S195]. 그래서 문서·소스로는 확인됐다. HashiCorp는 S3 호환 저장소를 best effort로만 지원하므로 E4a에서 동시 실행 시험을 한 번 한다(U02). R2는 버킷 versioning이 없어[S37] state가 덮어써져도 이력이 없다. 그래서 래퍼가 apply 전에 `terraform state pull` 사본을 저장소 밖에 남긴다. backend의 자격은 환경변수로만 넣고 공개해도 되는 endpoint만 `-backend-config`로 넣는다(backend 값은 `.terraform`과 plan 파일에 남는다[S195]).
-- CI는 자격 없이 `terraform fmt -check`, `terraform init -backend=false && terraform validate`, `infra/github`의 `terraform test`(mock), 그리고 `*override.tf*`·`*.tfvars*` 파일 커밋 거부만 한다. 무인 apply, CI plan, 주기 드리프트 감시는 두지 않는다(R20). GitHub root를 CI에서 plan하면 admin이 아닌 토큰에는 bypass 목록과 병합 설정이 안 보여 허위 드리프트가 구조적으로 생긴다[S191][S196].
+- CI는 자격 없이 `terraform fmt -check`, `terraform init -backend=false && terraform validate`, `infra/github`의 `terraform test`(mock)와 `terraform graph`로 보는 적용 순서(`tools/ci/terraform-order.ts`), 그리고 `*override.tf*`·`*.tfvars*` 파일 커밋 거부만 한다. 무인 apply, CI plan, 주기 드리프트 감시는 두지 않는다(R20). GitHub root를 CI에서 plan하면 admin이 아닌 토큰에는 bypass 목록과 병합 설정이 안 보여 허위 드리프트가 구조적으로 생긴다[S191][S196].
 - 저장소(`homelab`, `homelab-app-template`, 앱 저장소)는 Terraform 리소스로 두지 않아 destroy로 지워질 길이 없다(A.4 4번).
 
 **`infra/github` (D-28, 확정(사용자 2026-10-18))** (목표 예시. HCL·셸은 문서와 provider·Terraform 소스로 맞춰 썼다. guard 동작은 T10의 실제 plan·verify로 확인했다, U35)

@@ -388,7 +388,8 @@ resource "github_repository_ruleset" "writer_fence" {
     ref_name {
       include = ["~ALL"]
       # E가 실제로 있는 저장소에서만 bot/을 비운다. 자원을 직접 참조해 E가 만들어진 뒤에야 F가 바뀐다. E가 422로 거절되면 F는 닫힌 채다.
-      # 같은 이름이 든 local.writer_repos로 바꾸면 값은 같지만 이 순서가 사라지고, terraform test는 그 차이를 잡지 못한다.
+      # 같은 이름이 든 local.writer_repos로 바꾸면 값은 같지만 이 순서가 사라진다. 그 차이는 terraform test가 아니라 ci의 terraform 단계가
+      # 의존 관계를 보고 잡는다(tools/ci/terraform-order.ts).
       # 함정: private_writer_installed에서 이름을 빼는 apply는 E를 먼저 지우고 F를 닫아 그사이 bot/이 열린다. 되돌릴 때는 목록이 아니라
       # App 설치에서 뺀다(런북 github.md 8절).
       exclude = contains(keys(github_repository_ruleset.bot_branches), each.key) ? local.bot_refs : []
