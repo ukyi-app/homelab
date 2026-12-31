@@ -323,9 +323,9 @@ cluster:
     observationRelay: true
     diagnosis: true
     author: true
-    authorBodyTools: true
+    authorBodyTools: false
     authorCardPaths: false
-    authorChangeNotesBody: true
+    authorChangeNotesBody: false
     authorChangeNotes: true
     reviewer: true
     reviewerAssign: false
