@@ -5,8 +5,14 @@ before:
   chart:
     session:
       profileRevision: session-a
+      body:
+        image:
+          digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
     diagnosis:
       profileRevision: diagnosis-a
+    author:
+      image:
+        digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
 after:
   chart:
     session:

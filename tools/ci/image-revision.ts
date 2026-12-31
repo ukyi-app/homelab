@@ -4,7 +4,7 @@
 // 한 트리의 값만 봐서는 빠뜨린 것이 드러나지 않아, 이 검사는 다른 단계와 달리 git 기준 커밋이 있어야 돈다.
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Env, ROOT, type Violation, baseCommit, fakeGit, gitFiles, parseAll, readText, tempDir, treeAt, warnLine } from "./lib";
+import { type Env, PROFILE_CONFIGMAP, PROFILE_KEY, ROOT, type Violation, baseCommit, fakeGit, gitFiles, parseAll, readText, tempDir, treeAt, warnLine } from "./lib";
 import { fillEmpty, helmTemplate, loadValues, mergeValues } from "./render";
 
 const CHART = "platform/olive";
@@ -97,12 +97,13 @@ export function oliveValuesSince(root: string, env: Env): ({ ok: true } & Since)
 type Profile = { name: string; revision: string; content: Values; advice: string };
 
 // 렌더된 올리브 차트의 프로필. 키는 네임스페이스다. 칸의 이름을 여기 옮겨 적지 않는다. 프로필에 칸이 늘어도 따라간다.
-// ConfigMap의 키나 env의 이름이 바뀌면 여기서 하나도 찾지 못한다. 진짜 차트를 렌더하는 fixture(on)의 경고가 사라져 드러난다.
+// ConfigMap의 이름과 키, env의 이름이 바뀌면 여기서 하나도 찾지 못한다. 진짜 차트를 렌더하는 fixture(on)의 경고가 사라져 드러난다.
 function profiles(rendered: string): Map<string, Profile> {
   const out = new Map<string, Profile>();
   for (const d of parseAll(rendered)) {
     const ns = d?.metadata?.namespace;
-    const json = d?.kind === "ConfigMap" ? d.data?.["profile.json"] : undefined;
+    // 실행기가 붙이는 ConfigMap만 본다. 같은 키를 가진 다른 ConfigMap을 받으면 그것이 진짜 프로필을 덮는다.
+    const json = d?.kind === "ConfigMap" && d.metadata?.name === PROFILE_CONFIGMAP ? d.data?.[PROFILE_KEY] : undefined;
     if (json !== undefined) {
       const { revision, ...content } = JSON.parse(json);
       out.set(ns, {
@@ -140,7 +141,8 @@ function changed(b: unknown, a: unknown, path = ""): string[] {
 //   작업자: 급하면 판을 두고 값만 되돌리는 길이 있다(docs/runbooks-public/olive-author.md 3.7절 "끄기"). 막으면 그 길이 막힌다.
 //   세션: 판을 빠뜨려도 옛 시작이 새 파드에서 돌지 않는다. 시작은 파드가 뜰 때마다 새로 뽑는 세대 표식에도 묶여 있고 실행기가 그것을 판보다 먼저 견준다
 //     (ukyi-app/olive src/session/start.ts marker_mismatch). 작업자의 시작에는 그 대조가 없다.
-// 한쪽에만 있는 프로필은 견줄 짝이 없다. 렌더하지 못한 것은 통과가 아니라 위반이다.
+// 한쪽에만 있는 프로필은 견줄 짝이 없다. 작업 트리를 렌더하지 못한 것은 통과가 아니라 위반이고, 기준보다 먼저 본다.
+// 기준 커밋의 차트만 렌더하지 못한 것은 경고다. 막으면 그것을 고치는 PR도 막힌다.
 function warnProfiles(root: string, { commit, tree, before, after }: Since): Violation[] {
   const out: Violation[] = [];
   const values = join(tempDir("olive-profiles"), "values.json");
@@ -152,9 +154,14 @@ function warnProfiles(root: string, { commit, tree, before, after }: Since): Vio
     const b = before.get(where);
     // 차트의 공용 값만으로는 렌더되지 않는다. 클러스터의 값이 그것을 품는다.
     if (!b || where === CHART_VALUES) continue;
-    const [old, now] = [render(tree, b), render(root, a)];
-    if (!old.ok || !now.ok) {
-      out.push({ rule: old.ok ? "image-revision" : "image-revision-base", where, message: `${old.ok ? "작업 트리" : `기준 커밋(${commit.slice(0, 8)})`}의 ${CHART}를 렌더하지 못해 프로필의 내용과 판을 대조하지 못했다: ${(old.ok ? now : old).out.trim()}` });
+    const now = render(root, a);
+    if (!now.ok) {
+      out.push({ rule: "image-revision", where, message: `작업 트리의 ${CHART}를 렌더하지 못해 프로필의 내용과 판을 대조하지 못했다: ${now.out.trim()}` });
+      continue;
+    }
+    const old = render(tree, b);
+    if (!old.ok) {
+      warnLine(where, 1, `기준 커밋(${commit.slice(0, 8)})의 ${CHART}를 렌더하지 못해 프로필의 내용과 판을 대조하지 못했다. 이 PR이 프로필의 내용을 바꾸면 판도 올렸는지 직접 본다: ${old.out.trim()}`);
       continue;
     }
     const was = profiles(old.out);
