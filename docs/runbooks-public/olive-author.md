@@ -422,7 +422,7 @@ kubectl -n olive-control rollout status deploy/supervisor --timeout=10m
 
 리뷰를 끌 때는 첫 명령의 ns를 `olive-reviewer` 로, 둘째 명령을 `kubectl get ns olive-reviewer-relay` 로 바꾼다. 리뷰는 작성의 출구 프록시를 함께 쓰므로 `olive-author-egress` 는 남아 있어야 한다.
 
-**이상하면 할 것:** 감독이 93이면 5절. 네임스페이스와 저장 공간(PVC)은 일부러 남긴다. 지우지 않는다. 남은 Secret은 `tools/secret-gone.sh --cluster <클러스터> olive-<대상>/olive-tls olive-<대상>/olive-effect-signing-key olive-<대상>-relay/<대상>-relay-credential` 로 본다(이 대상으로는 해 보지 않았다). 0과 `결과: 모두 없음` 만 없어진 것이고, 3은 남음, 11은 모름이다. 한 클러스터에서만 껐으면 켠 적이 있다는 표식이 남아 **15분 뒤 `OliveDownWhileEnabled` 가 운다.** 표식을 지우는 CLI 명령은 없다. 그 경보를 어떻게 할지 끄기 전에 정한다. 올리브를 켤 때는 2.5처럼 한다. 서명 키의 원본(Infisical)과 공개 키 파일은 다시 켤 때 쓰므로 둔다.
+**이상하면 할 것:** 감독이 93이면 5절. 네임스페이스와 저장 공간(PVC)은 일부러 남긴다. 지우지 않는다. 남은 Secret은 `tools/secret-gone.sh --cluster <클러스터> olive-<대상>/olive-tls olive-<대상>/olive-effect-signing-key olive-<대상>-relay/<대상>-relay-credential` 로 본다(이 대상으로는 해 보지 않았다). 0과 `결과: 모두 없음` 만 없어진 것이고, 3은 남음, 11은 모름이다. 한 클러스터에서만 껐으면 켠 적이 있다는 표식이 남아 **15분 뒤 `OliveDownWhileEnabled` 가 운다.** 되돌림이 반영된 것을 본 뒤 `kubectl config current-context` 로 클러스터를 확인하고 `kubectl annotate ns olive-<대상> homelab.ukyi.app/olive-started-` 로 표식을 지운다 [쓰기]. CLI 명령은 없다. 시험 클러스터에서 우는 것을 보고 지우니 91초 안에 그 대상의 경보만 풀렸다(2026-12-30). 표식은 다시 켤 때 `homelab olive start` 가 붙인다. **켜 둔 대상의 표식은 지우지 않는다.** 지우면 정말 꺼졌을 때 울지 않는다. 올리브를 켤 때는 2.5처럼 한다. 서명 키의 원본(Infisical)과 공개 키 파일은 다시 켤 때 쓰므로 둔다.
 
 ## 5. 막혔을 때
 
