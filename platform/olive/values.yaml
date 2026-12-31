@@ -15,7 +15,7 @@ infisical:
 # 작업자 실행기의 init(olive-init)도 이 이미지다. 이 이미지에 든 대리(/opt/olive/olive-agent)를 역할 컨테이너에 놓는다(D-103).
 image:
   repository: ghcr.io/ukyi-app/olive
-  digest: sha256:864e5f20fd5509e5b5b8f52dd3cd77ea2bb78f071ef6dafc6fb5692649d5117e
+  digest: sha256:0043b9808419d0f03b707afcc3ddd6f557d381b062515c4bec575919d9768cfe
 
 # 작업자 실행기 역할 컨테이너의 이미지(D-103 역할별 이미지). 키는 v1 역할 이름(targets.yaml role)이다. 대상 id가 아니다.
 # 출처(누가 빌드하고 서명을 어떻게 확인하는지)는 정하지 않았다. 빈 값이면 렌더가 실패한다(templates/_helpers.tpl olive.roleImage).
@@ -528,7 +528,7 @@ sessionEgress:
 # CI(olive-session-pod)가 OLIVE_TARGETS의 세션 줄 수를 그 값과 대조한다(켬이면 정확히 하나, 끔이면 0).
 session:
   enabled: false
-  profileRevision: session-70
+  profileRevision: session-72
   bodyPort: "off"
   supervisorTarget: false
   resources:
@@ -572,7 +572,7 @@ session:
   body:
     image:
       repository: ghcr.io/ukyi-app/olive-body
-      digest: sha256:8c3d10cfe7a55c3443205db5f4d78a8411577c5ca9fd9d249d615206b5bc6088
+      digest: sha256:71d3169c0182fc611457ae7fa9c7a0b3891cdc6b73eb36020c2c3f8e85b3f25d
     initPath: /opt/olive/olive-body-init
     resources:
       requests:
@@ -680,8 +680,8 @@ diagnosis:
   enabled: false
   image:
     repository: ghcr.io/ukyi-app/olive-diagnosis
-    digest: sha256:95954d9afe4a1d9e01056d1d89936e489f24df2dfaf2a3cbaef97edff2394aa3
-  profileRevision: diagnosis-25
+    digest: sha256:2c0bf75baffdccebf50b3f7618e131b8bfc1916cc1879324ecd575e059ea0d92
+  profileRevision: diagnosis-27
   limits:
     programMs: 300000
     assignDeadlineMs: 420000
@@ -779,11 +779,11 @@ author:
   gitNotes: true
   image:
     repository: ghcr.io/ukyi-app/olive-author
-    digest: sha256:7b1c38bfee56dc3ef2303f39e695f30e600ef3fc2203090903253b18913184c9
+    digest: sha256:cc2e85532304030e7a46ad61c66c915dcc5d4364a3c12b00b34a04adea8a067c
   profileRevision: ""
   limits:
     assignDeadlineMs: 2700000
-    runTokens: 160000
+    runTokens: 400000
     stopTokens: ""
   fetch:
     resources:
@@ -857,7 +857,7 @@ reviewer:
   bodyTools: false
   image:
     repository: ghcr.io/ukyi-app/olive-reviewer
-    digest: sha256:453371dd6b55d1443a6c7bc24c0a50706071ad9e765dd8e1dcb5459e85571d96
+    digest: sha256:1010983f90638a7dc7dadea2de08c5114a1aef2455c9dd7723d40ac5d21cba82
   profileRevision: ""
   limits:
     assignDeadlineMs: 1500000
