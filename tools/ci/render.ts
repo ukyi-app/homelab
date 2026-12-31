@@ -205,10 +205,9 @@ export function pathAtRevision(tag: string, path: string, tmp: string): string {
   const hit = revCache.get(key);
   if (hit) return hit;
   if (!/^[a-z-]+-v\d+\.\d+\.\d+$/.test(tag)) throw new Error(`차트 태그 형식이 아니다: ${tag}`);
-  if (run(["git", "rev-parse", "--verify", "--quiet", `refs/tags/${tag}`]).code !== 0) {
-    const f = gitFetch(ROOT, "--depth=1", "--no-tags", "origin", `refs/tags/${tag}:refs/tags/${tag}`);
-    if (f.code !== 0) throw new Error(`태그 ${tag}가 없다: ${f.stderr.trim()}`);
-  }
+  const ref = `refs/tags/${tag}`;
+  const why = gitFetch(ROOT, ref, "--depth=1", "--no-tags", "origin", `${ref}:${ref}`);
+  if (why !== undefined) throw new Error(`태그 ${tag}가 없다: ${why}`);
   const dst = join(tmp, "rev", tag);
   mkdirSync(dst, { recursive: true });
   // tar는 바이너리라 문자열로 받지 않는다.
