@@ -1,0 +1,22 @@
+# 대조군: 리뷰 실행기를 새로 띄우고 격리 읽기 실행기를 내린다. 한쪽에만 있는 프로필은 견줄 짝이 없다.
+on: prod
+off:
+  prod: [reviewer, readerBodyTools]
+want: []
+before:
+  chart:
+    session:
+      profileRevision: session-a
+    diagnosis:
+      profileRevision: diagnosis-a
+after:
+  prod:
+    cluster:
+      olive:
+        reviewer: true
+        reader: false
+        readerAssign: false
+        accountSwitching: false
+        accountOrders:
+          isolated_reader: []
+        workerExecutors: [diagnosis]

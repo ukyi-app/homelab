@@ -1,0 +1,16 @@
+# 본체 도구의 인자 하나를 빼고 세션 판을 그대로 둔 PR.
+on: prod
+want: []
+warn:
+  - 'platform/root/values-prod.yaml: 다른데(body.command) 판이 그대로 "session-a"이다'
+before:
+  chart:
+    session:
+      profileRevision: session-a
+    diagnosis:
+      profileRevision: diagnosis-a
+after:
+  prod:
+    cluster:
+      olive:
+        forgetBodyTools: false
