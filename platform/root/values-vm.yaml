@@ -88,7 +88,7 @@ cluster:
   # extraAccounts·accountOrders·accountRecord·accountSwitching: values-prod.yaml 주석과 같다.
   # memoKeep·memoSearch·memoBodyTools·memoRecallBodyTools·knowledgeSearch·knowledgeBodyTools·rememberBodyTools·forgetBodyTools: values-prod.yaml 주석과 같다.
   # replyStartSend·replyStartBody: values-prod.yaml 주석과 같다.
-  # authorChangeNotesBody·authorChangeNotes: values-prod.yaml 주석과 같다.
+  # authorChangeNotesBody·authorChangeNotes·authorStopTokens·authorGitNotes: values-prod.yaml 주석과 같다.
   # test(values-prod.yaml 주석): 시험 값을 켤 수 있는 유일한 클러스터다. frontDoor는 jobs와 함께만 켠다
   #   (jobs 없이 켜면 감독이 91로 끝나 root 렌더가 먼저 멈춘다). 함정: 대역을 켠 장부를 나중에 실제 현관과 쓰지 않는다.
   # imageDigests·profileRevisions(values-prod.yaml 주석): 새 이미지를 운영보다 먼저 돌려 볼 때 digest와 그 판을 함께 채운다.
@@ -238,6 +238,8 @@ cluster:
     authorCardPaths: false
     authorChangeNotesBody: false
     authorChangeNotes: false
+    authorStopTokens: ""
+    authorGitNotes: true
     reviewer: true
     reviewerAssign: true
     reviewerRunTokens: 100000
