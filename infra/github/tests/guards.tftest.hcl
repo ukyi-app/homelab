@@ -20,6 +20,9 @@ variables {
   homelab_merge_app_id  = 1000002
   homelab_writer_app_id = 1000003
   renovate_app_id       = 1000004
+  # 저장소가 적어 둔 값과 상관없이 쓰기 App을 설치하기 전의 모습에서 본다. 연 뒤의 모습은 opened_ run이 목록을 넘겨 보고,
+  # 저장소가 실제로 적어 둔 값은 declared_private_writer_installed가 본다.
+  private_writer_installed = []
 }
 
 mock_provider "github" {}
@@ -82,7 +85,7 @@ override_data {
 
 override_data {
   target = data.github_rest_api.rulesets_private["olive-knowledge"]
-  values = { code = 200, body = "[{\"name\":\"private-main\"},{\"name\":\"bot-branches\"},{\"name\":\"writer-fence\"}]" }
+  values = { code = 200, body = "[{\"name\":\"private-main\"},{\"name\":\"writer-fence\"}]" }
 }
 
 override_data {
@@ -609,7 +612,7 @@ run "g3_waits_for_bot_branches_change" {
   }
   override_data {
     target = data.github_rest_api.rulesets_private["olive-knowledge"]
-    values = { code = 200, body = "[{\"name\":\"private-main\"},{\"name\":\"writer-fence\"}]" }
+    values = { code = 200, body = "[{\"name\":\"writer-fence\"}]" }
   }
 }
 
@@ -695,27 +698,27 @@ run "g3_private_writer_without_main" {
   command = plan
   override_data {
     target = data.github_rest_api.rulesets_private["olive-knowledge"]
-    values = { code = 200, body = "[{\"name\":\"bot-branches\"},{\"name\":\"writer-fence\"}]" }
+    values = { code = 200, body = "[{\"name\":\"writer-fence\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_private]
 }
 
-run "g3_private_writer_without_bot_branches" {
-  # E가 빠지면 쓰기 App이 아닌 신원도 bot/ 브랜치를 덮는다.
+run "g3_private_writer_has_bot_branches" {
+  # 쓰기 App을 설치한 목록에 없으면 bot-branches는 선언 밖 ruleset이다.
   command = plan
   override_data {
     target = data.github_rest_api.rulesets_private["olive-knowledge"]
-    values = { code = 200, body = "[{\"name\":\"private-main\"},{\"name\":\"writer-fence\"}]" }
+    values = { code = 200, body = "[{\"name\":\"private-main\"},{\"name\":\"bot-branches\"},{\"name\":\"writer-fence\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_private]
 }
 
 run "g3_private_writer_without_fence" {
-  # F가 빠지면 쓰기 App이 bot/ 밖의 브랜치를 쓴다.
+  # F가 빠지면 main 밖의 브랜치를 쓰기 권한이 있는 아무 신원이나 쓴다.
   command = plan
   override_data {
     target = data.github_rest_api.rulesets_private["olive-knowledge"]
-    values = { code = 200, body = "[{\"name\":\"private-main\"},{\"name\":\"bot-branches\"}]" }
+    values = { code = 200, body = "[{\"name\":\"private-main\"}]" }
   }
   expect_failures = [data.github_rest_api.rulesets_private]
 }
@@ -870,18 +873,8 @@ run "g4_private_main_no_bypass_field" {
   expect_failures = [data.github_rest_api.bypass_private_main]
 }
 
-run "g4_private_writer_bot_branches_other_app" {
-  # 다른 App도 bot/을 쓴다.
-  command = plan
-  override_data {
-    target = data.github_rest_api.bypass_bot_branches["olive-knowledge"]
-    values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":1000003,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"},{\"actor_id\":999,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
-  }
-  expect_failures = [data.github_rest_api.bypass_bot_branches]
-}
-
 run "g4_private_writer_fence_has_writer" {
-  # F를 지나가면 쓰기 App이 bot/ 밖의 브랜치를 쓴다.
+  # F를 지나가면 쓰기 App이 설치되는 순간 아무 브랜치나 쓴다.
   command = plan
   override_data {
     target = data.github_rest_api.bypass_writer_fence["olive-knowledge"]
@@ -1387,8 +1380,8 @@ run "bot_branches_shape" {
   # guard 4는 bypass만 본다. 대상과 규칙은 선언을 직접 확인한다. 끝의 `**`만 두면 bot/x/y가 빠진다(FNM_PATHNAME).
   command = plan
   assert {
-    condition     = jsonencode(sort(keys(github_repository_ruleset.bot_branches))) == jsonencode(["homelab", "homelab-smoke", "olive-knowledge"])
-    error_message = "bot-branches가 homelab·homelab-smoke·olive-knowledge에만 있는 것이 아니다."
+    condition     = jsonencode(sort(keys(github_repository_ruleset.bot_branches))) == jsonencode(["homelab", "homelab-smoke"])
+    error_message = "bot-branches가 homelab·homelab-smoke에만 있는 것이 아니다."
   }
   assert {
     condition     = alltrue([for r in github_repository_ruleset.bot_branches : r.name == "bot-branches" && r.target == "branch" && r.enforcement == "active"])
@@ -1469,8 +1462,8 @@ run "writer_fence_shape" {
     error_message = "writer-fence의 대상이 모든 브랜치가 아니다."
   }
   assert {
-    condition     = jsonencode(sort([for k, r in github_repository_ruleset.writer_fence : k if length(r.conditions[0].ref_name[0].exclude) == 0])) == jsonencode(["homelab-app-template", "homelab-bot", "homelab-bot-ops", "olive"])
-    error_message = "bot/까지 막는 저장소가 homelab-app-template·homelab-bot·homelab-bot-ops·olive 넷이 아니다."
+    condition     = jsonencode(sort([for k, r in github_repository_ruleset.writer_fence : k if length(r.conditions[0].ref_name[0].exclude) == 0])) == jsonencode(["homelab-app-template", "homelab-bot", "homelab-bot-ops", "olive", "olive-knowledge"])
+    error_message = "bot/까지 막는 저장소가 homelab-app-template·homelab-bot·homelab-bot-ops·olive·olive-knowledge 다섯이 아니다."
   }
   assert {
     condition     = alltrue([for r in github_repository_ruleset.writer_fence : contains([jsonencode([]), jsonencode(["refs/heads/bot/**", "refs/heads/bot/**/*"])], jsonencode(r.conditions[0].ref_name[0].exclude))])
@@ -1541,12 +1534,12 @@ run "writer_repos_allowlist" {
   # 시험에서 locals를 바꿀 수 없어, precondition이 쓰는 허용 목록 자체를 본다.
   command = plan
   assert {
-    condition     = length(setsubtract(["homelab", "homelab-smoke", "olive-knowledge"], local.writer_allowed_repos)) == 0
-    error_message = "homelab·homelab-smoke·olive-knowledge 중 E 허용 목록에 없는 것이 있다."
+    condition     = length(setsubtract(["homelab", "homelab-smoke"], local.writer_allowed_repos)) == 0
+    error_message = "homelab·homelab-smoke 중 E 허용 목록에 없는 것이 있다."
   }
   assert {
-    condition     = length(setintersection(local.writer_allowed_repos, ["homelab-app-template", "homelab-bot", "homelab-bot-ops", "olive"])) == 0
-    error_message = "writer가 쓰면 안 되는 저장소에 E를 둘 수 있다."
+    condition     = length(setintersection(local.writer_allowed_repos, ["homelab-app-template", "homelab-bot", "homelab-bot-ops", "olive", "olive-knowledge"])) == 0
+    error_message = "writer가 쓰면 안 되거나 아직 설치되지 않은 저장소에 E를 둘 수 있다."
   }
   assert {
     condition     = !contains(local.writer_allowed_repos, "homelab-typo")
@@ -1560,4 +1553,139 @@ run "writer_repos_allowlist" {
     condition     = !contains(local.app_repos, "homelab")
     error_message = "homelab을 app-repos.json에 넣어 우회하지 않는다."
   }
+}
+
+run "declared_private_writer_installed" {
+  # 저장소가 실제로 적어 둔 목록(null이면 default를 쓴다). 여는 PR은 variables.tf의 default와 이 기대를 함께 고친다.
+  command = plan
+  variables {
+    private_writer_installed = null
+  }
+  assert {
+    condition     = jsonencode(sort(var.private_writer_installed)) == jsonencode([])
+    error_message = "private_writer_installed의 default가 기대와 다르다. 쓰기 App을 설치한 뒤에만 이름을 더한다(런북 github.md 8절)."
+  }
+}
+
+run "opened_shape" {
+  # 쓰기 App을 설치하고 목록에 더한 PR의 plan. 바뀌는 것은 그 저장소의 E 만들기와 F가 bot/을 비우는 것뿐이다.
+  # guard 3의 응답은 아직 E가 없는 그대로다. apply 뒤로 미뤄지지 않으면 이 run이 실패한다.
+  command = plan
+  variables {
+    private_writer_installed = ["olive-knowledge"]
+  }
+  assert {
+    condition     = jsonencode(sort(keys(github_repository_ruleset.bot_branches))) == jsonencode(["homelab", "homelab-smoke", "olive-knowledge"])
+    error_message = "목록에 더한 저장소에 bot-branches가 생기지 않는다."
+  }
+  assert {
+    condition     = jsonencode(github_repository_ruleset.bot_branches["olive-knowledge"].conditions[0].ref_name[0].include) == jsonencode(["refs/heads/bot/**", "refs/heads/bot/**/*"]) && length(github_repository_ruleset.bot_branches["olive-knowledge"].conditions[0].ref_name[0].exclude) == 0
+    error_message = "연 저장소의 bot-branches 대상이 bot/**와 bot/**/* 둘이 아니다."
+  }
+  assert {
+    condition     = jsonencode([for a in github_repository_ruleset.bot_branches["olive-knowledge"].bypass_actors : "${a.actor_type}:${a.actor_id}:${a.bypass_mode}"]) == jsonencode(["Integration:1000003:always"])
+    error_message = "연 저장소의 bot-branches를 지나가는 신원이 ukyi-writer App 하나가 아니다."
+  }
+  assert {
+    condition     = jsonencode(github_repository_ruleset.writer_fence["olive-knowledge"].conditions[0].ref_name[0].exclude) == jsonencode(["refs/heads/bot/**", "refs/heads/bot/**/*"])
+    error_message = "연 저장소의 writer-fence가 bot/을 비우지 않는다. 쓰기 App이 쓸 브랜치가 없다."
+  }
+  assert {
+    condition     = jsonencode(sort([for k, r in github_repository_ruleset.writer_fence : k if length(r.conditions[0].ref_name[0].exclude) == 0])) == jsonencode(["homelab-app-template", "homelab-bot", "homelab-bot-ops", "olive"])
+    error_message = "한 저장소를 열 때 다른 저장소의 writer-fence도 바뀐다."
+  }
+  assert {
+    condition     = jsonencode([for a in github_repository_ruleset.writer_fence["olive-knowledge"].bypass_actors : "${a.actor_type}:${a.actor_id}:${a.bypass_mode}"]) == jsonencode(["RepositoryRole:5:always"])
+    error_message = "연 저장소의 writer-fence를 지나가는 신원이 관리자 하나가 아니다."
+  }
+  assert {
+    condition     = jsonencode(keys(github_repository_ruleset.private_main)) == jsonencode(["olive-knowledge"])
+    error_message = "연 저장소의 private-main이 사라졌다."
+  }
+}
+
+run "opened_guards_pass" {
+  # 연 뒤의 guard. 아래 opened_ run이 이 state를 이어 써 guard 3·4가 plan 때 평가된다.
+  command   = apply
+  state_key = "opened"
+  variables {
+    private_writer_installed = ["olive-knowledge"]
+  }
+  override_data {
+    target = data.github_rest_api.rulesets_private["olive-knowledge"]
+    values = { code = 200, body = "[{\"name\":\"private-main\"},{\"name\":\"bot-branches\"},{\"name\":\"writer-fence\"}]" }
+  }
+}
+
+run "opened_without_bot_branches" {
+  # E가 빠지면 F가 비운 bot/에 걸린 규칙이 없어 아무 쓰기 신원이나 그 브랜치를 덮는다.
+  command   = plan
+  state_key = "opened"
+  variables {
+    private_writer_installed = ["olive-knowledge"]
+  }
+  expect_failures = [data.github_rest_api.rulesets_private]
+}
+
+run "opened_without_fence" {
+  # F가 빠지면 쓰기 App이 bot/ 밖의 브랜치를 쓴다.
+  command   = plan
+  state_key = "opened"
+  variables {
+    private_writer_installed = ["olive-knowledge"]
+  }
+  override_data {
+    target = data.github_rest_api.rulesets_private["olive-knowledge"]
+    values = { code = 200, body = "[{\"name\":\"private-main\"},{\"name\":\"bot-branches\"}]" }
+  }
+  expect_failures = [data.github_rest_api.rulesets_private]
+}
+
+run "opened_without_main" {
+  command   = plan
+  state_key = "opened"
+  variables {
+    private_writer_installed = ["olive-knowledge"]
+  }
+  override_data {
+    target = data.github_rest_api.rulesets_private["olive-knowledge"]
+    values = { code = 200, body = "[{\"name\":\"bot-branches\"},{\"name\":\"writer-fence\"}]" }
+  }
+  expect_failures = [data.github_rest_api.rulesets_private]
+}
+
+run "opened_bot_branches_other_app" {
+  # 다른 App도 bot/을 쓴다.
+  command   = plan
+  state_key = "opened"
+  variables {
+    private_writer_installed = ["olive-knowledge"]
+  }
+  override_data {
+    target = data.github_rest_api.rulesets_private["olive-knowledge"]
+    values = { code = 200, body = "[{\"name\":\"private-main\"},{\"name\":\"bot-branches\"},{\"name\":\"writer-fence\"}]" }
+  }
+  override_data {
+    target = data.github_rest_api.bypass_bot_branches["olive-knowledge"]
+    values = { code = 200, body = "{\"bypass_actors\":[{\"actor_id\":1000003,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"},{\"actor_id\":999,\"actor_type\":\"Integration\",\"bypass_mode\":\"always\"}]}" }
+  }
+  expect_failures = [data.github_rest_api.bypass_bot_branches]
+}
+
+run "open_list_typo" {
+  # 오타면 진짜 저장소는 닫힌 채이고 없는 저장소에 E를 만들려 한다.
+  command = plan
+  variables {
+    private_writer_installed = ["olive-knowlege"]
+  }
+  expect_failures = [github_repository_ruleset.bot_branches]
+}
+
+run "open_list_blocked_repo" {
+  # 쓰면 안 되는 비공개 저장소는 이 목록으로 열리지 않는다.
+  command = plan
+  variables {
+    private_writer_installed = ["homelab-bot-ops"]
+  }
+  expect_failures = [github_repository_ruleset.bot_branches]
 }

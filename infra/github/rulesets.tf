@@ -331,7 +331,7 @@ resource "github_repository_ruleset" "private_main" {
 # 덮거나 지우지 못하게 삭제까지 막는다. 함정: repository rule은 병합 뒤 브랜치 자동 삭제도 막을 수 있어(GitHub 문서),
 # 병합된 bot/ 브랜치가 남으면 지우는 것도 writer 몫이다.
 # E는 writer를 bot/ 안에 가두지 않는다. 그것은 F가 한다. 이 bypass를 다른 ruleset에 복사하지 않는다(guard 4).
-# prevent_destroy를 두지 않는다. 설치를 거두면 인스턴스를 지워야 하고, 그 delete plan은 래퍼가 --allow-destroy 없이 멈춘다.
+# prevent_destroy를 두지 않는다. 목록에서 빼면 인스턴스를 지워야 하고, 그 delete plan은 래퍼가 --allow-destroy 없이 멈춘다.
 resource "github_repository_ruleset" "bot_branches" {
   for_each = local.writer_repos
 
@@ -364,7 +364,7 @@ resource "github_repository_ruleset" "bot_branches" {
     # 아예 돌지 않는다. 그래서 만들기 전에 plan에서 멈춘다.
     precondition {
       condition     = contains(local.writer_allowed_repos, each.key)
-      error_message = "writer_repos의 저장소가 homelab도 app-repos.json의 앱 저장소도 private_writer_repos도 아니거나 writer_blocked_repos에 있다. 오타이거나 writer가 쓰면 안 되는 저장소다. 설치 범위를 넓히려면 별도 승인(D-24)을 받는다."
+      error_message = "writer_repos(private_writer_installed 포함)의 저장소가 homelab도 app-repos.json의 앱 저장소도 private_writer_repos도 아니거나 writer_blocked_repos에 있다. 오타이거나 writer가 쓰면 안 되는 저장소다. 설치 범위를 넓히려면 별도 승인(D-24)을 받는다."
     }
   }
 }
@@ -405,6 +405,11 @@ resource "github_repository_ruleset" "writer_fence" {
     update   = true
     deletion = true
   }
+
+  # E가 만들어진 뒤에만 bot/을 비운다. 순서가 없으면 E가 422로 거절돼도 F는 바뀌어, bot/에 걸린 규칙이 없는 채로 남는다.
+  # 함정: private_writer_installed에서 이름을 빼는 apply는 E를 먼저 지우고 F를 닫아 그사이 bot/이 열린다. 되돌릴 때는 목록이 아니라
+  # App 설치에서 뺀다(런북 github.md 8절).
+  depends_on = [github_repository_ruleset.bot_branches]
 
   lifecycle {
     precondition {

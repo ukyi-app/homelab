@@ -186,7 +186,7 @@ data "github_rest_api" "rulesets_private" {
   lifecycle {
     postcondition {
       condition     = try(jsonencode(sort([for r in jsondecode(self.body) : r.name])) == jsonencode(local.private_ruleset_names[each.key]), false)
-      error_message = "guard 3: 비공개 저장소의 ruleset 이름 집합이 선언과 다르다(writer-fence, private_writer_repos는 private-main과 bot-branches도). 403이면 조직 요금제가 비공개 저장소의 ruleset을 받지 않는 것이다."
+      error_message = "guard 3: 비공개 저장소의 ruleset 이름 집합이 선언과 다르다(writer-fence, private_writer_repos는 private-main도, 그중 private_writer_installed에 있는 저장소는 bot-branches도). 403이면 조직 요금제가 비공개 저장소의 ruleset을 받지 않는 것이다."
     }
   }
 }
