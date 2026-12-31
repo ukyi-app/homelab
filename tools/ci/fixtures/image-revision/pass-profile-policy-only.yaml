@@ -1,0 +1,13 @@
+# 대조군: 정책 판만 올린다. 세션 실행기는 그것을 프로필 판과 따로 견준다.
+on: prod
+want: []
+before:
+  chart:
+    session:
+      profileRevision: session-a
+    diagnosis:
+      profileRevision: diagnosis-a
+after:
+  chart:
+    policy:
+      revision: policy-b
