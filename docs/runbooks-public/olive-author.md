@@ -204,7 +204,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 리뷰 실행기 하나가 두 일을 한다. **자체 리뷰**는 작성이 만든 변경을 보고, **공개 PR 리뷰**는 공개 PR의 두 커밋을 받아 본다. 둘은 따로 켜고 끈다. 값은 모두 `platform/root/values-<클러스터>.yaml` 의 `cluster.olive` 아래에 있다.
 
-- **실행기:** `reviewer`. 공개 PR 리뷰까지 받으려면 `pullReview` 도 켠다. `pullReview` 를 바꾸면 실행기 파드가 다시 떠서 도는 리뷰가 끊긴다. 배정을 이미 켠 뒤에 바꿀 때는 4.2로 도는 리뷰가 없는 것부터 본다. **이미 떠 있는 리뷰 실행기의 `pullReview` 를 바꾸는 PR은 진단의 판도 3.7절 켜기의 2번, 3번처럼 올린다.** 두 클러스터의 감독과 작업자 실행기가 모두 다시 뜬다. 빠뜨리면 CI는 경고만 한다.
+- **실행기:** `reviewer`. 공개 PR 리뷰까지 받으려면 `pullReview` 도 켠다. `pullReview` 를 바꾸면 실행기 파드가 다시 떠서 도는 리뷰가 끊긴다. 배정을 이미 켠 뒤에 바꿀 때는 4.2로 도는 리뷰가 없는 것부터 본다. **이미 떠 있는 리뷰 실행기의 `pullReview` 를 바꾸는 PR은 진단의 판도 3.7절 켜기의 2번, 3번처럼 올린다.** 공용 판을 따르는 클러스터의 떠 있는 감독과 작업자 실행기가 모두 다시 뜬다. 빠뜨리면 CI는 경고만 한다.
 - **감독의 배정:** 자체 리뷰는 `reviewerAssign` 과 `reviewerRunTokens`, 공개 PR 리뷰는 `pullReviewAssign` 과 `pullReviewRunTokens`.
 - **본체의 도구:** 자체 리뷰와 초안 PR은 `reviewerBodyTools` (인자 `publish`), 공개 PR 리뷰는 `pullReviewBodyTools` (인자 `pull-review`).
 
@@ -348,8 +348,8 @@ logs="$(kubectl -n olive-control logs deploy/supervisor -c supervisor)"; grep -w
 **켜기:**
 
 1. **이미지:** 떠 있는 작성 이미지를 지은 olive 커밋에서 `git grep -hoE 'OLIVE_AUTHOR_(STOP_TOKENS|GIT_NOTES)' <커밋> -- src | sort -u` 를 부른다. **켤 값의 이름이 나와야 한다.** 나오지 않으면 이미지부터 올린다(2.1).
-2. **값과 판 [PR]:** 켤 값과 함께 `platform/olive/values.yaml` 의 `diagnosis.profileRevision` 을 쓴 적 없는 새 이름으로 올리고, `platform/root/values-vm.yaml` 의 `roleProfiles.isolated_reader.revision` 을 같은 이름으로 맞춘다. 뒤의 것을 빠뜨리면 렌더가 멈춘다. **앞의 것을 빠뜨리면 CI는 경고만 하고 막지 않는다.** 그러면 새 값은 듣지만, 앞 값으로 접수된 시작이 다시 오면 새 실행기가 받는다.
-3. **병합 직전:** **판은 클러스터들이 함께 쓴다. 한 클러스터만 켜도 두 클러스터의 감독과 작업자 실행기가 모두 다시 뜬다.** 세션은 그대로다. 클러스터마다 [직전 확인](#감독을-다시-띄우기-직전에)을 한다.
+2. **값과 판 [PR]:** 켤 값과 함께 `platform/olive/values.yaml` 의 `diagnosis.profileRevision` 을 쓴 적 없는 새 이름으로 올리고, `platform/root/values-vm.yaml` 의 `roleProfiles.isolated_reader.revision` 을 같은 이름으로 맞춘다. 뒤의 것을 빠뜨리면 렌더가 멈춘다. **시험 클러스터가 진단 판을 따로 쓰는 동안(`profileRevisions.diagnosis` 가 비지 않음)에는 맞출 판이 공용 판이 아니다.** 그 파일의 `roleProfiles` 주석을 따르고, 시험 클러스터의 값도 켜면 따로 쓰는 판도 새 이름으로 올린다. **공용 판을 빠뜨리면 CI는 경고만 하고 막지 않는다.** 그러면 새 값은 듣지만, 앞 값으로 접수된 시작이 다시 오면 새 실행기가 받는다.
+3. **병합 직전:** **판은 클러스터들이 함께 쓴다. 한 클러스터만 켜도 공용 판을 따르는 클러스터의 떠 있는 감독과 작업자 실행기가 모두 다시 뜬다.** 세션은 그대로다. 다시 뜨는 클러스터마다 [직전 확인](#감독을-다시-띄우기-직전에)을 한다.
 
 **바로 볼 것:** 배포가 끝나고, 켠 값의 이름과 글이 둘째 명령에 나온다.
 
