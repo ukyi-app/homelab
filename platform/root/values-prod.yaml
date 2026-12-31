@@ -297,7 +297,7 @@ cluster:
     frontInputVersion: 2
     frontForget: false
     frontReread: false
-    frontBaseLookup: false
+    frontBaseLookup: true
     frontPublication: false
     frontApproval: false
     frontPullLookup: false
@@ -317,10 +317,10 @@ cluster:
     ledgerCopyBucket: homelab-olive-ledger
     observationRelay: true
     diagnosis: true
-    author: false
+    author: true
     authorBodyTools: false
     authorCardPaths: false
-    reviewer: false
+    reviewer: true
     reviewerAssign: false
     reviewerRunTokens: ""
     reviewerBodyTools: false
