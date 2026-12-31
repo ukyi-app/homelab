@@ -21,13 +21,14 @@ export function checkGitFetch(): Violation[] {
     const calls: string[][] = [];
     const waits: number[] = [];
     const heldWaits: number[] = [];
+    const arrive = () => void git("tag", "a");
     const fetch = gitFetcher({
-      exec: (cmd) => answer(calls.push(cmd), () => void git("tag", "a")),
+      exec: (cmd) => answer(calls.push(cmd), arrive),
       wait: (ms) => void (waits.push(ms), HAS_FLOCK && run(["flock", "-n", lock, "true"]).code !== 0 && heldWaits.push(ms)),
     });
     // 상한이 자물쇠 바깥에 있으면 다른 단계를 기다린 시간까지 센다.
     const command = (tag: string) => [...(HAS_FLOCK ? ["flock", lock] : []), ...(HAS_TIMEOUT ? ["timeout", "-k", "5", "20"] : []), "git", "fetch", "origin", tag];
-    return { ask: (tag: string) => fetch(dir, `refs/tags/${tag}`, "origin", tag), command, calls, waits, heldWaits };
+    return { ask: (tag: string) => fetch(dir, `refs/tags/${tag}`, "origin", tag), arrive, command, calls, waits, heldWaits };
   };
   const from = (first: number) => (n: number, arrive: () => void) => (n < first ? down(n) : (arrive(), { code: 0, stdout: "", stderr: "" }));
 
@@ -37,6 +38,7 @@ export function checkGitFetch(): Violation[] {
     ["두 번 끊기고 셋째에 받음", from(3), undefined, 3, [2000, 4000]],
     ["끝까지 끊김", down, "끊김 4\n4번 시도했다(마지막 종료 코드 128)", 4, [2000, 4000, 8000]],
     ["끝까지 끊겼지만 다른 단계가 받아 둠", (n, arrive) => (n === 4 && arrive(), down(n)), undefined, 4, [2000, 4000, 8000]],
+    ["0으로 끝났지만 태그가 없음", () => ({ code: 0, stdout: "", stderr: "" }), "4번 시도했다(마지막 종료 코드 0)", 4, []],
     ["상한에 끊김", () => ({ code: 124, stdout: "", stderr: "" }), "4번 시도했다(마지막 종료 코드 124, 20초 안에 끝나지 않아 끊었다)", 4, [2000, 4000, 8000]],
   ];
   for (const [name, answer, want, times, waits] of cases) {
@@ -52,6 +54,8 @@ export function checkGitFetch(): Violation[] {
   const first = again.ask("a");
   same("같은 것을 다시 물음", again.ask("a"), first);
   same("다른 것을 물음", again.ask("b"), "끊김 5\n1번 시도했다(마지막 종료 코드 128)");
+  again.arrive();
+  same("실패한 뒤 다른 단계가 받아 둠", again.ask("a"), undefined);
   same("실패 뒤에 띄운 인자", again.calls, [...Array(4).fill(again.command("a")), again.command("b")]);
   same("실패 뒤에 기다린 시간", again.waits, [2000, 4000, 8000]);
 
