@@ -323,7 +323,7 @@ cluster:
     observationRelay: true
     diagnosis: true
     author: true
-    authorBodyTools: true
+    authorBodyTools: false
     authorCardPaths: false
     authorChangeNotesBody: false
     authorChangeNotes: false
