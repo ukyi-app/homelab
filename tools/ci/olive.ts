@@ -5691,7 +5691,7 @@ const AUTHOR_EGRESS_IP = "10.43.0.36";
 const AUTHOR_EGRESS_LABELS = { "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": "author-egress" };
 // model은 역할 프로그램이 부르는 모델이다(ukyi-app/olive src/author/model.ts AUTHOR_MODEL). 중계의 허용 목록이 다르면 모든 실행이 403이다.
 // 여기는 렌더가 이 글자와 같은지만 본다. 이미지가 부르는 모델과 같은지는 ci 단계 olive models가 이미지를 바꾼 실행에서 본다.
-const AUTHOR_RELAY: ModelRelay = { id: "author", ns: AUTHOR_RELAY_NS, name: AUTHOR_RELAY_NAME, ip: "10.43.0.37", store: "infisical-olive-author-relay", secret: "author-relay-credential", key: "CLAUDE_CODE_OAUTH_TOKEN", lane: "task", model: "claude-opus-5-6" };
+const AUTHOR_RELAY: ModelRelay = { id: "author", ns: AUTHOR_RELAY_NS, name: AUTHOR_RELAY_NAME, ip: "10.43.0.37", store: "infisical-olive-author-relay", secret: "author-relay-credential", key: "CLAUDE_CODE_OAUTH_TOKEN", lane: "task", model: "claude-opus-5-5" };
 // 이 판의 내장 샌드박스가 대리의 필터와 노드 프로필 안에서 도는 것을 쟀다. 다시 잰 뒤에만 고친다.
 const AUTHOR_SEAL_MEASURED = "2.1.358";
 const AUTHOR_PROFILE = {
