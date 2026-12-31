@@ -199,6 +199,25 @@ export function toolVersion(name: string): string {
   throw new Error(`.tool-versions에 ${name} 버전이 없다`);
 }
 
+// 주소 하나를 받는다. 없음(absent에 적은 상태)은 undefined, 받지 못함은 예외다. 섞으면 장애가 "없다"로 읽힌다.
+// 시간 상한과 재시도는 짧은 끊김용이다. absent가 아닌 실패는 모두 다시 부른다.
+export type Fetch = (url: string, opts?: { headers?: Record<string, string>; absent?: number[] }) => Promise<Uint8Array | undefined>;
+export const fetchBytes: Fetch = async (url, { headers, absent = [404] } = {}) => {
+  let last = "";
+  for (let i = 0; i < 5; i++) {
+    if (i > 0) await Bun.sleep(1000 * 2 ** i);
+    try {
+      const res = await fetch(url, { headers, signal: AbortSignal.timeout(60_000) });
+      if (absent.includes(res.status)) return undefined;
+      if (res.ok) return new Uint8Array(await res.arrayBuffer());
+      last = `HTTP ${res.status}`;
+    } catch (e) {
+      last = (e as Error).message;
+    }
+  }
+  throw new Error(`받지 못했다: ${url}: ${last}`);
+};
+
 // GitHub Actions에서는 접힌 그룹으로, 로컬에서는 제목 줄로 보인다.
 const inActions = process.env.GITHUB_ACTIONS === "true";
 export function group(title: string): void {

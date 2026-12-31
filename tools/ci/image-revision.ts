@@ -6,8 +6,8 @@ import { dirname, join } from "node:path";
 import { type Env, ROOT, type Violation, baseCommit, fakeGit, gitFiles, parseAll, readText, tempDir, treeAt, warnLine } from "./lib";
 import { helmTemplate, loadValues, mergeValues } from "./render";
 
-const CHART_VALUES = "platform/olive/values.yaml";
-const ROOT_CHART = "platform/root";
+export const CHART_VALUES = "platform/olive/values.yaml";
+export const ROOT_CHART = "platform/root";
 
 // 함께 바뀌어야 하는 차트 값의 짝. revision은 그 이미지가 실제로 쓰는 판이고, 그 값으로는 판이 정해지지 않으면 undefined다. reads는 revision이 읽는 칸이다.
 type Revision = { path: string; value: string };
@@ -55,10 +55,10 @@ function switchedRevision(v: Values, id: string): Revision | undefined {
 // 재전송뿐이라 막지 않는다. 여기 없는 클러스터는 실패다. 운영과 새 클러스터를 여기에 더하지 않는다.
 const WARN_ONLY = [`${ROOT_CHART}/values-vm.yaml`];
 
-type Values = Record<string, unknown>;
+export type Values = Record<string, unknown>;
 
-const at = (v: unknown, path: string): unknown => path.split(".").reduce<any>((o, k) => o?.[k], v);
-const text = (v: unknown): string => (typeof v === "string" ? v : "");
+export const at = (v: unknown, path: string): unknown => path.split(".").reduce<any>((o, k) => o?.[k], v);
+export const text = (v: unknown): string => (typeof v === "string" ? v : "");
 
 // 트리 하나에서 올리브 차트가 받는 값. 키는 값이 정해진 파일이다: 차트의 공용 값과, 클러스터마다 root가 넘긴 값을 그 위에 얹은 것.
 // 덮어쓰는 칸의 이름을 여기 옮겨 적지 않고 root를 렌더해 읽는다. root가 덮는 값이 늘어도 따라간다. 올리브를 켜지 않은 클러스터는 없다.
@@ -75,18 +75,24 @@ function oliveValues(root: string): Map<string, Values> {
   return out;
 }
 
-// root의 작업 트리를 기준 커밋과 견준다. 기준을 얻지 못하면 통과가 아니라 위반이다. WARN_ONLY의 것은 돌려주지 않고 경고로 낸다.
-export function checkImageRevisions(root: string = ROOT, env: Env = process.env): Violation[] {
-  const noBase = (reason: string): Violation[] => [{ rule: "image-revision-base", where: "git", message: `견줄 기준 커밋을 얻지 못해 이미지와 판을 대조하지 못했다: ${reason}` }];
+// 기준 커밋(before)과 root의 작업 트리(after)의 값. 기준을 얻지 못한 것은 호출자가 위반으로 낸다.
+export function oliveValuesSince(root: string, env: Env): { ok: true; commit: string; before: Map<string, Values>; after: Map<string, Values> } | { ok: false; reason: string } {
   const base = baseCommit(root, env);
-  if (!base.ok) return noBase(base.reason);
+  if (!base.ok) return base;
   let before: Map<string, Values>;
   try {
     before = oliveValues(treeAt(root, base.commit, [ROOT_CHART, CHART_VALUES]));
   } catch (e) {
-    return noBase(`${base.commit}의 값을 읽지 못했다: ${(e as Error).message}`);
+    return { ok: false, reason: `${base.commit}의 값을 읽지 못했다: ${(e as Error).message}` };
   }
-  const after = oliveValues(root);
+  return { ok: true, commit: base.commit, before, after: oliveValues(root) };
+}
+
+// root의 작업 트리를 기준 커밋과 견준다. 기준을 얻지 못하면 통과가 아니라 위반이다. WARN_ONLY의 것은 돌려주지 않고 경고로 낸다.
+export function checkImageRevisions(root: string = ROOT, env: Env = process.env): Violation[] {
+  const base = oliveValuesSince(root, env);
+  if (!base.ok) return [{ rule: "image-revision-base", where: "git", message: `견줄 기준 커밋을 얻지 못해 이미지와 판을 대조하지 못했다: ${base.reason}` }];
+  const { before, after } = base;
   const out: Violation[] = [];
   for (const p of PAIRS) {
     // 칸의 자리가 옮겨지면 두 값이 모두 없음으로 읽혀 늘 통과한다.
