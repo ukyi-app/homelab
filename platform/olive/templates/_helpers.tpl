@@ -1269,6 +1269,33 @@ true
 {{- end }}
 
 {{/*
+본체 init의 인자 change-notes(values.yaml author.changeNotesBody). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독 템플릿도 부르는 까닭은 olive.author.bodyTools와 같다.
+본체는 author나 publish 없이 받으면 81로 끝난다. publish는 author.bodyTools 위에만 켜지므로(olive.reviewer.bodyTools) 그 값 하나만 본다. 감독의 값(author.changeNotes)이 꺼진
+것은 멈추지 않는다. 켤 때는 본체가 먼저, 끌 때는 감독이 먼저라 가운데 단계가 그 모양이다.
+*/}}
+{{- define "olive.author.changeNotesBody" -}}
+{{- if .Values.author.changeNotesBody -}}
+{{- if not .Values.author.bodyTools -}}
+{{- fail "author.changeNotesBody needs author.bodyTools (the body init exits 81 on change-notes without author or publish). Turn author.changeNotes and author.changeNotesBody off together with it" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+감독의 고친 내용 env(values.yaml author.changeNotes). 받는 값: root. 끔이면 빈 결과다. 본체가 이 칸을 모르면 설명을 받고도 받지 못했다고 답하므로 본체의 값이 꺼져 있으면 멈춘다.
+*/}}
+{{- define "olive.author.changeNotesEnv" -}}
+{{- if .Values.author.changeNotes -}}
+{{- if not .Values.author.changeNotesBody -}}
+{{- fail "author.changeNotes needs author.changeNotesBody (a body without it says that it did not get the notes it was given). Turn author.changeNotes off together with it" -}}
+{{- end -}}
+- name: OLIVE_CHANGE_NOTES
+  value: "on"
+{{- end -}}
+{{- end }}
+
+{{/*
 스위치 하나로 켜는 실행기 한 줄. 받는 값: root, id(values의 칸 이름), role. targets.yaml에 있으면 그 줄, 없으면 <id>-target.yaml의 줄이다. 하나가 아니면 렌더를 멈춘다.
 */}}
 {{- define "olive.switchedTarget" -}}

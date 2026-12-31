@@ -218,6 +218,25 @@ digest와 판의 꼴은 값을 받는 차트의 values.schema.json이 본다. */
 {{- if and $authorBodyTools (not (and $author $session)) }}
 {{- fail (printf "cluster.olive.authorBodyTools는 cluster.olive.author·session이 모두 true일 때만 켠다(지금 %v, %v). 본체만 켜면 변경을 맡길 수 있다고 말하고 늘 거절당한다" $author $session) }}
 {{- end }}
+{{- /* 고친 내용을 답에 넣기. templates/olive.yaml이 참·거짓으로만 읽어 bool만 받는다.
+  - 본체(authorChangeNotesBody)는 authorBodyTools가 켜져 있을 때만 켠다. 본체 init은 author나 publish 없이 그 인자를 받으면 81로 끝난다. publish를 주는 reviewerBodyTools는
+    authorBodyTools에 기대므로 따로 보지 않는다.
+  - 감독(authorChangeNotes)은 본체가 켜져 있을 때만 켠다. 본체만 켠 것은 받는다. 켤 때는 본체가, 끌 때는 감독이 먼저다.
+  - reviewerBodyTools의 검사보다 앞에 둔다. authorBodyTools만 끈 급한 PR이 함께 끌 값을 한 번에 듣는다. */}}
+{{- $authorChangeNotesBody := dig "olive" "authorChangeNotesBody" false $cluster }}
+{{- if not (kindIs "bool" $authorChangeNotesBody) }}
+{{- fail (printf "cluster.olive.authorChangeNotesBody는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $authorChangeNotesBody (kindOf $authorChangeNotesBody)) }}
+{{- end }}
+{{- $authorChangeNotes := dig "olive" "authorChangeNotes" false $cluster }}
+{{- if not (kindIs "bool" $authorChangeNotes) }}
+{{- fail (printf "cluster.olive.authorChangeNotes는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $authorChangeNotes (kindOf $authorChangeNotes)) }}
+{{- end }}
+{{- if and $authorChangeNotesBody (not $authorBodyTools) }}
+{{- fail "cluster.olive.authorChangeNotesBody는 cluster.olive.authorBodyTools가 true일 때만 켠다. 꺼져 있으면 본체가 81로 끝나 세션이 서지 않는다. authorBodyTools를 끄려면 authorChangeNotesBody, authorChangeNotes, reviewerBodyTools도 함께 끄고 세션 판을 올린다" }}
+{{- end }}
+{{- if and $authorChangeNotes (not $authorChangeNotesBody) }}
+{{- fail "cluster.olive.authorChangeNotes는 cluster.olive.authorChangeNotesBody가 true일 때만 켠다. 감독만 켜면 본체가 설명을 받고도 받지 못했다고 답한다. authorChangeNotesBody를 끄려면 authorChangeNotes도 함께 끈다" }}
+{{- end }}
 {{- $reviewer := dig "olive" "reviewer" false $cluster }}
 {{- if not (kindIs "bool" $reviewer) }}
 {{- fail (printf "cluster.olive.reviewer는 true 또는 false다(지금 %v, %s). 따옴표를 붙이면 문자열 \"false\"도 켬으로 읽힌다" $reviewer (kindOf $reviewer)) }}
