@@ -15,7 +15,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ROOT, type Violation, tempDir, toolVersion } from "./lib";
+import { ROOT, type Violation, fetchBytes, tempDir, toolVersion } from "./lib";
 
 // 묶음 안의 경로는 이 주소 아래의 경로다.
 export const UPSTREAM = "https://raw.githubusercontent.com/";
@@ -83,19 +83,8 @@ export function unpack(index: UpstreamIndex, bundle: Uint8Array): { files: Upstr
 
 // 없음(404)은 undefined, 받지 못함은 예외다. 섞으면 장애 때 있는 스키마를 없다고 보고 다음 자리의 것을 담는다.
 export async function download(path: string): Promise<string | undefined> {
-  let last = "";
-  for (let i = 0; i < 5; i++) {
-    if (i > 0) await Bun.sleep(1000 * 2 ** i);
-    try {
-      const res = await fetch(`${UPSTREAM}${path}`, { signal: AbortSignal.timeout(60_000) });
-      if (res.status === 404) return undefined;
-      if (res.ok) return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await res.arrayBuffer());
-      last = `HTTP ${res.status}`;
-    } catch (e) {
-      last = (e as Error).message;
-    }
-  }
-  throw new Error(`받지 못했다: ${path}: ${last}`);
+  const body = await fetchBytes(`${UPSTREAM}${path}`);
+  return body && new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body);
 }
 
 let loaded: UpstreamFiles | undefined;

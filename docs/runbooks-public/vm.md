@@ -189,9 +189,11 @@ curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$w/base.img" "$url"
 echo "${sha}  $w/base.img" | sha256sum -c --quiet -
 # 비밀번호는 화면·argv·파일에 두지 않는다. 해시(SHA-512 crypt)만 seed로 간다
 # 이 bash의 stdin은 스크립트 자체라 터미널에서 읽는다
-read -rs -p 'VM 콘솔·sudo 비밀번호: ' pw1 </dev/tty; echo
-read -rs -p '한 번 더: ' pw2 </dev/tty; echo
-[ -n "$pw1" ] && [ "$pw1" = "$pw2" ] || { echo "비었거나 둘이 다르다"; exit 1; }
+# 함정: Enter에서 끝나는 입력은 여러 줄로 붙은 값을 나눠 읽고 남은 줄이 셸에 찍힌다. Ctrl+D까지 한 번에 읽고 줄바꿈이 남으면 거절한다
+read -rs -d $'\004' -p 'VM 콘솔·sudo 비밀번호(넣고 Enter, Ctrl+D): ' pw1 </dev/tty || true; echo
+case "$pw1" in ''|*[[:cntrl:]]*) echo "비었거나, 여러 줄이거나, 지우기 같은 제어 글자가 섞였다"; exit 1;; esac
+read -rs -d $'\004' -p '한 번 더(넣고 Enter, Ctrl+D): ' pw2 </dev/tty || true; echo
+[ "$pw1" = "$pw2" ] || { echo "둘이 다르다"; exit 1; }
 PW_HASH="$(printf '%s' "$pw1" | openssl passwd -6 -stdin)"; unset pw1 pw2
 SSH_PUB="$(head -n 1 "$pub")"
 # 첫 부팅의 노드 DNS. 운영과 같은 공용 DNS다(0절: DHCP가 주는 192.168.122.1은 servicelb DNAT로 막힌다)
@@ -359,7 +361,7 @@ EOF
 
 ## 2. VM 안 호스트 단계
 
-`vmssh`로 들어가 VM 안에서 [bootstrap.md](bootstrap.md) 0.0(패키지, 작업 사본, main 일치)을 하고 1절을 `<이름>` = `vm`으로 한다. 순서는 1절과 같은 preflight → host-config → after → egress → sandbox-profiles → task-state-volume → tls-monitor → watchdog → k3s → bulk-ssd → front-raw → verify다. 1절이 기준이고, 1절의 순서가 바뀌면 이 블록도 같은 PR에서 고친다.
+`vmssh`로 들어가 VM 안에서 [bootstrap.md](bootstrap.md) 0.0(패키지, 작업 사본, main 일치)을 하고 1절을 `<이름>` = `vm`으로 한다. 순서는 1절과 같은 preflight → host-config → after → egress → sandbox-profiles → task-state-volume → tls-monitor → disk-monitor → watchdog → k3s → bulk-ssd → front-raw → verify다. 1절이 기준이고, 1절의 순서가 바뀌면 이 블록도 같은 PR에서 고친다.
 
 **먼저 원장 디스크를 ext4로 만든다(VM 안, VM을 만든 뒤 한 번).** `--bulk-ssd`는 포맷하지 않으므로 사슬 앞에 한다. 대상은 1.3이 만든 빈 가상 디스크 하나다. **루트 디스크를 고르지 않는다.** 장치 이름(`/dev/vdb`)은 순서로 바뀔 수 있어 쓰지 않고 1.4의 시리얼로 찾는다. 블록은 그 장치가 루트 디스크가 아니고 어디에도 마운트돼 있지 않으며, 20 GiB이고 파티션·파일시스템 서명이 없을 때만 포맷한다. 포맷 직전에 `lsblk` 표에서 대상 줄(SERIAL `homelab-vm-bulk`, 20G, FSTYPE 빈 칸, 마운트 없음)을 눈으로 확인하고 Enter를 누른다. 다른 줄이면 Ctrl+C로 멈춘다.
 
@@ -397,6 +399,7 @@ host/preflight.sh --cluster vm --before \
   && sudo host/install.sh --cluster vm --sandbox-profiles \
   && sudo host/install.sh --cluster vm --task-state-volume \
   && sudo host/install.sh --cluster vm --tls-monitor \
+  && sudo host/install.sh --cluster vm --disk-monitor \
   && sudo host/install.sh --cluster vm --watchdog \
   && sudo host/install.sh --cluster vm --k3s \
   && sudo host/install.sh --cluster vm --bulk-ssd \
@@ -439,7 +442,7 @@ echo "원문 폴더 대조 통과: 주 ${primary}(루트 디스크), 사본 ${co
 EOF
 ```
 
-- **원문 폴더는 지금 봇 파드에 붙지 않는다.** root가 PV·PVC·봇 env ConfigMap(`front-raw-env`)은 만들지만, 봇 Deployment에 붙이는 것은 실제 현관을 켜는 PR(O08 F4d)부터다(`platform/root/templates/_helpers.tpl` `homelab.frontRawOn`). 그 PR 전에 위 대조가 통과해 있어야 한다. 폴더가 없으면 봇 파드가 마운트(ContainerCreating)에서 멈춘다.
+- **원문 폴더는 `cluster.olive.frontDoor`가 `true`인 클러스터에서만 봇 파드에 붙는다**(`platform/root/templates/_helpers.tpl` `homelab.frontRawOn`). 꺼져 있으면 root가 PV·PVC·봇 env ConfigMap(`front-raw-env`)만 만든다. 켜는 PR 전에 위 대조가 통과해 있어야 한다. 폴더가 없으면 봇 파드가 마운트(ContainerCreating)에서 멈춘다.
 - **만료 원문을 지우는 봇 밖 정리 작업은 bot-slot의 CronJob `front-raw-purge`다**(`platform/bot-slot/templates/front-raw-purge.yaml`). `platform/root/values-vm.yaml`의 `cluster.frontRaw.purgeImage`(정리 진입점이 든 봇 main 빌드 digest, 사람 PR로만)가 있을 때만 생긴다. 매시 17분 봇 이미지의 고정 명령 `node dist/src/front-raw-purge-main.js`가 두 폴더를 열어 만료 원문을 지우고 기록 `front_raw_purge_job` 한 줄을 남긴다. 만료 판정·하한·폴더 잠금은 봇과 같은 보관소 모듈이 한다. 떠 있는 봇이 두 폴더 잠금을 쥐고 있으면 아무것도 열지 않고 `skipped`(종료 0)로 끝나고, 그때는 봇이 1시간마다 정리한다. `purgeImage`가 빈 동안에는 물리 삭제가 보관소를 연 봇의 1시간 정리뿐이라, 봇이 멈춰 있거나 보관소를 열지 못한 동안 만료 파일이 디스크에 남는다(읽기는 만료 정각부터 봇이 막는다). 경보는 `HomelabBotFrontRawPurgeStale`(마지막 성공이 3시간 넘음)과 `HomelabBotFrontRawPurgeFailed`(마지막 실행 실패, 다음 성공에 풀림)다(`platform/observability/stack/vmalert/rules/bot.yaml` front-raw 그룹). VM을 3시간 넘게 꺼 두었다 켜면 놓친 실행은 건너뛰어(`startingDeadlineSeconds` 600초) 고장이 없어도 다음 매시 17분 성공까지 `HomelabBotFrontRawPurgeStale`가 울 수 있고, 그 성공에 풀린다.
 - **한계: 정리 작업도 원문을 읽을 수 있다.** 폴더 0700·파일 0600은 다른 uid만 막는다. 정리 작업은 봇과 같은 uid 65532로 돌아야 파일을 지울 수 있고, 같은 uid는 내용도 읽는다. 그래서 집행 자리는 파일 권한이 아니라 정리 컨테이너의 고정 명령(만료 머리 읽기 + unlink + 디렉터리 fsync)이고, 원장 볼륨·봇 자격·DB 접근을 주지 않는 것이다. CI(`tools/ci/volume.ts` checkFrontRaw)는 정리 CronJob 렌더를 허용 목록으로 본다: 컨테이너 하나의 고정 command(args 없음)·봇 이미지 digest, 파드·컨테이너에 둘 수 있는 키(lifecycle·probe·env·workingDir·initContainers처럼 목록 밖 키는 걸린다), 볼륨·마운트는 원문 PVC 둘뿐(configMap 덧씌우기·원장 PVC·Secret 볼륨 없음), envFrom은 `front-raw-env` 하나(prefix 없음), 서비스 계정 토큰·Service env 없음, fsGroup 없음, uid 65532·읽기 전용 루트·권한 상승 없음, 봇 selector 라벨 없음, Job 기한, env와 두 마운트 경로의 짝. 이미지 안의 코드는 CI가 보지 않는다. 그 digest를 바꾸는 사람 PR이 본다. **한계: DB·인터넷으로 가는 네트워크 경로는 막지 못한다.** 공유 차트 정책이 봇 ns의 모든 파드에 DNS·Postgres·인터넷 443 egress를 열고, NetworkPolicy는 허용의 합집합이라 정리 파드만 뺄 수 없다. 정리 파드에 자격이 없고 고정 명령이 연결을 만들지 않는 것으로 묶는다.
 - **원문 폴더를 끄거나 VM을 지울 때** PV·PVC는 `Prune=false,Delete=false`라 Argo CD가 지우지 않는다. 안의 원문은 VM 디스크와 함께 사라진다(6절). VM을 남긴 채 끄면 사람이 두 폴더의 원문을 지운다.
@@ -578,6 +581,45 @@ EOF
   4. **두 파드 사이 폴더 잠금 실측**(실제 현관을 켠 뒤). 봇 파드가 원문 볼륨을 붙이고 Ready가 된 뒤 2분 넘게 기다려(봇 접수대가 보관소를 연다) 2단계를 다시 돌린다. 기대는 `"outcome":"skipped"`, `"reason":"in_use"`다. 봇 파드와 정리 파드는 마운트 네임스페이스가 달라도 같은 노드·같은 디렉터리라 flock이 서로를 막아야 한다. 여기서 `completed`가 나오면 잠금이 파드 사이에 통하지 않는 것이다. 바로 `purgeImage`를 비운다(두 프로세스가 같은 폴더를 함께 열면 보관소가 하한과 쓰는 중인 임시 파일을 지켜 주지 못한다).
   5. **지표 이름 실측.** 경보 식의 kube-state-metrics CronJob 지표는 운영에 CronJob이 없어 상류 문서(v2.21.0)로만 맞췄다. 호스트에서 `kubectl -n observability port-forward svc/vmsingle 8428:8428`을 띄운 채 `curl -fsS 'http://127.0.0.1:8428/api/v1/query' --data-urlencode 'query=kube_cronjob_status_last_successful_time{cronjob="front-raw-purge"}'`와 `query=kube_job_owner{owner_name="front-raw-purge"}`가 `namespace`·`cronjob`(Job은 `job_name`·`owner_kind`) 라벨로 나오는지 본다. 없으면 두 경보가 조용하다.
   6. **되돌릴 때 순서.** 봇을 두 폴더 잠금 이전 digest로 되돌릴 때는 `purgeImage` 줄을 먼저 비우는 PR을 내고, CronJob이 prune된 것(`kubectl -n app-homelab-bot get cronjob front-raw-purge`가 NotFound)을 본 뒤 봇을 되돌린다. 정리 작업만 끌 때도 같은 줄을 비운다. PV·PVC·원문은 남는다(`Prune=false,Delete=false`).
+
+### 5.1 주 폴더를 잃은 날 한 바퀴 (현관 원문, sudo)
+
+**[restore.md](restore.md) 5.1 A의 차례가 실제로 되는지 시험 클러스터에서 한 번 본다. 아직 해 본 적이 없다.** 주 폴더는 지우지 않고 옆으로 옮긴다. [사람 sudo]는 VM 안(`vmssh`, 작업 사본의 저장소 루트)에서 관리자가 친다. 정리 작업이 도는 매시 17분 앞뒤 5분은 피한다.
+
+1. **말 하나를 보낸다 [쓰기].** 시험 대화 채널에 보내고 올리브의 답을 받는다. 6번까지 그 채널에 다른 말을 보내지 않는다.
+2. **봇을 멈춘다 [쓰기].** restore.md 5.1 A의 1~2번을 한다. PR은 `values-vm.yaml`의 `cluster.restore.suspendedApps: [homelab-bot]` 하나다.
+3. **주 폴더를 옆으로 옮긴다 [사람 sudo] [쓰기].**
+
+   ```bash
+   sudo bash -euo pipefail <<'EOF'
+   . host/clusters/vm.env
+   [ ! -e "$FRONT_RAW_HOST_DIR.moved" ] || { echo "멈춤: 앞서 옮긴 폴더가 남아 있다" >&2; exit 1; }
+   mv -T -- "$FRONT_RAW_HOST_DIR" "$FRONT_RAW_HOST_DIR.moved"
+   echo "옮김: $FRONT_RAW_HOST_DIR.moved"
+   EOF
+   ```
+
+4. **되살린다.** restore.md 5.1 A의 3~6번을 `vm`으로 한다. 볼 것은 복사 블록의 "대조 어긋남 0개"와 `front_raw_ready`의 `"ready":true`다.
+5. **같은 채널에 새 말 하나를 보낸다 [쓰기].** 1번에서 120시간 안이어야 한다(`frontHistory`가 앞말을 붙이는 범위).
+6. **앞말이 붙었는지 본다 [읽기].** 마지막 줄이 `"result":"attached"`이고 `"pairs"`가 1 이상이면 통과다. 새 말보다 앞선 원문은 모두 복사로 돌아온 것이다. 0이거나 줄이 없으면 실패로 적고 7번을 하지 않는다.
+
+   ```bash
+   ( set -euo pipefail
+     export KUBECONFIG=~/.kube/homelab-vm.yaml
+     host/verify.sh --cluster vm --identity
+     logs="$(kubectl -n app-homelab-bot logs deploy/homelab-bot)"
+     grep -F '"event":"front_history"' <<<"$logs" | tail -n 3 )
+   ```
+
+7. **옮긴 폴더를 지운다(파괴 명령, 사람) [사람 sudo].** 원문이 들어 있고 봇은 이 폴더를 정리하지 않는다. 남겨 두면 168시간이 지나도 원문이 남는다.
+
+   ```bash
+   sudo rm -rf -- /var/lib/homelab-bot/front-raw.moved
+   ```
+
+- **그만두고 되돌릴 때:** 봇이 멈춰 있는 동안(4번의 재개 PR 전)만 한다. 새로 생긴 주 폴더가 있으면 `front-raw.new`로 옮기고, `front-raw.moved`를 `front-raw`로 되돌린 뒤 `suspendedApps`를 비우는 PR을 병합한다. `front-raw.new`도 7번처럼 사람이 지운다. 봇을 다시 켠 뒤에는 되돌리지 않는다. 그 뒤에 받은 말이 옛 폴더에는 없다. 봇을 멈추고 restore.md 5.1 A의 4번을 다시 돌린다.
+- **새 주 폴더를 만든 뒤(restore.md 5.1 A의 3번)에는 멈춘 채 두어도 된다.** 그 전에는 정리 작업도 폴더를 붙이지 못해 사본의 만료된 원문이 지워지지 않는다. 멈춘 동안 봇만 답하지 않고, 만료된 원문은 정리 작업(`front-raw-purge`)이 `front-raw`와 사본에서 지운다. 옮긴 폴더는 지우지 않는다.
+- **한계:** 두 디스크가 같은 호스트 디스크의 파일이라 진짜 디스크 고장은 아니다. 앞말은 파일이 있는지만 보므로 내용이 같은지는 복사 블록의 대조가 받친다. DB까지 되돌리는 B는 이 바퀴로 보지 않는다.
 
 ## 6. 지우기 (호스트, sudo)
 

@@ -7,7 +7,7 @@ infisical:
 # ukyi-app/olive main 빌드(app-build)가 GHCR에 올린 digest만 쓰고 사람 PR로만 바꾼다. 실행기는 모델 자격을 받으므로
 # apps/의 digest 자동 병합 경로에 넣지 않는다(설계 C.4.4·C.4.7, platform/sandbox worker.image와 같은 이유).
 # 빈 값이면 렌더가 실패한다(templates/_helpers.tpl olive.image). 켠 클러스터가 함께 쓰는 값이다.
-# 시험 클러스터만 digest를 덮을 수 있고(root의 cluster.olive.imageDigests, session.body.image.digest와 짝), 운영은 늘 이 값이다.
+# 시험 클러스터만 이 digest와 session.body·diagnosis의 digest와 판을 덮을 수 있고(root의 cluster.olive.imageDigests·profileRevisions), 운영은 늘 이 값이다.
 # 이미지 계약(ukyi-app/olive README "이미지 계약"): 비root uid·gid 65532, 루트 파일시스템 읽기 전용 전제, 듣는 포트를 이미지에
 # 적지 않음, 역할을 고르지 않으면 64·아직 구현되지 않은 역할은 69로 끝남. 루트가 읽기 전용이라 쓰기는 컨테이너마다 붙인 볼륨에만
 # 한다: 감독은 /tmp와 장부 PVC, 감독 init(result-dir)은 장부 PVC 뿌리(결과 폴더 준비), 실행기 제어는 /tmp·소켓 폴더(agent-link)·저장소 PVC,
@@ -15,7 +15,7 @@ infisical:
 # 작업자 실행기의 init(olive-init)도 이 이미지다. 이 이미지에 든 대리(/opt/olive/olive-agent)를 역할 컨테이너에 놓는다(D-103).
 image:
   repository: ghcr.io/ukyi-app/olive
-  digest: sha256:d2dbdb8113b93f76e9f25465226af0dc06fa859c10cc42c6edeea3305e740f2b
+  digest: sha256:0043b9808419d0f03b707afcc3ddd6f557d381b062515c4bec575919d9768cfe
 
 # 작업자 실행기 역할 컨테이너의 이미지(D-103 역할별 이미지). 키는 v1 역할 이름(targets.yaml role)이다. 대상 id가 아니다.
 # 출처(누가 빌드하고 서명을 어떻게 확인하는지)는 정하지 않았다. 빈 값이면 렌더가 실패한다(templates/_helpers.tpl olive.roleImage).
@@ -134,6 +134,31 @@ supervisor:
     name: claude-olive
     key: CLAUDE_CODE_OAUTH_TOKEN
     revision: ""
+  # 고정 계정 말고 감독에 더 붙이는 구독 계정. 비면 아래 값이 모두 렌더에 나타나지 않는다. 클러스터마다 토큰이 달라 root가 values-<클러스터>.yaml
+  # cluster.olive.extraAccounts·accountOrders·accountRecord·accountSwitching에서 넘긴다. 여기에 값을 넣지 않는다(까닭은 위 revision과 같다).
+  # 더하고 떼는 차례는 docs/runbooks-public/olive-prod.md 11절이다.
+  # extraAccounts: [{ name, revision, enabled }]. 계정마다 Infisical /bot-accounts/<name>/CLAUDE_CODE_OAUTH_TOKEN을 옮기는 ExternalSecret 하나와 감독 컨테이너의
+  #   볼륨 하나가 생긴다. enabled는 생략하면 true이고, false면 자격은 붙은 채 등록에서만 꺼진다(떼기의 앞 단계).
+  #   개수의 상한(values.schema.json)은 고정 계정까지 여덟이다(ukyi-app/olive src/supervisor/accounts/registry.ts ACCOUNT_REGISTRY_LIMITS).
+  #   별칭이 토큰처럼 보이면 렌더가 멈춘다(values.schema.json의 maskedAlias).
+  #   함정: Infisical에 값이 없으면 그 ExternalSecret이 Degraded라 olive Application 전체가 wave 1에서 멈춘다. 비밀을 먼저 넣는다.
+  # accountOrders: 역할마다 계정을 쓰는 차례(별칭 목록). 계정을 더하면 orchestrator(본체)와 diagnosis는 꼭 적고, orchestrator에는 고정 계정이 있어야 한다.
+  #   isolated_reader에는 그 역할의 중계가 쥔 계정(reader.relay.account) 하나만 적는다. 읽기의 모델 호출은 중계의 토큰으로 나가, 다른 계정을 적으면
+  #   실행 줄의 계정이 실제로 쓴 계정과 다르다.
+  #   accountSwitching이 false면 이 차례는 관리 명령의 목록에 보이기만 하고, 본체와 배정은 위 고정 계정으로 돈다.
+  # accountRecord: 모델의 실패와 회복을 계정 상태로 장부에 적는다(감독 env OLIVE_ACCOUNT_RECORD). 계정을 더하지 않아도 켤 수 있다.
+  # accountSwitching: 진단의 배정과 본체의 새 세션이 위 차례와 장부의 계정 상태로 고른 계정을 쓴다(감독 env OLIVE_ACCOUNT_SWITCHING). 도는 세션과 진단은 그대로다.
+  #   accountRecord가 꺼졌거나, extraAccounts가 비었거나, 고정 계정이 orchestrator의 맨 앞이 아니거나, diagnosis에(reader.assign을 켰으면
+  #   isolated_reader에도) 켜진 계정이 없으면 렌더가 멈춘다. diagnosis는 진단을 껐어도 본다.
+  #   함정: 감독은 추가 과금(usage credits)이 켜진 구독을 가려내지 못한다. 넘어간 계정이 한도 뒤에도 돈을 내며 돌 수 있어, orchestrator의 계정 모두에서
+  #   꺼진 것을 사람이 먼저 본다. 이미지가 이 env를 읽는지도 렌더는 모른다. 켜고 끄는 차례는 docs/runbooks-public/olive-prod.md 11.4다.
+  extraAccounts: []
+  accountOrders:
+    orchestrator: []
+    diagnosis: []
+    isolated_reader: []
+  accountRecord: false
+  accountSwitching: false
   # 실행기 등록표(D-63·D-70). key: Infisical /olive/supervisor 아래 문서의 키 이름. environment: 그 문서의 environment와 같아야 하는
   # 클러스터 이름(env OLIVE_ENVIRONMENT). 둘 다 비면 렌더가 실패한다. 키 이름은 EXECUTOR_REGISTRY다(D-131). environment는 클러스터마다 달라
   # 여기는 빈 자리이고 root가 values-<클러스터>.yaml cluster.olive.registryEnvironment에서 넘긴다. 시험 값은 ci/enabled.yaml과 tools/ci/olive.ts RENDER_FILL의 가짜다.
@@ -293,6 +318,77 @@ executors:
       storageClassName: local-retain
       size: 256Mi
       mountPath: /var/lib/olive-executor
+  # 코드 작성 실행기(아래 author). 줄은 author.enabled일 때만 렌더된다.
+  #   role: 상한까지 찬 저장소에서 역할 컨테이너의 메모리 최고값이 468~646MiB였다(볼륨을 메모리로 센 값, ukyi-app/olive src/author/author.md의 실행).
+  #     긴 대화와 큰 시험 명령은 재지 않아, 같은 일을 하는 platform/sandbox 작업 레인의 2Gi를 따른다 [가정]. 제어와 합쳐 CPU 2개·2304Mi라
+  #     도는 작업 하나의 몫(S-09: CPU 2개·메모리 4GB) 안이다. 넘으면 OOM으로 그 실행만 실패한다.
+  #   store: 실행기가 보고를 보낼 때까지 드는 자리다. 변경 묶음은 실행마다 1MiB까지라 다른 실행기와 같다. 묶음을 오래 두는 곳은 감독의 결과 폴더
+  #     (supervisor.ledger의 볼륨)이고, 감독은 거기에 묶음을 64MiB까지 둔다.
+  author:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        cpu: 100m
+        memory: 256Mi
+    role:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 128Mi
+        limits:
+          cpu: 1900m
+          memory: 2Gi
+    init:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 500m
+          memory: 256Mi
+    tls:
+      secretName: ""
+      mountPath: /run/olive/tls
+    store:
+      storageClassName: local-retain
+      size: 256Mi
+      mountPath: /var/lib/olive-executor
+  # 자체 리뷰 실행기(아래 reviewer). 줄은 reviewer.enabled일 때만 렌더된다.
+  #   role: 역할 프로그램과 Claude Code의 상주 메모리 합이 최고 392MiB였다(ukyi-app/olive src/reviewer/role.md, 하한 768MiB). /tmp도 이 상한에 들고 컨테이너
+  #     전체는 재지 않아 1Gi를 준다 [가정]. 넘으면 OOM으로 그 실행만 실패한다.
+  reviewer:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        cpu: 100m
+        memory: 256Mi
+    role:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 64Mi
+        limits:
+          cpu: 900m
+          memory: 1Gi
+    init:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 500m
+          memory: 256Mi
+    tls:
+      secretName: ""
+      mountPath: /run/olive/tls
+    store:
+      storageClassName: local-retain
+      size: 256Mi
+      mountPath: /var/lib/olive-executor
 
 # 실제 현관(O08, D-202): 봇(현관)이 감독에 붙는 v2 연결의 차트 쪽 재료. live가 true면 이 차트가 감독 env 넷·v2 키 볼륨과 함께
 # 봇 ns(namespace)에 현관 leaf 인증서(Certificate olive-front-door)·승인 규칙, 봇이 envFrom으로 읽을 ConfigMap olive-link-env,
@@ -309,12 +405,32 @@ executors:
 #   namespace: 현관(봇) 네임스페이스. 현관 인증서 URI(spiffe://olive.internal/ns/<ns>/front-door)와 감독 env OLIVE_FRONTDOOR_NAMESPACE가 이 값이다.
 #   signingPublicKeyPem: 현관 v2 서명 공개 키(PEM). 감독이 현관 봉투를 검증하는 기준이고 감독 ns의 olive-trust에 들어간다. 짝 개인 키는
 #     Infisical /olive/front-door/EFFECT_SIGNING_KEY다(봇 ns 하나만 쓰는 store, templates/front-door.yaml).
-#   history·historyReplies·alertThreads: 봇 스위치. 켠 것만 olive-link-env에 FRONT_HISTORY·FRONT_HISTORY_REPLIES·ALERT_THREADS로 나간다.
+#   history·historyReplies·alertThreads·inputVersion·forget·reread·baseLookup·publication·approval·pullLookup·review·knowledgeLookup·remember: 봇 스위치. 켠 것만 olive-link-env에
+#     FRONT_HISTORY·FRONT_HISTORY_REPLIES·ALERT_THREADS·FRONT_INPUT_VERSION·FRONT_FORGET·FRONT_REREAD·FRONT_BASE_LOOKUP·FRONT_PUBLICATION·
+#     FRONT_APPROVAL·FRONT_PULL_LOOKUP·FRONT_REVIEW·FRONT_KNOWLEDGE_LOOKUP·FRONT_REMEMBER로 나간다. inputVersion은 2가 켬이고 1이 끔이다.
 #     history: 새 입력에 같은 대화의 앞말을 붙인다. historyReplies: 올리브의 답도 붙인다(history와 함께만).
 #     alertThreads: post면 경보마다 이름을 실은 글과 스레드를 만든다. 봇은 모르는 값이면 기동을 거절하므로 off·post만 받는다.
-#     기본은 모두 끔이고 root가 클러스터 값(cluster.olive.frontHistory·frontHistoryReplies·alertThreads)이 켬일 때만 넘긴다.
+#     inputVersion: 봇이 새로 저장하는 입력의 판. 2면 봇이 붙인 기록(경보, 앞말)을 관리자의 인용과 다른 칸에 담는다. 봇은 1·2 밖이면 기동을 거절한다.
+#     forget: 관리자가 답장으로 고른 말과 그 사본이 붙은 말을 잊고 원문을 지운다. 지운 원문은 되돌릴 수 없다. 켜기 전 조건은 docs/runbooks-public/olive-prod.md 9.1절에 있다.
+#     reread: 관리자가 지난 말에 답장으로 "이 대화 다시 봐 줘"라고 하면 봇이 Discord에서 그 대화를 다시 읽어 올리브에 넘긴다. history·forget과 함께만 켠다.
+#       켜기 전 조건은 docs/runbooks-public/olive-prod.md 9.3절에 있다.
+#     baseLookup: 감독이 묻는 저장소 기준(기본 브랜치의 끝 커밋)에 답한다. 작성은 이 답이 있어야 시작한다.
+#     publication: 올리브의 변경 후보로 초안 PR을 만든다. approval: 보호 파일이 든 후보에 확인 카드를 띄운다(publication이 꺼져 있으면 카드도 없다).
+#     pullLookup: 감독이 묻는 PR의 지금 커밋에 답한다. review: 감독이 낸 PR 리뷰를 리뷰 App으로 단다.
+#       켜기 전 조건은 docs/runbooks-public/olive-author.md 1.2절과 3.1절에 있다.
+#     knowledgeLookup: 감독이 묻는 지식 글(관리자가 비공개 지식 저장소의 main에 병합한 글)에 답한다. 켜고 끄는 차례는 docs/runbooks-public/olive-prod.md 12.3절에 있다.
+#     knowledgeRepositoryId: 그 저장소의 GitHub 숫자 ID(따옴표 없는 양의 정수). 저장소의 이름은 봇의 코드에 있고, 같은 이름을 이어받은 다른 저장소를 읽지 않으려고 번호를 견준다.
+#       knowledgeLookup을 켤 때만 FRONT_KNOWLEDGE_REPOSITORY_ID로 나간다. 비면 봇이 기동을 거절하므로 켠 렌더가 멈춘다. 조회를 끈 채 적어 두는 것은 받는다.
+#     remember: 관리자가 "기억해 둬: 문장"이라고 하면 그 문장을 지식 저장소의 PR 하나로 올린다. 병합은 관리자가 한다. knowledge.search가 꺼져 있으면 렌더가 멈춘다: 병합한 글을 올리브가
+#       읽지 못해 "병합하면 알아요"라는 봇의 답이 거짓이 된다. 켜고 끄는 차례는 docs/runbooks-public/olive-prod.md 12.4절에 있다.
+#     함정: publication과 remember는 봇 앱에 쓰기 App 키 둘이 있어야 켠다. 아니면 봇이 기동을 거절해 모든 답이 멈춘다. 옛 변경 기능의 CHANGE_PR_ENABLED는 켤 필요가 없다.
+#       review는 리뷰 App 키 둘이 있어야 켠다. 둘 다 없으면 봇은 뜨지만 받은 리뷰를 달지 않고, 하나만 없으면 기동을 거절한다. knowledgeLookup은 그 키 둘이 하나라도 없으면
+#       기동을 거절한다. 이 짝들은 CI(tools/ci/olive.ts FRONT_SWITCH_APP_ENV)가 본다.
+#     기본은 모두 끔이고 root가 클러스터 값(cluster.olive.frontHistory·frontHistoryReplies·alertThreads·frontInputVersion·frontForget·frontReread·frontBaseLookup·frontPublication·
+#     frontApproval·frontPullLookup·frontReview·frontKnowledgeLookup·frontRemember)이 켬일 때만 넘긴다. 번호는 cluster.olive.frontKnowledgeRepositoryId다.
 #     함정: 켜거나 꺼도 봇 파드는 저절로 다시 뜨지 않는다. ConfigMap이 동기화된 뒤 봇 파드를 다시 띄워야 새 값을 읽는다.
 #     함정: 스위치를 모르는 봇 이미지는 이 키를 조용히 무시한다. 스위치가 든 봇 이미지를 먼저 배포한다.
+#     함정: 켤 때는 올리브 이미지가 먼저이고, 끌 때는 스위치가 먼저다. 순서는 docs/runbooks-public/olive-prod.md 9절에 있다.
 frontDoor:
   live: false
   namespace: ""
@@ -322,6 +438,17 @@ frontDoor:
   history: false
   historyReplies: false
   alertThreads: "off"
+  inputVersion: 1
+  forget: false
+  reread: false
+  baseLookup: false
+  publication: false
+  approval: false
+  pullLookup: false
+  review: false
+  knowledgeLookup: false
+  knowledgeRepositoryId: ""
+  remember: false
 
 # 세션 파드 전용 출구 프록시(D-251·D-263, templates/session-egress.yaml). ns olive-egress에 Envoy 하나·Service·ConfigMap·NetworkPolicy를 낸다.
 # 꼴은 platform/sandbox의 egress 프록시(CONNECT 이름과 터널 안 TLS SNI를 둘 다 허용 목록과 맞춤)와 같다. 이미지·Envoy 설정·인터넷 443 블록이
@@ -371,11 +498,12 @@ sessionEgress:
 #   body.image: 본체 이미지(D-256, ukyi-app/olive images/body/Containerfile). 관리 설정은 그 이미지 안의 /etc/claude-code에 있다.
 #     ukyi-app/olive main 빌드의 body job이 GHCR ghcr.io/ukyi-app/olive-body에 올린 digest만 쓰고 사람 PR로만 바꾼다(image와 같은 이유).
 #     olive 이미지(image.digest)와 다른 olive 커밋의 빌드여도 되지만, 세션 실행기(제어)와 본체 init·MCP 연결기(본체)가 코드 상수로 나눠 가진
-#     약속(중계 폴더 경로, 자격·도구 소켓, 도구 이름·봉투·오류 이름, init 인자 넷, 이미지 안 경로)이 두 커밋에서 같아야 한다(ukyi-app/olive
+#     약속(중계 폴더 경로, 자격·도구 소켓, 도구 이름·봉투·오류 이름, 턴 보고, init 인자, 이미지 안 경로)이 두 커밋에서 같아야 한다(ukyi-app/olive
 #     README "본체 이미지"). 하나라도 다르면 두 digest를 같은 커밋의 빌드로 함께 바꾼다. CI는 이 맞물림을 보지 못하므로 digest를 바꾸는 PR이 대조한다.
 #     경로·소켓 이름의 원천은 ukyi-app/olive src/session/relay-layout.ts, 도구 이름·봉투·오류 이름의 원천은 src/session/tool-wire.ts다.
 #     함정: 그 자리에 ConfigMap 등을 붙이면 이미지의 관리 설정이 가려진다. CI가 /etc/claude-code 마운트를 거절한다.
-#   body.initPath: 본체 PID 1(본체 init 실행 파일)의 이미지 안 절대 경로. 인자 넷(중계 폴더, 본체 폴더, Claude 실행 파일, 제어 uid)은 차트가 붙인다.
+#   body.initPath: 본체 PID 1(본체 init 실행 파일)의 이미지 안 절대 경로. 인자 넷(중계 폴더, 본체 폴더, Claude 실행 파일, 제어 uid)과
+#     다섯째(author.bodyTools)는 차트가 붙인다.
 #     기본값은 ukyi-app/olive README "본체 init의 자리"의 경로다. 이미지의 계약이라 클러스터마다 다르지 않고, 짝인 body.image.digest가 비어 있는
 #     동안에는 렌더가 멈춘다. digest를 넣는 PR이 그 이미지의 README와 이 값을 대조한다. 비우면 켠 렌더가 멈춘다(olive.session.validate).
 #   bodyPort: 제어 env OLIVE_SESSION_BODY("on"·"off"만, 따옴표 필수: 따옴표 없는 off는 YAML에서 false가 되어 스키마가 거절한다).
@@ -400,7 +528,7 @@ sessionEgress:
 # CI(olive-session-pod)가 OLIVE_TARGETS의 세션 줄 수를 그 값과 대조한다(켬이면 정확히 하나, 끔이면 0).
 session:
   enabled: false
-  profileRevision: session-8
+  profileRevision: session-72
   bodyPort: "off"
   supervisorTarget: false
   resources:
@@ -444,7 +572,7 @@ session:
   body:
     image:
       repository: ghcr.io/ukyi-app/olive-body
-      digest: sha256:5a442a68d844927666cd7347edbfbd71e14bae52e384295e3e07f3012b564210
+      digest: sha256:71d3169c0182fc611457ae7fa9c7a0b3891cdc6b73eb36020c2c3f8e85b3f25d
     initPath: /opt/olive/olive-body-init
     resources:
       requests:
@@ -552,8 +680,8 @@ diagnosis:
   enabled: false
   image:
     repository: ghcr.io/ukyi-app/olive-diagnosis
-    digest: sha256:671e0a1c39a389790b4d75e169920010f6b2e80c7fd1f2e5285375b7e8027b98
-  profileRevision: diagnosis-3
+    digest: sha256:2c0bf75baffdccebf50b3f7618e131b8bfc1916cc1879324ecd575e059ea0d92
+  profileRevision: diagnosis-27
   limits:
     programMs: 300000
     assignDeadlineMs: 420000
@@ -588,6 +716,303 @@ diagnosis:
     releasePort: 3129
     allowedDomains:
       - api.anthropic.com
+
+# 코드 작성 실행기(targets.yaml의 author, 역할 code_author, ns olive-author). 켜면 그 실행기와 전용 출구 프록시(ns olive-author-egress), 모델 중계(ns
+# olive-author-relay)가 한꺼번에 렌더되고, 끄면 하나도 렌더되지 않는다. workerExecutors는 이 실행기를 켜지 못한다.
+#   enabled: 기본 false. root는 클러스터 값 cluster.olive.author가 true일 때만 true를 넘긴다(platform/root/templates/olive.yaml).
+#     여기를 true로 바꾸면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts olive-author)가 기본값 false를 본다.
+#     켜고 끄는 차례와 단계마다 볼 것은 docs/runbooks-public/olive-author.md에 있다. 진행 중 대화가 끊긴다(감독이나 세션 파드가 다시 뜬다).
+#     함정(등록표의 차례): 감독은 등록표를 뜰 때 한 번만 읽고, OLIVE_TARGETS에 없는 대상의 행이 하나라도 있으면 "active": false여도 등록표 전체를
+#       거절하고 93으로 끝난다(unknown_target). 켤 때는 이 값이 먼저이고 행이 나중, 끌 때는 행이 먼저다.
+#     함정: 이 스위치 하나가 실행기와 감독의 OLIVE_AUTHOR_*를 함께 켜고 끈다. 시작한 작성이 남은 채 끄면 그 실행의 끝을 확인하지 못해 진단도
+#       배정되지 않고, 관리자가 자리를 풀어야 한다.
+#   image: ukyi-app/olive images/author/Containerfile의 빌드. digest가 비면 켠 렌더가 멈춘다. 사람 PR로만 바꾼다(위 image와 같은 이유).
+#   bodyTools: 본체에게 변경을 맡기는 도구와 지시를 준다(본체 init의 다섯째 인자 author). 기본 false. root는 클러스터 값
+#     cluster.olive.authorBodyTools가 true일 때만 true를 넘긴다. enabled나 session.enabled가 꺼져 있으면 렌더가 멈춘다.
+#     함정: 실행기가 등록되기 전에 켜면 본체가 변경을 맡길 수 있다고 말하고 늘 거절당한다. 다섯째 인자를 모르는 본체 이미지는 81로 끝난다.
+#   cardPaths: 봇이 확인 카드로 물을 보호 파일을 고친 변경도 감독이 현관까지 낸다(감독 env OLIVE_CARD_PATHS, 어느 파일인지는 ukyi-app/olive README "보호 파일과 확인 카드").
+#     기본 false이고, 끄면 감독은 보호 파일을 고친 변경을 모두 거절한다. 여기를 켜면 올리브를 켠 모든 클러스터에 걸리므로 CI(tools/ci/olive.ts cardPathsTests)가 기본값을 본다.
+#     root는 클러스터 값 cluster.olive.authorCardPaths가 true일 때만 true를 넘긴다. reviewer.assign이나 frontDoor.approval이 꺼져 있으면 렌더가 멈춘다
+#     (templates/_helpers.tpl olive.author.cardPathsEnv). frontDoor.publication이 꺼진 것은 멈추지 않지만 그때는 카드도 PR도 없다.
+#     함정: 켠 감독은 작성의 부탁마다 칸을 하나 더 싣는다. 그 칸을 모르는 작성 실행기는 보호 파일과 상관없는 부탁까지 모두 request_invalid로 끝내고, 리뷰 실행기만 모르면
+#       리뷰가 그렇게 끝나 PR이 나가지 않는다. 두 이미지를 먼저 올린다. 이미지가 그 칸을 아는지는 렌더도 CI도 보지 않는다.
+#     함정: 꺼도 이미 낸 후보는 거두지 않는다. 켜고 끄는 차례는 docs/runbooks-public/olive-author.md 3.5절과 4.1.2절에 있다.
+#   changeNotesBody: 통과한 변경의 답에 바뀐 파일의 이름과 작성 모델의 설명을 쓰는 지시를 본체에게 준다(본체 init의 맨 끝 인자 change-notes. 도구는 늘지 않는다). 기본 false.
+#     root는 클러스터 값 cluster.olive.authorChangeNotesBody가 true일 때만 true를 넘긴다. bodyTools가 꺼져 있으면 렌더가 멈춘다. 켜고 끌 때 session.profileRevision도 올린다.
+#     함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다. 본체 이미지를 되돌리기 전에 이 값부터 끈다.
+#   changeNotes: 감독이 그 이름과 설명을 본체의 답에 싣는다(감독 env OLIVE_CHANGE_NOTES). 기본 false. root는 클러스터 값 cluster.olive.authorChangeNotes가 true일 때만 true를 넘긴다.
+#     bodyTools가 켜져 있는데 changeNotesBody가 꺼져 있으면 렌더가 멈춘다: 본체가 설명을 받고도 받지 못했다고 답한다. bodyTools가 꺼져 있으면 받는다: 그것을 급히 끄는 PR이 감독을 다시 띄우지 않게 한다.
+#     changeNotesBody만 켠 것도 받는다. 켜고 끄는 차례의 가운데 단계다.
+#     두 값의 기본값은 CI(tools/ci/olive.ts changeNotesTests)가 본다. 이 인자와 env를 읽는 이미지인지는 CI가 보지 않는다. 켜고 끄는 차례는 docs/runbooks-public/olive-author.md 3.6절에 있다.
+#   gitNotes: Claude Code가 스스로 붙이는 git 안내와 커밋 표시 안내를 작성 모델에게 그대로 준다. 기본 true이고, 이때 역할 프로필에 아무것도 더하지 않는다. false면 프로필의 env에
+#     OLIVE_AUTHOR_GIT_NOTES "off"를 더해 두 안내를 뺀다. root는 클러스터 값 cluster.olive.authorGitNotes가 false일 때만 false를 넘긴다. limits.stopTokens와 서로 기대지 않는다.
+#   limits: 작성 실행 한 번의 한도. assignDeadlineMs와 runTokens는 감독만 env OLIVE_AUTHOR_*로 받고(templates/_helpers.tpl olive.author.supervisorEnv) 비면 켠 렌더가 멈춘다.
+#     stopTokens는 작성 프로그램만 받고 비워 둘 수 있다.
+#     assignDeadlineMs: 배정부터 실행의 기한까지(밀리초). 넘기면 실행기가 결과를 버린다. 작성 프로그램의 단계 상한을 더한 2400000보다 커야 하고
+#       아니면 멈춘다. 작업자 자리가 하나라 이 시간까지 진단도 기다린다.
+#     runTokens: 실행 하나의 토큰 예산. 관리자가 정한다. 감독은 장부에 적고 관리자 입력 하나의 예산 합 한도에 더한다. 함정: 도는 실행을 멈추는 값이
+#       아니다. 멈추는 값은 stopTokens다.
+#     stopTokens: 도는 실행을 멈추는 토큰 수. 관리자가 정한다. 빈 값이면 토큰 수로는 멈추지 않는다. 적으면 역할 프로필의 env에 OLIVE_AUTHOR_STOP_TOKENS로 나간다(templates/_helpers.tpl
+#       olive.author.profile). root는 클러스터 값 cluster.olive.authorStopTokens가 비지 않을 때만 넘긴다. runTokens보다 크면 렌더가 멈춘다: 장부에 적은 예산보다 더 쓰는 실행이 생겨 예산의 합이 틀린다.
+#       함정: 이 env를 모르는 작성 이미지는 말없이 지나쳐 멈추지 않는다. 이미지가 읽는지는 렌더도 CI도 보지 않는다. gitNotes도 같다.
+#       함정: 멈춘 실행이 고치던 것은 남지 않는다. 켜고 끄는 차례는 docs/runbooks-public/olive-author.md 3.7절에 있다.
+#     stopTokens와 gitNotes의 기본값은 CI(tools/ci/olive.ts authorStopTests)가 본다. 바꾸면 프로필 내용이 달라져 작성 실행기가 다시 뜬다. 아래 profileRevision대로 판도 올린다.
+#   profileRevision: 역할 프로필의 revision. 비워 둔다: 비면 진단의 판(diagnosis.profileRevision)을 쓴다. 감독은 기대 revision을 하나만 써서 진단과
+#     다른 값을 적으면 렌더가 멈추고, 같은 값을 적어도 시험 클러스터에서 진단의 판만 덮는 순간 갈라진다. 함정: 이미 도는 작성 이미지의 digest나
+#     프로필 내용(gitNotes, limits.stopTokens)을 바꾸면 진단의 판을 올린다. CI(image revision)는 digest를 바꾸고 빠뜨린 것만 막는다. 함께 켠 다른 작업자의 판(클러스터 값 roleProfiles)도 같은 값으로 맞춘다.
+#     함정: 진단의 판은 클러스터들이 함께 쓰는 값이라, 올리면 감독과 작업자 실행기가 모두 다시 뜬다.
+#   fetch: init이 고정 Claude Code를 받는 칸. 리뷰 실행기도 이 칸 그대로 받는다. claude의 값 셋(version·sha256·size)은 함께 바꾼다. 진단(diagnosis.fetch.claude)과
+#     따로 두는 이유: 작성은 이 판의 내장 샌드박스가 대리의 필터와 노드 프로필 안에서 도는 것까지 쟀다. 진단만 올린 판이 여기까지 따라오면 그 측정이 비게 된다.
+#     함정: 리뷰를 켠 뒤 판을 올리면 리뷰 이미지가 받는 판(ukyi-app/olive src/claude/version.ts)도 같아야 한다. 다르면 모든 리뷰가 mismatch_version으로 끝난다.
+#   egress: 전용 출구 프록시. allowedDomains는 터널 문의 이름이다. 원본을 받는 이름 하나이고 CI가 글자로 본다. 모델 API와 배포처는 넣지 않는다
+#     (templates/author-egress.yaml 머리 주석). clusterIP의 제약과 함정은 sessionEgress.clusterIP와 같다.
+#   relay: 모델 중계. image는 platform/sandbox의 작업자와 같은 봇 이미지이고 그쪽과 같은 digest를 켜는 PR이 적는다(CI가 같은지 본다).
+#     account: 중계가 쥘 구독 토큰의 계정 별칭(Infisical /bot-accounts/<별칭>/CLAUDE_CODE_OAUTH_TOKEN). 어느 계정인지는 켤 때 정한다. 비면 멈춘다.
+#     model: 중계가 받는 모델 ID. 역할 프로그램이 쓰는 모델(ukyi-app/olive src/author/model.ts AUTHOR_MODEL)과 다르면 모든 실행이 403이다.
+#       reviewer.relay.model과 같으면 리뷰를 켠 렌더가 멈춘다.
+author:
+  enabled: false
+  bodyTools: false
+  cardPaths: false
+  changeNotesBody: false
+  changeNotes: false
+  gitNotes: true
+  image:
+    repository: ghcr.io/ukyi-app/olive-author
+    digest: sha256:cc2e85532304030e7a46ad61c66c915dcc5d4364a3c12b00b34a04adea8a067c
+  profileRevision: ""
+  limits:
+    assignDeadlineMs: 2700000
+    runTokens: 400000
+    stopTokens: ""
+  fetch:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+    claude:
+      version: "2.1.358"
+      sha256: b4867406bbf4053e627d466a46dde08b509962e4f0cd240deefc08ed440617d5
+      size: 326460080
+  egress:
+    clusterIP: 10.43.0.36
+    port: 3128
+    releasePort: 3129
+    allowedDomains:
+      - codeload.github.com
+  relay:
+    image:
+      repository: ghcr.io/ukyi-app/homelab-bot
+      digest: sha256:133f51f292c75059a25d298749c8895dcb6f0233732218d823d9f45b050da1c7
+    clusterIP: 10.43.0.37
+    port: 8083
+    account: claude-olive
+    model: claude-opus-5-6
+
+# 리뷰 실행기(targets.yaml의 reviewer, 역할 pr_review, ns olive-reviewer). 작성이 만든 변경 묶음(자체 리뷰)과 공개 PR(pulls)을 작성과 다른 Claude 모델이 도구 없이 한 번
+# 본다. 켜면 그 실행기와 모델 중계(ns olive-reviewer-relay)가 렌더되고 작성 출구 프록시의 두 문이 이 실행기에도 열린다. 끄면 셋 다 없다.
+# 한계: 두 모델이 같은 회사의 것이라 같은 실수를 함께 놓칠 수 있다.
+#   enabled: 기본 false. root는 클러스터 값 cluster.olive.reviewer가 true일 때만 true를 넘긴다(platform/root/templates/olive.yaml).
+#     여기를 true로 바꾸면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts olive-reviewer)가 기본값 false를 본다.
+#     author.enabled가 꺼져 있으면 렌더가 멈춘다(templates/_helpers.tpl olive.reviewer.enabled). 켤 때는 작성 다음에, 끌 때는 작성보다 먼저 한다.
+#     공개 PR 리뷰만 쓸 때도 같다: 작성의 묶음은 필요 없지만 원본과 Claude Code를 작성의 출구 프록시로 받는다.
+#     켜기 전 조건과 차례는 docs/runbooks-public/olive-author.md에 있다. 등록표 행의 함정은 author.enabled와 같다.
+#     함정: 이 값은 실행기만 띄운다. 배정은 아래 assign과 pulls.assign이 켠다. 감독 이미지의 역할 표(ukyi-app/olive src/supervisor/roles/policy.ts의
+#       pr_review)에 자격 방식이 비어 있는 판이면 배정을 켜도 부탁이 모두 account_not_allowed다.
+#   assign: 감독이 자체 리뷰를 받아 배정한다(감독의 env OLIVE_REVIEW_* 둘). 기본 false. root는 클러스터 값 cluster.olive.reviewerAssign이 true일 때만 true를
+#     넘긴다. enabled가 꺼져 있으면 렌더가 멈춘다. enabled와 나눈 까닭: 이 값만 끄면 실행기는 다시 뜨지 않고, 새로 뜬 감독이 대기 리뷰를 닫고 남은 리뷰의 끝을
+#     확인한다. 함정: 켤 때도 끌 때도 감독이 다시 뜬다. 새 감독은 돌고 있던 실행의 임대를 이어 주지 않아, 어느 역할이든 남은 임대 안에 끝나지 않은 실행은 실패한다.
+#     바꾸기 전에 볼 것은 docs/runbooks-public/olive-author.md "감독을 다시 띄우기 직전에"에 있다. pulls.assign도 같다.
+#   bodyTools: 본체에게 자체 리뷰와 초안 PR을 부탁하는 도구를 준다(본체 init의 다섯째 인자가 author에서 publish로 바뀐다). 기본 false. root는 클러스터 값
+#     cluster.olive.reviewerBodyTools가 true일 때만 true를 넘긴다. assign, author.bodyTools, frontDoor.live 가운데 하나라도 꺼져 있으면 렌더가 멈춘다.
+#     함정: 리뷰만 여는 인자는 없다. 켜면 초안 PR의 부탁도 함께 열린다. 이 인자를 모르는 본체 이미지는 81로 끝난다.
+#   limits: 자체 리뷰 한 번의 한도. 감독만 env로 받는다(templates/_helpers.tpl olive.reviewer.supervisorEnv). 하나라도 비면 assign을 켠 렌더가 멈춘다.
+#     assignDeadlineMs: 배정부터 실행의 기한까지(밀리초). 1200000보다 커야 하고 아니면 멈춘다. 작업자 자리가 하나라 이 시간까지 다른 작업자도 기다린다.
+#     runTokens: 실행 하나의 토큰 예산. 관리자가 정하고 클러스터 값 cluster.olive.reviewerRunTokens로 넘긴다. 100000보다 작으면 멈춘다. 함정: 장부에
+#       예약하는 양이고 도는 동안의 사용량은 막지 않는다. 응답이 끊겨 다시 물으면 더 쓸 수 있다(ukyi-app/olive src/supervisor/runtime/review-assign.md "예산").
+#   pulls: 공개 PR 리뷰. 같은 실행기가 묶음 대신 공개 PR의 두 커밋을 받아 본다. 자체 리뷰의 assign, bodyTools와 따로 켠다.
+#     enabled: 실행기가 이 리뷰의 시작을 받는다(역할 프로필의 inputFile이 bundle에서 bundle_or_pull_request로 바뀐다). 기본 false. root는 클러스터 값
+#       cluster.olive.pullReview가 true일 때만 true를 넘긴다. 위의 enabled가 꺼져 있으면 멈춘다.
+#       assign과 나눈 까닭: 이 값을 바꾸면 실행기 파드가 다시 떠서 도는 리뷰가 끊긴다. 켤 때는 assign보다 먼저, 끌 때는 도는 리뷰가 없는 것을 본 뒤에 바꾼다.
+#     assign: 감독이 이 리뷰를 받아 배정한다(감독의 env OLIVE_PULL_REVIEW_* 둘). 기본 false. root는 클러스터 값 cluster.olive.pullReviewAssign이 true일 때만
+#       true를 넘긴다. pulls.enabled가 꺼져 있으면 멈춘다.
+#     bodyTools: 본체에게 이 리뷰를 맡기고 PR에 다는 도구를 준다(본체 init의 인자 pull-review). 기본 false. root는 클러스터 값
+#       cluster.olive.pullReviewBodyTools가 true일 때만 true를 넘긴다. pulls.assign, session.enabled, frontDoor.live 가운데 하나라도 꺼져 있으면 멈춘다.
+#     limits: 칸의 뜻과 하한은 위의 limits와 같다. 예산은 클러스터 값 cluster.olive.pullReviewRunTokens로 넘긴다. 함정: 기한을 25분 이상으로 늘리면 본체가
+#       결과를 더 묻는 횟수(ukyi-app/olive src/body/config.ts PULL_ASK_MORE)도 함께 올린다.
+#   image: ukyi-app/olive images/reviewer/Containerfile의 빌드. Claude Code는 들어 있지 않고 author.fetch의 것을 init이 받아 붙인다. digest가 비면 켠 렌더가 멈춘다. 사람 PR로만 바꾼다(위 image와 같은 이유).
+#   profileRevision: author.profileRevision과 같다. 비면 진단의 판이고, 진단과 다른 값이면 렌더가 멈춘다.
+#   relay: 이 역할 전용 모델 중계(templates/model-relays.yaml). clusterIP의 제약과 함정은 sessionEgress.clusterIP와 같다.
+#     image: author.relay.image와 같은 봇 이미지다.
+#     account: 중계가 쥘 Claude 구독 토큰의 계정 별칭. 비면 author.relay.account를 쓴다. 같은 계정이면 새 토큰이 없는 대신 사용 한도를 작성과 함께 쓴다.
+#       함정: 그 계정의 Usage credits(추가 과금)가 켜져 있으면 한도를 넘은 리뷰에 돈이 든다. 여기서도 역할 프로그램에서도 첫 과금은 막지 못한다.
+#     model: 중계가 받는 모델 ID. 배포에서 리뷰의 모델은 이 값 하나로 정하고 CI도 이 값을 읽는다. 역할 프로그램이 쓰는 모델(ukyi-app/olive src/reviewer/model.ts
+#       REVIEW_MODEL)과 다르면 모든 리뷰가 403이다. author.relay.model과 같으면 렌더가 멈춘다(templates/_helpers.tpl olive.reviewer.enabled).
+reviewer:
+  enabled: false
+  assign: false
+  bodyTools: false
+  image:
+    repository: ghcr.io/ukyi-app/olive-reviewer
+    digest: sha256:1010983f90638a7dc7dadea2de08c5114a1aef2455c9dd7723d40ac5d21cba82
+  profileRevision: ""
+  limits:
+    assignDeadlineMs: 1500000
+    runTokens: ""
+  pulls:
+    enabled: false
+    assign: false
+    bodyTools: false
+    limits:
+      assignDeadlineMs: 1320000
+      runTokens: ""
+  relay:
+    image:
+      repository: ghcr.io/ukyi-app/homelab-bot
+      digest: sha256:133f51f292c75059a25d298749c8895dcb6f0233732218d823d9f45b050da1c7
+    clusterIP: 10.43.0.38
+    port: 8083
+    account: ""
+    model: claude-sonnet-5-6
+
+# 격리 읽기 역할의 실제 모양(targets.yaml의 reader, 역할 isolated_reader, ns olive-reader). 남의 공개 PR을 도구 없는 작업자가 읽고 정해진 꼴의 결과만 낸다.
+# 켜면 그 실행기가 여기의 이미지·프로필로 바뀌고 전용 출구 프록시(ns olive-reader-egress)와 모델 중계(ns olive-reader-relay)가 뜬다. 끄면 그 실행기는
+# roleImages·roleProfiles의 isolated_reader 칸으로 돌아가고 프록시와 중계는 없다.
+#   enabled: 기본 false. root는 클러스터 값 cluster.olive.reader가 true일 때만 true를 넘긴다(platform/root/templates/olive.yaml).
+#     여기를 true로 바꾸면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts olive-reader)가 기본값 false를 본다.
+#     diagnosis.enabled가 꺼졌거나 workerExecutors에 reader가 없으면 렌더가 멈춘다(templates/_helpers.tpl olive.reader.enabled).
+#     켜고 끄는 차례와 단계마다 볼 것은 docs/runbooks-public/olive-reader.md에 있다.
+#     함정: 감독은 실행기의 활성 등록 줄이 있어야 도는 읽기의 끝을 확인한다. 읽기를 비우고 줄을 뺀 뒤에 이 값을 끈다. 등록표 행의 함정은 author.enabled와 같다.
+#   assign: 감독이 읽기를 받아 배정한다(감독의 env OLIVE_READER_* 둘). 기본 false. root는 클러스터 값 cluster.olive.readerAssign이 true일 때만 true를 넘긴다.
+#     enabled가 꺼져 있으면 렌더가 멈춘다. enabled와 나눈 까닭은 끄는 차례다: 이 값만 끄면 다시 뜬 감독이 시작하지 않은 읽기를 닫고, 남은
+#     실행기의 보고로 도는 읽기의 끝을 확인한다. 한 번에 끄면 기한이 지난 대기가 닫히지 않거나 도는 읽기의 끝을 확인하지 못한다.
+#     함정: 실행기가 남아 있어도 도는 읽기는 끝까지 가지 못한다. 새 감독은 앞 실행의 임대를 이어 주지 않아(ukyi-app/olive src/supervisor/runtime/boot.md "도는
+#     작업자 실행"), 남은 임대 안에 끝나지 않은 읽기는 실패한다. 도는 읽기가 없을 때 바꾼다.
+#   bodyTools: 본체에게 읽기를 맡기는 도구와 지시를 준다(본체 init의 인자 reading). author.bodyTools와 따로 켠다. 기본 false. root는 클러스터 값
+#     cluster.olive.readerBodyTools가 true일 때만 true를 넘긴다. assign이나 session.enabled가 꺼져 있으면 렌더가 멈춘다.
+#     함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다.
+#   image: ukyi-app/olive images/reader/Containerfile의 빌드. digest가 비면 켠 렌더가 멈춘다. 사람 PR로만 바꾼다(위 image와 같은 이유).
+#   limits: 읽기 실행 한 번의 한도. 감독만 env OLIVE_READER_*로 받는다(templates/_helpers.tpl olive.reader.supervisorEnv). 하나라도 비면 assign을 켠 렌더가 멈춘다.
+#     assignDeadlineMs: 배정부터 실행의 기한까지(밀리초). 감독은 420000보다 짧으면 91로 끝난다. 작업자 자리가 하나라 이 시간까지 다른 작업자도 기다린다.
+#     runTokens: 실행 하나의 토큰 예산. 관리자가 정하고 클러스터 값 cluster.olive.readerRunTokens로 넘긴다. 역할 프로그램의 고정 상한(200000)보다 작으면
+#       렌더가 멈춘다. 도는 동안의 사용량은 감독이 막지 않는다.
+#   profileRevision: author.profileRevision과 같다. 비면 진단의 판이고, 진단과 다른 값이면 렌더가 멈춘다.
+#   fetch.claude: init이 받는 고정 Claude Code. author.fetch.claude와 같은 규칙이고 역할 프로그램이 받는 판(ukyi-app/olive src/reader/claude.ts
+#     CLAUDE_VERSION)과 같아야 한다.
+#   egress: 전용 출구 프록시. allowedDomains는 터널 문의 이름이다. 공개 PR을 읽는 이름 하나이고 CI가 글자로 본다(templates/reader-egress.yaml 머리 주석).
+#     clusterIP의 제약과 함정은 sessionEgress.clusterIP와 같다.
+#   relay: 이 역할 전용 모델 중계. 칸의 뜻은 author.relay와 같다. model은 ukyi-app/olive src/diagnosis/limits.ts의 모델과 같아야 한다.
+reader:
+  enabled: false
+  assign: false
+  bodyTools: false
+  image:
+    repository: ghcr.io/ukyi-app/olive-reader
+    digest: ""
+  profileRevision: ""
+  limits:
+    assignDeadlineMs: 480000
+    runTokens: ""
+  fetch:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+    claude:
+      version: "2.1.358"
+      sha256: b4867406bbf4053e627d466a46dde08b509962e4f0cd240deefc08ed440617d5
+      size: 326460080
+  egress:
+    clusterIP: 10.43.0.39
+    port: 3128
+    releasePort: 3129
+    allowedDomains:
+      - api.github.com
+  relay:
+    image:
+      repository: ghcr.io/ukyi-app/homelab-bot
+      digest: ""
+    clusterIP: 10.43.0.42
+    port: 8083
+    account: ""
+    model: claude-sonnet-5-6
+
+# 진단 메모 보관과 지난 일 찾기. 모두 끄면 감독 env와 본체 인자에 아무것도 없다. 켜고 끄는 차례와 볼 기록은 docs/runbooks-public/olive-prod.md 12절이다.
+# 여기를 켜면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts memoTests)가 기본값을 본다. 이 env와 인자를 읽는 이미지인지는 CI가 보지 않는다.
+#   keep: 끝난 진단의 메모를 부탁받은 때부터 30일 남긴다(감독 env OLIVE_MEMO_KEEP). root는 클러스터 값 cluster.olive.memoKeep이 "off"가 아닐 때만 넘긴다.
+#     "on": 담는다. diagnosis.enabled나 session.supervisorTarget이 꺼져 있으면 렌더가 멈춘다. "purge": 담지 않고 남은 메모를 모두 지운다. 진단이 꺼져 있어도 받는다.
+#     둘 다 frontDoor.live와 supervisor.test.frontDoor가 모두 꺼져 있으면 렌더가 멈춘다. 감독은 현관이 답해야 복원을 마치고, 담기와 지우기는 그 뒤에만 돈다.
+#     함정: 현관을 끄면 "off"에서도 기한이 지난 메모가 지워지지 않는다. 현관을 끄기 전에 "purge"로 비운다.
+#     "off": 담지 않는다. 이미 담긴 메모는 저마다의 기한까지 남는다.
+#     메모는 장부 볼륨(supervisor.ledger.size)의 결과 폴더에 있다. 상한은 하나에 16384바이트, 모두 1000개로 약 16MiB다(ukyi-app/olive src/supervisor/memos/memos.ts).
+#     함정: 따옴표를 빼면 on과 off가 참과 거짓이 되어 스키마가 거절한다.
+#     함정: 옛 감독 이미지는 이 env를 모르는 채 말없이 뜬다. 켠 뒤 감독 로그의 memo_keeping을 본다.
+#   search: 감독이 지난 진단을 찾는 도구를 받는다(감독 env OLIVE_SEARCH_MEMORY). root는 cluster.olive.memoSearch가 true일 때만 true를 넘긴다.
+#     session.supervisorTarget이나 frontDoor.live가 꺼져 있으면 렌더가 멈춘다. 감독은 둘이 모두 있을 때만 도구를 잇고, 없으면 오류 없이 뜬다.
+#     keep이 "on"이 아니면 장애 색인(진단의 때와 결과)만 찾고, 메모를 물으면 보관하지 않는다고 답한다. 메모를 지우는 동안에도 쓸 수 있게 둘을 묶지 않는다.
+#     함정: 켜면 대화의 답 글도 비밀 검사를 지난다. 진단을 켠 감독은 이미 그렇다.
+#   bodyTools: 본체에게 그 도구와 지시를 준다(본체 init의 인자 search-memory). root는 cluster.olive.memoBodyTools가 true일 때만 true를 넘긴다.
+#     search가 꺼져 있으면 렌더가 멈춘다. 켜고 끌 때 session.profileRevision도 올린다.
+#     함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다. 본체 이미지를 되돌리기 전에 이 값부터 끈다.
+#   recallBodyTools: 앞의 진단을 자세히 묻는데 그 결과가 대화에 없으면 메모에서 먼저 찾으라는 지시를 본체에게 준다(본체 init의 인자 memos. 도구는 늘지 않는다). root는 클러스터 값
+#     cluster.olive.memoRecallBodyTools가 true일 때만 true를 넘긴다. bodyTools가 꺼져 있거나 keep이 "on"이 아니면 렌더가 멈춘다("purge"도 멈춘다). keep만 켠 것은 받는다: 켜는 차례의
+#     가운데 단계다. 켜고 끌 때 session.profileRevision도 올린다.
+#     함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다. 본체 이미지를 되돌리기 전에 이 값부터 끈다.
+memo:
+  keep: "off"
+  search: false
+  bodyTools: false
+  recallBodyTools: false
+
+# 병합된 지식 글 찾기. 켜고 끄는 차례와 볼 기록은 docs/runbooks-public/olive-prod.md 12.3절이다.
+# 여기를 켜면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts knowledgeTests)가 기본값을 본다. 이 env와 인자를 읽는 이미지인지는 CI가 보지 않는다.
+#   search: 지난 일을 찾는 도구(memo.search)로 지식 글도 찾게 한다(감독 env OLIVE_KNOWLEDGE). 글은 현관에 물어 감독의 메모리에만 둔다. root는 클러스터 값
+#     cluster.olive.knowledgeSearch가 true일 때만 true를 넘긴다. memo.search나 frontDoor.knowledgeLookup이 꺼져 있으면 렌더가 멈춘다(templates/_helpers.tpl olive.knowledge.supervisorEnv).
+#     함정: 봇의 조회만 꺼서는 감독의 메모리에 있는 글이 사라지지 않는다. 이 값을 꺼 감독이 다시 떠야 사라진다.
+#   bodyTools: 본체에게 지식 글을 찾는 지시와 도구의 범위를 준다(본체 init의 인자 knowledge). root는 클러스터 값 cluster.olive.knowledgeBodyTools가 true일 때만 true를 넘긴다.
+#     memo.bodyTools나 search가 꺼져 있으면 렌더가 멈춘다. search만 켠 것은 받는다: 켜는 차례의 가운데 단계다. 켜고 끌 때 session.profileRevision도 올린다.
+#     함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다. 본체 이미지를 되돌리기 전에 이 값부터 끈다.
+knowledge:
+  search: false
+  bodyTools: false
+
+# 기억해 달라는 말에 하는 본체의 답. 봇의 스위치(frontDoor.remember)와 짝이다. 켜고 끄는 차례와 확인 말은 docs/runbooks-public/olive-prod.md 12.4절이다.
+# 여기를 켜면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts rememberTests)가 기본값을 본다. 이 인자를 읽는 이미지인지는 CI가 보지 않는다.
+#   bodyTools: 저장하지 않았음을 밝히고 오래 남기는 말의 꼴을 안내하는 지시를 준다(본체 init의 인자 remember. 도구는 늘지 않는다). root는 클러스터 값
+#     cluster.olive.rememberBodyTools가 true일 때만 true를 넘긴다. knowledge.bodyTools가 꺼져 있으면 렌더가 멈춘다. 켜고 끌 때 session.profileRevision도 올린다.
+#     frontDoor.remember가 꺼진 채 켠 것은 받는다: 봇만 급히 끄는 길이 세션 판을 올리는 일과 묶이지 않게 한다. 그동안 본체는 저장하는 길이 꺼져 있다고 답한다.
+#     함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다. 본체 이미지를 되돌리기 전에 이 값부터 끈다.
+remember:
+  bodyTools: false
+
+# 지워 달라는 말에 하는 본체의 답. 봇의 스위치(frontDoor.forget)와 짝이다. 켜고 끄는 차례와 확인 말은 docs/runbooks-public/olive-prod.md 9.1·9.2절이다.
+# 여기를 켜면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts forgetTests)가 기본값을 본다. 이 인자를 읽는 이미지인지는 CI가 보지 않는다.
+#   bodyTools: 봇이 지우는 말의 꼴(답장으로 "잊어 줘")을 안내하는 지시를 준다(본체 init의 인자 forget. 도구는 늘지 않는다). root는 클러스터 값
+#     cluster.olive.forgetBodyTools가 true일 때만 true를 넘긴다. session.enabled가 꺼져 있으면 렌더가 멈춘다. 켜고 끌 때 session.profileRevision도 올린다.
+#     함정: frontDoor.forget이 꺼진 채 켜면 안내대로 보낸 글이 지워지지 않는다. 렌더는 받는다: 봇만 급히 끄는 길이 세션을 다시 띄우는 일과 묶이지 않게 한다.
+#       그동안 본체는 봇이 받지 않은 "잊어 줘"에 지우지 못했다고 답한다.
+#     함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다. 본체 이미지를 되돌리기 전에 이 값부터 끈다.
+forget:
+  bodyTools: false
+
+# 시작 알림의 목적. 맡긴 일이 끝나기 전에 보내는 첫 알림을 감독이 현관에 목적 start로 내, 현관이 답으로 세지 않게 한다(ukyi-app/olive README "시작 알림의 목적").
+# 둘 다 켜야 start가 나간다. 하나만 켜면 나가는 글은 모두 answer다. 켜고 끄는 차례와 볼 기록은 docs/runbooks-public/olive-prod.md 13절이다.
+# 여기를 켜면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts replyStartTests)가 기본값을 본다. 이 env와 인자를 읽는 이미지인지는 CI가 보지 않는다.
+#   send: 감독이 본체가 적은 목적을 따른다(감독 env OLIVE_REPLY_START). root는 클러스터 값 cluster.olive.replyStartSend가 true일 때만 true를 넘긴다.
+#     session.supervisorTarget이나 frontDoor.live가 꺼져 있으면 렌더가 멈춘다. 감독은 둘이 모두 있을 때만 답 도구를 잇는데, 로그의 reply_start는 없어도 mode=on이다.
+#     함정: start를 받지 않는 현관은 그 알림을 거절하고, 알림은 사람에게 가지 않는다. 감독은 현관이 받는지 모른다. 현관을 되돌리기 전에 이 값부터 끈다.
+#   body: 본체가 시작 알림에 목적을 적는다(본체 init의 인자 reply-start). root는 클러스터 값 cluster.olive.replyStartBody가 true일 때만 true를 넘긴다.
+#     session.enabled가 꺼져 있으면 렌더가 멈춘다. send가 꺼진 채 켠 것은 받는다: 끌 때 감독만 먼저 끄는 단계가 그 모양이다. 켜고 끌 때 session.profileRevision도 올린다.
+#     함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다. 본체 이미지를 되돌리기 전에 이 값부터 끈다.
+replyStart:
+  send: false
+  body: false
 
 # 복구 스위치(설계 C.6.4 "클러스터 유실 + Infisical 장애"). root가 cluster.restore.externalSecrets: false일 때만 false로 넘긴다.
 # 끄면 이 차트의 ExternalSecret과 Store를 내지 않는다. 같은 이름의 Secret은 사람이 손으로 만든다(restore.md 3절 U40).

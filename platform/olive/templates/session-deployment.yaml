@@ -219,12 +219,48 @@ spec:
         - name: body
           image: {{ include "olive.session.bodyImage" $ }}
           # 본체 init의 인자 넷: 중계 폴더, 본체 폴더, Claude 실행 파일, 소켓을 연 쪽이어야 하는 제어 uid(SO_PEERCRED).
+          # 다섯째는 author.bodyTools면 author, reviewer.bodyTools까지 켜면 publish다. 함정: 뒤의 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다.
           command:
             - {{ $s.body.initPath | quote }}
             - /run/olive/relay
             - /b
             - /opt/claude/claude
             - "65532"
+            {{- if include "olive.reviewer.bodyTools" $ }}
+            - publish
+            {{- else if include "olive.author.bodyTools" $ }}
+            - author
+            {{- end }}
+            {{- /* 읽기 도구(reader.bodyTools), 공개 PR 리뷰의 도구(reviewer.pulls.bodyTools), 지난 일 찾기(memo.bodyTools), 앞의 진단을 메모에서 먼저 찾기(memo.recallBodyTools), 지식 글 찾기(knowledge.bodyTools), 시작 알림의 목적(replyStart.body), 기억해 달라는 말의 안내(remember.bodyTools), 지워 달라는 말의 안내(forget.bodyTools), 고친 내용을 답에 쓰기(author.changeNotesBody). 저마다 있거나
+            없고, 본체 init은 이 차례만 받는다(ukyi-app/olive src/body/config.ts bodySettingsFromArgv): author나 publish, reading, pull-review, search-memory, memos, knowledge, reply-start, remember, forget, change-notes.
+            차례는 여기에만 적는다. 다른 파일의 주석은 이 자리를 가리킨다. */}}
+            {{- if include "olive.reader.bodyTools" $ }}
+            - reading
+            {{- end }}
+            {{- if include "olive.reviewer.pullsBodyTools" $ }}
+            - pull-review
+            {{- end }}
+            {{- if include "olive.memo.bodyTools" $ }}
+            - search-memory
+            {{- end }}
+            {{- if include "olive.memo.recallBodyTools" $ }}
+            - memos
+            {{- end }}
+            {{- if include "olive.knowledge.bodyTools" $ }}
+            - knowledge
+            {{- end }}
+            {{- if include "olive.replyStart.body" $ }}
+            - reply-start
+            {{- end }}
+            {{- if include "olive.remember.bodyTools" $ }}
+            - remember
+            {{- end }}
+            {{- if include "olive.forget.bodyTools" $ }}
+            - forget
+            {{- end }}
+            {{- if include "olive.author.changeNotesBody" $ }}
+            - change-notes
+            {{- end }}
           env:
             # 본체 쪽 바깥 길은 이 프록시 하나다(D-263). 세션 ns에는 DNS가 없어 Service 고정 주소로 준다.
             # 본체 init이 이 값을 Claude 환경에 넘긴다. 함정: http://<호스트>:<포트> 꼴만 받고 자격·경로·질의가 들면 Claude를 띄우지 않고 81로 끝난다

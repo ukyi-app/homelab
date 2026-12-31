@@ -1,7 +1,7 @@
 // ci 검사 공통 도구. 외부 패키지 없이 Bun 내장 기능만 쓴다(의존성 설치가 필수 검사를 막지 않게).
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 export const REPO_URL = "https://github.com/ukyi-app/homelab";
 export const ROOT = join(import.meta.dir, "..", "..");
@@ -16,7 +16,9 @@ export function effectiveSources(spec: any): any[] {
   return spec?.source ? [spec.source] : [];
 }
 
-export type Violation = { rule: string; where: string; message: string };
+// unreachable: 바깥 주소에서 받지 못해 확인하지 못했다. 고칠 것이 아니라 다시 돌릴 것이라, main.ts가 글이 아니라 이 값으로 종료 코드를 가른다.
+// 단계의 결과는 자식 프로세스에서 JSON으로 넘어온다. JSON에 남지 않는 값(클래스, Symbol)으로 바꾸면 갈래가 사라진다.
+export type Violation = { rule: string; where: string; message: string; unreachable?: true };
 
 // Argo CD가 정리(prune)로도 Application 삭제(cascade)로도 지우지 않는 리소스인지. 둘은 따로 판정돼 한쪽만 있으면 다른 길로 지워진다.
 export const SYNC_OPTIONS = "argocd.argoproj.io/sync-options";
@@ -67,9 +69,25 @@ export function readText(path: string): string {
 // helm.parameters 등) 위에 합친다. ci는 그 합치기를 재현하지 않으므로 파일 자체를 막는다(작업 트리는 main.ts tracked files, 태그 트리는 render.ts).
 export const ARGOCD_SOURCE_OVERRIDE = /^\.argocd-source(-.+)?\.ya?ml$/;
 
+// 답은 이 프로세스 안에서 다시 쓴다. 렌더마다 같은 목록을 수십 번 묻는다. 실행 도중 index를 바꾸는 검사는 ROOT가 아닌 가짜 저장소(fakeGit)를 쓴다.
+const listed = new Map<string, string[]>();
 export function gitFiles(...pathspecs: string[]): string[] {
-  const out = mustRun(["git", "ls-files", "-z", "--", ...pathspecs]);
-  return out.split("\0").filter(Boolean).sort();
+  const key = JSON.stringify(pathspecs);
+  let files = listed.get(key);
+  if (!files) {
+    files = mustRun(["git", "ls-files", "-z", "--", ...pathspecs]).split("\0").filter(Boolean).sort();
+    listed.set(key, files);
+  }
+  return [...files];
+}
+
+// 여럿이 나눠 쓰는 값을 얼린다. 한 검사가 고치면 다음 검사가 고친 값을 읽는 대신 그 자리에서 TypeError가 난다.
+export function deepFreeze<T>(v: T): T {
+  if (v && typeof v === "object" && !Object.isFrozen(v)) {
+    Object.freeze(v);
+    for (const x of Object.values(v)) deepFreeze(x);
+  }
+  return v;
 }
 
 // 이 실행이 만든 임시 폴더. 끝날 때 모두 지운다(정상, 실패 exit, 잡히지 않은 예외, SIGINT·SIGTERM·SIGHUP).
@@ -110,6 +128,14 @@ export function tempDir(prefix: string): string {
   return d;
 }
 
+// origin에서 받는다. 단계가 여러 프로세스로 함께 도는데(main.ts), 얕은 사본에서 fetch 둘이 겹치면 shallow.lock을 잡지 못한 쪽이 실패한다.
+// 자물쇠는 사본의 git 폴더에 두고 flock이 쥔다. 쥔 프로세스가 죽으면 커널이 푼다. flock이 없는 기계에서는 그냥 받는다.
+export function gitFetch(root: string, ...args: string[]): RunResult {
+  const dir = run(["git", "rev-parse", "--git-common-dir"], { cwd: root });
+  const lock = dir.code === 0 && Bun.which("flock") ? ["flock", join(resolve(root, dir.stdout.trim()), "homelab-ci-fetch.lock")] : [];
+  return run([...lock, "git", "fetch", ...args], { cwd: root });
+}
+
 export type Env = Record<string, string | undefined>;
 export type Base = { ok: true; commit: string } | { ok: false; reason: string };
 
@@ -132,7 +158,7 @@ export function baseCommit(root: string, env: Env): Base {
     if (parents.length === 0) return { ok: false, reason: "HEAD에 부모 커밋이 없다" };
     const commit = parents[0];
     if (git("cat-file", "-e", `${commit}^{commit}`).code !== 0) {
-      const f = git("fetch", "--depth=1", "--no-tags", "origin", commit);
+      const f = gitFetch(root, "--depth=1", "--no-tags", "origin", commit);
       if (f.code !== 0) return { ok: false, reason: `기준 커밋 ${commit}을 origin에서 받지 못했다: ${f.stderr.trim()}` };
     }
     return { ok: true, commit };
@@ -174,6 +200,25 @@ export function toolVersion(name: string): string {
   }
   throw new Error(`.tool-versions에 ${name} 버전이 없다`);
 }
+
+// 주소 하나를 받는다. 없음(absent에 적은 상태)은 undefined, 받지 못함은 예외다. 섞으면 장애가 "없다"로 읽힌다.
+// 시간 상한과 재시도는 짧은 끊김용이다. absent가 아닌 실패는 모두 다시 부른다. timeoutMs는 요청 한 번의 상한이다.
+export type Fetch = (url: string, opts?: { headers?: Record<string, string>; absent?: number[]; timeoutMs?: number }) => Promise<Uint8Array | undefined>;
+export const fetchBytes: Fetch = async (url, { headers, absent = [404], timeoutMs = 60_000 } = {}) => {
+  let last = "";
+  for (let i = 0; i < 5; i++) {
+    if (i > 0) await Bun.sleep(1000 * 2 ** i);
+    try {
+      const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+      if (absent.includes(res.status)) return undefined;
+      if (res.ok) return new Uint8Array(await res.arrayBuffer());
+      last = `HTTP ${res.status}`;
+    } catch (e) {
+      last = (e as Error).message;
+    }
+  }
+  throw new Error(`받지 못했다: ${url}: ${last}`);
+};
 
 // GitHub Actions에서는 접힌 그룹으로, 로컬에서는 제목 줄로 보인다.
 const inActions = process.env.GITHUB_ACTIONS === "true";

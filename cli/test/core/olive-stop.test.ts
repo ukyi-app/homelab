@@ -535,6 +535,31 @@ describe("노드의 파드 cgroup(sudo 없이)", () => {
     expect(n.podCgroup(UID_A)).toBe("unreadable");
   });
 
+  test("파드 UID 목록: 세 등급의 폴더를 모두 읽고, 등급 slice가 없는 것은 파드 없음이다", () => {
+    const w = nodeWorld([]);
+    expect(w.node.podUids()).toEqual([]);
+    const UID_C = "00000000-1111-4222-8333-444444444444";
+    w.events(UID_A, 0, "populated 1\n");
+    w.events(UID_B, 1, "populated 1\n");
+    w.events(UID_C, 2, null);
+    writeFileSync(join(w.cgroup, "kubepods.slice", "cgroup.events"), "populated 1\n");
+    expect(w.node.podUids()).toEqual([UID_A, UID_B, UID_C]);
+  });
+
+  test("파드 UID 목록: 뿌리가 없거나 읽기가 거절되거나 모르는 꼴의 하위 cgroup이 있으면 빈 목록이 아니라 unreadable이다", () => {
+    const none = nodeRead(makeExec("read", { env: stubSandbox([]).env }), { cgroup: join(testRoot(), "no-such-cgroup"), machineId: join(testRoot(), "no-such-id") });
+    expect(none.podUids()).toBe("unreadable");
+    // 폴더 자리에 파일을 두면 ENOTDIR이다. 권한 거절은 root로 도는 러너에서 나지 않아 이것으로 읽기 실패를 만든다.
+    const broken = nodeWorld([]);
+    writeFileSync(join(broken.cgroup, "kubepods.slice", "kubepods-burstable.slice"), "");
+    expect(broken.node.podUids()).toBe("unreadable");
+    for (const odd of ["kubepods-podabc.slice", "kubepods-burstable-pod8afa2150_81af_4018_9753_0183509606ad.slice", "kubepods-pod8afa2150-81af-4018-9753-0183509606ad.slice", "cri-containerd-x.scope", "extra"]) {
+      const w = nodeWorld([]);
+      mkdirSync(join(w.cgroup, "kubepods.slice", odd));
+      expect([odd, w.node.podUids()]).toEqual([odd, "unreadable"]);
+    }
+  });
+
   test("UID 검증: 경로 탈출·대문자·다른 꼴은 읽기 전에 거절한다", () => {
     const w = nodeWorld([]);
     for (const bad of ["../../../etc", `${UID_A}/../x`, UID_A.toUpperCase(), `${UID_A}\n`, ` ${UID_A}`, UID_A.replaceAll("-", "_"), "8afa2150-81af-4018-9753-0183509606a", "", "*", null, 1]) {
@@ -546,7 +571,7 @@ describe("노드의 파드 cgroup(sudo 없이)", () => {
 describe("노드 판별", () => {
   test("machine-id가 Node 하나와 맞고 kubepods.slice가 있으면 node", () => {
     const w = nodeWorld([rule(nodesArgv(), nodes("ffffffffffffffffffffffffffffffff", "0123456789abcdef0123456789abcdef"))]);
-    expect(w.node.host()).toEqual({ state: "node", node: "n1" });
+    expect(w.node.host()).toEqual({ state: "node", node: "n1", nodes: 2 });
     expectPlanReadOnly(w.calls());
   });
 
@@ -569,9 +594,9 @@ describe("노드 판별", () => {
 describe("컨테이너 런타임 목록(--deep)은 없다", () => {
   test("읽기·쓰기 문맥 어디에도 런타임 어댑터가 없고, k3s crictl을 부르는 sudo는 어떤 꼴도 쓰기로 판정된다", async () => {
     const { ctx } = testCtx("plan", []);
-    expect(Object.keys(ctx.node).sort()).toEqual(["host", "podCgroup"]);
+    expect(Object.keys(ctx.node).sort()).toEqual(["host", "podCgroup", "podUids"]);
     const w = testCtx("apply", []);
-    expect((await applyWith(w.ctx, (x) => Object.keys(x.node).sort())).value).toEqual(["host", "podCgroup"]);
+    expect((await applyWith(w.ctx, (x) => Object.keys(x.node).sort())).value).toEqual(["host", "podCgroup", "podUids"]);
     for (const argv of [["sudo", "-n", "/usr/local/bin/k3s", "crictl", "ps", "-a", "-o", "json"], ["sudo", "-n", "/usr/local/bin/crictl", "ps", "-a", "-o", "json"], ["/usr/local/bin/crictl", "ps"], ["k3s", "crictl", "ps"]]) {
       expect([argv.join(" "), classify(argv).write]).toEqual([argv.join(" "), true]);
     }

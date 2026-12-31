@@ -88,7 +88,7 @@ EOF
 
 ## 2. 세운 뒤 읽기 전용으로 볼 것
 
-olive Deployment는 Git에서 모두 replicas 0이다(D-38). 장부 초기화(`homelab olive ledger-init --apply`) 뒤에도 **감독은 아직 켜지 않는다.** 세션 파드를 먼저 띄워 저장소 ID를 등록표에 넣은 뒤 4절 5번에서 켠다(감독은 등록표를 기동 때만 읽는다). 플래그 없는 `homelab olive start --apply`는 `start: true` 대상을 모두(감독 → 세션 파드) 켜서 이 차례가 깨지므로 4절 5번 전에는 쓰지 않는다(3절 "함께 켜면").
+olive Deployment는 Git에서 모두 replicas 0이다(D-38). 장부 초기화(`homelab olive ledger-init --apply`) 뒤에도 **감독은 아직 켜지 않는다.** 세션 파드를 먼저 띄워 저장소 ID를 등록표에 넣은 뒤 4절 5번에서 켠다(감독은 등록표를 기동 때만 읽는다). 플래그 없는 `homelab olive start --apply`는 `start: true` 대상을 모두(감독 → 진단 실행기 → 세션 파드) 켜서 이 차례가 깨지므로 4절 5번 전에는 쓰지 않는다(3절 "함께 켜면").
 
 | 볼 것 | 명령 | 기대 |
 |---|---|---|
@@ -169,7 +169,7 @@ homelab olive start --only session --apply    # 0 켜짐, 3 준비 전(잠시 �
    - **필수 실행기는 활성 세션 줄 하나다.** 작업자 실행기는 접수를 여는 필수 이웃이 아니어서(D-298, olive #182가 든 이미지부터), 그 줄이 `"active": true`인데 실행기가 붙지 않아도 접수는 열린다. 그 실행기에 일이 가지 않을 뿐이고, 감독 로그의 `worker_executors` `missing=`에 이름이 남는다. 이번에 띄우지 않을 줄은 그래도 `false`로 둔다. **함정: olive #182 앞 판으로 되돌리면 활성 작업자 줄도 필수 실행기라, 붙지 않으면 감독이 접수를 닫은 채 돈다.**
    - 한 줄이라도 틀리면 문서 전체가 거절되고 감독은 93으로 끝난다(`bad_field`, `unknown_role`, `role_not_allowed`, `bad_public_key`, `duplicate_key`, `key_in_two_roles` 등, `src/supervisor/transport/registry.ts`).
 4. **동기화를 확인한다.** [olive-ledger.md](olive-ledger.md) 3절 3번의 강제 동기화와 `refreshTime` 확인을 그대로 한다. 바꾼 시각 뒤의 `SecretSynced`를 본 뒤에만 5번으로 간다. 옛 판으로 뜬 감독은 새 줄의 실행기를 믿지 않는다.
-5. **감독을 켠다 [쓰기]:** `homelab olive start --only supervisor`로 계획을 보고(계획에 감독만 있다) `homelab olive start --only supervisor --apply`. 플래그 없는 `homelab olive start --apply`도 이미 켠 세션 파드는 쓰지 않고 감독만 켠다. 세션 실행기는 감독이 없는 동안 1초에서 두 배씩, 최대 15초 간격으로 다시 붙기를 되풀이하므로(D-197) 감독이 뜨면 곧 붙는다.
+5. **감독을 켠다 [쓰기]:** `homelab olive start --only supervisor`로 계획을 보고(계획에 감독만 있다) `homelab olive start --only supervisor --apply`. 플래그 없는 `homelab olive start --apply`는 이미 켠 세션 파드는 쓰지 않지만 진단 실행기도 함께 켠다. 세션 실행기는 감독이 없는 동안 1초에서 두 배씩, 최대 15초 간격으로 다시 붙기를 되풀이하므로(D-197) 감독이 뜨면 곧 붙는다.
 6. **확인:** `kubectl -n olive-control get pods`에서 감독이 Running이고 재시작이 0이다(등록표 거절이면 93으로 끝난다, 5절). 세션 실행기가 붙었는지를 따로 보이는 상태 칸은 없다. **VM 현관이 꺼져 있으면(`values-vm.yaml`의 `cluster.olive.frontDoor`) 여기까지다.** 감독은 현관이 답해야 복원 1단계를 넘고, 세션 시작 박자는 복원 5단계 뒤의 배정 박자 안에서만 돈다(올리브 README "감독 진입점", `src/supervisor/dispatch/session-loop.md` "켜지는 조건"). 그래서 `session_beat` 줄과 세션 시작은 현관을 켠 뒤에야 나온다(7절). **장부를 새로 만들고 온 길이면 여기서 끝이 아니다.** 현관이 켜져 있으면 [olive-ledger.md](olive-ledger.md) 3절 5~6번으로 실행 세대를 맞추고 답 글 하나를 볼 때까지 한다. 맞추기 전에는 답이 모두 사라지고 경보도 없다.
 
 ## 5. 실패 때 종료 코드와 볼 곳
@@ -177,7 +177,7 @@ homelab olive start --only session --apply    # 0 켜짐, 3 준비 전(잠시 �
 | 어디 | 증상·종료 코드 | 볼 곳 |
 |---|---|---|
 | olive Application | `Progressing`·`Degraded`에서 멈춤, 감독 Deployment 없음 | `kubectl -n olive-session describe externalsecret olive-effect-signing-key`, `kubectl describe clustersecretstore infisical-olive-executor-session`(1.1의 폴더·키 이름) |
-| 감독 | 91 환경, 92 재료(TLS·신뢰 묶음·서명 키), **93 등록표**, 94 장부·결과 폴더, 95 서버 시작, 96·97 끝 차례 | `kubectl -n olive-control logs deploy/supervisor --previous`. 93이면 등록표 문서의 거절 이름과 `OLIVE_TARGETS`의 세션 줄(2절) |
+| 감독 | 91 환경, 92 재료(TLS·신뢰 묶음·서명 키), **93 등록표**, 94 장부·결과 폴더(쓰지 못함 `result_dir:unwritable` 포함), 95 서버 시작, 96·97 끝 차례(도는 중 결과 폴더에 쓰지 못한 `result_dir_unwritable`도 96) | `kubectl -n olive-control logs deploy/supervisor --previous`. 93이면 등록표 문서의 거절 이름과 `OLIVE_TARGETS`의 세션 줄(2절) |
 | 감독 | 99, 100 | 고장이 아니다. 99는 빠졌던 필수 실행기가 다시 붙음, 100은 현관의 풀기 확정 |
 | 감독 | 접수가 닫힌 채 돎 | 감독 로그의 `closedBecause`. 활성 세션 줄의 실행기가 붙어 있는지(4절 3번). 작업자 실행기가 빠진 것으로는 닫히지 않는다 |
 | init `fetch` | Init:Error | `kubectl -n olive-session logs deploy/session -c fetch --previous`. curl의 코드(22 HTTP 오류, 28 시간 초과, 63 크기 상한 넘음)나 1(`size mismatch`·`sha256 mismatch`·`hc version mismatch`) |
@@ -189,6 +189,12 @@ homelab olive start --only session --apply    # 0 켜짐, 3 준비 전(잠시 �
 ## 6. 되돌리기
 
 차례가 중요하다. 거꾸로 하면 감독이 93으로 끝나거나 olive 동기화가 멈춘다.
+
+**메모 보관이나 찾기([olive-prod.md](olive-prod.md) 12절)를 켰으면 1번 앞에서 그 문서의 12.2를 끝까지 한다.** 메모를 지우는 것은 떠 있는 감독이라 정지한 뒤에는 지울 수 없다. **급하거나 이미 정지했으면 지우기를 미루고** 3번의 PR에서 `memoBodyTools: false`, `memoSearch: false`, `memoKeep: "off"` 를 함께 둔다(`memoRecallBodyTools`, `knowledgeSearch`, `knowledgeBodyTools`, `frontRemember`, `rememberBodyTools` 를 켰으면 그것도 `false`). 켠 채면 root 렌더가 멈춘다(`cluster-check.yaml`). **`frontRemember` 를 껐으면 정지를 풀기 전에 그 문서의 12.4 "끄기" 2번대로 봇 파드를 다시 띄운다 [쓰기].** 값만 빼면 떠 있는 봇은 켜진 채라, 정지를 푸는 때부터 다시 PR을 올린다. 현관은 끄지 않는다. 남은 메모는 뒤에 감독만 켜서 지운다: `homelab olive stop off --apply`, `homelab olive start --only supervisor --apply` 뒤 12.2의 3~4번이다. `--only` 없이 켜면 세션 Deployment가 없어 아무것도 켜지 않고 1로 끝난다.
+
+**시작 알림의 목적([olive-prod.md](olive-prod.md) 13절)을 켰으면** 3번의 PR에서 `replyStartSend: false`, `replyStartBody: false` 를 함께 둔다. 켠 채면 같은 까닭으로 멈춘다.
+
+**지워 달라는 말의 안내([olive-prod.md](olive-prod.md) 9.1절의 `forgetBodyTools`)를 켰으면** 3번의 PR에서 `false` 로 둔다. 켠 채면 같은 까닭으로 멈춘다. 봇의 `frontForget` 은 켜 두어도 된다.
 
 1. **세션 파드를 내린다 [쓰기]:** 세션 파드만 0으로 내리는 CLI 길은 없다. 비상 정지 `homelab olive stop on --apply`가 `stop: true`인 대상 전부(세션 포함)에 자물쇠와 replicas 0을 건다(`cli/src/commands/olive-stop-write.ts`). 다시 켤 때는 `homelab olive stop off --apply` 뒤 `homelab olive start --apply`다.
 2. **등록표의 세션 줄을 뺀다 [Infisical]:** 3번에서 `sessionTarget`을 끌 거면 줄을 **지운다.** `"active": false`로 남긴 줄도 대상 표와 대조되어, 세션 자리가 빠지면 `unknown_target`으로 문서 전체가 거절되고 감독이 93으로 끝난다(1.3). 세션 자리를 남길 거면 `"active": false`로 둔다. `revision`을 1 올리고 4절 4번처럼 동기화를 확인한다. 감독은 다음 기동에 이 판을 읽는다.

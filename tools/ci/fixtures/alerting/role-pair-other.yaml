@@ -1,0 +1,5 @@
+# match: OliveRoleSlotStuck의 짝의 olive-author의 역할 pr_review가
+# 괄호 안의 네임스페이스와 역할이 다르면 작성이 묶였는데 조용하고, 리뷰가 묶이면 작성이라고 적는다.
+replace:
+  - from: 'olive_supervisor_role_held_seconds{target="code_author"}'
+    to: 'olive_supervisor_role_held_seconds{target="pr_review"}'

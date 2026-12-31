@@ -179,7 +179,16 @@ git -C "$REPO" archive HEAD platform/root platform/olive host/clusters | tar -x 
 # 녹화 응답(fixtures)은 세대 1 하나다. HEAD의 세대 값과 승인 목록이 다음 세대로 바뀌어도 녹화 사례가 그대로 돌게, 시험 저장소의 vm 세대 값과
 # 시험 대상 사본의 vm 승인 목록을 세대 1 기준(G1_SECRETS)으로 고정한다. HEAD 값과 원본 승인 목록의 대조는 T1·T2가 원본 스크립트로 한다.
 G1_SECRETS=(cert-manager/olive-internal-ca-g1 app-homelab-bot/olive-front-door-tls olive-control/olive-tls olive-diagnosis/olive-tls olive-reader/olive-tls olive-session/olive-tls)
+# olive_off <값...>: 시험 저장소의 vm 값에서 그 올리브 값과 거기에 기대는 값을 끈다. 기대는 값이 켜진 채 남으면 root 렌더가 멈춘다. 무엇이 무엇에 기대는지는
+# tools/ci/olive.ts OLIVE_SWITCHES 한 곳이 정한다.
+olive_off() {
+  local off
+  off=$(cd "$REPO" && bun -e 'import { oliveOff } from "./tools/ci/olive.ts"; console.log(JSON.stringify(oliveOff(...process.argv.slice(1))))' "$@") || die "끌 올리브 값을 읽지 못했다: $*"
+  OFF=$off yq -i '.cluster.olive *= env(OFF)' "$TR/platform/root/values-vm.yaml"
+}
+# 녹화할 때 작성·리뷰 실행기와 읽기의 실제 모양이 없었다. HEAD의 값이 그것들을 켜도 녹화 사례가 돌게 스위치를 끈다. 켠 렌더와 승인 목록의 대조도 T1·T2가 한다.
 yq -i '.cluster.olive.pki.generations = [1] | .cluster.olive.pki.activeGeneration = 1' "$TR/platform/root/values-vm.yaml"
+olive_off author reader
 # pin_approved <원본> <출력> <ns/이름...>: approved_secrets 함수 안 vm) 블록 본문을 주어진 목록으로 바꾼 사본을 만든다. 그 블록이 정확히
 # 하나가 아니면 멈춘다(승인 목록 모양이 바뀌면 조용히 원본 목록으로 돌지 않게). 함정: expected_server에도 vm) 줄이 있다.
 pin_approved() {
@@ -220,13 +229,13 @@ trg commit -qam gens
 trg tag gens
 trg checkout -q test
 # m1: 발급 기관과 감독 leaf만 있고 신뢰 묶음이 빈 클러스터(운영 켜기의 첫 단계). ca-cert는 이 모양에서 쓴다.
-yq -i '.cluster.olive |= (.trustBundlePem = "" | .workerExecutors = false | .observationRelay = false | .diagnosis = false | .session = false | .sessionBody = false | .sessionTarget = false | .sessionEgress = false
-  | .frontDoor = false | .frontDoorSigningPublicKeyPem = "" | .supervisorV2SigningPublicKeyPem = "")' "$TR/platform/root/values-vm.yaml"
+olive_off workerExecutors observationRelay sessionEgress frontDoor
+yq -i '.cluster.olive |= (.trustBundlePem = "" | .frontDoorSigningPublicKeyPem = "" | .supervisorV2SigningPublicKeyPem = "")' "$TR/platform/root/values-vm.yaml"
 trg commit -qam m1
 trg tag m1
 trg checkout -q test
-# prodon: 운영 값에 test의 vm 올리브 값을 옮긴다(운영 렌더가 거절하는 시험용 스위치 test는 빼고, 시험 클러스터 전용인 imageDigests는 비운다). Q 사례는 대상 고정만 보므로, 렌더가 녹화 응답과 맞기만 하면 된다.
-VMV=$TR/platform/root/values-vm.yaml yq -i 'load(strenv(VMV)) as $vm | .cluster.olive = ($vm.cluster.olive | del(.test) | .imageDigests = {"olive": "", "body": ""}) | .cluster.certManagerApproverPolicy = $vm.cluster.certManagerApproverPolicy' \
+# prodon: 운영 값에 test의 vm 올리브 값을 옮긴다(운영 렌더가 거절하는 시험용 스위치 test는 빼고, 시험 클러스터 전용인 imageDigests·profileRevisions는 비우고, 읽기 칸의 판은 그래서 쓰게 되는 공용 진단 판에 맞춘다). Q 사례는 대상 고정만 보므로, 렌더가 녹화 응답과 맞기만 하면 된다.
+VMV=$TR/platform/root/values-vm.yaml REV=$(yq -e '.diagnosis.profileRevision' "$TR/platform/olive/values.yaml") yq -i 'load(strenv(VMV)) as $vm | .cluster.olive = ($vm.cluster.olive | del(.test) | .imageDigests = {"olive": "", "body": "", "diagnosis": ""} | .profileRevisions = {"session": "", "diagnosis": ""} | .roleProfiles.isolated_reader.revision = strenv(REV)) | .cluster.certManagerApproverPolicy = $vm.cluster.certManagerApproverPolicy' \
   "$TR/platform/root/values-prod.yaml"
 trg commit -qam prodon
 trg tag prodon

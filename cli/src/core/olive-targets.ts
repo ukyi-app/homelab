@@ -31,4 +31,11 @@ export function parseOliveTargets(raw: unknown): OliveTarget[] {
   });
 }
 
+// 클러스터 값으로 켜고 끄는 대상. 끈 클러스터에는 그 네임스페이스가 없는 것이 정상이라 켜기가 건너뛴다(commands/olive-start.ts).
+// 나머지(감독, 진단)는 늘 있어야 한다. 없으면 배포가 빠진 것이라 켜기를 막는다.
+// 켜고 끄는 규칙의 원천은 차트(platform/olive/templates/_helpers.tpl olive.targets)다. CLI는 렌더하지 않아 값을 볼 수 없으므로 여기 따로 두고,
+// 실제 클러스터 값과 어긋나면 CI가 떨어진다(tools/ci/olive.ts checkStartSkips).
+export const canBeOff = (t: Pick<OliveTarget, "kind" | "declaredBy" | "role">): boolean =>
+  t.declaredBy === "platform/olive" && (t.kind === "session" || (t.kind === "executor" && t.role !== "diagnosis"));
+
 export const oliveTargets = (): OliveTarget[] => parseOliveTargets(doc);

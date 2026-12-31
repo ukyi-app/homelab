@@ -106,17 +106,22 @@ approved_secrets() {
       printf '%s\n' \
         cert-manager/olive-internal-ca-g3 \
         app-homelab-bot/olive-front-door-tls \
+        olive-author/olive-tls \
         olive-control/olive-tls \
         olive-diagnosis/olive-tls \
         olive-reader/olive-tls \
+        olive-reviewer/olive-tls \
         olive-session/olive-tls
       ;;
     prod)
       printf '%s\n' \
         cert-manager/olive-internal-ca-g1 \
         app-homelab-bot/olive-front-door-tls \
+        olive-author/olive-tls \
         olive-control/olive-tls \
+        olive-diagnosis/olive-tls \
         olive-ledger-copy/olive-ledger-copy-tls \
+        olive-reviewer/olive-tls \
         olive-session/olive-tls
       ;;
   esac

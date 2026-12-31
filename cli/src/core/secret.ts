@@ -72,11 +72,37 @@ export function isSecret(x: unknown): x is Secret {
 // 시크릿으로 오인하게 한다. 실행 순서에 따라서만 드러난다. 명령은 이 모듈을 import할 수 없다(정적 시험).
 export function resetTrackedForTests(): void {
   tracked.clear();
+  gate = null;
 }
 
 // 추적 중인 원문이 text에 들어 있는지. 출력과 argv 검사에 쓴다.
 export function containsTracked(text: string): boolean {
   for (const raw of tracked) if (strIncludes(text, raw)) return true;
+  return false;
+}
+
+// 토큰 관문(homelab olive token add). 위 추적은 원문 전체만 보므로, 접히거나 잘린 토큰 조각은 지나간다. 켜면 이 실행이 끝날 때까지
+// 출력 계층(output.ts)이 토큰의 머리나 8자 조각이 든 글을 통째로 버린다. 끄는 길은 없다. 다른 명령은 켜지 않아 출력이 그대로다.
+export const TOKEN_HEAD = "sk-ant-";
+const GATE_WINDOW = 8;
+let gate: Set<string> | null = null;
+
+export function armTokenGate(): void {
+  gate ??= new Set();
+}
+
+// 화면에서 본 토큰 후보. 꼴이 덜 찬 조각도 받는다.
+export function watchToken(raw: string): void {
+  armTokenGate();
+  for (let k = 0; k + GATE_WINDOW <= raw.length; k++) gate!.add(raw.slice(k, k + GATE_WINDOW));
+}
+
+export function tokenGateTrips(text: string): boolean {
+  if (gate === null) return false;
+  // 색 글자나 줄바꿈이 조각 사이에 끼어도 잡는다.
+  const flat = text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\s/g, "");
+  if (flat.includes(TOKEN_HEAD)) return true;
+  for (let k = 0; k + GATE_WINDOW <= flat.length; k++) if (gate.has(flat.slice(k, k + GATE_WINDOW))) return true;
   return false;
 }
 

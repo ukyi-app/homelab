@@ -6,12 +6,14 @@
 import type { Observation, Plan, PlanSummary, ReadCtx, WriteCtx } from "./command";
 import { ExecTimeout } from "./exec";
 import { startActivity, stopActivity } from "./output";
-import { CliError, type Result, type Status, type StepReport } from "./result";
+import { CliError, StopError, type Result, type Status, type StepReport } from "./result";
 
 const RERUN = "같은 명령을 다시 실행하면 된 단계는 건너뛰고 이어 간다";
 
 // 원인을 아는 실패(CliError, 예 Infisical 로그인 만료)는 그 다음 행동을 그대로 쓴다. 아니면 단계 자리의 기본 문구.
 const nextOf = (e: unknown, fallback: string): string => (e instanceof CliError ? e.next : fallback);
+
+const failure = (target: string, e: unknown, fallback: string): NonNullable<Result["error"]> => ({ message: `${target}: ${(e as Error).message}`, next: nextOf(e, fallback), ...(e instanceof StopError ? { code: e.code } : {}) });
 
 const holdNote = (target: string, hold: string) => `${target}: ${hold}. 뒤 단계는 대기가 끝난 뒤 실행한다`;
 
@@ -72,7 +74,7 @@ export async function runEngine(ctx: ReadCtx, plan: Plan, newWrite: () => { w: W
     if (!startActivity(line)) ctx.progress(line);
   };
 
-  const finish = (status: Status, error?: { message: string; next: string }, held?: string): Result => {
+  const finish = (status: Status, error?: Result["error"], held?: string): Result => {
     stopActivity(status !== "failed");
     let next: string | null;
     const custom = plan.next?.(status);
@@ -91,7 +93,7 @@ export async function runEngine(ctx: ReadCtx, plan: Plan, newWrite: () => { w: W
   };
 
   // 1. 전체 읽기. plan·read는 여기서 끝난다. 읽기 실패가 있어도 나머지를 읽어 전체를 보여 준다.
-  let blocked: { message: string; next: string } | undefined;
+  let blocked: Result["error"];
   for (let i = 0; i < plan.steps.length; i++) {
     const s = plan.steps[i];
     try {
@@ -108,7 +110,7 @@ export async function runEngine(ctx: ReadCtx, plan: Plan, newWrite: () => { w: W
       }
     } catch (e) {
       reports[i] = { ...reports[i], detail: "읽지 못함", result: "failed" };
-      blocked ??= { message: `${s.target}: ${(e as Error).message}`, next: nextOf(e, `원인을 고친 뒤 다시: ${planLine(ctx.line)}`) };
+      blocked ??= failure(s.target, e, `원인을 고친 뒤 다시: ${planLine(ctx.line)}`);
     }
   }
   if (blocked) return finish("failed", blocked);
@@ -124,7 +126,7 @@ export async function runEngine(ctx: ReadCtx, plan: Plan, newWrite: () => { w: W
       seen = normalize(await s.read(ctx));
     } catch (e) {
       reports[i] = { ...reports[i], detail: "읽지 못함", result: "failed" };
-      return finish("failed", { message: `${s.target}: ${(e as Error).message}`, next: nextOf(e, RERUN) });
+      return finish("failed", failure(s.target, e, RERUN));
     }
     reports[i] = { ...reports[i], state: seen.state, action: seen.action, detail: detailOf(seen) };
     // 전체 읽기 뒤 대기가 풀렸으면(예 Argo CD 동기화 완료) 그때의 주의는 이제 틀린 말이다. 아직 대기면 지금 문구로 바꾼다.
@@ -164,7 +166,7 @@ export async function runEngine(ctx: ReadCtx, plan: Plan, newWrite: () => { w: W
     } catch (e) {
       if (!(e instanceof ExecTimeout)) {
         reports[i].result = "failed";
-        return finish("failed", { message: `${s.target}: ${(e as Error).message}`, next: nextOf(e, `원인을 고친 뒤 다시: ${ctx.line}`) });
+        return finish("failed", failure(s.target, e, `원인을 고친 뒤 다시: ${ctx.line}`));
       }
       timedOut = true;
     }

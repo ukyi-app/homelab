@@ -10,7 +10,7 @@ port: 8080
 resources: { cpu: "100m", memory: "256Mi" }
 # GITHUB_REVIEW_APP_ID·_PRIVATE_KEY: 리뷰 App ukyi-review. 둘 다 있어야 하고 하나만 있으면 봇이 기동하지 않는다.
 # 넣기만 해서는 리뷰가 열리지 않는다. env REVIEW_ENABLED가 true여야 하고(기본 꺼짐) 정책·작업자 조건도 맞아야 한다.
-# GITHUB_WRITER_APP_ID·_PRIVATE_KEY: 쓰기 App ukyi-writer(D-24). env CHANGE_PR_ENABLED가 true가 아니면 봇이 읽지 않아 변경 PR 경로는 닫힌 채다.
+# GITHUB_WRITER_APP_ID·_PRIVATE_KEY: 쓰기 App ukyi-writer(D-24). env CHANGE_PR_ENABLED, FRONT_PUBLICATION(cluster.olive.frontPublication), FRONT_REMEMBER(cluster.olive.frontRemember)가 모두 꺼져 있으면 봇이 읽지 않는다.
 secrets: [DISCORD_BOT_TOKEN, GITHUB_REVIEW_APP_ID, GITHUB_REVIEW_APP_PRIVATE_KEY, GITHUB_REVIEW_WEBHOOK_SECRET, GITHUB_WRITER_APP_ID, GITHUB_WRITER_APP_PRIVATE_KEY, GRAFANA_READER_TOKEN, HEALTHCHECKS_PING_URL, RUNTIME_POLICIES, WORKER_CONTROL_PRIVATE_KEY]
 uses: { postgres: true }
 # GitHub webhook 공개 경로 https://hooks.ukyi.app/github(설계 C.8, D6 (a)). 차트 Ingress는 설계의 /github Exact가 아니라
@@ -49,9 +49,11 @@ env:
   # 위 persistence.mountPath와 같아야 한다. 봇은 /var/lib/homelab-bot/ 밖이면 기동하지 않고, 이 env가 없으면 기억·원장을 끈다.
   # 원장이 열리지 않아도 Ready는 그대로다(경보·webhook 수신 유지). 기억 경로만 닫고 지표로 알린다(vmalert bot.yaml).
   MEMORY_LEDGER_DIR: "/var/lib/homelab-bot/ledger"
-  # 일일 브리핑 BRIEFING_TIME·BRIEFING_TIMEZONE은 두지 않는다(꺼짐, 올리브 D-194). 없으면 기동 때 예약을 끄고 남은 미발송 사본을 막는다.
-  # 켤 때는 둘을 함께 넣는다(예: "08:50"·"Asia/Seoul". 하나만이면 봇이 기동하지 않는다). 글은 정책 notificationChannel로 간다.
-  # 원장 env(MEMORY_LEDGER_DIR)가 없으면 켤 수 없다(기억 칸이 원장에 기댄다).
+  # 하루 글(그날 병합할 PR, 밤사이 경보, 구독 계정의 상태). 정책 notificationChannel로 가고, 전할 것이 없는 날은 글이 없다.
+  # 두 줄은 함께 두거나 함께 뺀다. 하나만 있으면 봇이 기동하지 않는다. 빼면 다음 기동 때 예약을 끄고 남은 미발송 사본을 막는다.
+  # 원장 env(MEMORY_LEDGER_DIR)가 없으면 봇이 기동하지 않는다. 이 파일은 두 클러스터가 함께 읽어 시험 클러스터의 봇도 자기 채널에 글을 낸다.
+  BRIEFING_TIME: "08:50"
+  BRIEFING_TIMEZONE: "Asia/Seoul"
   # PR 자동 리뷰 스위치 REVIEW_ENABLED는 두지 않는다(없으면 꺼짐). webhook은 서명 검사 뒤 기록만 하고 202로 버린다.
   # 대기 작업과 미게시 결과는 지우지 않고 다시 켜질 때까지 기다린다.
   # 켤 때는 "true"를 넣는다("true"·"false"만 받고 다른 값이면 봇이 기동하지 않는다). Infisical RUNTIME_POLICIES의 review 절
@@ -69,7 +71,14 @@ env:
   # 변경 PR 스위치(T19 H3). 꺼 둔다: 현관만 켠 단계라 GitHub에 쓰지 않는다. "true"·"false"만 받고 다른 값이면 봇이 기동하지 않는다.
   # 켤 때는 Infisical RUNTIME_POLICIES의 change 절(저장소 homelab-smoke 하나)과 쓰기 App 키, 열린 작업·리뷰 레인이 있어야 열린다.
   # 게시는 change 절의 writerAccepted(실제 신원 AC-P8 확인)가 true여야 하고, 결과마다 owner가 미리보기의 digest를 승인해야 한다.
+  # 올리브의 변경 후보로 PR을 만드는 cluster.olive.frontPublication과는 상관없다. 그쪽은 쓰기 App 키만 있으면 된다.
   CHANGE_PR_ENABLED: "false"
+  # 응답을 잃은 글을 ref 줄 없이도 찾는 스위치. "on"·"off"만 받고 다른 값이면 봇이 기동하지 않는다.
+  # OLIVE_LINK가 켜진 봇만 읽는다. 이 스위치를 모르는 봇 이미지는 조용히 무시한다.
+  FRONT_SENT_LOOKUP: "on"
+  # 새 글 끝에 ref 줄을 달지 않는다. FRONT_SENT_LOOKUP이 "on"이 아니면 봇이 기동하지 않는다.
+  # 함정: 되돌릴 때는 이 줄만 뺀다. 위 스위치까지 함께 빼면 ref 줄 없이 나가 결과를 모르는 글을 찾을 길이 없어 답의 뒤 쪽이 나가지 않는다.
+  FRONT_POST_REF: "off"
   # R08 읽기 전용 알림 스위치(사용자 승인 2026-11-06, 봇 ARCHITECTURE §15). "true"·"false"만 받고 다른 값이면 봇이 기동하지 않는다.
   # 이 파일은 운영·VM이 함께 읽는다. 켜도 bot-slot 프록시가 없는 클러스터(VM, root cluster.r08.enabled)는 리스너 8082에 닿는 길이 없다.
   # 봇은 '/' 명령을 받지 않아 연결을 새로 만들거나 하나씩 해제할 길이 없다. "true"면 기존 연결의 알림은 계속 Discord에 나간다.

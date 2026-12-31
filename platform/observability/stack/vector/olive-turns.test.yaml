@@ -323,6 +323,15 @@ tests:
           . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
           .message = "olive body-mcp: 턴이 오류로 끝났다(StopFailure 모르는 이름, 답 호출 0번)"
     no_outputs_from: [olive_turns]
+  # 연결기가 턴의 시작을 보지 못해 성공으로 치지 않는 끝이다. 0을 내면 고쳐지지 않은 실패의 경보가 풀린다.
+  - name: 끝을 알리지 않고 놓아준 턴은 아무 값도 내지 않는다
+    inputs:
+      - insert_at: olive_turns
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "body", "timestamp": now()}
+          .message = "olive body-mcp: 턴을 놓아준다(턴의 시작을 보지 못해 앞의 답 호출은 모름, 본 답 호출 0번, 끝은 알리지 않는다)"
+    no_outputs_from: [olive_turns]
   - name: 답 없이 끝나 되돌리는 줄은 버린다
     inputs:
       - insert_at: olive_turns

@@ -1,0 +1,5 @@
+# match: olive_role_split의 갈래 pr_review가 다른 줄을 고른다
+# 갈래의 조건이 어긋나면 작성의 값이 리뷰의 이름으로 나간다.
+vector:
+  - from: "pr_review: '.target == \"pr_review\"'"
+    to: "pr_review: '.target == \"code_author\"'"

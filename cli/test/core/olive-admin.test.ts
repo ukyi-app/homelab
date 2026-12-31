@@ -83,8 +83,8 @@ const thrown = (fn: () => unknown): Error => {
 describe("감독 관리 진입점 argv", () => {
   test("argv: ns·컨테이너·진입점이 고정이고 동작은 타입으로 좁힌 값만 들어간다", () => {
     const { ctx, calls } = testCtx("plan", owned(list(pod())));
-    for (const bad of ["queue", "runs", "watch", "account", "diagnosis", "status --all", "--help", "-h", "status\n", "status\nqueue", "", " status", "toString", "__proto__", "constructor", null, undefined, 1, ["status"], { name: "status" }]) {
-      expect(() => ctx.oliveAdmin.target(bad as any)).toThrow("감독 관리 동작은 status, test-job, holds만");
+    for (const bad of ["queue", "run", "watch", "account", "diagnosis", "status --all", "--help", "-h", "status\n", "status\nqueue", "", " status", "toString", "__proto__", "constructor", null, undefined, 1, ["status"], { name: "status" }]) {
+      expect(() => ctx.oliveAdmin.target(bad as any)).toThrow("감독 관리 동작은 status, test-job, holds, runs만");
     }
     expect(calls().calls).toEqual([]);
     expect(ctx.oliveAdmin.target("status")).toEqual({ state: "ready", pod: POD, argv: ["kubectl", "-n", "olive-control", "exec", POD, "-c", "supervisor", "--request-timeout=20s", "--", "bun", "src/main/admin.ts", "status"] });
@@ -107,9 +107,11 @@ describe("감독 관리 진입점 argv", () => {
     // workerPod는 대상 목록의 id만 받고 get만 한다(olive-admin-release.test.ts).
     const { ctx } = testCtx("plan", owned(list(pod())));
     // pin은 인자가 없고, 고정한 어댑터도 같은 이름의 함수만 낸다(문맥만 붙인다).
-    expect(Object.keys(ctx.oliveAdmin)).toEqual(["target", "workerPod", "pin"]);
+    expect(Object.keys(ctx.oliveAdmin)).toEqual(["target", "accountTarget", "workerPod", "pin"]);
     const found = (ctx.oliveAdmin.target as any)("status", "session-0", { ns: "olive-session", container: "hc", argv: ["sh"] });
     expect(found).toEqual(READY);
+    const account = (ctx.oliveAdmin.accountTarget as any)({ command: "accounts", ns: "olive-session", pod: "session-0", container: "hc" }, "session-0", { ns: "olive-session", argv: ["sh"] });
+    expect(account).toEqual({ ...READY, argv: [...READY.argv.slice(0, -1), "accounts"] });
     // 상수가 차트의 감독 Deployment와 같다.
     const template = readFileSync(join(REPO, "platform/olive/templates/supervisor-deployment.yaml"), "utf8");
     expect(template).toContain(`- name: ${OLIVE_ADMIN_CONTAINER}\n`);
@@ -534,7 +536,7 @@ describe("쓰기 문맥의 실행", () => {
 
   test("exec: 모르는 동작은 어떤 호출도 하기 전에 거부한다", async () => {
     const { ctx, calls } = testCtx("apply", owned(list(pod())));
-    await expect(applyWith(ctx, (w) => w.oliveAdmin.run("queue" as any))).rejects.toThrow("감독 관리 동작은 status, test-job, holds만");
+    await expect(applyWith(ctx, (w) => w.oliveAdmin.run("queue" as any))).rejects.toThrow("감독 관리 동작은 status, test-job, holds, runs만");
     await expect(applyWith(ctx, (w) => w.oliveAdmin.run("test-job" as any))).rejects.toThrow("감독 관리 동작 run은 status만");
     expect(calls().calls).toEqual([]);
   });

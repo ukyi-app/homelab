@@ -11,13 +11,14 @@ import { PLAN_WRITE_BLOCKED, makeExec, makeForward, makePipe, makeTerminalLogin,
 import { pgRestoreWrite } from "./pgrestore";
 import { appRepoWrite, ghRead, ghcrRead, githubDelegate, webRead, wrapperApply } from "./github";
 import { botRead, botWrite, httpWrite, pgWrite, valkeyWrite } from "./podops";
-import { infisicalRead, infisicalWrite, projectResolver } from "./infisical";
+import { PLACES, infisicalRead, infisicalWrite, projectResolver } from "./infisical";
 import { askHiddenTty, readStdinAll, readApiKeys, readSecretInput, readSetupTokens, setupTokenLogin, type SlotInput } from "./input";
 import { kubeRead, kubeWrite } from "./kubectl";
 import { nodeRead } from "./node";
 import { oliveRead, oliveWrite } from "./olive";
 import { oliveAdminRead, oliveAdminWrite } from "./olive-admin";
 import { oliveLedgerRead, oliveLedgerWrite } from "./olive-ledger";
+import { oliveTokenRead, oliveTokenWrite } from "./olive-token";
 import { writeStderr } from "./output";
 import { repoRead } from "./pr";
 import type { Mode } from "./result";
@@ -47,6 +48,9 @@ export type WriteHandle = { w: WriteCtx; revoke: () => void };
 
 export function makeRuntime(o: RuntimeOpts): ReadCtx {
   const project = projectResolver({ env: o.env, isTTY: o.isTTY, ask: o.ask });
+  // 읽기와 쓰기 문맥이 같은 것을 써야 프로젝트 ID를 한 번만 묻는다.
+  const vmProject = projectResolver({ env: o.env, isTTY: o.isTTY, ask: o.ask }, PLACES.vm);
+  const projectFor = (cluster: "prod" | "vm") => (cluster === "vm" ? vmProject : project);
   const readExec: Exec = makeExec("read", { env: o.env, delegate: o.delegate });
   // 기다림 간격. 시험 전용 HOMELAB_TEST_POLL_MS가 줄인다(HOMELAB_TEST_TIMEOUT_MS와 같은 방식).
   const poll = Number(o.env.HOMELAB_TEST_POLL_MS);
@@ -90,7 +94,9 @@ export function makeRuntime(o: RuntimeOpts): ReadCtx {
       olive: { ...oliveRead(readExec), ...oliveWrite(exec, readExec, kube) },
       oliveAdmin: oliveAdminWrite(exec, readExec, alive),
       oliveLedger: oliveLedgerWrite(exec, readExec, ledgerOpts),
+      oliveToken: oliveTokenWrite(exec, readExec, projectFor, { env: o.env, live: () => live, alive, isTTY: o.isTTY && isatty(2), quietMs: kube.pollMs ?? 3_000, urlMs: ledgerOpts.capMs ?? 30_000 }),
       node: nodeRead(readExec),
+      pause: (ms) => (alive(), Bun.sleep(kube.pollMs ?? ms)),
       progress: o.progress,
     };
     if (o.wrapper && delegateRead) {
@@ -117,6 +123,7 @@ export function makeRuntime(o: RuntimeOpts): ReadCtx {
     olive: oliveRead(readExec),
     oliveAdmin: oliveAdminRead(readExec),
     oliveLedger: oliveLedgerRead(readExec),
+    oliveToken: oliveTokenRead(readExec, projectFor),
     node: nodeRead(readExec),
     tools: toolsRead(readExec, o.env),
     progress: o.progress,

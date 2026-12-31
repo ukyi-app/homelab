@@ -1,0 +1,5 @@
+# match: OliveModelCheckUnknown이 정지로 보는 Deployment에 olive-session/session가 빠졌다
+# 다른 Deployment의 replicas로 정지를 보면 세션을 정지한 뒤에도 옛 모름으로 운다.
+replace:
+  - from: 'kube_deployment_spec_replicas{namespace="olive-session", deployment="session"}'
+    to: 'kube_deployment_spec_replicas{namespace="olive-control", deployment="supervisor"}'

@@ -68,7 +68,7 @@
 |---|---|---|---|
 | `AdGuardDown` | available < 1 또는 시계열 없음, 1분 | `adguard` 파드·Deployment·init 종료 이유·이벤트, kube-state-metrics `up`. DNS 중단과 수집 중단을 구분 | `adguard.yaml:8` |
 | `AdGuardTailnetQueriesMissing` | 현재 svclb 질의·시작 시각 중 최신값 대비 파일 시각 1시간 초과, 또는 벽시계 6시간 초과이며 리더 데이터 있음 | `kube-system`의 svclb 파드·컨테이너 시작 시각, querylog 수집 `up`, 원래 식. client 결합은 지표 저장소 안에서 하고 주소는 가림 | `adguard.yaml:40` |
-| `NodeFilesystemAlmostFull` | ext4/xfs/btrfs 여유 < 10%, readonly=0, 15분 | mountpoint별 avail·size·readonly, Node DiskPressure, PVC/PV 배치. 선언 용량은 실제 사용량이 아님 | `core.yaml:70` |
+| `NodeFilesystemAlmostFull` | ext4/xfs/btrfs 여유 < 10%, readonly=0, 15분 | mountpoint별 avail·size·readonly, Node DiskPressure, PVC/PV 배치. 선언 용량은 실제 사용량이 아님 | `core.yaml:88` |
 | `CloudflaredTunnelDown` | 최근 2분 연결수 최댓값 < 1 또는 지표 없음, 3분 지속 | `cloudflared` 파드·재시작·ExternalSecret·로그, 연결수와 `up`. 토큰 값·외부 계정은 읽지 않음 | `platform.yaml:37` |
 | `CNPGClusterNotHealthy` | namespace·cluster별 collector up 최댓값 < 1, 5분 | `database/pg` Cluster·파드·PVC·이벤트·DB/plugin 로그, `up`. 지표 자체가 없으면 이 식은 조용할 수 있음 | `platform.yaml:54` |
 | `PGBackupStale` | 마지막 성공 백업이 26시간 초과, for 없음 | Backup·ScheduledBackup 상태와 시작/끝 시각(D-35), Barman 성공 timestamp·plugin 로그·ExternalSecret. ObjectStore 설정은 Git에서 | `platform.yaml:63` |
@@ -234,7 +234,7 @@ D-34·AC-27과 O11의 판정 조건을 다음처럼 적용한다. 등급은 **�
 | 호스트 설정·디스크·커널 | sudo 적용·재부팅·fsck·재마운트·데이터 정리는 관리자 조치. 검증된 절차 없이 삭제 명령을 만들지 않음 | `docs/runbooks-public/bootstrap.md:100`, `docs/runbooks-public/kernel-pin.md:83`, `docs/runbooks-public/restore.md:2127` |
 | Terraform·외부 서비스 설정 | 선언 오류는 PR 후보. apply·Cloudflare/Tailscale 콘솔·DNS/ACL 변경은 관리자 작업 | `docs/runbooks-public/github.md:66`, `platform/observability/stack/vmalert/rules/adguard.yaml:76` |
 
-[확인] 터널·Tailscale OAuth 등 회전 절차 일부는 아직 비어 있다(`docs/runbooks-public/rotate.md:304`). 인증서 경보 설명의 직접 로그 조회 안내는 올리브 권한 밖이고, Certificate 상태는 D-35로 읽을 수 있게 된다(`platform/observability/stack/vmalert/rules/platform.yaml:124`, `:170`). 없는 검증 절차를 지어내지 않고 관리자 확인 대상을 적는다.
+[확인, 2026-12-28] 터널 토큰의 회전 절차는 `docs/runbooks-public/rotate.md` 3g에 있지만 운영에서 돌려 보지 않았다. Tailscale OAuth(operator와 Terraform의 것)의 절은 아직 없다(같은 문서 4절의 표). 인증서 경보의 설명은 `kubectl`로 로그를 직접 보라고 안내하는데(`platform/observability/stack/vmalert/rules/platform.yaml`의 cert-manager와 Tailscale 프록시 줄), 운영의 진단은 로그의 글을 보지 않는다(D-328). Certificate 상태는 D-35로 읽는다. 없는 검증 절차를 지어내지 않고 관리자 확인 대상을 적는다.
 
 자기 코드 문제는 원인·근거·고칠 위치만 알린다. 관리자의 개발 세션이 고친다. `homelab`의 올리브 배포 선언은 보호 경로이므로 등급 조건과 확인 카드를 거쳐 PR을 올릴 수 있다(D-25). PR과 관리자 조치가 함께 필요하면 둘 다 알린다.
 
