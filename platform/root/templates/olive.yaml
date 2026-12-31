@@ -40,6 +40,7 @@ CronJob이라 replicas 예외가 없다.
 코드 작성 실행기(cluster.olive.author → author.enabled)도 true일 때만 넘기고, 그 Deployment의 replicas 예외도 그때만 둔다. workerExecutors와 따로다.
 본체의 변경 도구(cluster.olive.authorBodyTools → author.bodyTools)는 작성을 켠 클러스터에서만 읽는다. 등록표에 작성 실행기가 든 뒤에 켜려고 나눈다.
 확인 카드로 물을 보호 파일(cluster.olive.authorCardPaths → author.cardPaths)도 작성을 켠 클러스터에서만 읽는다. 전제는 templates/cluster-check.yaml이 본다.
+고친 내용을 답에 넣기(cluster.olive.authorChangeNotesBody·authorChangeNotes → author.changeNotesBody·changeNotes)도 작성을 켠 클러스터에서만 읽는다. 켤 때 본체가 먼저라 나눈다. 전제는 templates/cluster-check.yaml이 본다.
 격리 읽기 역할의 실제 모양(cluster.olive.reader → reader.enabled)도 true일 때만 넘긴다. 그 실행기는 workerExecutors가 켜고, 이 값은 진단처럼 이미지와
 프로필을 바꾼다. 감독의 읽기 배정(cluster.olive.readerAssign → reader.assign)은 true일 때만 토큰 예산(cluster.olive.readerRunTokens →
 reader.limits.runTokens)과 함께 넘긴다. 실행기를 남긴 채 배정만 끄려고 나눈다. 본체의 읽기 도구(cluster.olive.readerBodyTools → reader.bodyTools)는
@@ -208,6 +209,12 @@ spec:
           {{- end }}
           {{- if $olive.authorCardPaths }}
           cardPaths: true
+          {{- end }}
+          {{- if $olive.authorChangeNotesBody }}
+          changeNotesBody: true
+          {{- end }}
+          {{- if $olive.authorChangeNotes }}
+          changeNotes: true
           {{- end }}
         {{- end }}
         {{- if $olive.reviewer }}

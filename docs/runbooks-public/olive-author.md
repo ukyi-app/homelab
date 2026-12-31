@@ -313,6 +313,31 @@ logs="$(kubectl -n olive-control logs deploy/supervisor -c supervisor)"; grep -w
 
 **미확인:** 어느 클러스터에서도 켜 보지 않았다. 올리브와 봇의 코드, 차트의 렌더로만 확인했다.
 
+### 3.6 고친 파일의 이름과 설명을 답에 넣기: 켜고 끄기 [PR]
+
+**켤 때는 본체가 먼저, 끌 때는 감독이 먼저다.** `authorBodyTools` 가 켜진 채 감독만 켜면 본체가 설명을 받고도 받지 못했다고 답하므로 렌더가 멈춘다. 두 값이 모두 켜지면 통과한 변경의 답에 바뀐 파일의 이름과 작성 모델이 쓴 설명이 들어간다. **켜는 것은 관리자가 따로 정한다.**
+
+**켜기:** 한 번에 하나씩, 반영을 보고 다음으로 간다.
+
+1. **이미지:** 떠 있는 본체와 감독이 이 기능을 아는 판이다. 그 커밋의 olive `src/body/config.ts` 가 인자 `change-notes` 를, `src/main/supervisor.ts` 가 `OLIVE_CHANGE_NOTES` 를 읽는지 본다. 렌더와 CI는 이것을 보지 않는다.
+2. **본체 [PR]:** `cluster.olive.authorChangeNotesBody: true` 와 새 세션 판(2.4와 같다). `authorBodyTools` 가 꺼져 있으면 렌더가 멈춘다. 2.4의 두 명령에서 배포가 끝나고 본체 `command` 의 맨 끝이 `change-notes` 인 것을 본다.
+3. **감독 [PR]:** `cluster.olive.authorChangeNotes: true` 만 바꾼다. 감독이 다시 뜨므로 병합 직전에 [직전 확인](#감독을-다시-띄우기-직전에)을 한다. 새 감독의 로그에 `change_notes` 가 `mode=on` 으로 있고, 시험 저장소에 부탁한 작은 변경의 답에 파일 이름이 있다.
+
+**끄기:** 켤 때의 거꾸로다.
+
+1. **감독 [PR]:** `cluster.olive.authorChangeNotes: false`. [직전 확인](#감독을-다시-띄우기-직전에)을 한다.
+2. **본체 [PR]:** `cluster.olive.authorChangeNotesBody: false` 와 새 세션 판.
+
+- **이 기능만 급히 끌 때는 두 값을 한 PR에서 끈다.** 세션 판도 올린다. 감독과 세션이 함께 다시 뜬다.
+- **`authorBodyTools` 를 끄는 PR에는 `authorChangeNotesBody: false` 만 함께 넣는다(4.1).** 켠 채면 렌더가 멈추고 함께 끌 값을 말한다. **`authorChangeNotes` 는 그대로 둔다.** 함께 바꾸면 감독이 다시 떠 도는 작업이 실패로 끝난다. 나중에 따로 끈다. 그때까지 감독은 끄기 전에 맡긴 변경의 답에 설명을 싣지만, 새 본체에는 그것을 답에 쓰는 지시가 없다.
+- 그렇게 끈 뒤 `authorBodyTools` 만 다시 켜면 렌더가 멈춘다. `authorChangeNotesBody` 를 함께 켜거나 `authorChangeNotes` 를 끈다.
+- `reviewerBodyTools` 만 끌 때는 두 값을 그대로 둔다.
+- **이미지를 이 기능이 없는 앞 판으로 되돌리기 전에 두 값을 모두 끈다.** 앞 본체는 모르는 인자를 받으면 81로 끝나 세션이 서지 않는다. 앞 감독은 모르는 환경 변수를 읽지 않아 그대로 뜨지만 설명을 싣지 않는다. 새 세션의 `command` 에 `change-notes` 가 없는 것을 본 뒤에 되돌린다.
+
+**이상하면 할 것:** 본체가 81로 끝나면 이 인자를 모르는 이미지다. 2번 PR을 되돌린다. 3번 뒤의 답이 이상하면 감독의 값부터 끈다.
+
+**미확인:** 어느 클러스터에서도 켜 보지 않았다. 차트의 렌더와 앞 이미지의 코드로만 확인했다.
+
 ## 4. 끄기
 
 **리뷰를 켰으면 리뷰를 먼저 끄고, 반영된 것을 본 뒤 작성을 끈다.** 켤 때의 거꾸로다. 4.1에서 4.4까지를 `reviewer` 로 한 번, `author` 로 한 번 한다. 로그와 목록에서 볼 이름은 작성이 `executor/code_author/`, 리뷰가 `executor/pr_review/` 다.
@@ -330,7 +355,7 @@ logs="$(kubectl -n olive-control logs deploy/supervisor -c supervisor)"; grep -w
 
 **이미지나 `relay.model` 을 되돌리는 PR이 CI의 `olive models` 에서 종료 3으로 떨어졌을 때:** 코드 탓이 아니라 `ghcr.io` 나 GitHub 원본 주소의 장애다. 장애 동안에는 작성이나 리뷰의 이미지나 모델을 바꾸는 PR이 되돌리는 것까지 모두 막힌다. 실패한 job을 다시 돌리고, 또 3인데 급하면 기다리지 않는다. 종료 1이면 다른 까닭이 있으니 오류 글부터 본다.
 
-1. **새 부탁만 막으면 될 때 [PR]:** 4.1만 따로 PR로 낸다. 본체의 도구를 끄는 값과 세션 판만 바꾸므로 이 단계가 아무것도 받지 않고, 등록표 줄과 실행기가 남아 감독도 93으로 끝나지 않는다. 이미 도는 작업은 계속 돈다.
+1. **새 부탁만 막으면 될 때 [PR]:** 4.1만 따로 PR로 낸다. 본체의 도구를 끄는 값과 세션 판만 바꾸므로 이 단계가 아무것도 받지 않고, 등록표 줄과 실행기가 남아 감독도 93으로 끝나지 않는다. 이미 도는 작업은 계속 돈다. `authorChangeNotes` 를 켰어도 그대로 두면 같다(4.1).
 2. **도는 작업까지 멈춰야 하거나, 4.1의 `대기 0` 을 기다릴 수 없거나, 1번의 PR도 막혔을 때 [쓰기]:** 5절의 "급히 멈춰야 한다"대로 `homelab olive stop` 으로 올리브 전체를 멈춘다. CI를 거치지 않는다.
 
 **함정: 급하다고 `author` 나 `reviewer` 부터 `false` 로 바꾸지 않는다.** 등록표에 줄이 남은 채 대상이 빠지면 감독이 93으로 끝나 대화까지 멈춘다. 이 둘은 4.3까지 마친 뒤 4.4에서 끈다.
@@ -340,14 +365,14 @@ logs="$(kubectl -n olive-control logs deploy/supervisor -c supervisor)"; grep -w
 **할 것:** 먼저 4.2의 첫 명령에서 `대기 0` 을 본다. 대기가 있으면 본체가 그 부탁에 답할 때까지 기다린다. **배정되지 않은 부탁은 본체만 거둘 수 있고 CLI로는 풀 수 없다.** 공개 PR 리뷰를 끌 때는 이미 낸 리뷰의 게시가 끝난 것도 현관에서 본다. 그 전에 배정을 끄면 그 리뷰는 PR에 달리지 않는다. 그 리뷰를 맡긴 말에서 진단도 맡겼으면 진단까지 끝나길 기다린다. 배정을 끄면 그 말의 예산에서 리뷰의 몫이 빠져 진단이 배정되지 않을 수 있다. 그다음 본체의 값을 바꾸고 세션 판을 올린다.
 
 - **리뷰만 끌 때:** `cluster.olive.reviewerBodyTools: false`, `cluster.olive.pullReviewBodyTools: false`. **`authorBodyTools` 는 `true` 그대로 둔다.** 작성은 계속 돌고, 본체는 리뷰와 초안 PR을 더 부탁하지 않는다.
-- **작성까지 끌 때:** 위의 둘과 `cluster.olive.authorBodyTools: false` 를 함께 바꾼다. 이 단계는 한 번만 한다.
+- **작성까지 끌 때:** 위의 둘과 `cluster.olive.authorBodyTools: false` 를 함께 바꾼다. 이 단계는 한 번만 한다. **`authorChangeNotesBody` 를 켰으면(3.6) 같은 PR에서 `false` 로 둔다.** 켠 채면 렌더가 멈춘다. **`authorChangeNotes` 는 이 PR에서 바꾸지 않는다.** 바꾸면 감독도 다시 떠 도는 작업이 실패로 끝난다. 감독이 어차피 다시 뜨는 4.4에서 `false` 로 둔다.
 
 **바로 볼 것:** 2.4의 두 명령에서 배포가 끝나고, `65532` 뒤의 인자가 아래와 같다.
 
 - **리뷰만 껐을 때:** 바로 뒤가 `publish` 가 아니라 `author` 이고 `pull-review` 가 없다. 격리 읽기의 도구를 켰으면 `author` 뒤에 `reading` 이 있다.
 - **작성까지 껐을 때:** 비었다. 격리 읽기의 도구를 켰으면 `reading` 만 남는다.
 
-**이상하면 할 것:** 옛 세션 파드가 남아 있으면 새 부탁이 더 들어온다. 배포가 끝날 때까지 다음으로 가지 않는다. 렌더가 `reviewerBodyTools` 를 대며 멈추면 `authorBodyTools` 만 끈 것이다.
+**이상하면 할 것:** 옛 세션 파드가 남아 있으면 새 부탁이 더 들어온다. 배포가 끝날 때까지 다음으로 가지 않는다. 렌더가 `reviewerBodyTools` 나 `authorChangeNotesBody` 를 대며 멈추면 `authorBodyTools` 만 끈 것이다. 오류 글이 말하는 값을 함께 끈다.
 
 ### 4.1.1 리뷰의 배정 끄기 [PR]
 
@@ -416,6 +441,8 @@ homelab olive release --apply --verbose
 
 - **다른 클러스터가 아직 켜져 있으면** `targets.yaml` 의 줄, 경보 규칙, CLI 시험을 그대로 둔다. CLI도 다시 설치하지 않는다.
 - **마지막 클러스터면** 같은 PR에서 `targets.yaml` 의 줄을 원래 파일(`<대상>-target.yaml`, `start: false`)로 되돌리고, 경보 규칙과 CLI 시험도 되돌린다. 원래 파일을 살리지 않으면 다음에 켤 때 렌더가 멈춘다. **배포가 사라진 것을 본 뒤** CLI를 다시 설치한다. 먼저 설치하면 아직 있는 실행기를 멈출 수 없다.
+
+- **작성을 끌 때 `authorChangeNotes` 가 켜져 있으면** 같은 PR에서 `false` 로 둔다. 남기면 작성의 도구를 다시 켜는 PR의 렌더가 멈춘다.
 
 **병합 직전:** 감독이 다시 뜬다. [직전 확인](#감독을-다시-띄우기-직전에)을 한다. 4.3의 3번은 끄려는 역할만 본 것이라 도는 진단을 놓칠 수 있다.
 

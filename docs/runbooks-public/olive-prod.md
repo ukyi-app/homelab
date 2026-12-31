@@ -814,6 +814,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 - **지식 글 찾기나 "기억해 둬"를 켰으면** 12.3절과 12.4절의 "끄기"도 본다.
 - **작성과 "잊어 줘"를 함께 켰으면** 되돌릴 감독이 [olive-author.md](olive-author.md) 1.3절의 조건에 맞는지 본다.
 - **확인 카드(`authorCardPaths`)를 켰으면** 되돌릴 감독이 olive #314를 담은 판인지 본다. 앞 판이면 [olive-author.md](olive-author.md) 4.1.2절대로 먼저 끄고, 켠 동안 맡긴 부탁이 끝난 뒤에 되돌린다.
+- **고친 내용을 답에 넣기(`authorChangeNotesBody`, `authorChangeNotes`)를 켰으면** 되돌릴 판이 그것을 아는지 본다. 앞 판이면 [olive-author.md](olive-author.md) 3.6절대로 둘 다 먼저 끈다.
 
 **정지한 채 병합하는 때:** 정지 한 바퀴 뒤에도 새 세션이 열리지 않을 때, 감독의 코드 99 재시작이 2번 이상일 때, 본체의 연결기 시간 초과나 종료 코드 117이 되풀이될 때(위 표), 그리고 옛 olive 이미지(`d393155` 빌드의 앞)일 때다. 이때도 위의 안내는 잃는다.
 
@@ -1123,7 +1124,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
 
 `cluster.olive.frontForget: true` 면 관리자가 **잊을 말에 답장으로** 봇을 멘션하고 `잊어 줘` 라고 쓸 때 봇이 그 말을 잊는다. 그 말의 사본이 앞말로 붙은 뒤의 말도 통째로 잊는다(보통 여섯이고, 사이에 취소한 말이 있으면 더 늘며 정해진 상한은 없다. 몇 개인지는 잊은 뒤의 글이 알린다). 그 뒤로 그 말을 쓰지 않고, 두 원문 폴더에서 지운 뒤 한 번 더 알린다.
 
-**본체의 안내는 값이 따로다.** `cluster.olive.forgetBodyTools: true` 면 본체가 "지워 줘"라는 말에 위의 꼴을 안내한다(본체 init의 맨 끝 인자 `forget`). 꺼져 있으면 지울 수 없다고만 답한다. 본체는 어느 쪽이든 스스로 지우지 못한다. 렌더가 요구하는 것은 `session` 뿐이다. **`frontForget` 이 꺼진 채 켜면 안내대로 보낸 글이 지워지지 않는데, 렌더와 CI는 막지 않는다.** 그래서 켤 때는 봇이, 끌 때는 본체가 먼저다.
+**본체의 안내는 값이 따로다.** `cluster.olive.forgetBodyTools: true` 면 본체가 "지워 줘"라는 말에 위의 꼴을 안내한다(본체 init의 인자 `forget`). 꺼져 있으면 지울 수 없다고만 답한다. 본체는 어느 쪽이든 스스로 지우지 못한다. 렌더가 요구하는 것은 `session` 뿐이다. **`frontForget` 이 꺼진 채 켜면 안내대로 보낸 글이 지워지지 않는데, 렌더와 CI는 막지 않는다.** 그래서 켤 때는 봇이, 끌 때는 본체가 먼저다.
 
 - **지운 원문은 되돌릴 수 없다.**
 - **지금 대화에 들어간 말을 잊으면 모든 채널의 대화가 새로 시작된다.** 그때 만들던 답은 오지 않는다. 그 말을 앞말로 붙인 뒤의 말만 지금 대화에 있어도 같다. 지난 대화에만 있던 말이면 대화는 이어진다.
@@ -1171,7 +1172,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
    - `front_forget_mode` 가 없으면 봇이 앞 판이거나 옛 값으로 떴다.
    - **`config_invalid` 가 있으면 봇이 뜨지 않는다.** 원문 폴더나 삭제 원장의 값이 빠진 것이다. `problems` 를 적고 9.2로 끈다.
    - `front_forget_reapplied` 가 없으면 삭제 원장이 아직 열리지 않은 것이다. 그동안과 `front_forget_reapply_failed` 가 있을 때는 확인 말을 보내지 않는다. 풀리지 않으면 9.2로 끈다.
-3. **2번의 성공 모양을 본 뒤 바로 이어서** `forgetBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다 [PR]. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 시험 클러스터만 켤 때 판을 적는 자리와 병합 직전의 확인은 5절 "세션 파드만 바꾸는 PR 병합하기"에 있다. 본체 `command` 의 맨 끝이 `forget` 이다.
+3. **2번의 성공 모양을 본 뒤 바로 이어서** `forgetBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다 [PR]. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 시험 클러스터만 켤 때 판을 적는 자리와 병합 직전의 확인은 5절 "세션 파드만 바꾸는 PR 병합하기"에 있다. 본체 `command` 의 맨 끝이 `forget` 이다(`authorChangeNotesBody` 를 켰으면 그 뒤에 `change-notes` 가 하나 더 있다).
 
    ```bash
    kubectl config current-context
@@ -1490,7 +1491,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 - **`memoRecallBodyTools` 만 되돌리기 [PR]:** `false` 와 새 세션 판이면 된다. 메모와 지난 일 찾기는 그대로 남는다.
 - **본체 이미지를 되돌리기 전에 [PR]:** 되돌릴 커밋의 `src/body/config.ts` 에서 `bodySettingsFromArgv` 가 지금 본체 `command` 의 `65532` 뒤에 있는 인자를 **모두** 받는지 본다. 모두 받으면 이미지만 되돌린다. **하나라도 모르면 고르지 말고 본체의 인자를 모두 끈다.** 하나만 몰라도 본체가 81로 끝나 세션이 서지 않고, 모르는 것만 골라 끄면 남은 값끼리 어긋나 렌더가 멈출 수 있다.
-  - **함께 `false` 로 두는 값:** `authorBodyTools`, `reviewerBodyTools`, `readerBodyTools`, `pullReviewBodyTools`, `memoBodyTools`, `memoRecallBodyTools`, `knowledgeBodyTools`, `rememberBodyTools`, `forgetBodyTools`, `replyStartBody`. 새 세션 판도 올린다. `frontRemember` 를 켰으면 함께 끄고 12.4 "끄기"의 2번(봇)을 한다. `frontForget` 은 켜 두어도 된다.
+  - **함께 `false` 로 두는 값:** `authorBodyTools`, `reviewerBodyTools`, `readerBodyTools`, `pullReviewBodyTools`, `memoBodyTools`, `memoRecallBodyTools`, `knowledgeBodyTools`, `rememberBodyTools`, `forgetBodyTools`, `replyStartBody`, `authorChangeNotesBody`. 새 세션 판도 올린다. `authorChangeNotes` 는 켜 두어도 된다. `frontRemember` 를 켰으면 함께 끄고 12.4 "끄기"의 2번(봇)을 한다. `frontForget` 은 켜 두어도 된다.
   - 작성, 리뷰, 읽기를 켰으면 도는 일이 끝난 것을 먼저 본다([olive-author.md](olive-author.md), [olive-reader.md](olive-reader.md)의 끄기).
   - 새 세션의 `command` 가 `65532` 로 끝나는 것을 본 뒤에 이미지를 되돌린다. 다시 켤 때는 각 기능의 켜기 절차를 따른다. **되돌린 판이 그 절차의 필수 인자까지 모두 받는 기능만 켠다.**
 - **`memoRecallBodyTools` 를 켠 채 `memoKeep` 을 `"purge"` 나 `"off"` 로 바꾸면 렌더가 멈춘다.** 급하면 그 PR에서 함께 끄고 새 세션 판을 올린다.
@@ -1592,7 +1593,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 **켜기.** 봇이 먼저다. 본체를 먼저 켜면 안내대로 보낸 글이 저장되지 않는다. PR은 둘로 나눈다.
 
 1. **봇 [PR] [쓰기]:** `frontRemember: true`. 아래 첫 명령이 `기억=[on]` 을 낸 **뒤에** 9절 "켜기" 3번의 명령으로 봇 파드를 다시 띄운다. 봇 로그에 `front_remember_mode` 가 `mode` `on` 으로, `gateway_ready` 가 함께 있고 `config_invalid` 가 없어야 한다.
-2. **본체 [PR]:** `rememberBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 세션이 다시 뜨므로 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. 본체 `command` 의 맨 끝이 `remember` 다(`forgetBodyTools`(9.1)를 켰으면 그 뒤에 `forget` 이 하나 더 있다). **1번 뒤에 미루지 않는다.** 그 사이 본체는 저장하지 않고도 기억하겠다고 답할 수 있다.
+2. **본체 [PR]:** `rememberBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 세션이 다시 뜨므로 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. 본체 `command` 의 맨 끝이 `remember` 다(`forgetBodyTools`(9.1)를 켰으면 그 뒤에 `forget` 이, `authorChangeNotesBody` 를 켰으면 맨 끝에 `change-notes` 가 더 있다). **1번 뒤에 미루지 않는다.** 그 사이 본체는 저장하지 않고도 기억하겠다고 답할 수 있다.
 
 ```bash
 kubectl config current-context
@@ -1645,7 +1646,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 1. **봇:** `start` 를 받는 판(homelab-bot #219부터)이 떠 있고 앞 판의 파드가 없는지 본다(읽기). 아래 명령의 digest가 `apps/homelab-bot/image.yaml` 의 `digest` 와 같고, 그 파일의 `revision` 이 #219를 담은 커밋이어야 한다.
 2. **올리브 이미지 [PR]:** olive #294가 든 판으로 감독과 본체를 함께 올린다. 스위치는 둘 다 꺼 둔다. 방법과 **되돌릴 수 없다는 경고(장부 판 21)는 12절과 12.1의 1번**이고, 그 판을 이미 올렸으면 건너뛴다. 앞 판의 감독은 `OLIVE_REPLY_START` 를 말없이 지나치고, 앞 판의 본체는 `reply-start` 에 81로 끝나 세션이 서지 않는다. CI는 이것을 보지 않는다.
 3. **감독 [PR]:** `replyStartSend: true`. 감독 로그에 `reply_start` 가 `mode=on` 으로 있다. 본체가 아직 목적을 적지 않아 나가는 글은 그대로다. **4번과 한 PR에 넣어도 된다.** 한쪽만 먼저 뜬 동안에도 나가는 글은 모두 `answer` 이고, 대화가 끊기는 횟수가 한 번으로 준다. 끌 때도 둘을 한 PR로 되돌린다.
-4. **본체 [PR]:** `replyStartBody: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 본체 `command` 의 맨 끝이 `reply-start` 다("기억해 둬"를 켰으면 그 뒤에 `remember` 가, `forgetBodyTools`(9.1)를 켰으면 맨 끝에 `forget` 이 더 있다).
+4. **본체 [PR]:** `replyStartBody: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 본체 `command` 의 맨 끝이 `reply-start` 다("기억해 둬"를 켰으면 그 뒤에 `remember` 가, `forgetBodyTools`(9.1)를 켰으면 그 뒤에 `forget` 이, `authorChangeNotesBody` 를 켰으면 맨 끝에 `change-notes` 가 더 있다).
 
 ```bash
 kubectl config current-context
