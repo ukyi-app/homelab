@@ -336,7 +336,7 @@ cluster:
     reviewer: true
     reviewerAssign: true
     reviewerRunTokens: 100000
-    reviewerBodyTools: false
+    reviewerBodyTools: true
     pullReview: false
     pullReviewAssign: false
     pullReviewRunTokens: ""
