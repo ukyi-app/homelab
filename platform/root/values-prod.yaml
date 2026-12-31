@@ -225,7 +225,8 @@ cluster:
   # reviewerBodyTools: 본체에게 자체 리뷰와 초안 PR을 부탁하는 도구를 준다(platform/olive/values.yaml reviewer.bodyTools). reviewerAssign, authorBodyTools,
   #   frontDoor가 true일 때만 켠다. 함정: reviewerAssign과 같은 PR에서 켜지 않는다.
   # pullReview: 리뷰 실행기가 공개 PR 리뷰도 받는다(platform/olive/values.yaml reviewer.pulls.enabled). reviewer가 true일 때만 켠다.
-  #   함정: 바꾸면 리뷰 실행기가 다시 뜬다. pullReviewAssign보다 먼저 켜고, 끌 때는 도는 리뷰가 없는 것을 본 뒤에 끈다.
+  #   함정: 바꾸면 리뷰 실행기가 다시 뜬다. pullReviewAssign보다 먼저 켜고, 끌 때는 도는 리뷰가 없는 것을 본 뒤에 끈다. 이미 떠 있는 실행기의 이 값을 바꾸는 PR은
+  #   platform/olive/values.yaml의 diagnosis.profileRevision도 올린다(CI image revision은 경고만 한다). 올리면 클러스터들의 감독과 작업자 실행기가 모두 다시 뜬다.
   # pullReviewAssign, pullReviewRunTokens, pullReviewBodyTools: 공개 PR 리뷰의 배정, 예산, 본체 도구. 규칙은 위의 자체 리뷰 셋과 같다.
   #   배정은 pullReview가, 본체 도구는 pullReviewAssign, session, frontDoor가 true일 때만 켠다. 자체 리뷰의 셋과 따로 켠다.
   # reader: 격리 읽기 역할의 실제 모양(platform/olive/values.yaml reader). diagnosis·pki.enabled가 true이고 workerExecutors에 reader가 있을 때만 켠다.
