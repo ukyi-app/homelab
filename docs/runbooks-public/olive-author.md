@@ -57,7 +57,7 @@ kubectl -n argocd get application olive -o jsonpath='{range .status.resources[*]
 
 1. **작성을 켜는 승인.** 올리브를 켠 승인에 들어 있지 않다. 리뷰 실행기를 함께 띄우면(3.1) 그것도 따로 승인받는다.
 2. **중계가 쓸 계정 별칭.** 감독과 같은 별칭(`platform/olive/values.yaml` 의 `supervisor.account.name`)이면 새로 발급할 것이 없다. 대신 구독 사용량을 함께 쓴다. 중계만의 별칭이면 6.2로 토큰을 먼저 넣는다.
-3. **실행 하나의 토큰 예산**(`author.limits.runTokens`). 도는 동안의 사용량은 감독이 막지 않는다.
+3. **실행 하나의 토큰 예산**(`author.limits.runTokens`). 장부에 적는 양이고 도는 실행을 멈추지 않는다. 멈추는 값은 따로 있고 켜기 전에는 비어 있다(3.7).
 4. **시험 클러스터에 넣을 진짜 자격.** `accountRevision` 이 `vm-fake-` 로 시작하면 가짜 토큰이라 **대화에도 작성에도 답이 오지 않는다.** 이번에 쓸 자격의 승인, 넣는 길(6.2), 새 판 이름, 거둘 때를 정한다. 앞 회차의 승인은 끝났다. 정하기 전에는 시험 클러스터에서 2.1의 대화 확인을 통과할 수 없다.
 5. **한 클러스터에서만 끌 때 우는 경보를 어떻게 할지**(4.4).
 
@@ -337,6 +337,39 @@ logs="$(kubectl -n olive-control logs deploy/supervisor -c supervisor)"; grep -w
 **이상하면 할 것:** 본체가 81로 끝나면 이 인자를 모르는 이미지다. 2번 PR을 되돌린다. 3번 뒤의 답이 이상하면 감독의 값부터 끈다.
 
 **확인한 것:** 시험 클러스터에서 본체와 감독을 차례로 켜면 둘 다 정상으로 뜨고, 4.1의 급한 끄기는 세션만 다시 띄운다. **미확인:** 그 클러스터의 자격은 가짜라 모델이 이 글로 답하는 것은 보지 못했다.
+
+### 3.7 작성을 토큰 수에서 멈추기, git 안내 빼기 [PR]
+
+**작성 이미지가 먼저다.** 이 값을 모르는 앞 이미지는 오류 없이 지나가서, 켠 것처럼 보여도 실행이 멈추지 않는다. 렌더와 CI는 이미지를 보지 않는다. **켜는 것과 멈추는 수는 관리자가 따로 정한다.**
+
+- **`cluster.olive.authorStopTokens`:** 작성 실행 하나가 이 토큰 수에 닿으면 멈춘다. 빈 글이면 토큰 수로 멈추지 않는다. 예산(`author.limits.runTokens`)보다 크면 렌더가 멈춘다. 더 큰 수가 필요하면 예산도 같은 PR에서 올린다.
+- **`cluster.olive.authorGitNotes`:** `false` 면 Claude Code가 스스로 붙이는 git 안내와 커밋 표시 안내를 뺀다. 위의 값과 따로 켜고 끈다. **`false` 로 바꾸기 전에 그 설정으로 샌드박스 경계를 먼저 다시 잰다.** 재는 법과 고침의 솜씨가 그대로인지 견주는 법은 [ukyi-app/olive](https://github.com/ukyi-app/olive) `src/author/claude.md` 의 "git 안내를 끄기" 절에 있다.
+
+**켜기:**
+
+1. **이미지:** 떠 있는 작성 이미지를 지은 olive 커밋에서 `git grep -hoE 'OLIVE_AUTHOR_(STOP_TOKENS|GIT_NOTES)' <커밋> -- src | sort -u` 를 부른다. **켤 값의 이름이 나와야 한다.** 나오지 않으면 이미지부터 올린다(2.1).
+2. **값과 판 [PR]:** 켤 값과 함께 `platform/olive/values.yaml` 의 `diagnosis.profileRevision` 을 쓴 적 없는 새 이름으로 올리고, `platform/root/values-vm.yaml` 의 `roleProfiles.isolated_reader.revision` 을 같은 이름으로 맞춘다. 뒤의 것을 빠뜨리면 렌더가 멈춘다. **앞의 것을 빠뜨린 것은 CI가 막지 않는다.** 그러면 새 값은 듣지만, 앞 값으로 접수된 시작이 다시 오면 새 실행기가 받는다.
+3. **병합 직전:** **판은 클러스터들이 함께 쓴다. 한 클러스터만 켜도 두 클러스터의 감독과 작업자 실행기가 모두 다시 뜬다.** 세션은 그대로다. 클러스터마다 [직전 확인](#감독을-다시-띄우기-직전에)을 한다.
+
+**바로 볼 것:** 배포가 끝나고, 켠 값의 이름과 글이 둘째 명령에 나온다.
+
+```bash
+kubectl -n olive-author rollout status deploy/executor --timeout=10m
+kubectl -n olive-author get configmap olive-role-profile -o jsonpath='{.data.profile\.json}' | jq '.env, .revision'
+```
+
+`authorStopTokens` 를 켰으면 다음 작성의 `role_usage` 줄 끝에 `counted` 가 붙는지, 그 수가 `used` 에서 `output` 을 뺀 값과 같은지도 본다. 도는 동안 센 수와 끝난 뒤의 수를 견주는 것이다. 없거나 다를 때의 뜻은 olive `src/author/author.md` 의 "쓴 토큰의 기록" 절에 있다.
+
+**끄기:** `authorStopTokens: ""`, `authorGitNotes: true` 로 되돌리고 판도 켤 때처럼 새 이름으로 올린다.
+
+- **급하면 값만 되돌린다.** 그 클러스터의 작성 실행기만 다시 뜨고 감독, 세션, 다른 작업자는 그대로다. 도는 작성은 끊긴다.
+- **"고쳐 줘"를 끄는 PR(4.1, 4.4)에서는 두 값을 그대로 둔다.** 켠 채여도 렌더가 멈추지 않는다. 4.1에서 함께 바꾸면 작성 실행기가 다시 떠 도는 작성이 끊긴다.
+
+**멈췄을 때:** 그 부탁은 실패로 끝나고 까닭의 이름은 `token_limit` 이다. 로그에서도 이 이름을 찾는다. 사용자는 정해 둔 토큰 수에 닿아 멈췄다는 답을 받는다. **변경은 만들어지지 않고, 그때까지 쓴 토큰은 돌아오지 않는다.** 부탁을 더 작게 나눠 새 말로 다시 한다. 까닭이 `usage_unknown` 이면 상한이 켜져 있는데 쓴 토큰을 셀 수 없어 멈춘 것이다. 거듭 나오면 값을 되돌린다.
+
+**이상하면 할 것:** 켠 뒤 작성이 모두 시작하자마자 설정 오류로 끝나면 값을 되돌린다.
+
+**미확인:** 어느 클러스터에서도 켜 보지 않았다. 차트의 렌더로만 확인했고, 멈췄을 때의 답과 로그는 보지 못했다.
 
 ## 4. 끄기
 
