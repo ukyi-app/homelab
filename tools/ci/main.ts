@@ -2,7 +2,7 @@
 // 도구(gitleaks, actionlint, shellcheck, helm, kustomize, kubeconform, terraform)는 PATH에서 찾는다.
 // 로컬은 mise install, CI는 .github/workflows/ci.yaml이 .tool-versions의 버전을 sha256과 대조해 깐다.
 //
-// 모든 단계를 끝까지 돌리고 위반을 모아 한 번에 보인다. 하나라도 있으면 exit 1.
+// 모든 단계를 끝까지 돌리고 위반을 모아 한 번에 보인다. 하나라도 있으면 exit 1, 모두 바깥에서 받지 못한 것이면 exit 3(verdict), 인자가 틀리면 exit 2.
 // 로컬에서 일부만: bun run ci --only workflows,render
 //
 // 단계는 여러 프로세스로 나뉘어 함께 돈다(runPlanned). 출력은 그 프로세스가 끝날 때 모아 내므로 섞이지 않고, 단계의 차례는 끝난 차례다.
@@ -1409,11 +1409,17 @@ async function main(): Promise<number> {
   if (failed.length > 0) {
     console.log("");
     for (const f of failed) errorLine(`${f.step}: ${fmt(f.v)}`);
-    console.log(`\nci 실패: ${failed.length}건`);
-    return 1;
   }
-  console.log(`\nci 통과(${selected.length}단계)`);
-  return 0;
+  const end = verdict(failed.map((f) => f.v), selected.length);
+  console.log(`\n${end.line}`);
+  return end.code;
+}
+
+// 종료 코드와 마지막 줄. 3은 "고칠 것 없이 다시 돌린다"는 뜻이라, 다른 까닭이 하나라도 섞이면 1이다.
+function verdict(failed: Violation[], ran: number): { code: number; line: string } {
+  if (failed.length === 0) return { code: 0, line: `ci 통과(${ran}단계)` };
+  if (failed.every((v) => v.unreachable)) return { code: 3, line: `ci 실패: ${failed.length}건. 모두 바깥에서 받지 못한 것이다. 코드 탓이 아니라 바깥 연결 실패이니 잠시 뒤 다시 돌린다(종료 3)` };
+  return { code: 1, line: `ci 실패: ${failed.length}건` };
 }
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}초`;
@@ -1543,23 +1549,34 @@ function stepResults(r: JobResult, names: string[]): StepReport {
   return out;
 }
 
-// stepResults와 readReport의 음성 사례.
+// stepResults와 readReport의 음성 사례, 그리고 그 결과로 정한 종료 코드와 마지막 줄(verdict).
 function checkReports(): Violation[] {
   const out: Violation[] = [];
   const end = (code: number | null, signal: string | null = null): JobResult => ({ name: "시험 묶음", code, signal, out: "", ms: 1 });
-  const cases: [string, StepReport | undefined, JobResult, number[]][] = [
-    ["모두 끝남", { a: [], b: [] }, end(0), [0, 0]],
-    ["단계의 위반", { a: [{ rule: "x", where: "x", message: "x" }], b: [] }, end(0), [1, 0]],
-    ["결과 없음", undefined, end(0), [1, 1]],
-    ["둘째 단계에서 죽음", { a: [] }, end(null, "SIGKILL"), [0, 1]],
-    ["결과를 적고 죽음", { a: [], b: [] }, end(1), [0, 1]],
+  const x: Violation = { rule: "x", where: "x", message: "x" };
+  const gone: Violation = { ...x, unreachable: true };
+  const again = (n: number) => `ci 실패: ${n}건. 모두 바깥에서 받지 못한 것이다. 코드 탓이 아니라 바깥 연결 실패이니 잠시 뒤 다시 돌린다(종료 3)`;
+  const cases: [string, StepReport | undefined, JobResult, number[], number, string][] = [
+    ["모두 끝남", { a: [], b: [] }, end(0), [0, 0], 0, "ci 통과(2단계)"],
+    ["단계의 위반", { a: [x], b: [] }, end(0), [1, 0], 1, "ci 실패: 1건"],
+    ["결과 없음", undefined, end(0), [1, 1], 1, "ci 실패: 2건"],
+    ["둘째 단계에서 죽음", { a: [] }, end(null, "SIGKILL"), [0, 1], 1, "ci 실패: 1건"],
+    ["결과를 적고 죽음", { a: [], b: [] }, end(1), [0, 1], 1, "ci 실패: 1건"],
+    ["두 단계가 받지 못함", { a: [gone], b: [gone] }, end(0), [1, 1], 3, again(2)],
+    ["한 단계에 받지 못함과 다른 위반", { a: [x, gone], b: [] }, end(0), [2, 0], 1, "ci 실패: 2건"],
+    ["받지 못한 단계와 다른 위반의 단계", { a: [gone], b: [x] }, end(0), [1, 1], 1, "ci 실패: 2건"],
+    ["받지 못한 뒤 죽음", { a: [gone] }, end(null, "SIGKILL"), [1, 1], 1, "ci 실패: 2건"],
+    ["글과 규칙 이름만 받지 못함", { a: [{ rule: "olive-models-fetch", where: "x", message: "코드 탓이 아니라 바깥 연결 실패다" }], b: [] }, end(0), [1, 0], 1, "ci 실패: 1건"],
   ];
-  for (const [name, report, r, want] of cases) {
+  for (const [name, report, r, want, code, line] of cases) {
     const path = join(tempDir("report"), "report.json");
     if (report) writeFileSync(path, JSON.stringify(report));
     reports.set(r.name, path);
-    const got = Object.values(stepResults(r, ["a", "b"])).map((v) => v.length);
+    const results = Object.values(stepResults(r, ["a", "b"]));
+    const got = results.map((v) => v.length);
     if (JSON.stringify(got) !== JSON.stringify(want)) out.push({ rule: "ci-runner", where: `단계 결과: ${name}`, message: `단계마다의 위반 수가 ${JSON.stringify(got)}다(기대 ${JSON.stringify(want)})` });
+    const last = verdict(results.flat(), results.length);
+    if (last.code !== code || last.line !== line) out.push({ rule: "ci-runner", where: `종료 코드: ${name}`, message: `${last.code} "${last.line}"다(기대 ${code} "${line}")` });
     const whole = r.code === 0 && report !== undefined;
     if ((typeof readReport(r) !== "string") !== whole) out.push({ rule: "ci-runner", where: `묶음 결과: ${name}`, message: `결과를 ${whole ? "읽지 못했다" : "받아들였다"}` });
   }

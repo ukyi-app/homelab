@@ -26,6 +26,9 @@ const ROLES: Role[] = [
 // 묶음(index)의 형식도 청한다. 빼면 레지스트리가 묶음인 이미지를 404로 답해 없는 이미지로 읽힌다.
 const MANIFEST_TYPES = ["application/vnd.oci.image.manifest.v1+json", "application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.v2+json", "application/vnd.docker.distribution.manifest.list.v2+json"].join(", ");
 
+// 요청 한 번의 상한. 받는 것이 모두 작은 글이라 fetchBytes의 기본값(큰 스키마도 받는 상한)을 쓰지 않는다. 그대로 쓰면 답이 없는 주소 하나에 5분 넘게 붙잡힌다.
+const TIMEOUT_MS = 10_000;
+
 class Unreachable extends Error {}
 type Read = { ok: true; model: string; commit: string } | { ok: false; message: string };
 
@@ -43,7 +46,7 @@ async function imageModel(repository: string, digest: string, source: Source, fe
   const no = (message: string): Read => ({ ok: false, message });
   const get: Fetch = async (url, opts) => {
     try {
-      return await fetchIt(url, opts);
+      return await fetchIt(url, { ...opts, timeoutMs: TIMEOUT_MS });
     } catch (e) {
       throw new Unreachable((e as Error).message);
     }
@@ -51,9 +54,9 @@ async function imageModel(repository: string, digest: string, source: Source, fe
   const image = `${repository}@${digest}`;
   const name = repository.match(/^ghcr\.io\/(ukyi-app\/[a-z0-9-]+)$/)?.[1];
   if (!name || !/^sha256:[0-9a-f]{64}$/.test(digest)) return no(`이미지 주소가 ${REGISTRY}/ukyi-app/<이름>@sha256:<64자> 꼴이 아니다: ${image}`);
-  // 공개 이미지도 익명 토큰이 있어야 읽힌다. 없는 저장소에는 토큰부터 403이다.
+  // 공개 이미지도 익명 토큰이 있어야 읽힌다. 없는 저장소에는 토큰부터 403이다. 레지스트리가 잠시 막은 403과 가를 근거가 없어, 다시 돌려 볼 것을 글로 알린다.
   const token = await get(`https://${REGISTRY}/token?service=${REGISTRY}&scope=repository:${name}:pull`, { absent: [401, 403, 404] });
-  if (!token) return no(`이미지가 없거나 익명으로 읽을 수 없다: ${repository}`);
+  if (!token) return no(`이미지가 없거나 익명으로 읽을 수 없다: ${repository}. 주소가 맞으면 레지스트리가 잠시 막은 것일 수 있으니 잠시 뒤 다시 돌려 본다`);
   const bearer = json(token)?.token;
   if (typeof bearer !== "string") throw new Unreachable(`${REGISTRY}의 토큰 답을 읽지 못했다`);
   const authorization = `Bearer ${bearer}`;
@@ -112,7 +115,7 @@ export async function checkOliveModels(root: string = ROOT, env: Env = process.e
       } catch (e) {
         if (!(e instanceof Unreachable)) throw e;
         // 장애면 나머지도 같은 재시도를 되풀이하므로 여기서 멈춘다.
-        return [...out, { rule: "olive-models-fetch", where, message: `${name} 이미지가 부르는 모델을 확인하지 못했다. 코드 탓이 아니라 바깥 연결 실패다. 잠시 뒤 ci를 다시 돌린다: ${e.message}` }];
+        return [...out, { rule: "olive-models-fetch", where, message: `${name} 이미지가 부르는 모델을 확인하지 못했다. 코드 탓이 아니라 바깥 연결 실패다. 잠시 뒤 ci를 다시 돌린다: ${e.message}`, unreachable: true }];
       }
       if (!read.ok) bad(where, `${name} 이미지가 부르는 모델을 읽지 못했다. ${read.message}`);
       // 글자 그대로 견준다. 중계가 요청의 모델을 허용 목록의 글자와 그대로 견줘(ukyi-app/homelab-bot src/model-relay.ts bodyRefusal), 날짜만 붙은 이름도 403이다.
@@ -200,14 +203,17 @@ export async function checkOliveModelsCases(): Promise<Violation[]> {
 
   const expect = async (name: string, get: Fetch, want: string[], requests: number) => {
     let asked = 0;
-    const got = (await checkOliveModels(dir, {}, (url, opts) => (asked++, get(url, opts)))).map((v) => `${v.where}: ${v.message}`);
+    let slow = 0;
+    const counted: Fetch = (url, opts) => (asked++, (slow += opts?.timeoutMs === 10_000 ? 0 : 1), get(url, opts));
+    const got = (await checkOliveModels(dir, {}, counted)).map((v) => `${v.unreachable ? "못 받음 " : ""}${v.where}: ${v.message}`);
+    if (slow > 0) out.push({ rule: "fixture", where: `이미지 모델 사례 ${name}`, message: `10초 상한 없이 부른 요청이 ${slow}번이다` });
     const parts = (w: string) => [w.slice(0, w.indexOf(": ") + 2), w.slice(w.indexOf(": ") + 2)];
     const same = got.length === want.length && want.every((w, i) => got[i].startsWith(parts(w)[0]) && got[i].includes(parts(w)[1]));
     if (!same || asked !== requests) out.push({ rule: "fixture", where: `이미지 모델 사례 ${name}`, message: `기대 ${want.join(" / ") || "통과"}·요청 ${requests}, 결과 ${got.join(" / ") || "통과"}·요청 ${asked}` });
   };
   const [shared, vm] = [CHART_VALUES, cluster("vm")];
   const authorIs = (digest: string): Layer => ({ chart: image("author", digest) });
-  // [이름, 바꾼 값, 내려받기, 기대 위반("위치: 메시지 일부"), 받은 횟수]
+  // [이름, 바꾼 값, 내려받기, 기대 위반("위치: 메시지 일부". 받지 못함으로 가른 것은 앞에 "못 받음"), 받은 횟수]
   const cases: [string, Layer, Fetch, string[], number][] = [
     ["바뀌지 않음", {}, down, [], 0],
     ["상관없는 값만 바뀜", { chart: { author: { note: "x" } }, vm: { author: { note: "y" } } }, down, [], 0],
@@ -222,10 +228,10 @@ export async function checkOliveModelsCases(): Promise<Violation[]> {
     ["기준에 없던 클러스터", { added: relay("reviewer", "claude-haiku-5-5") }, serve, [`${cluster("added")}: 리뷰 이미지가 부르는 모델 "claude-sonnet-5-6"`], 8],
     ["이미지를 비움", { chart: image("author", "") }, down, [], 0],
     ["중계 값을 비움", { chart: relay("author", "") }, down, [], 0],
-    ["레지스트리에서 받지 못함", { chart: { ...image("author", authorOld), ...image("reviewer", reviewerOld) } }, down, [`${shared}: 바깥 연결 실패다. 잠시 뒤 ci를 다시 돌린다: HTTP 503`], 1],
-    ["소스를 받지 못함", authorIs(authorOld), rawDown, [`${shared}: 바깥 연결 실패다. 잠시 뒤 ci를 다시 돌린다: HTTP 503`], 4],
-    ["토큰 답이 다름", authorIs(authorOld), async () => new TextEncoder().encode("<html>"), [`${shared}: 바깥 연결 실패다. 잠시 뒤 ci를 다시 돌린다: ghcr.io의 토큰 답을 읽지 못했다`], 1],
-    ["저장소가 없음", { chart: { author: { image: { repository: "ghcr.io/ukyi-app/none", digest: authorOld } } } }, serve, [`${shared}: 이미지가 없거나 익명으로 읽을 수 없다: ghcr.io/ukyi-app/none`], 1],
+    ["레지스트리에서 받지 못함", { chart: { ...image("author", authorOld), ...image("reviewer", reviewerOld) } }, down, [`못 받음 ${shared}: 바깥 연결 실패다. 잠시 뒤 ci를 다시 돌린다: HTTP 503`], 1],
+    ["소스를 받지 못함", authorIs(authorOld), rawDown, [`못 받음 ${shared}: 바깥 연결 실패다. 잠시 뒤 ci를 다시 돌린다: HTTP 503`], 4],
+    ["토큰 답이 다름", authorIs(authorOld), async () => new TextEncoder().encode("<html>"), [`못 받음 ${shared}: 바깥 연결 실패다. 잠시 뒤 ci를 다시 돌린다: ghcr.io의 토큰 답을 읽지 못했다`], 1],
+    ["저장소가 없음", { chart: { author: { image: { repository: "ghcr.io/ukyi-app/none", digest: authorOld } } } }, serve, [`${shared}: 이미지가 없거나 익명으로 읽을 수 없다: ghcr.io/ukyi-app/none. 주소가 맞으면 레지스트리가 잠시 막은 것일 수 있으니 잠시 뒤 다시 돌려 본다`], 1],
     ["이미지가 없음", authorIs(`sha256:${"0".repeat(64)}`), serve, [`${shared}: 이미지가 없다(404)`], 2],
     ["다른 레지스트리", { chart: { author: { image: { repository: "example.com/ukyi-app/olive-author", digest: authorOld } } } }, serve, [`${shared}: 이미지 주소가 ghcr.io/ukyi-app/`], 0],
     ["매니페스트의 내용이 digest와 다름", authorIs(push("olive-author", label("c".repeat(40)), { manifest: served.get(`https://ghcr.io/v2/ukyi-app/olive-author/manifests/${authorOld}`) })), serve, [`${shared}: 받은 매니페스트의 sha256이 부른 digest와 다르다`], 2],

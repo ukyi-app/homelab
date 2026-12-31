@@ -16,7 +16,9 @@ export function effectiveSources(spec: any): any[] {
   return spec?.source ? [spec.source] : [];
 }
 
-export type Violation = { rule: string; where: string; message: string };
+// unreachable: 바깥 주소에서 받지 못해 확인하지 못했다. 고칠 것이 아니라 다시 돌릴 것이라, main.ts가 글이 아니라 이 값으로 종료 코드를 가른다.
+// 단계의 결과는 자식 프로세스에서 JSON으로 넘어온다. JSON에 남지 않는 값(클래스, Symbol)으로 바꾸면 갈래가 사라진다.
+export type Violation = { rule: string; where: string; message: string; unreachable?: true };
 
 // Argo CD가 정리(prune)로도 Application 삭제(cascade)로도 지우지 않는 리소스인지. 둘은 따로 판정돼 한쪽만 있으면 다른 길로 지워진다.
 export const SYNC_OPTIONS = "argocd.argoproj.io/sync-options";
@@ -200,14 +202,14 @@ export function toolVersion(name: string): string {
 }
 
 // 주소 하나를 받는다. 없음(absent에 적은 상태)은 undefined, 받지 못함은 예외다. 섞으면 장애가 "없다"로 읽힌다.
-// 시간 상한과 재시도는 짧은 끊김용이다. absent가 아닌 실패는 모두 다시 부른다.
-export type Fetch = (url: string, opts?: { headers?: Record<string, string>; absent?: number[] }) => Promise<Uint8Array | undefined>;
-export const fetchBytes: Fetch = async (url, { headers, absent = [404] } = {}) => {
+// 시간 상한과 재시도는 짧은 끊김용이다. absent가 아닌 실패는 모두 다시 부른다. timeoutMs는 요청 한 번의 상한이다.
+export type Fetch = (url: string, opts?: { headers?: Record<string, string>; absent?: number[]; timeoutMs?: number }) => Promise<Uint8Array | undefined>;
+export const fetchBytes: Fetch = async (url, { headers, absent = [404], timeoutMs = 60_000 } = {}) => {
   let last = "";
   for (let i = 0; i < 5; i++) {
     if (i > 0) await Bun.sleep(1000 * 2 ** i);
     try {
-      const res = await fetch(url, { headers, signal: AbortSignal.timeout(60_000) });
+      const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
       if (absent.includes(res.status)) return undefined;
       if (res.ok) return new Uint8Array(await res.arrayBuffer());
       last = `HTTP ${res.status}`;
