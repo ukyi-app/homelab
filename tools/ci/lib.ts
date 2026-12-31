@@ -236,6 +236,10 @@ export function errorLine(message: string): void {
   console.log(inActions ? `::error::${message.replaceAll("\n", "%0A")}` : `ERROR ${message}`);
 }
 
+// 올리브 작업자의 역할 프로필(platform/olive/templates/executor-deployments.yaml의 ConfigMap과 그 키). 템플릿의 이름을 바꾸면 여기도 함께 고친다.
+export const PROFILE_CONFIGMAP = "olive-role-profile";
+export const PROFILE_KEY = "profile.json";
+
 // 레인 모델 중계(platform/sandbox templates/model-relay.yaml, 올리브 O27). policy.ts checkSandbox(방화벽 예외, 작업자 MODEL_RELAY_URL 대조)와
 // model-relay.ts(자격 분리, 고정본)가 이 목록 하나를 읽는다. 차트의 이름과 갈리면 중계가 방화벽 검사에 걸리고 작업자 대조가 Service를 찾지 못한다.
 export const MODEL_RELAY_NS = "sandbox";

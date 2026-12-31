@@ -1,0 +1,15 @@
+# 시험 클러스터에서 세션의 init이 도는 인자(args)만 바꾸고 세션 판을 그대로 둔 PR. 명령과 env는 그대로다.
+on: vm
+want: []
+warn:
+  - 'platform/root/values-vm.yaml: 다른데(fetch.args) 판이 그대로 "session-a"이다'
+before:
+  chart:
+    session:
+      profileRevision: session-a
+    diagnosis:
+      profileRevision: diagnosis-a
+edit:
+  file: platform/olive/templates/session-deployment.yaml
+  old: 'chmod 0555 /hc/herdr-core'
+  new: 'chmod 0550 /hc/herdr-core'

@@ -1,0 +1,28 @@
+# 네 작업자의 프로필에 드는 공용 값을 바꾸고 판을 그대로 둔 PR. 역할마다 하나씩 알린다.
+on: prod
+want: []
+warn:
+  - 'platform/root/values-prod.yaml: 작업자 diagnosis의 프로필(olive-diagnosis)이 기준'
+  - 'platform/root/values-prod.yaml: 작업자 isolated_reader의 프로필(olive-reader)이 기준'
+  - 'platform/root/values-prod.yaml: 작업자 code_author의 프로필(olive-author)이 기준'
+  - 'platform/root/values-prod.yaml: 작업자 pr_review의 프로필(olive-reviewer)이 기준'
+before:
+  chart:
+    session:
+      profileRevision: session-a
+    diagnosis:
+      profileRevision: diagnosis-a
+after:
+  chart:
+    author:
+      relay:
+        clusterIP: 10.43.0.91
+    diagnosis:
+      egress:
+        port: 3138
+    reader:
+      relay:
+        clusterIP: 10.43.0.92
+    reviewer:
+      relay:
+        clusterIP: 10.43.0.93

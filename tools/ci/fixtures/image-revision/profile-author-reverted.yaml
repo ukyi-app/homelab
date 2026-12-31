@@ -1,0 +1,16 @@
+# 작성을 멈추는 토큰 수만 급히 되돌리고 판을 그대로 둔 PR. 런북이 허락하는 길이라 막지 않는다.
+on: prod
+want: []
+warn:
+  - 'platform/root/values-prod.yaml: 다른데(env.OLIVE_AUTHOR_STOP_TOKENS) 판이 그대로 "diagnosis-a"이다'
+before:
+  chart:
+    session:
+      profileRevision: session-a
+    diagnosis:
+      profileRevision: diagnosis-a
+after:
+  prod:
+    cluster:
+      olive:
+        authorStopTokens: ""
