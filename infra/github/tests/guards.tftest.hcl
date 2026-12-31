@@ -627,7 +627,7 @@ run "g3_blocked_repo_without_fence" {
 }
 
 run "g3_target_repo_without_fence" {
-  # 대상 저장소에서 F가 빠졌다. 쓰기 App이 bot/ 밖의 브랜치를 쓴다.
+  # 다른 앱 저장소에서 F가 빠졌다. bot-branches도 없어 main 말고는 아무 브랜치나 열린다.
   command = plan
   override_data {
     target = data.github_rest_api.rulesets_app["files"]
@@ -1166,6 +1166,16 @@ run "g6_branch_protection" {
   expect_failures = [data.github_rest_api.branch_protection]
 }
 
+run "g6_branch_protection_private" {
+  # 비공개 저장소가 조회 대상에서 빠지면 이 응답을 읽지 않아 기대한 실패가 나지 않는다.
+  command = plan
+  override_data {
+    target = data.github_rest_api.branch_protection["olive-knowledge"]
+    values = { code = 200, body = "{\"url\":\"x\"}" }
+  }
+  expect_failures = [data.github_rest_api.branch_protection]
+}
+
 run "g7_org_first_time" {
   command = plan
   override_data {
@@ -1380,7 +1390,7 @@ run "bot_branches_shape" {
   # guard 4는 bypass만 본다. 대상과 규칙은 선언을 직접 확인한다. 끝의 `**`만 두면 bot/x/y가 빠진다(FNM_PATHNAME).
   command = plan
   assert {
-    condition     = jsonencode(sort(keys(github_repository_ruleset.bot_branches))) == jsonencode(["homelab", "homelab-smoke"])
+    condition     = jsonencode({ for k, r in github_repository_ruleset.bot_branches : k => r.repository }) == jsonencode({ "homelab" = "homelab", "homelab-smoke" = "homelab-smoke" })
     error_message = "bot-branches가 homelab·homelab-smoke에만 있는 것이 아니다."
   }
   assert {
@@ -1450,6 +1460,10 @@ run "writer_fence_shape" {
     error_message = "writer-fence가 없는 저장소가 있다."
   }
   assert {
+    condition     = alltrue([for k, r in github_repository_ruleset.writer_fence : r.repository == k])
+    error_message = "writer-fence가 키와 다른 저장소에 걸린다."
+  }
+  assert {
     condition     = alltrue([for r in github_repository_ruleset.writer_fence : r.name == "writer-fence" && r.target == "branch" && r.enforcement == "active"])
     error_message = "writer-fence의 이름·대상 종류·enforcement가 다르다."
   }
@@ -1462,8 +1476,13 @@ run "writer_fence_shape" {
     error_message = "writer-fence의 대상이 모든 브랜치가 아니다."
   }
   assert {
-    condition     = jsonencode(sort([for k, r in github_repository_ruleset.writer_fence : k if length(r.conditions[0].ref_name[0].exclude) == 0])) == jsonencode(["homelab-app-template", "homelab-bot", "homelab-bot-ops", "olive", "olive-knowledge"])
-    error_message = "bot/까지 막는 저장소가 homelab-app-template·homelab-bot·homelab-bot-ops·olive·olive-knowledge 다섯이 아니다."
+    # bot-branches가 없는데 비우면 그 저장소의 bot/에 걸린 규칙이 하나도 없다. 새 앱은 이 목록에 들지 않는다.
+    condition     = jsonencode(sort([for k, r in github_repository_ruleset.writer_fence : k if length(r.conditions[0].ref_name[0].exclude) > 0])) == jsonencode(["homelab", "homelab-smoke"])
+    error_message = "writer-fence가 bot/을 비우는 저장소가 homelab·homelab-smoke 둘이 아니다."
+  }
+  assert {
+    condition     = jsonencode(sort([for k, r in github_repository_ruleset.writer_fence : k if length(r.conditions[0].ref_name[0].exclude) > 0])) == jsonencode(sort(keys(github_repository_ruleset.bot_branches)))
+    error_message = "writer-fence가 bot/을 비우는 저장소와 bot-branches가 있는 저장소가 다르다."
   }
   assert {
     condition     = alltrue([for r in github_repository_ruleset.writer_fence : contains([jsonencode([]), jsonencode(["refs/heads/bot/**", "refs/heads/bot/**/*"])], jsonencode(r.conditions[0].ref_name[0].exclude))])
@@ -1490,8 +1509,25 @@ run "writer_fence_shape" {
   }
 }
 
+run "fence_app_is_writer" {
+  # Renovate의 ID 자리에 쓰기 App의 ID를 적은 경우. guard 4의 기대도 같은 표에서 나와 이것을 통과시킨다.
+  command = plan
+  variables {
+    renovate_app_id = 1000003
+  }
+  expect_failures = [github_repository_ruleset.writer_fence]
+}
+
 run "bot_main_checks_shape" {
   command = plan
+  assert {
+    condition     = github_repository_ruleset.bot_main_checks.name == "main-checks" && github_repository_ruleset.bot_main_checks.target == "branch"
+    error_message = "봇 저장소의 필수 검사 ruleset의 이름·대상 종류가 다르다."
+  }
+  assert {
+    condition     = length(github_repository_ruleset.bot_main_checks.conditions[0].ref_name[0].exclude) == 0
+    error_message = "봇 저장소의 필수 검사에서 빠지는 브랜치가 있다. main이 빠지면 시험이 실패한 PR도 병합된다."
+  }
   assert {
     condition     = github_repository_ruleset.bot_main_checks.repository == "homelab-bot" && github_repository_ruleset.bot_main_checks.enforcement == "active" && jsonencode(github_repository_ruleset.bot_main_checks.conditions[0].ref_name[0].include) == jsonencode(["refs/heads/main"])
     error_message = "봇 저장소 main의 필수 검사 ruleset이 homelab-bot main에 active로 걸려 있지 않다."
@@ -1575,8 +1611,20 @@ run "opened_shape" {
     private_writer_installed = ["olive-knowledge"]
   }
   assert {
-    condition     = jsonencode(sort(keys(github_repository_ruleset.bot_branches))) == jsonencode(["homelab", "homelab-smoke", "olive-knowledge"])
+    condition     = jsonencode({ for k, r in github_repository_ruleset.bot_branches : k => r.repository }) == jsonencode({ "homelab" = "homelab", "homelab-smoke" = "homelab-smoke", "olive-knowledge" = "olive-knowledge" })
     error_message = "목록에 더한 저장소에 bot-branches가 생기지 않는다."
+  }
+  assert {
+    condition     = alltrue([for r in github_repository_ruleset.bot_branches : r.name == "bot-branches" && r.target == "branch" && r.enforcement == "active" && r.rules[0].creation == true && r.rules[0].update == true && r.rules[0].deletion == true])
+    error_message = "연 뒤의 bot-branches가 꺼졌거나 이름·대상 종류가 다르거나 생성·갱신·삭제 제한 중 빠진 것이 있다."
+  }
+  assert {
+    condition     = alltrue([for k, r in github_repository_ruleset.writer_fence : r.repository == k && r.name == "writer-fence" && r.target == "branch" && r.enforcement == "active" && r.rules[0].creation == true && r.rules[0].update == true && r.rules[0].deletion == true])
+    error_message = "연 뒤의 writer-fence가 꺼졌거나 저장소·이름·대상 종류가 다르거나 생성·갱신·삭제 제한 중 빠진 것이 있다."
+  }
+  assert {
+    condition     = alltrue([for r in github_repository_ruleset.writer_fence : jsonencode(r.conditions[0].ref_name[0].include) == jsonencode(["~ALL"])])
+    error_message = "연 뒤의 writer-fence의 대상이 모든 브랜치가 아니다."
   }
   assert {
     condition     = jsonencode(github_repository_ruleset.bot_branches["olive-knowledge"].conditions[0].ref_name[0].include) == jsonencode(["refs/heads/bot/**", "refs/heads/bot/**/*"]) && length(github_repository_ruleset.bot_branches["olive-knowledge"].conditions[0].ref_name[0].exclude) == 0
@@ -1591,7 +1639,7 @@ run "opened_shape" {
     error_message = "연 저장소의 writer-fence가 bot/을 비우지 않는다. 쓰기 App이 쓸 브랜치가 없다."
   }
   assert {
-    condition     = jsonencode(sort([for k, r in github_repository_ruleset.writer_fence : k if length(r.conditions[0].ref_name[0].exclude) == 0])) == jsonencode(["homelab-app-template", "homelab-bot", "homelab-bot-ops", "olive"])
+    condition     = jsonencode(sort([for k, r in github_repository_ruleset.writer_fence : k if length(r.conditions[0].ref_name[0].exclude) > 0])) == jsonencode(["homelab", "homelab-smoke", "olive-knowledge"])
     error_message = "한 저장소를 열 때 다른 저장소의 writer-fence도 바뀐다."
   }
   assert {
@@ -1678,7 +1726,16 @@ run "open_list_typo" {
   variables {
     private_writer_installed = ["olive-knowlege"]
   }
-  expect_failures = [github_repository_ruleset.bot_branches]
+  expect_failures = [var.private_writer_installed]
+}
+
+run "open_list_public_app" {
+  # 공개 앱은 bot-branches를 둘 수 있는 저장소라, 이 목록에서 거르지 않으면 그 앱의 bot/이 쓰기 App에 열린다.
+  command = plan
+  variables {
+    private_writer_installed = ["files"]
+  }
+  expect_failures = [var.private_writer_installed]
 }
 
 run "open_list_blocked_repo" {
@@ -1687,5 +1744,5 @@ run "open_list_blocked_repo" {
   variables {
     private_writer_installed = ["homelab-bot-ops"]
   }
-  expect_failures = [github_repository_ruleset.bot_branches]
+  expect_failures = [var.private_writer_installed]
 }

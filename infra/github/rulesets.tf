@@ -364,12 +364,12 @@ resource "github_repository_ruleset" "bot_branches" {
     # 아예 돌지 않는다. 그래서 만들기 전에 plan에서 멈춘다.
     precondition {
       condition     = contains(local.writer_allowed_repos, each.key)
-      error_message = "writer_repos(private_writer_installed 포함)의 저장소가 homelab도 app-repos.json의 앱 저장소도 private_writer_repos도 아니거나 writer_blocked_repos에 있다. 오타이거나 writer가 쓰면 안 되는 저장소다. 설치 범위를 넓히려면 별도 승인(D-24)을 받는다."
+      error_message = "writer_repos의 저장소가 homelab도 app-repos.json의 앱 저장소도 private_writer_installed도 아니거나 writer_blocked_repos에 있다. 오타이거나 writer가 쓰면 안 되는 저장소다. 설치 범위를 넓히려면 별도 승인(D-24)을 받는다."
     }
   }
 }
 
-# F. ukyi-writer App의 울타리. 대상 저장소에서는 bot/ 밖의, 막는 저장소(writer_blocked_repos)에서는 모든 브랜치의 생성·갱신·삭제를
+# F. ukyi-writer App의 울타리. E가 있는 저장소에서는 bot/ 밖의, 나머지 저장소에서는 모든 브랜치의 생성·갱신·삭제를
 # 막는다. ruleset에는 "이 App만 막기"가 없어 모두 막고 지나갈 신원을 적는다(locals.tf writer_fence_actors).
 # 설치 범위와 상관없이 org의 저장소 전부에 먼저 건다. 설치를 넓히는 순간 울타리 없는 저장소가 없게 하려는 것이다.
 # F가 막는 것은 브랜치 쓰기뿐이다. 이미 있는 두 브랜치 사이의 PR 만들기와 읽기는 막지 못해 현관 writer의 코드가 거절한다.
@@ -387,7 +387,11 @@ resource "github_repository_ruleset" "writer_fence" {
   conditions {
     ref_name {
       include = ["~ALL"]
-      exclude = contains(local.writer_blocked_repos, each.key) ? [] : local.bot_refs
+      # E가 실제로 있는 저장소에서만 bot/을 비운다. 자원을 직접 참조해 E가 만들어진 뒤에야 F가 바뀐다. E가 422로 거절되면 F는 닫힌 채다.
+      # 같은 이름이 든 local.writer_repos로 바꾸면 값은 같지만 이 순서가 사라지고, terraform test는 그 차이를 잡지 못한다.
+      # 함정: private_writer_installed에서 이름을 빼는 apply는 E를 먼저 지우고 F를 닫아 그사이 bot/이 열린다. 되돌릴 때는 목록이 아니라
+      # App 설치에서 뺀다(런북 github.md 8절).
+      exclude = contains(keys(github_repository_ruleset.bot_branches), each.key) ? local.bot_refs : []
     }
   }
 
@@ -406,15 +410,14 @@ resource "github_repository_ruleset" "writer_fence" {
     deletion = true
   }
 
-  # E가 만들어진 뒤에만 bot/을 비운다. 순서가 없으면 E가 422로 거절돼도 F는 바뀌어, bot/에 걸린 규칙이 없는 채로 남는다.
-  # 함정: private_writer_installed에서 이름을 빼는 apply는 E를 먼저 지우고 F를 닫아 그사이 bot/이 열린다. 되돌릴 때는 목록이 아니라
-  # App 설치에서 뺀다(런북 github.md 8절).
-  depends_on = [github_repository_ruleset.bot_branches]
-
   lifecycle {
     precondition {
+      condition     = !contains([for a in local.writer_fence_actors[each.key] : a.id if a.type == "Integration"], var.homelab_writer_app_id)
+      error_message = "writer-fence를 지나가는 App의 ID가 homelab_writer_app_id와 같다. 배포·병합·Renovate App의 ID 자리에 쓰기 App의 ID를 적은 것이다. 그대로 걸면 쓰기 App이 울타리를 지나간다."
+    }
+    precondition {
       condition     = length(setsubtract(local.writer_blocked_repos, local.writer_fence_repos)) == 0
-      error_message = "writer_blocked_repos에 app-repos.json에도 private_repos에도 없는 이름이 있다. 오타면 진짜 저장소의 bot/이 쓰기 App에 열린다."
+      error_message = "writer_blocked_repos에 app-repos.json에도 private_repos에도 없는 이름이 있다. 오타면 진짜 저장소에 bot-branches를 둘 수 있게 된다."
     }
     precondition {
       condition     = length(setsubtract(local.renovate_repos, local.writer_fence_repos)) == 0

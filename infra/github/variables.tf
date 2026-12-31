@@ -55,4 +55,10 @@ variable "private_writer_installed" {
   type        = set(string)
   default     = []
   nullable    = false
+
+  # 공개 저장소의 이름을 받으면 지식 저장소는 닫힌 채 그 저장소의 bot/이 쓰기 App에 열린다.
+  validation {
+    condition     = length(setsubtract(var.private_writer_installed, local.private_writer_repos)) == 0
+    error_message = "private_writer_installed에 private_writer_repos(locals.tf) 밖의 이름이 있다. 오타이거나 이 목록으로 열 수 없는 저장소다."
+  }
 }

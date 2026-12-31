@@ -134,7 +134,7 @@ private이면 첫 push 뒤 패키지 설정 화면에서 Public으로 바꾼다.
 
 ```bash
 tools/tf-github.sh verify; echo "verify exit $?"   # 0. 다른 차이와 섞지 않는다
-# 보관되지 않은 것이 private_repos와 같아야 한다
+# 보관되지 않은 것이 이 PR의 private_repos에서 병합 뒤에 만들 저장소(8절이면 olive-knowledge)를 뺀 것과 같아야 한다
 gh api --paginate 'orgs/ukyi-app/repos?type=private&per_page=100' --jq '.[] | [.name, .archived] | @tsv'
 # 위 줄 수(보관 포함)와 같아야 한다. 값이 비면 org 소유자 토큰이 아니다
 gh api orgs/ukyi-app --jq .owned_private_repos
@@ -155,7 +155,12 @@ tools/tf-github.sh apply   # plan을 다시 보이고 yes를 받는다. 끝에 v
 
 도중에 실패하면 만들어진 ruleset은 남는다. 원인을 고친 뒤 `plan`부터 다시 하면 나머지만 만든다.
 
-**3. 막혔을 때 되돌리기.** 막힌 저장소의 `writer-fence`만 끈다. main 보호(`main-review`, `app-main`)는 그대로다. 쓰기 App의 설치를 이미 넓혔으면 끄기 전에 그 저장소를 설치에서 뺀다. **설치가 "모든 저장소"(`all`)면 하나만 뺄 수 없다.** 먼저 "Only select repositories"로 바꾸고 그 저장소만 빼고 고른다. 8절 2번의 명령으로 `selected`인 것을 본 뒤에 끈다. `bot-branches`는 이 명령으로 끄지 않는다(8절 7번).
+**3. 막혔을 때 되돌리기.** 먼저 무엇이 열리는지 본다. `writer-fence`는 `bot-branches`가 없는 저장소의 `bot/`과, 모든 저장소의 그 밖 브랜치(`deploy/`처럼 따로 규칙이 있는 것은 빼고)를 지키는 하나뿐인 규칙이다. 끄면 그 저장소에 쓰기 권한이 있는 신원이 모두 거기에 쓴다.
+
+- **비공개 저장소(`homelab-bot-ops`, `olive-knowledge`)에서는 끄지 않는다.** `homelab-bot-ops`는 main까지 열린다. 켜 둔 채 통과 목록을 고친 HCL을 병합하고 apply한다.
+- **공개 저장소에서 급하면 막힌 저장소의 것만 아래 명령으로 끈다.** 울타리를 적용하기 전 모습으로 돌아가는 것이다. main은 `main-review`나 `app-main`이 그대로 지킨다.
+
+쓰기 App의 설치를 이미 넓혔으면 끄기 전에 그 저장소를 설치에서 뺀다. **설치가 "모든 저장소"(`all`)면 하나만 뺄 수 없다.** 먼저 "Only select repositories"로 바꾸고 그 저장소만 빼고 고른다. 8절 2번의 명령으로 `selected`인 것을 본 뒤에 끈다. `bot-branches`는 이 명령으로 끄지 않는다(8절 7번).
 
 ```bash
 repo=homelab name=writer-fence   # 봇 필수 검사면 repo=homelab-bot name=main-checks
@@ -169,13 +174,13 @@ gh api -X PUT "repos/ukyi-app/$repo/rulesets/$id" -f enforcement=disabled --jq '
 
 | 신원 | 확인 | 기대 |
 |---|---|---|
-| 관리자 | homelab과 막는 저장소 하나에서 시험 브랜치를 push하고 지운다. 다음 PR을 평소처럼 병합한다 | 된다 |
+| 관리자 | homelab과 `bot-branches`가 없는 저장소 하나에서 시험 브랜치를 push하고 지운다. 다음 PR을 평소처럼 병합한다 | 된다 |
 | 배포 App, 병합 App | 다음 앱 이미지 배포에서 `deploy/<앱>` PR이 열리고 `deploy-merge`가 병합한다 | 된다 |
 | Renovate | Dependency Dashboard에서 PR 하나를 다시 만들게 한다 | `renovate/` 브랜치가 생긴다 |
-| 쓰기 App, 대상 저장소(`homelab-smoke`) | `bot/` 브랜치 만들기, `bot/` 밖 브랜치 만들기 | 앞은 되고 뒤는 거절 |
-| 쓰기 App, 막는 저장소 | 설치를 넓힌 직후 저장소마다 `bot/` 브랜치 만들기 | 거절 |
+| 쓰기 App, `bot-branches`가 있는 저장소(`homelab-smoke`) | `bot/` 브랜치 만들기, `bot/` 밖 브랜치 만들기 | 앞은 되고 뒤는 거절 |
+| 쓰기 App, `bot-branches`가 없는 저장소 | 설치를 넓힌 직후 저장소마다 `bot/` 브랜치 만들기 | 거절 |
 
-적용 범위는 만들지 않고도 볼 수 있다. 막는 저장소(`olive-knowledge`도 8절 6번 전에는 여기 든다)는 두 이름 모두, 대상 저장소는 뒤 이름에만 `creation`·`deletion`·`update`가 나와야 한다. `writer_repos`의 저장소(`homelab`, `homelab-smoke`)는 앞 이름에도 `bot-branches`의 규칙이 나온다.
+적용 범위는 만들지 않고도 볼 수 있다. 두 이름 모두 `creation`·`deletion`·`update`가 나와야 하고, 뒤 이름은 언제나 `writer-fence`의 ID다. 앞 이름은 `bot-branches`가 있는 저장소(`homelab`, `homelab-smoke`, 8절 6번 뒤에는 `olive-knowledge`도)에서만 `bot-branches`의 ID이고 나머지에서는 `writer-fence`의 ID다.
 
 ```bash
 for b in bot%2Fcheck%2Fx check-x; do
@@ -202,9 +207,9 @@ done
 gh api --paginate orgs/ukyi-app/installations --jq '.installations[] | select(.permissions.contents == "write") | [.app_slug, .repository_selection] | @tsv'
 ```
 
-- 성공: `ukyi-writer`가 `selected`다. 고른 저장소만 닿으므로 새 저장소에는 닿지 않는다. org 설정의 GitHub Apps → ukyi-writer → Configure 화면에서도 `olive-knowledge`가 없는 것을 본다.
-- 멈춤: `ukyi-writer`가 `all`이면 화면에서 "Only select repositories"로 좁힌 뒤에 만든다.
-- 다른 App이 `all`이면 그 App은 만든 직후부터 4번이 끝날 때까지 새 main에 쓸 수 있다. 틈을 없애려면 그 App도 먼저 좁힌다. 그대로 두면 3번과 4번을 바로 잇고 5번에서 main의 내용을 대조한다.
+- 성공: 나온 App이 모두 `selected`다. 고른 저장소만 닿으므로 새 저장소에는 닿지 않는다. org 설정의 GitHub Apps → ukyi-writer → Configure 화면에서도 `olive-knowledge`가 없는 것을 본다.
+- 멈춤: 하나라도 `all`이거나 조회가 실패하면 만들지 않는다. 그 App의 Configure 화면에서 "Only select repositories"로 좁히고 다시 본다.
+- 예외: `ukyi-writer`가 아닌 App은 관리자가 **그 App의 이름과 대가를 알고 받아들인 때만** `all`인 채로 만든다. 대가는 둘이다. 만든 직후부터 4번이 끝날 때까지 그 App이 새 저장소의 아무 브랜치와 태그에 쓸 수 있다. 그 뒤에도 이 비공개 저장소를 계속 읽고 태그를 쓴다(브랜치 규칙은 태그를 막지 않는다). 받아들인 것을 approvals.md에 남기고 3번과 4번을 바로 잇는다.
 
 **3. 저장소 만들기.** 관리자가 한 줄을 실행한다. `auto_init`이 README 커밋으로 main을 만든다. 빈 저장소에는 PR을 올릴 main이 없다.
 
@@ -223,7 +228,7 @@ tools/tf-github.sh plan; echo "plan exit $?"
 tools/tf-github.sh apply; echo "apply exit $?"
 ```
 
-- 성공: plan은 exit 2이고 `12 to add, 0 to change, 0 to destroy`다. 만드는 것은 `writer_fence` 열(보관되지 않은 저장소마다 하나, `olive-knowledge` 포함), `private_main["olive-knowledge"]`, `bot_main_checks`다. `bot_branches`는 없어야 한다. 7절을 먼저 적용했으면 `olive-knowledge`의 `private_main`·`writer_fence` 둘뿐이다. 그사이 앱 저장소가 늘었으면 `writer_fence`가 그만큼 많다. apply는 yes를 받은 뒤 `apply 뒤 verify: … exit 0`으로 끝난다.
+- 성공: plan은 exit 2이고 `12 to add, 0 to change, 0 to destroy`다. 만드는 것은 `writer_fence` 열(보관되지 않은 저장소마다 하나, `olive-knowledge` 포함), `private_main["olive-knowledge"]`, `bot_main_checks`다. `bot_branches`는 없어야 하고, `exclude`에 `bot/` 패턴이 있는 `writer_fence`는 `homelab`과 `homelab-smoke` 둘뿐이다. 7절을 먼저 적용했으면 `olive-knowledge`의 `private_main`·`writer_fence` 둘뿐이다. 그사이 앱 저장소가 늘었으면 `writer_fence`가 그만큼 많다. apply는 yes를 받은 뒤 `apply 뒤 verify: … exit 0`으로 끝난다.
 - 멈춤: 변경이나 삭제가 있거나 위에 없는 주소가 있으면 yes를 넣지 않는다. 도중에 실패하면 만들어진 규칙은 남는다. 원인을 고치고 `plan`부터 다시 한다(3절).
 
 **5. 확인.**
@@ -237,12 +242,14 @@ r=repos/ukyi-app/olive-knowledge
 if sha=$(gh api "$r/commits?sha=main&per_page=100" --jq 'if length == 1 then .[0].sha else error("커밋 \(length)개") end') &&
   files=$(gh api "$r/git/trees/$sha?recursive=1" --jq '[.truncated, (.tree[] | .mode, .path)] | join(" ")') &&
   readme=$(gh api "$r/contents/README.md?ref=$sha" --jq '.content | gsub("\n"; "") | @base64d') &&
-  [ "$files" = "false 100644 README.md" ] && [ "$readme" = "# olive-knowledge" ]
-then echo "main은 만든 그대로"; else echo "멈춤: main이 다르거나 조회 실패"; fi
+  branches=$(gh api "$r/branches?per_page=100" --jq '[.[].name] | join(" ")') &&
+  tags=$(gh api "$r/tags?per_page=100" --jq length) &&
+  [ "$files" = "false 100644 README.md" ] && [ "$readme" = "# olive-knowledge" ] && [ "$branches" = main ] && [ "$tags" = 0 ]
+then echo "저장소는 만든 그대로"; else echo "멈춤: 만든 것과 다르거나 조회 실패"; fi
 ```
 
-- 성공: `private-main`, `writer-fence` 둘만 나오고 모두 `active`다. 끝 칸이 ruleset ID다. 이어서 세 줄이 나온다. main은 `creation,deletion,non_fast_forward,pull_request,update`와 두 ID, `bot/check/x`와 `check-x`는 둘 다 `creation,deletion,update`와 `writer-fence`의 ID 하나다. 두 줄이 같아야 `bot/`도 닫힌 것이다. 마지막은 `main은 만든 그대로`다. 커밋 하나, 파일은 `README.md` 하나, 내용은 `# olive-knowledge` 한 줄이라는 뜻이다. 커밋 수만으로는 모자라다. 규칙이 걸리기 전에는 force push로 바꾼 이력도 한 건일 수 있다.
-- 멈춤: `멈춤: …`이 나오면 첫 PR을 올리지 않고 6번으로도 가지 않는다. 조회 실패면 다시 돌리고, 아니면 커밋의 작성자와 내용을 보기 전에는 이 저장소를 쓰지 않는다. 규칙이 하나라도 없거나 `active`가 아니거나 `bot/check/x` 줄이 비면 6번으로 가지 않는다.
+- 성공: `private-main`, `writer-fence` 둘만 나오고 모두 `active`다. 끝 칸이 ruleset ID다. 이어서 세 줄이 나온다. main은 `creation,deletion,non_fast_forward,pull_request,update`와 두 ID, `bot/check/x`와 `check-x`는 둘 다 `creation,deletion,update`와 `writer-fence`의 ID 하나다. 두 줄이 같아야 `bot/`도 닫힌 것이다. 마지막은 `저장소는 만든 그대로`다. main은 커밋 하나, 파일은 `README.md` 하나, 내용은 `# olive-knowledge` 한 줄이고, 다른 브랜치와 태그가 하나도 없다는 뜻이다. 커밋 수만으로는 모자라다. 규칙이 걸리기 전에는 force push로 바꾼 이력도 한 건일 수 있다.
+- 멈춤: `멈춤: …`이 나오면 첫 PR을 올리지 않고 6번으로도 가지 않는다. 조회 실패면 다시 돌리고, 아니면 커밋·브랜치·태그를 누가 무엇으로 만들었는지 보기 전에는 이 저장소를 쓰지 않는다. 규칙이 하나라도 없거나 `active`가 아니거나 `bot/check/x` 줄이 비면 6번으로 가지 않는다.
 - 첫 PR은 관리자가 올리고 `gh pr merge <n> --squash --admin --match-head-commit <검토한 SHA>`로 병합해 본다. 그 PR에 `.github/CODEOWNERS`를 넣는다. `private-main`의 code owner 리뷰는 이 파일이 있어야 효력이 있다. 없어도 병합은 관리자만 한다.
 
 **6. 쓰기 App에 `bot/` 열기.** 따로 승인받는 일이다. 5번과 7절 4번이 끝난 뒤에만 한다. **차례를 지킨다: App 설치 → 목록에 더하는 PR → 적용 → 확인.** 통과 신원이 이 저장소에 설치되지 않은 App이면 GitHub이 `bot-branches` 만들기를 422로 거절하는 것으로 보인다.
@@ -253,6 +260,7 @@ then echo "main은 만든 그대로"; else echo "멈춤: main이 다르거나 �
 4. **확인.** 5번의 앞 두 명령(규칙 목록, 브랜치별 규칙)을 다시 돌린다. `bot-branches`, `private-main`, `writer-fence` 셋이 `active`이고, `bot/check/x`는 `bot-branches`의 ID 하나, `check-x`는 `writer-fence`의 ID 하나다. 그다음 쓰기 App으로 `bot/` 브랜치를 만들면 되고, `bot/` 밖 브랜치 만들기와 main 갱신은 거절돼야 한다. 거절되지 않으면 바로 설치에서 뺀다.
 
 - 멈춤: apply가 `bot_branches`에서 실패하면 `writer-fence`는 바뀌지 않아 `bot/`은 닫힌 채다. 1번의 설치 화면을 다시 보고 `plan`부터 다시 한다(3절).
+- 멈춤: `bot_branches`는 만들어지고 `writer_fence`에서 실패하면 두 규칙이 겹쳐 `bot/`은 여전히 닫혀 있다. 3절의 재편입이 끝난 뒤 다시 plan하면 `0 to add, 1 to change, 0 to destroy`가 맞다. 5번의 규칙 목록에 `bot-branches`가 `active`이고, 바뀌는 것이 `writer_fence["olive-knowledge"]`의 `exclude`에 `bot/` 패턴 둘이 느는 것뿐일 때만 apply한다.
 - **되돌리기: `ukyi-writer` 설치에서 이 저장소를 뺀다.** 그것으로 끝이다. 남은 `bot-branches`는 그 App만 지나가게 하므로 아무도 `bot/`에 쓰지 못한다. 설치가 `all`이면 7절 3번처럼 먼저 좁힌다.
 - **목록에서 이름을 빼는 것으로 되돌리지 않는다.** `bot-branches` 삭제라 래퍼가 `--allow-destroy` 없이 멈춘다. 적용하면 `bot-branches`가 먼저 지워지고 `writer-fence`가 나중에 닫혀 그사이 `bot/`에 걸린 규칙이 없다.
 
@@ -260,7 +268,7 @@ then echo "main은 만든 그대로"; else echo "멈춤: main이 다르거나 �
 
 - 저장소를 만들기 전: 1번의 PR을 되돌린다. 7절의 울타리 선언도 함께 빠진다. GitHub에는 바뀐 것이 없다.
 - 만든 뒤 적용 전: 그대로 두고 원인을 고친다. 쓰기 App은 설치돼 있지 않다.
-- 적용 뒤 `private-main`이나 `writer-fence`가 일을 막을 때: 설치를 넓혔으면 먼저 `ukyi-writer` 설치에서 이 저장소를 뺀다. 그다음 막는 규칙 하나만 끈다. 빼는 법과 명령은 7절 3번이고 `repo=olive-knowledge`를 넣는다.
-- **`bot-branches`는 끄지 않는다.** 6번 뒤에는 울타리가 `bot/`을 비워 두므로 끄면 `bot/`에 걸린 규칙이 없어지고 다른 쓰기 신원이 쓸 수 있다. 켜 둔 채 HCL을 고쳐 apply한다.
+- 적용 뒤 `private-main`이 일을 막을 때: `writer-fence`가 `active`인 것을 보고 `private-main`만 끈다. 명령은 7절 3번이고 `repo=olive-knowledge name=private-main`을 넣는다. main은 `writer-fence`가 관리자에게만 열어 둔다.
+- **`writer-fence`와 `bot-branches`는 끄지 않는다.** `writer-fence`를 끄면 `main`과 `bot/` 밖의 브랜치(6번 전에는 `bot/`도)가, `bot-branches`를 끄면 `bot/`이 규칙 없이 남아 다른 쓰기 신원이 쓸 수 있다. 켜 둔 채 HCL을 고쳐 apply한다.
 - **저장소가 있는 동안에는 목록 PR을 되돌리지 않는다.** guard 8이 모든 plan을 멈춘다. 저장소 삭제는 이 절에서 다루지 않는다.
 - 이 저장소에 올라간 커밋과 PR의 글은 브랜치를 지우고 PR을 닫아도 GitHub에 남는다.
