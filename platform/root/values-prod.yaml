@@ -329,8 +329,8 @@ cluster:
     author: true
     authorBodyTools: true
     authorCardPaths: true
-    authorChangeNotesBody: true
-    authorChangeNotes: true
+    authorChangeNotesBody: false
+    authorChangeNotes: false
     authorStopTokens: 400000
     authorGitNotes: true
     reviewer: true
