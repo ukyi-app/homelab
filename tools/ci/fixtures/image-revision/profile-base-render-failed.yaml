@@ -1,0 +1,21 @@
+# 기준 커밋의 차트가 렌더를 거절하고 작업 트리는 고친 PR. 고치는 PR이 막히지 않게 경고만 한다.
+on: prod
+withoutClusterCheck: true
+want: []
+warn:
+  - 'platform/root/values-prod.yaml: )의 platform/olive를 렌더하지 못해 프로필의 내용과 판을 대조하지 못했다'
+before:
+  chart:
+    session:
+      profileRevision: session-a
+    diagnosis:
+      profileRevision: diagnosis-a
+  prod:
+    cluster:
+      olive:
+        knowledgeBodyTools: false
+after:
+  prod:
+    cluster:
+      olive:
+        knowledgeBodyTools: true

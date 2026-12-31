@@ -1,0 +1,23 @@
+# 대조군: 본체의 인자와 세션 판, 리뷰와 작성의 프로필과 진단의 판을 함께 바꾼다.
+on: prod
+off:
+  prod: [pullReview]
+want: []
+before:
+  chart:
+    session:
+      profileRevision: session-a
+    diagnosis:
+      profileRevision: diagnosis-a
+after:
+  chart:
+    session:
+      profileRevision: session-b
+    diagnosis:
+      profileRevision: diagnosis-b
+  prod:
+    cluster:
+      olive:
+        authorStopTokens: ""
+        forgetBodyTools: false
+        pullReview: true
