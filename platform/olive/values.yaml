@@ -15,7 +15,7 @@ infisical:
 # 작업자 실행기의 init(olive-init)도 이 이미지다. 이 이미지에 든 대리(/opt/olive/olive-agent)를 역할 컨테이너에 놓는다(D-103).
 image:
   repository: ghcr.io/ukyi-app/olive
-  digest: sha256:0043b9808419d0f03b707afcc3ddd6f557d381b062515c4bec575919d9768cfe
+  digest: sha256:1c4731985d360d5c7cd4551c0f43948f573c06d3acabee71531fe6b3f611fb2d
 
 # 작업자 실행기 역할 컨테이너의 이미지(D-103 역할별 이미지). 키는 v1 역할 이름(targets.yaml role)이다. 대상 id가 아니다.
 # 출처(누가 빌드하고 서명을 어떻게 확인하는지)는 정하지 않았다. 빈 값이면 렌더가 실패한다(templates/_helpers.tpl olive.roleImage).
@@ -528,7 +528,7 @@ sessionEgress:
 # CI(olive-session-pod)가 OLIVE_TARGETS의 세션 줄 수를 그 값과 대조한다(켬이면 정확히 하나, 끔이면 0).
 session:
   enabled: false
-  profileRevision: session-72
+  profileRevision: session-75
   bodyPort: "off"
   supervisorTarget: false
   resources:
@@ -572,7 +572,7 @@ session:
   body:
     image:
       repository: ghcr.io/ukyi-app/olive-body
-      digest: sha256:71d3169c0182fc611457ae7fa9c7a0b3891cdc6b73eb36020c2c3f8e85b3f25d
+      digest: sha256:1e699414fd3f1b6489e54e11c0691135aca9ec3d3e0adb3dafd8b1294861aa0d
     initPath: /opt/olive/olive-body-init
     resources:
       requests:
@@ -680,8 +680,8 @@ diagnosis:
   enabled: false
   image:
     repository: ghcr.io/ukyi-app/olive-diagnosis
-    digest: sha256:2c0bf75baffdccebf50b3f7618e131b8bfc1916cc1879324ecd575e059ea0d92
-  profileRevision: diagnosis-27
+    digest: sha256:9a887b3228acd7ea2134a4ca136fe36f12c6c307d8ca7e698e7e4caaaa679841
+  profileRevision: diagnosis-29
   limits:
     programMs: 300000
     assignDeadlineMs: 420000
@@ -779,11 +779,11 @@ author:
   gitNotes: true
   image:
     repository: ghcr.io/ukyi-app/olive-author
-    digest: sha256:cc2e85532304030e7a46ad61c66c915dcc5d4364a3c12b00b34a04adea8a067c
+    digest: sha256:85d86543871b1b25c1a06d29e4e19771d2c8446cddd2e809d949e934c6f86618
   profileRevision: ""
   limits:
     assignDeadlineMs: 2700000
-    runTokens: 400000
+    runTokens: 160000
     stopTokens: ""
   fetch:
     resources:
@@ -810,7 +810,7 @@ author:
     clusterIP: 10.43.0.37
     port: 8083
     account: claude-olive
-    model: claude-opus-5-6
+    model: claude-opus-5-5
 
 # 리뷰 실행기(targets.yaml의 reviewer, 역할 pr_review, ns olive-reviewer). 작성이 만든 변경 묶음(자체 리뷰)과 공개 PR(pulls)을 작성과 다른 Claude 모델이 도구 없이 한 번
 # 본다. 켜면 그 실행기와 모델 중계(ns olive-reviewer-relay)가 렌더되고 작성 출구 프록시의 두 문이 이 실행기에도 열린다. 끄면 셋 다 없다.
@@ -857,7 +857,7 @@ reviewer:
   bodyTools: false
   image:
     repository: ghcr.io/ukyi-app/olive-reviewer
-    digest: sha256:1010983f90638a7dc7dadea2de08c5114a1aef2455c9dd7723d40ac5d21cba82
+    digest: sha256:d351732d5670e919ecf2ea864199dc7e11010f52cb134007f6a2ce4db4f9e6c9
   profileRevision: ""
   limits:
     assignDeadlineMs: 1500000
