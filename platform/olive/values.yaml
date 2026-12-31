@@ -528,7 +528,7 @@ sessionEgress:
 # CI(olive-session-pod)가 OLIVE_TARGETS의 세션 줄 수를 그 값과 대조한다(켬이면 정확히 하나, 끔이면 0).
 session:
   enabled: false
-  profileRevision: session-67
+  profileRevision: session-75
   bodyPort: "off"
   supervisorTarget: false
   resources:
@@ -681,7 +681,7 @@ diagnosis:
   image:
     repository: ghcr.io/ukyi-app/olive-diagnosis
     digest: sha256:9a887b3228acd7ea2134a4ca136fe36f12c6c307d8ca7e698e7e4caaaa679841
-  profileRevision: diagnosis-26
+  profileRevision: diagnosis-29
   limits:
     programMs: 300000
     assignDeadlineMs: 420000
