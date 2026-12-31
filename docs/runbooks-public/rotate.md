@@ -542,6 +542,8 @@ VM의 발급 기관 세대 1에서 올리브를 정지한 채 돌렸다(cert-man
 | T12 | 정상 대조: 진단 leaf와 같은 내용의 Certificate | Approved(`policy.cert-manager.io`)·발급 | 컨트롤러 |
 | T13 | 시험 네임스페이스의 자체 서명 Issuer로 무관한 인증서, 발급 뒤 DNS 이름을 바꿔 재발급 | 두 번 모두 Approved(`cert-manager.io`, 기본 승인자)·발급 | 컨트롤러 |
 
+**cert-manager `v1.22.0` 에서 다시 봄(2026-12-30, VM, 발급 기관 세대 3, 승인 규칙 플러그인 `v0.29.0`):** T1과 T3~T9의 결과가 위와 같았다(Denied 여섯, 미처리 둘, 발급 0). T1은 새 네임스페이스 대신 `cnpg-system` 에서 했다. 정상 쪽은 `olive-reader` 의 leaf와 Barman 클라이언트 인증서를 다시 발급해 각각 `policy.cert-manager.io` 와 `cert-manager.io` 로 승인된 것을 봤다. T2, T10, T11은 다시 하지 않았다.
+
 - **T11:** 위 "발급 범위"의 함정이다.
 - **T12:** 올리브 네임스페이스에 Certificate를 만들 수 있는 주체는 그 신원을 받는다(`pki-ca.yaml` 머리 "직접 배포"의 실측).
 - **T2:** ingress-shim이 만든 Certificate와 그 Certificate에서 파생된 요청·임시 키 Secret은 시험이 만든 객체 목록 밖이라, 목록을 대조한 뒤 시험 네임스페이스째 지워 정리했다.

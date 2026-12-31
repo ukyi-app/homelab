@@ -88,6 +88,7 @@ cluster:
   # extraAccounts·accountOrders·accountRecord·accountSwitching: values-prod.yaml 주석과 같다.
   # memoKeep·memoSearch·memoBodyTools·memoRecallBodyTools·knowledgeSearch·knowledgeBodyTools·rememberBodyTools·forgetBodyTools: values-prod.yaml 주석과 같다.
   # replyStartSend·replyStartBody: values-prod.yaml 주석과 같다.
+  # authorChangeNotesBody·authorChangeNotes·authorStopTokens·authorGitNotes: values-prod.yaml 주석과 같다.
   # test(values-prod.yaml 주석): 시험 값을 켤 수 있는 유일한 클러스터다. frontDoor는 jobs와 함께만 켠다
   #   (jobs 없이 켜면 감독이 91로 끝나 root 렌더가 먼저 멈춘다). 함정: 대역을 켠 장부를 나중에 실제 현관과 쓰지 않는다.
   # imageDigests·profileRevisions(values-prod.yaml 주석): 새 이미지를 운영보다 먼저 돌려 볼 때 digest와 그 판을 함께 채운다.
@@ -170,11 +171,11 @@ cluster:
       jobs: false
       frontDoor: false
     imageDigests:
-      olive: sha256:0841c52d04520d7204146c062c1bdbae568bbef7082b0a60bbca4340c8f33e34
-      body: sha256:d0b850dd3d4b73e8d1745a8273fbbec3563eeba2b5fc14745399c1bbfff074e4
+      olive: ""
+      body: ""
       diagnosis: ""
     profileRevisions:
-      session: session-39
+      session: ""
       diagnosis: ""
     roleImages:
       diagnosis:
@@ -193,7 +194,7 @@ cluster:
           FIXED_RESULT: '{"role":"diagnosis","outcome":"completed","summary":"T1 고정 시험 프로그램의 결과(모델 없음, D-118)","items":[],"refs":[]}'
         credentialEnv: CLAUDE_CODE_OAUTH_TOKEN
       isolated_reader:
-        revision: diagnosis-15
+        revision: diagnosis-27
         program: /bin/sh
         argv: ["-c", "printf '%s\\n' \"$FIXED_RESULT\""]
         cwd: /tmp
@@ -235,6 +236,10 @@ cluster:
     author: true
     authorBodyTools: true
     authorCardPaths: false
+    authorChangeNotesBody: false
+    authorChangeNotes: false
+    authorStopTokens: ""
+    authorGitNotes: true
     reviewer: true
     reviewerAssign: true
     reviewerRunTokens: 100000

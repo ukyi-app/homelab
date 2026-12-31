@@ -2267,6 +2267,9 @@ function clusterWiringTests(base: OliveInput): string[] {
     ["sessionTarget", { cluster: { olive: { sessionTarget: "false" } } }],
     ["authorBodyTools", { cluster: { olive: { authorBodyTools: "false" } } }],
     ["authorCardPaths", { cluster: { olive: { authorCardPaths: "false" } } }],
+    ["authorChangeNotesBody", { cluster: { olive: { authorChangeNotesBody: "false" } } }],
+    ["authorChangeNotes", { cluster: { olive: { authorChangeNotes: "false" } } }],
+    ["authorGitNotes", { cluster: { olive: { authorGitNotes: "false" } } }],
     ["reader", { cluster: { olive: { reader: "false" } } }],
     ["readerAssign", { cluster: { olive: { readerAssign: "false" } } }],
     ["readerBodyTools", { cluster: { olive: { readerBodyTools: "false" } } }],
@@ -2318,6 +2321,7 @@ function clusterWiringTests(base: OliveInput): string[] {
 //     진단 메모는 memo.keep이 "off"가 아니면 OLIVE_MEMO_KEEP(그 값)이, memo.search면 OLIVE_SEARCH_MEMORY가 더해지고, 끔이면 없어야 한다.
 //     시작 알림의 목적(replyStart.send)이면 OLIVE_REPLY_START("on")가 더해지고, 끔이면 없어야 한다.
 //     확인 카드로 물을 보호 파일(author.cardPaths)이면 OLIVE_CARD_PATHS("on")가 더해지고, 끔이면 없어야 한다.
+//     고친 내용을 답에 넣기(author.changeNotes)면 OLIVE_CHANGE_NOTES("on")가 더해지고, 끔이면 없어야 한다.
 //     병합된 지식 글 찾기(knowledge.search)면 OLIVE_KNOWLEDGE("on")가 더해지고, 끔이면 없어야 한다.
 //     계정을 더 붙이면(supervisor.extraAccounts) OLIVE_ACCOUNT_REVISIONS·OLIVE_ACCOUNT_REGISTRY_FILE, 계정마다의 마운트·볼륨·생산자, 등록 설정 ConfigMap과 그 지문
 //     주석이 더해지고, 없으면 모두 없어야 한다. 적기(supervisor.accountRecord)면 OLIVE_ACCOUNT_RECORD가, 계정 바꾸기(supervisor.accountSwitching)면 OLIVE_ACCOUNT_SWITCHING이 더해진다. 등록 설정의 내용은 extraAccountTests가 글자로 본다.
@@ -2368,7 +2372,7 @@ const CI_TRUST_PEM = "-----BEGIN CERTIFICATE-----\nY2ktdHJ1c3QtYnVuZGxl\n-----EN
 const SUP_MOUNT_KEYS = ["name", "mountPath", "readOnly", "subPath"];
 const SUP_INIT_KEYS = ["name", "image", "command", "env", "securityContext", "resources", "volumeMounts"];
 const SUP_INIT_SECURITY = { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } };
-type SupValues = { registryKey: unknown; environment: unknown; ledgerDir: unknown; account: unknown; accountKey: unknown; accountRevision: unknown; extraAccounts: { name: string; revision: string }[]; accountRecord: boolean; accountSwitching: boolean; signingKey: unknown; pki: boolean; trust: boolean; tlsSecret: unknown; externalSecrets: boolean; test: Record<TestKey, unknown>; frontDoor: { live: boolean; namespace: unknown; v2Key: unknown }; sessionTarget: boolean; workerExecutors: unknown; author: Record<string, string> | undefined; reviewer: boolean; review: Record<string, string> | undefined; pullReview: Record<string, string> | undefined; reader: Record<string, string> | undefined; ledgerCopy: boolean; diagnosis: Record<string, string> | undefined; memo: Record<string, string>; replyStart: boolean; cardPaths: boolean; knowledge: boolean };
+type SupValues = { registryKey: unknown; environment: unknown; ledgerDir: unknown; account: unknown; accountKey: unknown; accountRevision: unknown; extraAccounts: { name: string; revision: string }[]; accountRecord: boolean; accountSwitching: boolean; signingKey: unknown; pki: boolean; trust: boolean; tlsSecret: unknown; externalSecrets: boolean; test: Record<TestKey, unknown>; frontDoor: { live: boolean; namespace: unknown; v2Key: unknown }; sessionTarget: boolean; workerExecutors: unknown; author: Record<string, string> | undefined; reviewer: boolean; review: Record<string, string> | undefined; pullReview: Record<string, string> | undefined; reader: Record<string, string> | undefined; ledgerCopy: boolean; diagnosis: Record<string, string> | undefined; memo: Record<string, string>; replyStart: boolean; cardPaths: boolean; changeNotes: boolean; knowledge: boolean };
 // 렌더(출처)에 넣은 값을 Helm처럼 겹쳐 읽는다. 차트 ci 렌더는 values.yaml + ci 파일, root 렌더는 values.yaml + Application의
 // valueFiles·valuesObject + RENDER_FILL(빈 칸만). variant는 Application을 읽을 root 렌더(기본은 켠 root 렌더 FORCED)다. 실제·강제 렌더를
 // 함께 도는 검사는 지금 보는 렌더를 넘긴다(두 렌더의 Application 값이 다를 수 있다). 그 렌더에 소유 Application이 없으면 undefined다
@@ -2451,6 +2455,7 @@ function supervisorValues(origin: string, deployed: Record<string, Doc[]>, keySw
     memo: { ...(get("memo.keep") === "off" ? {} : { OLIVE_MEMO_KEEP: String(get("memo.keep")) }), ...(get("memo.search") === true ? { OLIVE_SEARCH_MEMORY: "on" } : {}) },
     replyStart: get("replyStart.send") === true,
     cardPaths: get("author.cardPaths") === true,
+    changeNotes: get("author.changeNotes") === true,
     knowledge: get("knowledge.search") === true,
   };
 }
@@ -2494,6 +2499,7 @@ function supervisorTable(v: SupValues) {
     ...v.memo,
     ...(v.replyStart ? { OLIVE_REPLY_START: "on" } : {}),
     ...(v.cardPaths ? { OLIVE_CARD_PATHS: "on" } : {}),
+    ...(v.changeNotes ? { OLIVE_CHANGE_NOTES: "on" } : {}),
     ...(v.knowledge ? { OLIVE_KNOWLEDGE: "on" } : {}),
   };
   const mounts: Record<string, unknown>[] = [
@@ -2627,7 +2633,7 @@ function checkSupervisorEnv(targets: Target[], charts: Record<string, Doc[]>, de
     // 시험 값 둘은 켤 때만 있고 olive-test-values가 본다. 이름의 대소문자 변형은 여기서 표 밖으로 걸린다.
     const extraEnv = [...new Set(envNames.filter((n) => !wantNames.includes(n) && !TEST_ENV_NAMES.includes(n)))];
     if (missingEnv.length > 0 || extraEnv.length > 0) {
-      push(`env 이름이 감독 표(진입점 필수 열한 개와 배정 값 OLIVE_ACCOUNT_NAME·OLIVE_PROFILE_REVISIONS, 계정 판이 있으면 OLIVE_ACCOUNT_REVISION, 더한 계정이 있으면 OLIVE_ACCOUNT_REVISIONS·OLIVE_ACCOUNT_REGISTRY_FILE, 적기 켬이면 OLIVE_ACCOUNT_RECORD, 계정 바꾸기 켬이면 OLIVE_ACCOUNT_SWITCHING, 현관 켬이면 실제 현관 넷, 장부 사본 켬이면 OLIVE_LEDGER_COPY_NAMESPACE, 진단 켬이면 OLIVE_DIAGNOSIS_* 일곱, 작성 켬이면 OLIVE_AUTHOR_* 둘, 메모 보관이 off가 아니면 OLIVE_MEMO_KEEP, 지난 일 찾기 켬이면 OLIVE_SEARCH_MEMORY, 시작 알림의 목적 켬이면 OLIVE_REPLY_START, 확인 카드로 물을 보호 파일 켬이면 OLIVE_CARD_PATHS, 병합된 지식 글 찾기 켬이면 OLIVE_KNOWLEDGE. 시험 값 둘 제외)와 다르다: 빠짐 ${JSON.stringify(missingEnv)}, 표 밖 ${JSON.stringify(extraEnv)}`);
+      push(`env 이름이 감독 표(진입점 필수 열한 개와 배정 값 OLIVE_ACCOUNT_NAME·OLIVE_PROFILE_REVISIONS, 계정 판이 있으면 OLIVE_ACCOUNT_REVISION, 더한 계정이 있으면 OLIVE_ACCOUNT_REVISIONS·OLIVE_ACCOUNT_REGISTRY_FILE, 적기 켬이면 OLIVE_ACCOUNT_RECORD, 계정 바꾸기 켬이면 OLIVE_ACCOUNT_SWITCHING, 현관 켬이면 실제 현관 넷, 장부 사본 켬이면 OLIVE_LEDGER_COPY_NAMESPACE, 진단 켬이면 OLIVE_DIAGNOSIS_* 일곱, 작성 켬이면 OLIVE_AUTHOR_* 둘, 메모 보관이 off가 아니면 OLIVE_MEMO_KEEP, 지난 일 찾기 켬이면 OLIVE_SEARCH_MEMORY, 시작 알림의 목적 켬이면 OLIVE_REPLY_START, 확인 카드로 물을 보호 파일 켬이면 OLIVE_CARD_PATHS, 고친 내용을 답에 넣기 켬이면 OLIVE_CHANGE_NOTES, 병합된 지식 글 찾기 켬이면 OLIVE_KNOWLEDGE. 시험 값 둘 제외)와 다르다: 빠짐 ${JSON.stringify(missingEnv)}, 표 밖 ${JSON.stringify(extraEnv)}`);
     }
     for (const [name, wantValue] of Object.entries(want.env)) {
       const list = envOf(c, name);
@@ -3117,6 +3123,12 @@ const OLIVE_SWITCHES: Record<string, { off: unknown; needs: string[] }> = {
   author: { off: false, needs: ["pki.enabled", "diagnosis"] },
   authorBodyTools: { off: false, needs: ["author", "session"] },
   authorCardPaths: { off: false, needs: ["reviewerAssign", "frontApproval"] },
+  authorChangeNotesBody: { off: false, needs: ["authorBodyTools"] },
+  // authorBodyTools가 켜져 있을 때만 기댄다. 표는 모두 켠 값에서 하나씩 끄므로 늘 기대는 것으로 적는다. authorBodyTools와 함께 꺼도 이 값은 남길 수 있는 것은 changeNotesTests가 본다.
+  authorChangeNotes: { off: false, needs: ["authorChangeNotesBody"] },
+  // 작성의 역할 프로필에 싣는 두 값. 끔은 프로필에 아무것도 더하지 않는 기본값이다. 어느 값에도 기대지 않아, 다른 스위치를 끄는 PR이 이 값에 걸리지 않는 것을 oliveOffTests가 함께 본다.
+  authorStopTokens: { off: "", needs: [] },
+  authorGitNotes: { off: true, needs: [] },
   reviewer: { off: false, needs: ["author"] },
   reviewerAssign: { off: false, needs: ["reviewer"] },
   reviewerBodyTools: { off: false, needs: ["reviewerAssign", "authorBodyTools", "frontDoor"] },
@@ -3196,6 +3208,11 @@ export function oliveAllOn(c: string): Record<string, unknown> {
     author: true,
     authorBodyTools: true,
     authorCardPaths: true,
+    authorChangeNotesBody: true,
+    authorChangeNotes: true,
+    // 뜻 없는 가장 작은 수다. 예산(author.limits.runTokens)을 어떻게 바꿔도 그보다 크지 않아 이 렌더가 멈추지 않는다.
+    authorStopTokens: 1,
+    authorGitNotes: false,
     reviewer: true,
     reviewerAssign: true,
     reviewerRunTokens: 100000,
@@ -4793,7 +4810,7 @@ export function checkSessionPod(
     if (!same(mountAt(control, SESSION_HC_MOUNT.volume), [SESSION_HC_MOUNT.dir])) push(cw(control), `${SESSION_HC_MOUNT.volume}이 ${SESSION_HC_MOUNT.dir}에 붙지 않았다(${show(mountAt(control, SESSION_HC_MOUNT.volume))})`);
     if (!same(mountAt(body, SESSION_CLAUDE_MOUNT.volume), [SESSION_CLAUDE_MOUNT.dir])) push(cw(body), `${SESSION_CLAUDE_MOUNT.volume}이 ${SESSION_CLAUDE_MOUNT.dir}에 붙지 않았다(${show(mountAt(body, SESSION_CLAUDE_MOUNT.volume))})`);
     const changes = get("reviewer.bodyTools") === true ? ["publish"] : get("author.bodyTools") === true ? ["author"] : [];
-    const wantBodyCommand = [get("session.body.initPath"), "/run/olive/relay", "/b", SESSION_CLAUDE_MOUNT.bin, String(SESSION_CONTROL_UID), ...changes, ...(get("reader.bodyTools") === true ? ["reading"] : []), ...(get("reviewer.pulls.bodyTools") === true ? ["pull-review"] : []), ...(get("memo.bodyTools") === true ? ["search-memory"] : []), ...(get("memo.recallBodyTools") === true ? ["memos"] : []), ...(get("knowledge.bodyTools") === true ? ["knowledge"] : []), ...(get("replyStart.body") === true ? ["reply-start"] : []), ...(get("remember.bodyTools") === true ? ["remember"] : []), ...(get("forget.bodyTools") === true ? ["forget"] : [])];
+    const wantBodyCommand = [get("session.body.initPath"), "/run/olive/relay", "/b", SESSION_CLAUDE_MOUNT.bin, String(SESSION_CONTROL_UID), ...changes, ...(get("reader.bodyTools") === true ? ["reading"] : []), ...(get("reviewer.pulls.bodyTools") === true ? ["pull-review"] : []), ...(get("memo.bodyTools") === true ? ["search-memory"] : []), ...(get("memo.recallBodyTools") === true ? ["memos"] : []), ...(get("knowledge.bodyTools") === true ? ["knowledge"] : []), ...(get("replyStart.body") === true ? ["reply-start"] : []), ...(get("remember.bodyTools") === true ? ["remember"] : []), ...(get("forget.bodyTools") === true ? ["forget"] : []), ...(get("author.changeNotesBody") === true ? ["change-notes"] : [])];
     if (!same(body.command, wantBodyCommand)) push(cw(body), `본체 command(${show(body.command)})가 ${show(wantBodyCommand)}와 다르다. 셋째 인자는 fetch가 대조한 Claude 실행 파일이고, 그 뒤의 author는 본체의 변경 도구(author.bodyTools)를, 그 자리의 publish는 리뷰와 초안 PR까지(reviewer.bodyTools)를, reading은 읽기 도구(reader.bodyTools)를, pull-review는 공개 PR 리뷰의 도구(reviewer.pulls.bodyTools)를, search-memory는 지난 일 찾기(memo.bodyTools)를, memos는 앞의 진단을 메모에서 먼저 찾기(memo.recallBodyTools)를, knowledge는 지식 글 찾기(knowledge.bodyTools)를, reply-start는 시작 알림의 목적(replyStart.body)을, remember는 기억해 달라는 말의 안내(remember.bodyTools)를, 맨 끝의 forget은 지워 달라는 말의 안내(forget.bodyTools)를 켠 렌더에만 있다`);
     if (body.args !== undefined) push(cw(body), `본체 args(${show(body.args)})를 두지 않는다. 본체 init의 인자는 command가 다 준다`);
     // 감독 공개 키: 제어의 OLIVE_TRUST_DIR에 붙은 ConfigMap 볼륨을 따라가 그 폴더의 supervisor-signing.pub이 값 supervisor.signingKey.publicKeyPem인지 본다.
@@ -5679,8 +5696,9 @@ const AUTHOR_RULE = "olive-author";
 const AUTHOR_EGRESS_HOSTS = ["codeload.github.com"];
 const AUTHOR_EGRESS_IP = "10.43.0.36";
 const AUTHOR_EGRESS_LABELS = { "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": "author-egress" };
-// model은 역할 프로그램이 부르는 모델이다(ukyi-app/olive src/author/claude.ts AUTHOR_MODEL). 중계의 허용 목록이 다르면 모든 실행이 403이다.
-const AUTHOR_RELAY: ModelRelay = { id: "author", ns: AUTHOR_RELAY_NS, name: AUTHOR_RELAY_NAME, ip: "10.43.0.37", store: "infisical-olive-author-relay", secret: "author-relay-credential", key: "CLAUDE_CODE_OAUTH_TOKEN", lane: "task", model: "claude-opus-5-5" };
+// model은 역할 프로그램이 부르는 모델이다(ukyi-app/olive src/author/model.ts AUTHOR_MODEL). 중계의 허용 목록이 다르면 모든 실행이 403이다.
+// 여기는 렌더가 이 글자와 같은지만 본다. 이미지가 부르는 모델과 같은지는 ci 단계 olive models가 이미지를 바꾼 실행에서 본다.
+const AUTHOR_RELAY: ModelRelay = { id: "author", ns: AUTHOR_RELAY_NS, name: AUTHOR_RELAY_NAME, ip: "10.43.0.37", store: "infisical-olive-author-relay", secret: "author-relay-credential", key: "CLAUDE_CODE_OAUTH_TOKEN", lane: "task", model: "claude-opus-5-6" };
 // 이 판의 내장 샌드박스가 대리의 필터와 노드 프로필 안에서 도는 것을 쟀다. 다시 잰 뒤에만 고친다.
 const AUTHOR_SEAL_MEASURED = "2.1.358";
 const AUTHOR_PROFILE = {
@@ -5693,6 +5711,11 @@ const AUTHOR_PROFILE = {
   stdin: "brief",
   artifact: "bytes",
 };
+// 값이 기본값이 아닐 때만 프로필에 더하는 env. 이름과 글은 작성 프로그램이 읽는 것이라 글자로 적는다. 다른 이름은 말없이 지나가고, 십진 정수나 off가 아닌 글은 모든 부탁을 설정 오류로 끝낸다.
+function authorSwitchEnv(get: ((path: string) => unknown) | undefined): Record<string, string> {
+  const stop = get?.("author.limits.stopTokens");
+  return { ...(stop === "" || stop === undefined ? {} : { OLIVE_AUTHOR_STOP_TOKENS: String(stop) }), ...(get?.("author.gitNotes") === false ? { OLIVE_AUTHOR_GIT_NOTES: "off" } : {}) };
+}
 const AUTHOR_DEADLINE_MIN_MS = 2_400_000;
 function authorEnvProblems(ctr: any): string[] {
   const out: string[] = [];
@@ -5796,7 +5819,7 @@ export function checkAuthor(
         continue;
       }
       // revision이 감독의 기대값과 같은지는 olive-role-profile이 본다.
-      const wantProfile: Record<string, unknown> = AUTHOR_PROFILE;
+      const wantProfile: Record<string, unknown> = { ...AUTHOR_PROFILE, env: { ...AUTHOR_PROFILE.env, ...authorSwitchEnv(get) } };
       for (const k of keysOf(profile, wantProfile)) if (k !== "revision" && !same(profile?.[k], wantProfile[k])) push(id(cm), `작성 프로필의 ${k}(${show(profile?.[k])})가 표의 ${show(wantProfile[k])}가 아니다`);
     }
     const dep = u.olive.find((d) => d.obj.kind === "Deployment" && nsOf(d) === t.namespace && d.obj.metadata?.name === t.deployment);
@@ -5855,7 +5878,7 @@ function authorTests(base: OliveInput): string[] {
     ["중계를 다른 ns에 엶", (i) => { pick(i, "NetworkPolicy", "olive-author-relay", "author-relay").spec.ingress[0].from.push({ namespaceSelector: {} }); }, "중계 문서가 표와 다르다: ingress"],
     ["중계에 API 키도 옮김", (i) => { pick(i, "ExternalSecret", "olive-author-relay", "author-relay-credential").spec.data.push({ secretKey: "ANTHROPIC_API_KEY", remoteRef: { key: "ANTHROPIC_API_KEY" } }); }, "중계 문서가 표와 다르다: data"],
     ["중계 store를 실행기 ns에도 엶", (i) => { pick(i, "ClusterSecretStore", "", "infisical-olive-author-relay").spec.conditions[0].namespaces.push("olive-author"); }, "중계 store"],
-    ["중계가 다른 모델도 받음", (i) => { relay(i).containers[0].env[2].value = "claude-opus-5-5,claude-haiku-5-5"; }, "중계 문서가 표와 다르다: template"],
+    ["중계가 다른 모델도 받음", (i) => { relay(i).containers[0].env[2].value = `${AUTHOR_RELAY.model},claude-haiku-5-5`; }, "중계 문서가 표와 다르다: template"],
     ["중계 ns에 문서를 더함", (i) => { i.charts[OLIVE_CHART].push({ origin: CI_AUTHOR, obj: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: "x", namespace: "olive-author-relay" } } }); }, "표의 문서만 둔다"],
     ["중계 주소가 방화벽과 다름", (i) => { pick(i, "Service", "olive-author-relay", "author-relay").spec.clusterIP = "10.43.0.99"; }, "10.43.0.99"],
     ["프로필에 NO_PROXY", (i) => profile(i, (p) => { p.env.NO_PROXY = "10.43.0.37"; }), "작성 프로필의 env"],
@@ -6315,7 +6338,7 @@ function reviewerTests(base: OliveInput): string[] {
     ["작성의 중계가 리뷰 ns에도 열림", (i) => { pick(i, "NetworkPolicy", "olive-author-relay", "author-relay").spec.ingress[0].from.push(peer("olive-reviewer", {})); }, ["중계 문서가 표와 다르다: ingress"]],
     ["리뷰 중계에 Codex 토큰", (i) => { pick(i, "ExternalSecret", "olive-reviewer-relay", "reviewer-relay-credential").spec.data[0].remoteRef.key = "CODEX_ACCESS_TOKEN"; }, ["중계 문서가 표와 다르다: data"]],
     ["리뷰 중계가 Codex의 레인", (i) => { pick(i, "Deployment", "olive-reviewer-relay", "reviewer-relay").spec.template.spec.containers[0].env[0].value = "review"; }, ["중계 문서가 표와 다르다: template"]],
-    ["리뷰 중계가 작성의 모델도 받음", (i) => { pick(i, "Deployment", "olive-reviewer-relay", "reviewer-relay").spec.template.spec.containers[0].env[2].value += ",claude-opus-5-5"; }, ["중계 문서가 표와 다르다: template"]],
+    ["리뷰 중계가 작성의 모델도 받음", (i) => { pick(i, "Deployment", "olive-reviewer-relay", "reviewer-relay").spec.template.spec.containers[0].env[2].value += `,${AUTHOR_RELAY.model}`; }, ["중계 문서가 표와 다르다: template"]],
     ["프로필에 NO_PROXY", (i) => profile(i, (p) => { p.env.NO_PROXY = "10.43.0.38"; }), ["리뷰 프로필의 env"]],
     ["프로필이 묶음을 받지 않음", (i) => profile(i, (p) => { delete p.inputFile; }), ["리뷰 프로필의 inputFile"]],
     ["PR 리뷰를 켰는데 프로필은 묶음만 받음", (i) => profile(i, (p) => { p.inputFile = "bundle"; }), ['리뷰 프로필의 inputFile("bundle")가 표의 "bundle_or_pull_request"']],
@@ -6434,7 +6457,7 @@ function reviewerTests(base: OliveInput): string[] {
     const label = `${c}에서 리뷰 실행기를 켠 root 렌더`;
     for (const [name, over, match] of [
       ["text", { author: true, reviewer: "false" }, "cluster.olive.reviewer는 true 또는 false다"],
-      ["no-author", { author: false, authorBodyTools: false, reviewer: true }, "cluster.olive.reviewer는 cluster.olive.author가 true일 때만 켠다"],
+      ["no-author", { ...oliveOff("author"), reviewer: true }, "cluster.olive.reviewer는 cluster.olive.author가 true일 때만 켠다"],
     ] as const) {
       const f = join(dir, `root-${c}-${name}.json`);
       const need = name === "text" ? { enabled: true, pki: { enabled: true }, workerExecutors: ["diagnosis"], observationRelay: true, diagnosis: true, test: { jobs: false } } : {};
@@ -6478,7 +6501,7 @@ function reviewSwitchTests(base: OliveInput, targets: Target[], c: string, fill:
     ["text-tokens", { ...self, reviewerRunTokens: "100000" }, "cluster.olive.reviewerAssign를 켜려면 reviewerRunTokens"],
     ["short-tokens", { ...self, reviewerRunTokens: 99999 }, "cluster.olive.reviewerRunTokens는 100000 이상이다"],
     ["body-no-assign", { reviewerBodyTools: true }, "cluster.olive.reviewerBodyTools는 cluster.olive.reviewerAssign·authorBodyTools·frontDoor가 모두 true일 때만 켠다(지금 false, true, true)"],
-    ["body-no-author-tools", { ...self, authorBodyTools: false, reviewerBodyTools: true }, "authorBodyTools·frontDoor가 모두 true일 때만 켠다(지금 true, false, true)"],
+    ["body-no-author-tools", { ...self, ...oliveOff("authorBodyTools"), reviewerBodyTools: true }, "authorBodyTools·frontDoor가 모두 true일 때만 켠다(지금 true, false, true)"],
     ["body-no-front-door", { ...self, ...noFrontDoor, reviewerBodyTools: true }, "authorBodyTools·frontDoor가 모두 true일 때만 켠다(지금 true, true, false)"],
     ["pulls-no-reviewer", { ...pulls, reviewer: false }, "cluster.olive.pullReview는 cluster.olive.reviewer가 true일 때만 켠다"],
     ["pulls-assign-no-pulls", { ...pulls, pullReview: false }, "cluster.olive.pullReviewAssign는 cluster.olive.pullReview가 true일 때만 켠다"],
@@ -6488,7 +6511,8 @@ function reviewSwitchTests(base: OliveInput, targets: Target[], c: string, fill:
     ["pulls-body-no-front-door", { ...pulls, ...noFrontDoor, pullReviewBodyTools: true }, "pullReviewAssign·session·frontDoor가 모두 true일 때만 켠다(지금 true, true, false)"],
   ] as [string, Record<string, unknown>, string][]) {
     const f = join(dir, `root-${c}-switch-${name}.json`);
-    writeFileSync(f, JSON.stringify({ cluster: { olive: { ...oliveOff("reviewer"), ...olive, ...over } } }));
+    // 설명의 두 값도 끈다. 본체 쪽만 꺼진 값 파일 위에서 authorBodyTools를 켜면 다른 검사에서 먼저 멈춘다.
+    writeFileSync(f, JSON.stringify({ cluster: { olive: { ...oliveOff("reviewer", "authorChangeNotesBody"), ...olive, ...over } } }));
     const v = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, f]);
     if (v.ok || !v.out.includes(match)) bad.push(`${c} ${name}: root 렌더가 "${match}"로 멈추지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
   }
@@ -6806,7 +6830,7 @@ function readerTests(base: OliveInput): string[] {
     // 계정 바꾸기는 끈다. 값 파일이 켜 두고 읽기의 차례를 비웠으면 읽기를 배정하는 렌더가 멈춘다.
     const olive = { workerExecutors: ["diagnosis", "reader"], sessionEgress: true, session: true, reader: true, readerAssign: true, readerRunTokens: 1500000, accountSwitching: false };
     for (const [name, over, match] of [
-      ["no-diagnosis", { author: false, authorBodyTools: false, reviewer: false, diagnosis: false }, "cluster.olive.reader는 cluster.olive.diagnosis와 pki.enabled가 true일 때만 켠다"],
+      ["no-diagnosis", { ...oliveOff("author"), diagnosis: false }, "cluster.olive.reader는 cluster.olive.diagnosis와 pki.enabled가 true일 때만 켠다"],
       ["no-executor", { workerExecutors: ["diagnosis"] }, "cluster.olive.reader는 workerExecutors에 reader가 있을 때만 켠다"],
       ["no-tokens", { readerRunTokens: "" }, "cluster.olive.readerAssign를 켜려면 readerRunTokens"],
       ["text-tokens", { readerRunTokens: "200000" }, "cluster.olive.readerAssign를 켜려면 readerRunTokens"],
@@ -6933,8 +6957,8 @@ function memoTests(base: OliveInput): string[] {
 
   const command = BODY_COMMAND;
   for (const c of clusterNames()) {
-    // 시작 알림의 목적, 지식 글 찾기, 기억해 달라는 말과 지워 달라는 말의 안내는 본체 인자를 하나씩 더한다. 함께 켠 모양은 replyStartTests가 본다.
-    const all = mergeValues(oliveAllOn(c), oliveOff("replyStartSend", "replyStartBody", "knowledgeBodyTools", "forgetBodyTools"));
+    // 시작 알림의 목적, 지식 글 찾기, 기억해 달라는 말과 지워 달라는 말의 안내, 고친 내용을 답에 넣기는 본체 인자를 하나씩 더한다. 함께 켠 모양은 replyStartTests가 본다.
+    const all = mergeValues(oliveAllOn(c), oliveOff("replyStartSend", "replyStartBody", "knowledgeBodyTools", "forgetBodyTools", "authorChangeNotesBody"));
     for (const [name, olive, match] of [
       ["keep-no-diagnosis", { ...oliveOff("diagnosis"), memoKeep: "on" }, 'cluster.olive.memoKeep "on"은 cluster.olive.diagnosis·sessionTarget이 모두 true일 때만 켠다(지금 false, true)'],
       ["keep-no-session", { ...oliveOff("sessionTarget"), memoKeep: "on" }, 'cluster.olive.memoKeep "on"은 cluster.olive.diagnosis·sessionTarget이 모두 true일 때만 켠다(지금 true, false)'],
@@ -7014,7 +7038,7 @@ function replyStartTests(base: OliveInput): string[] {
       ["감독만", [...plain, "replyStartBody"], BODY_COMMAND, "on"],
       ["본체만", [...plain, "replyStartSend"], [...BODY_COMMAND, "reply-start"], undefined],
       ["현관 없이 본체만", [...plain, "frontDoor"], [...BODY_COMMAND, "reply-start"], undefined],
-      ["다른 본체 도구와 함께 모두", [], [...BODY_COMMAND, "publish", "reading", "pull-review", "search-memory", "memos", "knowledge", "reply-start", "remember", "forget"], "on"],
+      ["다른 본체 도구와 함께 모두", [], [...BODY_COMMAND, "publish", "reading", "pull-review", "search-memory", "memos", "knowledge", "reply-start", "remember", "forget", "change-notes"], "on"],
     ] as [string, string[], string[], string | undefined][]) {
       const label = `${c}에서 시작 알림의 목적을 ${name} 켠 root 렌더`;
       const got = bodyAndSupervisor(base, c, mergeValues(all, oliveOff(...off)));
@@ -7108,7 +7132,7 @@ function knowledgeTests(base: OliveInput): string[] {
   for (const c of clusterNames()) {
     // 본체의 지식 글 찾기와 "기억해 둬" 스위치 둘은 이 값에 기댄다. 켜 두면 이 값만 끈 렌더에서 본체 command도 함께 바뀐다. 본체의 것은 아래에서 따로 켜고, 뒤의 둘은 rememberTests가 본다.
     // 인자 memos는 뺀다. 그것 없이 knowledge가 search-memory 바로 뒤에 오는 차례를 여기서 보고, 함께 켠 차례는 replyStartTests와 rememberTests가 본다.
-    const all = mergeValues(oliveAllOn(c), oliveOff("frontRemember", "knowledgeBodyTools", "memoRecallBodyTools", "forgetBodyTools"));
+    const all = mergeValues(oliveAllOn(c), oliveOff("frontRemember", "knowledgeBodyTools", "memoRecallBodyTools", "forgetBodyTools", "authorChangeNotesBody"));
     // 급히 끄는 PR이 이 값에 걸렸을 때, 함께 끌 값을 오류 글이 말해 주는지까지 본다.
     for (const [name, off, now] of [
       ["지난 일 찾기를 끔", "memoSearch", "false, true"],
@@ -7224,7 +7248,7 @@ function rememberTests(base: OliveInput): string[] {
       if (v.ok || !want.every((m) => v.out.includes(m))) bad.push(`${c} ${name}: root 렌더가 ${show(want)}로 멈추지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
     }
     const tools = [...BODY_COMMAND, "publish", "reading", "pull-review", "search-memory", "memos", "knowledge", "reply-start"];
-    bad.push(...botAndBodyPair(base, c, all, "FRONT_REMEMBER", { bot: "frontRemember", body: "rememberBodyTools" }, { on: [...tools, "remember", "forget"], off: [...tools, "forget"] }));
+    bad.push(...botAndBodyPair(base, c, all, "FRONT_REMEMBER", { bot: "frontRemember", body: "rememberBodyTools" }, { on: [...tools, "remember", "forget", "change-notes"], off: [...tools, "forget", "change-notes"] }));
     // 게시(frontPublication)도 같은 키 둘을 요구한다. 켜 두면 그 오류가 섞여 FRONT_REMEMBER의 요구만 볼 수 없다.
     const alone = checkedRender(base, c, mergeValues(all, oliveOff("frontPublication")));
     if (typeof alone === "string") {
@@ -7267,11 +7291,181 @@ function forgetTests(base: OliveInput): string[] {
     const want = "cluster.olive.forgetBodyTools는 cluster.olive.session이 true일 때만 켠다";
     if (v.ok || !v.out.includes(want)) bad.push(`${c} 세션 없이 켬: root 렌더가 "${want}"로 멈추지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
     const tools = [...BODY_COMMAND, "publish", "reading", "pull-review", "search-memory", "memos", "knowledge", "reply-start", "remember"];
-    bad.push(...botAndBodyPair(base, c, all, "FRONT_FORGET", { bot: "frontForget", body: "forgetBodyTools" }, { on: [...tools, "forget"], off: tools }));
+    bad.push(...botAndBodyPair(base, c, all, "FRONT_FORGET", { bot: "frontForget", body: "forgetBodyTools" }, { on: [...tools, "forget", "change-notes"], off: [...tools, "change-notes"] }));
     // 본체의 다른 값에 기대지 않는다. 현관을 끈 PR에서도 본체의 인자는 남을 수 있다.
     const alone = bodyAndSupervisor(base, c, mergeValues(all, oliveOff("author", "reader", "frontDoor", "replyStartBody")));
     if (typeof alone === "string") bad.push(`${c} 현관과 본체의 다른 값 없이 켬: 렌더가 걸렸다: ${alone}`);
     else if (!same(alone.command, [...BODY_COMMAND, "forget"])) bad.push(`${c} 현관과 본체의 다른 값 없이 켬: 본체 command가 ${show(alone.command)}다`);
+  }
+  return bad;
+}
+
+// 고친 내용을 답에 넣기(author.changeNotesBody, author.changeNotes). 기대값을 글자로 적는 까닭과 본체의 종료 코드는 memoTests와 같고, 바탕을 모두 켠 값으로 두는 까닭은 cardPathsTests와 같다.
+function changeNotesTests(base: OliveInput): string[] {
+  const bad: string[] = [];
+  const author = getPath(readValues(`${OLIVE_CHART}/values.yaml`), "author");
+  const byDefault = { changeNotesBody: author?.changeNotesBody, changeNotes: author?.changeNotes };
+  if (!same(byDefault, { changeNotesBody: false, changeNotes: false })) bad.push(`차트 기본값 author의 두 값이 모두 끔이 아니다(${show(byDefault)}). 작성을 켠 모든 클러스터가 켜진다`);
+  const dir = tempDir("olive-change-notes");
+  for (const [name, overlay, match, ci = ["author"]] of [
+    ["body-no-tools", { changeNotesBody: true }, "author.changeNotesBody needs author.bodyTools"],
+    ["supervisor-alone", { bodyTools: true, changeNotes: true }, "author.changeNotes with author.bodyTools needs author.changeNotesBody", ["session", "author"]],
+    ["body-quoted", { changeNotesBody: "on" }, "'/author/changeNotesBody'"],
+    ["supervisor-quoted", { changeNotes: "on" }, "'/author/changeNotes'"],
+  ] as [string, unknown, string, string[]?][]) {
+    const f = join(dir, `${name}.json`);
+    writeFileSync(f, JSON.stringify({ author: overlay }));
+    const r = helmTemplate("olive", OLIVE_CHART, "olive-control", [...ci.map((x) => `${OLIVE_CHART}/ci/${x}.yaml`), f]);
+    if (r.ok || !r.out.includes(match)) bad.push(`${name}: 차트 렌더가 "${match}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 400)}`);
+  }
+  const full = (d: Doc) => JSON.stringify(sortKeys({ origin: d.origin, ns: d.ns ?? null, obj: d.obj }));
+  for (const c of clusterNames()) {
+    const all = oliveAllOn(c);
+    // 급히 끄는 PR이 이 값들에 걸렸을 때, 함께 끌 값을 오류 글이 말해 주는지까지 본다.
+    const tools = ["cluster.olive.authorChangeNotesBody는 cluster.olive.authorBodyTools가 true일 때만 켠다", "authorBodyTools를 끄려면 authorChangeNotesBody와 reviewerBodyTools도 함께 끄고 세션 판을 올린다. authorChangeNotes는 나중에 꺼도 된다"];
+    for (const [name, olive, want] of [
+      ["본체의 변경 도구만 끔", { authorBodyTools: false }, tools],
+      ["두 값만 켠 채 본체의 변경 도구를 끔", { ...oliveOff("authorBodyTools"), authorChangeNotesBody: true, authorChangeNotes: true }, tools],
+      ["감독을 켠 채 본체의 값을 끔", { authorChangeNotesBody: false }, ["cluster.olive.authorChangeNotes는 cluster.olive.authorBodyTools가 true이면 authorChangeNotesBody도 true일 때만 켠다", "authorChangeNotesBody만 끄려면 authorChangeNotes도 함께 끄고"]],
+    ] as [string, Record<string, unknown>, string[]][]) {
+      const f = join(dir, `root-${c}-${Object.keys(olive).length}-${Object.keys(olive)[0]}.json`);
+      writeFileSync(f, JSON.stringify({ cluster: { olive: mergeValues(all, olive) } }));
+      const v = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, f]);
+      if (v.ok || !want.every((m) => v.out.includes(m))) bad.push(`${c} ${name}: root 렌더가 ${show(want)}로 멈추지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
+    }
+    const rest = ["reading", "pull-review", "search-memory", "memos", "knowledge", "reply-start", "remember", "forget"];
+    const [app, session, supervisor] = ["Application/olive", "Deployment/session", "Deployment/supervisor"];
+    let on: Doc[] | undefined;
+    for (const [name, off, wantCommand, wantEnv, wantChanged] of [
+      ["모두 켬", {}, ["publish", ...rest, "change-notes"], "on", []],
+      // 본체만 켠 모양이다. 켜는 차례와 끄는 차례의 가운데 단계이고, 세션 파드는 그대로다.
+      ["감독만 끔", oliveOff("authorChangeNotes"), ["publish", ...rest, "change-notes"], undefined, [app, supervisor]],
+      ["둘 다 끔", oliveOff("authorChangeNotesBody"), ["publish", ...rest], undefined, [app, session, supervisor]],
+      // 두 값을 건드리지 않고 리뷰의 도구만 끌 수 있다.
+      ["리뷰의 본체 도구를 끔", oliveOff("reviewerBodyTools"), ["author", ...rest, "change-notes"], "on", [app, session]],
+      // 급히 끄는 PR이다. 감독의 값은 켠 채라 감독이 다시 뜨지 않고 도는 작업이 끊기지 않는다.
+      ["본체의 변경 도구를 급히 끔", { ...oliveOff("authorBodyTools"), authorChangeNotes: true }, rest, "on", [app, session]],
+    ] as [string, Record<string, unknown>, string[], string | undefined, string[]][]) {
+      const docs = checkedRender(base, c, mergeValues(all, off));
+      if (typeof docs === "string") {
+        bad.push(`${c} ${name}: 렌더가 걸렸다: ${docs}`);
+        continue;
+      }
+      on ??= docs;
+      const got = bodyAndSupervisorOf(docs, c);
+      if (!same(got.command, [...BODY_COMMAND, ...wantCommand])) bad.push(`${c} ${name}: 본체 command가 ${show(got.command)}다(기대 ${show([...BODY_COMMAND, ...wantCommand])})`);
+      if (got.env.OLIVE_CHANGE_NOTES !== wantEnv) bad.push(`${c} ${name}: 감독의 OLIVE_CHANGE_NOTES가 ${show(got.env.OLIVE_CHANGE_NOTES)}다(기대 ${show(wantEnv)})`);
+      const before = new Set(on.map(full));
+      const changed = docs.filter((d) => !before.has(full(d))).map((d) => `${d.obj.kind}/${d.obj.metadata?.name}`).sort();
+      if (docs.length !== on.length || !same(changed, wantChanged)) bad.push(`${c} ${name}: 모두 켠 렌더와 다른 문서가 ${show(changed)}다(기대 ${show(wantChanged)})`);
+    }
+    // 본체의 다른 인자 없이 author 바로 뒤에 오는 모양이다.
+    const alone = bodyAndSupervisor(base, c, mergeValues(all, oliveOff("reviewer", "reader", "memoKeep", "memoSearch", "replyStartBody", "forgetBodyTools")));
+    if (typeof alone === "string") bad.push(`${c} 작성 말고는 본체의 값 없이 켬: 렌더가 걸렸다: ${alone}`);
+    else if (!same(alone.command, [...BODY_COMMAND, "author", "change-notes"])) bad.push(`${c} 작성 말고는 본체의 값 없이 켬: 본체 command가 ${show(alone.command)}다`);
+  }
+  return bad;
+}
+
+// 작성 실행을 토큰 수에서 멈추는 값(author.limits.stopTokens)과 git 안내를 끄는 값(author.gitNotes). 기대값을 글자로 적는 까닭은 memoTests와 같다: 읽는 쪽은 작성 이미지의 프로그램이다.
+// 바탕은 모두 켠 값(oliveAllOn)이다. 다른 스위치를 하나씩 끈 렌더가 이 값들을 켠 채 서는지는 oliveOffTests가 본다.
+function authorStopTests(base: OliveInput): string[] {
+  const bad: string[] = [];
+  const author = getPath(readValues(`${OLIVE_CHART}/values.yaml`), "author");
+  const byDefault = { stopTokens: author?.limits?.stopTokens, gitNotes: author?.gitNotes };
+  if (!same(byDefault, { stopTokens: "", gitNotes: true })) bad.push(`차트 기본값 author의 두 값이 빈 글과 true가 아니다(${show(byDefault)}). root는 기본값을 넘기지 않아 작성을 켠 모든 클러스터가 바뀐다`);
+  const dir = tempDir("olive-author-stop");
+  const chart = (name: string, overlay: unknown, ci = "author") => {
+    const f = join(dir, `${name}.json`);
+    writeFileSync(f, JSON.stringify({ author: overlay }));
+    return helmTemplate("olive", OLIVE_CHART, "olive-control", [`${OLIVE_CHART}/ci/${ci}.yaml`, f]);
+  };
+  const profiles = (docs: any[]): Record<string, any> => Object.fromEntries(docs.filter((d) => d?.kind === "ConfigMap" && d.metadata?.name === PROFILE_CONFIGMAP).map((d) => [d.metadata.namespace, JSON.parse(d.data[PROFILE_KEY])]));
+  const plain = { OLIVE_AUTHOR_AUTH: "subscription", OLIVE_MODEL_RELAY_URL: "http://10.43.0.37:8083", HTTPS_PROXY: "http://10.43.0.36:3128" };
+  // ci/reviewer.yaml에는 다른 작업자의 프로필이 모두 있다. 작성의 env 말고 달라진 칸이 있으면 다른 역할로 샌 것이다.
+  const before = chart("before", {}, "reviewer");
+  const without = profiles(before.ok ? parseAll(before.out) : []);
+  if (Object.keys(without).sort().join(" ") !== "olive-author olive-diagnosis olive-reader olive-reviewer") bad.push(`ci/reviewer.yaml 렌더의 역할 프로필이 넷이 아니다(이 시험의 전제): ${before.ok ? Object.keys(without).join("·") : before.out.trim().slice(0, 400)}`);
+  for (const [name, overlay, more] of [
+    ["기본값", {}, {}],
+    ["토큰 수만", { limits: { runTokens: 150000, stopTokens: 150000 } }, { OLIVE_AUTHOR_STOP_TOKENS: "150000" }],
+    ["백만을 넘는 수", { limits: { runTokens: 999999999, stopTokens: 1500000 } }, { OLIVE_AUTHOR_STOP_TOKENS: "1500000" }],
+    ["가장 큰 수", { limits: { runTokens: 999999999, stopTokens: 999999999 } }, { OLIVE_AUTHOR_STOP_TOKENS: "999999999" }],
+    ["git 안내만", { gitNotes: false }, { OLIVE_AUTHOR_GIT_NOTES: "off" }],
+    ["둘 다", { limits: { stopTokens: 1 }, gitNotes: false }, { OLIVE_AUTHOR_STOP_TOKENS: "1", OLIVE_AUTHOR_GIT_NOTES: "off" }],
+  ] as [string, unknown, Record<string, string>][]) {
+    const r = chart("profile", overlay, "reviewer");
+    const got = profiles(r.ok ? parseAll(r.out) : []);
+    const want = { ...without, "olive-author": { ...without["olive-author"], env: { ...plain, ...more } } };
+    if (!r.ok || !same(got, want)) bad.push(`${name}: 역할 프로필이 기대와 다르다: ${r.ok ? show(Object.fromEntries(Object.entries(got).map(([k, p]) => [k, p.env]))) : r.out.trim().slice(0, 400)}`);
+  }
+  for (const [name, overlay, match] of [
+    ["over-budget", { limits: { runTokens: 150000, stopTokens: 150001 } }, "author.limits.stopTokens (150001) must not exceed author.limits.runTokens (150000): a run could spend more than the ledger reserves for it. Lower cluster.olive.authorStopTokens, or raise author.limits.runTokens in the same change"],
+    ["stop-quoted", { limits: { stopTokens: "1000" } }, "/author/limits/stopTokens"],
+    ["stop-zero", { limits: { stopTokens: 0 } }, "/author/limits/stopTokens"],
+    ["stop-negative", { limits: { stopTokens: -1 } }, "/author/limits/stopTokens"],
+    ["stop-fraction", { limits: { stopTokens: 1000.5 } }, "/author/limits/stopTokens"],
+    ["stop-ten-digits", { limits: { stopTokens: 1000000000 } }, "/author/limits/stopTokens"],
+    ["notes-quoted", { gitNotes: "false" }, "/author/gitNotes"],
+  ] as [string, unknown, string][]) {
+    const r = chart(name, overlay);
+    if (r.ok || !r.out.includes(match)) bad.push(`${name}: 차트 렌더가 "${match}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 400)}`);
+  }
+  // 작성을 끈 차트는 두 값을 읽지 않는다. 예산보다 큰 값이 남아 있어도 작성을 끄는 PR이 막히지 않는다.
+  const [off, none] = [chart("off", { enabled: false, limits: { runTokens: 150000, stopTokens: 150001 }, gitNotes: false }), chart("none", { enabled: false })];
+  if (!off.ok || !none.ok || off.out !== none.out) bad.push(`작성을 끈 렌더가 두 값에 따라 달라진다: ${off.ok ? "문서가 다름" : off.out.trim().slice(0, 400)}`);
+
+  const full = (d: Doc) => JSON.stringify(sortKeys({ origin: d.origin, ns: d.ns ?? null, obj: d.obj }));
+  for (const c of clusterNames()) {
+    const root = (name: string, olive: Record<string, unknown>) => {
+      const f = join(dir, `root-${c}-${name}.json`);
+      writeFileSync(f, JSON.stringify({ cluster: { olive } }));
+      return helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, f]);
+    };
+    for (const [name, value, seen] of [
+      ["quoted", "1000", '"1000"'],
+      ["zero", 0, "0"],
+      ["negative", -1, "-1"],
+      ["fraction", 1000.5, "1000.5"],
+      ["ten-digits", 1000000000, "1000000000"],
+      ["bool", true, "true"],
+    ] as [string, unknown, string][]) {
+      const want = `cluster.olive.authorStopTokens(작성 실행 하나를 멈추는 토큰 수)는 빈 글이나 따옴표 없는 1~9자리 양의 정수다(지금 ${seen})`;
+      const v = root(name, { authorStopTokens: value });
+      if (v.ok || !v.out.includes(want)) bad.push(`${c} ${name}: root 렌더가 "${want}"로 멈추지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
+    }
+    // 예산을 모르는 root는 큰 수도 그대로 넘긴다. 예산과 견주는 것은 위에서 본 차트다.
+    const passed = root("passed", mergeValues(oliveAllOn(c), { authorStopTokens: 1500000 }));
+    const app = parseAll(passed.ok ? passed.out : "").find((d: any) => d?.kind === "Application" && d.metadata?.name === "olive");
+    const got = getPath(app, "spec.source.helm.valuesObject.author");
+    if (!same({ limits: got?.limits, gitNotes: got?.gitNotes }, { limits: { stopTokens: 1500000 }, gitNotes: false })) bad.push(`${c}: root가 넘긴 author의 두 값이 다르다: ${passed.ok ? show(got) : passed.out.trim().slice(0, 300)}`);
+
+    const all = oliveAllOn(c);
+    const [appDoc, session, profile, executor] = ["Application/olive", "Deployment/session", "ConfigMap/olive-role-profile", "Deployment/executor"];
+    let on: Doc[] | undefined;
+    for (const [name, over, wantEnv, wantChanged] of [
+      ["둘 다 켬", {}, { OLIVE_AUTHOR_STOP_TOKENS: "1", OLIVE_AUTHOR_GIT_NOTES: "off" }, []],
+      // 판을 올리지 않고 값만 바꾸면 작성 실행기만 다시 뜬다. 감독과 세션은 그대로다.
+      ["토큰 수만 비움", { authorStopTokens: "" }, { OLIVE_AUTHOR_GIT_NOTES: "off" }, [appDoc, profile, executor]],
+      ["git 안내만 되돌림", { authorGitNotes: true }, { OLIVE_AUTHOR_STOP_TOKENS: "1" }, [appDoc, profile, executor]],
+      ["둘 다 되돌림", { authorStopTokens: "", authorGitNotes: true }, {}, [appDoc, profile, executor]],
+      // "고쳐 줘"를 급히 끄는 PR이다. 두 값을 켠 채 두어도 서고, 세션만 다시 떠 도는 작성이 끊기지 않는다.
+      ["본체의 변경 도구를 급히 끔", { ...oliveOff("authorBodyTools"), authorChangeNotes: true }, { OLIVE_AUTHOR_STOP_TOKENS: "1", OLIVE_AUTHOR_GIT_NOTES: "off" }, [appDoc, session]],
+    ] as [string, Record<string, unknown>, Record<string, string>, string[]][]) {
+      const docs = checkedRender(base, c, mergeValues(all, over));
+      if (typeof docs === "string") {
+        bad.push(`${c} ${name}: 렌더가 걸렸다: ${docs}`);
+        continue;
+      }
+      on ??= docs;
+      const env = profiles(docs.filter((d) => sourceOf(d.origin).cluster === c).map((d) => d.obj))["olive-author"]?.env;
+      if (!same(env, { ...plain, ...wantEnv })) bad.push(`${c} ${name}: 작성 프로필의 env가 ${show(env)}다(기대 ${show({ ...plain, ...wantEnv })})`);
+      const was = new Set(on.map(full));
+      const changed = docs.filter((d) => !was.has(full(d)));
+      const names = changed.map((d) => `${d.obj.kind}/${d.obj.metadata?.name}`).sort();
+      const elsewhere = changed.filter((d) => [profile, executor].includes(`${d.obj.kind}/${d.obj.metadata?.name}`) && nsOf(d) !== "olive-author");
+      if (docs.length !== on.length || !same(names, [...wantChanged].sort()) || elsewhere.length > 0) bad.push(`${c} ${name}: 둘 다 켠 렌더와 다른 문서가 ${show(changed.map(id))}다(기대 ${show(wantChanged)}, 프로필과 실행기는 ns olive-author)`);
+    }
   }
   return bad;
 }
@@ -10721,6 +10915,8 @@ const SELF_TESTS: Record<string, (base: OliveInput, fixtures: Fixture[]) => stri
   knowledgeTests: (base) => knowledgeTests(base),
   rememberTests: (base) => rememberTests(base),
   forgetTests: (base) => forgetTests(base),
+  changeNotesTests: (base) => changeNotesTests(base),
+  authorStopTests: (base) => authorStopTests(base),
   oliveOffTests: () => oliveOffTests(),
   listedSessionTest,
   sessionOnlyClientTests,
@@ -10730,7 +10926,7 @@ const fixtureUnit = (control: string, file: string) => `${control} ${file}`;
 export const oliveFixtureUnits = (): string[] => [...Object.keys(SELF_TESTS), ...EXPECTED_CONTROLS.flatMap((c) => fixtureFiles().map((f) => fixtureUnit(c, f)))];
 
 // 일의 목록을 n묶음으로 나눈다. 시간은 이름 있는 시험의 어림(초)과 fixture 짝 하나의 어림이다. 틀리면 묶음의 끝나는 때만 어긋난다.
-const UNIT_SECONDS: Record<string, number> = { ...Object.fromEntries(PROD_STAGES.map(([s]) => [`workerExecutorTests(${s})`, 16])), frontDoorTests: 15, oliveOffTests: 12, frontDoorLinkTests: 8, authorTests: 7, testValueTests: 5, imageOverrideTests: 5, reviewerTests: 9, memoTests: 9, replyStartTests: 7, cardPathsTests: 7, knowledgeTests: 7, rememberTests: 9, forgetTests: 7, roleProfileTests: 4 };
+const UNIT_SECONDS: Record<string, number> = { ...Object.fromEntries(PROD_STAGES.map(([s]) => [`workerExecutorTests(${s})`, 16])), frontDoorTests: 15, oliveOffTests: 12, frontDoorLinkTests: 8, authorTests: 7, testValueTests: 5, imageOverrideTests: 5, reviewerTests: 9, memoTests: 9, replyStartTests: 7, cardPathsTests: 7, knowledgeTests: 7, rememberTests: 9, forgetTests: 7, changeNotesTests: 10, authorStopTests: 10, roleProfileTests: 4 };
 export const oliveFixtureParts = (n: number): string[][] => balance(oliveFixtureUnits(), n, (u) => UNIT_SECONDS[u] ?? (Object.hasOwn(SELF_TESTS, u) ? 2 : 0.1));
 
 // ran: 실제로 돈 일. covered: 음성 fixture가 돈 규칙. ms: 이름 있는 시험마다 걸린 시간.
