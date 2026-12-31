@@ -1,12 +1,14 @@
-// 이미지 digest를 바꾼 PR이 짝인 프로필 판(profileRevision)도 바꿨는지 기준 커밋과 견준다(단계 image revision).
-// 판을 그대로 두면 옛 이미지로 접수된 일을 새 이미지의 실행기가 같은 판으로 보고 받는다(platform/olive/values.yaml session·diagnosis 주석).
+// 이미지 digest나 프로필의 내용을 바꾼 PR이 짝인 프로필 판(profileRevision)도 바꿨는지 기준 커밋과 견준다(단계 image revision).
+// 판을 그대로 두면 옛 이미지나 옛 프로필로 접수된 일을 새 실행기가 같은 판으로 보고 받는다(platform/olive/values.yaml session·diagnosis 주석).
+// 이미지는 값에서, 프로필의 내용은 렌더된 것에서 견준다(warnProfiles).
 // 한 트리의 값만 봐서는 빠뜨린 것이 드러나지 않아, 이 검사는 다른 단계와 달리 git 기준 커밋이 있어야 돈다.
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Env, ROOT, type Violation, baseCommit, fakeGit, gitFiles, parseAll, readText, tempDir, treeAt, warnLine } from "./lib";
-import { helmTemplate, loadValues, mergeValues } from "./render";
+import { type Env, PROFILE_CONFIGMAP, PROFILE_KEY, ROOT, type Violation, baseCommit, fakeGit, gitFiles, parseAll, readText, tempDir, treeAt, warnLine } from "./lib";
+import { fillEmpty, helmTemplate, loadValues, mergeValues } from "./render";
 
-export const CHART_VALUES = "platform/olive/values.yaml";
+const CHART = "platform/olive";
+export const CHART_VALUES = `${CHART}/values.yaml`;
 export const ROOT_CHART = "platform/root";
 
 // 함께 바뀌어야 하는 차트 값의 짝. revision은 그 이미지가 실제로 쓰는 판이고, 그 값으로는 판이 정해지지 않으면 undefined다. reads는 revision이 읽는 칸이다.
@@ -75,20 +77,104 @@ function oliveValues(root: string): Map<string, Values> {
   return out;
 }
 
-// 기준 커밋(before)과 root의 작업 트리(after)의 값. 기준을 얻지 못한 것은 호출자가 위반으로 낸다.
-export function oliveValuesSince(root: string, env: Env): { ok: true; commit: string; before: Map<string, Values>; after: Map<string, Values> } | { ok: false; reason: string } {
+type Since = { commit: string; tree: string; before: Map<string, Values>; after: Map<string, Values> };
+// 기준 커밋(before)과 root의 작업 트리(after)의 값. tree는 기준 커밋의 두 차트를 꺼낸 폴더다. 기준을 얻지 못한 것은 호출자가 위반으로 낸다.
+export function oliveValuesSince(root: string, env: Env): ({ ok: true } & Since) | { ok: false; reason: string } {
   const base = baseCommit(root, env);
   if (!base.ok) return base;
+  let tree: string;
   let before: Map<string, Values>;
   try {
-    before = oliveValues(treeAt(root, base.commit, [ROOT_CHART, CHART_VALUES]));
+    tree = treeAt(root, base.commit, [ROOT_CHART, CHART]);
+    before = oliveValues(tree);
   } catch (e) {
     return { ok: false, reason: `${base.commit}의 값을 읽지 못했다: ${(e as Error).message}` };
   }
-  return { ok: true, commit: base.commit, before, after: oliveValues(root) };
+  return { ok: true, commit: base.commit, tree, before, after: oliveValues(root) };
 }
 
-// root의 작업 트리를 기준 커밋과 견준다. 기준을 얻지 못하면 통과가 아니라 위반이다. WARN_ONLY의 것은 돌려주지 않고 경고로 낸다.
+// 실행기 하나가 뜰 때 읽는 프로필. content의 칸은 판과 이미지를 뺀 나머지다. 이미지는 PAIRS가 본다.
+type Profile = { name: string; revision: string; content: Values; advice: string };
+
+// 렌더된 올리브 차트의 프로필. 키는 네임스페이스다. 칸의 이름을 여기 옮겨 적지 않는다. 프로필에 칸이 늘어도 따라간다.
+// ConfigMap의 이름과 키, env의 이름이 바뀌면 여기서 하나도 찾지 못한다. 진짜 차트를 렌더하는 fixture(on)의 경고가 사라져 드러난다.
+function profiles(rendered: string): Map<string, Profile> {
+  const out = new Map<string, Profile>();
+  for (const d of parseAll(rendered)) {
+    const ns = d?.metadata?.namespace;
+    // 실행기가 붙이는 ConfigMap만 본다. 같은 키를 가진 다른 ConfigMap을 받으면 그것이 진짜 프로필을 덮는다.
+    const json = d?.kind === "ConfigMap" && d.metadata?.name === PROFILE_CONFIGMAP ? d.data?.[PROFILE_KEY] : undefined;
+    if (json !== undefined) {
+      const { revision, ...content } = JSON.parse(json);
+      out.set(ns, {
+        name: `작업자 ${content.role}의 프로필`,
+        revision,
+        content,
+        advice: "옛 프로필로 접수된 시작의 재전송을 새 실행기가 받을 수 있다. 급히 값만 되돌리는 PR이 아니면 diagnosis.profileRevision도 올린다",
+      });
+    }
+    // 세션에는 프로필 파일이 없다. 세션이 도는 모양은 파드의 명령, 인자, env에 있다(본체 도구의 인자, init이 받는 판).
+    const spec = d?.kind === "Deployment" ? d.spec?.template?.spec : undefined;
+    const containers: any[] = [...(spec?.initContainers ?? []), ...(spec?.containers ?? [])];
+    const revision = containers.flatMap((c) => c.env ?? []).find((e) => e.name === "OLIVE_PROFILE_REVISION")?.value;
+    if (revision === undefined) continue;
+    // 정책 판은 실행기가 프로필 판과 따로 견주므로 그것만 바뀌면 프로필 판을 올릴 까닭이 없다.
+    const env = (c: any) => Object.fromEntries((c.env ?? []).filter((e: any) => !["OLIVE_PROFILE_REVISION", "OLIVE_POLICY_REVISION"].includes(e.name)).map((e: any) => [e.name, e.value ?? e.valueFrom]));
+    out.set(ns, {
+      name: "세션 파드",
+      revision,
+      content: Object.fromEntries(containers.map((c) => [c.name, { command: c.command, args: c.args, env: env(c) }])),
+      advice: "판만 보고는 떠 있는 세션이 바뀐 모양인지 알 수 없다. session.profileRevision도 올린다",
+    });
+  }
+  return out;
+}
+
+// 다른 칸의 자리. 목록은 통째로 한 칸이다.
+function changed(b: unknown, a: unknown, path = ""): string[] {
+  const isMap = (v: unknown): v is Values => typeof v === "object" && v !== null && !Array.isArray(v);
+  if (!isMap(b) || !isMap(a)) return Bun.deepEquals(b, a) ? [] : [path];
+  return [...new Set([...Object.keys(b), ...Object.keys(a)])].flatMap((k) => changed(b[k], a[k], path ? `${path}.${k}` : k));
+}
+
+// 프로필의 내용이 바뀌었는데 판이 그대로면 경고한다. 막지 않는 까닭은 프로필마다 다르다.
+//   작업자: 급하면 판을 두고 값만 되돌리는 길이 있다(docs/runbooks-public/olive-author.md 3.7절 "끄기"). 막으면 그 길이 막힌다.
+//   세션: 판을 빠뜨려도 옛 시작이 새 파드에서 돌지 않는다. 시작은 파드가 뜰 때마다 새로 뽑는 세대 표식에도 묶여 있고 실행기가 그것을 판보다 먼저 견준다
+//     (ukyi-app/olive src/session/start.ts marker_mismatch). 작업자의 시작에는 그 대조가 없다.
+// 한쪽에만 있는 프로필은 견줄 짝이 없다. 작업 트리를 렌더하지 못한 것은 통과가 아니라 위반이고, 기준보다 먼저 본다.
+// 기준 커밋의 차트만 렌더하지 못한 것은 경고다. 막으면 그것을 고치는 PR도 막힌다.
+function warnProfiles(root: string, { commit, tree, before, after }: Since): Violation[] {
+  const out: Violation[] = [];
+  const values = join(tempDir("olive-profiles"), "values.json");
+  const render = (from: string, v: Values) => {
+    writeFileSync(values, JSON.stringify(v));
+    return helmTemplate("olive", join(from, CHART), undefined, [values]);
+  };
+  for (const [where, a] of after) {
+    const b = before.get(where);
+    // 차트의 공용 값만으로는 렌더되지 않는다. 클러스터의 값이 그것을 품는다.
+    if (!b || where === CHART_VALUES) continue;
+    const now = render(root, a);
+    if (!now.ok) {
+      out.push({ rule: "image-revision", where, message: `작업 트리의 ${CHART}를 렌더하지 못해 프로필의 내용과 판을 대조하지 못했다: ${now.out.trim()}` });
+      continue;
+    }
+    const old = render(tree, b);
+    if (!old.ok) {
+      warnLine(where, 1, `기준 커밋(${commit.slice(0, 8)})의 ${CHART}를 렌더하지 못해 프로필의 내용과 판을 대조하지 못했다. 이 PR이 프로필의 내용을 바꾸면 판도 올렸는지 직접 본다: ${old.out.trim()}`);
+      continue;
+    }
+    const was = profiles(old.out);
+    for (const [ns, p] of profiles(now.out)) {
+      const q = was.get(ns);
+      const paths = q && q.revision === p.revision ? changed(q.content, p.content) : [];
+      if (paths.length > 0) warnLine(where, 1, `${p.name}(${ns})이 기준 ${commit.slice(0, 8)}과 다른데(${paths.join(", ")}) 판이 그대로 ${JSON.stringify(p.revision)}이다. ${p.advice}`);
+    }
+  }
+  return out;
+}
+
+// root의 작업 트리를 기준 커밋과 견준다. 기준을 얻지 못하면 통과가 아니라 위반이다. WARN_ONLY의 것과 프로필의 내용은 돌려주지 않고 경고로 낸다.
 export function checkImageRevisions(root: string = ROOT, env: Env = process.env): Violation[] {
   const base = oliveValuesSince(root, env);
   if (!base.ok) return [{ rule: "image-revision-base", where: "git", message: `견줄 기준 커밋을 얻지 못해 이미지와 판을 대조하지 못했다: ${base.reason}` }];
@@ -123,6 +209,7 @@ export function checkImageRevisions(root: string = ROOT, env: Env = process.env)
       out.push({ rule: "image-revision", where, message: `${what}. 같은 PR에서 판도 올린다${note}` });
     }
   }
+  out.push(...warnProfiles(root, base));
   if (root === ROOT) console.log(`기준 ${base.commit.slice(0, 8)}, 견준 값 ${[...after.keys()].filter((k) => before.has(k)).join(", ")}`);
   return out;
 }
@@ -133,10 +220,10 @@ type Layer = { chart?: Values; vm?: Values; prod?: Values; unlisted?: Values };
 // 시험 클러스터 값의 덮어쓰기를 비운 바탕. 진짜 값 파일이 채워 둔 동안에도 fixture는 적은 칸만으로 정해진다.
 const NO_OVERRIDE: Values = { cluster: { olive: { imageDigests: { olive: "", body: "", diagnosis: "" }, profileRevisions: { session: "", diagnosis: "" } } } };
 
-// fixture의 가짜 저장소.
-function fakeRepo(): { dir: string; git: (...args: string[]) => string; write: (l: Layer) => void } {
+// fixture의 가짜 저장소. real이 아니면 올리브 차트에 템플릿이 없어 프로필이 렌더되지 않는다. 진짜 차트의 렌더는 느려 프로필을 보는 fixture만 한다.
+function fakeRepo(real = false): { dir: string; git: (...args: string[]) => string; write: (l: Layer) => void } {
   const { dir, git } = fakeGit("image-revision-repo");
-  for (const f of [...gitFiles(`${ROOT_CHART}/`), CHART_VALUES]) {
+  for (const f of [...gitFiles(`${ROOT_CHART}/`), ...(real ? gitFiles(`${CHART}/`) : [`${CHART}/Chart.yaml`, CHART_VALUES])]) {
     mkdirSync(dirname(join(dir, f)), { recursive: true });
     cpSync(join(ROOT, f), join(dir, f));
   }
@@ -169,8 +256,8 @@ function observe(root: string, env: Env): { violations: Violation[]; warnings: s
 }
 
 // fixture(before를 커밋하고 after를 작업 트리에 둔 저장소)와 기준 커밋을 정하는 길의 시험.
-// off는 olive.ts의 oliveOff다. olive.ts가 이 파일을 읽으므로 여기서 가져오지 않고 받는다.
-export function checkImageRevisionFixtures(off: (...names: string[]) => Values): Violation[] {
+// off와 allOn은 olive.ts의 oliveOff와 oliveAllOn이고 fill은 renderFill의 올리브 차트 칸이다. olive.ts가 이 파일을 읽으므로 여기서 가져오지 않고 받는다.
+export function checkImageRevisionFixtures(off: (...names: string[]) => Values, allOn: (cluster: string) => Values, fill: Values): Violation[] {
   const out: Violation[] = [];
   const bad = (where: string, message: string) => out.push({ rule: "fixture", where, message });
   // want(위반)와 warn(경고)은 "위치: 메시지 일부"의 목록이다. 개수까지 같아야 한다(둘 다 비면 대조군).
@@ -187,21 +274,31 @@ export function checkImageRevisionFixtures(off: (...names: string[]) => Values):
   let controls = 0;
   for (const f of files) {
     const c = parseAll(readText(f))[0];
-    if (!Array.isArray(c?.want) || !Array.isArray(c.warn ?? []) || !c.before || !c.after) {
-      bad(f, "want(위반 목록), before, after가 필요하다. 경고가 나야 하면 warn(경고 목록)도 적는다");
+    if (!Array.isArray(c?.want) || !Array.isArray(c.warn ?? []) || !c.before || !(c.after || c.edit)) {
+      bad(f, "want(위반 목록), before, 그리고 after나 edit가 필요하다. 경고가 나야 하면 warn(경고 목록)도 적는다");
       continue;
     }
     if (c.want.length === 0 && !c.warn) controls++;
     // off: 클러스터 값 파일이 켠 올리브 값 가운데 before 아래에서 먼저 끌 것. 거기에 기대는 값도 함께 꺼진다.
     for (const [cluster, names] of Object.entries<string[]>(c.off ?? {})) c.before[cluster] = mergeValues({ cluster: { olive: off(...names) } }, c.before[cluster] ?? {});
-    const repo = fakeRepo();
+    // on: 진짜 차트로 렌더할 클러스터 하나. 값 파일의 지금 상태에 기대지 않게 before와 off 아래에서 스위치를 모두 켜고 빈 값을 채우며, 다른 클러스터의 올리브는 끈다.
+    if (c.on) for (const cluster of ["vm", "prod"]) c.before[cluster] = mergeValues({ cluster: { olive: cluster === c.on ? allOn(cluster) : off("enabled") } }, c.before[cluster] ?? {});
+    if (c.on) c.before.chart = fillEmpty([loadValues(readText(CHART_VALUES)), c.before.chart], c.before.chart, fill);
+    const repo = fakeRepo(c.on !== undefined);
     // root의 단언은 시험 클러스터 밖의 덮어쓰기를 렌더에서 먼저 멈춘다. 그 단언이 없어도 이 검사가 거절하는지 보는 fixture가 뺀다.
     if (c.withoutClusterCheck) rmSync(join(repo.dir, ROOT_CHART, "templates/cluster-check.yaml"));
     repo.write(c.before);
     repo.git("add", "-A");
     repo.git("commit", "-q", "-m", "before");
     repo.git("update-ref", "refs/remotes/origin/main", "HEAD");
-    repo.write(mergeValues(c.before, c.after) as Layer);
+    repo.write(mergeValues(c.before, c.after ?? {}) as Layer);
+    // edit: 값이 아니라 차트의 글을 바꾸는 PR. old가 한 번만 나와야 한다.
+    if (c.edit) {
+      const path = join(repo.dir, c.edit.file);
+      const parts = readFileSync(path, "utf8").split(c.edit.old);
+      if (parts.length !== 2) bad(f, `${c.edit.file}에 edit.old가 ${parts.length - 1}번 나온다. 한 번 나오는 글로 고친다`);
+      writeFileSync(path, parts.join(c.edit.new));
+    }
     expect(f, repo.dir, LOCAL, c.want, c.warn);
   }
   if (controls === 0 || controls === files.length) bad(FIXTURES, `대조군(want: [])과 음성 fixture가 모두 있어야 한다(파일 ${files.length}, 대조군 ${controls})`);

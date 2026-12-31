@@ -1,0 +1,16 @@
+# 작업 트리의 차트가 렌더를 거절하는 PR(본체의 저장 안내만 남기고 지식 글 찾기를 끔). 견주지 못한 것은 통과가 아니다.
+on: prod
+withoutClusterCheck: true
+want:
+  - 'platform/root/values-prod.yaml: 작업 트리의 platform/olive를 렌더하지 못해 프로필의 내용과 판을 대조하지 못했다'
+before:
+  chart:
+    session:
+      profileRevision: session-a
+    diagnosis:
+      profileRevision: diagnosis-a
+after:
+  prod:
+    cluster:
+      olive:
+        knowledgeBodyTools: false
