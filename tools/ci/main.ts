@@ -21,6 +21,7 @@ import { checkHandSecrets } from "./hand-secrets";
 import { IMAGE_COPY_RULES, checkImageCopies, repoImageCopyFiles } from "./image-copies";
 import { checkImageRevisionFixtures, checkImageRevisions } from "./image-revision";
 import { checkOliveMap, checkOliveMapFixtures } from "./olive-map";
+import { checkOliveModels, checkOliveModelsCases } from "./olive-models";
 import { checkModelHostValues, checkModelRelay, checkModelRelayFixtures } from "./model-relay";
 import { type Doc, type Violation, ARGOCD_SOURCE_OVERRIDE, ROOT, endGroup, errorLine, fmt, gitFiles, group, parseAll, readText, run, tempDir, toolVersion, warnLine } from "./lib";
 import { type OliveFixturePart, checkOliveFixtures, checkOliveFixtureMerge, checkOliveIsolation, checkOliveTargets, frontDoorLive, mergeOliveFixtures, oliveAllOn, oliveFixtureParts, oliveInput, oliveOff, renderFill, renderFrontDoorText, renderedValueFiles } from "./olive";
@@ -893,6 +894,16 @@ const steps: Step[] = [
     // tools/ci/fixtures/image-revision/*.yaml의 before를 커밋하고 after를 작업 트리에 둔 가짜 저장소로 위 검사를 돌린다.
     // 기준 커밋을 정하는 길(Actions의 얕은 checkout, 로컬)과 기준을 얻지 못한 경우도 본다.
     run: () => checkImageRevisionFixtures(oliveOff),
+  },
+  {
+    name: "olive models",
+    // 작성·리뷰 이미지가 부르는 모델이 그 역할의 중계가 받는 모델(relay.model)과 같은지 이미지의 소스를 받아 견준다(tools/ci/olive-models.ts).
+    // 이미지나 그 값을 바꾼 실행에서만 받고, 받지 못하면 실패다. 기준 커밋을 얻는 길은 image revision과 같다.
+    run: () => checkOliveModels(),
+  },
+  {
+    name: "olive models fixtures",
+    run: checkOliveModelsCases,
   },
   {
     name: "app path",
