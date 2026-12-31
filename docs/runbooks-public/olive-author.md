@@ -317,7 +317,7 @@ logs="$(kubectl -n olive-control logs deploy/supervisor -c supervisor)"; grep -w
 
 **켤 때는 본체가 먼저, 끌 때는 감독이 먼저다.** `authorBodyTools` 가 켜진 채 감독만 켜면 본체가 설명을 받고도 받지 못했다고 답하므로 렌더가 멈춘다. 두 값이 모두 켜지면 통과한 변경의 답에 바뀐 파일의 이름과 작성 모델이 쓴 설명이 들어간다. **켜는 것은 관리자가 따로 정한다.**
 
-**켜기:** 한 번에 하나씩, 반영을 보고 다음으로 간다.
+**켜기:** 한 번에 하나씩, 반영을 보고 다음으로 간다. **도는 작성이 없고 이 이미지로 이미 떠 있으면 2번과 3번을 한 PR에서 켜도 된다.** 감독과 세션이 한 번만 함께 다시 뜬다. 어긋나는 동안 끝난 변경만 "무엇을 고쳤는지 받지 못했다"고 답할 수 있다. 어느 쪽이 잘못됐는지는 본체의 종료 코드(81)와 감독의 `change_notes` 줄로 가른다.
 
 1. **이미지:** 떠 있는 본체와 감독이 이 기능을 아는 판이다. 그 커밋의 olive `src/body/config.ts` 가 인자 `change-notes` 를, `src/main/supervisor.ts` 가 `OLIVE_CHANGE_NOTES` 를 읽는지 본다. 렌더와 CI는 이것을 보지 않는다.
 2. **본체 [PR]:** `cluster.olive.authorChangeNotesBody: true` 와 새 세션 판(2.4와 같다). `authorBodyTools` 가 꺼져 있으면 렌더가 멈춘다. 2.4의 두 명령에서 배포가 끝나고 본체 `command` 의 맨 끝이 `change-notes` 인 것을 본다.

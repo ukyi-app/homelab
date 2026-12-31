@@ -6444,7 +6444,7 @@ function reviewerTests(base: OliveInput): string[] {
     const label = `${c}에서 리뷰 실행기를 켠 root 렌더`;
     for (const [name, over, match] of [
       ["text", { author: true, reviewer: "false" }, "cluster.olive.reviewer는 true 또는 false다"],
-      ["no-author", { author: false, authorBodyTools: false, reviewer: true }, "cluster.olive.reviewer는 cluster.olive.author가 true일 때만 켠다"],
+      ["no-author", { ...oliveOff("author"), reviewer: true }, "cluster.olive.reviewer는 cluster.olive.author가 true일 때만 켠다"],
     ] as const) {
       const f = join(dir, `root-${c}-${name}.json`);
       const need = name === "text" ? { enabled: true, pki: { enabled: true }, workerExecutors: ["diagnosis"], observationRelay: true, diagnosis: true, test: { jobs: false } } : {};
@@ -6488,7 +6488,7 @@ function reviewSwitchTests(base: OliveInput, targets: Target[], c: string, fill:
     ["text-tokens", { ...self, reviewerRunTokens: "100000" }, "cluster.olive.reviewerAssign를 켜려면 reviewerRunTokens"],
     ["short-tokens", { ...self, reviewerRunTokens: 99999 }, "cluster.olive.reviewerRunTokens는 100000 이상이다"],
     ["body-no-assign", { reviewerBodyTools: true }, "cluster.olive.reviewerBodyTools는 cluster.olive.reviewerAssign·authorBodyTools·frontDoor가 모두 true일 때만 켠다(지금 false, true, true)"],
-    ["body-no-author-tools", { ...self, authorBodyTools: false, reviewerBodyTools: true }, "authorBodyTools·frontDoor가 모두 true일 때만 켠다(지금 true, false, true)"],
+    ["body-no-author-tools", { ...self, ...oliveOff("authorBodyTools"), reviewerBodyTools: true }, "authorBodyTools·frontDoor가 모두 true일 때만 켠다(지금 true, false, true)"],
     ["body-no-front-door", { ...self, ...noFrontDoor, reviewerBodyTools: true }, "authorBodyTools·frontDoor가 모두 true일 때만 켠다(지금 true, true, false)"],
     ["pulls-no-reviewer", { ...pulls, reviewer: false }, "cluster.olive.pullReview는 cluster.olive.reviewer가 true일 때만 켠다"],
     ["pulls-assign-no-pulls", { ...pulls, pullReview: false }, "cluster.olive.pullReviewAssign는 cluster.olive.pullReview가 true일 때만 켠다"],
@@ -6816,7 +6816,7 @@ function readerTests(base: OliveInput): string[] {
     // 계정 바꾸기는 끈다. 값 파일이 켜 두고 읽기의 차례를 비웠으면 읽기를 배정하는 렌더가 멈춘다.
     const olive = { workerExecutors: ["diagnosis", "reader"], sessionEgress: true, session: true, reader: true, readerAssign: true, readerRunTokens: 1500000, accountSwitching: false };
     for (const [name, over, match] of [
-      ["no-diagnosis", { author: false, authorBodyTools: false, reviewer: false, diagnosis: false }, "cluster.olive.reader는 cluster.olive.diagnosis와 pki.enabled가 true일 때만 켠다"],
+      ["no-diagnosis", { ...oliveOff("author"), diagnosis: false }, "cluster.olive.reader는 cluster.olive.diagnosis와 pki.enabled가 true일 때만 켠다"],
       ["no-executor", { workerExecutors: ["diagnosis"] }, "cluster.olive.reader는 workerExecutors에 reader가 있을 때만 켠다"],
       ["no-tokens", { readerRunTokens: "" }, "cluster.olive.readerAssign를 켜려면 readerRunTokens"],
       ["text-tokens", { readerRunTokens: "200000" }, "cluster.olive.readerAssign를 켜려면 readerRunTokens"],
