@@ -89,6 +89,17 @@
         "credentialEnv": { "type": "string", "pattern": "^([A-Z_][A-Z0-9_]{0,63})?$" }
       }
     },
+    "runLimit": { "anyOf": [{ "type": "integer", "minimum": 1, "maximum": 999999999 }, { "const": "" }] },
+    "runLimits": {
+      "$comment": "빈 칸은 정하지 않았다는 뜻이다. 켠 렌더에서는 멈춘다(templates/_helpers.tpl olive.reviewer.supervisorEnv·olive.reader.supervisorEnv).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["assignDeadlineMs", "runTokens"],
+      "properties": {
+        "assignDeadlineMs": { "$ref": "#/definitions/runLimit" },
+        "runTokens": { "$ref": "#/definitions/runLimit" }
+      }
+    },
     "namespace": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" },
     "publicKeyPem": {
       "type": "string",
@@ -569,21 +580,23 @@
     "author": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "bodyTools", "cardPaths", "changeNotesBody", "changeNotes", "image", "profileRevision", "limits", "fetch", "egress", "relay"],
+      "required": ["enabled", "bodyTools", "cardPaths", "changeNotesBody", "changeNotes", "gitNotes", "image", "profileRevision", "limits", "fetch", "egress", "relay"],
       "properties": {
         "enabled": { "type": "boolean" },
         "bodyTools": { "type": "boolean" },
         "cardPaths": { "type": "boolean" },
         "changeNotesBody": { "type": "boolean" },
         "changeNotes": { "type": "boolean" },
+        "gitNotes": { "type": "boolean" },
         "limits": {
-          "$comment": "빈 칸은 정하지 않았다는 뜻이다. 켠 렌더에서는 멈춘다(templates/_helpers.tpl olive.author.supervisorEnv).",
+          "$comment": "assignDeadlineMs와 runTokens의 빈 칸은 정하지 않았다는 뜻이고 켠 렌더가 멈춘다(templates/_helpers.tpl olive.author.supervisorEnv). stopTokens의 빈 칸은 토큰 수로 멈추지 않는다는 뜻이다. stopTokens는 runTokens보다 클 수 없어 위 끝이 같다.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["assignDeadlineMs", "runTokens"],
+          "required": ["assignDeadlineMs", "runTokens", "stopTokens"],
           "properties": {
-            "assignDeadlineMs": { "anyOf": [{ "type": "integer", "minimum": 1, "maximum": 999999999 }, { "const": "" }] },
-            "runTokens": { "anyOf": [{ "type": "integer", "minimum": 1, "maximum": 999999999 }, { "const": "" }] }
+            "assignDeadlineMs": { "$ref": "#/definitions/runLimit" },
+            "runTokens": { "$ref": "#/definitions/runLimit" },
+            "stopTokens": { "$ref": "#/definitions/runLimit" }
           }
         },
         "image": {
@@ -628,7 +641,7 @@
         "enabled": { "type": "boolean" },
         "assign": { "type": "boolean" },
         "bodyTools": { "type": "boolean" },
-        "limits": { "$ref": "#/properties/author/properties/limits" },
+        "limits": { "$ref": "#/definitions/runLimits" },
         "pulls": {
           "type": "object",
           "additionalProperties": false,
@@ -637,7 +650,7 @@
             "enabled": { "type": "boolean" },
             "assign": { "type": "boolean" },
             "bodyTools": { "type": "boolean" },
-            "limits": { "$ref": "#/properties/author/properties/limits" }
+            "limits": { "$ref": "#/definitions/runLimits" }
           }
         },
         "image": {
@@ -671,7 +684,7 @@
           }
         },
         "profileRevision": { "$ref": "#/properties/author/properties/profileRevision" },
-        "limits": { "$ref": "#/properties/author/properties/limits" },
+        "limits": { "$ref": "#/definitions/runLimits" },
         "fetch": { "$ref": "#/properties/author/properties/fetch" },
         "egress": { "$ref": "#/properties/author/properties/egress" },
         "relay": { "$ref": "#/properties/author/properties/relay" }

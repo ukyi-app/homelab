@@ -213,6 +213,10 @@ cluster:
   # authorChangeNotes: 감독이 그 이름과 설명을 본체의 답에 싣는다(같은 파일 author.changeNotes). authorBodyTools가 true이면 authorChangeNotesBody도 true일 때만 켠다. 따옴표 없는 true·false만 받는다.
   #   authorBodyTools를 급히 끌 때는 이 값을 그대로 둔다. 바꾸면 감독이 다시 떠 도는 작업이 끊긴다.
   #   켤 때는 authorChangeNotesBody가, 끌 때는 이 값이 먼저다. 켜는 것은 관리자가 정한다. 차례는 docs/runbooks-public/olive-author.md 3.6절이다.
+  # authorStopTokens: 작성 실행 하나를 멈추는 토큰 수(같은 파일 author.limits.stopTokens). 관리자가 정한다. 빈 글이면 토큰 수로 멈추지 않는다. 따옴표 없는 양의 정수만 받고,
+  #   author.limits.runTokens보다 크면 olive 렌더가 멈춘다.
+  # authorGitNotes: false면 Claude Code의 git 안내와 커밋 표시 안내를 작성 모델에게 주지 않는다(같은 파일 author.gitNotes). 따옴표 없는 true·false만 받는다.
+  #   함정: 두 값 모두 바꾸면 작성 실행기가 다시 뜨고, 이 값을 모르는 작성 이미지는 말없이 지나친다. 차례와 판은 docs/runbooks-public/olive-author.md 3.7절이다.
   # reviewer: 자체 리뷰 실행기(platform/olive/values.yaml reviewer). author가 true일 때만 켠다. 따옴표 없는 true·false만 받는다(templates/cluster-check.yaml).
   #   이미지 digest가 비거나 리뷰의 모델이 작성과 같으면 olive 렌더가 멈춘다. 켜기 전 조건과 차례는 docs/runbooks-public/olive-author.md에 있다.
   # reviewerAssign: 감독이 자체 리뷰를 받아 배정한다(platform/olive/values.yaml reviewer.assign). reviewer가 true일 때만 켠다.
@@ -327,6 +331,8 @@ cluster:
     authorCardPaths: false
     authorChangeNotesBody: false
     authorChangeNotes: false
+    authorStopTokens: ""
+    authorGitNotes: true
     reviewer: true
     reviewerAssign: false
     reviewerRunTokens: ""
