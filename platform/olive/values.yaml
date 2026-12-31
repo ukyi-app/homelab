@@ -799,7 +799,7 @@ author:
     clusterIP: 10.43.0.37
     port: 8083
     account: claude-olive
-    model: claude-opus-5-5
+    model: claude-opus-5-6
 
 # 리뷰 실행기(targets.yaml의 reviewer, 역할 pr_review, ns olive-reviewer). 작성이 만든 변경 묶음(자체 리뷰)과 공개 PR(pulls)을 작성과 다른 Claude 모델이 도구 없이 한 번
 # 본다. 켜면 그 실행기와 모델 중계(ns olive-reviewer-relay)가 렌더되고 작성 출구 프록시의 두 문이 이 실행기에도 열린다. 끄면 셋 다 없다.

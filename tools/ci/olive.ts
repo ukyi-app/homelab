@@ -5691,7 +5691,7 @@ const AUTHOR_EGRESS_IP = "10.43.0.36";
 const AUTHOR_EGRESS_LABELS = { "app.kubernetes.io/name": "olive", "app.kubernetes.io/component": "author-egress" };
 // model은 역할 프로그램이 부르는 모델이다(ukyi-app/olive src/author/model.ts AUTHOR_MODEL). 중계의 허용 목록이 다르면 모든 실행이 403이다.
 // 여기는 렌더가 이 글자와 같은지만 본다. 이미지가 부르는 모델과 같은지는 ci 단계 olive models가 이미지를 바꾼 실행에서 본다.
-const AUTHOR_RELAY: ModelRelay = { id: "author", ns: AUTHOR_RELAY_NS, name: AUTHOR_RELAY_NAME, ip: "10.43.0.37", store: "infisical-olive-author-relay", secret: "author-relay-credential", key: "CLAUDE_CODE_OAUTH_TOKEN", lane: "task", model: "claude-opus-5-5" };
+const AUTHOR_RELAY: ModelRelay = { id: "author", ns: AUTHOR_RELAY_NS, name: AUTHOR_RELAY_NAME, ip: "10.43.0.37", store: "infisical-olive-author-relay", secret: "author-relay-credential", key: "CLAUDE_CODE_OAUTH_TOKEN", lane: "task", model: "claude-opus-5-6" };
 // 이 판의 내장 샌드박스가 대리의 필터와 노드 프로필 안에서 도는 것을 쟀다. 다시 잰 뒤에만 고친다.
 const AUTHOR_SEAL_MEASURED = "2.1.358";
 const AUTHOR_PROFILE = {
@@ -5866,7 +5866,7 @@ function authorTests(base: OliveInput): string[] {
     ["중계를 다른 ns에 엶", (i) => { pick(i, "NetworkPolicy", "olive-author-relay", "author-relay").spec.ingress[0].from.push({ namespaceSelector: {} }); }, "중계 문서가 표와 다르다: ingress"],
     ["중계에 API 키도 옮김", (i) => { pick(i, "ExternalSecret", "olive-author-relay", "author-relay-credential").spec.data.push({ secretKey: "ANTHROPIC_API_KEY", remoteRef: { key: "ANTHROPIC_API_KEY" } }); }, "중계 문서가 표와 다르다: data"],
     ["중계 store를 실행기 ns에도 엶", (i) => { pick(i, "ClusterSecretStore", "", "infisical-olive-author-relay").spec.conditions[0].namespaces.push("olive-author"); }, "중계 store"],
-    ["중계가 다른 모델도 받음", (i) => { relay(i).containers[0].env[2].value = "claude-opus-5-5,claude-haiku-5-5"; }, "중계 문서가 표와 다르다: template"],
+    ["중계가 다른 모델도 받음", (i) => { relay(i).containers[0].env[2].value = `${AUTHOR_RELAY.model},claude-haiku-5-5`; }, "중계 문서가 표와 다르다: template"],
     ["중계 ns에 문서를 더함", (i) => { i.charts[OLIVE_CHART].push({ origin: CI_AUTHOR, obj: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: "x", namespace: "olive-author-relay" } } }); }, "표의 문서만 둔다"],
     ["중계 주소가 방화벽과 다름", (i) => { pick(i, "Service", "olive-author-relay", "author-relay").spec.clusterIP = "10.43.0.99"; }, "10.43.0.99"],
     ["프로필에 NO_PROXY", (i) => profile(i, (p) => { p.env.NO_PROXY = "10.43.0.37"; }), "작성 프로필의 env"],
@@ -6326,7 +6326,7 @@ function reviewerTests(base: OliveInput): string[] {
     ["작성의 중계가 리뷰 ns에도 열림", (i) => { pick(i, "NetworkPolicy", "olive-author-relay", "author-relay").spec.ingress[0].from.push(peer("olive-reviewer", {})); }, ["중계 문서가 표와 다르다: ingress"]],
     ["리뷰 중계에 Codex 토큰", (i) => { pick(i, "ExternalSecret", "olive-reviewer-relay", "reviewer-relay-credential").spec.data[0].remoteRef.key = "CODEX_ACCESS_TOKEN"; }, ["중계 문서가 표와 다르다: data"]],
     ["리뷰 중계가 Codex의 레인", (i) => { pick(i, "Deployment", "olive-reviewer-relay", "reviewer-relay").spec.template.spec.containers[0].env[0].value = "review"; }, ["중계 문서가 표와 다르다: template"]],
-    ["리뷰 중계가 작성의 모델도 받음", (i) => { pick(i, "Deployment", "olive-reviewer-relay", "reviewer-relay").spec.template.spec.containers[0].env[2].value += ",claude-opus-5-5"; }, ["중계 문서가 표와 다르다: template"]],
+    ["리뷰 중계가 작성의 모델도 받음", (i) => { pick(i, "Deployment", "olive-reviewer-relay", "reviewer-relay").spec.template.spec.containers[0].env[2].value += `,${AUTHOR_RELAY.model}`; }, ["중계 문서가 표와 다르다: template"]],
     ["프로필에 NO_PROXY", (i) => profile(i, (p) => { p.env.NO_PROXY = "10.43.0.38"; }), ["리뷰 프로필의 env"]],
     ["프로필이 묶음을 받지 않음", (i) => profile(i, (p) => { delete p.inputFile; }), ["리뷰 프로필의 inputFile"]],
     ["PR 리뷰를 켰는데 프로필은 묶음만 받음", (i) => profile(i, (p) => { p.inputFile = "bundle"; }), ['리뷰 프로필의 inputFile("bundle")가 표의 "bundle_or_pull_request"']],
