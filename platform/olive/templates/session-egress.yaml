@@ -101,7 +101,6 @@ spec:
               cpu: 10m
               memory: 32Mi
             limits:
-              # Envoy는 뜰 때 이 한도를 읽어 작업 스레드 수를 정한다. 1 CPU 아래면 하나다.
               cpu: 200m
               memory: 128Mi
       volumes:

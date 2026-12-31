@@ -588,6 +588,12 @@ const memBytes = (q: unknown): number => {
   const unit: Record<string, number> = { "": 1, Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4, k: 1e3, M: 1e6, G: 1e9, T: 1e12 };
   return m ? Number(m[1]) * unit[m[2] ?? ""] : NaN;
 };
+// 쿠버네티스가 받는 양수 수량인지. 문법은 k8s.io/apimachinery pkg/api/resource/quantity.go의 머리 주석이다(.5, 1., 5e-1, 0.25Gi도 받는다).
+// 크기를 셈하지 않는다. 합산은 위 둘이 한다.
+const isPositiveQuantity = (q: unknown): boolean => {
+  const m = String(q ?? "").match(/^\+?([0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[KMGTPE]i|[mkMGTPE]|[eE][+-]?[0-9]+)?$/);
+  return m !== null && /[1-9]/.test(m[1]);
+};
 // 이름이 같은 env 항목들과, 그것이 값 항목 하나일 때의 값.
 const envOf = (c: any, name: string): any[] => (c?.env ?? []).filter((x: any) => x?.name === name);
 const plainOne = (list: any[]): string | undefined => (list.length === 1 && list[0].valueFrom === undefined && isString(list[0].value) ? list[0].value : undefined);
@@ -1304,14 +1310,15 @@ function checkIgnoreDifferences(targets: Target[], deployed: Record<string, Doc[
 
 // olive targets 단계. 규칙 검사에 더해 값 파일의 복구 스위치가 올리브 Application까지 전달됐는지 본다.
 // 배선 검사는 저장소의 값 파일을 읽으므로 fixture·합성 사례가 쓰는 oliveChecks(allChecks)에는 넣지 않는다.
-export function checkOliveTargets(input: OliveInput): Violation[] {
-  return [...oliveChecks(input), ...checkKeySwitchWiring(input.keySwitch, restoreOffClusters()), ...checkClusterEnable(input.deployed[REAL] ?? [], targetList(input.targets), clusterNames()), ...checkAccountRevision(input.deployed[REAL] ?? [], clusterNames()), ...checkOlivePki(input), ...checkTestValueFiles(), ...checkFrontDoorDefault(), ...checkFrontDoorRoot(), ...checkStartSkips(targetList(input.targets), input.deployed), ...checkContainerLimits(input)];
+// frontDoorRoot: 입력과 상관없이 클러스터 이름마다 root를 렌더하는 느린 검사다. 진입점의 배선만 보는 자기 시험이 이것을 뺀다.
+export function checkOliveTargets(input: OliveInput, frontDoorRoot: () => Violation[] = checkFrontDoorRoot): Violation[] {
+  return [...oliveChecks(input), ...checkKeySwitchWiring(input.keySwitch, restoreOffClusters()), ...checkClusterEnable(input.deployed[REAL] ?? [], targetList(input.targets), clusterNames()), ...checkAccountRevision(input.deployed[REAL] ?? [], clusterNames()), ...checkOlivePki(input), ...checkTestValueFiles(), ...checkFrontDoorDefault(), ...frontDoorRoot(), ...checkStartSkips(targetList(input.targets), input.deployed), ...checkContainerLimits(input)];
 }
 
 // 파드별 CPU·메모리 한도(D-57). 실행 대상의 네임스페이스에서는 olive-limits가 한도 없는 파드를 거절하지만, 그 밖의 네임스페이스(출구 프록시, 중계)에는
 // 그 ResourceQuota가 없어 빠져도 파드가 그대로 뜬다. 그래서 올리브 차트가 낸 모든 파드의 모든 컨테이너(init 포함)를 렌더에서 본다. 값의 크기는 보지 않는다.
 // ci/*.yaml 렌더도 보므로 어느 클러스터도 켜지 않은 기능의 파드도 든다. 다른 차트의 파드는 보지 않는다.
-// 0은 쿠버네티스가 한도 없음으로 읽어 빠진 것과 같다.
+// 0도 거절한다. 이 검사는 양수 한도를 요구하고, 요청량이 양수면 0 한도는 API 검증에서도 걸린다.
 // oliveChecks(fixture가 도는 검사)에는 넣지 않는다. 다른 규칙을 깨려고 더한 fixture의 파드에는 한도가 없어 규칙마다 두 위반이 난다.
 const CONTAINER_LIMITS_RULE = "olive-container-limits";
 function checkContainerLimits(input: Pick<OliveInput, "charts" | "deployed">): Violation[] {
@@ -1323,7 +1330,7 @@ function checkContainerLimits(input: Pick<OliveInput, "charts" | "deployed">): V
     for (const c of [...(spec.initContainers ?? []), ...(spec.containers ?? [])]) {
       seen++;
       const limits = c?.resources?.limits;
-      const missing = [...(cpuMilli(limits?.cpu) > 0 ? [] : ["cpu"]), ...(memBytes(limits?.memory) > 0 ? [] : ["memory"])];
+      const missing = [...(isPositiveQuantity(limits?.cpu) ? [] : ["cpu"]), ...(isPositiveQuantity(limits?.memory) ? [] : ["memory"])];
       if (missing.length > 0) out.push({ rule: CONTAINER_LIMITS_RULE, where: `${idInNs(d)} container ${c?.name}`, message: `limits.${missing.join("·limits.")}가 없거나 0이거나 읽을 수 없다(지금 ${show(limits)}). 올리브의 CPU·메모리는 파드별 한도로 강제한다(D-57)` });
     }
   }
@@ -10124,6 +10131,11 @@ function containerLimitsTests(base: OliveInput): string[] {
     ["실제 값 렌더의 init 한도가 통째로 빠짐", (i) => i.deployed[FORCED], [forced, "Deployment", "olive-control", "supervisor", "result-dir"], undefined, "limits.cpu·limits.memory가"],
     ["memory 빠짐", ci, [CI_ENABLED, "Deployment", "olive-egress", "egress-proxy", "envoy"], { cpu: "200m" }, "limits.memory가"],
     ["cpu가 0", ci, [CI_ENABLED, "Deployment", "olive-egress", "egress-proxy", "envoy"], { cpu: "0", memory: "128Mi" }, "limits.cpu가"],
+    ["cpu가 음수", ci, [CI_ENABLED, "Deployment", "olive-egress", "egress-proxy", "envoy"], { cpu: "-1", memory: "128Mi" }, "limits.cpu가"],
+    ["memory가 단위 붙은 0", ci, [CI_ENABLED, "Deployment", "olive-egress", "egress-proxy", "envoy"], { cpu: "200m", memory: "0.0Gi" }, "limits.memory가"],
+    ["memory의 모르는 단위", ci, [CI_ENABLED, "Deployment", "olive-egress", "egress-proxy", "envoy"], { cpu: "200m", memory: "128MB" }, "limits.memory가"],
+    ["정수부 없는 cpu와 소수 memory", ci, [CI_ENABLED, "Deployment", "olive-egress", "egress-proxy", "envoy"], { cpu: ".5", memory: "0.25Gi" }, undefined],
+    ["지수 cpu와 부호 붙은 memory", ci, [CI_ENABLED, "Deployment", "olive-egress", "egress-proxy", "envoy"], { cpu: "5e-1", memory: "+1.Gi" }, undefined],
     ["다른 차트의 파드", (i) => i.deployed[FORCED], [`sandbox[${cluster}]:${SANDBOX_CHART}`, "Deployment", SANDBOX_PROXY_NS, SANDBOX_PROXY_NAME, "envoy"], undefined, undefined],
   ];
   const clean = checkContainerLimits(base);
@@ -10140,6 +10152,11 @@ function containerLimitsTests(base: OliveInput): string[] {
     const ok = match === undefined ? got.length === 0 : got.length === 1 && got[0].rule === CONTAINER_LIMITS_RULE && got[0].where === where && got[0].message.startsWith(match);
     if (!ok) bad.push(`${name}: 기대 ${match === undefined ? "위반 없음" : `${where}의 "${match}" 하나`}, 실제 ${JSON.stringify(got.map(fmt))}`);
   }
+  // 단계가 부르는 진입점이 이 검사를 부르는지. 이 대조 입력은 진입점의 다른 규칙에 걸릴 수 있어 이 규칙의 위반만 본다.
+  const wired = structuredClone(base);
+  setLimits(ci(wired), [CI_ENABLED, "Deployment", "olive-egress", "egress-proxy", "envoy"], { memory: "128Mi" });
+  const hits = checkOliveTargets(wired, () => []).filter((v) => v.rule === CONTAINER_LIMITS_RULE);
+  if (hits.length !== 1 || hits[0].where !== `${CI_ENABLED} Deployment/olive-egress/egress-proxy container envoy`) bad.push(`checkOliveTargets로 본 출구 프록시의 cpu 빠짐: 기대 위반 하나, 실제 ${JSON.stringify(hits.map(fmt))}`);
   const none = checkContainerLimits({ charts: {}, deployed: {} });
   if (none.length !== 1 || none[0].message !== "검사한 컨테이너가 0개다") bad.push(`문서가 없는 입력이 지나갔다: ${JSON.stringify(none.map(fmt))}`);
   return bad;
