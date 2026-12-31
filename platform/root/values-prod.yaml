@@ -325,8 +325,8 @@ cluster:
     author: true
     authorBodyTools: true
     authorCardPaths: false
-    authorChangeNotesBody: true
-    authorChangeNotes: true
+    authorChangeNotesBody: false
+    authorChangeNotes: false
     reviewer: true
     reviewerAssign: false
     reviewerRunTokens: ""
