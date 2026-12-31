@@ -1,0 +1,15 @@
+# 값은 그대로 두고 차트의 템플릿에서 리뷰 프로필의 인자만 바꾼 PR.
+on: prod
+want: []
+warn:
+  - 'platform/root/values-prod.yaml: 작업자 pr_review의 프로필(olive-reviewer)이 기준'
+before:
+  chart:
+    session:
+      profileRevision: session-a
+    diagnosis:
+      profileRevision: diagnosis-a
+edit:
+  file: platform/olive/templates/_helpers.tpl
+  old: '"/tmp/review"'
+  new: '"/tmp/review-b"'

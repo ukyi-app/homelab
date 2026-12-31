@@ -1,0 +1,21 @@
+# 대조군: 본체와 작성의 이미지와 두 판을 함께 바꾼다.
+on: prod
+want: []
+before:
+  chart:
+    session:
+      profileRevision: session-a
+    diagnosis:
+      profileRevision: diagnosis-a
+after:
+  chart:
+    session:
+      profileRevision: session-b
+      body:
+        image:
+          digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
+    diagnosis:
+      profileRevision: diagnosis-b
+    author:
+      image:
+        digest: sha256:2222222222222222222222222222222222222222222222222222222222222222

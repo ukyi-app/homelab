@@ -1,0 +1,16 @@
+# 본체 이미지만 바꾸고 판을 그대로 둔 PR. 이미지의 위반 하나만 나고 프로필의 경고는 더하지 않는다.
+on: prod
+want:
+  - 'platform/olive/values.yaml: 세션 본체 이미지(session.body.image.digest)가 기준'
+before:
+  chart:
+    session:
+      profileRevision: session-a
+    diagnosis:
+      profileRevision: diagnosis-a
+after:
+  chart:
+    session:
+      body:
+        image:
+          digest: sha256:2222222222222222222222222222222222222222222222222222222222222222

@@ -1,0 +1,15 @@
+# 대조군: 두 판만 올린다.
+on: prod
+want: []
+before:
+  chart:
+    session:
+      profileRevision: session-a
+    diagnosis:
+      profileRevision: diagnosis-a
+after:
+  chart:
+    session:
+      profileRevision: session-b
+    diagnosis:
+      profileRevision: diagnosis-b

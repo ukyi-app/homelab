@@ -759,7 +759,7 @@ diagnosis:
 #     stopTokens와 gitNotes의 기본값은 CI(tools/ci/olive.ts authorStopTests)가 본다. 바꾸면 프로필 내용이 달라져 작성 실행기가 다시 뜬다. 아래 profileRevision대로 판도 올린다.
 #   profileRevision: 역할 프로필의 revision. 비워 둔다: 비면 진단의 판(diagnosis.profileRevision)을 쓴다. 감독은 기대 revision을 하나만 써서 진단과
 #     다른 값을 적으면 렌더가 멈추고, 같은 값을 적어도 시험 클러스터에서 진단의 판만 덮는 순간 갈라진다. 함정: 이미 도는 작성 이미지의 digest나
-#     프로필 내용(gitNotes, limits.stopTokens)을 바꾸면 진단의 판을 올린다. CI(image revision)는 digest를 바꾸고 빠뜨린 것만 막는다. 함께 켠 다른 작업자의 판(클러스터 값 roleProfiles)도 같은 값으로 맞춘다.
+#     프로필 내용(gitNotes, limits.stopTokens)을 바꾸면 진단의 판을 올린다. CI(image revision)는 digest를 바꾸고 빠뜨린 것은 막고 프로필 내용을 바꾸고 빠뜨린 것은 경고만 한다. 함께 켠 다른 작업자의 판(클러스터 값 roleProfiles)도 같은 값으로 맞춘다.
 #     함정: 진단의 판은 클러스터들이 함께 쓰는 값이라, 올리면 감독과 작업자 실행기가 모두 다시 뜬다.
 #   fetch: init이 고정 Claude Code를 받는 칸. 리뷰 실행기도 이 칸 그대로 받는다. claude의 값 셋(version·sha256·size)은 함께 바꾼다. 진단(diagnosis.fetch.claude)과
 #     따로 두는 이유: 작성은 이 판의 내장 샌드박스가 대리의 필터와 노드 프로필 안에서 도는 것까지 쟀다. 진단만 올린 판이 여기까지 따라오면 그 측정이 비게 된다.
