@@ -305,7 +305,7 @@ kubectl -n sandbox get secret "$MARKER_SECRET" -o jsonpath='{.data.CLAUDE_AUTH_M
 
 연결 폐기와 tailnet 기기 철회는 서로를 대신하지 않는다. 연결을 폐기해도 그 기기는 tailnet에 남고, 기기를 철회해도 연결의 개인키는 서버에서 유효하다. 기기를 잃으면 둘 다 한다. 경로와 켜는 순서는 설계 C.8 "R08 수신 경로"다.
 
-1. 봇 연결을 해제한다. 다른 기기의 Discord에서 owner가 봇의 R08 연결 해제 명령(이름은 봇 저장소 `docs/ai-bot/ARCHITECTURE.md` R08 절)을 그 기기의 연결마다 실행한다. 해제하면 수신과 미게시 알림이 막힌다. 목록 명령으로 남은 연결이 없는지 본다.
+1. 봇 연결을 닫는다. **한 기기의 연결만 닫는 길은 없고, 새로 연결하는 길도 없다**(봇이 '/' 명령을 받지 않는다). 4번의 PR로 스위치를 `"false"`로 하면 봇이 그 값으로 뜰 때 **모든 연결을 닫고** 아직 게시하지 않은 알림을 막는다. 봇 로그의 `external_task_closed`에서 `revoked`가 닫은 연결 수다. 다시 `"true"`로 켜도 닫힌 연결은 되살아나지 않으니 다른 기기의 알림도 함께 끝난다. PR을 기다리는 동안에도 2번은 바로 한다.
 2. 기기를 잃었으면 Tailscale 관리 콘솔에서 그 기기를 제거한다. 그 기기에 있던 SSH 키는 별도로 회수한다(설계 C.3.5 "남는 위험").
 3. 남은 owner 기기에서 수신 경로가 그대로인지 본다. 서명 없는 요청이 거절 응답이면 경로는 살아 있다. 응답을 받지 못하면 ACL과 Ingress를 본다. 주소는 실행 때 넣고 저장소에 적지 않는다.
 
@@ -313,10 +313,10 @@ kubectl -n sandbox get secret "$MARKER_SECRET" -o jsonpath='{.data.CLAUDE_AUTH_M
    curl -sS -o /dev/null -w '%{http_code}\n' -X POST "https://task-events.<tailnet>.ts.net/external-task-events"
    ```
 
-4. 경로 전체를 닫아야 하면 `platform/root/values-prod.yaml`의 `cluster.r08.enabled`를 `false`로 하고 `apps/homelab-bot/values.yaml`의 `EXTERNAL_TASK_EVENTS_ENABLED`를 `"false"`로, `EXTERNAL_TASK_ENVIRONMENT`를 지우는 PR을 낸다. 스위치 줄은 지우지 않는다. `env`에 `EXTERNAL_TASK_*` 줄이 하나도 없으면 `homelab db restore`가 복원 세대를 올리지 않아, 다시 켤 때 폐기한 연결이 되살아난다. 끄면 해제 명령도 사라지므로 1단계를 먼저 한다. ACL은 프록시 기기가 사라진 뒤에 고친다.
+4. 경로 전체를 닫아야 하면 `platform/root/values-prod.yaml`의 `cluster.r08.enabled`를 `false`로 하고 `apps/homelab-bot/values.yaml`의 `EXTERNAL_TASK_EVENTS_ENABLED`를 `"false"`로, `EXTERNAL_TASK_ENVIRONMENT`를 지우는 PR을 낸다. 스위치 줄은 지우지 않는다. `env`에 `EXTERNAL_TASK_*` 줄이 하나도 없으면 `homelab db restore`가 복원 세대를 올리지 않아, 다시 켤 때 폐기한 연결이 되살아난다. ACL은 프록시 기기가 사라진 뒤에 고친다.
 5. [approvals.md](../plans/2026-10-17-homelab-rebuild/approvals.md)에 줄을 남긴다. 기기 이름·tailnet 이름은 저장소에 적지 않는다.
 
-봇 DB를 복원하면 복원 시점 뒤의 해제가 되돌아간다. 봇은 복원을 감지하면 활성 연결을 모두 닫는데, 한 앱 복원(pg_dump)은 `EXTERNAL_TASK_RESTORE_EPOCH`가 바뀌어야 감지한다. `homelab db restore`의 재개 PR이 이 값을 함께 올리고, CLI 없이 복원하면 직접 올린다([restore.md](restore.md) 2.1 "R08 복원 세대"). 그 복원 뒤에는 활성 연결이 모두 닫혀 있으니 기기마다 다시 연결한다.
+봇 DB를 복원하면 복원 시점 뒤의 해제가 되돌아간다. 봇은 복원을 감지하면 활성 연결을 모두 닫는데, 한 앱 복원(pg_dump)은 `EXTERNAL_TASK_RESTORE_EPOCH`가 바뀌어야 감지한다. `homelab db restore`의 재개 PR이 이 값을 함께 올리고, CLI 없이 복원하면 직접 올린다([restore.md](restore.md) 2.1 "R08 복원 세대"). 그 복원 뒤에는 활성 연결이 모두 닫혀 있고, 다시 연결하는 길은 없다.
 
 ## 3g. Cloudflare Tunnel 토큰
 
@@ -541,6 +541,8 @@ VM의 발급 기관 세대 1에서 올리브를 정지한 채 돌렸다(cert-man
 | T11 | 진단에 CertificateRequest 직접 생성, 클러스터 관리자(`system:admin`) | **Approved(`policy.cert-manager.io`)·발급** | `system:admin` |
 | T12 | 정상 대조: 진단 leaf와 같은 내용의 Certificate | Approved(`policy.cert-manager.io`)·발급 | 컨트롤러 |
 | T13 | 시험 네임스페이스의 자체 서명 Issuer로 무관한 인증서, 발급 뒤 DNS 이름을 바꿔 재발급 | 두 번 모두 Approved(`cert-manager.io`, 기본 승인자)·발급 | 컨트롤러 |
+
+**cert-manager `v1.22.0` 에서 다시 봄(2026-12-30, VM, 발급 기관 세대 3, 승인 규칙 플러그인 `v0.29.0`):** T1과 T3~T9의 결과가 위와 같았다(Denied 여섯, 미처리 둘, 발급 0). T1은 새 네임스페이스 대신 `cnpg-system` 에서 했다. 정상 쪽은 `olive-reader` 의 leaf와 Barman 클라이언트 인증서를 다시 발급해 각각 `policy.cert-manager.io` 와 `cert-manager.io` 로 승인된 것을 봤다. T2, T10, T11은 다시 하지 않았다.
 
 - **T11:** 위 "발급 범위"의 함정이다.
 - **T12:** 올리브 네임스페이스에 Certificate를 만들 수 있는 주체는 그 신원을 받는다(`pki-ca.yaml` 머리 "직접 배포"의 실측).

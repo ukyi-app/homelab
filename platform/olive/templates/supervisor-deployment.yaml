@@ -13,6 +13,9 @@ olive-supervisor-env의 표, 값은 olive-ledger-copy). 진단 env 일곱(OLIVE_
 리뷰 env는 자체 리뷰 둘(OLIVE_REVIEW_*)이 reviewer.assign, 공개 PR 리뷰 둘(OLIVE_PULL_REVIEW_*)이 reviewer.pulls.assign일 때만 렌더한다(olive-reviewer).
 메모 env 둘(OLIVE_MEMO_KEEP·OLIVE_SEARCH_MEMORY)은 memo.keep이 "off"가 아니거나 memo.search일 때만 렌더한다(이름과 값은 olive-supervisor-env의 표).
 시작 알림 env(OLIVE_REPLY_START)는 replyStart.send일 때만 렌더한다(같은 표).
+확인 카드 env(OLIVE_CARD_PATHS)는 author.cardPaths일 때만 렌더한다(같은 표).
+고친 내용 env(OLIVE_CHANGE_NOTES)는 author.changeNotes일 때만 렌더한다(같은 표).
+지식 글 env(OLIVE_KNOWLEDGE)는 knowledge.search일 때만 렌더한다(같은 표).
 */}}
 {{- $t := include "olive.supervisorTarget" . | fromYaml }}
 {{- $tls := .Values.supervisor.tls }}
@@ -28,11 +31,16 @@ olive-supervisor-env의 표, 값은 olive-ledger-copy). 진단 env 일곱(OLIVE_
 {{- $test := .Values.supervisor.test }}
 {{- $frontDoor := include "olive.frontDoor.enabled" . }}
 {{- $_ := include "olive.author.bodyTools" . }}
+{{- $_ := include "olive.author.changeNotesBody" . }}
 {{- $_ := include "olive.reader.bodyTools" . }}
 {{- $_ := include "olive.reviewer.bodyTools" . }}
 {{- $_ := include "olive.reviewer.pullsBodyTools" . }}
 {{- $_ := include "olive.memo.bodyTools" . }}
+{{- $_ := include "olive.memo.recallBodyTools" . }}
+{{- $_ := include "olive.knowledge.bodyTools" . }}
 {{- $_ := include "olive.replyStart.body" . }}
+{{- $_ := include "olive.remember.bodyTools" . }}
+{{- $_ := include "olive.forget.bodyTools" . }}
 {{- /* 감독은 OLIVE_TEST_JOBS가 on이 아닌데 대역이 on이면 운영 값으로 보고 91로 끝난다(D-109). 파드를 띄우기 전에 렌더에서 멈춘다. */}}
 {{- if and $test.frontDoor (not $test.jobs) }}
 {{- fail "supervisor.test.frontDoor needs supervisor.test.jobs: the supervisor reads a front-door double without test jobs as production values and exits 91" }}
@@ -218,6 +226,18 @@ spec:
             {{- end }}
             {{- /* 시작 알림의 목적(replyStart.send일 때만). 없으면 감독은 본체가 적은 목적을 보지 않고 모든 글을 answer로 낸다. */}}
             {{- with include "olive.replyStart.supervisorEnv" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- /* 확인 카드로 물을 보호 파일(author.cardPaths일 때만). 없으면 감독은 보호 파일을 고친 변경을 모두 거절한다. */}}
+            {{- with include "olive.author.cardPathsEnv" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- /* 통과한 변경의 파일 이름과 설명(author.changeNotes일 때만). 없으면 감독은 본체의 답에 그 칸을 싣지 않는다. */}}
+            {{- with include "olive.author.changeNotesEnv" . }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- /* 병합된 지식 글 찾기(knowledge.search일 때만). 없으면 감독은 지식 글을 묻는 찾기를 거절하고 현관에 묻지 않는다. */}}
+            {{- with include "olive.knowledge.supervisorEnv" . }}
             {{- . | nindent 12 }}
             {{- end }}
           # 프로브는 두지 않는다. 건강 확인 포트는 아직 정하지 않았다(spec.md §5.3 "같은 파드의 공유 통로"). 감독 코드가 생긴 뒤 더한다.

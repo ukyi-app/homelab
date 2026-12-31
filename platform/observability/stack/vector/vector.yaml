@@ -123,11 +123,86 @@ transforms:
         name: worker_linked
         tags:
           target: diagnosis
-      # 작업자 자리는 역할이 함께 쓰는 하나라 target을 달지 않는다.
+      # target을 달지 않는다. 달면 이미 쌓인 시계열과 이름표가 갈라진다. 묶임 경보(OliveWorkerSlotStuck)는 이 이름을 라벨 없이 읽는다.
+      # 그래서 다른 역할의 나이는 이름이 다르다(아래 role_held_seconds). 이 이름으로 내면 기한이 더 긴 작성의 정상 실행에 그 경보가 운다.
+      # 경보의 식에 라벨을 더해 가르지 않는다. vmalert는 식이 바뀐 규칙을 새 규칙으로 보고 for를 처음부터 세어, 그때 묶여 있던 진단을 놓칠 수 있다.
       - type: gauge
         field: held
         namespace: olive_supervisor
         name: worker_held_seconds
+  # 같은 상태 줄 가운데 작성, 리뷰, 격리 읽기의 것. 등록표에 활성인 역할마다 한 줄이고, held_s는 그 역할이 자리를 쥔 시간만 센다.
+  # 진단의 갈래(위 olive_watch)와 합치지 않는다. 진단의 나이는 지표의 이름과 라벨이 다르다. 두 식이 역할 말고 같은지는 tools/ci/alerting.ts가 본다.
+  # 역할의 이름은 platform/olive의 대상 줄(role)과 같아야 한다. 갈라지면 그 역할의 줄이 버려지므로 같은 검사가 막는다.
+  # 시험: vector/olive-watch.test.yaml.
+  olive_role_watch:
+    type: remap
+    inputs: [fields]
+    drop_on_error: true
+    drop_on_abort: true
+    source: |
+      if .namespace != "olive-control" || .container != "supervisor" { abort }
+      at, err = to_unix_timestamp(.timestamp)
+      if err != null || to_unix_timestamp(now()) - at > 120 { abort }
+      line, err = parse_regex(.message, r'^olive supervisor: worker_watch target=(?P<target>isolated_reader|code_author|pr_review) linked=(?P<linked>[01]) held_s=(?P<held>[0-9]{1,9})$')
+      if err != null { abort }
+      . = {"timestamp": .timestamp, "target": line.target, "linked": to_int!(line.linked), "held": to_int!(line.held)}
+  # 역할마다 갈라 라벨을 글자로 단다. 줄에서 읽은 target은 갈래를 고르는 데만 쓴다.
+  olive_role_split:
+    type: route
+    inputs: [olive_role_watch]
+    reroute_unmatched: false
+    route:
+      isolated_reader: '.target == "isolated_reader"'
+      code_author: '.target == "code_author"'
+      pr_review: '.target == "pr_review"'
+  olive_reader_metrics:
+    type: log_to_metric
+    inputs: [olive_role_split.isolated_reader]
+    metrics:
+      - type: gauge
+        field: linked
+        namespace: olive_supervisor
+        name: worker_linked
+        tags:
+          target: isolated_reader
+      - type: gauge
+        field: held
+        namespace: olive_supervisor
+        name: role_held_seconds
+        tags:
+          target: isolated_reader
+  olive_author_metrics:
+    type: log_to_metric
+    inputs: [olive_role_split.code_author]
+    metrics:
+      - type: gauge
+        field: linked
+        namespace: olive_supervisor
+        name: worker_linked
+        tags:
+          target: code_author
+      - type: gauge
+        field: held
+        namespace: olive_supervisor
+        name: role_held_seconds
+        tags:
+          target: code_author
+  olive_reviewer_metrics:
+    type: log_to_metric
+    inputs: [olive_role_split.pr_review]
+    metrics:
+      - type: gauge
+        field: linked
+        namespace: olive_supervisor
+        name: worker_linked
+        tags:
+          target: pr_review
+      - type: gauge
+        field: held
+        namespace: olive_supervisor
+        name: role_held_seconds
+        tags:
+          target: pr_review
   # 올리브 본체가 턴 끝마다 남기는 줄에서, 사람이 손봐야 낫는 까닭으로 끝났는지만 지표로 바꾼다. 경보는 vmalert/rules/olive-model.yaml이다.
   # 턴 하나가 까닭의 값을 모두 새로 쓴다: 그 까닭만 1이고 나머지는 0, 정상으로 끝나면 모두 0이다. 1인 것만 내면 까닭이 바뀌거나 나은 뒤에도 옛 까닭이 남는다.
   # 사용량 한도나 과부하처럼 저절로 낫는 오류로 끝난 턴은 로그인도 계정도 말해 주지 않아 버린다. 받으면 모두 0이 되어 울던 경보가 거짓으로 풀린다.
@@ -398,10 +473,10 @@ sinks:
       _stream_fields: namespace,pod,container,stream
   metrics:
     type: prometheus_exporter
-    inputs: [internal, olive_metrics, olive_turn_metrics, olive_token_metrics, olive_known_metrics, olive_stall_metrics, olive_account_metrics, olive_account_main_metrics, olive_account_note_metrics]
+    inputs: [internal, olive_metrics, olive_turn_metrics, olive_token_metrics, olive_known_metrics, olive_stall_metrics, olive_reader_metrics, olive_author_metrics, olive_reviewer_metrics, olive_account_metrics, olive_account_main_metrics, olive_account_note_metrics]
     address: 0.0.0.0:9598
     # 새 값이 이 시간 동안 없는 지표를 지운다. 지우는 일도 이 간격으로 돌아 감독의 줄이 끊기면 60~120초 뒤에 지표가 사라진다.
-    # 줄이 약 61초마다 와서 그 사이에 지표가 잠깐 빠질 수 있지만 경보 규칙의 5분 창이 잇는다. 늘리면 옛 값이 남아 OliveWorkerWatchMissing이 늦는다.
+    # 줄이 약 61초마다 와서 그 사이에 지표가 잠깐 빠질 수 있지만 경보 규칙의 5분 창이 잇는다. 늘리면 옛 값이 남아 OliveWorkerWatchMissing과 OliveRoleWatchMissing이 늦는다.
     flush_period_secs: 60
     # 이 출구가 밀려도 fields를 거쳐 victorialogs까지 막지 않게, 차면 새 지표를 버린다(기본값 block은 앞 단계를 세운다).
     # 버린 값은 다음 표본이 메운다(internal은 누적값을 매초, 감독의 줄은 1분마다 다시 낸다). 올리브의 턴의 값과, 멈춤 가운데 보고 없는 오류·쉬는 상태의

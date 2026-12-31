@@ -17,6 +17,7 @@
 3. **비밀 [Infisical]:** `/olive/executors/reader/EFFECT_SIGNING_KEY` (olive-author.md 6.1, `TARGET=reader`)와 `/bot-accounts/<별칭>/CLAUDE_CODE_OAUTH_TOKEN` (olive-author.md 6.2). 등록표에 이미 `reader` 줄이 있는 클러스터는 서명 키를 새로 넣지 않는다. 그 줄의 공개 키 파일이 남아 있는지 먼저 본다(2.3).
 4. **계정 등록 설정:** 감독에 계정을 더 붙였으면(`cluster.olive.extraAccounts`) `accountOrders` 의 `isolated_reader` 에는 중계가 쥔 계정(`reader.relay.account`) 하나만 적거나 비워 둔다. 계정 바꾸기(`accountSwitching`)를 켠 클러스터에서는 비워 둘 수 없다(렌더가 멈춘다). 다른 계정을 적거나 읽기를 끈 채 남기면 olive 렌더가 멈춘다. 더하는 차례는 olive-prod.md 11절이다.
 5. **재시작 점검:** 운영의 `workerExecutors` 에 `reader` 를 더하기 전에, 시험 클러스터에서 [olive-restart-check.md](olive-restart-check.md)의 2절(재시작 순서)과 4절(메모리 초과 재시작)을 끝내고 결과를 남긴다. 떠 있는 `olive-reader/executor` 에 종료 코드 94의 규칙이 들어 있는지도 그 문서 1절의 조회로 본다. 까닭은 olive-prod.md 1.8이다.
+6. **네트워크:** 올리브 `spec.md` D-376의 조건 셋(경보가 운영에 있음, 켜는 날 읽기 실행기 안에서 막힘을 한 번 잼, 경보가 울면 정지하는 절차)이 찼다.
 
 **이상하면 할 것:** 비밀이 없는 채로 2.2를 병합하면 olive Application이 멈춰 감독과 세션의 새 변경까지 기다린다. 비밀을 넣으면 풀린다.
 
@@ -39,7 +40,7 @@
 
 **병합 직전:** 감독이 다시 뜬다. [직전 확인](olive-author.md#감독을-다시-띄우기-직전에)을 한다.
 
-**함정:** `start: true` 는 두 클러스터에 함께 걸린다. `olive-reader` 네임스페이스가 없는 클러스터에서는 `homelab olive start` 가 아무것도 켜지 않으므로 olive-author.md 2.5처럼 대상을 하나씩 켠다.
+**함정:** `start: true` 는 두 클러스터에 함께 걸린다. 읽기를 켜지 않은 클러스터에서는 `homelab olive start` 가 읽기를 건너뛰고 나머지를 켠다. 출력에서 볼 것은 olive-author.md 2.5에 있다.
 
 **바로 볼 것:** 감독이 `successfully rolled out` 이고, 다음 줄에 `"target":"reader"` 가 있고, 나머지 두 줄의 끝이 `SecretSynced` 다.
 
@@ -177,4 +178,4 @@ kubectl -n olive-reader get pods
 - **읽은 글의 요약은 같은 세션의 다음 말에도 문맥으로 남는다.** 같은 입력에서 읽기와 작성을 함께 맡기는 것만 감독이 막는다.
 - **그럴듯한 거짓 요약은 가려내지 못한다.** 결과는 지시도 승인도 아니다.
 - **`api.github.com` 은 공개 GitHub 전체다.** 프록시는 저장소를 가리지 않는다. 읽을 저장소를 좁히는 것은 감독과 역할 프로그램이다.
-- **NetworkPolicy는 노드 자신과의 통신과 파드가 뜬 직후의 짧은 틈을 막지 못한다.**
+- **NetworkPolicy는 노드에서 파드로 들어오는 연결과 파드가 뜬 직후의 짧은 틈을 막지 못한다.** 규칙을 거는 쪽(k3s 안의 kube-router)이 뜨지 않으면 아예 걸리지 않는다.

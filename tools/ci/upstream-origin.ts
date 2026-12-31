@@ -33,7 +33,7 @@ export async function checkUpstreamOrigin(root: string = ROOT, env: Record<strin
       text = await get(path);
     } catch (e) {
       // 장애면 나머지도 같은 재시도를 되풀이하므로 여기서 멈춘다.
-      return [...out, { rule: "upstream-fetch", where: path, message: `원본을 받지 못해 묶음과 대조하지 못했다. 코드 탓이 아니라 바깥 연결 실패다. 잠시 뒤 ci를 다시 돌린다: ${(e as Error).message}` }];
+      return [...out, { rule: "upstream-fetch", where: path, message: `원본을 받지 못해 묶음과 대조하지 못했다. 코드 탓이 아니라 바깥 연결 실패다. 잠시 뒤 ci를 다시 돌린다: ${(e as Error).message}`, unreachable: true }];
     }
     if (text === undefined) out.push({ rule: "upstream-origin", where: path, message: "주소에 원본이 없다(404)" });
     else if (sha256(text) !== sum) out.push({ rule: "upstream-origin", where: path, message: `묶음의 내용이 주소의 원본과 다르다(${UPSTREAM_UPDATE}로 다시 만든다)` });
@@ -62,7 +62,7 @@ export async function checkUpstreamOriginCases(): Promise<Violation[]> {
   const down = () => Promise.reject(new Error("HTTP 503"));
   const evil = bundle({ [path]: "kind: Evil\n" });
   const escaped = `o/r/${other}/x#/../../../../${path}`;
-  // [이름, 바꾼 파일, 내려받기, 기대 위반의 메시지 앞부분, 받은 횟수]
+  // [이름, 바꾼 파일, 내려받기, 기대 위반의 메시지 앞부분(받지 못함으로 가른 것은 앞에 "못 받음"), 받은 횟수]
   const cases: [string, typeof good, typeof download, string | undefined, number][] = [
     ["바뀌지 않음", {}, down, undefined, 0],
     ["주소·커밋이 아닌 줄만 바뀜", { [kustomization]: `${good[kustomization]}namespace: x\n`, [SCHEMA_COMMITS]: `// 설명\n${good[SCHEMA_COMMITS]}` }, down, undefined, 0],
@@ -72,15 +72,15 @@ export async function checkUpstreamOriginCases(): Promise<Violation[]> {
     ["묶음만 바뀜", { [UPSTREAM_BUNDLE]: Bun.zstdCompressSync(JSON.stringify({ [path]: origin[path] }, null, 2)) }, serve, undefined, 1],
     ["원격 base 주소만 바뀜", { [kustomization]: `resources:\n  - ${UPSTREAM}o/r/${other}/install.yaml\n` }, serve, undefined, 1],
     ["스키마 커밋만 바뀜", { [SCHEMA_COMMITS]: `const K8S = "o/r/${other}";\n` }, serve, undefined, 1],
-    ["받지 못함", bundle(origin), down, "원본을 받지 못해 묶음과 대조하지 못했다. 코드 탓이 아니라", 1],
+    ["받지 못함", bundle(origin), down, "못 받음 원본을 받지 못해 묶음과 대조하지 못했다. 코드 탓이 아니라", 1],
     ["원본이 없음", bundle({ [`o/r/${sha}/none.yaml`]: "" }), serve, "주소에 원본이 없다(404)", 1],
     ["받는 주소와 푸는 자리가 다른 경로", bundle({ [escaped]: "" }), async () => "", "커밋 SHA로 고정한 경로가 아니다: ", 0],
   ];
   const expect = async (name: string, get: typeof download, want: string | undefined, requests: number) => {
     let n = 0;
-    const got = await checkUpstreamOrigin(root, {}, (p) => (n++, get(p)));
-    const ok = want === undefined ? got.length === 0 : got.length === 1 && got[0].message.startsWith(want);
-    if (!ok || n !== requests) out.push({ rule: "fixture", where: `원본 대조 사례 ${name}`, message: `기대 ${want ?? "통과"}·요청 ${requests}, 결과 ${got.map((v) => v.message).join("; ") || "통과"}·요청 ${n}` });
+    const got = (await checkUpstreamOrigin(root, {}, (p) => (n++, get(p)))).map((v) => `${v.unreachable ? "못 받음 " : ""}${v.message}`);
+    const ok = want === undefined ? got.length === 0 : got.length === 1 && got[0].startsWith(want);
+    if (!ok || n !== requests) out.push({ rule: "fixture", where: `원본 대조 사례 ${name}`, message: `기대 ${want ?? "통과"}·요청 ${requests}, 결과 ${got.join("; ") || "통과"}·요청 ${n}` });
   };
   for (const [name, files, get, want, requests] of cases) {
     write({ ...good, ...files });

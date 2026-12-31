@@ -121,7 +121,7 @@ host/preflight.sh --cluster <이름> --before \
 - `--host-config`: `host/etc/` drop-in 복사, sysctl(inotify 인스턴스 한도 8192)을 `sysctl --load`로 바로 걸기, 스왑 끄기, 타임존, `tailscale set --accept-dns=false`(`TAILNET_JOIN=true`일 때), resolv.conf, networkd drop-in 적용. **이때 클러스터 인터페이스가 약 2초 끊긴다.** 원격 세션이 잠깐 멈췄다 돌아오는 것이 정상이다.
 - `--after`: 스왑 없음, 타임존, resolved 스텁 꺼짐, resolv.conf가 loopback·tailnet·자기 주소 아님, 링크가 DHCP DNS를 거부.
 - `--bulk-ssd`: T20 삭제 원장 SSD(설계 F D-12 "T20 후속"). `host/clusters/<이름>.env`의 `BULK_SSD_LABEL`이 비면 건너뛴다. VM은 SSD 대신 VM 안 가상 둘째 디스크(라벨 `vm-bulk`)를 같은 `/mnt/bulk`에 쓴다([vm.md](vm.md) 2절). 라벨 장치가 정확히 하나이고 ext4인지 보고, fstab에 `LABEL=… /mnt/bulk … nofail …` 한 줄을 멱등하게 더한 뒤(백업 `/etc/fstab.pre-host-install.<시각>`, 같은 지점의 다른 줄이 있으면 멈춤) 마운트하고, `findmnt --mountpoint` 원본이 그 장치일 때만 `/mnt/bulk/homelab-bot/deletion-ledger`(65532 0750)를 만든다. 디렉터리가 비었을 때만 빈 `deletions.jsonl`과 `ledger.json`을 만들고, 있으면 그대로 둔다. 비어 있지 않은데 하나라도 없으면 멈춘다(복구는 [restore.md](restore.md)). **포맷하지 않는다.** 장치 UUID를 출력하지만 저장소·공개 기록에 옮기지 않는다. k3s와 순서가 묶이지 않아 이미 도는 클러스터에는 이것만 따로 실행한다. `--k3s` 뒤에 두는 까닭: SSD가 없거나 원장이 어긋나 여기서 멈춰도 플랫폼은 이미 떠 있고, 봇만 원장 PV가 붙지 않아 열리지 않는다.
-- `--front-raw`: 현관 원문 보관소의 주 폴더(루트 디스크, `host/clusters/<이름>.env`의 `FRONT_RAW_HOST_DIR`)와 사본 폴더(`/mnt/bulk/homelab-bot/front-raw-copy`, SSD). `FRONT_RAW_HOST_DIR`가 비면 건너뛴다. `--bulk-ssd`가 끝난 마운트·fstab을 대조만 하고 바꾸지 않으며, 대조가 맞을 때만 두 폴더를 65532 0700으로 만들고 비었을 때만 역할 표식 `front-raw.json`(0600)을 쓴다. 있으면 내용을 그대로 두고, 표식 없이 무언가 있거나 소유·모드·역할이 다르거나 두 폴더가 같은 장치면 고치지 않고 멈춘다. **포맷하지 않는다.** VM 대조는 [vm.md](vm.md) 2절이다.
+- `--front-raw`: 현관 원문 보관소의 주 폴더(루트 디스크, `host/clusters/<이름>.env`의 `FRONT_RAW_HOST_DIR`)와 사본 폴더(`/mnt/bulk/homelab-bot/front-raw-copy`, SSD). `FRONT_RAW_HOST_DIR`가 비면 건너뛴다. `--bulk-ssd`가 끝난 마운트·fstab을 대조만 하고 바꾸지 않으며, 대조가 맞을 때만 두 폴더를 65532 0700으로 만들고 비었을 때만 역할 표식 `front-raw.json`(0600)을 쓴다. 있으면 내용을 그대로 두고, 표식 없이 무언가 있거나 소유·모드·역할이 다르거나 두 폴더가 같은 장치면 고치지 않고 멈춘다. **포맷하지 않는다.** VM 대조는 [vm.md](vm.md) 2절이다. **루트 디스크를 잃고 다시 깔 때는 주 폴더가 빈 채로 생긴다.** 봇은 복구 PR의 `suspended: true`로 멈춘 채 두고, 재개하기 전에 [restore.md](restore.md) 5.1 B로 SSD 사본을 되살린다.
 - `--egress`: 파드 egress 규칙(1.1절)을 `/etc/homelab/egress.nft`로 렌더하고 `homelab-egress.service`(k3s보다 먼저 뜸)로 올린다. k3s보다 먼저 두어 첫 파드부터 규칙 아래서 뜬다.
 - `--sandbox-profiles`: 봇 작업 레인 worker와 node-exporter의 Localhost 프로필, containerd 기본 AppArmor 프로필의 덮개를 깐다. seccomp `/var/lib/kubelet/seccomp/homelab/sandbox-worker-v<버전>.json`, AppArmor `/etc/apparmor.d/homelab-sandbox-worker-v<버전>`, `/etc/apparmor.d/homelab-sandbox-node-exporter-v<버전>`(root:root 0644)을 두고 `apparmor_parser -r`로 올린 뒤 enforce 적재와 해시를 본다. 부팅 때는 `apparmor.service`가 다시 올린다. 멱등이고 옛 버전을 지우지 않는다. 깔린 파일이 Git과 다르면 덮지 않고 멈춘다. 덮개 `/etc/apparmor.d/cri-containerd.apparmor.d`만 예외다. containerd가 정한 이름이라 버전이 없어 내용이 달라도 덮고, 프로필을 지정하지 않은 모든 파드의 규칙이 그 자리에서 바뀐다. 이 덮개가 없으면 커널 `7.0.0-42`·`7.0.0-44`에서 컨테이너 안 시그널이 막혀 Postgres가 멈춘다([kernel-pin.md](kernel-pin.md)). `apparmor.service`가 꺼져 있거나 Ubuntu `bwrap` 프로필이 없으면 아무것도 바꾸지 않고 멈춘다. k3s보다 먼저 두는 까닭: 프로필을 참조하는 파드는 프로필이 없으면 뜨지 않는다. k3s를 다시 시작하지 않아 이미 도는 클러스터에는 이것만 따로 실행한다. `k3s-uninstall.sh`가 `/var/lib/kubelet`을 지우므로 k3s를 다시 깔면 이 단계도 다시 돈다. k3s를 올릴 때는 `tools/sandbox-profiles/regen.sh`로 프로필을 다시 만들고 다시 잰다.
 - `--task-state-volume`: 봇 작업 레인 저장 공간의 2GiB 고정 크기 볼륨(설계 C.8). `/var/lib/taskstate/volume.img`를 미리 할당한 ext4로 만들고, systemd 유닛 `var-lib-taskstate-mnt.mount`(k3s보다 먼저)로 `/var/lib/taskstate/mnt`에 loop 마운트한 뒤, 마운트를 대조하고 `data`(10001:10001 2770)를 만든다. 이미 도는 클러스터에도 따로 돌릴 수 있고 k3s를 다시 시작하지 않는다. **있는 이미지는 다시 포맷하지 않는다.** 크기·미리 할당·ext4·UUID 기록이 다르면 고치지 않고 멈춘다. 멱등이다. 루트 디스크에 약 2GiB 여유가 필요하다. `platform/sandbox`의 `task.enabled`가 켜져 있어 운영·VM 모두 root 전에 끝나 있어야 한다. 없으면 작업 파드가 뜨지 않아 root가 sandbox wave에서 멈춘다. `k3s-uninstall.sh`는 이 볼륨을 지우지 않는다. 이 단계를 아직 안 돈 클러스터는 `verify`가 실패한다.
@@ -356,12 +356,27 @@ EOF
 
 **남는 한계.**
 
-1. 파드 → 노드 자신은 kube API 6443과 kubelet 10250만 열려 있다. 모든 파드(1초 공백의 새 파드 포함)가 이 둘에 닿고, 각자의 인증만 남는다. 앱 파드만 골라 막으려면 출발 파드를 가리는 장치가 따로 필요하다. 파드 대역만으로는 컨트롤러·vmsingle과 앱을 가를 수 없다.
+1. 파드 → 노드 자신은 kube API 6443과 kubelet 10250만 열려 있다. 모든 파드(1초 공백의 새 파드 포함)가 이 둘에 닿고, 각자의 인증만 남는다. 앱 파드만 골라 막으려면 출발 파드를 가리는 장치가 따로 필요하다. 파드 대역만으로는 컨트롤러·vmsingle과 앱을 가를 수 없다. 이것은 노드의 nftables 규칙만 볼 때의 말이고, NetworkPolicy가 걸린 파드는 허용이 없으면 이 둘에도 닿지 못한다(설계 B.8 E4. 새 파드에 규칙이 걸리기 전의 틈은 남는다).
 2. 업스트림 DNS 53(1.1.1.1·9.9.9.9)은 모든 파드에 열려 있다. AdGuard를 거치지 않는 평문 DNS와 그 위의 유출 경로가 남는다.
 3. 공개 443·7844는 모든 파드에 열려 있다(정상 정책도 대부분 공개 443을 연다).
 4. Tailscale 프록시는 DERP로만 붙는다(direct·STUN 막음). 지연이 늘 수 있다. 공개 UDP 443(QUIC)도 막혀 TCP로 넘어간다.
 5. 부팅 때 규칙이 못 올라와도 k3s는 뜬다(fail-open, 유닛에 `Requires`를 두지 않음). 그때는 NetworkPolicy만 남은 이전 상태이고 `verify`가 커널 표로 잡는다. k3s만 다시 시작해도 규칙은 되살아나지 않는다. `--egress`를 다시 실행한다.
 6. 규칙을 켜기 전에 맺힌 연결은 `established`로 계속 통과한다. 그래서 적용 뒤 확인에서 cloudflared와 Tailscale 프록시를 다시 띄운다.
+
+**`NetworkPolicyEnforcerMissing` 경보가 울면.** k3s 안에서 NetworkPolicy를 거는 부분(kube-router)이 뜨지 않았거나 멈췄다. 고칠 때까지 믿을 수 있는 것은 이 절의 노드 규칙뿐이다. 파드끼리의 연결과 공개 443은 정책이 막지 않는다고 본다. 까닭은 k3s의 로그에만 남는다.
+
+**올리브가 켜져 있으면 먼저 정지한다**([olive-prod.md](olive-prod.md) 5절). 올리브의 작업자들은 네트워크 규칙이 있다는 전제로 돈다. 다시 켜는 것은 경보가 풀린 뒤다.
+
+```bash
+sudo journalctl -u k3s -b --no-pager -g 'network policy controller' | tail -n 20
+sudo journalctl -u k3s -b --no-pager -g 'aborting sync|failed to create ipset handler' | tail -n 20
+```
+
+- **`Skipping network policy controller start, ipset …` 줄이 마지막이다:** `ipset`을 쓰지 못해 시작하지 않았다. 그 줄 끝의 까닭을 고치고 `sudo systemctl restart k3s`를 한다.
+- **그 줄이 없다:** 떠 있다가 멈췄다. 둘째 명령의 오류를 본 뒤 k3s를 다시 시작한다.
+- **고쳐졌는지:** 첫 명령에 `Starting network policy controller version` 줄이 새로 나오고, 10분 안에 경보가 풀린다.
+
+이 경보가 알리지 못하는 것이 둘 있다. 규칙을 맞추다 중간에 실패한 것도 횟수에 들어, 매번 실패하면 울지 않는다(둘째 명령에 `Aborting sync`가 되풀이된다). 그리고 바로 울지 않는다. 노드가 새로 켜진 뒤에는 10분, 돌다가 멈추면 25분 남짓이 지나야 운다.
 
 ## 2. Argo CD 설치와 root
 

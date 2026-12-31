@@ -494,20 +494,29 @@ spiffe://olive.internal/ns/{{ .namespace }}/executor/{{ .id }}
   - namespace는 올리브 대상 ns가 아니다: 같으면 현관 규칙과 대상 규칙이 같은 ns를 함께 골라 승인이 갈린다.
   - 공개 키 둘과 v2 키 이름: 감독 v2 키는 지시 서명 키와 다른 새 키다(감독은 같은지 보지 않는다). 봇은 감독 키 자리에 자기 공개 키가
     오면 기동을 거절하므로 현관 키와 감독 v2 키가 같아도 멈춘다.
-봇 스위치(history·historyReplies·alertThreads·inputVersion·forget·reread)는 현관이 켬일 때만 켠다: 끈 렌더에는 스위치를 실을 ConfigMap이 없어 값만 켬으로 남는다.
+봇 스위치(history·historyReplies·alertThreads·inputVersion·forget·reread·baseLookup·publication·approval·pullLookup·review·knowledgeLookup)는 현관이 켬일 때만 켠다: 끈 렌더에는 스위치를 실을 ConfigMap이 없어 값만 켬으로 남는다.
 historyReplies는 history와 함께만 켠다: 봇은 답 스위치만 켜면 아무것도 붙이지 않는다.
 reread는 history·forget과 함께만 켠다: 봇은 둘 가운데 하나라도 꺼진 채 켜면 기동을 거절한다.
+approval은 publication 없이도 받는다: 봇은 그 조합으로 뜨고, 게시만 끌 때 남은 카드를 닫는 모양이다.
+knowledgeLookup은 knowledgeRepositoryId와 함께만 켠다: 봇은 번호 없이 켜면 기동을 거절한다. 번호만 적은 것은 받는다: 조회를 끄는 되돌림이 번호까지 지우지 않아도 된다.
+publication, review, knowledgeLookup이 기대는 봇 앱의 env는 이 차트에 없어 CI(tools/ci/olive.ts FRONT_SWITCH_APP_ENV)가 본다.
 */}}
 {{- define "olive.frontDoor.enabled" -}}
 {{- $fd := .Values.frontDoor -}}
-{{- if and (not $fd.live) (or $fd.history $fd.historyReplies $fd.forget $fd.reread (ne $fd.alertThreads "off") (ne (int $fd.inputVersion) 1)) -}}
-{{- fail "frontDoor.history, historyReplies, alertThreads, forget, reread and inputVersion 2 need frontDoor.live (the bot reads them from the olive-link-env ConfigMap)" -}}
+{{- if and (not $fd.live) (or $fd.history $fd.historyReplies $fd.forget $fd.reread $fd.baseLookup $fd.publication $fd.approval $fd.pullLookup $fd.review $fd.knowledgeLookup $fd.remember (ne $fd.alertThreads "off") (ne (int $fd.inputVersion) 1)) -}}
+{{- fail "frontDoor.history, historyReplies, alertThreads, forget, reread, baseLookup, publication, approval, pullLookup, review, knowledgeLookup, remember and inputVersion 2 need frontDoor.live (the bot reads them from the olive-link-env ConfigMap)" -}}
 {{- end -}}
 {{- if and $fd.historyReplies (not $fd.history) -}}
 {{- fail "frontDoor.historyReplies needs frontDoor.history (the bot attaches nothing when only the replies switch is on)" -}}
 {{- end -}}
 {{- if and $fd.reread (not (and $fd.history $fd.forget)) -}}
 {{- fail "frontDoor.reread needs frontDoor.history and frontDoor.forget (the bot refuses to start when either is off)" -}}
+{{- end -}}
+{{- if and $fd.knowledgeLookup (not $fd.knowledgeRepositoryId) -}}
+{{- fail "frontDoor.knowledgeLookup needs frontDoor.knowledgeRepositoryId (the bot refuses to start without it). To clear the number, turn frontDoor.knowledgeLookup off with it" -}}
+{{- end -}}
+{{- if and $fd.remember (not .Values.knowledge.search) -}}
+{{- fail "frontDoor.remember needs knowledge.search (the bot says merged sentences will be known, but olive never reads them without it). To turn knowledge.search off, turn frontDoor.remember, knowledge.bodyTools and remember.bodyTools off with it" -}}
 {{- end -}}
 {{- if $fd.live -}}
 {{- if not .Values.pki.enabled -}}
@@ -1205,6 +1214,7 @@ true
   - 대상: 감독은 대상 표에서 id author를 글자로 찾는다. 그 줄의 roles에 작성이 있는지는 olive.targets가 role로 본다.
   - 기한: 작성 프로그램의 단계 상한을 더한 40분보다 길어야 한다. 꼴(1~9자리 양의 정수)은 values.schema.json이 본다.
   - 진단이 켜져 있음은 olive.author.enabled가, 작성의 기대 프로필이 진단과 같음은 olive.diagnosis.supervisorEnv가 본다.
+  - 멈추는 값(limits.stopTokens)은 감독의 env가 아니지만 여기서 예산과 견준다. 예산보다 크면 장부에 적은 것보다 더 쓰는 실행이 생겨 예산의 합이 틀린다.
 함정: 숫자는 olive.diagnosis.supervisorEnv와 같은 이유로 int64와 %d로 적는다.
 */}}
 {{- define "olive.author.supervisorEnv" -}}
@@ -1218,6 +1228,9 @@ true
 {{- $tokens := required "author.limits.runTokens is required when author.enabled is true (token budget of one author run; an administrator decides it)" $l.runTokens -}}
 {{- if le (int64 $deadline) 2400000 -}}
 {{- fail "author.limits.assignDeadlineMs must be greater than 2400000 (the step limits of the author program; the supervisor exits 91)" -}}
+{{- end -}}
+{{- if and $l.stopTokens (gt (int64 $l.stopTokens) (int64 $tokens)) -}}
+{{- fail (printf "author.limits.stopTokens (%d) must not exceed author.limits.runTokens (%d): a run could spend more than the ledger reserves for it. Lower cluster.olive.authorStopTokens, or raise author.limits.runTokens in the same change" (int64 $l.stopTokens) (int64 $tokens)) -}}
 {{- end -}}
 - name: OLIVE_AUTHOR_ASSIGN_DEADLINE_MS
   value: {{ printf "%d" (int64 $deadline) | quote }}
@@ -1240,6 +1253,51 @@ true
 {{- fail "author.bodyTools needs session.enabled (it is an argument of the body init in the session pod)" -}}
 {{- end -}}
 true
+{{- end -}}
+{{- end }}
+
+{{/*
+감독의 확인 카드 env(values.yaml author.cardPaths). 받는 값: root. 끔이면 빈 결과다. 보호 파일을 고친 변경은 자체 리뷰를 지나고 봇의 확인 카드를 받아야 PR이 된다. 둘 가운데
+하나라도 꺼져 있으면 감독은 그 변경을 맡아 작업자 자리와 토큰을 쓰고, PR은 언제나 나가지 않는다. 작성이 켜져 있음은 리뷰의 배정이, 실제 현관은 olive.frontDoor.enabled가 본다.
+봇의 게시(frontDoor.publication)는 보지 않는다. 꺼지면 보호 파일과 상관없이 모든 변경이 나가지 않고, 여기서 묶으면 봇만 다시 띄워 게시를 급히 끄는 길에 감독의 재시작이 따라온다.
+*/}}
+{{- define "olive.author.cardPathsEnv" -}}
+{{- if .Values.author.cardPaths -}}
+{{- $assign := eq (include "olive.reviewer.assign" .) "true" -}}
+{{- if not (and $assign .Values.frontDoor.approval) -}}
+{{- fail (printf "author.cardPaths needs reviewer.assign and frontDoor.approval (got %v, %v): a change to a protected file opens a pull request only after the self review and the approval card. Turn author.cardPaths off together with either one" $assign .Values.frontDoor.approval) -}}
+{{- end -}}
+- name: OLIVE_CARD_PATHS
+  value: "on"
+{{- end -}}
+{{- end }}
+
+{{/*
+본체 init의 인자 change-notes(values.yaml author.changeNotesBody). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독 템플릿도 부르는 까닭은 olive.author.bodyTools와 같다.
+본체는 author나 publish 없이 받으면 81로 끝난다. publish는 author.bodyTools 위에만 켜지므로(olive.reviewer.bodyTools) 그 값 하나만 본다. 감독의 값(author.changeNotes)이 꺼진
+것은 멈추지 않는다. 켤 때는 본체가 먼저, 끌 때는 감독이 먼저라 가운데 단계가 그 모양이다.
+*/}}
+{{- define "olive.author.changeNotesBody" -}}
+{{- if .Values.author.changeNotesBody -}}
+{{- if not .Values.author.bodyTools -}}
+{{- fail "author.changeNotesBody needs author.bodyTools (the body init exits 81 on change-notes without author or publish). Turn author.changeNotesBody off together with it, author.changeNotes can stay on" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+감독의 고친 내용 env(values.yaml author.changeNotes). 받는 값: root. 끔이면 빈 결과다. 본체가 이 칸을 모르면 설명을 받고도 받지 못했다고 답하므로, 변경을 맡기는 본체(author.bodyTools)에
+changeNotesBody가 없으면 멈춘다. 새 변경을 맡기지 못하는 본체에는 멈추지 않는다: 여기서 묶으면 bodyTools를 급히 끄는 PR이 감독까지 다시 띄워 도는 작업이 끊긴다. 함정: 끄기 전에 맡긴 변경의
+답에는 설명이 그대로 실린다.
+*/}}
+{{- define "olive.author.changeNotesEnv" -}}
+{{- if .Values.author.changeNotes -}}
+{{- if and .Values.author.bodyTools (not .Values.author.changeNotesBody) -}}
+{{- fail "author.changeNotes with author.bodyTools needs author.changeNotesBody (a body without it says that it did not get the notes it was given). Turn author.changeNotes off, or author.changeNotesBody on" -}}
+{{- end -}}
+- name: OLIVE_CHANGE_NOTES
+  value: "on"
 {{- end -}}
 {{- end }}
 
@@ -1410,6 +1468,8 @@ true
 값이 아니다(ukyi-app/olive src/author/author.md).
   - argv: 붙인 Claude Code, 작업 볼륨, 대리의 링크 폴더.
   - env: 주소 둘은 중계와 출구 프록시의 값에서 만든다. NO_PROXY는 두지 않는다: 중계 하나만 직접 부르고 나머지는 모두 프록시를 지난다.
+    OLIVE_AUTHOR_STOP_TOKENS(limits.stopTokens)와 OLIVE_AUTHOR_GIT_NOTES(gitNotes)는 기본값이면 두지 않는다. 두면 뜻이 같아도 프로필의 글이 달라져 실행기가 다시 뜬다.
+    숫자를 int64와 %d로 적는 이유는 olive.diagnosis.supervisorEnv와 같다. 작성 프로그램은 십진 정수가 아닌 글을 설정 오류로 거절해 모든 부탁이 실패한다.
   - revision: 비면 진단의 판이다. 감독은 기대 판을 하나만 쓰고, 시험 클러스터는 진단의 판을 따로 덮는다.
   - credentialEnv: 감독이 실행마다 주는 값의 이름이다. 중계는 그 값을 버리고 자기 자격을 넣으므로 감독은 이 역할에 가짜 값을 보내야 한다.
     함정: 역할을 가르지 않는 감독은 진단과 같은 진짜 구독 토큰을 보내, 도구가 도는 컨테이너의 환경에 남긴다. 매니페스트에는 보이지 않아 CI가 잡지
@@ -1420,6 +1480,8 @@ true
 {{- $a := .Values.author -}}
 {{- $revision := $a.profileRevision | default .Values.diagnosis.profileRevision -}}
 {{- $env := dict "OLIVE_AUTHOR_AUTH" "subscription" "OLIVE_MODEL_RELAY_URL" (printf "http://%s:%d" $a.relay.clusterIP (int $a.relay.port)) "HTTPS_PROXY" (printf "http://%s:%d" $a.egress.clusterIP (int $a.egress.port)) -}}
+{{- with $a.limits.stopTokens }}{{ $_ := set $env "OLIVE_AUTHOR_STOP_TOKENS" (printf "%d" (int64 .)) }}{{ end -}}
+{{- if not $a.gitNotes }}{{ $_ := set $env "OLIVE_AUTHOR_GIT_NOTES" "off" }}{{ end -}}
 {{- $argv := list (printf "%s/claude" (include "olive.author.claudeDir" .)) (include "olive.author.workDir" .) (include "olive.agentLinkDir" .) -}}
 {{- toYaml (dict "revision" $revision "program" "/opt/olive/olive-author" "argv" $argv "cwd" "/tmp" "env" $env "credentialEnv" "CLAUDE_CODE_OAUTH_TOKEN" "stdin" "brief" "artifact" "bytes") -}}
 {{- end }}
@@ -1633,6 +1695,20 @@ true
 {{- end }}
 
 {{/*
+감독의 지식 글 찾기 env(values.yaml knowledge.search). 받는 값: root. 끔이면 빈 결과다. 감독은 지난 일 찾기 없이 켜면 91로 끝나고, 봇의 조회가 꺼져 있으면 오류 없이 뜬 채 물을 때마다
+읽지 못했다고 답한다. 현관은 둘이 저마다 기대므로 여기서 보지 않는다.
+*/}}
+{{- define "olive.knowledge.supervisorEnv" -}}
+{{- if .Values.knowledge.search -}}
+{{- if not (and .Values.memo.search .Values.frontDoor.knowledgeLookup) -}}
+{{- fail (printf "knowledge.search needs memo.search and frontDoor.knowledgeLookup (got %v, %v): the supervisor exits 91 without the first, and every knowledge search fails without the second. Turn knowledge.search off together with either one" .Values.memo.search .Values.frontDoor.knowledgeLookup) -}}
+{{- end -}}
+- name: OLIVE_KNOWLEDGE
+  value: "on"
+{{- end -}}
+{{- end }}
+
+{{/*
 본체 init의 인자 search-memory(values.yaml memo.bodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 멈추는 까닭과 감독 템플릿도 부르는
 까닭은 olive.author.bodyTools와 같다.
 */}}
@@ -1640,6 +1716,61 @@ true
 {{- if .Values.memo.bodyTools -}}
 {{- if not .Values.memo.search -}}
 {{- fail "memo.bodyTools needs memo.search (a body that offers past diagnoses is always refused by a supervisor without it)" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+본체 init의 인자 memos(values.yaml memo.recallBodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독 템플릿도 부르는 까닭은 olive.author.bodyTools와 같다.
+본체는 지난 일 찾기의 인자 없이 받으면 81로 끝난다. 감독이 메모를 보관하지 않으면(keep이 "off"나 "purge") 본체가 메모를 찾을 때마다 거절당한다. 보관만 켠 것은 멈추지 않는다. 켜는
+차례의 가운데 단계가 그 모양이다.
+*/}}
+{{- define "olive.memo.recallBodyTools" -}}
+{{- if .Values.memo.recallBodyTools -}}
+{{- if not (and .Values.memo.bodyTools (eq .Values.memo.keep "on")) -}}
+{{- fail (printf "memo.recallBodyTools needs memo.bodyTools and memo.keep on (got %v, %s): the body init exits 81 without the first, and every memo search is refused without the second. Turn memo.recallBodyTools off together with either one" .Values.memo.bodyTools .Values.memo.keep) -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+본체 init의 인자 knowledge(values.yaml knowledge.bodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독 템플릿도 부르는 까닭은 olive.author.bodyTools와 같다.
+본체는 지난 일 찾기의 인자 없이 받으면 81로 끝난다. 감독의 지식 글 찾기가 꺼져 있으면 본체가 찾을 때마다 거절당한다. 감독만 켠 것(knowledge.search)은 멈추지 않는다. 켜는 차례의 가운데
+단계가 그 모양이다.
+*/}}
+{{- define "olive.knowledge.bodyTools" -}}
+{{- if .Values.knowledge.bodyTools -}}
+{{- if not (and .Values.memo.bodyTools .Values.knowledge.search) -}}
+{{- fail (printf "knowledge.bodyTools needs memo.bodyTools and knowledge.search (got %v, %v): the body init exits 81 without the first, and every knowledge search is refused without the second. Turn knowledge.bodyTools and remember.bodyTools off together with either one" .Values.memo.bodyTools .Values.knowledge.search) -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+본체 init의 인자 remember(values.yaml remember.bodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독 템플릿도 부르는 까닭은 olive.author.bodyTools와 같다.
+본체는 지식 글 찾기의 인자(knowledge) 없이 받으면 81로 끝난다. 그 인자의 전제는 olive.knowledge.bodyTools가 본다. 봇의 스위치(frontDoor.remember)가 꺼진 것은 멈추지
+않는다. 봇만 급히 끄는 단계가 그 모양이다.
+*/}}
+{{- define "olive.remember.bodyTools" -}}
+{{- if .Values.remember.bodyTools -}}
+{{- if not .Values.knowledge.bodyTools -}}
+{{- fail "remember.bodyTools needs knowledge.bodyTools (the body init exits 81 without it). Turn remember.bodyTools off together with it" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+본체 init의 인자 forget(values.yaml forget.bodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독 템플릿도 부르는 까닭은 olive.author.bodyTools와 같다.
+본체는 다른 인자 없이도 이 인자를 받는다. 봇의 스위치(frontDoor.forget)가 꺼진 것은 멈추지 않는다. 봇만 급히 끄는 단계가 그 모양이다.
+*/}}
+{{- define "olive.forget.bodyTools" -}}
+{{- if .Values.forget.bodyTools -}}
+{{- if not .Values.session.enabled -}}
+{{- fail "forget.bodyTools needs session.enabled (it is an argument of the body init in the session pod)" -}}
 {{- end -}}
 true
 {{- end -}}
