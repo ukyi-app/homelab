@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix, relative, resolve } from "node:path";
-import { type Doc, type Violation, ROOT, effectiveSources, fmt, gitFiles, parseAll, podObjectRefs, readText, sameRepo, tempDir } from "./lib";
+import { type Doc, type Violation, PROFILE_CONFIGMAP, PROFILE_KEY, ROOT, effectiveSources, fmt, gitFiles, parseAll, podObjectRefs, readText, sameRepo, tempDir } from "./lib";
 import { authorRevision, readerRevision, reviewerRevision } from "./image-revision";
 import { AUTHOR_ALLOW, OBSERVATION, WORKLOAD_KINDS, checkOliveAuthorPod, checkReadonlyRbac, checkSandbox, context, expand, id, podSpec } from "./policy";
 import { type RenderOptions, type RootOverlay, clusterRestore, fillEmpty, filledValuesObject, helmTemplate, listShapeErrors, listedArgoApps, loadValues, mergeValues, parseRendered, readValues, renderAll } from "./render";
@@ -355,8 +355,6 @@ const effectKeyPath = (t: Target) => `/olive/executors/${t.id}`;
 // 역할 프로필(templates/executor-deployments.yaml의 ConfigMap, olive src/executor/runtime.ts parseProfile). 템플릿 값을 바꾸면 여기도 함께 고친다.
 const PROFILE_VOLUME = "profile";
 const PROFILE_DIR = "/run/olive/profile";
-const PROFILE_CONFIGMAP = "olive-role-profile";
-const PROFILE_KEY = "profile.json";
 const PROFILE_FILE = `${PROFILE_DIR}/${PROFILE_KEY}`;
 const PROFILE_ANNOTATION = "checksum/role-profile";
 // 파드 UID env(D-155). 실행기는 정리 의도에 적은 UID와 지금 UID가 다르면 파드가 바뀌었다고 본다. 값 항목이나 다른 칸이면 교체를 가르지 못한다.
