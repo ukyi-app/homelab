@@ -1491,7 +1491,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 - **`memoRecallBodyTools` 만 되돌리기 [PR]:** `false` 와 새 세션 판이면 된다. 메모와 지난 일 찾기는 그대로 남는다.
 - **본체 이미지를 되돌리기 전에 [PR]:** 되돌릴 커밋의 `src/body/config.ts` 에서 `bodySettingsFromArgv` 가 지금 본체 `command` 의 `65532` 뒤에 있는 인자를 **모두** 받는지 본다. 모두 받으면 이미지만 되돌린다. **하나라도 모르면 고르지 말고 본체의 인자를 모두 끈다.** 하나만 몰라도 본체가 81로 끝나 세션이 서지 않고, 모르는 것만 골라 끄면 남은 값끼리 어긋나 렌더가 멈출 수 있다.
-  - **함께 `false` 로 두는 값:** `authorBodyTools`, `reviewerBodyTools`, `readerBodyTools`, `pullReviewBodyTools`, `memoBodyTools`, `memoRecallBodyTools`, `knowledgeBodyTools`, `rememberBodyTools`, `forgetBodyTools`, `replyStartBody`, `authorChangeNotesBody`. 새 세션 판도 올린다. `authorChangeNotes` 를 켰으면 함께 끈다. 감독도 다시 뜨므로 [olive-author.md](olive-author.md)의 "감독을 다시 띄우기 직전에"를 먼저 한다. `frontRemember` 를 켰으면 함께 끄고 12.4 "끄기"의 2번(봇)을 한다. `frontForget` 은 켜 두어도 된다.
+  - **함께 `false` 로 두는 값:** `authorBodyTools`, `reviewerBodyTools`, `readerBodyTools`, `pullReviewBodyTools`, `memoBodyTools`, `memoRecallBodyTools`, `knowledgeBodyTools`, `rememberBodyTools`, `forgetBodyTools`, `replyStartBody`, `authorChangeNotesBody`. 새 세션 판도 올린다. `authorChangeNotes` 는 켜 두어도 된다. `frontRemember` 를 켰으면 함께 끄고 12.4 "끄기"의 2번(봇)을 한다. `frontForget` 은 켜 두어도 된다.
   - 작성, 리뷰, 읽기를 켰으면 도는 일이 끝난 것을 먼저 본다([olive-author.md](olive-author.md), [olive-reader.md](olive-reader.md)의 끄기).
   - 새 세션의 `command` 가 `65532` 로 끝나는 것을 본 뒤에 이미지를 되돌린다. 다시 켤 때는 각 기능의 켜기 절차를 따른다. **되돌린 판이 그 절차의 필수 인자까지 모두 받는 기능만 켠다.**
 - **`memoRecallBodyTools` 를 켠 채 `memoKeep` 을 `"purge"` 나 `"off"` 로 바꾸면 렌더가 멈춘다.** 급하면 그 PR에서 함께 끄고 새 세션 판을 올린다.

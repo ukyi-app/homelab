@@ -3123,6 +3123,7 @@ const OLIVE_SWITCHES: Record<string, { off: unknown; needs: string[] }> = {
   authorBodyTools: { off: false, needs: ["author", "session"] },
   authorCardPaths: { off: false, needs: ["reviewerAssign", "frontApproval"] },
   authorChangeNotesBody: { off: false, needs: ["authorBodyTools"] },
+  // authorBodyTools가 켜져 있을 때만 기댄다. 표는 모두 켠 값에서 하나씩 끄므로 늘 기대는 것으로 적는다. authorBodyTools와 함께 꺼도 이 값은 남길 수 있는 것은 changeNotesTests가 본다.
   authorChangeNotes: { off: false, needs: ["authorChangeNotesBody"] },
   reviewer: { off: false, needs: ["author"] },
   reviewerAssign: { off: false, needs: ["reviewer"] },
@@ -7292,26 +7293,26 @@ function changeNotesTests(base: OliveInput): string[] {
   const byDefault = { changeNotesBody: author?.changeNotesBody, changeNotes: author?.changeNotes };
   if (!same(byDefault, { changeNotesBody: false, changeNotes: false })) bad.push(`차트 기본값 author의 두 값이 모두 끔이 아니다(${show(byDefault)}). 작성을 켠 모든 클러스터가 켜진다`);
   const dir = tempDir("olive-change-notes");
-  for (const [name, overlay, match] of [
+  for (const [name, overlay, match, ci = ["author"]] of [
     ["body-no-tools", { changeNotesBody: true }, "author.changeNotesBody needs author.bodyTools"],
-    ["supervisor-alone", { changeNotes: true }, "author.changeNotes needs author.changeNotesBody"],
+    ["supervisor-alone", { bodyTools: true, changeNotes: true }, "author.changeNotes with author.bodyTools needs author.changeNotesBody", ["session", "author"]],
     ["body-quoted", { changeNotesBody: "on" }, "'/author/changeNotesBody'"],
     ["supervisor-quoted", { changeNotes: "on" }, "'/author/changeNotes'"],
-  ] as [string, unknown, string][]) {
+  ] as [string, unknown, string, string[]?][]) {
     const f = join(dir, `${name}.json`);
     writeFileSync(f, JSON.stringify({ author: overlay }));
-    const r = helmTemplate("olive", OLIVE_CHART, "olive-control", [`${OLIVE_CHART}/ci/author.yaml`, f]);
+    const r = helmTemplate("olive", OLIVE_CHART, "olive-control", [...ci.map((x) => `${OLIVE_CHART}/ci/${x}.yaml`), f]);
     if (r.ok || !r.out.includes(match)) bad.push(`${name}: 차트 렌더가 "${match}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 400)}`);
   }
   const full = (d: Doc) => JSON.stringify(sortKeys({ origin: d.origin, ns: d.ns ?? null, obj: d.obj }));
   for (const c of clusterNames()) {
     const all = oliveAllOn(c);
     // 급히 끄는 PR이 이 값들에 걸렸을 때, 함께 끌 값을 오류 글이 말해 주는지까지 본다.
-    const tools = ["cluster.olive.authorChangeNotesBody는 cluster.olive.authorBodyTools가 true일 때만 켠다", "authorBodyTools를 끄려면 authorChangeNotesBody, authorChangeNotes, reviewerBodyTools도 함께 끄고 세션 판을 올린다"];
+    const tools = ["cluster.olive.authorChangeNotesBody는 cluster.olive.authorBodyTools가 true일 때만 켠다", "authorBodyTools를 끄려면 authorChangeNotesBody와 reviewerBodyTools도 함께 끄고 세션 판을 올린다. authorChangeNotes는 나중에 꺼도 된다"];
     for (const [name, olive, want] of [
       ["본체의 변경 도구만 끔", { authorBodyTools: false }, tools],
       ["두 값만 켠 채 본체의 변경 도구를 끔", { ...oliveOff("authorBodyTools"), authorChangeNotesBody: true, authorChangeNotes: true }, tools],
-      ["감독을 켠 채 본체의 값을 끔", { authorChangeNotesBody: false }, ["cluster.olive.authorChangeNotes는 cluster.olive.authorChangeNotesBody가 true일 때만 켠다", "authorChangeNotesBody를 끄려면 authorChangeNotes도 함께 끈다"]],
+      ["감독을 켠 채 본체의 값을 끔", { authorChangeNotesBody: false }, ["cluster.olive.authorChangeNotes는 cluster.olive.authorBodyTools가 true이면 authorChangeNotesBody도 true일 때만 켠다", "authorChangeNotesBody만 끄려면 authorChangeNotes도 함께 끄고"]],
     ] as [string, Record<string, unknown>, string[]][]) {
       const f = join(dir, `root-${c}-${Object.keys(olive).length}-${Object.keys(olive)[0]}.json`);
       writeFileSync(f, JSON.stringify({ cluster: { olive: mergeValues(all, olive) } }));
@@ -7322,16 +7323,16 @@ function changeNotesTests(base: OliveInput): string[] {
     const [app, session, supervisor] = ["Application/olive", "Deployment/session", "Deployment/supervisor"];
     let on: Doc[] | undefined;
     for (const [name, off, wantCommand, wantEnv, wantChanged] of [
-      ["모두 켬", [], ["publish", ...rest, "change-notes"], "on", []],
+      ["모두 켬", {}, ["publish", ...rest, "change-notes"], "on", []],
       // 본체만 켠 모양이다. 켜는 차례와 끄는 차례의 가운데 단계이고, 세션 파드는 그대로다.
-      ["감독만 끔", ["authorChangeNotes"], ["publish", ...rest, "change-notes"], undefined, [app, supervisor]],
-      ["둘 다 끔", ["authorChangeNotesBody"], ["publish", ...rest], undefined, [app, session, supervisor]],
+      ["감독만 끔", oliveOff("authorChangeNotes"), ["publish", ...rest, "change-notes"], undefined, [app, supervisor]],
+      ["둘 다 끔", oliveOff("authorChangeNotesBody"), ["publish", ...rest], undefined, [app, session, supervisor]],
       // 두 값을 건드리지 않고 리뷰의 도구만 끌 수 있다.
-      ["리뷰의 본체 도구를 끔", ["reviewerBodyTools"], ["author", ...rest, "change-notes"], "on", [app, session]],
-      // 급히 끄는 PR이다. 감독의 값까지 한 PR에서 꺼지므로 감독도 다시 뜬다.
-      ["본체의 변경 도구를 끔", ["authorBodyTools"], rest, undefined, [app, session, supervisor]],
-    ] as [string, string[], string[], string | undefined, string[]][]) {
-      const docs = checkedRender(base, c, mergeValues(all, oliveOff(...off)));
+      ["리뷰의 본체 도구를 끔", oliveOff("reviewerBodyTools"), ["author", ...rest, "change-notes"], "on", [app, session]],
+      // 급히 끄는 PR이다. 감독의 값은 켠 채라 감독이 다시 뜨지 않고 도는 작업이 끊기지 않는다.
+      ["본체의 변경 도구를 급히 끔", { ...oliveOff("authorBodyTools"), authorChangeNotes: true }, rest, "on", [app, session]],
+    ] as [string, Record<string, unknown>, string[], string | undefined, string[]][]) {
+      const docs = checkedRender(base, c, mergeValues(all, off));
       if (typeof docs === "string") {
         bad.push(`${c} ${name}: 렌더가 걸렸다: ${docs}`);
         continue;

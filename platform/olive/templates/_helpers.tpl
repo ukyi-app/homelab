@@ -1276,19 +1276,21 @@ true
 {{- define "olive.author.changeNotesBody" -}}
 {{- if .Values.author.changeNotesBody -}}
 {{- if not .Values.author.bodyTools -}}
-{{- fail "author.changeNotesBody needs author.bodyTools (the body init exits 81 on change-notes without author or publish). Turn author.changeNotes and author.changeNotesBody off together with it" -}}
+{{- fail "author.changeNotesBody needs author.bodyTools (the body init exits 81 on change-notes without author or publish). Turn author.changeNotesBody off together with it, author.changeNotes can stay on" -}}
 {{- end -}}
 true
 {{- end -}}
 {{- end }}
 
 {{/*
-감독의 고친 내용 env(values.yaml author.changeNotes). 받는 값: root. 끔이면 빈 결과다. 본체가 이 칸을 모르면 설명을 받고도 받지 못했다고 답하므로 본체의 값이 꺼져 있으면 멈춘다.
+감독의 고친 내용 env(values.yaml author.changeNotes). 받는 값: root. 끔이면 빈 결과다. 본체가 이 칸을 모르면 설명을 받고도 받지 못했다고 답하므로, 변경을 맡기는 본체(author.bodyTools)에
+changeNotesBody가 없으면 멈춘다. 새 변경을 맡기지 못하는 본체에는 멈추지 않는다: 여기서 묶으면 bodyTools를 급히 끄는 PR이 감독까지 다시 띄워 도는 작업이 끊긴다. 함정: 끄기 전에 맡긴 변경의
+답에는 설명이 그대로 실린다.
 */}}
 {{- define "olive.author.changeNotesEnv" -}}
 {{- if .Values.author.changeNotes -}}
-{{- if not .Values.author.changeNotesBody -}}
-{{- fail "author.changeNotes needs author.changeNotesBody (a body without it says that it did not get the notes it was given). Turn author.changeNotes off together with it" -}}
+{{- if and .Values.author.bodyTools (not .Values.author.changeNotesBody) -}}
+{{- fail "author.changeNotes with author.bodyTools needs author.changeNotesBody (a body without it says that it did not get the notes it was given). Turn author.changeNotes off, or author.changeNotesBody on" -}}
 {{- end -}}
 - name: OLIVE_CHANGE_NOTES
   value: "on"

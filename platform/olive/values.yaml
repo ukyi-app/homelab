@@ -741,7 +741,8 @@ diagnosis:
 #     root는 클러스터 값 cluster.olive.authorChangeNotesBody가 true일 때만 true를 넘긴다. bodyTools가 꺼져 있으면 렌더가 멈춘다. 켜고 끌 때 session.profileRevision도 올린다.
 #     함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다. 본체 이미지를 되돌리기 전에 이 값부터 끈다.
 #   changeNotes: 감독이 그 이름과 설명을 본체의 답에 싣는다(감독 env OLIVE_CHANGE_NOTES). 기본 false. root는 클러스터 값 cluster.olive.authorChangeNotes가 true일 때만 true를 넘긴다.
-#     changeNotesBody가 꺼져 있으면 렌더가 멈춘다: 감독만 켜면 본체가 설명을 받고도 받지 못했다고 답한다. changeNotesBody만 켠 것은 받는다. 켜고 끄는 차례의 가운데 단계다.
+#     bodyTools가 켜져 있는데 changeNotesBody가 꺼져 있으면 렌더가 멈춘다: 본체가 설명을 받고도 받지 못했다고 답한다. bodyTools가 꺼져 있으면 받는다: 그것을 급히 끄는 PR이 감독을 다시 띄우지 않게 한다.
+#     changeNotesBody만 켠 것도 받는다. 켜고 끄는 차례의 가운데 단계다.
 #     두 값의 기본값은 CI(tools/ci/olive.ts changeNotesTests)가 본다. 이 인자와 env를 읽는 이미지인지는 CI가 보지 않는다. 켜고 끄는 차례는 docs/runbooks-public/olive-author.md 3.6절에 있다.
 #   limits: 작성 실행 한 번의 한도. 감독만 env OLIVE_AUTHOR_*로 받는다(templates/_helpers.tpl olive.author.supervisorEnv). 하나라도 비면 켠 렌더가 멈춘다.
 #     assignDeadlineMs: 배정부터 실행의 기한까지(밀리초). 넘기면 실행기가 결과를 버린다. 작성 프로그램의 단계 상한을 더한 2400000보다 커야 하고
