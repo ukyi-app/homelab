@@ -2269,6 +2269,7 @@ function clusterWiringTests(base: OliveInput): string[] {
     ["authorCardPaths", { cluster: { olive: { authorCardPaths: "false" } } }],
     ["authorChangeNotesBody", { cluster: { olive: { authorChangeNotesBody: "false" } } }],
     ["authorChangeNotes", { cluster: { olive: { authorChangeNotes: "false" } } }],
+    ["authorGitNotes", { cluster: { olive: { authorGitNotes: "false" } } }],
     ["reader", { cluster: { olive: { reader: "false" } } }],
     ["readerAssign", { cluster: { olive: { readerAssign: "false" } } }],
     ["readerBodyTools", { cluster: { olive: { readerBodyTools: "false" } } }],
@@ -3125,6 +3126,9 @@ const OLIVE_SWITCHES: Record<string, { off: unknown; needs: string[] }> = {
   authorChangeNotesBody: { off: false, needs: ["authorBodyTools"] },
   // authorBodyTools가 켜져 있을 때만 기댄다. 표는 모두 켠 값에서 하나씩 끄므로 늘 기대는 것으로 적는다. authorBodyTools와 함께 꺼도 이 값은 남길 수 있는 것은 changeNotesTests가 본다.
   authorChangeNotes: { off: false, needs: ["authorChangeNotesBody"] },
+  // 작성의 역할 프로필에 싣는 두 값. 끔은 프로필에 아무것도 더하지 않는 기본값이다. 어느 값에도 기대지 않아, 다른 스위치를 끄는 PR이 이 값에 걸리지 않는 것을 oliveOffTests가 함께 본다.
+  authorStopTokens: { off: "", needs: [] },
+  authorGitNotes: { off: true, needs: [] },
   reviewer: { off: false, needs: ["author"] },
   reviewerAssign: { off: false, needs: ["reviewer"] },
   reviewerBodyTools: { off: false, needs: ["reviewerAssign", "authorBodyTools", "frontDoor"] },
@@ -3206,6 +3210,9 @@ export function oliveAllOn(c: string): Record<string, unknown> {
     authorCardPaths: true,
     authorChangeNotesBody: true,
     authorChangeNotes: true,
+    // 뜻 없는 가장 작은 수다. 예산(author.limits.runTokens)을 어떻게 바꿔도 그보다 크지 않아 이 렌더가 멈추지 않는다.
+    authorStopTokens: 1,
+    authorGitNotes: false,
     reviewer: true,
     reviewerAssign: true,
     reviewerRunTokens: 100000,
@@ -5704,6 +5711,11 @@ const AUTHOR_PROFILE = {
   stdin: "brief",
   artifact: "bytes",
 };
+// 값이 기본값이 아닐 때만 프로필에 더하는 env. 이름과 글은 작성 프로그램이 읽는 것이라 글자로 적는다. 다른 이름은 말없이 지나가고, 십진 정수나 off가 아닌 글은 모든 부탁을 설정 오류로 끝낸다.
+function authorSwitchEnv(get: ((path: string) => unknown) | undefined): Record<string, string> {
+  const stop = get?.("author.limits.stopTokens");
+  return { ...(stop === "" || stop === undefined ? {} : { OLIVE_AUTHOR_STOP_TOKENS: String(stop) }), ...(get?.("author.gitNotes") === false ? { OLIVE_AUTHOR_GIT_NOTES: "off" } : {}) };
+}
 const AUTHOR_DEADLINE_MIN_MS = 2_400_000;
 function authorEnvProblems(ctr: any): string[] {
   const out: string[] = [];
@@ -5807,7 +5819,7 @@ export function checkAuthor(
         continue;
       }
       // revision이 감독의 기대값과 같은지는 olive-role-profile이 본다.
-      const wantProfile: Record<string, unknown> = AUTHOR_PROFILE;
+      const wantProfile: Record<string, unknown> = { ...AUTHOR_PROFILE, env: { ...AUTHOR_PROFILE.env, ...authorSwitchEnv(get) } };
       for (const k of keysOf(profile, wantProfile)) if (k !== "revision" && !same(profile?.[k], wantProfile[k])) push(id(cm), `작성 프로필의 ${k}(${show(profile?.[k])})가 표의 ${show(wantProfile[k])}가 아니다`);
     }
     const dep = u.olive.find((d) => d.obj.kind === "Deployment" && nsOf(d) === t.namespace && d.obj.metadata?.name === t.deployment);
@@ -7350,6 +7362,109 @@ function changeNotesTests(base: OliveInput): string[] {
     const alone = bodyAndSupervisor(base, c, mergeValues(all, oliveOff("reviewer", "reader", "memoKeep", "memoSearch", "replyStartBody", "forgetBodyTools")));
     if (typeof alone === "string") bad.push(`${c} 작성 말고는 본체의 값 없이 켬: 렌더가 걸렸다: ${alone}`);
     else if (!same(alone.command, [...BODY_COMMAND, "author", "change-notes"])) bad.push(`${c} 작성 말고는 본체의 값 없이 켬: 본체 command가 ${show(alone.command)}다`);
+  }
+  return bad;
+}
+
+// 작성 실행을 토큰 수에서 멈추는 값(author.limits.stopTokens)과 git 안내를 끄는 값(author.gitNotes). 기대값을 글자로 적는 까닭은 memoTests와 같다: 읽는 쪽은 작성 이미지의 프로그램이다.
+// 바탕은 모두 켠 값(oliveAllOn)이다. 다른 스위치를 하나씩 끈 렌더가 이 값들을 켠 채 서는지는 oliveOffTests가 본다.
+function authorStopTests(base: OliveInput): string[] {
+  const bad: string[] = [];
+  const author = getPath(readValues(`${OLIVE_CHART}/values.yaml`), "author");
+  const byDefault = { stopTokens: author?.limits?.stopTokens, gitNotes: author?.gitNotes };
+  if (!same(byDefault, { stopTokens: "", gitNotes: true })) bad.push(`차트 기본값 author의 두 값이 빈 글과 true가 아니다(${show(byDefault)}). root는 기본값을 넘기지 않아 작성을 켠 모든 클러스터가 바뀐다`);
+  const dir = tempDir("olive-author-stop");
+  const chart = (name: string, overlay: unknown, ci = "author") => {
+    const f = join(dir, `${name}.json`);
+    writeFileSync(f, JSON.stringify({ author: overlay }));
+    return helmTemplate("olive", OLIVE_CHART, "olive-control", [`${OLIVE_CHART}/ci/${ci}.yaml`, f]);
+  };
+  const profiles = (docs: any[]): Record<string, any> => Object.fromEntries(docs.filter((d) => d?.kind === "ConfigMap" && d.metadata?.name === PROFILE_CONFIGMAP).map((d) => [d.metadata.namespace, JSON.parse(d.data[PROFILE_KEY])]));
+  const plain = { OLIVE_AUTHOR_AUTH: "subscription", OLIVE_MODEL_RELAY_URL: "http://10.43.0.37:8083", HTTPS_PROXY: "http://10.43.0.36:3128" };
+  // ci/reviewer.yaml에는 다른 작업자의 프로필이 모두 있다. 작성의 env 말고 달라진 칸이 있으면 다른 역할로 샌 것이다.
+  const before = chart("before", {}, "reviewer");
+  const without = profiles(before.ok ? parseAll(before.out) : []);
+  if (Object.keys(without).sort().join(" ") !== "olive-author olive-diagnosis olive-reader olive-reviewer") bad.push(`ci/reviewer.yaml 렌더의 역할 프로필이 넷이 아니다(이 시험의 전제): ${before.ok ? Object.keys(without).join("·") : before.out.trim().slice(0, 400)}`);
+  for (const [name, overlay, more] of [
+    ["기본값", {}, {}],
+    ["토큰 수만", { limits: { runTokens: 150000, stopTokens: 150000 } }, { OLIVE_AUTHOR_STOP_TOKENS: "150000" }],
+    ["백만을 넘는 수", { limits: { runTokens: 999999999, stopTokens: 1500000 } }, { OLIVE_AUTHOR_STOP_TOKENS: "1500000" }],
+    ["가장 큰 수", { limits: { runTokens: 999999999, stopTokens: 999999999 } }, { OLIVE_AUTHOR_STOP_TOKENS: "999999999" }],
+    ["git 안내만", { gitNotes: false }, { OLIVE_AUTHOR_GIT_NOTES: "off" }],
+    ["둘 다", { limits: { stopTokens: 1 }, gitNotes: false }, { OLIVE_AUTHOR_STOP_TOKENS: "1", OLIVE_AUTHOR_GIT_NOTES: "off" }],
+  ] as [string, unknown, Record<string, string>][]) {
+    const r = chart("profile", overlay, "reviewer");
+    const got = profiles(r.ok ? parseAll(r.out) : []);
+    const want = { ...without, "olive-author": { ...without["olive-author"], env: { ...plain, ...more } } };
+    if (!r.ok || !same(got, want)) bad.push(`${name}: 역할 프로필이 기대와 다르다: ${r.ok ? show(Object.fromEntries(Object.entries(got).map(([k, p]) => [k, p.env]))) : r.out.trim().slice(0, 400)}`);
+  }
+  for (const [name, overlay, match] of [
+    ["over-budget", { limits: { runTokens: 150000, stopTokens: 150001 } }, "author.limits.stopTokens (150001) must not exceed author.limits.runTokens (150000): a run could spend more than the ledger reserves for it. Lower cluster.olive.authorStopTokens, or raise author.limits.runTokens in the same change"],
+    ["stop-quoted", { limits: { stopTokens: "1000" } }, "/author/limits/stopTokens"],
+    ["stop-zero", { limits: { stopTokens: 0 } }, "/author/limits/stopTokens"],
+    ["stop-negative", { limits: { stopTokens: -1 } }, "/author/limits/stopTokens"],
+    ["stop-fraction", { limits: { stopTokens: 1000.5 } }, "/author/limits/stopTokens"],
+    ["stop-ten-digits", { limits: { stopTokens: 1000000000 } }, "/author/limits/stopTokens"],
+    ["notes-quoted", { gitNotes: "false" }, "/author/gitNotes"],
+  ] as [string, unknown, string][]) {
+    const r = chart(name, overlay);
+    if (r.ok || !r.out.includes(match)) bad.push(`${name}: 차트 렌더가 "${match}"로 멈추지 않았다: ${r.ok ? "렌더됨" : r.out.trim().slice(0, 400)}`);
+  }
+  // 작성을 끈 차트는 두 값을 읽지 않는다. 예산보다 큰 값이 남아 있어도 작성을 끄는 PR이 막히지 않는다.
+  const [off, none] = [chart("off", { enabled: false, limits: { runTokens: 150000, stopTokens: 150001 }, gitNotes: false }), chart("none", { enabled: false })];
+  if (!off.ok || !none.ok || off.out !== none.out) bad.push(`작성을 끈 렌더가 두 값에 따라 달라진다: ${off.ok ? "문서가 다름" : off.out.trim().slice(0, 400)}`);
+
+  const full = (d: Doc) => JSON.stringify(sortKeys({ origin: d.origin, ns: d.ns ?? null, obj: d.obj }));
+  for (const c of clusterNames()) {
+    const root = (name: string, olive: Record<string, unknown>) => {
+      const f = join(dir, `root-${c}-${name}.json`);
+      writeFileSync(f, JSON.stringify({ cluster: { olive } }));
+      return helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, f]);
+    };
+    for (const [name, value, seen] of [
+      ["quoted", "1000", '"1000"'],
+      ["zero", 0, "0"],
+      ["negative", -1, "-1"],
+      ["fraction", 1000.5, "1000.5"],
+      ["ten-digits", 1000000000, "1000000000"],
+      ["bool", true, "true"],
+    ] as [string, unknown, string][]) {
+      const want = `cluster.olive.authorStopTokens(작성 실행 하나를 멈추는 토큰 수)는 빈 글이나 따옴표 없는 1~9자리 양의 정수다(지금 ${seen})`;
+      const v = root(name, { authorStopTokens: value });
+      if (v.ok || !v.out.includes(want)) bad.push(`${c} ${name}: root 렌더가 "${want}"로 멈추지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
+    }
+    // 예산을 모르는 root는 큰 수도 그대로 넘긴다. 예산과 견주는 것은 위에서 본 차트다.
+    const passed = root("passed", mergeValues(oliveAllOn(c), { authorStopTokens: 1500000 }));
+    const app = parseAll(passed.ok ? passed.out : "").find((d: any) => d?.kind === "Application" && d.metadata?.name === "olive");
+    const got = getPath(app, "spec.source.helm.valuesObject.author");
+    if (!same({ limits: got?.limits, gitNotes: got?.gitNotes }, { limits: { stopTokens: 1500000 }, gitNotes: false })) bad.push(`${c}: root가 넘긴 author의 두 값이 다르다: ${passed.ok ? show(got) : passed.out.trim().slice(0, 300)}`);
+
+    const all = oliveAllOn(c);
+    const [appDoc, session, profile, executor] = ["Application/olive", "Deployment/session", "ConfigMap/olive-role-profile", "Deployment/executor"];
+    let on: Doc[] | undefined;
+    for (const [name, over, wantEnv, wantChanged] of [
+      ["둘 다 켬", {}, { OLIVE_AUTHOR_STOP_TOKENS: "1", OLIVE_AUTHOR_GIT_NOTES: "off" }, []],
+      // 판을 올리지 않고 값만 바꾸면 작성 실행기만 다시 뜬다. 감독과 세션은 그대로다.
+      ["토큰 수만 비움", { authorStopTokens: "" }, { OLIVE_AUTHOR_GIT_NOTES: "off" }, [appDoc, profile, executor]],
+      ["git 안내만 되돌림", { authorGitNotes: true }, { OLIVE_AUTHOR_STOP_TOKENS: "1" }, [appDoc, profile, executor]],
+      ["둘 다 되돌림", { authorStopTokens: "", authorGitNotes: true }, {}, [appDoc, profile, executor]],
+      // "고쳐 줘"를 급히 끄는 PR이다. 두 값을 켠 채 두어도 서고, 세션만 다시 떠 도는 작성이 끊기지 않는다.
+      ["본체의 변경 도구를 급히 끔", { ...oliveOff("authorBodyTools"), authorChangeNotes: true }, { OLIVE_AUTHOR_STOP_TOKENS: "1", OLIVE_AUTHOR_GIT_NOTES: "off" }, [appDoc, session]],
+    ] as [string, Record<string, unknown>, Record<string, string>, string[]][]) {
+      const docs = checkedRender(base, c, mergeValues(all, over));
+      if (typeof docs === "string") {
+        bad.push(`${c} ${name}: 렌더가 걸렸다: ${docs}`);
+        continue;
+      }
+      on ??= docs;
+      const env = profiles(docs.filter((d) => sourceOf(d.origin).cluster === c).map((d) => d.obj))["olive-author"]?.env;
+      if (!same(env, { ...plain, ...wantEnv })) bad.push(`${c} ${name}: 작성 프로필의 env가 ${show(env)}다(기대 ${show({ ...plain, ...wantEnv })})`);
+      const was = new Set(on.map(full));
+      const changed = docs.filter((d) => !was.has(full(d)));
+      const names = changed.map((d) => `${d.obj.kind}/${d.obj.metadata?.name}`).sort();
+      const elsewhere = changed.filter((d) => [profile, executor].includes(`${d.obj.kind}/${d.obj.metadata?.name}`) && nsOf(d) !== "olive-author");
+      if (docs.length !== on.length || !same(names, [...wantChanged].sort()) || elsewhere.length > 0) bad.push(`${c} ${name}: 둘 다 켠 렌더와 다른 문서가 ${show(changed.map(id))}다(기대 ${show(wantChanged)}, 프로필과 실행기는 ns olive-author)`);
+    }
   }
   return bad;
 }
@@ -10800,6 +10915,7 @@ const SELF_TESTS: Record<string, (base: OliveInput, fixtures: Fixture[]) => stri
   rememberTests: (base) => rememberTests(base),
   forgetTests: (base) => forgetTests(base),
   changeNotesTests: (base) => changeNotesTests(base),
+  authorStopTests: (base) => authorStopTests(base),
   oliveOffTests: () => oliveOffTests(),
   listedSessionTest,
   sessionOnlyClientTests,
@@ -10809,7 +10925,7 @@ const fixtureUnit = (control: string, file: string) => `${control} ${file}`;
 export const oliveFixtureUnits = (): string[] => [...Object.keys(SELF_TESTS), ...EXPECTED_CONTROLS.flatMap((c) => fixtureFiles().map((f) => fixtureUnit(c, f)))];
 
 // 일의 목록을 n묶음으로 나눈다. 시간은 이름 있는 시험의 어림(초)과 fixture 짝 하나의 어림이다. 틀리면 묶음의 끝나는 때만 어긋난다.
-const UNIT_SECONDS: Record<string, number> = { ...Object.fromEntries(PROD_STAGES.map(([s]) => [`workerExecutorTests(${s})`, 16])), frontDoorTests: 15, oliveOffTests: 12, frontDoorLinkTests: 8, authorTests: 7, testValueTests: 5, imageOverrideTests: 5, reviewerTests: 9, memoTests: 9, replyStartTests: 7, cardPathsTests: 7, knowledgeTests: 7, rememberTests: 9, forgetTests: 7, changeNotesTests: 10, roleProfileTests: 4 };
+const UNIT_SECONDS: Record<string, number> = { ...Object.fromEntries(PROD_STAGES.map(([s]) => [`workerExecutorTests(${s})`, 16])), frontDoorTests: 15, oliveOffTests: 12, frontDoorLinkTests: 8, authorTests: 7, testValueTests: 5, imageOverrideTests: 5, reviewerTests: 9, memoTests: 9, replyStartTests: 7, cardPathsTests: 7, knowledgeTests: 7, rememberTests: 9, forgetTests: 7, changeNotesTests: 10, authorStopTests: 10, roleProfileTests: 4 };
 export const oliveFixtureParts = (n: number): string[][] => balance(oliveFixtureUnits(), n, (u) => UNIT_SECONDS[u] ?? (Object.hasOwn(SELF_TESTS, u) ? 2 : 0.1));
 
 // ran: 실제로 돈 일. covered: 음성 fixture가 돈 규칙. ms: 이름 있는 시험마다 걸린 시간.

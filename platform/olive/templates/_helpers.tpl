@@ -1214,6 +1214,7 @@ true
   - 대상: 감독은 대상 표에서 id author를 글자로 찾는다. 그 줄의 roles에 작성이 있는지는 olive.targets가 role로 본다.
   - 기한: 작성 프로그램의 단계 상한을 더한 40분보다 길어야 한다. 꼴(1~9자리 양의 정수)은 values.schema.json이 본다.
   - 진단이 켜져 있음은 olive.author.enabled가, 작성의 기대 프로필이 진단과 같음은 olive.diagnosis.supervisorEnv가 본다.
+  - 멈추는 값(limits.stopTokens)은 감독의 env가 아니지만 여기서 예산과 견준다. 예산보다 크면 장부에 적은 것보다 더 쓰는 실행이 생겨 예산의 합이 틀린다.
 함정: 숫자는 olive.diagnosis.supervisorEnv와 같은 이유로 int64와 %d로 적는다.
 */}}
 {{- define "olive.author.supervisorEnv" -}}
@@ -1227,6 +1228,9 @@ true
 {{- $tokens := required "author.limits.runTokens is required when author.enabled is true (token budget of one author run; an administrator decides it)" $l.runTokens -}}
 {{- if le (int64 $deadline) 2400000 -}}
 {{- fail "author.limits.assignDeadlineMs must be greater than 2400000 (the step limits of the author program; the supervisor exits 91)" -}}
+{{- end -}}
+{{- if and $l.stopTokens (gt (int64 $l.stopTokens) (int64 $tokens)) -}}
+{{- fail (printf "author.limits.stopTokens (%d) must not exceed author.limits.runTokens (%d): a run could spend more than the ledger reserves for it. Lower cluster.olive.authorStopTokens, or raise author.limits.runTokens in the same change" (int64 $l.stopTokens) (int64 $tokens)) -}}
 {{- end -}}
 - name: OLIVE_AUTHOR_ASSIGN_DEADLINE_MS
   value: {{ printf "%d" (int64 $deadline) | quote }}
@@ -1464,6 +1468,8 @@ true
 값이 아니다(ukyi-app/olive src/author/author.md).
   - argv: 붙인 Claude Code, 작업 볼륨, 대리의 링크 폴더.
   - env: 주소 둘은 중계와 출구 프록시의 값에서 만든다. NO_PROXY는 두지 않는다: 중계 하나만 직접 부르고 나머지는 모두 프록시를 지난다.
+    OLIVE_AUTHOR_STOP_TOKENS(limits.stopTokens)와 OLIVE_AUTHOR_GIT_NOTES(gitNotes)는 기본값이면 두지 않는다. 두면 뜻이 같아도 프로필의 글이 달라져 실행기가 다시 뜬다.
+    숫자를 int64와 %d로 적는 이유는 olive.diagnosis.supervisorEnv와 같다. 작성 프로그램은 십진 정수가 아닌 글을 설정 오류로 거절해 모든 부탁이 실패한다.
   - revision: 비면 진단의 판이다. 감독은 기대 판을 하나만 쓰고, 시험 클러스터는 진단의 판을 따로 덮는다.
   - credentialEnv: 감독이 실행마다 주는 값의 이름이다. 중계는 그 값을 버리고 자기 자격을 넣으므로 감독은 이 역할에 가짜 값을 보내야 한다.
     함정: 역할을 가르지 않는 감독은 진단과 같은 진짜 구독 토큰을 보내, 도구가 도는 컨테이너의 환경에 남긴다. 매니페스트에는 보이지 않아 CI가 잡지
@@ -1474,6 +1480,8 @@ true
 {{- $a := .Values.author -}}
 {{- $revision := $a.profileRevision | default .Values.diagnosis.profileRevision -}}
 {{- $env := dict "OLIVE_AUTHOR_AUTH" "subscription" "OLIVE_MODEL_RELAY_URL" (printf "http://%s:%d" $a.relay.clusterIP (int $a.relay.port)) "HTTPS_PROXY" (printf "http://%s:%d" $a.egress.clusterIP (int $a.egress.port)) -}}
+{{- with $a.limits.stopTokens }}{{ $_ := set $env "OLIVE_AUTHOR_STOP_TOKENS" (printf "%d" (int64 .)) }}{{ end -}}
+{{- if not $a.gitNotes }}{{ $_ := set $env "OLIVE_AUTHOR_GIT_NOTES" "off" }}{{ end -}}
 {{- $argv := list (printf "%s/claude" (include "olive.author.claudeDir" .)) (include "olive.author.workDir" .) (include "olive.agentLinkDir" .) -}}
 {{- toYaml (dict "revision" $revision "program" "/opt/olive/olive-author" "argv" $argv "cwd" "/tmp" "env" $env "credentialEnv" "CLAUDE_CODE_OAUTH_TOKEN" "stdin" "brief" "artifact" "bytes") -}}
 {{- end }}
