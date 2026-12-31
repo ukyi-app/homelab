@@ -1,0 +1,17 @@
+# 세션의 init이 받는 Claude Code를 바꾸고 세션 판을 그대로 둔 PR.
+on: prod
+want: []
+warn:
+  - 'platform/root/values-prod.yaml: 다른데(fetch.env.CLAUDE_SHA256) 판이 그대로 "session-a"이다'
+before:
+  chart:
+    session:
+      profileRevision: session-a
+    diagnosis:
+      profileRevision: diagnosis-a
+after:
+  chart:
+    session:
+      fetch:
+        claude:
+          sha256: "2222222222222222222222222222222222222222222222222222222222222222"

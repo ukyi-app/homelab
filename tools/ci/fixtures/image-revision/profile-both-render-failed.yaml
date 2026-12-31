@@ -1,0 +1,20 @@
+# 기준 커밋도 작업 트리도 렌더를 거절하는 PR. 기준의 경고가 작업 트리의 위반을 가리지 않는다.
+on: prod
+withoutClusterCheck: true
+want:
+  - 'platform/root/values-prod.yaml: 작업 트리의 platform/olive를 렌더하지 못해 프로필의 내용과 판을 대조하지 못했다'
+before:
+  chart:
+    session:
+      profileRevision: session-a
+    diagnosis:
+      profileRevision: diagnosis-a
+  prod:
+    cluster:
+      olive:
+        knowledgeBodyTools: false
+after:
+  prod:
+    cluster:
+      olive:
+        forgetBodyTools: false
