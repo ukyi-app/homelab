@@ -1,0 +1,27 @@
+# 리뷰 프로필의 인자를 바꾸면서, 바뀌기 전 내용을 담은 다른 이름의 ConfigMap을 같은 네임스페이스의 뒤에 더한 PR. 사본이 진짜 프로필을 가리지 않는다.
+on: prod
+want: []
+warn:
+  - 'platform/root/values-prod.yaml: 작업자 pr_review의 프로필(olive-reviewer)이 기준'
+before:
+  chart:
+    session:
+      profileRevision: session-a
+    diagnosis:
+      profileRevision: diagnosis-a
+edit:
+  file: platform/olive/templates/executor-deployments.yaml
+  old: |2
+      profile.json: {{ $profile | quote }}
+    ---
+  new: |2
+      profile.json: {{ $profile | replace "/tmp/review" "/tmp/review-b" | quote }}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: olive-role-profile-copy
+      namespace: {{ .namespace }}
+    data:
+      profile.json: {{ $profile | quote }}
+    ---
