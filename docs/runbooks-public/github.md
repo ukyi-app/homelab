@@ -1,6 +1,6 @@
 # GitHub 보호 설정 운영 (`infra/github`)
 
-GitHub 보호 설정(ruleset, environment `automerge`, Actions 권한)은 Terraform root `infra/github`가 선언하고, owner가 로컬에서 래퍼 `tools/tf-github.sh`로만 적용한다(설계 C.3.9, D-28). T12부터 `homelab github plan·apply·verify`가 같은 규칙으로 감싼다. CI는 자격 없이 `terraform test`(mock)만 하고 plan하지 않는다.
+GitHub 보호 설정(ruleset, environment `automerge`, Actions 권한)은 Terraform root `infra/github`가 선언하고, owner가 로컬에서 래퍼 `tools/tf-github.sh`로만 적용한다(설계 C.3.9, D-28). T12부터 `homelab github plan·apply·verify`가 같은 규칙으로 감싼다. CI는 자격 없이 `terraform test`(mock)와 적용 순서 검사만 하고 plan하지 않는다.
 
 - 외부 변경(apply, `gh api` 쓰기)은 사람 승인 뒤에 하고 [approvals.md](../plans/2026-10-17-homelab-rebuild/approvals.md)에 남긴다.
 - 래퍼는 작업 사본이 아니라 github.com에서 새로 clone한 main으로 돈다(작업 사본의 git 설정·remote·hook을 쓰지 않는다). 그래서 바꾼 HCL은 PR 병합 뒤에야 plan에 나온다. PR 단계의 미리보기는 CI의 mock 시험뿐이다.
@@ -112,7 +112,7 @@ homelab ruleset이 지워진 동안은 2번까지 보호 공백이 있다. 자�
 
 ## 5. 되돌리기
 
-- ruleset: HCL에서 enforcement를 `disabled`로 바꿔 apply한다. 급하면 `gh api -X PUT repos/ukyi-app/homelab/rulesets/<id> -f enforcement=disabled` 뒤 HCL을 맞춘다. 그 전에 `main-interim`을 active로 한다.
+- ruleset(`writer-fence`와 `bot-branches`는 빼고. 이 둘은 7절 3번과 8절 7번을 따른다): HCL에서 enforcement를 `disabled`로 바꿔 apply한다. 급하면 `gh api -X PUT repos/ukyi-app/homelab/rulesets/<id> -f enforcement=disabled` 뒤 HCL을 맞춘다. 그 전에 `main-interim`을 active로 한다.
 - App: 설치를 해제한다. 워크플로: revert PR.
 
 ## 6. GHCR 패키지 공개(앱마다, U39 결과에 따라)
@@ -140,9 +140,11 @@ gh api --paginate 'orgs/ukyi-app/repos?type=private&per_page=100' --jq '.[] | [.
 gh api orgs/ukyi-app --jq .owned_private_repos
 # 봇 저장소 main의 검사 이름에 "build / test"가 있고 출처가 15368이어야 한다. 없으면 봇 PR이 모두 멈춘다
 gh api repos/ukyi-app/homelab-bot/commits/main/check-runs --jq '.check_runs[] | [.name, .app.id] | @tsv'
-# App마다 설치 범위. 아래 표에 없는 contents write App이 있으면 그 App의 브랜치 쓰기가 막힌다
-gh api orgs/ukyi-app/installations --jq '.installations[] | [.app_slug, .app_id, .repository_selection, .permissions.contents] | @tsv'
+# App마다 설치 범위. contents가 write인 App은 모두 selected여야 한다. 아래 표에 없는 write App은 브랜치 쓰기가 막힌다
+gh api --paginate orgs/ukyi-app/installations --jq '.installations[] | [.app_slug, .app_id, .repository_selection, .permissions.contents] | @tsv'
 ```
+
+**코드 쓰기 권한(`write`)이 있는 App이 하나라도 `all`이거나 조회가 실패하면 병합하지 않는다.** `all`인 App은 8절에서 저장소를 만드는 순간 규칙 없는 main에 쓸 수 있다. 여기서 멈추면 저장소도 규칙도 바뀌지 않는다. 좁히는 법: org 설정의 GitHub Apps → 그 App → Configure 화면에서 "Only select repositories"를 고르고 지금 쓰는 저장소를 고른 뒤 다시 조회한다. 좁힌 App은 앞으로 만드는 저장소를 저절로 받지 않으므로, 필요한 새 저장소는 이 화면에서 더한다.
 
 Renovate는 고른 저장소 목록을 API로 읽지 못한다. org 설정의 GitHub Apps → Renovate → Configure 화면에서 고른 저장소가 `renovate_repos`와 같은지 눈으로 대조한다. 설치되지 않은 저장소의 통과 목록에 App을 넣으면 GitHub이 ruleset 만들기를 422로 거절하는 것으로 보인다.
 
@@ -155,17 +157,24 @@ tools/tf-github.sh apply   # plan을 다시 보이고 yes를 받는다. 끝에 v
 
 도중에 실패하면 만들어진 ruleset은 남는다. 원인을 고친 뒤 `plan`부터 다시 하면 나머지만 만든다.
 
-**3. 막혔을 때 되돌리기.** 먼저 무엇이 열리는지 본다. `writer-fence`는 `bot-branches`가 없는 저장소의 `bot/`과, 모든 저장소의 그 밖 브랜치(`deploy/`처럼 따로 규칙이 있는 것은 빼고)를 지키는 하나뿐인 규칙이다. 끄면 그 저장소에 쓰기 권한이 있는 신원이 모두 거기에 쓴다.
+**3. 막혔을 때 되돌리기.** 먼저 무엇이 열리는지 본다. `writer-fence`는 `bot-branches`가 없는 저장소의 `bot/`과, 모든 저장소의 그 밖 브랜치(`deploy/`처럼 따로 규칙이 있는 것은 빼고)를 지키는 하나뿐인 규칙이다. 끄면 그 저장소에 쓰기 권한이 있는 신원이 모두 거기에 쓴다. 관리자는 `writer-fence`를 언제나 지나가 브랜치 push와 PR 병합이 막히지 않으므로, 급히 끌 일은 드물다.
 
-- **비공개 저장소(`homelab-bot-ops`, `olive-knowledge`)에서는 끄지 않는다.** `homelab-bot-ops`는 main까지 열린다. 켜 둔 채 통과 목록을 고친 HCL을 병합하고 apply한다.
-- **공개 저장소에서 급하면 막힌 저장소의 것만 아래 명령으로 끈다.** 울타리를 적용하기 전 모습으로 돌아가는 것이다. main은 `main-review`나 `app-main`이 그대로 지킨다.
+- **`bot-branches`가 없는 저장소(공개, 비공개 모두)에서는 끄지 않는다.** 끄면 `bot/`에 걸린 규칙이 하나도 없고, `homelab-bot-ops`는 main까지 열린다. 켜 둔 채 통과 목록을 고친 HCL을 병합하고 apply한다.
+- **급할 때 끌 수 있는 곳은 `bot-branches`와 main 규칙이 따로 있는 `homelab`, `homelab-smoke`다.** 막힌 저장소의 것만 아래 명령으로 끈다. `bot/`은 `bot-branches`가, main은 `main-review`나 `app-main`이 그대로 지킨다. `olive-knowledge`는 `bot-branches`가 생긴 뒤에도 끄지 않는다(8절 7번).
 
 쓰기 App의 설치를 이미 넓혔으면 끄기 전에 그 저장소를 설치에서 뺀다. **설치가 "모든 저장소"(`all`)면 하나만 뺄 수 없다.** 먼저 "Only select repositories"로 바꾸고 그 저장소만 빼고 고른다. 8절 2번의 명령으로 `selected`인 것을 본 뒤에 끈다. `bot-branches`는 이 명령으로 끄지 않는다(8절 7번).
 
+첫 줄에 막힌 저장소와 규칙을 적는다. 봇 필수 검사면 `repo=homelab-bot name=main-checks`다. `writer-fence`는 그 저장소에 `bot-branches`와 `main-review`나 `app-main`이 `active`일 때만 끄고, 아니면 `끄지 않음`을 내고 아무것도 바꾸지 않는다.
+
 ```bash
-repo=homelab name=writer-fence   # 봇 필수 검사면 repo=homelab-bot name=main-checks
-id=$(gh api "repos/ukyi-app/$repo/rulesets?includes_parents=false&per_page=100" --jq ".[] | select(.name == \"$name\") | .id")
-gh api -X PUT "repos/ukyi-app/$repo/rulesets/$id" -f enforcement=disabled --jq '[.name, .enforcement] | @tsv'
+repo=homelab name=writer-fence
+if id=$(name=$name gh api "repos/ukyi-app/$repo/rulesets?includes_parents=false&per_page=100" --jq '
+    [.[] | select(.enforcement == "active") | .name] as $on
+    | .[] | select(.name == env.name)
+    | select(env.name != "writer-fence" or (any($on[]; . == "bot-branches") and any($on[]; . == "main-review" or . == "app-main")))
+    | .id') && [ -n "$id" ]
+then gh api -X PUT "repos/ukyi-app/$repo/rulesets/$id" -f enforcement=disabled --jq '[.name, .enforcement] | @tsv'
+else echo "끄지 않음: 조회 실패, 없는 규칙, 또는 끄면 bot/이나 main이 열리는 저장소"; fi
 ```
 
 그다음 통과 목록을 고친 HCL을 병합하고 apply한다. apply가 HCL대로 다시 `active`로 만든다. 고치기 전에 apply하면 막힌 규칙이 그대로 다시 켜진다.
@@ -192,24 +201,23 @@ done
 
 ## 8. 지식 저장소(`olive-knowledge`) 만들기와 규칙 적용
 
-7절의 울타리 적용과 한자리에서 한다. **차례를 지킨다: 목록 병합 → 설치 범위 확인 → 저장소 만들기 → 적용 → 확인.** 저장소를 먼저 만들면 규칙 없는 main이 열린 채로 남고, 쓰기 App 설치를 먼저 넓히면 저장소가 생기는 순간 그 App이 main에 쓸 수 있다.
+7절의 울타리 적용과 한자리에서 한다. **차례를 지킨다: 설치 범위 확인 → 목록 병합 → 설치 범위 다시 확인 → 저장소 만들기 → 적용 → 확인.** 저장소를 먼저 만들면 규칙 없는 main이 열린 채로 남고, 코드 쓰기 App이 "모든 저장소"(`all`)에 설치돼 있으면 저장소가 생기는 순간 그 App이 main에 쓸 수 있다.
 
 1~5번이 끝나면 이 저장소의 브랜치는 관리자만 쓴다. `writer-fence`가 `bot/`까지 막는다. 올리브에게 `bot/`을 여는 것은 6번이고 따로 승인받는다.
 
-**1. 병합.** 7절 1번의 대조를 먼저 끝낸다(`verify` exit 0, Renovate 화면). 그다음 지식 저장소 규칙 PR 하나를 병합한다. 7절의 울타리도 이 PR에 들어 있다.
+**1. 병합.** 7절 1번의 대조를 먼저 끝낸다(`verify` exit 0, 코드 쓰기 App이 모두 `selected`, Renovate 화면). 그다음 지식 저장소 규칙 PR 하나를 병합한다. 7절의 울타리도 이 PR에 들어 있다.
 
 - 성공: PR이 병합됐다. 이때부터 저장소를 만들 때까지 `plan`·`verify`가 `guard 2: private_writer_repos …`와 `guard 8: … private 저장소 집합 …`으로 exit 1인 것이 정상이다. `apply`도 plan에서 멈춰 아무것도 바꾸지 않는다.
-- 멈춤: 7절 1번에서 하나라도 다르면 병합하지 않는다. 오늘 저장소를 만들 수 없으면 병합하지 않는다. 그동안 다른 `infra/github` 변경도 적용할 수 없다.
+- 멈춤: 7절 1번에서 하나라도 다르면 병합하지 않는다. 코드 쓰기 App이 하나라도 `all`일 때도 같다. 오늘 저장소를 만들 수 없으면 병합하지 않는다. 그동안 다른 `infra/github` 변경도 적용할 수 없다.
 
-**2. 설치 범위 확인.** 저장소를 만들기 **전에** 본다. 코드 쓰기 권한이 있는 App만 나온다.
+**2. 설치 범위 다시 확인.** 저장소를 만들기 **직전에** 한 번 더 본다. 병합 전에 본 뒤로 App이 새로 설치되거나 범위가 바뀌었을 수 있다. 코드 쓰기 권한이 있는 App만 나온다.
 
 ```bash
 gh api --paginate orgs/ukyi-app/installations --jq '.installations[] | select(.permissions.contents == "write") | [.app_slug, .repository_selection] | @tsv'
 ```
 
 - 성공: 나온 App이 모두 `selected`다. 고른 저장소만 닿으므로 새 저장소에는 닿지 않는다. org 설정의 GitHub Apps → ukyi-writer → Configure 화면에서도 `olive-knowledge`가 없는 것을 본다.
-- 멈춤: 하나라도 `all`이거나 조회가 실패하면 만들지 않는다. 그 App의 Configure 화면에서 "Only select repositories"로 좁히고 다시 본다.
-- 예외: `ukyi-writer`가 아닌 App은 관리자가 **그 App의 이름과 대가를 알고 받아들인 때만** `all`인 채로 만든다. 대가는 둘이다. 만든 직후부터 4번이 끝날 때까지 그 App이 새 저장소의 아무 브랜치와 태그에 쓸 수 있다. 그 뒤에도 이 비공개 저장소를 계속 읽고 태그를 쓴다(브랜치 규칙은 태그를 막지 않는다). 받아들인 것을 approvals.md에 남기고 3번과 4번을 바로 잇는다.
+- 멈춤: 어느 App이든 하나라도 `all`이거나 조회가 실패하면 만들지 않는다. 7절 1번의 방법으로 좁히고 다시 본다.
 
 **3. 저장소 만들기.** 관리자가 한 줄을 실행한다. `auto_init`이 README 커밋으로 main을 만든다. 빈 저장소에는 PR을 올릴 main이 없다.
 
@@ -269,6 +277,6 @@ then echo "저장소는 만든 그대로"; else echo "멈춤: 만든 것과 다�
 - 저장소를 만들기 전: 1번의 PR을 되돌린다. 7절의 울타리 선언도 함께 빠진다. GitHub에는 바뀐 것이 없다.
 - 만든 뒤 적용 전: 그대로 두고 원인을 고친다. 쓰기 App은 설치돼 있지 않다.
 - 적용 뒤 `private-main`이 일을 막을 때: `writer-fence`가 `active`인 것을 보고 `private-main`만 끈다. 명령은 7절 3번이고 `repo=olive-knowledge name=private-main`을 넣는다. main은 `writer-fence`가 관리자에게만 열어 둔다.
-- **`writer-fence`와 `bot-branches`는 끄지 않는다.** `writer-fence`를 끄면 `main`과 `bot/` 밖의 브랜치(6번 전에는 `bot/`도)가, `bot-branches`를 끄면 `bot/`이 규칙 없이 남아 다른 쓰기 신원이 쓸 수 있다. 켜 둔 채 HCL을 고쳐 apply한다.
+- **`writer-fence`와 `bot-branches`는 끄지 않는다.** 6번 뒤에도 같다. `writer-fence`를 끄면 `main`과 `bot/` 밖의 브랜치(6번 전에는 `bot/`도)가, `bot-branches`를 끄면 `bot/`이 규칙 없이 남아 다른 쓰기 신원이 쓸 수 있다. 켜 둔 채 HCL을 고쳐 apply한다.
 - **저장소가 있는 동안에는 목록 PR을 되돌리지 않는다.** guard 8이 모든 plan을 멈춘다. 저장소 삭제는 이 절에서 다루지 않는다.
 - 이 저장소에 올라간 커밋과 PR의 글은 브랜치를 지우고 PR을 닫아도 GitHub에 남는다.
