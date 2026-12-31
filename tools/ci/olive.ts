@@ -6498,7 +6498,8 @@ function reviewSwitchTests(base: OliveInput, targets: Target[], c: string, fill:
     ["pulls-body-no-front-door", { ...pulls, ...noFrontDoor, pullReviewBodyTools: true }, "pullReviewAssign·session·frontDoor가 모두 true일 때만 켠다(지금 true, true, false)"],
   ] as [string, Record<string, unknown>, string][]) {
     const f = join(dir, `root-${c}-switch-${name}.json`);
-    writeFileSync(f, JSON.stringify({ cluster: { olive: { ...oliveOff("reviewer"), ...olive, ...over } } }));
+    // 설명의 두 값도 끈다. 본체 쪽만 꺼진 값 파일 위에서 authorBodyTools를 켜면 다른 검사에서 먼저 멈춘다.
+    writeFileSync(f, JSON.stringify({ cluster: { olive: { ...oliveOff("reviewer", "authorChangeNotesBody"), ...olive, ...over } } }));
     const v = helmTemplate(`root-${c}`, "platform/root", "argocd", [`platform/root/values-${c}.yaml`, f]);
     if (v.ok || !v.out.includes(match)) bad.push(`${c} ${name}: root 렌더가 "${match}"로 멈추지 않았다: ${v.ok ? "렌더됨" : v.out.trim().slice(0, 300)}`);
   }
