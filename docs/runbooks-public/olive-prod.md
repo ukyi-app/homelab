@@ -1260,7 +1260,7 @@ logs="$(kubectl -n olive-session logs deploy/session -c body --timestamps)"; gre
    - `front_forget_mode` 가 없으면 봇이 앞 판이거나 옛 값으로 떴다.
    - **`config_invalid` 가 있으면 봇이 뜨지 않는다.** 원문 폴더나 삭제 원장의 값이 빠진 것이다. `problems` 를 적고 9.2로 끈다.
    - `front_forget_reapplied` 가 없으면 삭제 원장이 아직 열리지 않은 것이다. 그동안과 `front_forget_reapply_failed` 가 있을 때는 확인 말을 보내지 않는다. 풀리지 않으면 9.2로 끈다.
-3. **2번의 성공 모양을 본 뒤 바로 이어서** `forgetBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다 [PR]. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 시험 클러스터만 켤 때 판을 적는 자리와 병합 직전의 확인은 5절 "세션 파드만 바꾸는 PR 병합하기"에 있다. 본체 `command` 의 맨 끝이 `forget` 이다(`authorChangeNotesBody` 를 켰으면 그 뒤에 `change-notes` 가 하나 더 있다).
+3. **2번의 성공 모양을 본 뒤 바로 이어서** `forgetBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다 [PR]. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 시험 클러스터만 켤 때 판을 적는 자리와 병합 직전의 확인은 5절 "세션 파드만 바꾸는 PR 병합하기"에 있다. 본체 `command` 의 맨 끝이 `forget` 이다(`learnBodyTools`(12.5)를 켰으면 그 뒤에 `learn` 이, `authorChangeNotesBody` 를 켰으면 맨 끝에 `change-notes` 가 더 있다).
 
    ```bash
    kubectl config current-context
@@ -1726,7 +1726,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 |---|---|---|
 | `learn: true` | 감독이 배운 문장을 저장하고 지식 글 찾기의 답에 싣는다(감독 env `OLIVE_LEARN`) | `knowledgeSearch` |
 | `frontLearn: true` | 봇이 배움 표시를 달고, 답이 나간 말도 답장 "취소"와 "무시해 줘"로 거둔다(봇 env `FRONT_LEARN`) | `learn`, `frontKnowledgeLookup` |
-| `learnBodyTools: true` | 본체가 문장을 저장하고 뺀다(본체 init의 인자 `learn`, `knowledge` 바로 뒤) | `learn`, `knowledgeBodyTools`. `rememberBodyTools` 는 꺼져 있어야 한다 |
+| `learnBodyTools: true` | 본체가 문장을 저장하고 뺀다(본체 init의 인자 `learn`. 인자의 차례는 `platform/olive/templates/session-deployment.yaml` 의 본체 `command` 주석) | `learn`, `knowledgeBodyTools`. `rememberBodyTools` 는 꺼져 있어야 한다 |
 | `frontLearnPull: true` | 봇이 아침마다 배운 문장을 PR 하나로 올린다(봇 env `FRONT_LEARN_PULL`) | `frontLearn` |
 | `frontClosePull: true` | 거둔 부탁으로 올린 PR이 열려 있으면 봇이 닫을지 묻고, 그 글에 단 답장 "닫아 줘"에만 닫는다(봇 env `FRONT_CLOSE_PULL`) | `frontPublication` |
 
@@ -1747,7 +1747,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 2. **배우기 이미지 [PR]:** 스위치는 모두 끈 채 올린다. 감독 로그에 `boot_step step=ledger migratedTo=22` 가 있고, 정리할 때마다 `learned_notes waiting=0 …` 줄이 난다. `learning` 줄은 없다.
 3. **감독 [PR]:** `learn: true`. 감독이 다시 뜨므로 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. 아래 명령이 `감독=[on]` 을 낸다. 감독 로그에 `learning tool=true search=true front=true` 가 있다. **하나라도 `false` 면 다음 단계로 가지 않는다.**
 4. **봇 [PR] [쓰기]:** `frontLearn: true`. 아래 명령이 `배우기=[on]` 을 낸 **뒤에** 9절 "켜기" 3번의 명령으로 봇 파드를 다시 띄운다. 봇 로그에 `gateway_ready` 가 있고 `config_invalid` 가 없어야 한다. `front_learn_mode` 도 한 줄 있다. 아직 배운 것이 없으면 그 밖의 줄은 나지 않는다.
-5. **본체 [PR]:** `learnBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 세션이 다시 뜨므로 병합 직전에 5절의 같은 확인을 한다. 본체 `command` 에 `learn` 이 `knowledge` 바로 뒤에 있다. **이 단계부터 문장이 저장된다.** 아래 확인 말 1~4번을 한다.
+5. **본체 [PR]:** `learnBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 세션이 다시 뜨므로 병합 직전에 5절의 같은 확인을 한다. 본체 `command` 의 맨 끝이 `learn` 이다(`authorChangeNotesBody` 를 켰으면 그 뒤에 `change-notes` 가 하나 더 있다). **이 단계부터 문장이 저장된다.** 아래 확인 말 1~4번을 한다.
 6. **아침 PR [PR] [쓰기]:** 며칠 지켜본 뒤 `frontLearnPull: true`. `아침=[on]` 을 본 뒤에 봇 파드를 다시 띄운다. 뜰 때 `front_learn_pull_mode`, 아침마다 `front_learn_pull` 한 줄이 난다. `result` 는 아래 표로 읽는다.
 
 - **PR 닫기(`frontClosePull`)는 4번 뒤에 따로 승인을 받아 켠다 [PR] [쓰기].** 봇이 `homelab-smoke` 의 PR을 닫을 수 있게 되어 쓰기가 넓어진다. `닫기=[on]` 을 본 뒤에 봇 파드를 다시 띄운다. 뜰 때 `front_close_pull_mode`, 물을 때 `front_close_ask`, 답한 뒤 `front_close_pull` 이 난다.
@@ -1828,7 +1828,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 1. **봇:** `start` 를 받는 판(homelab-bot #219부터)이 떠 있고 앞 판의 파드가 없는지 본다(읽기). 아래 명령의 digest가 `apps/homelab-bot/image.yaml` 의 `digest` 와 같고, 그 파일의 `revision` 이 #219를 담은 커밋이어야 한다.
 2. **올리브 이미지 [PR]:** olive #294가 든 판으로 감독과 본체를 함께 올린다. 스위치는 둘 다 꺼 둔다. 방법과 **되돌릴 수 없다는 경고(장부 판 21)는 12절과 12.1의 1번**이고, 그 판을 이미 올렸으면 건너뛴다. 앞 판의 감독은 `OLIVE_REPLY_START` 를 말없이 지나치고, 앞 판의 본체는 `reply-start` 에 81로 끝나 세션이 서지 않는다. CI는 이것을 보지 않는다.
 3. **감독 [PR]:** `replyStartSend: true`. 감독 로그에 `reply_start` 가 `mode=on` 으로 있다. 본체가 아직 목적을 적지 않아 나가는 글은 그대로다. **4번과 한 PR에 넣어도 된다.** 한쪽만 먼저 뜬 동안에도 나가는 글은 모두 `answer` 이고, 대화가 끊기는 횟수가 한 번으로 준다. 끌 때도 둘을 한 PR로 되돌린다.
-4. **본체 [PR]:** `replyStartBody: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 본체 `command` 의 맨 끝이 `reply-start` 다("기억해 둬"를 켰으면 그 뒤에 `remember` 가, `forgetBodyTools`(9.1)를 켰으면 그 뒤에 `forget` 이, `authorChangeNotesBody` 를 켰으면 맨 끝에 `change-notes` 가 더 있다).
+4. **본체 [PR]:** `replyStartBody: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 본체 `command` 의 맨 끝이 `reply-start` 다("기억해 둬"를 켰으면 그 뒤에 `remember` 가, `forgetBodyTools`(9.1)를 켰으면 그 뒤에 `forget` 이, `learnBodyTools`(12.5)를 켰으면 그 뒤에 `learn` 이, `authorChangeNotesBody` 를 켰으면 맨 끝에 `change-notes` 가 더 있다).
 
 ```bash
 kubectl config current-context
