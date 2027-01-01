@@ -1,0 +1,535 @@
+# app-build.yaml의 source-date-epoch를 진짜 빌드로 확인한다. main에 병합하지 않는 가지 test/app-build-layers에서만 돈다.
+# - 켜면: 같은 커밋을 캐시 없이 두 번 지은 층 digest가 모두 같고, 그 안의 시각이 정말 고쳐졌는가(layers).
+# - Dockerfile의 층을 나눈 뒤에도 최종 파일이 나누기 전 커밋과 같은가(layers).
+# - 끄면: BASE_SHA의 단계와 같은 명령, 같은 설정, 같은 파일이 나오는가(unchanged).
+# - 시각을 고정한 digest에도 출처 증명이 만들어지고 확인되는가(attest).
+# 이미지는 job 안에서만 뜨는 레지스트리에 올린다. GHCR 권한을 주지 않는다.
+name: app-build-layers-check
+
+on:
+  push:
+    branches: [test/app-build-layers]
+
+permissions: {}
+
+env:
+  LC_ALL: C
+  # source-date-epoch 입력이 아직 없는 main 커밋.
+  BASE_SHA: fabc1e94f6701700c79e21d3687ca704743ce80e
+  # 이름을 SOURCE_DATE_EPOCH로 두지 않는다. buildx가 그 환경변수를 스스로 읽어 빈 입력의 빌드까지 바꾼다.
+  PINNED_EPOCH: "0"
+  NO_EPOCH: ""
+  # 커밋이 다른 두 판을 흉내 낸 revision이다.
+  REV_FIRST: "1111111111111111111111111111111111111111"
+  REV_SECOND: "2222222222222222222222222222222222222222"
+  REV_BEFORE: "3333333333333333333333333333333333333333"
+  # 레지스트리의 이미지를 풀어 최종 파일 목록을 쓴다. docker로 풀면 실행기 디스크에 이미지가 한 벌 더 쌓인다.
+  # 인자: 저장소, digest, 시각(빈 값이면 보지 않음), 뺄 경로(공백으로 이음), 결과 파일
+  IMAGE_FILES: |
+    import hashlib, json, posixpath, sys, tarfile, urllib.request
+
+    repository, digest, epoch, skip, out = sys.argv[1:]
+    KINDS = {tarfile.REGTYPE: "file", tarfile.DIRTYPE: "dir", tarfile.SYMTYPE: "symlink", tarfile.LNKTYPE: "hardlink"}
+
+    def get(path):
+        accept = "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"
+        return urllib.request.urlopen(urllib.request.Request(f"http://localhost:5000/v2/{repository}/{path}", headers={"Accept": accept}))
+
+    def under(path, top):
+        return top == "." or path == top or path.startswith(top + "/")
+
+    manifest = json.load(get("manifests/" + digest))
+    history = [h for h in json.load(get("blobs/" + manifest["config"]["digest"]))["history"] if not h.get("empty_layer")]
+    if not history or len(history) != len(manifest["layers"]):
+        sys.exit("::error::층과 그 층을 만든 명령의 수가 다르다")
+
+    files, late, ours = {}, [], 0
+    for i, (layer, made) in enumerate(zip(manifest["layers"], history)):
+        # 기반 이미지의 층은 BuildKit이 고치지 않고 history에도 원래 시각이 남는다. 이 빌드의 층은 파일 고쳐 쓰기가
+        # 실패해도 history의 시각만은 고쳐지므로, 여기서 우리 층으로 잡혀 아래 시각 검사에 걸린다.
+        mine = made.get("comment") == "buildkit.dockerfile.v0" and made.get("created", "").startswith("1970-01-01T00:00:00")
+        ours += mine
+        added, latest = {}, 0
+        with tarfile.open(fileobj=get("blobs/" + layer["digest"]), mode="r|gz") as tar:
+            for m in tar:
+                path = posixpath.normpath(m.name.lstrip("/"))
+                folder, name = posixpath.split(path)
+                if name.startswith(".wh."):
+                    gone = (folder or ".") if name == ".wh..wh..opq" else posixpath.join(folder, name[4:])
+                    files = {p: f for p, f in files.items() if not under(p, gone)}
+                    continue
+                latest = max(latest, m.mtime)
+                if epoch and mine and m.mtime > int(epoch):
+                    late.append(f"층 {i} {path} {m.mtime}")
+                digest_ = ""
+                if m.isreg():
+                    h, f = hashlib.sha256(), tar.extractfile(m)
+                    while chunk := f.read(1 << 20):
+                        h.update(chunk)
+                    digest_ = h.hexdigest()
+                added[path] = [path, KINDS.get(m.type, m.type.decode()), oct(m.mode), m.uid, m.gid, m.size, m.linkname, digest_]
+        for path, f in added.items():
+            if f[1] != "dir" and files.get(path, f)[1] == "dir":
+                files = {p: g for p, g in files.items() if not under(p, path)}
+        files.update(added)
+        if epoch:
+            print(f"층 {i} {'우리' if mine else '기반'}: 항목 {len(added)}개, 가장 늦은 시각 {latest}")
+    if epoch and not ours:
+        sys.exit("::error::시각을 볼 우리 층이 없다")
+    if late:
+        print(*late[:50], sep="\n")
+        sys.exit(f"::error::{epoch}보다 늦은 시각이 {len(late)}개 남았다")
+    kept = [f for p, f in sorted(files.items()) if not any(under(p, s) for s in skip.split())]
+    if not kept:
+        sys.exit("::error::파일이 없다")
+    with open(out, "w") as o:
+        o.writelines(json.dumps(f) + "\n" for f in kept)
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.BASE_SHA }}
+          path: base
+          persist-credentials: false
+
+      - name: 아래 job의 빌드 단계가 app-build.yaml과 같은지 대조
+        # 레지스트리, 저장소, revision, 입력의 출처만 바꿔 읽고 나머지는 글자까지 견준다.
+        run: |
+          cat >"$RUNNER_TEMP/contract.cjs" <<'JS'
+          const assert = require("node:assert/strict");
+          const { execFileSync } = require("node:child_process");
+          const read = (path) => JSON.parse(execFileSync("yq", ["-o=json", ".", path], { encoding: "utf8" }));
+          const next = read(".github/workflows/app-build.yaml");
+          const base = read("base/.github/workflows/app-build.yaml");
+          const check = read(".github/workflows/app-build-layers-check.yaml");
+          const step = (job, id) => {
+            const found = job.steps.filter((s) => s.id === id);
+            assert.equal(found.length, 1, "단계가 하나가 아니다: " + id);
+            const { name, id: _, ...rest } = found[0];
+            return rest;
+          };
+          for (const [job, id, source, rev, epoch] of [
+            ["layers", "first", next, "REV_FIRST", "PINNED_EPOCH"],
+            ["layers", "second", next, "REV_SECOND", "PINNED_EPOCH"],
+            ["layers", "before", next, "REV_BEFORE", "PINNED_EPOCH"],
+            ["unchanged", "base", base, "REV_FIRST", "NO_EPOCH"],
+            ["unchanged", "empty", next, "REV_FIRST", "NO_EPOCH"],
+          ]) {
+            const swap = (v) => typeof v !== "string" ? v : v
+              .replaceAll("ghcr.io/", "localhost:5000/")
+              .replaceAll("github.repository", "matrix.repository")
+              .replaceAll("github.sha", "env." + rev)
+              .replaceAll("inputs.source-date-epoch", "env." + epoch)
+              .replaceAll("inputs.", "matrix.");
+            const want = step(source.jobs.push, "build");
+            want.with = Object.fromEntries(Object.entries(want.with).map(([k, v]) => [k, swap(v)]));
+            assert.deepEqual(step(check.jobs[job], id), want, job + "." + id);
+            assert.equal(check.jobs[job]["runs-on"], source.jobs.push["runs-on"], job + " runs-on");
+            assert.deepEqual(check.jobs[job].env, source.jobs.push.env, job + " env");
+            console.log("같음: " + job + "." + id);
+          }
+          const pins = new Map(Object.values(next.jobs).flatMap((j) => j.steps).filter((s) => s.uses).map((s) => s.uses.split("@")));
+          for (const s of Object.values(check.jobs).flatMap((j) => j.steps)) {
+            const [action, sha] = (s.uses ?? "").split("@");
+            if (pins.has(action)) assert.equal(sha, pins.get(action), action);
+          }
+          JS
+          node "$RUNNER_TEMP/contract.cjs"
+
+  layers:
+    needs: contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: homelab-bot
+            repository: ukyi-app/homelab-bot
+            image-suffix: ""
+            file: ""
+            context: .
+            version-file: .node-version
+            program: node
+            # 지은 시각이 글로 적히는 apt·dpkg 기록과 ldconfig 캐시. 나눈 Dockerfile은 이것을 지운다.
+            skip: var/log/apt var/log/dpkg.log var/cache/ldconfig/aux-cache
+          - name: olive
+            repository: ukyi-app/olive
+            image-suffix: ""
+            file: ""
+            context: .
+            version-file: .bun-version
+            program: bun
+            skip: ""
+          - name: olive-body
+            repository: ukyi-app/olive
+            image-suffix: "-body"
+            file: "images/body/Containerfile"
+            context: .
+            version-file: .bun-version
+            program: /opt/olive/olive-body-init
+            skip: ""
+          - name: olive-diagnosis
+            repository: ukyi-app/olive
+            image-suffix: "-diagnosis"
+            file: "images/diagnosis/Containerfile"
+            context: .
+            version-file: .bun-version
+            program: /opt/olive/olive-diagnosis
+            skip: ""
+          - name: olive-author
+            repository: ukyi-app/olive
+            image-suffix: "-author"
+            file: "images/author/Containerfile"
+            context: .
+            version-file: .bun-version
+            program: /opt/olive/olive-author
+            skip: ""
+          - name: olive-reviewer
+            repository: ukyi-app/olive
+            image-suffix: "-reviewer"
+            file: "images/reviewer/Containerfile"
+            context: .
+            version-file: .bun-version
+            program: /opt/olive/olive-reviewer
+            skip: ""
+    env:
+      # app-build.yaml push job과 같은 값. contract job이 견준다.
+      DOCKER_BUILD_RECORD_UPLOAD: "false"
+      DOCKER_BUILD_SUMMARY: "false"
+    services:
+      registry:
+        image: docker.io/library/registry:3.1.5@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
+        ports: ["5000:5000"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ matrix.repository }}
+          ref: build/image-layers
+          # main과 갈라진 커밋을 찾는다.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # BuildKit 컨테이너가 job의 레지스트리(localhost:5000)에 닿게 한다.
+          driver-opts: network=host
+
+      - name: 첫째 판(source-date-epoch 0)
+        id: first
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          no-cache: true
+          outputs: ${{ env.PINNED_EPOCH != '' && 'type=image,rewrite-timestamp=true' || '' }}
+          build-args: ${{ env.PINNED_EPOCH != '' && format('SOURCE_DATE_EPOCH={0}', env.PINNED_EPOCH) || '' }}
+          tags: localhost:5000/${{ matrix.repository }}${{ matrix.image-suffix }}:sha-${{ env.REV_FIRST }}
+          labels: |
+            org.opencontainers.image.revision=${{ env.REV_FIRST }}
+            org.opencontainers.image.source=https://github.com/${{ matrix.repository }}
+
+      - name: 문맥 파일의 시각 바꾸기
+        # 진짜 다음 판은 새로 체크아웃해 시각이 다르다. 그대로 두면 COPY 층은 시각을 고정하지 않아도 같아 보인다.
+        run: |
+          git log -1 --format='지은 커밋 %H'
+          find . -path ./.git -prune -o -exec touch -h -d '2026-01-02T03:04:05Z' {} +
+          # 실행기 디스크는 한 판의 빌드 캐시만 둘 만큼이다.
+          docker buildx prune -af >/dev/null
+
+      - name: 둘째 판(source-date-epoch 0)
+        id: second
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          no-cache: true
+          outputs: ${{ env.PINNED_EPOCH != '' && 'type=image,rewrite-timestamp=true' || '' }}
+          build-args: ${{ env.PINNED_EPOCH != '' && format('SOURCE_DATE_EPOCH={0}', env.PINNED_EPOCH) || '' }}
+          tags: localhost:5000/${{ matrix.repository }}${{ matrix.image-suffix }}:sha-${{ env.REV_SECOND }}
+          labels: |
+            org.opencontainers.image.revision=${{ env.REV_SECOND }}
+            org.opencontainers.image.source=https://github.com/${{ matrix.repository }}
+
+      - name: 두 판의 층 견주기
+        env:
+          REPOSITORY: ${{ matrix.repository }}${{ matrix.image-suffix }}
+          FIRST: ${{ steps.first.outputs.digest }}
+          SECOND: ${{ steps.second.outputs.digest }}
+        run: |
+          set -euo pipefail
+          api="http://localhost:5000/v2/$REPOSITORY"
+          # manifest는 받은 바이트 그대로 둔다. 그 sha256이 이미지 digest라 attest job이 파일로 확인할 수 있다.
+          fetch() {
+            curl -fsS -H 'Accept: application/vnd.oci.image.manifest.v1+json' -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
+              -o "$RUNNER_TEMP/$1.manifest.json" "$api/manifests/$2"
+            echo "${2#sha256:}  $RUNNER_TEMP/$1.manifest.json" | sha256sum -c -
+            curl -fsS -o "$RUNNER_TEMP/$1.config.json" "$api/blobs/$(jq -er .config.digest "$RUNNER_TEMP/$1.manifest.json")"
+          }
+          fetch first "$FIRST"
+          fetch second "$SECOND"
+          cd "$RUNNER_TEMP"
+          jq -e -n --slurpfile a first.config.json --slurpfile b second.config.json '
+            def rev: .[0].config.Labels["org.opencontainers.image.revision"];
+            ($a | rev) == env.REV_FIRST and ($b | rev) == env.REV_SECOND' >/dev/null || { echo "::error::두 판의 revision 라벨이 준 값이 아니다"; exit 1; }
+          # 한쪽에만 있는 층은 digest 자리가 없음으로 나와 다름이 된다.
+          jq -r -n --slurpfile a first.manifest.json --slurpfile b second.manifest.json --slurpfile c second.config.json '
+            [$c[0].history[] | select(.empty_layer != true) | .created_by] as $made
+            | range([$a[0].layers, $b[0].layers | length] | max) as $i
+            | [$a[0].layers[$i], $b[0].layers[$i]] as [$x, $y]
+            | [(if $x.digest == $y.digest then "같음" else "다름" end), "층 \($i)", ($x.digest // "없음"), ($y.digest // "없음"),
+               "\($x.size // 0) / \($y.size // 0) bytes", (($made[$i] // "명령 모름") | gsub("\\s+"; " ") | .[0:200])] | @tsv' | tee layers.tsv
+          [[ -s layers.tsv ]] || { echo "::error::견준 층이 없다"; exit 1; }
+          if grep '^다름' layers.tsv >different.tsv; then
+            echo "::error::두 판에서 다른 층이 $(wc -l <different.tsv)개다. 위 표의 다름 줄을 본다"
+            exit 1
+          fi
+
+      - name: 층 안의 시각이 고쳐졌는지
+        # BuildKit은 고쳐 쓰기에 실패해도 경고만 내고 빌드를 통과시킨다.
+        env:
+          REPOSITORY: ${{ matrix.repository }}${{ matrix.image-suffix }}
+          SECOND: ${{ steps.second.outputs.digest }}
+          SKIP: ${{ matrix.skip }}
+        run: python3 -I -c "$IMAGE_FILES" "$REPOSITORY" "$SECOND" "$PINNED_EPOCH" "$SKIP" "$RUNNER_TEMP/second.files"
+
+      - name: 지은 이미지를 띄워 보기
+        # BUN_BE_BUN=1이면 올리브 프로그램이 진입점 대신 내장 bun으로 돌아 판을 찍는다.
+        env:
+          IMAGE: localhost:5000/${{ matrix.repository }}${{ matrix.image-suffix }}@${{ steps.second.outputs.digest }}
+          PROGRAM: ${{ matrix.program }}
+          VERSION_FILE: ${{ matrix.version-file }}
+        run: |
+          set -euo pipefail
+          version=$(docker run --rm --pull always -e BUN_BE_BUN=1 "$IMAGE" "$PROGRAM" --version)
+          created=$(docker image inspect --format '{{.Created}}' "$IMAGE")
+          docker image rm "$IMAGE" >/dev/null
+          echo "created $created, 판 $version"
+          [[ $created == 1970-01-01T00:00:00Z ]] || { echo "::error::created가 1970-01-01이 아니다: $created"; exit 1; }
+          [[ ${version#v} == "$(cat "$VERSION_FILE")" ]] || { echo "::error::$VERSION_FILE 과 다른 판이다: $version"; exit 1; }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manifest-${{ matrix.name }}
+          path: ${{ runner.temp }}/second.manifest.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: 층을 나누기 전 커밋으로 바꾸기
+        # main 끝이 아니라 갈라진 커밋이다. 가지가 main보다 뒤처지면 그 사이의 코드 변경이 차이로 보인다.
+        run: |
+          before=$(git merge-base HEAD origin/main)
+          [[ $before != "$(git rev-parse HEAD)" ]] || { echo "::error::가지에 견줄 커밋이 없다"; exit 1; }
+          git checkout -q --detach "$before"
+          git log -1 --format='견줄 커밋 %H'
+          docker buildx prune -af >/dev/null
+
+      - name: 나누기 전(source-date-epoch 0)
+        id: before
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          no-cache: true
+          outputs: ${{ env.PINNED_EPOCH != '' && 'type=image,rewrite-timestamp=true' || '' }}
+          build-args: ${{ env.PINNED_EPOCH != '' && format('SOURCE_DATE_EPOCH={0}', env.PINNED_EPOCH) || '' }}
+          tags: localhost:5000/${{ matrix.repository }}${{ matrix.image-suffix }}:sha-${{ env.REV_BEFORE }}
+          labels: |
+            org.opencontainers.image.revision=${{ env.REV_BEFORE }}
+            org.opencontainers.image.source=https://github.com/${{ matrix.repository }}
+
+      - name: 최종 파일이 나누기 전과 같은지
+        env:
+          REPOSITORY: ${{ matrix.repository }}${{ matrix.image-suffix }}
+          BEFORE: ${{ steps.before.outputs.digest }}
+          SKIP: ${{ matrix.skip }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          python3 -I -c "$IMAGE_FILES" "$REPOSITORY" "$BEFORE" "$PINNED_EPOCH" "$SKIP" before.files
+          wc -l before.files second.files
+          echo "opt 아래 폴더(경로, 종류, 모드, uid, gid):"
+          grep -E '^\["opt(/[^"]*)?", "dir"' second.files || true
+          diff before.files second.files >files.diff || { head -100 files.diff; echo "::error::나눈 뒤의 최종 파일이 다르다(< 나누기 전, > 나눈 뒤)"; exit 1; }
+
+  unchanged:
+    needs: contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - repository: ukyi-app/homelab-bot
+            image-suffix: ""
+            file: ""
+            context: .
+            skip: var/log/apt var/log/dpkg.log var/cache/ldconfig/aux-cache
+    env:
+      # app-build.yaml push job과 같은 값. contract job이 견준다.
+      DOCKER_BUILD_RECORD_UPLOAD: "false"
+      DOCKER_BUILD_SUMMARY: "false"
+    services:
+      registry:
+        image: docker.io/library/registry:3.1.5@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
+        ports: ["5000:5000"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ matrix.repository }}
+          ref: build/image-layers
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # BuildKit 컨테이너가 job의 레지스트리(localhost:5000)에 닿게 한다.
+          driver-opts: network=host
+
+      - name: 빌드 명령을 적는 docker 두기
+        # 액션이 부른 인자를 JSON 한 줄로 적고 진짜 docker로 넘긴다. 같은 job에서는 액션의 로그를 읽을 수 없다.
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/shim"
+          cat >"$RUNNER_TEMP/shim/docker" <<SH
+          #!/usr/bin/env bash
+          if [[ \$1 == buildx && \$2 == build ]]; then
+            python3 -I -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "\$@" >>"$RUNNER_TEMP/argv.jsonl"
+          fi
+          exec "$(command -v docker)" "\$@"
+          SH
+          chmod +x "$RUNNER_TEMP/shim/docker"
+          echo "$RUNNER_TEMP/shim" >>"$GITHUB_PATH"
+
+      - name: main의 단계
+        id: base
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          no-cache: true
+          tags: localhost:5000/${{ matrix.repository }}${{ matrix.image-suffix }}:sha-${{ env.REV_FIRST }}
+          labels: |
+            org.opencontainers.image.revision=${{ env.REV_FIRST }}
+            org.opencontainers.image.source=https://github.com/${{ matrix.repository }}
+
+      - name: 빌드 캐시 비우기
+        run: docker buildx prune -af >/dev/null
+
+      - name: 새 단계, 빈 입력
+        id: empty
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          no-cache: true
+          outputs: ${{ env.NO_EPOCH != '' && 'type=image,rewrite-timestamp=true' || '' }}
+          build-args: ${{ env.NO_EPOCH != '' && format('SOURCE_DATE_EPOCH={0}', env.NO_EPOCH) || '' }}
+          tags: localhost:5000/${{ matrix.repository }}${{ matrix.image-suffix }}:sha-${{ env.REV_FIRST }}
+          labels: |
+            org.opencontainers.image.revision=${{ env.REV_FIRST }}
+            org.opencontainers.image.source=https://github.com/${{ matrix.repository }}
+
+      - name: 명령, 설정, 파일 견주기
+        env:
+          REPOSITORY: ${{ matrix.repository }}
+          SKIP: ${{ matrix.skip }}
+          BASE: ${{ steps.base.outputs.digest }}
+          EMPTY: ${{ steps.empty.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          # 임시 파일 경로만 뺀다. 태그는 두 단계가 같은 값을 쓴다.
+          jq -c '. as $v | [range(length) as $i | if $i > 0 and ($v[$i - 1] | IN("--iidfile", "--metadata-file")) then "임시 파일" else $v[$i] end]' argv.jsonl >argv.txt
+          cat argv.txt
+          [[ $(wc -l <argv.txt) == 2 ]] || { echo "::error::빌드 명령이 둘이 아니다"; exit 1; }
+          [[ $(sort -u argv.txt | wc -l) == 1 ]] || { echo "::error::빈 입력의 빌드 명령이 main과 다르다"; exit 1; }
+
+          for side in base empty; do
+            digest=$BASE
+            [[ $side == base ]] || digest=$EMPTY
+            # 입력이 비었으므로 시각은 보지 않는다.
+            python3 -I -c "$IMAGE_FILES" "$REPOSITORY" "$digest" "" "$SKIP" "$side.files"
+            config=$(curl -fsS -H 'Accept: application/vnd.oci.image.manifest.v1+json' -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
+              "http://localhost:5000/v2/$REPOSITORY/manifests/$digest" | jq -er .config.digest)
+            curl -fsS "http://localhost:5000/v2/$REPOSITORY/blobs/$config" | jq -S .config >"$side.config.json"
+          done
+          jq . empty.config.json
+          jq -e '.Cmd and .Env and .User and .WorkingDir and .Labels' empty.config.json >/dev/null || { echo "::error::이미지 설정을 읽지 못했다"; exit 1; }
+          diff base.config.json empty.config.json || { echo "::error::이미지 설정이 다르다"; exit 1; }
+          wc -l base.files empty.files
+          diff base.files empty.files >files.diff || { head -50 files.diff; echo "::error::파일 목록이 다르다"; exit 1; }
+
+  attest:
+    needs: layers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # 서명 권한은 이 job만. 앱 코드를 체크아웃하거나 짓지 않는다.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [homelab-bot, olive, olive-body, olive-diagnosis, olive-author, olive-reviewer]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: manifest-${{ matrix.name }}
+
+      - name: 이미지 digest
+        id: subject
+        run: echo "digest=sha256:$(sha256sum second.manifest.json | cut -d' ' -f1)" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: localhost:5000/ukyi-app/${{ matrix.name }}
+          subject-digest: ${{ steps.subject.outputs.digest }}
+          push-to-registry: false
+          create-storage-record: false
+
+      - name: 출처 증명 확인
+        # 조건은 tools/deploy-merge/main.ts의 verifyAttestation과 같은 꼴이고 서명자와 원본만 이 워크플로다.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh attestation verify second.manifest.json --repo "$GITHUB_REPOSITORY" \
+            --cert-identity-regex '^https://github\.com/ukyi-app/homelab/\.github/workflows/app-build-layers-check\.yaml@refs/heads/test/app-build-layers$' \
+            --source-ref refs/heads/test/app-build-layers --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
