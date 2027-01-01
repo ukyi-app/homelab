@@ -1,0 +1,1 @@
+{"expect": 9, "why": "응답에 ruleset_id가 없어 같은 ruleset의 규칙인지 모른다", "patch": {"appRepo": {"rules": [{"type": "pull_request", "parameters": {"required_approving_review_count": 1, "require_code_owner_review": true, "dismiss_stale_reviews_on_push": true}}, {"type": "non_fast_forward"}, {"type": "deletion"}, {"type": "update"}]}}}
