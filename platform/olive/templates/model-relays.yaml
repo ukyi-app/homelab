@@ -163,6 +163,7 @@ spec:
               cpu: 10m
               memory: 64Mi
             limits:
+              cpu: 200m
               memory: 256Mi
       volumes:
         # 십진 288(= 8진 0440). 8진으로 적으면 CI의 YAML 1.2 파서가 다른 모드로 읽는다(templates/executor-deployments.yaml의 292와 같은 이유).
