@@ -412,8 +412,8 @@ check_hw_watchdog() {
 
 # 노드 IP 지키기(install.sh --keep-ip). 링크 상태 파일과 drop-in은 누구나 읽어 sudo가 필요 없다.
 check_keep_ip() {
-  local files src dest timer service en act run p
-  files="$(keep_ip_files)"
+  local files src dest timer service state run p
+  files="$(default_route_files; keep_ip_dropin_file)"
   while IFS=$'\t' read -r src dest _; do
     if cmp -s "$src" "$dest"; then
       ok "${dest}가 Git과 같다"
@@ -429,14 +429,12 @@ check_keep_ip() {
   fi
   timer="$(default_route_timer)"
   service="$(default_route_service)"
-  en="$(systemctl is-enabled "$timer" 2>/dev/null || true)"
-  act="$(systemctl is-active "$timer" 2>/dev/null || true)"
-  if [ "$en" = enabled ] && [ "$act" = active ]; then
-    ok "${timer} enabled, active"
-  else
-    bad "${timer}가 enabled·active가 아니다(${en:-없음}, ${act:-없음})"
-  fi
-  # 실행이 실패해도 타이머는 active다.
+  state="$(default_route_timer_state)"
+  case "$state" in
+    "enabled, waiting" | "enabled, running") ok "${timer}가 되풀이해 돈다(${state})" ;;
+    *) bad "${timer}가 켜져 있지 않거나 다음 실행 예약이 없다(${state})" ;;
+  esac
+  # 실행이 실패해도 타이머는 계속 돈다.
   run="$(systemctl is-failed "$service" 2>/dev/null || true)"
   case "$run" in
     failed) bad "${service}의 마지막 실행이 실패했다. journalctl -u ${service}" ;;

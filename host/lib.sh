@@ -137,7 +137,7 @@ EGRESS_UNIT="/etc/systemd/system/${EGRESS_UNIT_NAME}"
 }
 
 # 노드 IP 지키기(install.sh --keep-ip): networkd drop-in의 IgnoreCarrierLoss와 기본 경로를 되살리는 타이머.
-# DEFAULT_ROUTE_LIB는 host/default-route/의 서비스 유닛에도 글자로 있다(tools/host-keep-ip.test.sh가 대조한다).
+# DEFAULT_ROUTE_LIB는 host/keep-ip/의 서비스 유닛에도 글자로 있다(tools/host-keep-ip.test.sh가 대조한다).
 # KEEP_IP_ROOT(까는 경로 앞에 붙는다)와 소유는 같은 시험이 root 없이 돌리려고 바꾼다.
 # shellcheck disable=SC2034  # install.sh·verify.sh가 쓴다
 {
@@ -497,25 +497,32 @@ watchdog_problems() {
 default_route_timer() { printf 'homelab-default-route@%s.timer' "$NODE_IFACE"; }
 default_route_service() { printf 'homelab-default-route@%s.service' "$NODE_IFACE"; }
 
-# 깔 파일을 "원본<TAB>대상<TAB>모드" 줄로 낸다. networkd drop-in은 --host-config도 깐다.
-keep_ip_files() {
-  local targets dropins src dest
-  targets="$(etc_targets)"
-  dropins="$(network_dropin_targets)"
-  while IFS=$'\t' read -r src dest; do
-    if grep -qxF -- "$dest" <<<"$dropins"; then printf '%s\t%s\t0644\n' "$src" "${KEEP_IP_ROOT}${dest}"; fi
-  done <<<"$targets"
-  printf '%s\t%s\t0755\n' "${HOST_DIR}/default-route/renew.sh" "${KEEP_IP_ROOT}${DEFAULT_ROUTE_LIB}/renew.sh"
+keep_ip_dropin() { printf '/etc/systemd/network/10-netplan-%s.network.d/20-homelab-keep-ip.conf' "$NODE_IFACE"; }
+
+# 깔 파일을 "원본<TAB>대상<TAB>모드" 줄로 낸다. 타이머 쪽과 networkd 설정을 따로 낸다. install.sh가 타이머를 확인한 뒤에만 설정을 깐다.
+default_route_files() {
+  local src
+  printf '%s\t%s\t0755\n' "${HOST_DIR}/keep-ip/renew.sh" "${KEEP_IP_ROOT}${DEFAULT_ROUTE_LIB}/renew.sh"
   for src in homelab-default-route@.service homelab-default-route@.timer; do
-    printf '%s\t%s\t0644\n' "${HOST_DIR}/default-route/${src}" "${KEEP_IP_ROOT}${DEFAULT_ROUTE_UNIT_DIR}/${src}"
+    printf '%s\t%s\t0644\n' "${HOST_DIR}/keep-ip/${src}" "${KEEP_IP_ROOT}${DEFAULT_ROUTE_UNIT_DIR}/${src}"
   done
 }
+keep_ip_dropin_file() { printf '%s\t%s\t0644\n' "${HOST_DIR}/keep-ip/20-homelab-keep-ip.conf" "${KEEP_IP_ROOT}$(keep_ip_dropin)"; }
 
-# 끄는 명령. drop-in을 통째로 지우지 않는다. 같은 파일의 UseDNS=false가 함께 사라진다.
+# 타이머의 "enable 상태, 하위 상태"를 낸다. is-active로는 모자라다. 다음 예약이 없는 타이머(elapsed)도 active다.
+# 다음 예약이 있으면 waiting, 서비스가 도는 동안은 running이다.
+default_route_timer_state() {
+  local timer en sub
+  timer="$(default_route_timer)"
+  en="$(systemctl is-enabled "$timer" 2>/dev/null || true)"
+  sub="$(systemctl show -p SubState --value "$timer" 2>/dev/null || true)"
+  printf '%s, %s' "${en:-없음}" "${sub:-없음}"
+}
+
+# 끄는 명령. 설정을 먼저 빼야 도중에 멈춰도 타이머 없이 설정만 남지 않는다.
 # docs/runbooks-public/bootstrap.md에도 같은 명령이 있다(tools/host-keep-ip.test.sh가 대조).
 keep_ip_off_command() {
-  printf "sudo sed -i '/^IgnoreCarrierLoss=/d' %s && sudo networkctl reload && sudo systemctl disable --now %s\n" \
-    "$(network_dropin_targets | paste -sd ' ')" "$(default_route_timer)"
+  printf 'sudo rm -f %s && sudo networkctl reload && sudo systemctl disable --now %s\n' "$(keep_ip_dropin)" "$(default_route_timer)"
 }
 
 # ignore_carrier_loss <파일...>: networkd가 읽는 차례로 준 파일들에서 마지막 [Network] IgnoreCarrierLoss= 값을 낸다. 없으면 빈 출력이다.
@@ -529,31 +536,22 @@ ignore_carrier_loss() {
 }
 
 # NODE_IFACE에 IgnoreCarrierLoss=yes가 실려 있는지 본다(install.sh 마지막 확인, verify.sh). 문제를 한 줄씩 내고 빈 출력이 통과다.
-# networkd는 이 값을 밖으로 보여 주지 않는다. 대신 링크에 실린 drop-in 목록과 그 파일들의 값, 상태 파일의 시각을 본다.
-# 파일만 바꾸고 reload하지 않아도 목록에는 같은 이름이 있다. 새 내용이 실리면 상태 파일이 drop-in보다 나중에 쓰인다
-# (systemd 259는 reload에 답하기 전에 상태 파일을 쓴다).
+# networkd는 이 값을 밖으로 보여 주지 않는다. 링크에 실린 drop-in 목록과 그 파일들의 값을 본다. 우리 파일은 켤 때만 있어서
+# reload로 읽히기 전에는 목록에 없다.
 keep_ip_problems() {
-  local lf loaded dropins p v
+  local loaded dropin p v
   local -a files=()
-  lf="$(link_state_file)" || { printf '%s의 링크 상태 파일을 찾지 못했다\n' "$NODE_IFACE"; return 0; }
-  loaded="$(sed -n 's/^NETWORK_FILE_DROPINS=//p' "$lf" 2>/dev/null)" || { printf '링크 상태 파일 %s를 읽지 못했다\n' "$lf"; return 0; }
-  loaded="${loaded//\"/}"
-  dropins="$(network_dropin_targets)"
-  while IFS= read -r p; do
-    case " ${loaded} " in
-      *" ${p} "*) ;;
-      *) printf '%s에 drop-in이 실리지 않았다: %s\n' "$NODE_IFACE" "$p"; continue ;;
-    esac
-    if [ "${KEEP_IP_ROOT}${p}" -nt "$lf" ]; then
-      printf '%s가 바뀐 뒤 networkd가 다시 읽지 않았다. sudo networkctl reload\n' "$p"
-    fi
-  done <<<"$dropins"
-  for p in $loaded; do files+=("${KEEP_IP_ROOT}${p}"); done
-  [ "${#files[@]}" -gt 0 ] || return 0
+  loaded="$(loaded_dropins)" || { printf '%s의 링크 상태 파일에서 drop-in 목록을 읽지 못했다\n' "$NODE_IFACE"; return 0; }
+  dropin="$(keep_ip_dropin)"
+  if ! grep -qxF -- "$dropin" <<<"$loaded"; then
+    printf '%s에 drop-in이 실리지 않았다: %s\n' "$NODE_IFACE" "$dropin"
+    return 0
+  fi
+  while IFS= read -r p; do files+=("${KEEP_IP_ROOT}${p}"); done <<<"$loaded"
   if ! v="$(ignore_carrier_loss "${files[@]}" 2>/dev/null)"; then
-    printf '%s에 실린 drop-in을 읽지 못했다: %s\n' "$NODE_IFACE" "$loaded"
+    printf '%s에 실린 drop-in을 읽지 못했다: %s\n' "$NODE_IFACE" "${loaded//$'\n'/ }"
   elif [ "$v" != yes ]; then
-    printf '%s에 실린 drop-in의 IgnoreCarrierLoss가 yes가 아니다(%s): %s\n' "$NODE_IFACE" "${v:-없음}" "$loaded"
+    printf '%s에 실린 drop-in의 IgnoreCarrierLoss가 yes가 아니다(%s): %s\n' "$NODE_IFACE" "${v:-없음}" "${loaded//$'\n'/ }"
   fi
 }
 
@@ -857,6 +855,17 @@ link_state_file() {
   idx="$(cat "/sys/class/net/${NODE_IFACE}/ifindex" 2>/dev/null)" \
     || die "인터페이스 ${NODE_IFACE}가 없다(host/clusters/${CLUSTER}.env의 NODE_IFACE)"
   printf '/run/systemd/netif/links/%s' "$idx"
+}
+
+# NODE_IFACE에 실린 networkd drop-in의 경로를 읽힌 차례로 한 줄에 하나씩 낸다. 실린 것이 없으면 빈 출력, 읽지 못했거나 키가 없으면 1이다.
+# networkd는 경로를 :로 잇고, 경로 속의 :와 \는 \x3a처럼 적는다.
+loaded_dropins() {
+  local lf line
+  lf="$(link_state_file)" || return 1
+  line="$(grep '^NETWORK_FILE_DROPINS=' "$lf" 2>/dev/null)" || return 1
+  line="${line#*=}"
+  line="${line//\"/}"
+  [ -z "$line" ] || printf '%b\n' "${line//:/$'\n'}"
 }
 
 # NODE_IFACE에 붙은 IPv4 주소 목록(접두 길이 없이).
