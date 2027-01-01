@@ -128,13 +128,52 @@ export function tempDir(prefix: string): string {
   return d;
 }
 
+// i번째 다시 부르기(1부터) 앞에서 기다리는 시간(ms). gitFetch와 fetchBytes가 함께 쓴다.
+const retryWait = (i: number): number => 1000 * 2 ** i;
+
 // origin에서 받는다. 단계가 여러 프로세스로 함께 도는데(main.ts), 얕은 사본에서 fetch 둘이 겹치면 shallow.lock을 잡지 못한 쪽이 실패한다.
 // 자물쇠는 사본의 git 폴더에 두고 flock이 쥔다. 쥔 프로세스가 죽으면 커널이 푼다. flock이 없는 기계에서는 그냥 받는다.
-export function gitFetch(root: string, ...args: string[]): RunResult {
-  const dir = run(["git", "rev-parse", "--git-common-dir"], { cwd: root });
-  const lock = dir.code === 0 && Bun.which("flock") ? ["flock", join(resolve(root, dir.stdout.trim()), "homelab-ci-fetch.lock")] : [];
-  return run([...lock, "git", "fetch", ...args], { cwd: root });
+//
+// 실패는 종류를 가르지 않고 모두 다시 받는다. git은 끊김에도 없는 태그에도 128로 끝나고, 둘을 가르는 글은 git의 판과 언어를 따라 바뀐다.
+// 소용없는 실패가 늦어지는 것은 기다림의 합(retryWait)만큼이다.
+// 받았는지는 fetch의 종료 코드가 아니라 want(git 객체 이름)가 사본에 있는지로 정한다. 끊긴 사이에 다른 단계가 같은 것을 받아 둘 수 있다.
+// 자물쇠는 시도마다 다시 쥔다. 쥔 채 기다리면 그동안 다른 단계도 받지 못한다.
+// 상한(FETCH_LIMIT, 초)은 자물쇠 안쪽의 git에만 건다. 밖에 걸면 다른 단계를 기다린 시간까지 센다. Bun.spawnSync의 timeout은 직접 띄운 flock만 끝내
+// 매달린 git이 자물쇠를 계속 쥔다. timeout 명령은 git이 띄운 전송 프로세스까지 끝낸다. 이 명령이 없는 기계에서는 상한 없이 받는다.
+// want가 이미 있으면 받지 않는다. 있거나 받았으면 undefined, 끝내 받지 못했으면 그 까닭을 돌려준다.
+export type GitFetch = (root: string, want: string, ...args: string[]) => string | undefined;
+const FETCH_TRIES = 4;
+// 얕은 사본 전체도 몇 초면 받는다. TERM에 끝나지 않으면 5초 뒤 KILL을 보낸다. KILL부터 보내면 git이 shallow.lock을 지우지 못해 다음 시도도 실패한다.
+const FETCH_LIMIT = 20;
+// exec은 fetch 명령만 띄운다. 시험이 그 인자를 보고 답을 정한다.
+export function gitFetcher({ exec = run, wait = Bun.sleepSync as (ms: number) => void } = {}): GitFetch {
+  // 끝내 받지 못한 것. 렌더는 같은 태그를 한 프로세스에서 수십 번 묻는다. 물을 때마다 다시 받으면 장애 한 번이 job의 시간 상한까지 간다.
+  const failed = new Map<string, string>();
+  return (root, want, ...args) => {
+    const has = () => run(["git", "cat-file", "-e", want], { cwd: root }).code === 0;
+    if (has()) return undefined;
+    const key = JSON.stringify([root, want, ...args]);
+    const known = failed.get(key);
+    if (known !== undefined) return known;
+    const dir = run(["git", "rev-parse", "--git-common-dir"], { cwd: root });
+    const lock = dir.code === 0 && Bun.which("flock") ? ["flock", join(resolve(root, dir.stdout.trim()), "homelab-ci-fetch.lock")] : [];
+    const cap = Bun.which("timeout") ? ["timeout", "-k", "5", String(FETCH_LIMIT)] : [];
+    // 이미 끝까지 실패한 프로세스는 짧은 끊김을 만난 것이 아니다. 나머지는 한 번씩만 받는다.
+    const tries = failed.size > 0 ? 1 : FETCH_TRIES;
+    let last: RunResult = { code: 0, stdout: "", stderr: "" };
+    for (let i = 1; i <= tries; i++) {
+      last = exec([...lock, ...cap, "git", "fetch", ...args], { cwd: root });
+      if (last.code !== 0 && i < tries) wait(retryWait(i));
+      if (has()) return undefined;
+    }
+    // GNU timeout은 상한에 끊으면 124로 끝난다. 끊긴 git은 아무 글도 남기지 않는다. 다른 코드로 끝나는 구현(BusyBox)에서는 이 설명만 빠진다.
+    const note = `${tries}번 시도했다(마지막 종료 코드 ${last.code}${last.code === 124 ? `, ${FETCH_LIMIT}초 안에 끝나지 않아 끊었다` : ""})`;
+    const why = [last.stderr.trim(), note].filter(Boolean).join("\n");
+    failed.set(key, why);
+    return why;
+  };
 }
+export const gitFetch = gitFetcher();
 
 export type Env = Record<string, string | undefined>;
 export type Base = { ok: true; commit: string } | { ok: false; reason: string };
@@ -144,7 +183,7 @@ export type Base = { ok: true; commit: string } | { ok: false; reason: string };
 //     checkout이 커밋 하나만 받아 부모 객체가 없으므로 그 SHA만 더 받는다(공개 저장소라 자격이 들지 않는다. render.ts의 차트 태그와 같다).
 //   로컬: origin/main과 갈라진 커밋이다. 사람의 ref를 움직이지 않으려고 여기서 fetch하지 않는다. origin/main이 오래됐으면 기준도 오래된 것이고,
 //     마지막 판정은 PR의 ci가 한다.
-export function baseCommit(root: string, env: Env): Base {
+export function baseCommit(root: string, env: Env, fetch: GitFetch = gitFetch): Base {
   const git = (...args: string[]) => run(["git", ...args], { cwd: root });
   if (env.GITHUB_ACTIONS === "true") {
     const event = env.GITHUB_EVENT_NAME;
@@ -157,11 +196,8 @@ export function baseCommit(root: string, env: Env): Base {
     if (event === "pull_request" && parents.length !== 2) return { ok: false, reason: `PR 실행의 HEAD가 병합 커밋이 아니다(부모 ${parents.length}개). ci.yaml checkout의 ref를 바꿨으면 여기도 고친다` };
     if (parents.length === 0) return { ok: false, reason: "HEAD에 부모 커밋이 없다" };
     const commit = parents[0];
-    if (git("cat-file", "-e", `${commit}^{commit}`).code !== 0) {
-      const f = gitFetch(root, "--depth=1", "--no-tags", "origin", commit);
-      if (f.code !== 0) return { ok: false, reason: `기준 커밋 ${commit}을 origin에서 받지 못했다: ${f.stderr.trim()}` };
-    }
-    return { ok: true, commit };
+    const why = fetch(root, `${commit}^{commit}`, "--depth=1", "--no-tags", "origin", commit);
+    return why === undefined ? { ok: true, commit } : { ok: false, reason: `기준 커밋 ${commit}을 origin에서 받지 못했다: ${why}` };
   }
   if (git("rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}").code !== 0) return { ok: false, reason: "origin/main이 없다. git fetch origin main 뒤 다시 돌린다" };
   const mb = git("merge-base", "HEAD", "refs/remotes/origin/main");
@@ -207,7 +243,7 @@ export type Fetch = (url: string, opts?: { headers?: Record<string, string>; abs
 export const fetchBytes: Fetch = async (url, { headers, absent = [404], timeoutMs = 60_000 } = {}) => {
   let last = "";
   for (let i = 0; i < 5; i++) {
-    if (i > 0) await Bun.sleep(1000 * 2 ** i);
+    if (i > 0) await Bun.sleep(retryWait(i));
     try {
       const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
       if (absent.includes(res.status)) return undefined;
