@@ -1408,7 +1408,7 @@ logs="$(kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m)"; grep -
 **켜기 전에 볼 것.** 렌더와 CI는 아래를 보지 않는다. 하나라도 모르면 켜지 않는다.
 
 - **Discord 앱 설정의 Interactions Endpoint URL이 비어 있다.** 차 있으면 누름이 봇에 오지 않는다. 관리자가 화면에서 본다.
-- **봇 이미지:** 떠 있는 봇의 커밋에 이관 042가 있고, `src/config.ts` 가 켤 env를 읽으며, 그 기능의 코드까지 있다(의견은 `src/front-feedback.ts`, 지우기 확인은 `src/front-erase-asks.ts`). env를 읽지만 켠 버튼의 처리기가 연결되지 않은 판은 `publisher_start_failed` 에 `on has no handler in this image` 를 남기고 뜨지 않는다. 커밋과 digest를 견주는 법은 9.1 "켜기 전 조건" 2번과 같다.
+- **봇 이미지:** 떠 있는 봇의 커밋에 이관 042가 있고, `src/config.ts` 가 켤 env를 읽으며, 그 기능의 코드까지 있다(의견은 `src/front-feedback.ts`, 지우기 확인은 `src/front-erase-asks.ts`). env를 읽지만 켠 버튼의 처리기가 연결되지 않은 판은 `publisher_start_failed` 에 `on has no handler in this image` 를 남기고 뜨지 않는다. env를 모르는 판은 그 키를 말없이 지나쳐 버튼만 나오지 않는다. 커밋과 digest를 견주는 법은 9.1 "켜기 전 조건" 2번과 같다.
 - **올리브 이미지(`askForgetBodyTools` 를 켤 때만):** 떠 있는 본체의 커밋에서 `src/body/config.ts` 의 `bodySettingsFromArgv` 가 `ask-forget` 을 받는다. **`forget` 만 아는 본체는 81로 끝나 세션이 서지 않는다.** 감독과 세션 실행기도 같은 커밋이어야 한다.
 - **"잊어 줘"(지우기 확인을 켤 때만):** `frontForget` 과 `forgetBodyTools` 가 켜져 있고 9.1의 "켠 뒤 볼 것"을 끝까지 지났다.
 - **시험 클러스터에서 의견 버튼을 눌러 답의 본문이 남는 것을 봤다**(운영에서 켤 때). 본문이 사라지면 켜지 않는다.
