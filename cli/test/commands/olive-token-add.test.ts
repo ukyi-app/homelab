@@ -78,12 +78,13 @@ describe("다른 곳에 있는 규칙과 갈라지지 않는다", () => {
     if (defs.maskedAlias) expect(defs.maskedAlias.pattern).toBe(OLIVE_MASKED_ALIAS.source);
   });
 
-  test("발급 기록은 클러스터로 가지 않는다: 계정 폴더를 읽는 매핑은 키 하나씩이고 폴더를 통째로 옮기지 않는다", () => {
+  test("발급 기록은 토큰과 함께 감독에만 간다: 계정 폴더를 읽는 매핑은 키 하나씩이고 폴더를 통째로 옮기지 않는다", () => {
     const dir = join(REPO, "platform/olive/templates");
-    const texts = readdirSync(dir).map((f) => readFileSync(join(dir, f), "utf8"));
-    const keys = texts.flatMap((t) => [...t.matchAll(/^\s*key: (\/bot-accounts\/.*)$/gm)].map((m) => m[1]!));
-    expect(keys).toEqual(["/bot-accounts/{{ $name }}/{{ $.Values.supervisor.account.key }}"]);
-    expect(texts.filter((t) => /^\s*(dataFrom|find|extract):/m.test(t) || t.includes("TOKEN_ISSUE")).length).toBe(0);
+    const files = readdirSync(dir).map((f) => [f, readFileSync(join(dir, f), "utf8")] as const);
+    const keys = files.flatMap(([, t]) => [...t.matchAll(/^\s*key: (\/bot-accounts\/.*)$/gm)].map((m) => m[1]!));
+    expect(keys).toEqual(["/bot-accounts/{{ $name }}/{{ $.Values.supervisor.account.key }}", "/bot-accounts/{{ $name }}/TOKEN_ISSUE"]);
+    expect(files.filter(([, t]) => /^\s*(dataFrom|find|extract):/m.test(t)).map(([f]) => f)).toEqual([]);
+    expect(files.filter(([, t]) => t.includes("TOKEN_ISSUE")).map(([f]) => f)).toEqual(["supervisor-externalsecrets.yaml"]);
   });
 
   test("README의 종료 코드 표가 코드와 같다", () => {

@@ -13,9 +13,10 @@
 #   sudo host/install.sh --cluster <이름> --tls-monitor  (tailnet TLS 인증서 감시 타이머. tailnet에 들지 않는 클러스터는 디렉터리만)
 #   sudo host/install.sh --cluster <이름> --disk-monitor (큰 폴더 묶음의 크기를 6시간마다 재는 타이머. 첫 측정이 끝날 때까지 기다린다)
 #   sudo host/install.sh --cluster <이름> --watchdog     (하드웨어 감시 장치를 PID1이 열게 한다. 감시 장치가 없는 클러스터는 건너뜀)
+#   sudo host/install.sh --cluster <이름> --keep-ip      (연결이 끊겨도 노드 IP를 지우지 않고 예비 기본 경로를 두는 networkd 설정)
 #
 # 순서가 계약이다: preflight --before -> install --host-config -> preflight --after
-#   -> install --egress -> install --sandbox-profiles -> install --task-state-volume -> install --tls-monitor -> install --disk-monitor -> install --watchdog -> install --k3s -> verify. sudo 단계를 한 파이프라인이나 다른 스크립트로 잇지 않는다.
+#   -> install --egress -> install --sandbox-profiles -> install --task-state-volume -> install --tls-monitor -> install --disk-monitor -> install --watchdog -> install --keep-ip -> install --k3s -> verify. sudo 단계를 한 파이프라인이나 다른 스크립트로 잇지 않는다.
 #   --task-state-volume을 --k3s보다 먼저 두는 까닭은 --sandbox-profiles와 같다. 이 볼륨을 쓰는 파드는 없으면 뜨지 않는다. 이미 도는 클러스터에는
 #   따로 실행해도 된다(k3s를 다시 시작하지 않는다). k3s-uninstall.sh는 /var/lib/taskstate를 지우지 않아 k3s를 다시 깔아도 볼륨이 남는다.
 #   --sandbox-profiles를 --k3s보다 먼저 두는 까닭: 이 프로필을 참조하는 파드는 프로필이 없으면 뜨지 않고, k3s가 서면 곧 Argo CD가
@@ -60,10 +61,14 @@ TLS_SAN_CHANGED=false
 TMPD=""
 TARGETS=""
 NET_DROPINS=""
+ADDR_MONITOR_PID=""
 KUBECONFIG_OUT=""
 
-usage() { die "사용: sudo host/install.sh --cluster <이름> --host-config|--egress|--k3s|--egress-off|--bulk-ssd|--front-raw|--sandbox-profiles|--task-state-volume|--tls-monitor|--disk-monitor|--watchdog"; }
-cleanup() { [ -z "$TMPD" ] || rm -rf "$TMPD"; }
+usage() { die "사용: sudo host/install.sh --cluster <이름> --host-config|--egress|--k3s|--egress-off|--bulk-ssd|--front-raw|--sandbox-profiles|--task-state-volume|--tls-monitor|--disk-monitor|--watchdog|--keep-ip"; }
+cleanup() {
+  [ -z "$ADDR_MONITOR_PID" ] || kill "$ADDR_MONITOR_PID" 2>/dev/null || true
+  [ -z "$TMPD" ] || rm -rf "$TMPD"
+}
 trap cleanup EXIT
 
 # ------------------------------------------------------------------------ --host-config
@@ -104,6 +109,8 @@ check_network_target() {
   [ -r "$lf" ] || die "링크 상태 파일 ${lf}가 없다. networkd가 ${NODE_IFACE}를 관리하지 않는다"
   netfile="$(sed -n 's/^NETWORK_FILE=//p' "$lf")"
   [ -n "$netfile" ] || die "${NODE_IFACE}에 적용된 .network 파일이 없다(${lf})"
+  # 디스크에서 사라졌거나 비었으면 reload가 링크를 관리 밖으로 보내고 DHCP로 받은 주소를 지운다.
+  { [ -f "$netfile" ] && [ -s "$netfile" ]; } || die "${NODE_IFACE}에 적용된 ${netfile}가 디스크에 없거나 비어 있다"
   want="$(basename "$netfile").d"
   # 목록을 먼저 받아 비었는지 본다. < <(...)로 바로 읽으면 만드는 쪽이 실패해도 반복이 0번 돌고 통과한다.
   NET_DROPINS="$(network_dropin_targets)"
@@ -118,14 +125,11 @@ check_network_target() {
 
 # if 조건 안에서 불리므로 set -e가 꺼진다. 실패는 모두 직접 1로 돌려준다(그러면 reconfigure한다).
 dropins_loaded() {
-  local lf dropins p
+  local loaded p
   [ -n "$NET_DROPINS" ] || return 1
-  lf="$(link_state_file)" || return 1
-  [ -r "$lf" ] || return 1
-  dropins="$(sed -n 's/^NETWORK_FILE_DROPINS=//p' "$lf")" || return 1
-  dropins="${dropins//\"/}"
+  loaded="$(loaded_dropins)" || return 1
   while IFS= read -r p; do
-    case " ${dropins} " in *" ${p} "*) ;; *) return 1 ;; esac
+    grep -qxF -- "$p" <<<"$loaded" || return 1
   done <<<"$NET_DROPINS"
 }
 
@@ -1311,6 +1315,101 @@ hw_watchdog() {
   echo "    다음: host/verify.sh --cluster ${CLUSTER} (sudo 없이)"
 }
 
+# ---------------------------------------------------------------------------- --keep-ip
+# 정책 규칙(ip rule)을 "IPv4 5270: from all lookup 52" 꼴로 한 줄에 하나씩 낸다. 읽지 못하면 1이다.
+policy_rules() {
+  local family out
+  for family in 4 6; do
+    out="$(ip "-${family}" rule show)" || return 1
+    [ -z "$out" ] || awk -v family="$family" '{ $1 = $1; print "IPv" family, $0 }' <<<"$out"
+  done
+}
+
+# $1(policy_rules의 출력)에 있던 규칙 가운데 지금 없는 것을 낸다. 지금 것을 읽지 못하면 1이다.
+missing_rules() {
+  local now
+  now="$(policy_rules)" || return 1
+  awk 'NR == FNR { now[$0] = 1; next } !($0 in now)' <(printf '%s\n' "$now") <(printf '%s\n' "$1")
+}
+
+# 연결이 끊겨도 노드 IP를 지우지 않고 예비 기본 경로를 두는 networkd 설정(host/keep-ip/의 주석).
+# networkctl reconfigure를 부르지 않는다. 노드 IP를 지웠다가 다시 받는다.
+keep_ip() {
+  local dest dhcp gateway rules gone events problems="" off i=0
+
+  log "확인"
+  require_cmds networkctl install ip
+  check_network_target
+  # metric이 안 적힌 경로는 0이다.
+  dhcp="$(ip -4 route show default dev "$NODE_IFACE" proto dhcp | awk '{ m = 0; for (i = 4; i < NF; i++) if ($i == "metric") m = $(i + 1); print $3, m }')" \
+    || die "${NODE_IFACE}의 기본 경로를 읽지 못했다. 아무것도 바꾸지 않았다"
+  gateway="${dhcp% *}"
+  [ "$gateway" = "$NODE_GATEWAY" ] \
+    || die "${NODE_IFACE}에 DHCP로 받은 기본 경로의 게이트웨이(${gateway:-없음})가 NODE_GATEWAY(${NODE_GATEWAY})와 다르다. 아무것도 바꾸지 않았다"
+  [ "${dhcp##* }" -lt "$(keep_ip_metric)" ] \
+    || die "${NODE_IFACE}에 DHCP로 받은 기본 경로의 metric(${dhcp##* })이 예비 경로의 것($(keep_ip_metric))보다 작지 않아 예비 경로가 먼저 쓰인다. 아무것도 바꾸지 않았다"
+  rules="$(policy_rules)" || die "정책 규칙(ip rule)을 읽지 못했다. 아무것도 바꾸지 않았다"
+  off="끄기 전에: DHCP로 받은 기본 경로가 없으면 아래 명령은 아무것도 하지 않는다. sudo networkctl renew ${NODE_IFACE} 뒤 그 경로가 돌아오면 다시 친다"
+  off+=$'\n'"끄기: $(keep_ip_off_command)"
+  if [ "$TAILNET_JOIN" = true ]; then
+    off+=$'\n'"끈 뒤에: 5초 기다렸다가 ip -4 rule show와 ip -6 rule show에 lookup 52 줄이 하나씩 있는지 본다. 한쪽이라도 없으면 Tailscale의 규칙이 돌아오지 않은 것이다. sudo systemctl restart tailscaled. 그동안 tailnet 접속이 끊기므로 LAN이나 콘솔로 들어와 끈다"
+  fi
+
+  log "[1/2] networkd 설정 파일"
+  dest="${KEEP_IP_ROOT}$(keep_ip_dropin)"
+  keep_ip_render >"$TMPD/keep-ip.conf"
+  # 같은 파일은 다시 쓰지 않는다. networkd는 내용이 같아도 inode나 시각이 바뀐 파일을 새 설정으로 보고 링크를 다시 구성한다.
+  if cmp -s "$TMPD/keep-ip.conf" "$dest"; then
+    echo "    그대로 ${dest}"
+  else
+    install -D -m 0644 -o "${KEEP_IP_FILE_OWNER%:*}" -g "${KEEP_IP_FILE_OWNER#*:}" "$TMPD/keep-ip.conf" "$dest"
+    echo "    ${dest}"
+  fi
+
+  log "[2/2] networkctl reload와 확인(${NODE_IFACE})"
+  echo "    tailnet으로 접속해 있으면 잠깐 멈출 수 있다. networkd가 Tailscale의 경로 규칙을 지우고 tailscaled가 다시 넣는다"
+  # 사라졌다가 1초 안에 돌아온 것은 주소를 거듭 읽어서는 보이지 않는다. 커널의 주소 삭제 알림을 받아 둔다.
+  events="$TMPD/addr-events"
+  ip -o -4 monitor address dev "$NODE_IFACE" >"$events" &
+  ADDR_MONITOR_PID=$!
+  sleep 1
+  kill -0 "$ADDR_MONITOR_PID" 2>/dev/null || die "ip monitor가 바로 끝나 IP를 지켜볼 수 없다. networkctl reload를 부르지 않았다"$'\n'"${off}"
+  networkctl reload || problems+="networkctl reload가 실패했다. journalctl -u systemd-networkd"$'\n'
+  # networkd는 링크를 다시 구성할 때 자기가 만들지 않은 정책 규칙을 지운다. 그 규칙을 만든 프로그램이 다시 넣었는지 본다.
+  until [ -z "$(keep_ip_problems)" ] && net_settled && gone="$(missing_rules "$rules")" && [ -z "$gone" ]; do
+    [ "$i" -lt "$NET_WAIT_MAX" ] || break
+    sleep 1
+    i=$((i + 1))
+  done
+  sleep "$KEEP_IP_WATCH"
+  kill -0 "$ADDR_MONITOR_PID" 2>/dev/null || problems+="ip monitor가 도중에 끝나 IP가 내내 있었는지 모른다"$'\n'
+  kill "$ADDR_MONITOR_PID" 2>/dev/null || true
+  wait "$ADDR_MONITOR_PID" 2>/dev/null || true
+  ADDR_MONITOR_PID=""
+
+  if ! grep -qxF -- "$NODE_IP" <<<"$(iface_ipv4s)"; then
+    problems+="${NODE_IP}가 ${NODE_IFACE}에서 사라져 돌아오지 않았다. networkctl status ${NODE_IFACE}와 공유기 DHCP 예약을 본다"$'\n'
+  elif awk -v addr=" inet ${NODE_IP}/" '$1 == "Deleted" && index($0, addr) { f = 1 } END { exit !f }' "$events"; then
+    problems+="reload하는 동안 ${NODE_IP}가 사라졌다가 돌아왔다. 파드의 API 연결이 끊겼을 수 있다"$'\n'
+  fi
+  net_settled || problems+="${NET_WAIT_MAX}초 안에 ${NODE_IFACE}가 configured로 돌아오지 않았다. networkctl status ${NODE_IFACE}"$'\n'
+  if ! gone="$(missing_rules "$rules")"; then
+    problems+="정책 규칙(ip rule)을 읽지 못해 다른 프로그램의 규칙이 남았는지 모른다"$'\n'
+  elif [ -n "$gone" ]; then
+    problems+="reload 뒤 정책 규칙이 사라져 돌아오지 않았다. --keep-ip를 다시 돌려도 돌아오지 않고, 그때는 이 대조에 걸리지 않는다:"$'\n'"${gone}"$'\n'
+    if grep -qE ' lookup 52( |$)' <<<"$gone"; then
+      problems+="52는 Tailscale의 경로 표다. 다시 넣게 한다: sudo systemctl restart tailscaled"$'\n'
+    fi
+  fi
+  problems+="$(keep_ip_problems)"
+  [ -z "$problems" ] || die "노드 IP 지키기가 기대와 다르다. 깐 파일은 그대로 있다:"$'\n'"${problems}"$'\n'"${off}"
+
+  log "노드 IP 지키기 켬"
+  echo "    ${NODE_IP}가 내내 있었고 ${NODE_IFACE}에 설정과 예비 기본 경로가 실렸다"
+  echo "    ${off//$'\n'/$'\n'    }"
+  echo "    다음: k3s가 없으면 --k3s, 이미 돌면 host/verify.sh --cluster ${CLUSTER} (sudo 없이)"
+}
+
 # ------------------------------------------------------------------------------ main
 
 main() {
@@ -1318,7 +1417,7 @@ main() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --cluster) [ "$#" -ge 2 ] || usage; cluster="$2"; shift 2 ;;
-      --host-config | --egress | --egress-off | --k3s | --bulk-ssd | --front-raw | --sandbox-profiles | --task-state-volume | --tls-monitor | --disk-monitor | --watchdog) [ -z "$mode" ] || usage; mode="$1"; shift ;;
+      --host-config | --egress | --egress-off | --k3s | --bulk-ssd | --front-raw | --sandbox-profiles | --task-state-volume | --tls-monitor | --disk-monitor | --watchdog | --keep-ip) [ -z "$mode" ] || usage; mode="$1"; shift ;;
       *) usage ;;
     esac
   done
@@ -1343,8 +1442,9 @@ main() {
     --tls-monitor) tls_monitor ;;
     --disk-monitor) disk_monitor ;;
     --watchdog) hw_watchdog ;;
+    --keep-ip) keep_ip ;;
   esac
 }
 
-# tools/host-*.test.sh가 check_install_time_keys·k3s_install·apply_services·bulk_ssd·front_raw·sandbox_profiles·task_state_volume·tls_monitor·disk_monitor·hw_watchdog를 쓰려고 source한다. 그때는 main을 돌리지 않는다.
+# tools/host-*.test.sh가 check_install_time_keys·k3s_install·apply_services·bulk_ssd·front_raw·sandbox_profiles·task_state_volume·tls_monitor·disk_monitor·hw_watchdog·keep_ip를 쓰려고 source한다. 그때는 main을 돌리지 않는다.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

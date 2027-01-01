@@ -9,7 +9,7 @@
 | 무엇 | 값 | 어디서 쓰나 |
 |---|---|---|
 | libvirt 도메인(VM) | `homelab-vm` | 1·6절 |
-| libvirt 네트워크 | `homelab-vm`, 브리지 `virbr-hlvm`, 192.168.122.0/24, NAT 출구 = `prod.env`의 `NODE_IFACE` | 1·6절 |
+| libvirt 네트워크 | `homelab-vm`, 브리지 `virbr-hlvm`, 192.168.122.0/24(호스트 쪽 주소 `192.168.122.1` = `vm.env`의 `NODE_GATEWAY`), NAT 출구 = `prod.env`의 `NODE_IFACE` | 1·6절 |
 | 격리 nft 표(호스트) | `inet homelab_vm`(VM 동안만, 호스트 재부팅하면 사라진다) | 1.2, 6절 |
 | 파드 egress nft 표(VM 안) | `inet homelab_egress`(vm.env 값, `homelab-egress.service`). 호스트의 운영 표와 이름만 같다 | 2절 |
 | VM MAC → 주소 | `52:54:00:13:00:10` → `192.168.122.10`(DHCP 예약) | `vm.env`의 `NODE_IP` |
@@ -361,7 +361,7 @@ EOF
 
 ## 2. VM 안 호스트 단계
 
-`vmssh`로 들어가 VM 안에서 [bootstrap.md](bootstrap.md) 0.0(패키지, 작업 사본, main 일치)을 하고 1절을 `<이름>` = `vm`으로 한다. 순서는 1절과 같은 preflight → host-config → after → egress → sandbox-profiles → task-state-volume → tls-monitor → disk-monitor → watchdog → k3s → bulk-ssd → front-raw → verify다. 1절이 기준이고, 1절의 순서가 바뀌면 이 블록도 같은 PR에서 고친다.
+`vmssh`로 들어가 VM 안에서 [bootstrap.md](bootstrap.md) 0.0(패키지, 작업 사본, main 일치)을 하고 1절을 `<이름>` = `vm`으로 한다. 순서는 1절과 같은 preflight → host-config → after → egress → sandbox-profiles → task-state-volume → tls-monitor → disk-monitor → watchdog → keep-ip → k3s → bulk-ssd → front-raw → verify다. 1절이 기준이고, 1절의 순서가 바뀌면 이 블록도 같은 PR에서 고친다.
 
 **먼저 원장 디스크를 ext4로 만든다(VM 안, VM을 만든 뒤 한 번).** `--bulk-ssd`는 포맷하지 않으므로 사슬 앞에 한다. 대상은 1.3이 만든 빈 가상 디스크 하나다. **루트 디스크를 고르지 않는다.** 장치 이름(`/dev/vdb`)은 순서로 바뀔 수 있어 쓰지 않고 1.4의 시리얼로 찾는다. 블록은 그 장치가 루트 디스크가 아니고 어디에도 마운트돼 있지 않으며, 20 GiB이고 파티션·파일시스템 서명이 없을 때만 포맷한다. 포맷 직전에 `lsblk` 표에서 대상 줄(SERIAL `homelab-vm-bulk`, 20G, FSTYPE 빈 칸, 마운트 없음)을 눈으로 확인하고 Enter를 누른다. 다른 줄이면 Ctrl+C로 멈춘다.
 
@@ -401,6 +401,7 @@ host/preflight.sh --cluster vm --before \
   && sudo host/install.sh --cluster vm --tls-monitor \
   && sudo host/install.sh --cluster vm --disk-monitor \
   && sudo host/install.sh --cluster vm --watchdog \
+  && sudo host/install.sh --cluster vm --keep-ip \
   && sudo host/install.sh --cluster vm --k3s \
   && sudo host/install.sh --cluster vm --bulk-ssd \
   && sudo host/install.sh --cluster vm --front-raw \
