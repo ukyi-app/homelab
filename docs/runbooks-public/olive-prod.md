@@ -3,7 +3,7 @@
 운영 클러스터에서 올리브(대화 시범 O26)를 처음 켤 때 관리자가 손으로 하는 절차다. 운영 Infisical(prod)에 키를 넣고, 값 PR 셋(M1 발급 기관, M2 신뢰 묶음과 세션, M3 현관)과 그 사이의 관리자 손을 차례대로 하고, 등록표에 세션 줄을 넣어 감독을 켠다. 모델 자격(계정 Secret과 판)을 바꾸는 절차와 운영에서 정지를 걸고 푸는 영향도 여기에 있다. 진단이 켜진 뒤 지표나 로그 저장소가 OOM으로 다시 떴을 때 할 일은 8절이고, 현관 봇의 스위치(입력의 판, 앞 대화, "잊어 줘", "이 대화 다시 봐 줘")를 켜고 끄는 순서는 9절(잊은 말을 다 지우지 못했다는 경보는 9.1절), 세션이 까닭 모르게 멈췄다는 경보가 왔을 때 할 일은 10절, 감독에 구독 계정을 더하고 떼는 차례는 11절, 진단 메모를 30일 보관하고 지난 일과 병합된 지식 글을 찾게 하고 "기억해 둬"를 받게 하는 차례는 12절, 시작 알림을 답과 가르게 하는 차례는 13절, 구독 계정이 막혔다는 경보가 왔을 때 할 일은 14절, 봇이 말을 받지 못했다는 경보가 왔을 때 할 일은 15절이다.
 
 - **작성(`author`)과 리뷰(`reviewer`, 자체 리뷰와 공개 PR 리뷰)를 켜고 끄기는 [olive-author.md](olive-author.md)다.** 그 이미지나 모델을 되돌리는 PR이 CI의 `olive models` 에서 종료 3으로 막히면 같은 문서 4절 머리를 본다. 격리 읽기(`reader`)는 [olive-reader.md](olive-reader.md)다.
-- **시험 클러스터(VM)에서는 9절 말고는 이 문서를 쓰지 않는다.** VM은 [olive-session.md](olive-session.md)(Infisical dev, 세션 파드 세우기)다. 9절을 뺀 이 문서의 블록은 Infisical `prod`와 운영 kubectl 문맥만 받는다.
+- **시험 클러스터(VM)에서는 9절과 4절의 발급 기록 블록 둘(고치기, 확인하기) 말고는 이 문서를 쓰지 않는다.** VM은 [olive-session.md](olive-session.md)(Infisical dev, 세션 파드 세우기)다. 그 밖의 블록은 Infisical `prod`와 운영 kubectl 문맥만 받는다.
 - **정하지 않은 것과, 정했지만 구현 PR 전인 것은 채우지 않았다.** 0.1에서 결정 전이거나 PR 전인 줄은 그 단계에서 멈춘다. 값 PR의 정확한 diff는 그 PR의 몫이고, 여기서는 칸 이름만 가리킨다.
 - **감독이 다시 뜨면 진행 중 대화가 끊긴다(D-274).** 감독 이미지를 바꾸는 배포, 감독 env를 바꾸는 값 PR(4절의 자격 판 포함), D-197의 스스로 재시작이 모두 그렇다. 세션을 끝내고 새로 띄우며 대화 문맥은 잃는다. **돌고 있던 작업자도 실패로 끝난다.** 떠 있는 감독을 다시 띄우는 병합은 모두 그 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인(게시를 기다리는 답 글 0, `대기 0`, `작업자 자리 사용 가능: 예`)을 한다.
 - 근거: 올리브 명세(`docs/plans/2026-11-13-olive/spec.md`) D-63(등록표는 관리자가 Infisical에), D-73(실행기 서명 키), D-87·D-202·D-229(v2 후보 표시와 운영 연결), D-111(자격 판), D-116(클러스터별 인증서), D-197(필수 실행기), D-200(v2 서명 키), D-234(원문 볼륨), D-252(진짜 자격 사용 승인), D-274(감독 재시작과 대화), D-279~D-282(작업자 실행기 렌더, 운영 등록 이름, 운영 모델 자격, 클러스터별 자격 판), D-287~D-294(켠 뒤로 미룬 것, 상태 확인 자리, 지문 승인, 발급 기관 수명, 공개 키 분실, 장부 사본, 원문 정리 작업, 첫 대화). 키를 읽는 쪽은 `platform/olive/templates/`의 ExternalSecret이다.
@@ -549,6 +549,13 @@ kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m | grep -E 'olive_
 
 ## 4. 계정 Secret과 자격 판을 함께 바꾸기
 
+**먼저: 발급 기록 `TOKEN_ISSUE` 를 넣고 나서, 그 기록을 옮기는 변경이나 계정을 더하는 변경을 병합한다.** 감독의 ExternalSecret `olive-account-<별칭>` 은 토큰과 발급 기록을 함께 옮긴다. **기록이 없으면 토큰 동기화까지 멈추고 olive Application이 wave 1에서 멈춘다.** 떠 있는 감독은 Secret의 마지막 값으로 계속 돈다. 기록을 넣고 3번의 강제 동기화를 하면 풀린다.
+
+- **클러스터마다 따로 넣는다.** Infisical 프로젝트와 환경이 다르고 차트는 하나라, 한쪽만 넣고 병합하면 다른 쪽이 멈춘다. 명령은 2번의 "발급 기록 고치기"다.
+  - 운영(`homelab`/`prod`): 감독에 붙은 별칭마다(고정 계정과 `extraAccounts`) 그 토큰을 실제로 만든 시각.
+  - 시험 클러스터(`homelab-dev`/`dev`): 같은 별칭. 가짜 토큰에는 만든 시각이 없으니 지어낸 시각을 넣는다. 만료 안내를 보려면 335일보다 앞선 시각을 넣는다. 꺼져 있으면 켜기 전에 넣는다. **이 절에서 시험 클러스터에 쓰는 것은 2번의 발급 기록 블록 둘뿐이다.** 토큰을 넣는 블록은 운영에만 쓴다.
+- **기록을 옮기기 시작한 뒤에는 Infisical 내보내기를 새로 뜬다**([recovery-assets.md](recovery-assets.md)). 손 Secret 지도에 이 키가 더해져, 그 전 내보내기로는 [restore.md](restore.md) 3.1의 복구가 `missing` 으로 멈춘다.
+
 **경고: 감독이 떠 있는 동안 판을 바꾸면 감독이 다시 뜨고 진행 중 대화가 끊긴다(D-274).** 판 `supervisor.account.revision`은 감독 env `OLIVE_ACCOUNT_REVISION`이라, 그 값을 바꾸는 병합이 감독 파드를 다시 만든다. 관리자에게 미리 알리고 대화가 없는 때에 병합한다.
 
 - **진짜 토큰은 관리자가 직접 넣는다(아래 2번). 넣는 것이 사용 승인이다(D-252).** 운영 자격 결정은 0.1 셋째 줄이다.
@@ -558,8 +565,8 @@ kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m | grep -E 'olive_
 
 차례:
 
-1. **토큰 발급(관리자):** 올리브 전용 구독(D-09의 `claude-work`)으로 한다. 유효 1년이다. 발급한 날은 저장소 밖에 적어 둔다. 언제 바꿀지는 `docs/plans/2026-11-13-olive/accounts.md` 가 정한다.
-   - **그 별칭의 자리가 비어 있으면(처음 넣기)** 11.1의 2번 명령으로 발급과 넣기를 한 번에 하고 3번으로 간다. 토큰이 화면에 남지 않고, 넣은 시각도 그 명령이 알려 준다.
+1. **토큰 발급(관리자):** 올리브 전용 구독(D-09의 `claude-work`)으로 한다. 유효 1년이다. 만든 시각(초까지)은 저장소 밖에 적어 둔다. 2번의 발급 기록에 쓴다. 언제 바꿀지는 `docs/plans/2026-11-13-olive/accounts.md` 가 정한다.
+   - **그 별칭의 자리가 비어 있으면(처음 넣기)** 11.1의 2번 명령으로 발급과 넣기를 한 번에 하고 3번으로 간다. 토큰이 화면에 남지 않고, 넣은 시각도 그 명령이 알려 준다. 발급 기록도 그 명령이 적는다. **끝에 "시각을 Infisical에 적지 못했습니다"가 나오면** 토큰은 들어갔고 기록만 빠진 것이다. 토큰을 다시 넣지 말고 2번의 발급 기록 블록만 돌린다. 화면에 나온 만든 시각은 한국 시각이니 9시간을 빼서 넣는다.
    - **자리에 값이 있으면(바꾸기)** 그 명령은 덮어쓰지 않고 13으로 멈춘다. `claude setup-token` 을 직접 띄우고 2번으로 넣는다. **주의: 이 길은 토큰을 터미널 화면에 찍는다.** 화면이 다른 창이나 기록에 남지 않는 터미널에서 하고, 넣은 뒤 스크롤을 지우고 닫는다.
 2. **토큰 넣기 [Infisical] (바꾸기만):** 값은 가려진 입력으로만 받는다. 꼴은 CLI의 토큰 꼴(`cli/src/core/input.ts` `TOKEN_FORM`)과 같게 본다.
 
@@ -592,6 +599,79 @@ EOF
 ```
 
 성공 모양: 마지막 줄 `토큰 넣음: <UTC 시각>`. 그 시각을 3번에 쓴다. 확인은 1.6(이름과 길이만).
+
+**이어서 발급 기록 고치기 [Infisical]:** 위 블록은 발급 기록을 고치지 않는다. 그대로 두면 옛 토큰의 시각이 남아 만료를 일찍 알린다. **토큰을 먼저, 기록을 나중에 넣는다.** 거꾸로 하다 멈추면 옛 토큰에 새 시각이 붙어 만료를 늦게 알린다. 토큰이 이미 있는 자리에 처음 기록을 넣을 때도 이 블록만 돌린다.
+
+- **`ALIAS` 에는 토큰을 넣은 폴더의 별칭을 적는다.** 위 블록의 `--path` 와 다르면 다른 계정의 기록을 덮어쓴다. 고정 계정은 `claude-olive` 다.
+- **주의: 토큰이 없는 자리에는 쓰지 않는다.** 블록은 토큰이 있는지 보지 않는다. `homelab olive token add` 가 남긴 끝나지 않은 발급의 표시를 지우게 된다.
+- **적는 글자는 화면에 보이지 않는다.** 토큰을 잘못 붙여도 남지 않게 한 것이다. 꼴이 맞은 시각만 한 번 보여 주고, `y` 를 쳐야 적는다.
+
+```bash
+CLUSTER='<prod 또는 vm>' ALIAS='' bash -euo pipefail <<'EOF'
+die() { echo "$1. 적지 않았다"; exit 1; }
+case "$CLUSTER" in
+  prod) env=prod; pid="${HOMELAB_INFISICAL_PROJECT_ID:-}" ;;
+  vm) env=dev; pid="${HOMELAB_DEV_PROJECT_ID:-}" ;;
+  *) die "CLUSTER는 prod나 vm이다" ;;
+esac
+[[ "$pid" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ ]] || die "${CLUSTER}의 Infisical 프로젝트 ID가 없거나 꼴이 다르다"
+[ -n "$ALIAS" ] || die "ALIAS에 별칭을 적는다"
+[[ "$ALIAS" =~ ^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$ ]] || die "별칭의 꼴이 다르다"
+# 차트가 계정 이름으로 받지 않는 별칭이다. 원천은 platform/olive/values.schema.json의 maskedAlias
+masked='^hidden$|(glpat|sk)-[a-z0-9-]{16}|(xox[abeoprs]|xapp|tskey)-[a-z0-9-]{8}'
+[[ ! "$ALIAS" =~ $masked ]] || die "차트가 받지 않는 별칭이다"
+# 함정: 여러 줄로 붙은 토큰은 read가 첫 줄만 가져가고, 남은 줄은 블록이 끝난 뒤 셸에 찍힌다. 그래서 표시를 끈 채 읽어 버린다
+drain() { while IFS= read -rs -n 999 -t 1 _ </dev/tty; do :; done; }
+saved="$(stty -g </dev/tty)" || die "터미널에서 돌린다"
+trap 'trap "" INT; drain; stty "$saved" </dev/tty' EXIT
+stty -echo </dev/tty
+IFS= read -rs -p '토큰을 만든 시각(UTC, 2001-02-03T04:05:06Z 꼴, 화면에 보이지 않음): ' issued </dev/tty || issued=''
+echo; drain
+now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+[[ "$issued" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || die "시각의 꼴이 다르다"
+[ "$(printf '%s\n' "$issued" | jq -rR 'fromdateiso8601 | todateiso8601' 2>/dev/null)" = "$issued" ] || die "없는 날짜나 시각이다"
+[[ ! "$issued" > "$now" ]] || die "지금보다 뒤의 시각이다"
+IFS= read -rs -p "$CLUSTER $ALIAS 에 $issued 로 적는다. 맞으면 y: " answer </dev/tty || answer=''
+echo
+[ "$answer" = y ] || die "y가 아니다"
+mkdir -p ~/.infisical
+if [ -d ~/.infisical/secrets-backup ]; then chmod 0700 ~/.infisical/secrets-backup; find ~/.infisical/secrets-backup -type f -delete; fi
+mkdir -p ~/.infisical/secrets-backup && chmod 0500 ~/.infisical/secrets-backup
+if touch ~/.infisical/secrets-backup/.probe 2>/dev/null; then rm -f ~/.infisical/secrets-backup/.probe; die "백업 폴더가 쓰기 가능하다"; fi
+printf 'TOKEN_ISSUE=stored issued=%s stored=%s\n' "$issued" "$now" \
+  | infisical secrets set --file /dev/stdin --env "$env" --projectId "$pid" --path "/bot-accounts/$ALIAS" --silent --type shared >/dev/null \
+  || { echo "적혔는지 모른다. 이 블록만 다시 돌린다"; exit 1; }
+[ "$(find ~/.infisical/secrets-backup -type f | wc -l)" -eq 0 ] || { echo "적었지만 Infisical 백업 파일이 생겼다. 멈춘다"; exit 1; }
+echo "발급 기록 적음: $CLUSTER $ALIAS"
+EOF
+```
+
+성공 모양: 마지막 줄 `발급 기록 적음: <클러스터> <별칭>`. 만든 시각을 정확히 모르면 확실히 그보다 앞선 시각을 넣는다(일찍 알리는 쪽으로 틀린다). 시각은 비밀이 아니지만 이 저장소와 PR에는 적지 않는다.
+
+**발급 기록 확인하기(읽기):** 고른 클러스터의 그 별칭 폴더에서 이름과 길이만 낸다. 1.6은 운영의 고정 계정만 본다. **CLI와 `jq` 는 1.6처럼 토큰 값 전체를 받는다.**
+
+```bash
+CLUSTER='<prod 또는 vm>' ALIAS='' bash -euo pipefail <<'EOF'
+die() { echo "$1. 읽지 않았다"; exit 1; }
+case "$CLUSTER" in
+  prod) env=prod; pid="${HOMELAB_INFISICAL_PROJECT_ID:-}" ;;
+  vm) env=dev; pid="${HOMELAB_DEV_PROJECT_ID:-}" ;;
+  *) die "CLUSTER는 prod나 vm이다" ;;
+esac
+[[ "$pid" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ ]] || die "${CLUSTER}의 Infisical 프로젝트 ID가 없거나 꼴이 다르다"
+[ -n "$ALIAS" ] || die "ALIAS에 별칭을 적는다"
+[[ "$ALIAS" =~ ^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$ ]] || die "별칭의 꼴이 다르다"
+mkdir -p ~/.infisical
+if [ -d ~/.infisical/secrets-backup ]; then chmod 0700 ~/.infisical/secrets-backup; find ~/.infisical/secrets-backup -type f -delete; fi
+mkdir -p ~/.infisical/secrets-backup && chmod 0500 ~/.infisical/secrets-backup
+if touch ~/.infisical/secrets-backup/.probe 2>/dev/null; then rm -f ~/.infisical/secrets-backup/.probe; die "백업 폴더가 쓰기 가능하다"; fi
+infisical secrets --env "$env" --projectId "$pid" --path "/bot-accounts/$ALIAS" --silent -o json --include-imports=false --expand=false </dev/null \
+  | jq -r '(. // [])[] | "\(.secretKey) 길이 \(.secretValue | length)"'
+[ "$(find ~/.infisical/secrets-backup -type f | wc -l)" -eq 0 ] || { echo "Infisical 백업 파일이 생겼다. 멈춘다"; exit 1; }
+EOF
+```
+
+기대 줄: `CLAUDE_CODE_OAUTH_TOKEN 길이 …` 와 `TOKEN_ISSUE 길이 62`. 앞줄이 없으면 토큰이 없는 자리다.
 3. **Secret 동기화 확인(M1 뒤에만, 읽기와 주석 쓰기):** 2절 블록 끝과 같은 꼴로 `kubectl -n olive-control annotate externalsecret olive-account-claude-olive force-sync="$(date +%s)" --overwrite` 뒤 `refreshTime`이 2번 시각 뒤이고 `SecretSynced`일 때까지 본다. M1 전이면 이 단계는 없다(M1 병합이 처음 동기화한다).
 4. **판 올림 PR [PR]:** 토큰을 바꾼 클러스터의 `platform/root/values-<클러스터>.yaml` `cluster.olive.accountRevision`을 새 판 이름으로(운영은 `values-prod.yaml`). 3번이 끝난 뒤에만 병합한다(감독이 새 판과 옛 Secret으로 뜨지 않게). 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. **토큰이 샜을 때는 기다리지 않고 6번대로 정지부터 한다.** 운영 첫 판은 따로 PR을 내지 않고 M1 PR(3.2)에 넣는다: 판 없이 올리브를 켜면 olive 렌더가 멈춘다. 운영 감독을 처음 켜기 전(3.6 4번 전)에 병합하면 이 PR로 인한 감독 재시작은 없다.
 5. **감독이 새 판을 읽었는지 확인(읽기):**
@@ -602,7 +682,7 @@ kubectl -n olive-control get pods
 logs="$(kubectl -n olive-control logs deploy/supervisor)"; grep -E 'assign_inputs' <<<"$logs" | tail -1
 ```
 
-M1 전이면 감독 Deployment가 아직 없어 첫 줄이 NotFound로 끝난다. 그때는 이 확인을 3.2 확인 뒤에 한다. 성공 모양: 첫 줄이 새 판 이름, 감독 파드가 병합 뒤 새로 떠 Running, `assign_inputs` 줄의 `accountRevision`이 `true`(판 값이 있다는 뜻이고 판 이름은 로그에 없다). 감독이 0이면 env만 보고, 파드 확인은 3.6 5번이다.
+M1 전이면 감독 Deployment가 아직 없어 첫 줄이 NotFound로 끝난다. 그때는 이 확인을 3.2 확인 뒤에 한다. 발급 기록은 감독 로그의 끝 `account_note` 줄이 `unknown=0` 이면 읽힌 것이다(그 줄을 내는 감독 이미지에서만 나온다). 성공 모양: 첫 줄이 새 판 이름, 감독 파드가 병합 뒤 새로 떠 Running, `assign_inputs` 줄의 `accountRevision`이 `true`(판 값이 있다는 뜻이고 판 이름은 로그에 없다). 감독이 0이면 env만 보고, 파드 확인은 3.6 5번이다.
 
 **이어서 새 세션이 열렸는지 본다(읽기).** 판만 바꾸는 PR은 감독 파드만 바꾼다. 새로 뜬 감독은 앞 세션의 끝을 확인하지 못해 그 실행을 `unknown_running`으로 두고, 정지시킨 뒤 새 세션을 연다(olive `src/ledger/restore.ts`의 `step3`, `src/supervisor/dispatch/session-loop.ts`의 `stopCause`). 명령은 5절 "병합한 뒤 확인"의 것이고, **감독이 새로 뜬 뒤의 줄만 센다.** 이 순서로 나온다:
 
@@ -753,6 +833,14 @@ EOF
 - **현관을 이미 껐을 때 멈추는 까닭:** 봇의 정리는 현관이 켜져 있어야 돈다. 다시 켜는 길(3.5)은 서명 키 Secret을 새로 만들었다가 끌 때 또 지우고, 세션과 발급 기관까지 껐으면 그 전제도 없다.
 - **봇 DB의 원문은 따로 지워진다.** 봇이 뜰 때와 그 뒤 매시간 지우고, 현관이 꺼져 있어도 된다. **위 통과 기준은 두 폴더만 본다.** 한 번에 지우는 수에 상한이 있어, 많이 밀렸으면 첫 바퀴에 다 지워지지 않는다. DB까지 비우려면 봇 로그의 `raw_text_purged`가 상한에 걸리지 않은 바퀴를 본 뒤에 끈다.
 - **미확인:** 운영과 시험 클러스터 어디서도 이 차례를 돌려 보지 않았다. 봇 코드로만 확인했고, 뜬 뒤 첫 정리가 끝나기까지 걸리는 시간은 재지 않았다.
+
+### 기능을 켜는 PR과 끄는 PR [PR]
+
+**켜는 PR은 급할 때 끌 PR이 준비된 뒤에만 병합한다(D-379).** 끄는 PR이 막혀 있으면 급할 때 남는 길은 이 절 첫머리의 정지뿐이고, 그러면 대화까지 멈춘다.
+
+1. **병합 전, 그 기능:** 급히 끄는 PR이 CI까지 통과해 있다. 렌더만 본 것은 통과가 아니다. CI의 시험에서 막힌 적이 있다(homelab #1972).
+2. **병합 전, 앞에 켠 기능들:** 켠 뒤의 모습에 앞 기능들의 끄는 PR을 하나씩 얹어 렌더한다. 멈추면 오류 글이 말하는 값도 그 끄는 PR에서 함께 끈다. 초안 PR 묶음을 켠 뒤 "고쳐 줘"를 끄는 PR이 이렇게 막혔다(homelab #1976).
+3. **병합 뒤:** 끄는 가지마다 새 main에서 다시 시작해 끄는 커밋만 얹는다(`git cherry-pick`). **함정: 켜는 커밋 위에 쌓은 가지를 그냥 합치면 끄는 내용이 말없이 사라진다.** diff에 끄는 값이 남아 있는지 보고, CI를 다시 통과시킨다.
 
 ### 세션 파드만 바꾸는 PR 병합하기 [PR] [쓰기]
 
@@ -1299,7 +1387,7 @@ logs="$(kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m)"; grep -
 
 **시험 클러스터에서 본 것(2026-12-30, 모델 자격은 가짜):** 켜기 1번과 2번이 위의 성공 모양대로 됐다. 답장이 아니면 읽지 않고 안내만 했고, 옛 말에 답장하면 그 말과 앞의 여섯 말을 읽었다(`count` 7, `cut` true). 잊은 말에 답장하면 그 말을 빼고(`count` 6, `missing` true) 뺐다고 알렸고, 잊은 낱말은 원문 폴더 둘과 삭제 원장과 봇 DB 어디에도 다시 생기지 않았다.
 
-**미확인:** 진짜 모델이 다시 읽은 글로 바르게 답하는지, 그 글 속의 옛 부탁을 새 부탁으로 여기지 않는지(막는 것은 지시문이다), "끄기".
+**미확인:** 진짜 모델이 다시 읽은 글로 바르게 답하는지, 그 글 속의 옛 부탁을 새 부탁으로 여기지 않는지(막는 것은 지시문이다. 초안 PR만은 관리자의 지금 말에 PR 부탁이 없으면 감독이 거절한다), "끄기".
 
 ## 10. 세션이 까닭 모르게 멈췄을 때
 
@@ -1361,7 +1449,7 @@ logs="$(kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m)"; grep -
    - **같은 별칭은 한 기기의 한 창에서만 한다.** 같은 기기의 다른 창은 사용자가 달라도 명령이 10으로 막지만, 다른 기기는 막지 못한다. `flock` 과 `/run/lock` 이 있는 Linux에서 한다.
    - **0이 아닌 코드로 끝나면 같은 명령을 바로 다시 하지 않는다.** 코드마다 할 일은 `cli/README.md` 의 `olive token add` 표를 본다. 20, 35, 37, 38, 40과 신호로 끊긴 129, 143은 쓰이지 않는 토큰이 남았을 수 있다.
    - **`--checked` 를 붙이면 앞 실행의 기록과 시각을 보여 주고 한 번 더 묻는다.** 그 자리에서 표를 새로 고쳐 그 뒤에 생긴 줄까지 정리했을 때만 `y` 를 친다. 다른 답이면 40으로 멈춘다.
-   - 알려 준 만든 시각을 적어 둔다. 나중에 claude.ai 표에서 어느 줄이 이 토큰인지 가리는 근거다.
+   - 알려 준 만든 시각을 적어 둔다. 나중에 claude.ai 표에서 어느 줄이 이 토큰인지 가리는 근거다. **"시각을 Infisical에 적지 못했습니다"가 함께 나왔으면** 3번 전에 4절 2번의 발급 기록 블록만 돌린다.
 3. **값 PR [PR]:** `extraAccounts` 에 별칭과 새 판 이름을, `accountOrders` 에 `orchestrator` 와 `diagnosis` 의 차례를 적는다. **2번보다 먼저 병합하지 않는다.** 비밀이 없으면 새 ExternalSecret이 Degraded가 되어 olive Application 전체가 멈추고 감독과 세션의 새 변경도 기다린다. 비밀을 넣으면 풀린다.
    - `isolated_reader` 의 차례에는 읽기의 중계가 쥔 계정(`reader.relay.account`) 하나만 적는다. 다르면 렌더가 멈춘다. **그 역할을 구독으로 받지 않는 감독 이미지(olive `762a3e6` 까지)에서는 적지 않는다.** 등록을 거절해 감독이 91로 뜨지 않는다. 렌더는 이것을 모른다.
 4. **확인(읽기):** `kubectl -n olive-control get externalsecret` 에 `olive-account-<새 별칭>` 이 `SecretSynced` 이고, 새로 뜬 감독이 Running이다. `homelab olive account list --apply` 에 두 계정이 보인다. 감독이 91로 끝나면 로그의 `accountRegistry:<까닭>` 을 본다.
@@ -1390,6 +1478,7 @@ logs="$(kubectl -n app-homelab-bot logs deploy/homelab-bot --since=10m)"; grep -
 
 - **본체:** 새 대화를 열 때 `accountOrders.orchestrator` 의 차례와 장부의 계정 상태로 고른다. 쓰던 계정이 자기 실패로 막히면 감독이 그 대화를 끝내고 다른 계정으로 새로 연다. **앞 대화의 문맥은 넘어가지 않는다.** 저절로 바뀌는 것은 60분에 한 번이다.
 - **진단:** 다음 배정부터 `accountOrders.diagnosis` 의 차례로 고른다. 도는 진단은 그대로다.
+- **작성과 리뷰:** 정해 둔 계정으로만 돌고 다른 계정으로 넘어가지 않는다. 그 계정이 막히면 부탁이 실패로 끝난다.
 - **쓸 계정이 없으면** 관리자의 말마다 "지금은 답할 수 없어요."로 시작하는 안내가 하나 나간다. **안내한 말은 계정이 풀려도 처리하지 않으니 다시 보낸다.**
 
 **켜기**
@@ -1683,7 +1772,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 | 경보 | 뜻 | 할 일 |
 |---|---|---|
 | `OliveAccountAllBlocked` | **본체가 쓸 계정이 없어 새 대화를 받지 못한다** | 목록에서 까닭을 본다. 잠김과 거절은 아래 두 줄대로 풀고, 한도뿐이면 다시 확인할 시각까지 기다린다 |
-| `OliveAccountLocked` | 토큰이 거절돼 그 구독만 잠겼다 | 토큰을 고친 뒤 `homelab olive account unlock <계정> --apply` [쓰기]. **토큰만 바꿔서는 잠금이 풀리지 않는다.** 고정 계정의 토큰은 4절 1~5번으로 바꾼다. 더한 계정은 4절 1~2번에서 `--path` 만 그 별칭의 폴더로 바꿔 넣고 `extraAccounts` 의 판 이름을 새로 적는다(11.1의 2번 명령은 있는 값을 덮어쓰지 않는다) |
+| `OliveAccountLocked` | 토큰이 거절돼 그 구독만 잠겼다 | 토큰을 고친 뒤 `homelab olive account unlock <계정> --apply` [쓰기]. **토큰만 바꿔서는 잠금이 풀리지 않는다.** 고정 계정의 토큰은 4절 1~5번으로 바꾼다. 더한 계정은 4절 1~2번에서 **토큰 블록의 `--path` 와 발급 기록 블록의 `ALIAS` 를 함께** 그 별칭으로 바꿔 넣고(하나만 바꾸면 다른 계정의 토큰이나 기록을 덮어쓴다) `extraAccounts` 의 판 이름을 새로 적는다(11.1의 2번 명령은 있는 값을 덮어쓰지 않는다) |
 | `OliveAccountRefused` | 접근 정책이나 결제로 거절됐고 아직 풀지 않았다. **풀 때까지 그 역할은 자동으로 다른 계정으로 넘어가지 않는다.** 직접 고른 계정으로 일하고 있을 수는 있다 | 4절 표의 `oauth_org_not_allowed`·`account_on_hold`·`billing_error` 줄대로 계정을 고친 뒤 `homelab olive account resume <계정> <역할> --apply` [쓰기]. 역할은 글의 명령에 있다 |
 | `OliveAccountMoved` | 본체 차례의 맨 앞 계정이나 본체에 직접 고른 계정이 사용 한도에 걸렸다 | 할 일이 없다. 한도가 풀리면 스스로 돌아온다. 직접 고른 계정은 고른 기한 안에 풀려야 돌아온다 |
 

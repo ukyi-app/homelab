@@ -84,7 +84,7 @@ EOF
 - 대상 표(감독 env `OLIVE_TARGETS`)에 세션 자리가 없을 때(`sessionTarget`이 false인 렌더): 감독이 등록표 적용에서 거절하고(`unknown_target`) **93**으로 끝난다(CrashLoopBackOff). `"active": false`인 줄도 대상 표와 대조하므로 같다.
 - 대상 표에 자리가 있어도 세션 파드가 떠 있지 않으면: 활성 세션 줄의 실행기는 감독의 필수 실행기라(D-197) 감독이 복원 2단계에서 접수를 닫은 채 돈다. 나중에 세션 실행기가 붙으면 감독이 **99**로 끝나 다시 뜬다(고장이 아니다).
 
-감독이 쓰는 나머지 Infisical(dev) 값(`/olive/supervisor`의 지시 서명 키와 등록표, `/bot-accounts/<supervisor.account.name>`의 가짜 토큰)은 세션과 상관없이 올리브를 켠 VM에 이미 있어야 한다(`platform/olive/templates/supervisor-externalsecrets.yaml` 머리 주석).
+감독이 쓰는 나머지 Infisical(dev) 값(`/olive/supervisor`의 지시 서명 키와 등록표, `/bot-accounts/<supervisor.account.name>`의 가짜 토큰과 발급 기록 `TOKEN_ISSUE`)은 세션과 상관없이 올리브를 켠 VM에 이미 있어야 한다(`platform/olive/templates/supervisor-externalsecrets.yaml` 머리 주석). 가짜 토큰을 손으로 넣으면 `TOKEN_ISSUE` 는 생기지 않는다. [olive-prod.md](olive-prod.md) 4절 2번의 발급 기록 블록에 `CLUSTER=vm` 을 적어 지어낸 시각을 넣는다.
 
 ## 2. 세운 뒤 읽기 전용으로 볼 것
 
@@ -195,6 +195,8 @@ homelab olive start --only session --apply    # 0 켜짐, 3 준비 전(잠시 �
 **시작 알림의 목적([olive-prod.md](olive-prod.md) 13절)을 켰으면** 3번의 PR에서 `replyStartSend: false`, `replyStartBody: false` 를 함께 둔다. 켠 채면 같은 까닭으로 멈춘다.
 
 **지워 달라는 말의 안내([olive-prod.md](olive-prod.md) 9.1절의 `forgetBodyTools`)를 켰으면** 3번의 PR에서 `false` 로 둔다. 켠 채면 같은 까닭으로 멈춘다. 봇의 `frontForget` 은 켜 두어도 된다.
+
+**본체의 도구([olive-author.md](olive-author.md))를 켰으면** 3번의 PR에서 `authorBodyTools`, `authorChangeNotesBody`, `reviewerBodyTools`, `pullReviewBodyTools`, `readerBodyTools` 가운데 켠 것을 `false` 로 둔다. 켠 채면 같은 까닭으로 멈춘다. 감독 쪽 값(`authorChangeNotes`, `reviewerAssign`)과 `author`, `reviewer` 는 세션이 꺼져도 렌더를 멈추지 않는다.
 
 1. **세션 파드를 내린다 [쓰기]:** 세션 파드만 0으로 내리는 CLI 길은 없다. 비상 정지 `homelab olive stop on --apply`가 `stop: true`인 대상 전부(세션 포함)에 자물쇠와 replicas 0을 건다(`cli/src/commands/olive-stop-write.ts`). 다시 켤 때는 `homelab olive stop off --apply` 뒤 `homelab olive start --apply`다.
 2. **등록표의 세션 줄을 뺀다 [Infisical]:** 3번에서 `sessionTarget`을 끌 거면 줄을 **지운다.** `"active": false`로 남긴 줄도 대상 표와 대조되어, 세션 자리가 빠지면 `unknown_target`으로 문서 전체가 거절되고 감독이 93으로 끝난다(1.3). 세션 자리를 남길 거면 `"active": false`로 둔다. `revision`을 1 올리고 4절 4번처럼 동기화를 확인한다. 감독은 다음 기동에 이 판을 읽는다.

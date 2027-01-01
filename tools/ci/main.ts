@@ -17,6 +17,7 @@ import { checkCliMerge, cliJobs, mergeCliTests, quietly } from "./cli-tests";
 import { checkClusterIPRenders, checkClusterIPs } from "./cluster-ip";
 import { CLAIM_RULES, checkCommentClaims, scanned } from "./comment-claims";
 import { checkPgAclOrder, checkSecretPaths, checkValkeyWiring, checkVendoredCharts } from "./data";
+import { checkGitFetch } from "./git-fetch";
 import { checkHandSecrets } from "./hand-secrets";
 import { IMAGE_COPY_RULES, checkImageCopies, repoImageCopyFiles } from "./image-copies";
 import { checkImageRevisionFixtures, checkImageRevisions } from "./image-revision";
@@ -542,6 +543,11 @@ const steps: Step[] = [
       console.log(`임시 폴더 정리 ${cases.length}경우`);
       return out;
     },
+  },
+  {
+    name: "git fetch retry",
+    // 기준 커밋과 차트 태그를 받는 길(lib.ts gitFetcher)이 끊김에서 다시 받는지 가짜 git으로 본다(tools/ci/git-fetch.ts). 바깥에 닿지 않는다.
+    run: checkGitFetch,
   },
   {
     name: "app-build deploy-pr",
