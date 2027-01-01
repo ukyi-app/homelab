@@ -363,7 +363,7 @@
     "frontDoor": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["live", "namespace", "signingPublicKeyPem", "history", "historyReplies", "alertThreads", "inputVersion", "forget", "reread", "baseLookup", "publication", "approval", "pullLookup", "review", "knowledgeLookup", "knowledgeRepositoryId", "remember", "learn", "learnPull", "closePull"],
+      "required": ["live", "namespace", "signingPublicKeyPem", "history", "historyReplies", "alertThreads", "inputVersion", "forget", "reread", "baseLookup", "publication", "approval", "pullLookup", "review", "knowledgeLookup", "knowledgeRepositoryId", "remember", "learn", "learnPull", "closePull", "feedback", "eraseAsk"],
       "properties": {
         "live": { "type": "boolean" },
         "namespace": { "type": "string", "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?$" },
@@ -384,7 +384,9 @@
         "remember": { "type": "boolean" },
         "learn": { "type": "boolean" },
         "learnPull": { "type": "boolean" },
-        "closePull": { "type": "boolean" }
+        "closePull": { "type": "boolean" },
+        "feedback": { "type": "boolean" },
+        "eraseAsk": { "type": "boolean" }
       }
     },
     "session": {
@@ -731,8 +733,11 @@
     "forget": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["bodyTools"],
-      "properties": { "bodyTools": { "type": "boolean" } }
+      "required": ["bodyTools", "ask"],
+      "properties": {
+        "bodyTools": { "type": "boolean" },
+        "ask": { "type": "boolean" }
+      }
     },
     "replyStart": {
       "type": "object",
