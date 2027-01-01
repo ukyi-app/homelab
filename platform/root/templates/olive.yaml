@@ -290,6 +290,15 @@ spec:
         remember:
           bodyTools: true
         {{- end }}
+        {{- if or $olive.learn $olive.learnBodyTools }}
+        learn:
+          {{- if $olive.learn }}
+          keep: true
+          {{- end }}
+          {{- if $olive.learnBodyTools }}
+          bodyTools: true
+          {{- end }}
+        {{- end }}
         {{- if $olive.forgetBodyTools }}
         forget:
           bodyTools: true
@@ -347,6 +356,15 @@ spec:
           {{- end }}
           {{- if $olive.frontRemember }}
           remember: true
+          {{- end }}
+          {{- if $olive.frontLearn }}
+          learn: true
+          {{- end }}
+          {{- if $olive.frontLearnPull }}
+          learnPull: true
+          {{- end }}
+          {{- if $olive.frontClosePull }}
+          closePull: true
           {{- end }}
         {{- end }}
         {{- with include "homelab.externalSecretsValues" . }}{{ . | nindent 8 }}{{- end }}

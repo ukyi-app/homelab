@@ -494,17 +494,19 @@ spiffe://olive.internal/ns/{{ .namespace }}/executor/{{ .id }}
   - namespace는 올리브 대상 ns가 아니다: 같으면 현관 규칙과 대상 규칙이 같은 ns를 함께 골라 승인이 갈린다.
   - 공개 키 둘과 v2 키 이름: 감독 v2 키는 지시 서명 키와 다른 새 키다(감독은 같은지 보지 않는다). 봇은 감독 키 자리에 자기 공개 키가
     오면 기동을 거절하므로 현관 키와 감독 v2 키가 같아도 멈춘다.
-봇 스위치(history·historyReplies·alertThreads·inputVersion·forget·reread·baseLookup·publication·approval·pullLookup·review·knowledgeLookup)는 현관이 켬일 때만 켠다: 끈 렌더에는 스위치를 실을 ConfigMap이 없어 값만 켬으로 남는다.
+봇 스위치(history·historyReplies·alertThreads·inputVersion·forget·reread·baseLookup·publication·approval·pullLookup·review·knowledgeLookup·remember·learn·learnPull·closePull)는 현관이 켬일 때만 켠다: 끈 렌더에는 스위치를 실을 ConfigMap이 없어 값만 켬으로 남는다.
 historyReplies는 history와 함께만 켠다: 봇은 답 스위치만 켜면 아무것도 붙이지 않는다.
 reread는 history·forget과 함께만 켠다: 봇은 둘 가운데 하나라도 꺼진 채 켜면 기동을 거절한다.
 approval은 publication 없이도 받는다: 봇은 그 조합으로 뜨고, 게시만 끌 때 남은 카드를 닫는 모양이다.
 knowledgeLookup은 knowledgeRepositoryId와 함께만 켠다: 봇은 번호 없이 켜면 기동을 거절한다. 번호만 적은 것은 받는다: 조회를 끄는 되돌림이 번호까지 지우지 않아도 된다.
-publication, review, knowledgeLookup이 기대는 봇 앱의 env는 이 차트에 없어 CI(tools/ci/olive.ts FRONT_SWITCH_APP_ENV)가 본다.
+learn은 감독의 배우기(learn.keep)와 knowledgeLookup이, learnPull은 learn이, closePull은 publication이 켜져 있을 때만 켠다: 봇은 앞의 봇 스위치가 꺼진 채 켜면 기동을 거절하고, learn.keep이 꺼진 감독은 배운
+문장을 주지 않는다.
+publication, review, knowledgeLookup, remember, learnPull이 기대는 봇 앱의 env는 이 차트에 없어 CI(tools/ci/olive.ts FRONT_SWITCH_APP_ENV)가 본다.
 */}}
 {{- define "olive.frontDoor.enabled" -}}
 {{- $fd := .Values.frontDoor -}}
-{{- if and (not $fd.live) (or $fd.history $fd.historyReplies $fd.forget $fd.reread $fd.baseLookup $fd.publication $fd.approval $fd.pullLookup $fd.review $fd.knowledgeLookup $fd.remember (ne $fd.alertThreads "off") (ne (int $fd.inputVersion) 1)) -}}
-{{- fail "frontDoor.history, historyReplies, alertThreads, forget, reread, baseLookup, publication, approval, pullLookup, review, knowledgeLookup, remember and inputVersion 2 need frontDoor.live (the bot reads them from the olive-link-env ConfigMap)" -}}
+{{- if and (not $fd.live) (or $fd.history $fd.historyReplies $fd.forget $fd.reread $fd.baseLookup $fd.publication $fd.approval $fd.pullLookup $fd.review $fd.knowledgeLookup $fd.remember $fd.learn $fd.learnPull $fd.closePull (ne $fd.alertThreads "off") (ne (int $fd.inputVersion) 1)) -}}
+{{- fail "frontDoor.history, historyReplies, alertThreads, forget, reread, baseLookup, publication, approval, pullLookup, review, knowledgeLookup, remember, learn, learnPull, closePull and inputVersion 2 need frontDoor.live (the bot reads them from the olive-link-env ConfigMap)" -}}
 {{- end -}}
 {{- if and $fd.historyReplies (not $fd.history) -}}
 {{- fail "frontDoor.historyReplies needs frontDoor.history (the bot attaches nothing when only the replies switch is on)" -}}
@@ -517,6 +519,15 @@ publication, review, knowledgeLookup이 기대는 봇 앱의 env는 이 차트�
 {{- end -}}
 {{- if and $fd.remember (not .Values.knowledge.search) -}}
 {{- fail "frontDoor.remember needs knowledge.search (the bot says merged sentences will be known, but olive never reads them without it). To turn knowledge.search off, turn frontDoor.remember, knowledge.bodyTools and remember.bodyTools off with it" -}}
+{{- end -}}
+{{- if and $fd.learn (not (and .Values.learn.keep $fd.knowledgeLookup)) -}}
+{{- fail (printf "frontDoor.learn needs learn.keep and frontDoor.knowledgeLookup (got %v, %v): the supervisor has no learned sentences to give without the first, and the bot refuses to start without the second. Turn frontDoor.learn and frontDoor.learnPull off together with either one" .Values.learn.keep $fd.knowledgeLookup) -}}
+{{- end -}}
+{{- if and $fd.learnPull (not $fd.learn) -}}
+{{- fail "frontDoor.learnPull needs frontDoor.learn (the bot refuses to start without it). To turn frontDoor.learn off, turn frontDoor.learnPull off with it" -}}
+{{- end -}}
+{{- if and $fd.closePull (not $fd.publication) -}}
+{{- fail "frontDoor.closePull needs frontDoor.publication (the bot refuses to start without it). To turn frontDoor.publication off, turn frontDoor.closePull off with it" -}}
 {{- end -}}
 {{- if $fd.live -}}
 {{- if not .Values.pki.enabled -}}
@@ -1743,7 +1754,7 @@ true
 {{- define "olive.knowledge.bodyTools" -}}
 {{- if .Values.knowledge.bodyTools -}}
 {{- if not (and .Values.memo.bodyTools .Values.knowledge.search) -}}
-{{- fail (printf "knowledge.bodyTools needs memo.bodyTools and knowledge.search (got %v, %v): the body init exits 81 without the first, and every knowledge search is refused without the second. Turn knowledge.bodyTools and remember.bodyTools off together with either one" .Values.memo.bodyTools .Values.knowledge.search) -}}
+{{- fail (printf "knowledge.bodyTools needs memo.bodyTools and knowledge.search (got %v, %v): the body init exits 81 without the first, and every knowledge search is refused without the second. Turn knowledge.bodyTools, remember.bodyTools and learn.bodyTools off together with either one" .Values.memo.bodyTools .Values.knowledge.search) -}}
 {{- end -}}
 true
 {{- end -}}
@@ -1758,6 +1769,36 @@ true
 {{- if .Values.remember.bodyTools -}}
 {{- if not .Values.knowledge.bodyTools -}}
 {{- fail "remember.bodyTools needs knowledge.bodyTools (the body init exits 81 without it). Turn remember.bodyTools off together with it" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+감독의 배우기 env(values.yaml learn.keep). 받는 값: root. 끔이면 빈 결과다. 감독은 지식 글 찾기 없이 켜면 91로 끝난다.
+*/}}
+{{- define "olive.learn.supervisorEnv" -}}
+{{- if .Values.learn.keep -}}
+{{- if not .Values.knowledge.search -}}
+{{- fail "learn.keep needs knowledge.search (the supervisor exits 91 without it). To turn knowledge.search off, turn learn.keep, learn.bodyTools, frontDoor.learn and frontDoor.learnPull off with it" -}}
+{{- end -}}
+- name: OLIVE_LEARN
+  value: "on"
+{{- end -}}
+{{- end }}
+
+{{/*
+본체 init의 인자 learn(values.yaml learn.bodyTools). 받는 값: root. 켬이면 "true", 끔이면 빈 결과다. 감독 템플릿도 부르는 까닭은 olive.author.bodyTools와 같다.
+본체는 지식 글 찾기의 인자(knowledge) 없이 받으면 81로 끝난다. 감독의 배우기가 꺼져 있으면 본체가 저장하지 못할 것을 저장한다고 답한다. 감독만 켠 것(learn.keep)은 멈추지 않는다. 켜는
+차례의 가운데 단계가 그 모양이다. 봇의 스위치(frontDoor.learn)가 꺼진 것도 멈추지 않는다.
+*/}}
+{{- define "olive.learn.bodyTools" -}}
+{{- if .Values.learn.bodyTools -}}
+{{- if not (and .Values.learn.keep .Values.knowledge.bodyTools) -}}
+{{- fail (printf "learn.bodyTools needs learn.keep and knowledge.bodyTools (got %v, %v): the body promises to save what the supervisor never saves without the first, and the body init exits 81 without the second. Turn learn.bodyTools off together with either one" .Values.learn.keep .Values.knowledge.bodyTools) -}}
+{{- end -}}
+{{- if .Values.remember.bodyTools -}}
+{{- fail "learn.bodyTools cannot be combined with remember.bodyTools: one tells the body that it saves what it hears, the other that it does not. Turn remember.bodyTools off" -}}
 {{- end -}}
 true
 {{- end -}}
