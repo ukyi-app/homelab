@@ -2562,7 +2562,7 @@ function supervisorTable(v: SupValues) {
   const externalSecrets: Record<string, unknown> = {
     "olive-signing-key": { store: SUP_STORE_REF, target: "olive-signing-key", data: data(v.signingKey, v.signingKey) },
     "olive-registry": { store: SUP_STORE_REF, target: "olive-registry", data: data(v.registryKey, v.registryKey) },
-    ...Object.fromEntries([String(v.account), ...v.extraAccounts.map((a) => a.name)].map((name) => [`olive-account-${name}`, { store: SUP_STORE_REF, target: `olive-account-${name}`, data: data(v.accountKey, `/bot-accounts/${name}/${v.accountKey}`) }])),
+    ...Object.fromEntries([String(v.account), ...v.extraAccounts.map((a) => a.name)].map((name) => [`olive-account-${name}`, { store: SUP_STORE_REF, target: `olive-account-${name}`, data: [v.accountKey, "TOKEN_ISSUE"].flatMap((k) => data(k, `/bot-accounts/${name}/${k}`)) }])),
     ...(v.frontDoor.live ? { [SUP_V2_KEY_SECRET]: { store: SUP_STORE_REF, target: SUP_V2_KEY_SECRET, data: data(v.frontDoor.v2Key, v.frontDoor.v2Key) } } : {}),
   };
   const init = {
@@ -6442,6 +6442,7 @@ function reviewerTests(base: OliveInput): string[] {
     ["infisical-olive-author-relay", "/bot-accounts/ci-author-account"],
     [REVIEWER_RELAY.store, "/bot-accounts/ci-reviewer-account"],
     ["olive-account-ci-account", "/bot-accounts/ci-account/CLAUDE_CODE_OAUTH_TOKEN"],
+    ["olive-account-ci-account", "/bot-accounts/ci-account/TOKEN_ISSUE"],
   ];
   if (!same(folders.sort(), wantFolders)) bad.push(`리뷰의 계정만 바꾼 렌더의 계정 폴더가 표와 다르다: ${moved.ok ? show(folders) : moved.out.trim().slice(0, 400)}`);
   for (const [name, overlay, match] of [

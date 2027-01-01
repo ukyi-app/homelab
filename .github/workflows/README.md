@@ -22,7 +22,7 @@
 6. `revision`이 앱 저장소 기본 브랜치에 있고 main의 배포 revision 대비 compare `ahead`다.
 7. 그 head SHA의 `ci`(`.github/workflows/ci.yaml`)가 성공했다.
 8. PR이 Draft가 아니고 `hold` 라벨이 없다.
-9. 앱 저장소 `ukyi-app/<앱>`이 public이고, 그 main에 `app-main` 규칙(PR 필수, 승인 1 이상, code owner 리뷰, 새 push 때 승인 무효화, force push·삭제 금지, main 갱신은 bypass 신원만(Restrict updates, fetch and merge 예외 없음))이 active로 보이며, main에 유효한 `CODEOWNERS`가 있다(`codeowners/errors`가 빈 배열이고 규칙이 `* @<owner 계정>` 한 줄). 규칙은 GitHub이 적용하는 파일(`.github/`, 루트, `docs/` 순서의 첫 파일)에서 읽고, 앞 후보가 404일 때만 다음 후보로 넘어간다. 앞 후보 조회가 그 밖의 오류면 이 조건은 거짓이다.
+9. 앱 저장소 `ukyi-app/<앱>`이 public이고, 그 main에 `app-main` 규칙(PR 필수, 승인 1 이상, code owner 리뷰, 새 push 때 승인 무효화, force push·삭제 금지, main 갱신은 bypass 신원만(Restrict updates, fetch and merge 예외 없음))이 한 ruleset의 것으로 active로 보이며(PR 필수 규칙이 둘 이상이면 거짓), main에 유효한 `CODEOWNERS`가 있다(`codeowners/errors`가 빈 배열이고 규칙이 `* @<owner 계정>` 한 줄). 규칙은 GitHub이 적용하는 파일(`.github/`, 루트, `docs/` 순서의 첫 파일)에서 읽고, 앞 후보가 404일 때만 다음 후보로 넘어간다. 앞 후보 조회가 그 밖의 오류면 이 조건은 거짓이다.
 
 병합은 검사한 head SHA를 고정해 `PUT /repos/ukyi-app/homelab/pulls/{n}/merge`(squash)로 한다. 검사와 병합 사이에 새 커밋이 들어오면 GitHub이 거부한다. GitHub auto-merge(`allow_auto_merge`)는 꺼져 있다. 병합 API의 5xx는 "병합 안 됨"을 뜻하지 않으므로, merge job은 PUT 전마다 PR의 실제 상태를 읽고 위 조건을 다시 판정한다. 이미 그 SHA로 병합됐으면 성공이다. 5xx·네트워크 오류만 횟수와 대기를 정해 다시 시도하고, 4xx·head 변경·조건 불일치는 다시 시도하지 않고 사유를 남긴다(`tools/deploy-merge/merge.ts`).
 
