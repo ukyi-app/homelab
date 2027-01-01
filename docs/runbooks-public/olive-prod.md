@@ -1630,7 +1630,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 1. **병합된 글에만 있는 사실**을 묻는다. 맞게 답하고, 봇 로그의 `olive_link_knowledge` 가 `result` `chunk`, `left_out` 0이다.
 2. **열린 PR에만 있는 사실**을 묻는다. 모른다고 답해야 한다. **아는 답이 나오면 바로 끈다.**
-3. **`lessons/always/` 의 규칙을 알아야 맞게 답할 수 있는 것**을 새 세션의 첫 말이나 둘째 말로 묻는다. 그 글을 찾아 달라고 하지 않는다. 감독 로그에 `knowledge_read` 가 `answer` `ok` 로 있어야 한다. `unknown` 이면 첫 읽기가 4초 안에 끝나지 않은 것이고, 답은 나오지만 규칙을 쓰지 못한다.
+3. **`lessons/always/` 의 규칙을 알아야 맞게 답할 수 있는 것**을 새 세션의 첫 말이나 둘째 말로 묻는다. 그 글을 찾아 달라고 하지 않는다. 감독 로그에 `knowledge_read result=ok` 가 있어야 한다(걸린 시간은 `tookMs`). `unknown` 이면 첫 읽기가 4초 안에 끝나지 않은 것이라 그 답은 규칙을 쓰지 못하고, 다음 말에서 한 번 더 읽는다.
 
 - **`read_failed` 면** 같은 줄의 `cause` 를 본다. `installation_missing` 과 `token_refused` 는 설치 범위, `repository_mismatch` 는 번호, `repository_public` 은 공개 여부다. 나머지 이름은 봇의 `KNOWLEDGE_FAILURE_CAUSES` 에 있다.
 - **`left_out` 이 0이 아니면** 너무 길거나(9,000자 넘음) UTF-8이 아닌 글이 빠졌다.
