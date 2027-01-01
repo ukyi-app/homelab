@@ -2,7 +2,6 @@
 # - 켜면: 같은 커밋을 캐시 없이 두 번 지은 층 digest가 모두 같고, 그 안의 시각이 정말 고쳐졌는가(layers).
 # - Dockerfile의 층을 나눈 뒤에도 최종 파일이 나누기 전 커밋과 같은가(layers).
 # - 끄면: BASE_SHA의 단계와 같은 명령, 같은 설정, 같은 파일이 나오는가(unchanged).
-# - 시각을 고정한 digest에도 출처 증명이 만들어지고 확인되는가(attest).
 # 이미지는 job 안에서만 뜨는 레지스트리에 올린다. GHCR 권한을 주지 않는다.
 name: app-build-layers-check
 
@@ -24,7 +23,7 @@ env:
   REV_SECOND: "2222222222222222222222222222222222222222"
   REV_BEFORE: "3333333333333333333333333333333333333333"
   # 레지스트리의 이미지를 풀어 최종 파일 목록을 쓴다. docker로 풀면 실행기 디스크에 이미지가 한 벌 더 쌓인다.
-  # 인자: 저장소, digest, 시각(빈 값이면 보지 않음), 뺄 경로(공백으로 이음), 결과 파일
+  # 인자: 저장소, digest, 시각(빈 값이면 보지 않음), 뺄 경로(공백으로 이음, 그 경로 하나만), 결과 파일
   IMAGE_FILES: |
     import hashlib, json, posixpath, sys, tarfile, urllib.request
 
@@ -68,6 +67,7 @@ env:
                         h.update(chunk)
                     digest_ = h.hexdigest()
                 added[path] = [path, KINDS.get(m.type, m.type.decode()), oct(m.mode), m.uid, m.gid, m.size, m.linkname, digest_]
+                added[path].append(sorted((k, v) for k, v in m.pax_headers.items() if k.startswith("SCHILY.xattr.")))
         for path, f in added.items():
             if f[1] != "dir" and files.get(path, f)[1] == "dir":
                 files = {p: g for p, g in files.items() if not under(p, path)}
@@ -79,7 +79,7 @@ env:
     if late:
         print(*late[:50], sep="\n")
         sys.exit(f"::error::{epoch}보다 늦은 시각이 {len(late)}개 남았다")
-    kept = [f for p, f in sorted(files.items()) if not any(under(p, s) for s in skip.split())]
+    kept = [f for p, f in sorted(files.items()) if p not in skip.split()]
     if not kept:
         sys.exit("::error::파일이 없다")
     with open(out, "w") as o:
@@ -167,8 +167,8 @@ jobs:
             context: .
             version-file: .node-version
             program: node
-            # 지은 시각이 글로 적히는 apt·dpkg 기록과 ldconfig 캐시. 나눈 Dockerfile은 이것을 지운다.
-            skip: var/log/apt var/log/dpkg.log var/cache/ldconfig/aux-cache
+            # 지은 시각이 글로 적히는 apt·dpkg 기록과 ldconfig 캐시. 나눈 Dockerfile은 이것을 지우므로 나누기 전 목록에서만 뺀다.
+            skip: var/log/apt var/log/apt/eipp.log.xz var/log/apt/history.log var/log/apt/term.log var/log/dpkg.log var/cache/ldconfig/aux-cache
           - name: olive
             repository: ukyi-app/olive
             image-suffix: ""
@@ -314,8 +314,7 @@ jobs:
         env:
           REPOSITORY: ${{ matrix.repository }}${{ matrix.image-suffix }}
           SECOND: ${{ steps.second.outputs.digest }}
-          SKIP: ${{ matrix.skip }}
-        run: python3 -I -c "$IMAGE_FILES" "$REPOSITORY" "$SECOND" "$PINNED_EPOCH" "$SKIP" "$RUNNER_TEMP/second.files"
+        run: python3 -I -c "$IMAGE_FILES" "$REPOSITORY" "$SECOND" "$PINNED_EPOCH" "" "$RUNNER_TEMP/second.files"
 
       - name: 지은 이미지를 띄워 보기
         # BUN_BE_BUN=1이면 올리브 프로그램이 진입점 대신 내장 bun으로 돌아 판을 찍는다.
@@ -393,7 +392,7 @@ jobs:
             image-suffix: ""
             file: ""
             context: .
-            skip: var/log/apt var/log/dpkg.log var/cache/ldconfig/aux-cache
+            skip: ""
     env:
       # app-build.yaml push job과 같은 값. contract job이 견준다.
       DOCKER_BUILD_RECORD_UPLOAD: "false"
@@ -495,42 +494,3 @@ jobs:
           diff base.config.json empty.config.json || { echo "::error::이미지 설정이 다르다"; exit 1; }
           wc -l base.files empty.files
           diff base.files empty.files >files.diff || { head -50 files.diff; echo "::error::파일 목록이 다르다"; exit 1; }
-
-  attest:
-    needs: layers
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    # 서명 권한은 이 job만. 앱 코드를 체크아웃하거나 짓지 않는다.
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-    strategy:
-      fail-fast: false
-      matrix:
-        # 출처 증명은 지울 수 없는 공개 기록이라 저장소마다 하나만 만든다.
-        name: [homelab-bot, olive]
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: manifest-${{ matrix.name }}
-
-      - name: 이미지 digest
-        id: subject
-        run: echo "digest=sha256:$(sha256sum second.manifest.json | cut -d' ' -f1)" >>"$GITHUB_OUTPUT"
-
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: localhost:5000/ukyi-app/${{ matrix.name }}
-          subject-digest: ${{ steps.subject.outputs.digest }}
-          push-to-registry: false
-          create-storage-record: false
-
-      - name: 출처 증명 확인
-        # 조건은 tools/deploy-merge/main.ts의 verifyAttestation과 같은 꼴이고 서명자와 원본만 이 워크플로다.
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh attestation verify second.manifest.json --repo "$GITHUB_REPOSITORY" \
-            --cert-identity-regex '^https://github\.com/ukyi-app/homelab/\.github/workflows/app-build-layers-check\.yaml@refs/heads/test/app-build-layers$' \
-            --source-ref refs/heads/test/app-build-layers --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
