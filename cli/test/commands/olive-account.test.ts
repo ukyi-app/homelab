@@ -18,6 +18,7 @@ const RECORD_ONLY = "모델 계정이 바뀌지 않는 역할(계정은 계산�
 const MAIN_REPICK = "지금 대화는 그대로다. 다음 새 대화를 열 때 계정을 다시 고르고, 본체에 거절이 남아 있으면 계속 기다린다";
 const MAY_KEEP = "  본체는 쓰던 계정을 이어 쓰거나, 계정을 바꾼 지 얼마 안 되면 잠시 기다릴 수 있다";
 const PICKED = "  본체에 직접 고른 계정은 기한 안에 새 대화가 열릴 때 쓰인다";
+const BY_DEPLOY = "계정을 여기서 고르지 않고, 켜져 있으면 배포 설정에 정한 계정으로 돈다";
 const NOT_SWITCHING = "지금 감독은 직접 고른 계정을 기록만 하고 실행에는 반영하지 않는다";
 
 const NO_EXPIRY = "이 올리브는 만료일을 알려 주지 않는다";
@@ -177,7 +178,7 @@ describe("olive account 보기", () => {
     }
   });
 
-  test("역할마다 차례인 계정과 직접 고른 것의 끝을 보이고, 정한 계정이 없는 역할은 한 줄로 모은다", async () => {
+  test("역할마다 차례인 계정과 직접 고른 것의 끝을 보이고, 정한 계정이 없는 역할은 한 줄로 모으고, 작성과 리뷰는 따로 적는다", async () => {
     const pick = { ...ref("claude-sub"), pickedAt: AT, until: UNTIL };
     const cases: [Record<string, unknown>, string][] = [
       [{ next: ref("claude-work"), idle: null }, "  본체: claude-work(구독)"],
@@ -190,10 +191,11 @@ describe("olive account 보기", () => {
       [{ idle: "all_blocked" }, "  본체: 기다림(쓸 계정이 모두 막힘)"],
     ];
     for (const [row, text] of cases) {
-      const r = await run(["list"], ["accounts"], line(accountsDoc({ seats: [seat("orchestrator", row), seat("pr_review"), seat("memory_curator")] })));
+      const r = await run(["list"], ["accounts"], line(accountsDoc({ seats: [seat("orchestrator", row), seat("code_author"), seat("pr_review"), seat("memory_curator")] })));
       const lines = r.json.body.split("\n");
       expect(lines).toContain(text);
-      expect(lines).toContain("정해 둔 계정이 없는 역할: PR 리뷰, 기억 정리");
+      expect(lines).toContain(`코드 작성, PR 리뷰: ${BY_DEPLOY}`);
+      expect(lines).toContain("정해 둔 계정이 없는 역할: 기억 정리");
     }
   });
 
@@ -217,7 +219,7 @@ describe("olive account 보기", () => {
       "역할마다 고를 차례인 계정(계산한 값)",
       "  본체: claude-work(구독)",
       "  진단: claude-sub(구독), 직접 고름(2026-12-28 10:00 KST까지, 1일 남음)",
-      "정해 둔 계정이 없는 역할: PR 리뷰",
+      `PR 리뷰: ${BY_DEPLOY}`,
       NOT_SWITCHING,
       TARGET,
       `감독의 답: at=2026-12-27 10:00 KST(${AT}) source=file switching=false creditsEnabled=false omitted=0`,
@@ -243,7 +245,7 @@ describe("olive account 보기", () => {
       RECORD_ONLY,
       "  조사: claude-work(구독)",
       "  코드 작성: claude-work(구독)",
-      "정해 둔 계정이 없는 역할: PR 리뷰",
+      `PR 리뷰: ${BY_DEPLOY}`,
       TARGET,
       `감독의 답: at=2026-12-27 10:00 KST(${AT}) source=file creditsEnabled=false omitted=0`,
       "계정 claude-work/subscription: registered=true enabled=true state=none cause=none seen=none recheck=none lastSuccess=none",
