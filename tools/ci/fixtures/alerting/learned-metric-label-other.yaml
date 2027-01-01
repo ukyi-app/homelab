@@ -1,0 +1,15 @@
+# match: olive_learned의 지표에 merged_ever → learned_count{event=merged}가 빠졌다
+# 라벨의 글자가 다르면 정한 이름으로 읽을 때 그 수만 비어 보인다.
+vector:
+  - from: |2
+              field: merged_ever
+              namespace: olive_supervisor
+              name: learned_count
+              tags:
+                event: merged
+    to: |2
+              field: merged_ever
+              namespace: olive_supervisor
+              name: learned_count
+              tags:
+                event: merged_ever

@@ -1,0 +1,5 @@
+# match: olive_learned가 받는 줄의 꼴이 olive의 상태 줄과 다르다
+# 칸의 이름이 한 글자만 달라도 줄이 통째로 버려진다. 읽는 경보가 없어 수를 세어 볼 때까지 드러나지 않는다.
+vector:
+  - from: "merged_ever=(?P<merged_ever>[0-9]{1,9})"
+    to: "merged_total=(?P<merged_ever>[0-9]{1,9})"

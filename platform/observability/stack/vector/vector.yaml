@@ -457,6 +457,72 @@ transforms:
         field: unknown
         namespace: olive_supervisor
         name: account_note_unknown
+  # 올리브 감독이 배운 문장을 정리할 때마다 하나 남기는 줄(learned_notes). 로그가 지워진 뒤에도 배운 문장의 수를 셀 수 있게 지표로 남긴다.
+  # 줄의 꼴은 ukyi-app/olive 저장소의 src/supervisor/learned/watch.ts가 정한다. 식과 칸, 라벨, 입력과 출구가 이어졌는지는 tools/ci/alerting.ts가 본다.
+  # 함정: 일곱 칸은 장부에서 센 지금까지의 수다. 마지막 값을 읽고, increase나 sum_over_time으로 더하지 않는다.
+  # 함정: 지표는 줄이 온 뒤 1~2분만 나온다(아래 flush_period_secs). 지금 값으로 물으면 대개 비어 있어 last_over_time에 정리 간격보다 긴 창을 준다.
+  # 120초: 까닭은 olive_watch와 같다. 버린 줄의 수는 다음 정리의 줄에 들어 있다.
+  # 시험: vector/olive-learned.test.yaml(ci에서 돌지 않는 까닭과 돌리는 법은 그 파일 머리에 있다).
+  olive_learned:
+    type: remap
+    inputs: [fields]
+    drop_on_error: true
+    drop_on_abort: true
+    source: |
+      if .namespace != "olive-control" || .container != "supervisor" { abort }
+      at, err = to_unix_timestamp(.timestamp)
+      if err != null || to_unix_timestamp(now()) - at > 120 { abort }
+      line, err = parse_regex(.message, r'^olive supervisor: learned_notes waiting=(?P<waiting>[0-9]{1,9}) merged=(?P<merged>[0-9]{1,9}) saved=(?P<saved>[0-9]{1,9}) corrected=(?P<corrected>[0-9]{1,9}) recorrected=(?P<recorrected>[0-9]{1,9}) dropped=(?P<dropped>[0-9]{1,9}) merged_ever=(?P<merged_ever>[0-9]{1,9})$')
+      if err != null { abort }
+      . = {"timestamp": .timestamp, "waiting": to_int!(line.waiting), "merged": to_int!(line.merged), "saved": to_int!(line.saved), "corrected": to_int!(line.corrected), "recorrected": to_int!(line.recorrected), "dropped": to_int!(line.dropped), "merged_ever": to_int!(line.merged_ever)}
+  # 라벨은 여기 적은 글자뿐이다. 줄에서 읽은 글은 옮기지 않는다.
+  # state=merged는 지금 합쳐져 있는 문장의 수, event=merged는 지금까지 합친 수(merged_ever)다.
+  olive_learned_metrics:
+    type: log_to_metric
+    inputs: [olive_learned]
+    metrics:
+      - type: gauge
+        field: waiting
+        namespace: olive_supervisor
+        name: learned_notes
+        tags:
+          state: waiting
+      - type: gauge
+        field: merged
+        namespace: olive_supervisor
+        name: learned_notes
+        tags:
+          state: merged
+      - type: gauge
+        field: saved
+        namespace: olive_supervisor
+        name: learned_count
+        tags:
+          event: saved
+      - type: gauge
+        field: corrected
+        namespace: olive_supervisor
+        name: learned_count
+        tags:
+          event: corrected
+      - type: gauge
+        field: recorrected
+        namespace: olive_supervisor
+        name: learned_count
+        tags:
+          event: recorrected
+      - type: gauge
+        field: dropped
+        namespace: olive_supervisor
+        name: learned_count
+        tags:
+          event: dropped
+      - type: gauge
+        field: merged_ever
+        namespace: olive_supervisor
+        name: learned_count
+        tags:
+          event: merged
 sinks:
   victorialogs:
     type: elasticsearch
@@ -473,7 +539,7 @@ sinks:
       _stream_fields: namespace,pod,container,stream
   metrics:
     type: prometheus_exporter
-    inputs: [internal, olive_metrics, olive_turn_metrics, olive_token_metrics, olive_known_metrics, olive_stall_metrics, olive_reader_metrics, olive_author_metrics, olive_reviewer_metrics, olive_account_metrics, olive_account_main_metrics, olive_account_note_metrics]
+    inputs: [internal, olive_metrics, olive_turn_metrics, olive_token_metrics, olive_known_metrics, olive_stall_metrics, olive_reader_metrics, olive_author_metrics, olive_reviewer_metrics, olive_account_metrics, olive_account_main_metrics, olive_account_note_metrics, olive_learned_metrics]
     address: 0.0.0.0:9598
     # 새 값이 이 시간 동안 없는 지표를 지운다. 지우는 일도 이 간격으로 돌아 감독의 줄이 끊기면 60~120초 뒤에 지표가 사라진다.
     # 줄이 약 61초마다 와서 그 사이에 지표가 잠깐 빠질 수 있지만 경보 규칙의 5분 창이 잇는다. 늘리면 옛 값이 남아 OliveWorkerWatchMissing과 OliveRoleWatchMissing이 늦는다.

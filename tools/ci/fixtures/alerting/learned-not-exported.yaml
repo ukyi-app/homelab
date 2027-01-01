@@ -1,0 +1,5 @@
+# match: olive_learned의 지표를 만드는 olive_learned_metrics가 platform/observability/stack/vector/vector.yaml의 prometheus_exporter inputs에 없다
+# 읽는 경보가 없어 경보 쪽의 출구 대조에는 걸리지 않는다.
+vector:
+  - from: ", olive_learned_metrics]"
+    to: "]"

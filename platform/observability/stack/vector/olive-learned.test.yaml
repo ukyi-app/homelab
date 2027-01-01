@@ -1,0 +1,288 @@
+# vector.yaml의 olive_learned·olive_learned_metrics 변환 시험. ci에는 vector 바이너리가 없어 이 파일을 돌리지 않는다.
+# 그 변환들이나 vector 이미지를 바꾸는 PR은 저장소 최상위에서 아래를 돌려 출력을 PR에 붙인다. 이미지는 vector.yaml(DaemonSet)의 digest를 그대로 쓴다.
+#   img="$(sed -n 's/^ *image: *//p' platform/observability/stack/vector.yaml)"
+#   podman run --rm --network none -v "$PWD/platform/observability/stack/vector:/c:ro" "$img" test /c/vector.yaml /c/olive-learned.test.yaml
+# 정상 꼴의 줄은 ukyi-app/olive 저장소의 src/supervisor/learned/watch.ts가 내는 줄과 글자까지 같은 꼴이어야 한다.
+tests:
+  - name: 정상 줄은 일곱 칸을 모두 옮긴다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: learned_notes waiting=1 merged=0 saved=3 corrected=1 recorrected=0 dropped=1 merged_ever=1"
+    outputs:
+      - extract_from: olive_learned
+        conditions:
+          - type: vrl
+            source: |
+              assert!(is_timestamp(.timestamp))
+              got = .
+              del(got.timestamp)
+              assert_eq!(got, {"waiting": 1, "merged": 0, "saved": 3, "corrected": 1, "recorrected": 0, "dropped": 1, "merged_ever": 1})
+  - name: 칸마다 자기 값을 읽는다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: learned_notes waiting=2 merged=3 saved=40 corrected=5 recorrected=6 dropped=7 merged_ever=8"
+    outputs:
+      - extract_from: olive_learned
+        conditions:
+          - type: vrl
+            source: |
+              assert!(is_timestamp(.timestamp))
+              got = .
+              del(got.timestamp)
+              assert_eq!(got, {"waiting": 2, "merged": 3, "saved": 40, "corrected": 5, "recorrected": 6, "dropped": 7, "merged_ever": 8})
+  - name: 배운 것이 없어도 0을 낸다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: learned_notes waiting=0 merged=0 saved=0 corrected=0 recorrected=0 dropped=0 merged_ever=0"
+    outputs:
+      - extract_from: olive_learned
+        conditions:
+          - type: vrl
+            source: |
+              assert!(is_timestamp(.timestamp))
+              got = .
+              del(got.timestamp)
+              assert_eq!(got, {"waiting": 0, "merged": 0, "saved": 0, "corrected": 0, "recorrected": 0, "dropped": 0, "merged_ever": 0})
+  - name: 지표는 일곱이고 라벨은 정한 글자뿐이다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: learned_notes waiting=2 merged=3 saved=40 corrected=5 recorrected=6 dropped=7 merged_ever=8"
+    outputs:
+      - extract_from: olive_learned_metrics
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.name, "learned_notes")
+              assert_eq!(.namespace, "olive_supervisor")
+              assert_eq!(.kind, "absolute")
+              assert_eq!(.type, "gauge")
+              assert_eq!(.tags, {"state": "waiting"})
+              assert_eq!(.gauge.value, 2.0)
+          - type: vrl
+            source: |
+              assert_eq!(.name, "learned_notes")
+              assert_eq!(.namespace, "olive_supervisor")
+              assert_eq!(.kind, "absolute")
+              assert_eq!(.type, "gauge")
+              assert_eq!(.tags, {"state": "merged"})
+              assert_eq!(.gauge.value, 3.0)
+          - type: vrl
+            source: |
+              assert_eq!(.name, "learned_count")
+              assert_eq!(.namespace, "olive_supervisor")
+              assert_eq!(.kind, "absolute")
+              assert_eq!(.type, "gauge")
+              assert_eq!(.tags, {"event": "saved"})
+              assert_eq!(.gauge.value, 40.0)
+          - type: vrl
+            source: |
+              assert_eq!(.name, "learned_count")
+              assert_eq!(.namespace, "olive_supervisor")
+              assert_eq!(.kind, "absolute")
+              assert_eq!(.type, "gauge")
+              assert_eq!(.tags, {"event": "corrected"})
+              assert_eq!(.gauge.value, 5.0)
+          - type: vrl
+            source: |
+              assert_eq!(.name, "learned_count")
+              assert_eq!(.namespace, "olive_supervisor")
+              assert_eq!(.kind, "absolute")
+              assert_eq!(.type, "gauge")
+              assert_eq!(.tags, {"event": "recorrected"})
+              assert_eq!(.gauge.value, 6.0)
+          - type: vrl
+            source: |
+              assert_eq!(.name, "learned_count")
+              assert_eq!(.namespace, "olive_supervisor")
+              assert_eq!(.kind, "absolute")
+              assert_eq!(.type, "gauge")
+              assert_eq!(.tags, {"event": "dropped"})
+              assert_eq!(.gauge.value, 7.0)
+          - type: vrl
+            source: |
+              assert_eq!(.name, "learned_count")
+              assert_eq!(.namespace, "olive_supervisor")
+              assert_eq!(.kind, "absolute")
+              assert_eq!(.type, "gauge")
+              assert_eq!(.tags, {"event": "merged"})
+              assert_eq!(.gauge.value, 8.0)
+  - name: 아홉 자리까지 받는다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: learned_notes waiting=1 merged=0 saved=999999999 corrected=1 recorrected=0 dropped=1 merged_ever=1"
+    outputs:
+      - extract_from: olive_learned
+        conditions:
+          - type: vrl
+            source: |
+              assert!(is_timestamp(.timestamp))
+              got = .
+              del(got.timestamp)
+              assert_eq!(got, {"waiting": 1, "merged": 0, "saved": 999999999, "corrected": 1, "recorrected": 0, "dropped": 1, "merged_ever": 1})
+  - name: 열 자리는 버린다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: learned_notes waiting=1 merged=0 saved=1000000000 corrected=1 recorrected=0 dropped=1 merged_ever=1"
+    no_outputs_from: [olive_learned]
+  - name: 음수는 버린다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: learned_notes waiting=-1 merged=0 saved=3 corrected=1 recorrected=0 dropped=1 merged_ever=1"
+    no_outputs_from: [olive_learned]
+  - name: 소수는 버린다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: learned_notes waiting=1.5 merged=0 saved=3 corrected=1 recorrected=0 dropped=1 merged_ever=1"
+    no_outputs_from: [olive_learned]
+  - name: 값이 빈 줄은 버린다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: learned_notes waiting= merged=0 saved=3 corrected=1 recorrected=0 dropped=1 merged_ever=1"
+    no_outputs_from: [olive_learned]
+  - name: 끝 칸이 빠지면 버린다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: learned_notes waiting=1 merged=0 saved=3 corrected=1 recorrected=0 dropped=1"
+    no_outputs_from: [olive_learned]
+  - name: 가운데 칸이 빠지면 버린다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: learned_notes waiting=1 merged=0 saved=3 corrected=1 dropped=1 merged_ever=1"
+    no_outputs_from: [olive_learned]
+  - name: 끝에 칸이 더해지면 버린다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: learned_notes waiting=1 merged=0 saved=3 corrected=1 recorrected=0 dropped=1 merged_ever=1 expired=0"
+    no_outputs_from: [olive_learned]
+  - name: 가운데에 칸이 더해지면 버린다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: learned_notes waiting=1 merged=0 saved=3 corrected=1 recorrected=0 expired=0 dropped=1 merged_ever=1"
+    no_outputs_from: [olive_learned]
+  - name: 칸의 차례가 다르면 버린다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: learned_notes merged=0 waiting=1 saved=3 corrected=1 recorrected=0 dropped=1 merged_ever=1"
+    no_outputs_from: [olive_learned]
+  - name: 값 자리에 글이 오면 버린다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: learned_notes waiting=1 merged=0 saved=관리자는 짧은 답을 좋아한다 corrected=1 recorrected=0 dropped=1 merged_ever=1"
+    no_outputs_from: [olive_learned]
+  - name: 앞에 다른 글이 붙으면 버린다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "note olive supervisor: learned_notes waiting=1 merged=0 saved=3 corrected=1 recorrected=0 dropped=1 merged_ever=1"
+    no_outputs_from: [olive_learned]
+  - name: 뒤에 다른 글이 붙으면 버린다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: learned_notes waiting=1 merged=0 saved=3 corrected=1 recorrected=0 dropped=1 merged_ever=1 관리자는 짧은 답을 좋아한다"
+    no_outputs_from: [olive_learned]
+  - name: 줄바꿈 뒤에 글이 이어지면 버린다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: learned_notes waiting=1 merged=0 saved=3 corrected=1 recorrected=0 dropped=1 merged_ever=1\n관리자는 짧은 답을 좋아한다"
+    no_outputs_from: [olive_learned]
+  - name: 다른 네임스페이스가 찍으면 버린다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-session", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: learned_notes waiting=1 merged=0 saved=3 corrected=1 recorrected=0 dropped=1 merged_ever=1"
+    no_outputs_from: [olive_learned]
+  - name: 다른 컨테이너가 찍으면 버린다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "relay", "timestamp": now()}
+          .message = "olive supervisor: learned_notes waiting=1 merged=0 saved=3 corrected=1 recorrected=0 dropped=1 merged_ever=1"
+    no_outputs_from: [olive_learned]
+  - name: 100초 묵은 줄은 받는다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": from_unix_timestamp!(to_unix_timestamp(now()) - 100)}
+          .message = "olive supervisor: learned_notes waiting=1 merged=0 saved=3 corrected=1 recorrected=0 dropped=1 merged_ever=1"
+    outputs:
+      - extract_from: olive_learned
+        conditions:
+          - type: vrl
+            source: |
+              assert!(is_timestamp(.timestamp))
+              got = .
+              del(got.timestamp)
+              assert_eq!(got, {"waiting": 1, "merged": 0, "saved": 3, "corrected": 1, "recorrected": 0, "dropped": 1, "merged_ever": 1})
+  - name: 130초 밀린 줄은 버린다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": from_unix_timestamp!(to_unix_timestamp(now()) - 130)}
+          .message = "olive supervisor: learned_notes waiting=1 merged=0 saved=3 corrected=1 recorrected=0 dropped=1 merged_ever=1"
+    no_outputs_from: [olive_learned]
+  - name: 감독의 다른 줄은 버린다
+    inputs:
+      - insert_at: olive_learned
+        type: vrl
+        source: |
+          . = {"namespace": "olive-control", "container": "supervisor", "timestamp": now()}
+          .message = "olive supervisor: account_note picked=0 expiring=0 unknown=0"
+    no_outputs_from: [olive_learned]

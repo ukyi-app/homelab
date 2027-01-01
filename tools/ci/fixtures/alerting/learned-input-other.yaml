@@ -1,0 +1,11 @@
+# match: olive_learned의 inputs는 fields 하나여야 한다
+# pods의 줄에는 .namespace가 없어 모두 버려진다.
+vector:
+  - from: |2
+        olive_learned:
+          type: remap
+          inputs: [fields]
+    to: |2
+        olive_learned:
+          type: remap
+          inputs: [pods]

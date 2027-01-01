@@ -1,0 +1,5 @@
+# match: olive_learned가 칸 merged_ever를 그 이름으로 옮기지 않는다
+# 이름이 비슷한 두 칸이 섞이면 지금까지 합친 수 대신 지금 합쳐져 있는 수가 남는다.
+vector:
+  - from: '"merged_ever": to_int!(line.merged_ever)'
+    to: '"merged_ever": to_int!(line.merged)'
