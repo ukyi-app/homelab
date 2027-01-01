@@ -1316,19 +1316,41 @@ hw_watchdog() {
 }
 
 # ---------------------------------------------------------------------------- --keep-ip
+# 정책 규칙(ip rule)을 "IPv4 5270: from all lookup 52" 꼴로 한 줄에 하나씩 낸다. 읽지 못하면 1이다.
+policy_rules() {
+  local family out
+  for family in 4 6; do
+    out="$(ip "-${family}" rule show)" || return 1
+    [ -z "$out" ] || awk -v family="$family" '{ $1 = $1; print "IPv" family, $0 }' <<<"$out"
+  done
+}
+
+# $1(policy_rules의 출력)에 있던 규칙 가운데 지금 없는 것을 낸다. 지금 것을 읽지 못하면 1이다.
+missing_rules() {
+  local now
+  now="$(policy_rules)" || return 1
+  awk 'NR == FNR { now[$0] = 1; next } !($0 in now)' <(printf '%s\n' "$now") <(printf '%s\n' "$1")
+}
+
 # 연결이 끊겨도 노드 IP를 지우지 않고 예비 기본 경로를 두는 networkd 설정(host/keep-ip/의 주석).
 # networkctl reconfigure를 부르지 않는다. 노드 IP를 지웠다가 다시 받는다.
 keep_ip() {
-  local dest gateway events problems="" off i=0
+  local dest dhcp gateway rules gone events problems="" off i=0
 
   log "확인"
   require_cmds networkctl install ip
   check_network_target
-  gateway="$(ip -4 route show default dev "$NODE_IFACE" proto dhcp | awk '{ print $3 }')" \
+  # metric이 안 적힌 경로는 0이다.
+  dhcp="$(ip -4 route show default dev "$NODE_IFACE" proto dhcp | awk '{ m = 0; for (i = 4; i < NF; i++) if ($i == "metric") m = $(i + 1); print $3, m }')" \
     || die "${NODE_IFACE}의 기본 경로를 읽지 못했다. 아무것도 바꾸지 않았다"
+  gateway="${dhcp% *}"
   [ "$gateway" = "$NODE_GATEWAY" ] \
     || die "${NODE_IFACE}에 DHCP로 받은 기본 경로의 게이트웨이(${gateway:-없음})가 NODE_GATEWAY(${NODE_GATEWAY})와 다르다. 아무것도 바꾸지 않았다"
-  off="끄기: $(keep_ip_off_command)"
+  [ "${dhcp##* }" -lt "$(keep_ip_metric)" ] \
+    || die "${NODE_IFACE}에 DHCP로 받은 기본 경로의 metric(${dhcp##* })이 예비 경로의 것($(keep_ip_metric))보다 작지 않아 예비 경로가 먼저 쓰인다. 아무것도 바꾸지 않았다"
+  rules="$(policy_rules)" || die "정책 규칙(ip rule)을 읽지 못했다. 아무것도 바꾸지 않았다"
+  off="끄기 전에: DHCP로 받은 기본 경로가 없으면 아래 명령은 아무것도 하지 않는다. sudo networkctl renew ${NODE_IFACE} 뒤 그 경로가 돌아오면 다시 친다"
+  off+=$'\n'"끄기: $(keep_ip_off_command)"
 
   log "[1/2] networkd 설정 파일"
   dest="${KEEP_IP_ROOT}$(keep_ip_dropin)"
@@ -1342,6 +1364,7 @@ keep_ip() {
   fi
 
   log "[2/2] networkctl reload와 확인(${NODE_IFACE})"
+  echo "    tailnet으로 접속해 있으면 잠깐 멈출 수 있다. networkd가 Tailscale의 경로 규칙을 지우고 tailscaled가 다시 넣는다"
   # 사라졌다가 1초 안에 돌아온 것은 주소를 거듭 읽어서는 보이지 않는다. 커널의 주소 삭제 알림을 받아 둔다.
   events="$TMPD/addr-events"
   ip -o -4 monitor address dev "$NODE_IFACE" >"$events" &
@@ -1349,7 +1372,8 @@ keep_ip() {
   sleep 1
   kill -0 "$ADDR_MONITOR_PID" 2>/dev/null || die "ip monitor가 바로 끝나 IP를 지켜볼 수 없다. networkctl reload를 부르지 않았다"$'\n'"${off}"
   networkctl reload || problems+="networkctl reload가 실패했다. journalctl -u systemd-networkd"$'\n'
-  until [ -z "$(keep_ip_problems)" ] && net_settled; do
+  # networkd는 링크를 다시 구성할 때 자기가 만들지 않은 정책 규칙을 지운다. 그 규칙을 만든 프로그램이 다시 넣었는지 본다.
+  until [ -z "$(keep_ip_problems)" ] && net_settled && gone="$(missing_rules "$rules")" && [ -z "$gone" ]; do
     [ "$i" -lt "$NET_WAIT_MAX" ] || break
     sleep 1
     i=$((i + 1))
@@ -1366,12 +1390,20 @@ keep_ip() {
     problems+="reload하는 동안 ${NODE_IP}가 사라졌다가 돌아왔다. 파드의 API 연결이 끊겼을 수 있다"$'\n'
   fi
   net_settled || problems+="${NET_WAIT_MAX}초 안에 ${NODE_IFACE}가 configured로 돌아오지 않았다. networkctl status ${NODE_IFACE}"$'\n'
+  if ! gone="$(missing_rules "$rules")"; then
+    problems+="정책 규칙(ip rule)을 읽지 못해 다른 프로그램의 규칙이 남았는지 모른다"$'\n'
+  elif [ -n "$gone" ]; then
+    problems+="reload 뒤 정책 규칙이 사라져 돌아오지 않았다. --keep-ip를 다시 돌려도 돌아오지 않고, 그때는 이 대조에 걸리지 않는다:"$'\n'"${gone}"$'\n'
+    if grep -qE ' lookup 52( |$)' <<<"$gone"; then
+      problems+="52는 Tailscale의 경로 표다. 다시 넣게 한다: sudo systemctl restart tailscaled"$'\n'
+    fi
+  fi
   problems+="$(keep_ip_problems)"
   [ -z "$problems" ] || die "노드 IP 지키기가 기대와 다르다. 깐 파일은 그대로 있다:"$'\n'"${problems}"$'\n'"${off}"
 
   log "노드 IP 지키기 켬"
   echo "    ${NODE_IP}가 내내 있었고 ${NODE_IFACE}에 설정과 예비 기본 경로가 실렸다"
-  echo "    ${off}"
+  echo "    ${off//$'\n'/$'\n'    }"
   echo "    다음: k3s가 없으면 --k3s, 이미 돌면 host/verify.sh --cluster ${CLUSTER} (sudo 없이)"
 }
 

@@ -2,6 +2,7 @@
 # 노드 IP 지키기(install.sh --keep-ip, verify.sh check_keep_ip)와 drop-in 목록 읽기(lib.sh loaded_dropins)의 시험. ci가 부른다. root·실제 네트워크 없이 돈다.
 # ip·networkctl은 가짜이고 까는 경로와 링크 상태 파일은 임시 파일이다. 가짜 networkctl reload가 깔린 drop-in의 목록을 systemd 259와
 # 같은 꼴(경로를 :로 이음)로 상태 파일에 쓰고 그 파일의 [Route]를 경로 표에 넣는다. 주소가 사라지는 경우에는 도는 ip monitor의 출력에 커널의 삭제 알림을 넣는다.
+# 끄는 명령은 경로만 임시 폴더로 바꿔 가짜 sudo로 돌린다.
 # 링크가 끊기거나 내려갔다 올 때 IP와 경로가 정말 남는지는 여기서 보지 못한다. 시험 VM에서 본다.
 set -euo pipefail
 
@@ -18,14 +19,21 @@ DROPIN_DIR=/etc/systemd/network/10-netplan-wlo1.network.d
 DNS_DROPIN="$DROPIN_DIR/10-k3s-node.conf"
 DROPIN="$DROPIN_DIR/20-homelab-keep-ip.conf"
 IP=192.168.117.15
-GW=192.168.117.1
+# 클러스터 값(NODE_GATEWAY) 대신 쓰는 시험 값이다. 공유기 주소를 바꿔도 이 시험은 그대로다.
+GW=192.168.117.7
 DHCP_ROUTE="default via $GW proto dhcp src $IP metric 600 "
 SPARE_ROUTE="default via $GW proto static metric 2048 onlink "
+# tailscaled가 넣는 것과 같은 꼴. ip는 우선순위 뒤에 탭을 낸다.
+RULES="$(printf '%s\t%s\n' 0: 'from all lookup local' 5210: 'from all fwmark 0x80000/0xff0000 lookup main' 5270: 'from all lookup 52' 32766: 'from all lookup main')"
 
 # --------------------------------------------------------------------------- 가짜 명령
 # 상태는 STUB_STATE 아래 파일이다.
 #   addrs·routes: wlo1에 대한 ip의 답
-#   reload: reload가 하는 일(ok, fail, stale: 답만 하고 새 설정을 싣지 않음, noroute: 경로만 빠짐, blip: IP가 사라졌다 돌아옴, gone: 사라져 돌아오지 않음)
+#   reload: reload가 하는 일(ok, fail, stale: 답만 하고 새 설정을 싣지 않음, noroute: 경로만 빠짐, blip: IP가 사라졌다 돌아옴, gone: 사라져 돌아오지 않음,
+#     late: reload가 끝난 뒤 처음 기다리는 동안 IP가 사라졌다 돌아옴, rules-late: 규칙이 지워졌다가 기다리는 동안 돌아옴,
+#     rules-gone: IPv6의 표 52 규칙이 지워져 돌아오지 않음, rules-other: 표 52가 아닌 규칙이 지워져 돌아오지 않음)
+#   rules4·rules6: 정책 규칙
+#   event: 주소 알림 한 줄
 #   setup: 링크의 SETUP 상태
 STUB="$TMP/stub"
 mkdir -p "$STUB"
@@ -36,8 +44,11 @@ case "$*" in
   "-o -4 addr show dev wlo1") cat "$STUB_STATE/addrs" ;;
   "-4 route show default dev wlo1") cat "$STUB_STATE/routes" ;;
   # 진짜 ip는 proto로 거르면 그 글자를 빼고 낸다.
+  "-4 rule show") cat "$STUB_STATE/rules4" ;;
+  "-6 rule show") cat "$STUB_STATE/rules6" ;;
   "-4 route show default dev wlo1 proto dhcp") sed -n 's/ proto dhcp / /p' "$STUB_STATE/routes" ;;
   "-o -4 monitor address dev wlo1")
+    echo "$$" >"$STUB_STATE/monitor-pid"
     readlink "/proc/$$/fd/1" >"$STUB_STATE/monitor.tmp"
     mv "$STUB_STATE/monitor.tmp" "$STUB_STATE/monitor"
     exec "$REAL_SLEEP" 60
@@ -55,7 +66,7 @@ case "$*" in
     [ "$how" != fail ] || { echo "Failed to reload network settings" >&2; exit 1; }
     # monitor가 출력 파일을 열 때까지 기다린다. 부르는 쪽이 monitor를 띄우지 않았으면 상한 뒤 그대로 간다.
     for _ in $(seq 100); do [ ! -e "$STUB_STATE/monitor" ] || break; "$REAL_SLEEP" 0.05; done
-    event="3: wlo1    inet 192.168.117.15/24 metric 600 brd 192.168.117.255 scope global dynamic wlo1\\       valid_lft 3600sec preferred_lft 3600sec"
+    event="$(cat "$STUB_STATE/event")"
     case "$how" in
       blip | gone) if [ -e "$STUB_STATE/monitor" ]; then echo "Deleted $event" >>"$(cat "$STUB_STATE/monitor")"; fi ;;
     esac
@@ -63,6 +74,12 @@ case "$*" in
     if [ "$how" != gone ] && [ -e "$STUB_STATE/monitor" ]; then echo "$event" >>"$(cat "$STUB_STATE/monitor")"; fi
     [ "$how" != gone ] || : >"$STUB_STATE/addrs"
     [ "$how" != stale ] || exit 0
+    case "$how" in
+      rules-late) cp "$STUB_STATE/rules4" "$STUB_STATE/rules4.back"; sed -i '/^52/d' "$STUB_STATE/rules4"; : >"$STUB_STATE/pending" ;;
+      rules-gone) sed -i '/lookup 52$/d' "$STUB_STATE/rules6" ;;
+      rules-other) sed -i '/^5210:/d' "$STUB_STATE/rules4" ;;
+      late) : >"$STUB_STATE/pending" ;;
+    esac
     list=""
     sed -i '/ proto static /d' "$STUB_STATE/routes"
     for f in "$STUB_ROOT"/etc/systemd/network/10-netplan-wlo1.network.d/*.conf; do
@@ -75,32 +92,66 @@ case "$*" in
   *) echo "가짜 networkctl이 모르는 인자: $*" >&2; exit 9 ;;
 esac
 EOF
-printf '#!/usr/bin/env bash\n' >"$STUB/sleep"
+# 시간이 흐르는 것은 sleep뿐이다. reload가 끝난 뒤 처음 불릴 때 미뤄 둔 일이 벌어진다.
+cat >"$STUB/sleep" <<'EOF'
+#!/usr/bin/env bash
+[ -e "$STUB_STATE/pending" ] || exit 0
+rm "$STUB_STATE/pending"
+case "$(cat "$STUB_STATE/reload")" in
+  rules-late) cp "$STUB_STATE/rules4.back" "$STUB_STATE/rules4" ;;
+  # 끝난 monitor는 알림을 적지 못한다.
+  late) if kill -0 "$(cat "$STUB_STATE/monitor-pid")" 2>/dev/null; then sed 's/^/Deleted /; p; s/^Deleted //' "$STUB_STATE/event" >>"$(cat "$STUB_STATE/monitor")"; fi ;;
+esac
+EOF
+# 끄는 명령이 부르는 둘만, 임시 폴더 안에서만 한다.
+cat >"$STUB/sudo" <<'EOF'
+#!/usr/bin/env bash
+echo "sudo $*" >>"$STUB_LOG"
+case "$*" in
+  "rm -f $STUB_ROOT/etc/systemd/network/10-netplan-wlo1.network.d/20-homelab-keep-ip.conf" | "networkctl reload") exec "$@" ;;
+  *) echo "가짜 sudo가 모르는 인자: $*" >&2; exit 9 ;;
+esac
+EOF
 chmod +x "$STUB"/*
 REAL_SLEEP="$(command -v sleep)"
-export REAL_SLEEP ROOT STUB
+export REAL_SLEEP ROOT STUB GW
 : >"$TMP/kubeconfig"
 export KUBECONFIG="$TMP/kubeconfig"
 
 # 안쪽 실행. 따로 띄운 bash로 돈다. ( ... ) || 안에서는 set -e가 꺼져 실제 실행과 달라진다.
 cat >"$TMP/inner.sh" <<'EOF'
 set -euo pipefail
-for c in ip networkctl sleep; do
+for c in ip networkctl sleep sudo; do
   [ "$(command -v "$c")" = "$STUB/$c" ] || { echo "가짜 $c가 아니다. 멈춘다" >&2; exit 99; }
 done
 case "$1" in
-  install | dropins_loaded) . "$ROOT/host/install.sh" ;;
+  install | main | dropins_loaded) . "$ROOT/host/install.sh" ;;
   verify) . "$ROOT/host/verify.sh" ;;
   preflight*) . "$ROOT/host/preflight.sh" ;;
   *) . "$ROOT/host/lib.sh" ;;
 esac
 load_cluster prod
+NODE_GATEWAY="$GW"
 link_state_file() { printf '%s' "$STUB_LINK_STATE"; }
 KEEP_IP_ROOT="$STUB_ROOT"
 KEEP_IP_FILE_OWNER="$(id -u):$(id -g)"
 NET_WAIT_MAX=1
 case "$1" in
   install) TMPD="$2/tmpd"; mkdir "$TMPD"; keep_ip ;;
+  # 인자 처리와 분기는 진짜이고 root 확인과 설치만 바꿔 넣는다.
+  main)
+    id() { echo 0; }
+    assert_host_tree_clean() { :; }
+    keep_ip() { echo "keep_ip가 불렸다: ${CLUSTER}"; }
+    shift 2
+    main "$@"
+    ;;
+  off)
+    cmd="$(keep_ip_off_command)"
+    cmd="${cmd//\/run\//$STUB_ROOT/run/}"
+    printf '%s\n' "${cmd//\/etc\//$STUB_ROOT/etc/}" >"$2/off.sh"
+    bash --noprofile --norc "$2/off.sh"
+    ;;
   verify) check_keep_ip; finish ;;
   preflight) check_link_dns; [ "$FAILS" -eq 0 ] ;;
   # 키를 확인한 뒤 목록을 읽기 전에 networkd가 상태 파일을 키 없이 새로 쓴다.
@@ -117,7 +168,7 @@ case "$1" in
 esac
 EOF
 
-# run <install|verify|preflight|preflight-lost|dropins_loaded|lib.sh 함수> <폴더>
+# run <install|main|off|verify|preflight|preflight-lost|dropins_loaded|lib.sh 함수> <폴더> [main의 인자...]
 run() {
   local rc=0
   PATH="$STUB:$PATH" STUB_STATE="$2/state" STUB_LOG="$2/log" STUB_LINK_STATE="$2/link" STUB_ROOT="$2/root" \
@@ -131,6 +182,9 @@ new_case() {
   mkdir -p "$d/state" "$d/root$DROPIN_DIR"
   : >"$d/log"
   echo "3: wlo1    inet $IP/24 metric 600 brd 192.168.117.255 scope global dynamic wlo1\\       valid_lft 3600sec preferred_lft 3600sec" >"$d/state/addrs"
+  cp "$d/state/addrs" "$d/state/event"
+  echo "$RULES" >"$d/state/rules4"
+  echo "$RULES" >"$d/state/rules6"
   echo "$DHCP_ROUTE" >"$d/state/routes"
   echo ok >"$d/state/reload"
   echo configured >"$d/state/setup"
@@ -167,10 +221,10 @@ expect() {
 tree() { find "$1/root" -type f -printf '%P %m %i %T@\n' | LC_ALL=C sort; }
 
 # ------------------------------------------------------------------------------ install
-OFF="[ -s /run/systemd/network/10-netplan-wlo1.network ] && sudo rm -f $DROPIN && sudo networkctl reload"
+OFF="[ -s /run/systemd/network/10-netplan-wlo1.network ] && ip -4 route show default dev wlo1 proto dhcp | grep -q . && sudo rm -f $DROPIN && sudo networkctl reload"
 D="$(new_case first)"
 run install "$D"
-expect "설치: 통과, reload만 한다" "$D" rc:0 "log:networkctl reload" "!log:reconfigure" "!log:renew" "out:노드 IP 지키기 켬" "out:끄기: $OFF" "out:k3s가 없으면 --k3s"
+expect "설치: 통과, reload만 한다" "$D" rc:0 "log:networkctl reload" "!log:reconfigure" "!log:renew" "out:노드 IP 지키기 켬" "out:끄기: $OFF" "out:sudo networkctl renew wlo1 뒤" "out:tailnet으로 접속해 있으면 잠깐 멈출 수 있다" "out:k3s가 없으면 --k3s"
 is "설치: 게이트웨이를 채운 값만 깐다" "$(grep -vE '^(#|$)' "$D/root$DROPIN" | paste -sd '|')" "[Network]|IgnoreCarrierLoss=yes|[Route]|Gateway=$GW|Metric=2048"
 is "설치: 깐 파일은 하나이고 DNS drop-in은 그대로다" "$(cd "$D/root" && find . -type f -printf '%P %m\n' | grep -v 10-k3s-node)|$(paste -sd ' ' "$D/root$DNS_DROPIN")" \
   "${DROPIN#/} 644|[DHCPv4] UseDNS=false"
@@ -217,11 +271,35 @@ refused "DHCP의 게이트웨이가 NODE_GATEWAY와 다르면" "$D" "게이트�
 D="$(new_case t-nodhcp)"
 echo "$SPARE_ROUTE" >"$D/state/routes"
 refused "DHCP로 받은 기본 경로가 없으면" "$D" "게이트웨이(없음)가 NODE_GATEWAY(${GW})와 다르다"
+D="$(new_case t-metric)"
+echo "default via $GW proto dhcp src $IP metric 2048 " >"$D/state/routes"
+refused "DHCP 경로의 metric이 예비 경로보다 작지 않으면" "$D" "metric(2048)이 예비 경로의 것(2048)보다 작지 않아"
 
 D="$(new_case i-blip)"
 echo blip >"$D/state/reload"
 run install "$D"
 expect "설치: reload하는 동안 IP가 사라졌다 돌아와도 실패한다" "$D" rc:1 "out:reload하는 동안 ${IP}가 사라졌다가 돌아왔다" "out:끄기: $OFF" "!log:reconfigure" "!out:지키기 켬"
+
+D="$(new_case i-late)"
+echo late >"$D/state/reload"
+run install "$D"
+expect "설치: reload가 끝난 뒤 IP가 사라졌다 돌아와도 실패한다" "$D" rc:1 "out:reload하는 동안 ${IP}가 사라졌다가 돌아왔다" "!out:지키기 켬"
+
+D="$(new_case i-rules-late)"
+echo rules-late >"$D/state/reload"
+run install "$D"
+expect "설치: 지워진 정책 규칙이 기다리는 동안 돌아오면 통과한다" "$D" rc:0 "out:지키기 켬"
+
+D="$(new_case i-rules-gone)"
+echo rules-gone >"$D/state/reload"
+run install "$D"
+expect "설치: Tailscale 표의 규칙이 돌아오지 않으면 실패하고 tailscaled를 다시 시작하라고 알린다" "$D" rc:1 "out:정책 규칙이 사라져 돌아오지 않았다" \
+  "out:IPv6 5270: from all lookup 52" "!out:IPv4 5270" "!out:5210:" "out:sudo systemctl restart tailscaled" "out:끄기: $OFF" "!out:지키기 켬"
+
+D="$(new_case i-rules-other)"
+echo rules-other >"$D/state/reload"
+run install "$D"
+expect "설치: 다른 표의 규칙만 돌아오지 않으면 tailscaled 이야기는 하지 않는다" "$D" rc:1 "out:IPv4 5210: from all fwmark 0x80000/0xff0000 lookup main" "!out:restart tailscaled"
 
 D="$(new_case i-gone)"
 echo gone >"$D/state/reload"
@@ -249,7 +327,7 @@ run install "$D"
 expect "설치: 링크가 configured로 돌아오지 않으면 실패한다" "$D" rc:1 "out:wlo1가 configured로 돌아오지 않았다" "!out:사라졌다"
 
 # 뒤에 읽히는 drop-in은 값을 덮을 수 있다. 내용은 보지 않고 낀 것 자체를 알린다.
-D="$(new_case i-late)"
+D="$(new_case i-dropin)"
 printf '[Network]\nLLMNR=no\n' >"$D/root$DROPIN_DIR/90-late.conf"
 run install "$D"
 expect "설치: 모르는 drop-in이 끼어 있으면 실패한다" "$D" rc:1 "out:기대와 다르다: $DNS_DROPIN $DROPIN $DROPIN_DIR/90-late.conf (기대:" "!out:지키기 켬"
@@ -290,24 +368,65 @@ printf '%s\n%s\n' "default via $GW proto static metric 20480 onlink " "default v
 run verify "$D"
 expect "verify: 게이트웨이나 metric이 다른 경로는 예비 경로가 아니다" "$D" rc:1 "out:예비 기본 경로(via $GW metric 2048)가 없다" "!out:기대와 다르다"
 
+# DHCP 경로가 게이트웨이와 metric까지 예비 경로와 같아도 예비 경로는 아니다.
+D="$(installed v-dhcponly)"
+echo "default via $GW proto dhcp src $IP metric 2048 " >"$D/state/routes"
+run verify "$D"
+expect "verify: DHCP 경로를 예비 경로로 읽지 않는다" "$D" rc:1 "out:예비 기본 경로(via $GW metric 2048)가 없다"
+
+D="$(installed v-newgateway)"
+printf '%s\n%s\n' "default via 192.168.117.254 proto dhcp src $IP metric 600 " "$SPARE_ROUTE" >"$D/state/routes"
+run verify "$D"
+expect "verify: DHCP가 준 게이트웨이가 바뀌었으면 실패한다" "$D" rc:1 "out:DHCP가 준 게이트웨이(192.168.117.254)가 NODE_GATEWAY(${GW})와 다르다" "!out:예비 기본 경로(via"
+
 # 링크가 내려갔다 온 뒤 DHCP 경로가 아직 없어도 설정은 제대로 걸린 것이다.
 D="$(installed v-spare)"
 echo "$SPARE_ROUTE" >"$D/state/routes"
 run verify "$D"
 expect "verify: 예비 경로만 있어도 통과" "$D" rc:0
 
+# -------------------------------------------------------------------------------- 끄기
+# off_case <이름> <경로 표> : 설치한 뒤 경로 표를 바꾸고 끄는 명령을 돌린다.
+off_case() {
+  local d
+  d="$(installed "$1")"
+  mkdir -p "$d/root/run/systemd/network"
+  cp "$d/10-netplan-wlo1.network" "$d/root/run/systemd/network/"
+  printf '%s\n' "$2" >"$d/state/routes"
+  : >"$d/log"
+  printf '%s' "$d"
+}
+left() { if [ -e "$1/root$DROPIN" ]; then echo 있음; else echo 없음; fi; }
+D="$(off_case o-both "$DHCP_ROUTE"$'\n'"$SPARE_ROUTE")"
+run off "$D"
+expect "끄기: DHCP 경로가 있으면 지우고 다시 읽힌다" "$D" rc:0 "log:sudo networkctl reload"
+is "끄기: 파일과 예비 경로가 없어지고 DHCP 경로는 남는다" "$(left "$D")|$(cat "$D/state/routes")" "없음|$DHCP_ROUTE"
+D="$(off_case o-spare "$SPARE_ROUTE")"
+run off "$D"
+expect "끄기: 예비 경로만 있으면 아무것도 하지 않는다" "$D" rc:1 quiet "!log:sudo"
+is "끄기: 예비 경로만 있으면 파일이 남는다" "$(left "$D")" "있음"
+D="$(off_case o-empty "$DHCP_ROUTE"$'\n'"$SPARE_ROUTE")"
+: >"$D/root/run/systemd/network/10-netplan-wlo1.network"
+run off "$D"
+expect "끄기: .network 원본이 비었으면 아무것도 하지 않는다" "$D" rc:1 quiet "!log:sudo"
+
+# --------------------------------------------------------------------------- 인자와 분기
+D="$(new_case m-args)"
+run main "$D" --cluster prod --keep-ip
+expect "install.sh --keep-ip: 인자 처리를 지나 keep_ip를 부른다" "$D" rc:0 "out:keep_ip가 불렸다: prod"
+run main "$D" --cluster prod --keep-ips
+expect "install.sh: 모르는 인자는 사용법으로 거절한다" "$D" rc:1 "out:사용: sudo host/install.sh" "!out:불렸다"
+
 # ------------------------------------------------------------------------- 사본끼리의 짝
 run keep_ip_off_command "$D"
 is "끄는 명령" "$(cat "$D/out")" "$OFF"
 is "런북 bootstrap.md의 끄는 명령이 install.sh의 안내와 같다" \
   "$(grep '^\[ -s .*20-homelab-keep-ip' "$ROOT/docs/runbooks-public/bootstrap.md" | sed 's/<인터페이스>/wlo1/g')" "$OFF"
-for pair in "install.sh:--keep-ip) keep_ip ;;" "verify.sh:  check_keep_ip"; do
-  if grep -qF -- "${pair#*:}" <<<"$(sed -n '/^main() {/,/^}/p' "$ROOT/host/${pair%%:*}")"; then
-    pass "${pair%%:*} main이 부른다: ${pair#*:}"
-  else
-    fail "${pair%%:*} main에 없다: ${pair#*:}"
-  fi
-done
+if grep -qF -- "  check_keep_ip" <<<"$(sed -n '/^main() {/,/^}/p' "$ROOT/host/verify.sh")"; then
+  pass "verify.sh main이 check_keep_ip를 부른다"
+else
+  fail "verify.sh main에 check_keep_ip가 없다"
+fi
 
 printf 'host-keep-ip: '
 if [ "$FAILS" -eq 0 ]; then

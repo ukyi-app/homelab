@@ -129,7 +129,7 @@ host/preflight.sh --cluster <이름> --before \
 - `--tls-monitor`: tailnet TLS 인증서 감시. `homelab-tls-monitor.timer`가 5분마다 `tailscale status`의 `tag:k8s` 기기에 붙어 인증서를 검증하고 결과를 `/var/lib/homelab-tls-monitor/tailnet_tls.prom`에 쓴다. node-exporter가 이 파일을 읽는다. 대상을 저장소에 적지 않아 tailnet Ingress가 늘어도 고칠 것이 없다. 전용 시스템 사용자 `homelab-tls-monitor`로 돈다. `TAILNET_JOIN=false`인 클러스터는 타이머 없이 끔 표시만 쓴다(그 클러스터의 `TailnetTLSMissing`이 조용하다). 멱등이고 k3s를 다시 시작하지 않아 이미 도는 클러스터에는 이것만 따로 실행한다.
 - `--disk-monitor`: 폴더 묶음 크기 수집. `homelab-disk-monitor.timer`가 6시간마다 루트 파일시스템을 정해 둔 묶음으로 나눠 재고 `/var/lib/homelab-disk-monitor/disk_usage.prom`에 쓴다. node-exporter가 이 파일을 읽는다. 묶음과 질의, 끄는 법은 [disk.md](disk.md) 1절이다. 전용 시스템 사용자 `homelab-disk-monitor`로 돌고 권한은 모든 파일을 읽는 것(`CAP_DAC_READ_SEARCH`) 하나다. **첫 측정이 끝날 때까지 기다린다.** 가장 낮은 우선순위로 재서 파일이 많으면 오래 걸리고, 상한은 50분이다. 아직 없는 폴더는 "없음"으로 적으므로 k3s 앞에 돌려도 된다. 멱등이고 k3s를 다시 시작하지 않아 이미 도는 클러스터에는 이것만 따로 실행한다. 이 단계를 아직 안 돈 클러스터는 `verify`가 실패한다.
 - `--watchdog`: 하드웨어 감시. `homelab-watchdog.service`가 부팅 때 ACPI WDAT 드라이버(`wdat_wdt`)를 올리고, `/etc/systemd/system.conf.d/10-homelab-watchdog.conf`가 PID1에 `RuntimeWatchdogSec=300s`를 건다. 호스트가 통째로 멈춰 PID1이 300초 동안 장치를 건드리지 못하면 보드가 재부팅한다. 300초는 커널 패닉 뒤 kdump가 끝날 시간이다. 장치는 kdump 커널에서도 계속 세고, 덤프는 2026-12-04 운영에서 58~108초 걸렸다. 설치 때는 같은 값을 D-Bus로 다시 걸어 재부팅 없이 켜고, 커널의 감시 장치가 `wdat_wdt`·켜짐·300초인지 본다. ACPI WDAT 표가 없거나 두 파일의 모듈 이름·초가 `host/lib.sh`와 다르면 아무것도 바꾸지 않고 멈춘다. `HW_WATCHDOG=false`인 클러스터(VM)는 건너뛴다. 멱등이고 k3s를 다시 시작하지 않아 이미 도는 클러스터에는 이것만 따로 실행한다. 끄는 명령은 설치 출력 끝에 있다.
-- `--keep-ip`: 연결이 끊겨도 노드 IP를 지우지 않고(`IgnoreCarrierLoss=yes`) 예비 기본 경로를 두는 networkd 설정 파일 하나. 대상이 클러스터 값과 다르면 아무것도 바꾸지 않고 멈춘다. 보는 것은 노드 IP, `.network` 이름과 그 파일이 디스크에 있는지, DHCP로 받은 기본 경로의 게이트웨이(`NODE_GATEWAY`)다. 설정은 `networkctl reload`로만 싣는다. 그동안 노드 IP가 한 번이라도 사라졌거나, 링크에 실린 drop-in이 우리 것과 정확히 같지 않거나, 예비 경로가 없으면 실패로 끝난다. **`networkctl reload`는 그 호스트의 다른 미적용 networkd 변경도 함께 싣는다.** 멱등이고 k3s를 다시 시작하지 않아 이미 도는 클러스터에는 이것만 따로 실행한다. 지켜지는 것과 끄는 법은 1.2절이다. 이 단계를 아직 안 돈 클러스터는 `verify`가 실패한다.
+- `--keep-ip`: 연결이 끊겨도 노드 IP를 지우지 않고(`IgnoreCarrierLoss=yes`) 예비 기본 경로를 두는 networkd 설정 파일 하나. 대상이 클러스터 값과 다르면 아무것도 바꾸지 않고 멈춘다. 보는 것은 노드 IP, `.network` 이름과 그 파일이 디스크에 있는지, DHCP로 받은 기본 경로의 게이트웨이(`NODE_GATEWAY`)와 metric(예비 경로의 2048보다 작아야 한다)이다. 설정은 `networkctl reload`로만 싣는다. 그동안 노드 IP가 한 번이라도 사라졌거나, 링크에 실린 drop-in이 우리 것과 정확히 같지 않거나, 예비 경로가 없거나, DHCP가 준 게이트웨이가 바뀌었거나, 있던 정책 규칙(`ip rule`)이 돌아오지 않으면 실패로 끝난다. **tailnet으로 접속해 돌리면 잠깐 멈출 수 있다.** networkd가 링크를 다시 구성하며 Tailscale의 규칙을 지우고 tailscaled가 다시 넣는다(끌 때도 같다). **`networkctl reload`는 그 호스트의 다른 미적용 networkd 변경도 함께 싣는다.** 멱등이고 k3s를 다시 시작하지 않아 이미 도는 클러스터에는 이것만 따로 실행한다. 지켜지는 것과 끄는 법은 1.2절이다. 이 단계를 아직 안 돈 클러스터는 `verify`가 실패한다.
 - `--k3s`: `host/versions.env`의 `INSTALL_K3S_VERSION` 고정 설치(채널 없음), `host/k3s-config.yaml`을 렌더해 `/etc/rancher/k3s/config.yaml`(0600)로 씀, `local-retain` StorageClass를 자동 배포 매니페스트로 둠, `/readyz` 뒤 노드에 podCIDR가 배정될 때까지 기다림(처음 설치 포함, 120초 상한. 2026-10-28 VM 첫 설치에서는 바로 돌린 verify가 "podCIDR 없음"으로 실패했다), kubeconfig를 `~/.kube/<KUBE_CONTEXT>.yaml`(0600)로 씀. 이미 깔린 k3s에 다시 돌려 config 값이 바뀌면 이전 config를 `/var/lib/homelab/backup/k3s-config.<시각>.yaml`(root 0600)에 두고 경로를 출력한다. 같은 버전에서 tls-san만 바뀌면 설치 스크립트 없이 config만 바꿔 재시작한다(1절 끝).
 - `verify`: 노드 Ready, k3s 버전, 라이브 node-args = 렌더한 config, serving cert SAN, `local-retain`, egress 유닛·규칙 파일·대역·커널 표, inotify 인스턴스 한도(설치된 sysctl 파일과 커널 값), 삭제 원장 SSD(라벨 장치 1개, fstab 줄, 마운트 원본·ext4·rw, 원장 디렉터리·파일 소유와 모드, 표식 형식), 샌드박스 프로필(containerd 판, `apparmor.service`, Ubuntu `bwrap` 프로필, 깔린 파일 소유·모드·해시, enforce 적재). 커널 표, 원장 파일, 샌드박스 프로필은 `sudo -n`으로 읽는다. 앞 단계의 sudo 자격이 남아 있으면 그대로 읽고, 없으면 실패 없이 **종료 코드 2(미검증)** 로 끝난다. 2는 통과가 아니다.
 - `--k3s`가 중간에 실패하면 `/etc/rancher/k3s`가 남아 `--before`가 막힌다. `--k3s`를 그대로 다시 실행하거나, `k3s-uninstall.sh`로 지우고 잔여 경로가 없는지 본 뒤 1부터 다시 한다.
@@ -289,7 +289,7 @@ EOF
 bash -euo pipefail <<'EOF'
 export KUBECONFIG=~/.kube/<KUBE_CONTEXT>.yaml   # prod는 homelab, vm은 homelab-vm
 . host/clusters/<이름>.env
-LAN_GW="${NODE_IP%.*}.1"
+LAN_GW="$NODE_GATEWAY"
 # tailnet 대상(Argo CD 프록시)은 실행 때 얻는다. 저장소에 Tailscale IP를 두지 않는다. VM은 tailnet 밖이라 건너뛴다
 TS_IP=""
 if [ "$TAILNET_JOIN" = true ]; then
@@ -392,16 +392,21 @@ networkctl status <인터페이스>                # 연결 상태, 주소, 실�
 ip -4 route show default dev <인터페이스>     # 평소에는 두 줄이다. proto dhcp 줄이 쓰이고, proto static metric 2048 줄이 예비다
 ```
 
-- **공유기 주소만 바뀌면**(대역은 그대로) `NODE_GATEWAY`를 고치고 `--keep-ip`를 다시 돌린다. 평소에는 DHCP가 준 새 주소를 쓰지만, 그대로 두면 링크가 내려갔다 온 뒤 다음 갱신까지 옛 주소로 나간다.
+- **공유기 주소만 바뀌면**(대역은 그대로) 옛 주소를 내리기 전에 아래 차례로 예비 경로도 바꾼다. 그대로 두면 평소에는 DHCP가 준 새 주소를 쓰지만, 링크가 내려갔다 온 뒤 다음 갱신까지 옛 주소로 나간다. 그동안 `verify`가 두 주소가 다르다고 실패한다.
+  1. `sudo networkctl renew <인터페이스>`를 부르고, 위 `ip` 명령의 `proto dhcp` 줄이 새 주소인지 본다. 이 줄이 없으면(예비 경로만 남은 때) 3번이 멈추므로 돌아올 때까지 넘어가지 않는다.
+  2. `host/clusters/<이름>.env`의 `NODE_GATEWAY`를 새 주소로 고쳐 커밋한다.
+  3. `sudo host/install.sh --cluster <이름> --keep-ip`
+  4. `proto dhcp` 줄과 `proto static` 줄의 주소가 같은지 보고 옛 주소를 내린다.
 - **공유기를 바꾸거나 공유기의 대역이 바뀌면** 무선망 이름이 같을 때 옛 IP가 임대가 끝날 때까지 남고 바깥과 끊긴다. `renew`로는 풀리지 않는다. 콘솔에서 `sudo networkctl reconfigure <인터페이스>`를 부른다. 노드 IP가 지워졌다 새로 오므로 원격 세션에서 하지 않는다. k3s의 node-ip는 설치 때 값 그대로라, 새 공유기의 DHCP 예약도 `NODE_IP`로 맞춘다.
 
-**끄기.** 첫 조건이 거짓이면 아무것도 하지 않는다. `.network` 원본이 없거나 비었을 때 다시 읽히면 networkd가 링크를 놓고 노드 IP를 지우기 때문이다. 끈 호스트는 `verify`가 실패한다.
+**끄기.** 아래 명령은 앞의 두 조건 가운데 하나라도 거짓이면 출력 없이 종료 코드 1로 끝나고 아무것도 하지 않는다. 끈 호스트는 `verify`가 실패한다.
+
+- **`.network` 원본이 없거나 비었다.** 이때 다시 읽히면 networkd가 링크를 놓고 노드 IP를 지운다.
+- **DHCP가 준 기본 경로가 없다**(`ip -4 route show default dev <인터페이스>`에 `proto dhcp` 줄이 없다). 이때 끄면 하나 남은 예비 경로가 사라져 바깥과 끊긴다. `sudo networkctl renew <인터페이스>`를 부르고 그 줄이 돌아온 뒤 다시 친다. 돌아오지 않으면 공유기가 DHCP에 답하지 않는 것이므로 켠 채로 둔다.
 
 ```bash
-[ -s /run/systemd/network/10-netplan-<인터페이스>.network ] && sudo rm -f /etc/systemd/network/10-netplan-<인터페이스>.network.d/20-homelab-keep-ip.conf && sudo networkctl reload
+[ -s /run/systemd/network/10-netplan-<인터페이스>.network ] && ip -4 route show default dev <인터페이스> proto dhcp | grep -q . && sudo rm -f /etc/systemd/network/10-netplan-<인터페이스>.network.d/20-homelab-keep-ip.conf && sudo networkctl reload
 ```
-
-**공유기가 DHCP에 답하지 않는 동안에는 끄지 않는다.** 예비 경로만 남아 있던 때면(`ip -4 route show default`에 `proto dhcp` 줄이 없다) 끄는 순간 기본 경로가 사라지고, DHCP가 답할 때까지 바깥과 끊긴다. 노드 IP는 임대가 남아 있는 동안 그대로다.
 
 ## 2. Argo CD 설치와 root
 

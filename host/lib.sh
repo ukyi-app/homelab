@@ -499,28 +499,38 @@ keep_ip_render() {
   printf '%s\n' "${text//@NODE_GATEWAY@/"$NODE_GATEWAY"}"
 }
 
-# 끄는 명령. .network 원본이 없거나 비었을 때 reload하면 networkd가 링크를 놓고 노드 IP를 지우므로 그때는 아무것도 하지 않는다.
+# 예비 기본 경로의 metric.
+keep_ip_metric() { sed -n 's/^Metric=//p' "$HOST_DIR/keep-ip/20-homelab-keep-ip.conf"; }
+
+# 끄는 명령. 두 경우에는 아무것도 하지 않는다. .network 원본이 없거나 비었을 때 reload하면 networkd가 링크를 놓고 노드 IP를 지운다.
+# DHCP가 준 기본 경로가 없을 때 끄면 하나 남은 예비 경로가 지워지고, DHCP가 답할 때까지 바깥과 끊긴다.
 # docs/runbooks-public/bootstrap.md에도 같은 명령이 있다(tools/host-keep-ip.test.sh가 대조).
 keep_ip_off_command() {
-  printf '[ -s /run/systemd/network/10-netplan-%s.network ] && sudo rm -f %s && sudo networkctl reload\n' "$NODE_IFACE" "$(keep_ip_dropin)"
+  printf '[ -s /run/systemd/network/10-netplan-%s.network ] && ip -4 route show default dev %s proto dhcp | grep -q . && sudo rm -f %s && sudo networkctl reload\n' \
+    "$NODE_IFACE" "$NODE_IFACE" "$(keep_ip_dropin)"
 }
 
-# NODE_IFACE에 우리 drop-in만 실렸고 예비 기본 경로가 있는지 본다(install.sh 마지막 확인, verify.sh). 문제를 한 줄씩 내고 빈 출력이 통과다.
+# NODE_IFACE에 우리 drop-in만 실렸고 예비 기본 경로가 있으며 DHCP가 준 게이트웨이와 같은지 본다(install.sh 마지막 확인, verify.sh).
+# 문제를 한 줄씩 내고 빈 출력이 통과다. DHCP가 준 경로가 없는 것은 문제가 아니다. 링크가 내려갔다 오면 다음 갱신까지 없다.
 # networkd는 IgnoreCarrierLoss의 지금 값을 밖으로 보여 주지 않는다. 다른 drop-in이 끼면 그 값을 덮을 수 있어 목록이 정확히 같아야 한다.
 keep_ip_problems() {
-  local loaded want metric routes
+  local loaded want metric routes gateway
   want="$(network_dropin_targets)"$'\n'"$(keep_ip_dropin)"
   if ! loaded="$(loaded_dropins)"; then
     printf '%s의 링크 상태 파일에서 drop-in 목록을 읽지 못했다\n' "$NODE_IFACE"
   elif [ "$loaded" != "$want" ]; then
     printf '%s에 실린 drop-in이 기대와 다르다: %s (기대: %s)\n' "$NODE_IFACE" "${loaded//$'\n'/ }" "${want//$'\n'/ }"
   fi
-  metric="$(sed -n 's/^Metric=//p' "$HOST_DIR/keep-ip/20-homelab-keep-ip.conf")"
+  metric="$(keep_ip_metric)"
   if ! routes="$(ip -4 route show default dev "$NODE_IFACE")"; then
     printf '%s의 기본 경로를 읽지 못했다\n' "$NODE_IFACE"
-  elif ! grep -qE "^default via ${NODE_GATEWAY//./\\.} (.* )?metric ${metric}( |$)" <<<"$routes"; then
-    printf '%s에 예비 기본 경로(via %s metric %s)가 없다\n' "$NODE_IFACE" "$NODE_GATEWAY" "$metric"
+    return
   fi
+  grep -qE "^default via ${NODE_GATEWAY//./\\.} proto static (.* )?metric ${metric}( |$)" <<<"$routes" \
+    || printf '%s에 예비 기본 경로(via %s metric %s)가 없다\n' "$NODE_IFACE" "$NODE_GATEWAY" "$metric"
+  gateway="$(awk '/ proto dhcp / { print $3 }' <<<"$routes")"
+  [ -z "$gateway" ] || [ "$gateway" = "$NODE_GATEWAY" ] \
+    || printf '%s에 DHCP가 준 게이트웨이(%s)가 NODE_GATEWAY(%s)와 다르다. docs/runbooks-public/bootstrap.md 1.2절\n' "$NODE_IFACE" "${gateway//$'\n'/ }" "$NODE_GATEWAY"
 }
 
 # ------------------------------------------------------------------ 삭제 원장 SSD
