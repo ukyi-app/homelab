@@ -140,6 +140,8 @@ const retryWait = (i: number): number => 1000 * 2 ** i;
 // 자물쇠는 시도마다 다시 쥔다. 쥔 채 기다리면 그동안 다른 단계도 받지 못한다.
 // 상한(FETCH_LIMIT, 초)은 자물쇠 안쪽의 git에만 건다. 밖에 걸면 다른 단계를 기다린 시간까지 센다. Bun.spawnSync의 timeout은 직접 띄운 flock만 끝내
 // 매달린 git이 자물쇠를 계속 쥔다. timeout 명령은 git이 띄운 전송 프로세스까지 끝낸다. 이 명령이 없는 기계에서는 상한 없이 받는다.
+// 받은 객체는 몇 개든 팩 하나로 둔다(fetch.unpackLimit=1). 적게 받으면 git은 낱개로 푸는데, 커밋을 그 파일보다 먼저 쓴다. want는 자물쇠 밖에서 보므로
+// 푸는 도중이거나 풀다 끊긴 커밋이 다 받은 것으로 보이고, 읽는 쪽이 없는 파일에서 죽는다. 팩의 객체는 마지막에 놓이는 .idx로 한꺼번에 보인다.
 // want가 이미 있으면 받지 않는다. 있거나 받았으면 undefined, 끝내 받지 못했으면 그 까닭을 돌려준다.
 export type GitFetch = (root: string, want: string, ...args: string[]) => string | undefined;
 const FETCH_TRIES = 4;
@@ -162,7 +164,7 @@ export function gitFetcher({ exec = run, wait = Bun.sleepSync as (ms: number) =>
     const tries = failed.size > 0 ? 1 : FETCH_TRIES;
     let last: RunResult = { code: 0, stdout: "", stderr: "" };
     for (let i = 1; i <= tries; i++) {
-      last = exec([...lock, ...cap, "git", "fetch", ...args], { cwd: root });
+      last = exec([...lock, ...cap, "git", "-c", "fetch.unpackLimit=1", "fetch", ...args], { cwd: root });
       if (last.code !== 0 && i < tries) wait(retryWait(i));
       if (has()) return undefined;
     }
