@@ -191,7 +191,7 @@ check_resolv_conf() {
 # networkd drop-in은 설치만 하고 reconfigure하지 않으면 잠들어 있다. 그동안 링크는 DHCP DNS를
 # 받고 그 값이 전역 DNS=보다 우선한다. 파일 내용이 아니라 networkd가 링크에 적용한 상태를 본다.
 check_link_dns() {
-  local lf dns dropins p expected
+  local lf dns loaded p expected
   if ! lf="$(link_state_file)"; then
     FAILS=$((FAILS + 1))
     return
@@ -212,8 +212,11 @@ check_link_dns() {
   else
     bad "${NODE_IFACE} 링크가 DNS를 받고 있다(${dns}). 링크 DNS는 전역 DNS=보다 우선한다. sudo networkctl reconfigure ${NODE_IFACE}"
   fi
-  dropins="$(sed -n 's/^NETWORK_FILE_DROPINS=//p' "$lf")"
-  dropins="${dropins//\"/}"
+  # networkd가 위 확인 뒤에 상태 파일을 새로 쓸 수 있다.
+  if ! loaded="$(loaded_dropins)"; then
+    bad "${NODE_IFACE}의 링크 상태 파일에서 drop-in 목록을 읽지 못했다. networkctl status ${NODE_IFACE}"
+    return
+  fi
   expected="$(network_dropin_targets)"
   if [ -z "$expected" ]; then
     bad "host/etc/에 networkd drop-in이 없다"
@@ -221,10 +224,11 @@ check_link_dns() {
   fi
   # 지금 DNS가 비어 있어도 drop-in이 안 실렸으면 DHCP 갱신 때 다시 채워진다.
   while IFS= read -r p; do
-    case " ${dropins} " in
-      *" ${p} "*) ok "${NODE_IFACE}에 drop-in 로드됨: ${p}" ;;
-      *) bad "${NODE_IFACE}에 drop-in이 로드되지 않았다: ${p} (로드됨: ${dropins:-없음})" ;;
-    esac
+    if grep -qxF -- "$p" <<<"$loaded"; then
+      ok "${NODE_IFACE}에 drop-in 로드됨: ${p}"
+    else
+      bad "${NODE_IFACE}에 drop-in이 로드되지 않았다: ${p} (로드됨: ${loaded:-없음})"
+    fi
   done <<<"$expected"
 }
 
@@ -264,4 +268,5 @@ main() {
   log "preflight ${mode} 통과"
 }
 
-main "$@"
+# tools/host-keep-ip.test.sh가 check_link_dns를 쓰려고 source한다. 그때는 main을 돌리지 않는다.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi
