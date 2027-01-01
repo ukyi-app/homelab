@@ -66,7 +66,7 @@
 1. 실행 도구: Claude Code 대화형(B-01). 관리 설정으로 도구를 아래로만 좁힌다. 셸·파일 쓰기·웹 fetch·MCP 임의 서버는 없다. 확인된 사실과 함정은 `supervisor.md` §5.1이다(`--mcp-config`·`--strict-mcp-config`는 어느 하나라도 넣으면 시작 때 종료, 훅은 `onFailure: "block"`이 있어야 막음, 환경변수가 설정을 이길 수 있음). 고정 버전에서 실제 도구 목록을 확인하기 전에는 열 개뿐이라고 적지 않는다.
    - 현관: `request_reply`, `request_approval`, `request_publication`, `read_observation`
    - 감독: `start_worker`, `worker_status`, `worker_result`, `cancel_worker`
-   - 기억: `search_memory`(승인된 지식, 지도, 장애 색인. 30일 메모는 "검증 안 된 메모" 표시와 함께만, D-27), `propose_memory`(오래 남길 후보. PR로 묶여 관리자가 병합한다)
+   - 기억: `search_memory`(승인된 지식, 지도, 장애 색인. 30일 메모는 "검증 안 된 메모" 표시와 함께만, D-27), `learn`(관리자의 말에서 배운 문장. 하루 PR로 묶여 관리자가 병합한다, D-388. O19가 만들 예정)
    - 변경 제안은 대상 저장소를 본다. 올리브 자신의 저장소(`homelab-bot`, `olive`)면 패치 작업을 시작하지 않고 원인·근거·고칠 곳을 알리는 답만 만든다(D-25).
 2. 자기 설정을 고치지 못하게: `CLAUDE.md`·`AGENTS.md`·`.claude`·스킬·훅을 읽기 전용 배포본으로 두고, auto memory를 끈다(환경변수 override 포함).
 3. 깨우기: Discord 이벤트·작업 완료·의미 있는 상태 변화만 큐에 넣고 깨운다. "아직 일하니?" 같은 모델 heartbeat는 만들지 않는다.
