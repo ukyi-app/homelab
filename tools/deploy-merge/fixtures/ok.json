@@ -46,6 +46,7 @@
     "rules": [
       {
         "type": "pull_request",
+        "ruleset_id": 101,
         "parameters": {
           "required_approving_review_count": 1,
           "require_code_owner_review": true,
@@ -53,13 +54,16 @@
         }
       },
       {
-        "type": "non_fast_forward"
+        "type": "non_fast_forward",
+        "ruleset_id": 101
       },
       {
-        "type": "deletion"
+        "type": "deletion",
+        "ruleset_id": 101
       },
       {
         "type": "update",
+        "ruleset_id": 101,
         "parameters": {
           "update_allows_fetch_and_merge": false
         }
