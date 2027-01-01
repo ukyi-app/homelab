@@ -111,6 +111,7 @@ host/preflight.sh --cluster <이름> --before \
   && sudo host/install.sh --cluster <이름> --tls-monitor \
   && sudo host/install.sh --cluster <이름> --disk-monitor \
   && sudo host/install.sh --cluster <이름> --watchdog \
+  && sudo host/install.sh --cluster <이름> --keep-ip \
   && sudo host/install.sh --cluster <이름> --k3s \
   && sudo host/install.sh --cluster <이름> --bulk-ssd \
   && sudo host/install.sh --cluster <이름> --front-raw \
@@ -128,6 +129,7 @@ host/preflight.sh --cluster <이름> --before \
 - `--tls-monitor`: tailnet TLS 인증서 감시. `homelab-tls-monitor.timer`가 5분마다 `tailscale status`의 `tag:k8s` 기기에 붙어 인증서를 검증하고 결과를 `/var/lib/homelab-tls-monitor/tailnet_tls.prom`에 쓴다. node-exporter가 이 파일을 읽는다. 대상을 저장소에 적지 않아 tailnet Ingress가 늘어도 고칠 것이 없다. 전용 시스템 사용자 `homelab-tls-monitor`로 돈다. `TAILNET_JOIN=false`인 클러스터는 타이머 없이 끔 표시만 쓴다(그 클러스터의 `TailnetTLSMissing`이 조용하다). 멱등이고 k3s를 다시 시작하지 않아 이미 도는 클러스터에는 이것만 따로 실행한다.
 - `--disk-monitor`: 폴더 묶음 크기 수집. `homelab-disk-monitor.timer`가 6시간마다 루트 파일시스템을 정해 둔 묶음으로 나눠 재고 `/var/lib/homelab-disk-monitor/disk_usage.prom`에 쓴다. node-exporter가 이 파일을 읽는다. 묶음과 질의, 끄는 법은 [disk.md](disk.md) 1절이다. 전용 시스템 사용자 `homelab-disk-monitor`로 돌고 권한은 모든 파일을 읽는 것(`CAP_DAC_READ_SEARCH`) 하나다. **첫 측정이 끝날 때까지 기다린다.** 가장 낮은 우선순위로 재서 파일이 많으면 오래 걸리고, 상한은 50분이다. 아직 없는 폴더는 "없음"으로 적으므로 k3s 앞에 돌려도 된다. 멱등이고 k3s를 다시 시작하지 않아 이미 도는 클러스터에는 이것만 따로 실행한다. 이 단계를 아직 안 돈 클러스터는 `verify`가 실패한다.
 - `--watchdog`: 하드웨어 감시. `homelab-watchdog.service`가 부팅 때 ACPI WDAT 드라이버(`wdat_wdt`)를 올리고, `/etc/systemd/system.conf.d/10-homelab-watchdog.conf`가 PID1에 `RuntimeWatchdogSec=300s`를 건다. 호스트가 통째로 멈춰 PID1이 300초 동안 장치를 건드리지 못하면 보드가 재부팅한다. 300초는 커널 패닉 뒤 kdump가 끝날 시간이다. 장치는 kdump 커널에서도 계속 세고, 덤프는 2026-12-04 운영에서 58~108초 걸렸다. 설치 때는 같은 값을 D-Bus로 다시 걸어 재부팅 없이 켜고, 커널의 감시 장치가 `wdat_wdt`·켜짐·300초인지 본다. ACPI WDAT 표가 없거나 두 파일의 모듈 이름·초가 `host/lib.sh`와 다르면 아무것도 바꾸지 않고 멈춘다. `HW_WATCHDOG=false`인 클러스터(VM)는 건너뛴다. 멱등이고 k3s를 다시 시작하지 않아 이미 도는 클러스터에는 이것만 따로 실행한다. 끄는 명령은 설치 출력 끝에 있다.
+- `--keep-ip`: 연결이 끊겨도 노드 IP를 지우지 않는 networkd 설정(`IgnoreCarrierLoss=yes`)과, 사라진 기본 경로를 1분마다 보고 되살리는 `homelab-default-route@<인터페이스>.timer`. 설정 파일은 `--host-config`도 깔고 타이머는 이 모드만 깐다. 노드 IP나 `.network` 이름이 클러스터 값과 다르면 아무것도 바꾸지 않고 멈춘다. `networkctl reload`만 부르고, 그동안 노드 IP가 한 번이라도 사라졌거나 설정이 실리지 않았으면 실패로 끝난다. 멱등이고 k3s를 다시 시작하지 않아 이미 도는 클러스터에는 이것만 따로 실행한다. 지켜지는 것과 끄는 법은 1.2절이다. 이 단계를 아직 안 돈 클러스터는 `verify`가 실패한다.
 - `--k3s`: `host/versions.env`의 `INSTALL_K3S_VERSION` 고정 설치(채널 없음), `host/k3s-config.yaml`을 렌더해 `/etc/rancher/k3s/config.yaml`(0600)로 씀, `local-retain` StorageClass를 자동 배포 매니페스트로 둠, `/readyz` 뒤 노드에 podCIDR가 배정될 때까지 기다림(처음 설치 포함, 120초 상한. 2026-10-28 VM 첫 설치에서는 바로 돌린 verify가 "podCIDR 없음"으로 실패했다), kubeconfig를 `~/.kube/<KUBE_CONTEXT>.yaml`(0600)로 씀. 이미 깔린 k3s에 다시 돌려 config 값이 바뀌면 이전 config를 `/var/lib/homelab/backup/k3s-config.<시각>.yaml`(root 0600)에 두고 경로를 출력한다. 같은 버전에서 tls-san만 바뀌면 설치 스크립트 없이 config만 바꿔 재시작한다(1절 끝).
 - `verify`: 노드 Ready, k3s 버전, 라이브 node-args = 렌더한 config, serving cert SAN, `local-retain`, egress 유닛·규칙 파일·대역·커널 표, inotify 인스턴스 한도(설치된 sysctl 파일과 커널 값), 삭제 원장 SSD(라벨 장치 1개, fstab 줄, 마운트 원본·ext4·rw, 원장 디렉터리·파일 소유와 모드, 표식 형식), 샌드박스 프로필(containerd 판, `apparmor.service`, Ubuntu `bwrap` 프로필, 깔린 파일 소유·모드·해시, enforce 적재). 커널 표, 원장 파일, 샌드박스 프로필은 `sudo -n`으로 읽는다. 앞 단계의 sudo 자격이 남아 있으면 그대로 읽고, 없으면 실패 없이 **종료 코드 2(미검증)** 로 끝난다. 2는 통과가 아니다.
 - `--k3s`가 중간에 실패하면 `/etc/rancher/k3s`가 남아 `--before`가 막힌다. `--k3s`를 그대로 다시 실행하거나, `k3s-uninstall.sh`로 지우고 잔여 경로가 없는지 본 뒤 1부터 다시 한다.
@@ -377,6 +379,28 @@ sudo journalctl -u k3s -b --no-pager -g 'aborting sync|failed to create ipset ha
 - **고쳐졌는지:** 첫 명령에 `Starting network policy controller version` 줄이 새로 나오고, 10분 안에 경보가 풀린다.
 
 이 경보가 알리지 못하는 것이 둘 있다. 규칙을 맞추다 중간에 실패한 것도 횟수에 들어, 매번 실패하면 울지 않는다(둘째 명령에 `Aborting sync`가 되풀이된다). 그리고 바로 울지 않는다. 노드가 새로 켜진 뒤에는 10분, 돌다가 멈추면 25분 남짓이 지나야 운다.
+
+### 1.2 무선이 끊겼을 때(노드 IP와 기본 경로)
+
+`--keep-ip`를 깐 호스트는 연결이 끊겨도 노드 IP를 지우지 않는다. 파드에서 API 서버로 가는 길이 노드 IP를 지나므로, IP가 사라지면 리더 선출을 쓰는 운영자 파드들이 함께 다시 뜬다.
+
+- **지켜지는 것:** 끊긴 동안의 노드 IP와 노드 안의 길(파드 → API 서버). 링크 자체가 내려갔다 와서(무선 데몬 재시작) 기본 경로가 사라지면 타이머가 1분쯤 안에 `networkctl renew`로 되살린다.
+- **안 되는 것:** 끊긴 동안 바깥으로 나가는 통신. DHCP 임대가 끝날 때까지 끊겨 있으면 노드 IP도 지워진다.
+
+```bash
+networkctl status <인터페이스>                                   # 연결 상태, 주소, 실린 drop-in
+ip -4 route show default dev <인터페이스>                        # 빈 출력이면 기본 경로가 없다
+journalctl -u 'homelab-default-route@*' -n 20                    # 타이머가 되살린 기록. 되살릴 일이 없으면 비어 있다
+```
+
+- **기본 경로가 없고 타이머가 되살리지 못하면** `sudo networkctl renew <인터페이스>`를 부른다. 노드 IP는 그대로다.
+- **공유기를 바꾸거나 공유기의 대역이 바뀌면** 무선망 이름이 같을 때 옛 IP가 임대가 끝날 때까지 남고 바깥과 끊긴다. `renew`로는 풀리지 않는다. 콘솔에서 `sudo networkctl reconfigure <인터페이스>`를 부른다. 노드 IP가 지워졌다 새로 오므로 원격 세션에서 하지 않는다. k3s의 node-ip는 설치 때 값 그대로라, 새 공유기의 DHCP 예약도 `NODE_IP`로 맞춘다.
+
+**끄기.** 파일을 통째로 지우지 않는다. 같은 파일의 `UseDNS=false`가 함께 사라진다. Git에서도 빼지 않으면 다음 `--host-config`나 `--keep-ip`가 다시 깐다.
+
+```bash
+sudo sed -i '/^IgnoreCarrierLoss=/d' /etc/systemd/network/10-netplan-<인터페이스>.network.d/10-k3s-node.conf && sudo networkctl reload && sudo systemctl disable --now homelab-default-route@<인터페이스>.timer
+```
 
 ## 2. Argo CD 설치와 root
 

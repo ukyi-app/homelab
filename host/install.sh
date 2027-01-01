@@ -13,9 +13,10 @@
 #   sudo host/install.sh --cluster <이름> --tls-monitor  (tailnet TLS 인증서 감시 타이머. tailnet에 들지 않는 클러스터는 디렉터리만)
 #   sudo host/install.sh --cluster <이름> --disk-monitor (큰 폴더 묶음의 크기를 6시간마다 재는 타이머. 첫 측정이 끝날 때까지 기다린다)
 #   sudo host/install.sh --cluster <이름> --watchdog     (하드웨어 감시 장치를 PID1이 열게 한다. 감시 장치가 없는 클러스터는 건너뜀)
+#   sudo host/install.sh --cluster <이름> --keep-ip      (연결이 끊겨도 노드 IP를 지우지 않는 networkd 설정과 기본 경로를 되살리는 타이머)
 #
 # 순서가 계약이다: preflight --before -> install --host-config -> preflight --after
-#   -> install --egress -> install --sandbox-profiles -> install --task-state-volume -> install --tls-monitor -> install --disk-monitor -> install --watchdog -> install --k3s -> verify. sudo 단계를 한 파이프라인이나 다른 스크립트로 잇지 않는다.
+#   -> install --egress -> install --sandbox-profiles -> install --task-state-volume -> install --tls-monitor -> install --disk-monitor -> install --watchdog -> install --keep-ip -> install --k3s -> verify. sudo 단계를 한 파이프라인이나 다른 스크립트로 잇지 않는다.
 #   --task-state-volume을 --k3s보다 먼저 두는 까닭은 --sandbox-profiles와 같다. 이 볼륨을 쓰는 파드는 없으면 뜨지 않는다. 이미 도는 클러스터에는
 #   따로 실행해도 된다(k3s를 다시 시작하지 않는다). k3s-uninstall.sh는 /var/lib/taskstate를 지우지 않아 k3s를 다시 깔아도 볼륨이 남는다.
 #   --sandbox-profiles를 --k3s보다 먼저 두는 까닭: 이 프로필을 참조하는 파드는 프로필이 없으면 뜨지 않고, k3s가 서면 곧 Argo CD가
@@ -60,10 +61,14 @@ TLS_SAN_CHANGED=false
 TMPD=""
 TARGETS=""
 NET_DROPINS=""
+ADDR_MONITOR_PID=""
 KUBECONFIG_OUT=""
 
-usage() { die "사용: sudo host/install.sh --cluster <이름> --host-config|--egress|--k3s|--egress-off|--bulk-ssd|--front-raw|--sandbox-profiles|--task-state-volume|--tls-monitor|--disk-monitor|--watchdog"; }
-cleanup() { [ -z "$TMPD" ] || rm -rf "$TMPD"; }
+usage() { die "사용: sudo host/install.sh --cluster <이름> --host-config|--egress|--k3s|--egress-off|--bulk-ssd|--front-raw|--sandbox-profiles|--task-state-volume|--tls-monitor|--disk-monitor|--watchdog|--keep-ip"; }
+cleanup() {
+  [ -z "$ADDR_MONITOR_PID" ] || kill "$ADDR_MONITOR_PID" 2>/dev/null || true
+  [ -z "$TMPD" ] || rm -rf "$TMPD"
+}
 trap cleanup EXIT
 
 # ------------------------------------------------------------------------ --host-config
@@ -1311,6 +1316,70 @@ hw_watchdog() {
   echo "    다음: host/verify.sh --cluster ${CLUSTER} (sudo 없이)"
 }
 
+# ---------------------------------------------------------------------------- --keep-ip
+# 연결이 끊겨도 노드 IP를 지우지 않는 networkd 설정과, 링크가 내려갔다 온 뒤 사라진 기본 경로를 되살리는 타이머.
+# drop-in은 --host-config도 깐다. 이미 도는 클러스터에서 그 일곱 단계를 다시 돌리지 않고 이것만 하려는 모드다(k3s를 다시 시작하지 않는다).
+# networkctl reconfigure를 부르지 않는다. 노드 IP를 지웠다가 다시 받는다.
+
+keep_ip() {
+  local src dest mode files timer events problems="" off i=0
+
+  log "확인"
+  require_cmds networkctl systemctl install stat
+  check_network_target
+  files="$(keep_ip_files)"
+  timer="$(default_route_timer)"
+  off="끄기: $(keep_ip_off_command)"
+
+  log "[1/3] 파일"
+  # 같은 파일을 다시 쓰지 않는다. networkd는 내용이 같아도 inode나 시각이 바뀐 파일을 새 설정으로 보고 링크를 다시 구성한다.
+  while IFS=$'\t' read -r src dest mode; do
+    if cmp -s "$src" "$dest" && [ "$(stat -c '%u:%g 0%a' -- "$dest")" = "${KEEP_IP_FILE_OWNER} ${mode}" ]; then
+      echo "    그대로 ${dest}"
+    else
+      install -D -m "$mode" -o "${KEEP_IP_FILE_OWNER%:*}" -g "${KEEP_IP_FILE_OWNER#*:}" "$src" "$dest"
+      echo "    ${dest}"
+    fi
+  done <<<"$files"
+
+  log "[2/3] ${timer} 켜기"
+  systemctl daemon-reload
+  systemctl enable --now "$timer" || die "${timer}를 켜지 못했다. networkd는 아직 새 설정을 읽지 않았다. journalctl -u ${timer}"$'\n'"${off}"
+
+  log "[3/3] networkctl reload와 확인(${NODE_IFACE})"
+  # 사라졌다가 1초 안에 돌아온 것은 주소를 거듭 읽어서는 보이지 않는다. 커널의 주소 삭제 알림을 받아 둔다.
+  events="$TMPD/addr-events"
+  ip -o -4 monitor address dev "$NODE_IFACE" >"$events" &
+  ADDR_MONITOR_PID=$!
+  sleep 1
+  kill -0 "$ADDR_MONITOR_PID" 2>/dev/null || die "ip monitor가 바로 끝나 IP를 지켜볼 수 없다. networkctl reload를 부르지 않았다"$'\n'"${off}"
+  networkctl reload || problems+="networkctl reload가 실패했다. journalctl -u systemd-networkd"$'\n'
+  until [ -z "$(keep_ip_problems)" ] && net_settled; do
+    [ "$i" -lt "$NET_WAIT_MAX" ] || break
+    sleep 1
+    i=$((i + 1))
+  done
+  sleep "$KEEP_IP_WATCH"
+  kill -0 "$ADDR_MONITOR_PID" 2>/dev/null || problems+="ip monitor가 도중에 끝나 IP가 내내 있었는지 모른다"$'\n'
+  kill "$ADDR_MONITOR_PID" 2>/dev/null || true
+  wait "$ADDR_MONITOR_PID" 2>/dev/null || true
+  ADDR_MONITOR_PID=""
+
+  if ! grep -qxF -- "$NODE_IP" <<<"$(iface_ipv4s)"; then
+    problems+="${NODE_IP}가 ${NODE_IFACE}에서 사라져 돌아오지 않았다. networkctl status ${NODE_IFACE}와 공유기 DHCP 예약을 본다"$'\n'
+  elif awk -v addr=" inet ${NODE_IP}/" '$1 == "Deleted" && index($0, addr) { f = 1 } END { exit !f }' "$events"; then
+    problems+="reload하는 동안 ${NODE_IP}가 사라졌다가 돌아왔다. 파드의 API 연결이 끊겼을 수 있다"$'\n'
+  fi
+  net_settled || problems+="${NET_WAIT_MAX}초 안에 ${NODE_IFACE}가 configured로 돌아오지 않았다. networkctl status ${NODE_IFACE}"$'\n'
+  problems+="$(keep_ip_problems)"
+  [ -z "$problems" ] || die "노드 IP 지키기가 기대와 다르다. 깐 파일과 타이머는 그대로 있다:"$'\n'"${problems}"$'\n'"${off}"
+
+  log "노드 IP 지키기 켬"
+  echo "    ${NODE_IP}가 내내 있었고 ${NODE_IFACE}에 IgnoreCarrierLoss=yes가 실렸다"
+  echo "    ${off}"
+  echo "    다음: host/verify.sh --cluster ${CLUSTER} (sudo 없이)"
+}
+
 # ------------------------------------------------------------------------------ main
 
 main() {
@@ -1318,7 +1387,7 @@ main() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --cluster) [ "$#" -ge 2 ] || usage; cluster="$2"; shift 2 ;;
-      --host-config | --egress | --egress-off | --k3s | --bulk-ssd | --front-raw | --sandbox-profiles | --task-state-volume | --tls-monitor | --disk-monitor | --watchdog) [ -z "$mode" ] || usage; mode="$1"; shift ;;
+      --host-config | --egress | --egress-off | --k3s | --bulk-ssd | --front-raw | --sandbox-profiles | --task-state-volume | --tls-monitor | --disk-monitor | --watchdog | --keep-ip) [ -z "$mode" ] || usage; mode="$1"; shift ;;
       *) usage ;;
     esac
   done
@@ -1343,8 +1412,9 @@ main() {
     --tls-monitor) tls_monitor ;;
     --disk-monitor) disk_monitor ;;
     --watchdog) hw_watchdog ;;
+    --keep-ip) keep_ip ;;
   esac
 }
 
-# tools/host-*.test.sh가 check_install_time_keys·k3s_install·apply_services·bulk_ssd·front_raw·sandbox_profiles·task_state_volume·tls_monitor·disk_monitor·hw_watchdog를 쓰려고 source한다. 그때는 main을 돌리지 않는다.
+# tools/host-*.test.sh가 check_install_time_keys·k3s_install·apply_services·bulk_ssd·front_raw·sandbox_profiles·task_state_volume·tls_monitor·disk_monitor·hw_watchdog·keep_ip를 쓰려고 source한다. 그때는 main을 돌리지 않는다.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

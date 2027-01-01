@@ -11,7 +11,7 @@
 #               장치, 표식 역할·형식. FRONT_RAW_HOST_DIR가 빈 클러스터는 건너뜀), 샌드박스 프로필(containerd 판,
 #               호스트 조건, 깔린 파일 소유·모드·해시, AppArmor enforce 적재), 작업 레인 볼륨(유닛, 마운트 원본·ext4·rw·크기,
 #               이미지 크기·할당·UUID, data 소유·모드), 폴더 묶음 크기 수집(유닛·수집기 파일, 타이머, 마지막 실행과 결과), 하드웨어 감시(유닛·설정 파일, enabled, 장치 드라이버·켜짐·시간.
-#               HW_WATCHDOG=false인 클러스터는 건너뜀), kubeconfig 권한.
+#               HW_WATCHDOG=false인 클러스터는 건너뜀), 노드 IP 지키기(networkd drop-in의 값과 실림, 기본 경로 타이머), kubeconfig 권한.
 #   --identity  정체성만 본다. 파괴 명령(삭제, 복구, 제거) 앞에서 대상 클러스터를 확인할 때 쓴다.
 #
 # 종료 코드: 0 통과, 1 실패, 2 실패는 없지만 위 예외 가운데 못 읽은 것이 있어 미검증(sudo 자격이 없다).
@@ -410,6 +410,41 @@ check_hw_watchdog() {
   fi
 }
 
+# 노드 IP 지키기(install.sh --keep-ip). 링크 상태 파일과 drop-in은 누구나 읽어 sudo가 필요 없다.
+check_keep_ip() {
+  local files src dest timer service en act run p
+  files="$(keep_ip_files)"
+  while IFS=$'\t' read -r src dest _; do
+    if cmp -s "$src" "$dest"; then
+      ok "${dest}가 Git과 같다"
+    else
+      bad "${dest}가 없거나 ${src#"$HOST_DIR"/}와 다르다. sudo host/install.sh --cluster ${CLUSTER} --keep-ip"
+    fi
+  done <<<"$files"
+  p="$(keep_ip_problems)"
+  if [ -z "$p" ]; then
+    ok "${NODE_IFACE}에 IgnoreCarrierLoss=yes가 실려 있다"
+  else
+    bad "노드 IP 지키기:"$'\n'"${p}"
+  fi
+  timer="$(default_route_timer)"
+  service="$(default_route_service)"
+  en="$(systemctl is-enabled "$timer" 2>/dev/null || true)"
+  act="$(systemctl is-active "$timer" 2>/dev/null || true)"
+  if [ "$en" = enabled ] && [ "$act" = active ]; then
+    ok "${timer} enabled, active"
+  else
+    bad "${timer}가 enabled·active가 아니다(${en:-없음}, ${act:-없음})"
+  fi
+  # 실행이 실패해도 타이머는 active다.
+  run="$(systemctl is-failed "$service" 2>/dev/null || true)"
+  case "$run" in
+    failed) bad "${service}의 마지막 실행이 실패했다. journalctl -u ${service}" ;;
+    "") bad "${service}의 상태를 읽지 못했다" ;;
+    *) ok "${service}가 실패 상태가 아니다(${run})" ;;
+  esac
+}
+
 check_kubeconfig_mode() {
   local m
   if [ ! -f "$KUBECONFIG" ]; then
@@ -469,6 +504,7 @@ main() {
   check_tls_monitor
   check_disk_monitor
   check_hw_watchdog
+  check_keep_ip
   check_kubeconfig_mode
   finish
 }
@@ -597,5 +633,6 @@ finish() {
 # tools/host-sandbox-profiles.test.sh(check_sandbox_profiles),
 # tools/host-task-state.test.sh(check_task_state_volume), tools/host-tls-monitor.test.sh(check_tls_monitor),
 # tools/host-disk-monitor.test.sh(check_disk_monitor),
-# tools/host-watchdog.test.sh(check_hw_watchdog)가 source한다. 그때는 main을 돌리지 않는다.
+# tools/host-watchdog.test.sh(check_hw_watchdog),
+# tools/host-keep-ip.test.sh(check_keep_ip)가 source한다. 그때는 main을 돌리지 않는다.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

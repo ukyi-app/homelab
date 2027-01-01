@@ -594,6 +594,12 @@ const steps: Step[] = [
     run: () => tool("host-watchdog", ["bash", "tools/host-watchdog.test.sh"]),
   },
   {
+    name: "host keep ip",
+    // install.sh --keep-ip(networkd IgnoreCarrierLoss, 기본 경로 타이머)의 대상 대조 실패 때 변경 0, reload 동안 노드 IP 삭제 알림과 값이 실렸는지,
+    // 기본 경로를 되살리는 스크립트(renew.sh)의 경우 나누기, verify.sh 판정, 유닛·런북과 lib.sh의 짝을 가짜 명령과 임시 경로로 본다.
+    run: () => tool("host-keep-ip", ["bash", "tools/host-keep-ip.test.sh"]),
+  },
+  {
     name: "olive-o10m selftest",
     // O10 측정 도구(tools/olive-o10m, platform/olive-o10m/files)의 자체 시험. 클러스터·네트워크 없이 가짜 값으로 돈다.
     // python3는 러너·로컬의 것이다(host tls monitor 시험과 같다. .tool-versions에 없다). -B: 불러온 모듈의 바이트코드를

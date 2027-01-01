@@ -1,0 +1,39 @@
+# 사라진 IPv4 기본 경로를 되살린다(renew.sh). host/install.sh --keep-ip가 /etc/systemd/system/으로 복사한다.
+# 인스턴스 이름이 인터페이스다. %I는 이름 속 -를 /로 바꾸므로 %i를 쓴다.
+# 스크립트 경로는 host/lib.sh의 DEFAULT_ROUTE_LIB와 같다.
+[Unit]
+Description=renew DHCP on %i when its IPv4 default route is missing
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/homelab/default-route/renew.sh %i
+TimeoutStartSec=30
+# 1분마다 도는 시작·끝 줄(info)을 남기지 않는다. 스크립트가 낸 줄은 notice라 남고, 실패도 남는다.
+LogLevelMax=notice
+SyslogLevel=notice
+
+# root로 도는 까닭: networkd는 renew를 root나 자기 계정이 아니면 polkit에 묻고, 여기에는 답할 사람이 없다.
+# 경로를 바꾸는 것은 networkd라 이 유닛에는 권한(capability)이 하나도 필요 없다.
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+# PrivateNetwork는 넣지 않는다. 호스트의 링크와 경로가 보이지 않는다.
+# AF_UNIX는 D-Bus, AF_NETLINK는 링크·경로 읽기다.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
