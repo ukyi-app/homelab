@@ -409,8 +409,11 @@ ip -4 route show default dev <인터페이스>     # 평소에는 두 줄이다.
 
 ```bash
 sudo -v && [ -s /run/systemd/network/10-netplan-<인터페이스>.network ] && ip -4 route show default dev <인터페이스> proto dhcp | grep -q . && sudo rm -f /etc/systemd/network/10-netplan-<인터페이스>.network.d/20-homelab-keep-ip.conf && sudo networkctl reload
+```
 
-# tailnet에 든 호스트만. 5초 뒤에도 두 줄이 아니면(IPv4, IPv6) sudo systemctl restart tailscaled
+tailnet에 든 호스트는 **위 명령이 종료 코드 0으로 끝난 뒤에만** 이어서 본다. 꺼지지 않았을 때도 아래 두 줄은 나오므로, 이것으로 꺼졌는지를 가리지 않는다. 5초 뒤에도 두 줄(IPv4, IPv6)이 아니면 `sudo systemctl restart tailscaled`.
+
+```bash
 sleep 5; ip -4 rule show | grep 'lookup 52'; ip -6 rule show | grep 'lookup 52'
 ```
 

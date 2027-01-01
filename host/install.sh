@@ -1352,7 +1352,7 @@ keep_ip() {
   off="끄기 전에: DHCP로 받은 기본 경로가 없으면 아래 명령은 아무것도 하지 않는다. sudo networkctl renew ${NODE_IFACE} 뒤 그 경로가 돌아오면 다시 친다"
   off+=$'\n'"끄기: $(keep_ip_off_command)"
   if [ "$TAILNET_JOIN" = true ]; then
-    off+=$'\n'"끈 뒤에: ip -4 rule show | grep 'lookup 52' 가 비어 있으면 Tailscale의 규칙이 돌아오지 않은 것이다. sudo systemctl restart tailscaled. 그동안 tailnet 접속이 끊기므로 LAN이나 콘솔로 들어와 끈다"
+    off+=$'\n'"끈 뒤에: 5초 기다렸다가 ip -4 rule show와 ip -6 rule show에 lookup 52 줄이 하나씩 있는지 본다. 한쪽이라도 없으면 Tailscale의 규칙이 돌아오지 않은 것이다. sudo systemctl restart tailscaled. 그동안 tailnet 접속이 끊기므로 LAN이나 콘솔로 들어와 끈다"
   fi
 
   log "[1/2] networkd 설정 파일"

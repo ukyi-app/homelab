@@ -225,7 +225,7 @@ tree() { find "$1/root" -type f -printf '%P %m %i %T@\n' | LC_ALL=C sort; }
 OFF="sudo -v && [ -s /run/systemd/network/10-netplan-wlo1.network ] && ip -4 route show default dev wlo1 proto dhcp | grep -q . && sudo rm -f $DROPIN && sudo networkctl reload"
 D="$(new_case first)"
 run install "$D"
-expect "설치: 통과, reload만 한다" "$D" rc:0 "log:networkctl reload" "!log:reconfigure" "!log:renew" "out:노드 IP 지키기 켬" "out:끄기: $OFF" "out:sudo networkctl renew wlo1 뒤" "out:끈 뒤에: ip -4 rule show" "out:tailnet으로 접속해 있으면 잠깐 멈출 수 있다" "out:k3s가 없으면 --k3s"
+expect "설치: 통과, reload만 한다" "$D" rc:0 "log:networkctl reload" "!log:reconfigure" "!log:renew" "out:노드 IP 지키기 켬" "out:끄기: $OFF" "out:sudo networkctl renew wlo1 뒤" "out:끈 뒤에: 5초 기다렸다가 ip -4 rule show와 ip -6 rule show" "out:tailnet으로 접속해 있으면 잠깐 멈출 수 있다" "out:k3s가 없으면 --k3s"
 is "설치: 게이트웨이를 채운 값만 깐다" "$(grep -vE '^(#|$)' "$D/root$DROPIN" | paste -sd '|')" "[Network]|IgnoreCarrierLoss=yes|[Route]|Gateway=$GW|Metric=2048"
 is "설치: 깐 파일은 하나이고 DNS drop-in은 그대로다" "$(cd "$D/root" && find . -type f -printf '%P %m\n' | grep -v 10-k3s-node)|$(paste -sd ' ' "$D/root$DNS_DROPIN")" \
   "${DROPIN#/} 644|[DHCPv4] UseDNS=false"
