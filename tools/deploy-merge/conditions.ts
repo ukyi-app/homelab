@@ -31,7 +31,7 @@ export type Facts = {
   // 조건 9
   appRepo?: {
     visibility?: string;
-    rules?: { type: string; parameters?: Record<string, any> }[];
+    rules?: { type: string; ruleset_id?: number; parameters?: Record<string, any> }[];
     codeownersStatus?: number;
     codeownersErrors?: unknown[];
     // main의 CODEOWNERS 후보 조회 응답(CODEOWNERS_PATHS 순서). 적용 파일은 codeownersFile이 고른다.
@@ -142,16 +142,22 @@ export function evaluate(f: Facts): Verdict {
   // 9. 앱 저장소가 public이고 main에 app-main 규칙이 active, CODEOWNERS가 유효.
   const repo = f.appRepo ?? {};
   if (repo.visibility !== "public") fail(9, `앱 저장소가 public이 아니다(${repo.visibility ?? "읽지 못함"})`);
-  const rules = repo.rules ?? [];
-  const pull = rules.find((r) => r.type === "pull_request")?.parameters ?? {};
+  // 여러 ruleset의 규칙이 한 목록으로 오는데 지나가는 신원은 ruleset마다 다르다(writer-fence는 infra/github/locals.tf writer_fence_actors). 그래서
+  // pull_request를 낸 ruleset이 함께 낸 규칙만 센다. 응답에 이름이 없어, pull_request가 둘이면 어느 쪽이 app-main인지 모르므로 멈춘다.
+  const pulls = (repo.rules ?? []).filter((r) => r.type === "pull_request");
+  const id = pulls[0]?.ruleset_id;
+  if (pulls.length > 1) fail(9, `앱 main에 pull_request 규칙이 ${pulls.length}개라 어느 ruleset이 app-main인지 모른다`);
+  if (pulls.length > 0 && !Number.isInteger(id)) fail(9, "앱 main의 pull_request 규칙에 ruleset_id가 없다");
+  const rules = Number.isInteger(id) ? (repo.rules ?? []).filter((r) => r.ruleset_id === id) : [];
+  const pull = pulls[0]?.parameters ?? {};
   if (!(Number(pull.required_approving_review_count) >= 1 && pull.require_code_owner_review === true && pull.dismiss_stale_reviews_on_push === true)) {
     fail(9, "앱 main의 pull_request 규칙(승인 1, code owner 리뷰, 새 push 때 승인 무효화)이 active가 아니다");
   }
-  for (const t of ["non_fast_forward", "deletion"]) if (!rules.some((r) => r.type === t)) fail(9, `앱 main에 ${t} 규칙이 없다`);
+  for (const t of ["non_fast_forward", "deletion"]) if (!rules.some((r) => r.type === t)) fail(9, `앱 main의 app-main에 ${t} 규칙이 없다`);
   // 승인 요건만으로는 owner PR을 막지 못한다. 작성자가 유일한 code owner면 쓰기 권한 App(Codex Connector, Renovate)의 승인
   // 하나로 요건이 차고 그 App이 병합할 수 있다(U08 (나)). 실제 장치는 update(Restrict updates)다.
   const update = rules.find((r) => r.type === "update");
-  if (!update) fail(9, "앱 main에 update(Restrict updates) 규칙이 없다");
+  if (!update) fail(9, "앱 main의 app-main에 update(Restrict updates) 규칙이 없다");
   else if (update.parameters?.update_allows_fetch_and_merge === true) fail(9, "앱 main의 update 규칙이 fetch and merge를 허용한다");
   if (!(repo.codeownersStatus === 200 && Array.isArray(repo.codeownersErrors) && repo.codeownersErrors.length === 0)) {
     fail(9, `앱 main의 CODEOWNERS가 없거나 오류가 있다(codeowners/errors ${repo.codeownersStatus ?? "읽지 못함"})`);

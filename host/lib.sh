@@ -10,7 +10,7 @@ shopt -s inherit_errexit
 HOST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # host/etc/ 안에서 경로를 클러스터 값으로 바꾸는 유일한 자리표시(networkd drop-in 디렉터리).
 IFACE_TOKEN='@NODE_IFACE@'
-CLUSTER_KEYS="NODE_NAME NODE_IP NODE_IFACE LAN_OPEN_TCP TAILNET_JOIN HW_WATCHDOG KUBE_CONTEXT POD_CIDR SERVICE_CIDR"
+CLUSTER_KEYS="NODE_NAME NODE_IP NODE_IFACE NODE_GATEWAY LAN_OPEN_TCP TAILNET_JOIN HW_WATCHDOG KUBE_CONTEXT POD_CIDR SERVICE_CIDR"
 # 비워 둘 수 있는 클러스터 값. TAILNET_DEVICE_NAME이 비면 NODE_NAME을 쓴다.
 # BULK_SSD_LABEL·BULK_MOUNT는 둘 다 비우거나 둘 다 채운다. 비면 SSD 단계(install --bulk-ssd, verify)를 건너뛴다.
 # FRONT_RAW_HOST_DIR가 비면 현관 원문 폴더 단계(install --front-raw, verify)를 건너뛴다. 채우면 BULK_*도 채워야 한다(사본이 그 아래다).
@@ -136,6 +136,15 @@ EGRESS_UNIT="/etc/systemd/system/${EGRESS_UNIT_NAME}"
   WATCHDOG_FILE_OWNER=0:0
 }
 
+# 노드 IP 지키기(install.sh --keep-ip). KEEP_IP_ROOT(까는 경로 앞에 붙는다)와 소유는 tools/host-keep-ip.test.sh가 root 없이 돌리려고 바꾼다.
+# shellcheck disable=SC2034  # install.sh·verify.sh가 쓴다
+{
+  KEEP_IP_ROOT=""
+  KEEP_IP_FILE_OWNER=0:0
+  # reload가 답한 뒤에도 주소가 사라지지 않는지 더 지켜보는 시간(초).
+  KEEP_IP_WATCH=5
+}
+
 die() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 log() { printf '==> %s\n' "$*"; }
 
@@ -212,6 +221,7 @@ load_cluster() {
     || die "TAILNET_DEVICE_NAME이 DNS 라벨이 아니다(MagicDNS 전체 이름이 아니라 첫 라벨만 둔다): ${TAILNET_DEVICE_NAME}"
   [[ "$NODE_IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || die "NODE_IP가 IPv4가 아니다: ${NODE_IP}"
   [[ "$NODE_IFACE" =~ ^[A-Za-z0-9_.-]{1,15}$ ]] || die "NODE_IFACE 형식이 아니다: ${NODE_IFACE}"
+  [[ "$NODE_GATEWAY" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || die "NODE_GATEWAY가 IPv4가 아니다: ${NODE_GATEWAY}"
   [[ "$KUBE_CONTEXT" =~ ^[a-z0-9][-a-z0-9.]*$ ]] || die "KUBE_CONTEXT 형식이 아니다: ${KUBE_CONTEXT}"
   for key in POD_CIDR SERVICE_CIDR; do
     [[ "${!key}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$ ]] \
@@ -477,6 +487,51 @@ watchdog_problems() {
   [ "$v" = active ] || printf '감시 장치가 켜져 있지 않다(state: %s). PID1이 장치를 열지 않았다\n' "${v:-없음}"
   v="$(cat "${WATCHDOG_SYSFS}/timeout" 2>/dev/null || true)"
   [ "$v" = "$WATCHDOG_SEC" ] || printf '감시 장치 시간이 다르다: %s(기대 %s초)\n' "${v:-없음}" "$WATCHDOG_SEC"
+}
+
+# ---------------------------------------------------------------- 노드 IP 지키기
+
+keep_ip_dropin() { printf '/etc/systemd/network/10-netplan-%s.network.d/20-homelab-keep-ip.conf' "$NODE_IFACE"; }
+
+keep_ip_render() {
+  local text
+  text="$(cat "$HOST_DIR/keep-ip/20-homelab-keep-ip.conf")" || return 1
+  printf '%s\n' "${text//@NODE_GATEWAY@/"$NODE_GATEWAY"}"
+}
+
+# 예비 기본 경로의 metric.
+keep_ip_metric() { sed -n 's/^Metric=//p' "$HOST_DIR/keep-ip/20-homelab-keep-ip.conf"; }
+
+# 끄는 명령. 두 경우에는 아무것도 하지 않는다. .network 원본이 없거나 비었을 때 reload하면 networkd가 링크를 놓고 노드 IP를 지운다.
+# DHCP가 준 기본 경로가 없을 때 끄면 하나 남은 예비 경로가 지워지고, DHCP가 답할 때까지 바깥과 끊긴다.
+# 암호는 맨 앞에서 받는다. 확인한 뒤에 기다리면 그사이 DHCP 경로가 사라져도 지운다.
+# docs/runbooks-public/bootstrap.md에도 같은 명령이 있다(tools/host-keep-ip.test.sh가 대조).
+keep_ip_off_command() {
+  printf 'sudo -v && [ -s /run/systemd/network/10-netplan-%s.network ] && ip -4 route show default dev %s proto dhcp | grep -q . && sudo rm -f %s && sudo networkctl reload\n' \
+    "$NODE_IFACE" "$NODE_IFACE" "$(keep_ip_dropin)"
+}
+
+# NODE_IFACE에 우리 drop-in만 실렸고 예비 기본 경로가 있으며 DHCP가 준 게이트웨이와 같은지 본다(install.sh 마지막 확인, verify.sh).
+# 문제를 한 줄씩 내고 빈 출력이 통과다. DHCP가 준 경로가 없는 것은 문제가 아니다. 링크가 내려갔다 오면 다음 갱신까지 없다.
+# networkd는 IgnoreCarrierLoss의 지금 값을 밖으로 보여 주지 않는다. 다른 drop-in이 끼면 그 값을 덮을 수 있어 목록이 정확히 같아야 한다.
+keep_ip_problems() {
+  local loaded want metric routes gateway
+  want="$(network_dropin_targets)"$'\n'"$(keep_ip_dropin)"
+  if ! loaded="$(loaded_dropins)"; then
+    printf '%s의 링크 상태 파일에서 drop-in 목록을 읽지 못했다\n' "$NODE_IFACE"
+  elif [ "$loaded" != "$want" ]; then
+    printf '%s에 실린 drop-in이 기대와 다르다: %s (기대: %s)\n' "$NODE_IFACE" "${loaded//$'\n'/ }" "${want//$'\n'/ }"
+  fi
+  metric="$(keep_ip_metric)"
+  if ! routes="$(ip -4 route show default dev "$NODE_IFACE")"; then
+    printf '%s의 기본 경로를 읽지 못했다\n' "$NODE_IFACE"
+    return
+  fi
+  grep -qE "^default via ${NODE_GATEWAY//./\\.} proto static (.* )?metric ${metric}( |$)" <<<"$routes" \
+    || printf '%s에 예비 기본 경로(via %s metric %s)가 없다\n' "$NODE_IFACE" "$NODE_GATEWAY" "$metric"
+  gateway="$(awk '/ proto dhcp / { print $3 }' <<<"$routes")"
+  [ -z "$gateway" ] || [ "$gateway" = "$NODE_GATEWAY" ] \
+    || printf '%s에 DHCP가 준 게이트웨이(%s)가 NODE_GATEWAY(%s)와 다르다. docs/runbooks-public/bootstrap.md 1.2절\n' "$NODE_IFACE" "${gateway//$'\n'/ }" "$NODE_GATEWAY"
 }
 
 # ------------------------------------------------------------------ 삭제 원장 SSD
@@ -779,6 +834,17 @@ link_state_file() {
   idx="$(cat "/sys/class/net/${NODE_IFACE}/ifindex" 2>/dev/null)" \
     || die "인터페이스 ${NODE_IFACE}가 없다(host/clusters/${CLUSTER}.env의 NODE_IFACE)"
   printf '/run/systemd/netif/links/%s' "$idx"
+}
+
+# NODE_IFACE에 실린 networkd drop-in의 경로를 읽힌 차례로 한 줄에 하나씩 낸다. 실린 것이 없으면 빈 출력, 읽지 못했거나 키가 없으면 1이다.
+# networkd는 경로를 :로 잇고, 경로 속의 :와 \는 \x3a처럼 적는다.
+loaded_dropins() {
+  local lf line
+  lf="$(link_state_file)" || return 1
+  line="$(grep '^NETWORK_FILE_DROPINS=' "$lf" 2>/dev/null)" || return 1
+  line="${line#*=}"
+  line="${line//\"/}"
+  [ -z "$line" ] || printf '%b\n' "${line//:/$'\n'}"
 }
 
 # NODE_IFACE에 붙은 IPv4 주소 목록(접두 길이 없이).

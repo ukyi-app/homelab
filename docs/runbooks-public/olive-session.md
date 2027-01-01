@@ -84,7 +84,7 @@ EOF
 - 대상 표(감독 env `OLIVE_TARGETS`)에 세션 자리가 없을 때(`sessionTarget`이 false인 렌더): 감독이 등록표 적용에서 거절하고(`unknown_target`) **93**으로 끝난다(CrashLoopBackOff). `"active": false`인 줄도 대상 표와 대조하므로 같다.
 - 대상 표에 자리가 있어도 세션 파드가 떠 있지 않으면: 활성 세션 줄의 실행기는 감독의 필수 실행기라(D-197) 감독이 복원 2단계에서 접수를 닫은 채 돈다. 나중에 세션 실행기가 붙으면 감독이 **99**로 끝나 다시 뜬다(고장이 아니다).
 
-감독이 쓰는 나머지 Infisical(dev) 값(`/olive/supervisor`의 지시 서명 키와 등록표, `/bot-accounts/<supervisor.account.name>`의 가짜 토큰)은 세션과 상관없이 올리브를 켠 VM에 이미 있어야 한다(`platform/olive/templates/supervisor-externalsecrets.yaml` 머리 주석).
+감독이 쓰는 나머지 Infisical(dev) 값(`/olive/supervisor`의 지시 서명 키와 등록표, `/bot-accounts/<supervisor.account.name>`의 가짜 토큰과 발급 기록 `TOKEN_ISSUE`)은 세션과 상관없이 올리브를 켠 VM에 이미 있어야 한다(`platform/olive/templates/supervisor-externalsecrets.yaml` 머리 주석). 가짜 토큰을 손으로 넣으면 `TOKEN_ISSUE` 는 생기지 않는다. [olive-prod.md](olive-prod.md) 4절 2번의 발급 기록 블록에 `CLUSTER=vm` 을 적어 지어낸 시각을 넣는다.
 
 ## 2. 세운 뒤 읽기 전용으로 볼 것
 
