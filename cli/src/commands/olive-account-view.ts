@@ -24,6 +24,9 @@ export const ROLES: Record<OliveAccountSeat, { word: string; label: string }> = 
   pr_review: { word: "review", label: "PR 리뷰" },
   memory_curator: { word: "memory", label: "기억 정리" },
 };
+// 감독이 계정을 고르지 않는 역할. 배포 설정에 정한 계정을 쥔 중계로 돈다(platform/olive/values.yaml author.relay.account, reviewer.relay.account).
+// 조사도 중계로 돌지만 그 계정을 차례(같은 파일 accountOrders.isolated_reader)에 적으므로 후보로 온다.
+const BY_DEPLOY: readonly OliveAccountSeat[] = ["code_author", "pr_review"];
 const METHOD: Record<OliveAccountMethod, string> = { subscription: "구독", api_key: "API 크레딧" };
 const STATE: Record<Exclude<OliveAccountRow["state"], "none">, string> = {
   locked: "잠김(풀 때까지 쓰지 않음)",
@@ -134,7 +137,8 @@ export function listed(list: OliveAccounts, only: string | null): Outcome {
   const recordOnly = !(list.switching ?? list.seats.some((row) => row.switching));
   const touches = (row: OliveAccountSeatRow) => row.next?.account === only || row.pick?.account === only || accounts.some(({ waits }) => waits.some((wait) => wait.seat === row.seat));
   const seats = only === null ? list.seats : list.seats.filter(touches);
-  // 후보가 없는 역할은 이름만 한 줄로 모은다.
+  // 후보가 없는 역할은 이름만 한 줄로 모은다. 감독이 고르지 않는 역할은 계정이 없는 것이 아니라 따로 모은다.
+  // 그 역할이 켜져 있는지는 답에 없어 조건으로만 말한다.
   const unused = seats.filter((row) => row.idle === "no_candidate" && row.pick === null);
   const shown = seats.filter((row) => !unused.includes(row));
   const lines = accounts.flatMap((row) => [`${named(row)}: ${accountWords(row, list)}`, ...expiryLines(row, list.at)]);
@@ -148,7 +152,11 @@ export function listed(list: OliveAccounts, only: string | null): Outcome {
   const main = list.switching === null ? shown.find((row) => row.seat === "orchestrator" && row.switching && row.next !== null) : undefined;
   if (main !== undefined) lines.push(main.manual === "used" ? "  본체에 직접 고른 계정은 기한 안에 새 대화가 열릴 때 쓰인다" : "  본체는 쓰던 계정을 이어 쓰거나, 계정을 바꾼 지 얼마 안 되면 잠시 기다릴 수 있다");
   group(recordOnly ? "역할마다 고를 차례인 계정(계산한 값)" : RECORD_ONLY_ROLES, shown.filter((row) => !row.switching));
-  if (unused.length > 0) lines.push(`정해 둔 계정이 없는 역할: ${unused.map((row) => role(row.seat)).join(", ")}`);
+  const names = (rows: OliveAccountSeatRow[]) => rows.map((row) => role(row.seat)).join(", ");
+  const byDeploy = unused.filter((row) => BY_DEPLOY.includes(row.seat));
+  const none = unused.filter((row) => !byDeploy.includes(row));
+  if (byDeploy.length > 0) lines.push(`${names(byDeploy)}: 계정을 여기서 고르지 않고, 켜져 있으면 배포 설정에 정한 계정으로 돈다`);
+  if (none.length > 0) lines.push(`정해 둔 계정이 없는 역할: ${names(none)}`);
   if (recordOnly) lines.push(NOT_SWITCHING);
   // 계정은 이름으로, 상태는 방식(구독, API 크레딧)마다의 줄로 센다. 단위가 달라 상태 쪽에는 "방식"을 붙인다.
   const count = new Set(accounts.map((row) => row.account)).size;

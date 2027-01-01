@@ -35,3 +35,30 @@ variable "homelab_writer_app_id" {
     error_message = "homelab_writer_app_id가 0이다. App ukyi-writer를 만든 뒤 variables.tf의 default에 숫자로 적는다."
   }
 }
+
+variable "renovate_app_id" {
+  description = "호스팅형 Renovate App(Mend)의 ID(ruleset F bypass)"
+  type        = number
+  default     = 2740
+
+  validation {
+    condition     = var.renovate_app_id > 0
+    error_message = "renovate_app_id가 0이다. Renovate App의 ID를 variables.tf의 default에 숫자로 적는다."
+  }
+}
+
+# private_writer_repos(locals.tf) 가운데 ukyi-writer를 설치한 저장소. 이름을 더하면 그 저장소에 bot-branches가 생기고 writer-fence가
+# bot/을 비운다. 설치가 먼저다: bot-branches의 통과 신원이 설치되지 않은 App이면 GitHub이 ruleset 만들기를 422로 거절하는 것으로 보인다.
+# locals가 아니라 변수인 이유: 시험이 열기 전과 연 뒤의 모습을 모두 그린다. 값은 여기 default에만 적는다(래퍼가 TF_VAR_*와 tfvars를 막는다).
+variable "private_writer_installed" {
+  description = "ukyi-writer를 설치해 bot/을 연 private 저장소"
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  # 공개 저장소의 이름을 받으면 지식 저장소는 닫힌 채 그 저장소의 bot/이 쓰기 App에 열린다.
+  validation {
+    condition     = length(setsubtract(var.private_writer_installed, local.private_writer_repos)) == 0
+    error_message = "private_writer_installed에 private_writer_repos(locals.tf) 밖의 이름이 있다. 오타이거나 이 목록으로 열 수 없는 저장소다."
+  }
+}
