@@ -386,6 +386,7 @@ sudo journalctl -u k3s -b --no-pager -g 'aborting sync|failed to create ipset ha
 
 - **지켜지는 것:** 끊긴 동안의 노드 IP와 노드 안의 길(파드 → API 서버). 링크 자체가 내려갔다 오면(무선 데몬 재시작) DHCP가 준 기본 경로는 다음 갱신까지 없지만, networkd가 예비 경로(`NODE_GATEWAY`, metric 2048)를 바로 다시 넣어 바깥으로 나간다. 공유기가 DHCP에 답하지 않아도 된다.
 - **안 되는 것:** 끊긴 동안 바깥으로 나가는 통신. DHCP 임대가 끝날 때까지 끊겨 있으면 노드 IP도 지워진다.
+- **드물게 못 막는 것(무선):** 다시 붙을 때 networkd가 늦게 돌아 연결 신호와 carrier 신호를 한꺼번에 처리하면, 다른 무선망으로 바뀐 줄 알고 링크를 처음부터 다시 구성한다. 이 설정이 없을 때처럼 노드 IP가 사라졌다가 돌아온다. `journalctl -u systemd-networkd`에 `Reconfiguring with` 줄이 남는다.
 
 ```bash
 networkctl status <인터페이스>                # 연결 상태, 주소, 실린 drop-in
