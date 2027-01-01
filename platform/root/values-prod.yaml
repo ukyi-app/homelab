@@ -312,8 +312,8 @@ cluster:
     frontApproval: false
     frontPullLookup: false
     frontReview: false
-    frontKnowledgeLookup: false
-    frontKnowledgeRepositoryId: ""
+    frontKnowledgeLookup: true
+    frontKnowledgeRepositoryId: 1520208098
     frontRemember: false
     frontDoorSigningPublicKeyPem: |
       -----BEGIN PUBLIC KEY-----
@@ -350,8 +350,8 @@ cluster:
     memoSearch: true
     memoBodyTools: true
     memoRecallBodyTools: true
-    knowledgeSearch: false
-    knowledgeBodyTools: false
+    knowledgeSearch: true
+    knowledgeBodyTools: true
     rememberBodyTools: false
     forgetBodyTools: false
     replyStartSend: true
