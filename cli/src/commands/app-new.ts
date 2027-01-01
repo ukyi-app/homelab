@@ -1,9 +1,9 @@
-// homelab app new <app>: 템플릿으로 public 앱 저장소를 만들고 main에 app-main을 건다(설계 C.7, D-29, 런북 github.md 2절 "새 앱").
+// homelab app new <app>: 템플릿으로 public 앱 저장소를 만들고 ruleset(APP_RULESETS)을 건다(설계 C.7, D-29, 런북 github.md 2절 "새 앱").
 //
 // 단계 목록은 main의 infra/github/app-repos.json에 앱이 있는지로 정한다.
 // - 없으면: 템플릿 app-main 확인 → 같은 이름 저장소 없음 확인 → 목록 PR. 병합 전에 저장소를 만들면 목록 밖 public
 //   저장소가 생겨 guard 8이 모든 github plan을 멈추므로, 이때는 생성 단계를 아예 만들지 않는다.
-// - 있으면: 템플릿 app-main 확인 → 저장소 생성 → 보안 설정 셋 → app-main(래퍼 plan이 app_main["<app>"] 생성뿐일 때만 래퍼 apply).
+// - 있으면: 템플릿 app-main 확인 → 저장소 생성 → 보안 설정 셋 → ruleset(래퍼 plan이 이 앱의 APP_RULESETS 생성뿐일 때만 래퍼 apply).
 // 템플릿 확인을 먼저 두는 이유: 검토 안 된 템플릿 내용이 새 앱 main에 그대로 들어간다(설계 C.7).
 import { defineCommand, type Observation, type PlanChanges, type ReadCtx, type Step } from "../core/command";
 import { APP_NAME } from "../core/names";
@@ -13,6 +13,9 @@ import { UsageError } from "../core/result";
 const OWNER = "ukyi-app";
 const TEMPLATE = "homelab-app-template";
 const LIST = "infra/github/app-repos.json";
+// infra/github가 앱 저장소마다 거는 ruleset: Terraform 자원 이름 → GitHub의 ruleset 이름. 여기서 빠지면 새 앱의 plan이 "다른 변경"으로
+// 멈추고, 여기에만 있으면 app new가 끝나지 않는다. infra/github의 for_each가 바뀌면 함께 바꾼다(시험 "APP_RULESETS는 HCL과 같다").
+export const APP_RULESETS = { app_main: "app-main", writer_fence: "writer-fence" } as const;
 
 function getJson(ctx: ReadCtx, path: string, what: string): any {
   const r = ctx.gh.get(path);
@@ -39,25 +42,26 @@ export function addApp(text: string | null, app: string): string {
   return `${JSON.stringify([...list].sort(), null, 2)}\n`;
 }
 
-// 래퍼 plan JSON 판정(AC-6). 관리 자원 변경이 app_main["<app>"] 생성 하나뿐이어야 한다.
-// 함정: 새 app_main에 의존하는 guard 3·4(rulesets_app·bypass_app)는 plan에서 미뤄진 읽기(mode data, actions ["read"])로
+// 래퍼 plan JSON 판정(AC-6). 관리 자원 변경이 이 앱의 APP_RULESETS 생성뿐이어야 한다. 앞 apply가 도중에 실패해 하나만 남은 경우도 받는다.
+// 함정: 새 ruleset에 의존하는 guard 3·4(rulesets_app·bypass_app 등)는 plan에서 미뤄진 읽기(mode data, actions ["read"])로
 // 나온다(U35). 이것까지 "다른 변경"으로 세면 정상인 경우가 늘 멈춘다. 미뤄진 guard는 래퍼 apply 끝의 verify가 본다.
 // 래퍼 코드는 어댑터 계약(changes는 0·2일 때만 있다)으로 본다. 종료 코드 필드는 github 하위 명령만 다룬다(정적 시험).
 // 래퍼는 plain no-op을 빼므로 남은 no-op은 import 또는 주소 이동이고, root output 변경은 주소 output.<이름>으로 온다.
 // 주소 이동(moved)은 data read 예외보다 먼저 센다. 미뤄진 읽기와 이동이 한 항목에 겹치면 동작은 ["read"]뿐이다.
 export function judgePlan(app: string, pc: PlanChanges): Observation {
-  const want = `github_repository_ruleset.app_main["${app}"]`;
+  const wants = Object.keys(APP_RULESETS).map((r) => `github_repository_ruleset.${r}["${app}"]`);
+  const want = wants.join(", ");
   if (pc.changes === null) throw new Error("래퍼 plan이 0·2가 아닌 코드로 끝났다(guard 실패·오류). guard 번호는 homelab github plan으로 본다");
   const changes = pc.changes.filter((c) => c.moved || !(c.mode === "data" && c.actions.length === 1 && c.actions[0] === "read"));
-  const isWant = (c: (typeof changes)[number]) => c.address === want && c.mode === "managed" && c.actions.length === 1 && c.actions[0] === "create" && !c.importing && !c.moved;
+  const isWant = (c: (typeof changes)[number]) => wants.includes(c.address) && c.mode === "managed" && c.actions.length === 1 && c.actions[0] === "create" && !c.importing && !c.moved;
   const kindOf = (c: (typeof changes)[number]) => [c.moved ? "주소 이동" : "", c.importing ? "import" : "", c.actions.join("/")].filter((x) => x && x !== "no-op").join(", ") || "no-op";
   const other = changes.filter((c) => !isWant(c));
   if (other.length > 0) {
     const list = other.slice(0, 10).map((c) => `${c.address}(${kindOf(c)})`);
     throw new Error(`plan에 ${want} 생성 말고 변경이 있다: ${list.join(", ")}${other.length > 10 ? ` 외 ${other.length - 10}개` : ""}. homelab github plan으로 보고, 다른 변경을 먼저 apply하거나 되돌린 뒤 다시 실행한다`);
   }
-  if (changes.length !== 1) throw new Error(`래퍼 plan에 ${want} 생성이 없다(GitHub에는 app-main이 안 보인다). homelab github plan으로 본다`);
-  return { state: "missing", action: "create", detail: `plan: ${want} 생성만 (main ${(pc.sha ?? "").slice(0, 12)})` };
+  if (changes.length === 0) throw new Error(`래퍼 plan에 ${want} 생성이 없다(GitHub에는 다 보이지 않는다). homelab github plan으로 본다`);
+  return { state: "missing", action: "create", detail: `plan: ${changes.map((c) => c.address).join(", ")} 생성만 (main ${(pc.sha ?? "").slice(0, 12)})` };
 }
 
 type RepoView = { exists: false } | { exists: true; json: any };
@@ -135,7 +139,7 @@ function listPrStep(app: string): Step {
     body: [
       `\`homelab app new ${app}\`이 연 PR이다. \`${LIST}\`에 \`${app}\`을 더한다.`,
       "",
-      `병합 뒤 \`homelab app new ${app} --apply\`를 다시 실행하면 템플릿으로 public 저장소를 만들고 보안 설정을 켠 뒤 \`homelab github apply\`로 \`app-main\`을 건다(설계 C.7).`,
+      `병합 뒤 \`homelab app new ${app} --apply\`를 다시 실행하면 템플릿으로 public 저장소를 만들고 보안 설정을 켠 뒤 \`homelab github apply\`로 \`app-main\`과 \`writer-fence\`를 건다(설계 C.7).`,
       "병합부터 저장소 하드닝까지는 `homelab github plan`·`verify`가 guard 2·8로 exit 1인 것이 정상이다(docs/runbooks-public/github.md 2절).",
       "이 PR의 필수 `ci`는 mock 시험이라 실제 org를 읽지 않고, 통과해야 병합한다. guard 8로 실패하면 저장소가 없어서가 아니라 시험 문제다.",
     ].join("\n"),
@@ -215,18 +219,21 @@ function forkStep(app: string): Step {
 function appMainStep(app: string): Step {
   return {
     id: "app-main",
-    target: `${OWNER}/${app} main의 app-main`,
+    target: `${OWNER}/${app}의 ${Object.values(APP_RULESETS).join("·")}`,
     async read(ctx) {
       const v = repoView(ctx, app);
       if (!v.exists) return { state: "missing", action: "create", detail: "저장소·보안 설정 뒤 래퍼 plan으로 판정" };
       // 이미 걸렸으면 래퍼를 부르지 않는다(재실행과 apply 뒤 확인이 가볍고, 래퍼가 묻는 값도 없다).
       const rulesets = getJson(ctx, `repos/${OWNER}/${app}/rulesets?includes_parents=false&per_page=100`, "앱 ruleset 목록");
-      const hits = Array.isArray(rulesets) ? rulesets.filter((r: any) => r?.name === "app-main") : [];
+      const hits = Object.values(APP_RULESETS).map((name) => (Array.isArray(rulesets) ? rulesets.filter((r: any) => r?.name === name) : []));
       // 이름과 active만으로는 main을 지키는지 모른다(대상 브랜치를 바꾸거나 main을 뺄 수 있다). 브랜치에 적용된 규칙으로 본다.
       // 걸려 있지 않으면 완료로 보지 않고 래퍼 plan으로 넘긴다(드리프트면 생성이 아닌 변경이라 판정이 멈춘다).
-      if (hits.length === 1 && hits[0].enforcement === "active") {
+      if (hits.every((h) => h.length === 1 && h[0].enforcement === "active")) {
         const rules = getJson(ctx, `repos/${OWNER}/${app}/rules/branches/main`, "앱 main 규칙");
-        if (Array.isArray(rules) && rules.some((x: any) => x?.ruleset_id === hits[0].id)) return { state: "same", action: "none", detail: `app-main active, main에 걸림 (ruleset ${hits[0].id})` };
+        const ids = hits.map((h) => h[0].id);
+        if (Array.isArray(rules) && ids.every((id) => rules.some((x: any) => x?.ruleset_id === id))) {
+          return { state: "same", action: "none", detail: `${Object.values(APP_RULESETS).join("·")} active, main에 걸림 (ruleset ${ids.join(", ")})` };
+        }
       }
       // 하드닝 전에는 guard 2가 plan을 멈춘다. 래퍼를 돌리지 않고 앞 단계를 기다린다.
       if (settingsOff(v.json).length > 0 || !vulnReportingOn(ctx, app) || forkPolicy(ctx, app) !== "all_external_contributors") {

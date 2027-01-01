@@ -16,7 +16,7 @@ import { beforeCleanup, beforeSignalExit, openLockFile, removeTempDir, tempDir }
 import { Screen } from "./token-screen";
 
 const KEY = "CLAUDE_CODE_OAUTH_TOKEN";
-// 발급의 기록. 비밀이 아니고 토큰과 같은 폴더에 둔다. 클러스터로는 가지 않는다: 올리브의 ExternalSecret은 토큰 키 하나만 옮긴다
+// 발급의 기록. 비밀이 아니고 토큰과 같은 폴더에 둔다. 올리브의 감독이 토큰과 같은 Secret으로 받아 만료가 가까운지 센다. 모델 중계로는 가지 않는다
 // (platform/olive/templates/supervisor-externalsecrets.yaml, model-relays.yaml의 remoteRef.key. 시험 olive-token-add가 본다).
 const NOTE = "TOKEN_ISSUE";
 
