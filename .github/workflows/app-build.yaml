@@ -14,6 +14,10 @@
 # 다른 job에서 한 번 더 부르며 image-suffix·file·context·test-target을 주고 deploy-pr: false로 둔다.
 # 그 이미지는 ghcr.io/ukyi-app/<앱><접미사>로 올라가고 attestation까지 받지만 배포 PR은 없다.
 # - 접미사를 붙인 이름이 다른 앱 저장소 이름과 같으면 두 저장소가 같은 패키지에 쓴다. 그 이름의 저장소가 없는 접미사만 쓴다.
+# source-date-epoch는 새로 만든 층의 파일 시각 상한이다. "0"처럼 그 시각들보다 이른 상수를 주면 내용이 같은 층이 판을 넘어
+# 같은 digest가 되어 노드가 그 층을 다시 받지 않는다.
+# - 노드의 푼 사본은 아래 층까지 모두 같아야 다시 쓰인다. 자주 바뀌는 층은 Dockerfile의 뒤쪽에 둔다.
+# - 이미지 안 파일을 웹으로 내주는 앱은 쓰지 않는다. 파일 시각으로 Last-Modified를 만드는 서버는 배포 뒤에도 304로 답할 수 있다.
 name: app-build
 
 on:
@@ -39,6 +43,10 @@ on:
         description: homelab 배포 PR까지 갈지. false면 push와 attestation까지만 한다
         type: boolean
         default: true
+      source-date-epoch:
+        description: 층 안 파일 시각의 상한(초). "0"처럼 파일 시각보다 이른 상수를 따옴표로 준다. 비우면 고치지 않는다. 커밋 시각을 주면 판마다 층이 달라진다
+        type: string
+        default: ""
     outputs:
       image:
         description: 올린 이미지 이름(태그·digest 없이). 기본 브랜치 push 실행에서만 값이 있다
@@ -74,6 +82,7 @@ jobs:
           BUILD_CONTEXT: ${{ inputs.context }}
           TEST_TARGET: ${{ inputs.test-target }}
           DEPLOY_PR: ${{ inputs.deploy-pr }}
+          FILE_EPOCH: ${{ inputs.source-date-epoch }}
         run: |
           set -euo pipefail
           # 저장소 안 상대 경로만 받는다: 절대 경로, '-'로 시작(옵션으로 읽힘), '..' 조각, 허용 밖 글자를 거절한다.
@@ -87,6 +96,7 @@ jobs:
           [[ -z $BUILD_FILE ]] || repo_path file "$BUILD_FILE"
           repo_path context "$BUILD_CONTEXT"
           [[ $TEST_TARGET =~ ^([A-Za-z0-9][A-Za-z0-9_.-]*)?$ ]] || { echo "::error::test-target이 단계 이름이 아니다: $TEST_TARGET"; exit 1; }
+          [[ $FILE_EPOCH =~ ^(0|[1-9][0-9]{0,9})?$ ]] || { echo "::error::source-date-epoch는 비우거나 앞에 0이 붙지 않은 10자리 이하 정수(초)여야 한다: $FILE_EPOCH"; exit 1; }
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -173,6 +183,10 @@ jobs:
           sbom: false
           # 캐시는 같은 저장소의 다른 실행이 남긴 내용이라 배포 이미지의 입력에서 뺀다(D-29). 대가는 빌드 시간이다.
           no-cache: true
+          # 둘은 함께 줘야 한다. 하나만 주면 오류 없이 층 안 파일 시각이 그대로 남는다.
+          # 입력이 비면 둘 다 빈 값이고, 이 액션은 빈 값에 --output·--build-arg를 넘기지 않는다.
+          outputs: ${{ inputs.source-date-epoch != '' && 'type=image,rewrite-timestamp=true' || '' }}
+          build-args: ${{ inputs.source-date-epoch != '' && format('SOURCE_DATE_EPOCH={0}', inputs.source-date-epoch) || '' }}
           tags: ghcr.io/${{ github.repository }}${{ inputs.image-suffix }}:sha-${{ github.sha }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
