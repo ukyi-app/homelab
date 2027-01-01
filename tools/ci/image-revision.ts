@@ -4,7 +4,7 @@
 // 한 트리의 값만 봐서는 빠뜨린 것이 드러나지 않아, 이 검사는 다른 단계와 달리 git 기준 커밋이 있어야 돈다.
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Env, PROFILE_CONFIGMAP, PROFILE_KEY, ROOT, type Violation, baseCommit, fakeGit, gitFiles, parseAll, readText, tempDir, treeAt, warnLine } from "./lib";
+import { type Env, type GitFetch, PROFILE_CONFIGMAP, PROFILE_KEY, ROOT, type Violation, baseCommit, fakeGit, gitFetcher, gitFiles, parseAll, readText, tempDir, treeAt, warnLine } from "./lib";
 import { fillEmpty, helmTemplate, loadValues, mergeValues } from "./render";
 
 const CHART = "platform/olive";
@@ -79,8 +79,8 @@ function oliveValues(root: string): Map<string, Values> {
 
 type Since = { commit: string; tree: string; before: Map<string, Values>; after: Map<string, Values> };
 // 기준 커밋(before)과 root의 작업 트리(after)의 값. tree는 기준 커밋의 두 차트를 꺼낸 폴더다. 기준을 얻지 못한 것은 호출자가 위반으로 낸다.
-export function oliveValuesSince(root: string, env: Env): ({ ok: true } & Since) | { ok: false; reason: string } {
-  const base = baseCommit(root, env);
+export function oliveValuesSince(root: string, env: Env, fetch?: GitFetch): ({ ok: true } & Since) | { ok: false; reason: string } {
+  const base = baseCommit(root, env, fetch);
   if (!base.ok) return base;
   let tree: string;
   let before: Map<string, Values>;
@@ -175,8 +175,8 @@ function warnProfiles(root: string, { commit, tree, before, after }: Since): Vio
 }
 
 // root의 작업 트리를 기준 커밋과 견준다. 기준을 얻지 못하면 통과가 아니라 위반이다. WARN_ONLY의 것과 프로필의 내용은 돌려주지 않고 경고로 낸다.
-export function checkImageRevisions(root: string = ROOT, env: Env = process.env): Violation[] {
-  const base = oliveValuesSince(root, env);
+export function checkImageRevisions(root: string = ROOT, env: Env = process.env, fetch?: GitFetch): Violation[] {
+  const base = oliveValuesSince(root, env, fetch);
   if (!base.ok) return [{ rule: "image-revision-base", where: "git", message: `견줄 기준 커밋을 얻지 못해 이미지와 판을 대조하지 못했다: ${base.reason}` }];
   const { before, after } = base;
   const out: Violation[] = [];
@@ -243,13 +243,16 @@ const LOCAL: Env = {};
 const PULL: Env = { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request" };
 const PUSH: Env = { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "push" };
 
+// 받지 못하는 사례가 다시 받기 전의 기다림만큼 늦어지지 않게 한다. 다시 받는 규칙은 단계 git fetch retry가 본다.
+const FETCH_NOW = gitFetcher({ wait: () => {} });
+
 // 검사 한 번이 돌려준 위반과 화면에 낸 경고. 경고는 warnLine이 찍은 줄에서 읽는다. 검사가 경고를 내지 않게 되면 여기서 비어 보인다.
 function observe(root: string, env: Env): { violations: Violation[]; warnings: string[] } {
   const log = console.log;
   const lines: string[] = [];
   console.log = (...a: unknown[]) => void lines.push(a.join(" "));
   try {
-    return { violations: checkImageRevisions(root, env), warnings: lines.filter((l) => /^(WARN |::warning )/.test(l)) };
+    return { violations: checkImageRevisions(root, env, FETCH_NOW), warnings: lines.filter((l) => /^(WARN |::warning )/.test(l)) };
   } finally {
     console.log = log;
   }

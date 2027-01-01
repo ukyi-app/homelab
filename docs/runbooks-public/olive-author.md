@@ -29,7 +29,7 @@ kubectl -n argocd get application olive -o jsonpath='{range .status.resources[*]
 - **성공 모양:** 꺼 둔 대상의 `OutOfSync Namespace /olive-<대상>` 과 `OutOfSync PersistentVolumeClaim olive-<대상>/executor-store` 뿐이다. 그러면 `Synced` 로 치고 "바로 볼 것"으로 간다. 이 둘은 지우지 않는다.
 - **다른 줄이 하나라도 있으면 멈춘다.** 켜져 있는 대상의 네임스페이스나 PVC도 다른 줄이다. 병합 직후라 지우는 중일 수 있으니 잠시 뒤 다시 보고, 그대로면 다음 단계로 가지 않는다. 아무 줄도 없으면 차이를 읽지 못한 것이니 역시 멈춘다.
 
-**진짜 자격으로는 아직 해 보지 않았다.** 작성과 리뷰를 켜는 순서(2절, 3절)와 6.3의 넣기는 2026-12-29에 시험 클러스터에서 가짜 자격으로 해 봤다. 두 실행기의 재시작 순서([olive-restart-check.md](olive-restart-check.md) 2절, D-283)는 2026-12-30에 같은 클러스터에서 통과했다. 끄는 순서(4절)는 클러스터에서 해 본 적이 없고, 6절의 나머지 블록(6.3의 빼기 포함)은 가짜 `infisical`, `kubectl` 로만 돌려 봤다. 시험 클러스터에서 먼저 하고, 다르게 된 것이 있으면 이 문서부터 고친다.
+**켜는 순서(2절, 3절)는 2026-12-30~31에 운영에서 진짜 자격으로 했다. 공개 PR 리뷰를 켜는 것은 빼고다.** 그 전에 2026-12-29에 시험 클러스터에서 가짜 자격으로 해 봤다(6.3의 넣기 포함). 두 실행기의 재시작 순서([olive-restart-check.md](olive-restart-check.md) 2절, D-283)는 2026-12-30에 같은 클러스터에서 통과했다. 끄는 순서(4절)는 운영에서 해 본 적이 없고 시험 클러스터에서 급한 끄기와 초안 PR 끄기만 봤다. 6절의 나머지 블록(6.3의 빼기 포함)은 가짜 `infisical`, `kubectl` 로만 돌려 봤다. 시험 클러스터에서 먼저 하고, 다르게 된 것이 있으면 이 문서부터 고친다.
 
 ## 감독을 다시 띄우기 직전에
 
@@ -57,7 +57,7 @@ kubectl -n argocd get application olive -o jsonpath='{range .status.resources[*]
 
 1. **작성을 켜는 승인.** 올리브를 켠 승인에 들어 있지 않다. 리뷰 실행기를 함께 띄우면(3.1) 그것도 따로 승인받는다.
 2. **중계가 쓸 계정 별칭.** 감독과 같은 별칭(`platform/olive/values.yaml` 의 `supervisor.account.name`)이면 새로 발급할 것이 없다. 대신 구독 사용량을 함께 쓴다. 중계만의 별칭이면 6.2로 토큰을 먼저 넣는다.
-3. **실행 하나의 토큰 예산**(`author.limits.runTokens`). 장부에 적는 양이고 도는 실행을 멈추지 않는다. 멈추는 값은 따로 있고 켜기 전에는 비어 있다(3.7).
+3. **실행 하나의 토큰 예산**(`author.limits.runTokens`). 장부에 적는 양이고 도는 실행을 멈추지 않는다. 멈추는 값은 따로 있다(3.7).
 4. **시험 클러스터에 넣을 진짜 자격.** `accountRevision` 이 `vm-fake-` 로 시작하면 가짜 토큰이라 **대화에도 작성에도 답이 오지 않는다.** 이번에 쓸 자격의 승인, 넣는 길(6.2), 새 판 이름, 거둘 때를 정한다. 앞 회차의 승인은 끝났다. 정하기 전에는 시험 클러스터에서 2.1의 대화 확인을 통과할 수 없다.
 5. **한 클러스터에서만 끌 때 우는 경보를 어떻게 할지**(4.4).
 
@@ -118,7 +118,7 @@ logs="$(kubectl -n app-homelab-bot logs deploy/homelab-bot)" &&
 
 **할 것:** `platform/olive/values.yaml` 에서 넷을 함께 바꾼다: `image.digest`, `session.body.image.digest`, `author.image.digest`, `session.profileRevision`.
 
-시험 클러스터만 켤 때는 감독, 본체, 세션 판을 공용 값에 적지 않는다. `platform/root/values-vm.yaml` 의 `cluster.olive.imageDigests` (`olive`, `body`)와 `profileRevisions.session` 에 적는다. 공용 값을 바꾸면 켜지 않은 클러스터도 다시 뜬다. `author.image.digest` 는 켠 클러스터에만 렌더되므로 공용 값에 적는다. 같은 이미지를 운영에도 올릴 때 이 덮어쓰기를 비운다. 이미 적혀 있던 작성 이미지를 바꿀 때는 `diagnosis.profileRevision` 도 올리고, 시험 클러스터의 `roleProfiles.isolated_reader.revision` 을 같은 값으로 맞춘다.
+시험 클러스터만 켤 때는 감독, 본체, 세션 판을 공용 값에 적지 않는다. `platform/root/values-vm.yaml` 의 `cluster.olive.imageDigests` (`olive`, `body`)와 `profileRevisions.session` 에 적는다. 공용 값을 바꾸면 켜지 않은 클러스터도 다시 뜬다. `author.image.digest` 는 켠 클러스터에만 렌더되므로 공용 값에 적는다. 같은 이미지를 운영에도 올릴 때 이 덮어쓰기를 비운다. 이미 적혀 있던 작성 이미지를 바꿀 때는 `diagnosis.profileRevision` 도 올리고, 시험 클러스터의 `roleProfiles.isolated_reader.revision` 을 그 클러스터가 쓰는 진단 판에 맞춘다(3.7의 켜기 2번).
 
 **병합 직전:** 감독이 다시 뜬다. [직전 확인](#감독을-다시-띄우기-직전에)을 한다. "잊어 줘"를 켠 클러스터면 올릴 커밋이 1.3의 조건에 맞는지도 본다.
 
@@ -221,7 +221,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 1. **추가 과금이 꺼져 있다.** 관리자가 중계가 쓸 계정의 claude.ai 설정에서 사용량 화면의 Usage credits를 본다. **켜져 있으면 리뷰를 켜지 않는다.** 한도를 넘은 첫 요청의 과금은 코드가 막지 못한다.
 2. **올리브 코드.** 올릴 olive 커밋의 `src/supervisor/roles/policy.ts` 에서 `pr_review` 의 대상이 `reviewer`, 자격 방식이 `subscription`, 보내는 값이 `placeholder` 다. 방식이 비어 있으면 리뷰 부탁이 모두 `account_not_allowed` 로 거절된다.
-3. **이미지.** 감독, 본체, 리뷰 이미지가 **같은 olive 커밋**의 빌드다. 다르면 통과한 리뷰도 게시로 가지 않는다. 그 커밋의 값 둘이 `platform/olive/values.yaml` 과 같다: `src/claude/version.ts` 의 판과 `author.fetch.claude.version`, `src/reviewer/model.ts` 의 모델과 `reviewer.relay.model`.
+3. **이미지.** 감독, 본체, 리뷰 이미지가 **같은 olive 커밋**의 빌드다. 다르면 통과한 리뷰도 게시로 가지 않는다. 그 커밋의 값 둘이 `platform/olive/values.yaml` 과 같다: `src/claude/version.ts` 의 판과 `author.fetch.claude.version`, `src/reviewer/model.ts` 의 모델과 `reviewer.relay.model`. 뒤의 짝은 이미지나 그 값을 바꾼 PR에서 CI의 `olive models` 도 견준다.
 4. **계정.** `reviewer.relay.account` 를 비우면 작성과 같은 계정이다. 새 토큰이 필요 없는 대신 **한도가 차면 그 계정을 쓰는 다른 작업도 함께 멈춘다.** 다른 계정으로 나누려면 그 별칭의 토큰이 먼저 있어야 한다(6.2).
 5. **예산.** 관리자가 켤 리뷰마다 `reviewerRunTokens`, `pullReviewRunTokens` 를 정한다. 100,000 이상이고, 작거나 비면 렌더가 멈춘다. **장부에 예약하는 양이라 도는 동안의 사용량은 막지 않는다.** 응답이 끊겨 다시 물으면 136,000까지 쓸 수 있다.
 6. **현관과 승인.** 두 본체 도구는 실제 현관(`frontDoor: true`)이 켜져 있어야 렌더된다.
@@ -284,6 +284,7 @@ for e in review_tools pull_review_tools worker_executors; do grep " $e " <<<"$lo
 **바로 볼 것:** 2.4의 명령에서 인자를 보고, 실제로 하나씩 부탁해 본다.
 
 - **자체 리뷰:** `65532` 바로 뒤의 인자가 `publish` 다. **시험 저장소의 작은 변경 하나를 PR로 올려 달라고 부탁해 리뷰 결과가 실제로 왔다.** PR을 부탁하지 않은 변경은 본체가 리뷰에 맡기지 않는다. 리뷰가 통과하면 초안 PR이 생길 수 있다.
+- **초안 PR은 한 말 안에 고칠 것과 PR 부탁이 함께 있어야 올라간다**(olive ac83005c 판부터, D-380). `README의 오타를 고쳐서 PR로 올려 줘` 처럼 적는다. "응, 그렇게 해 줘"나 PR이라는 말이 없는 "올려 줘"는 거절된다. **올리지 말라는 말이 섞이면 뒤에서 다시 부탁해도 거절된다**("사진은 올리지 말고 PR로 올려 줘", "기존 PR 말고 새 PR로 올려 줘"). 버전, 다른 파일, 병합, main처럼 규칙이 아는 것만 막는 말은 괜찮다. 고친 결과의 답은 그대로 오고, 본체가 처음부터 다시 적어 달라고 안내한다. 이 막음에는 스위치가 없다. 되돌리려면 앞 이미지로 간다. 받고 거절하는 말은 olive `test/fixtures/asked-publication.json` 에 있다.
 - **공개 PR 리뷰:** 인자에 `pull-review` 가 있다(차례는 `platform/olive/templates/session-deployment.yaml` 의 본체 `command` 주석). 허용된 저장소의 PR 하나를 리뷰해 달라고 부탁해 결과가 왔다.
 
 등록표에서 줄이 빠져도 앞의 로그는 정상으로 보이므로 실제 부탁이 진짜 확인이다.
@@ -311,7 +312,7 @@ logs="$(kubectl -n olive-control logs deploy/supervisor -c supervisor)"; grep -w
 
 **이상하면 할 것:** 보통 부탁이 `request_invalid` 로 끝나면 바로 4.1.2로 끈다. 이미지가 앞 판이다.
 
-**미확인:** 어느 클러스터에서도 켜 보지 않았다. 올리브와 봇의 코드, 차트의 렌더로만 확인했다.
+**확인한 것:** 2026-12-31에 운영에서 켰다. `AGENTS.md` 를 고치는 부탁에 카드가 떴고, 취소하자 PR도 브랜치도 생기지 않았다. 보통 파일의 변경은 카드 없이 초안 PR로 올라갔다. **미확인:** "올려"로 승인해 올라가는 것.
 
 ### 3.6 고친 파일의 이름과 설명을 답에 넣기: 켜고 끄기 [PR]
 
@@ -336,7 +337,7 @@ logs="$(kubectl -n olive-control logs deploy/supervisor -c supervisor)"; grep -w
 
 **이상하면 할 것:** 본체가 81로 끝나면 이 인자를 모르는 이미지다. 2번 PR을 되돌린다. 3번 뒤의 답이 이상하면 감독의 값부터 끈다.
 
-**확인한 것:** 시험 클러스터에서 본체와 감독을 차례로 켜면 둘 다 정상으로 뜨고, 4.1의 급한 끄기는 세션만 다시 띄운다. **미확인:** 그 클러스터의 자격은 가짜라 모델이 이 글로 답하는 것은 보지 못했다.
+**확인한 것:** 시험 클러스터에서 본체와 감독을 차례로 켜면 둘 다 정상으로 뜨고, 4.1의 급한 끄기는 세션만 다시 띄운다. 운영에서는 2026-12-31에 두 값을 한 PR로 켰고, 답에 파일 이름과 설명, 확인하지 않은 설명이라는 말이 나왔다. **미확인:** 운영에서 끄는 것.
 
 ### 3.7 작성을 토큰 수에서 멈추기, git 안내 빼기 [PR]
 
@@ -369,7 +370,7 @@ kubectl -n olive-author get configmap olive-role-profile -o jsonpath='{.data.pro
 
 **이상하면 할 것:** 켠 뒤 작성이 모두 시작하자마자 설정 오류로 끝나면 값을 되돌린다.
 
-**미확인:** 어느 클러스터에서도 켜 보지 않았다. 차트의 렌더로만 확인했고, 멈췄을 때의 답과 로그는 보지 못했다.
+**확인한 것:** 2026-12-31에 운영에서 `authorStopTokens` 를 400000으로 켰다. 다음 작성의 `counted` (66,117)가 `used` (67,912)에서 `output` (1,795)을 뺀 값과 같았다. **미확인:** 그 수에 닿아 멈췄을 때의 답과 로그. `authorGitNotes: false` 는 운영에서 쓰지 않는다.
 
 ## 4. 끄기
 
@@ -385,6 +386,8 @@ kubectl -n olive-author get configmap olive-role-profile -o jsonpath='{.data.pro
 4. 4.4를 PR 하나로 한다. 두 대상의 값과 `approved_secrets` 두 줄을 함께 바꾼다.
 
 올리브 전체를 먼저 내리지 않는다. 딸린 리소스가 추적 없이 남을 수 있다.
+
+**켜는 PR을 병합하기 전에 끄는 PR부터 준비한다.** 볼 것과 다시 얹는 법은 [olive-prod.md](olive-prod.md) 5절의 "기능을 켜는 PR과 끄는 PR"에 있다.
 
 **이미지나 `relay.model` 을 되돌리는 PR이 CI의 `olive models` 에서 종료 3으로 떨어졌을 때:** 코드 탓이 아니라 `ghcr.io` 나 GitHub 원본 주소의 장애다. 장애 동안에는 작성이나 리뷰의 이미지나 모델을 바꾸는 PR이 되돌리는 것까지 모두 막힌다. 실패한 job을 다시 돌리고, 또 3인데 급하면 기다리지 않는다. 종료 1이면 다른 까닭이 있으니 오류 글부터 본다.
 
@@ -501,7 +504,7 @@ kubectl -n olive-control rollout status deploy/supervisor --timeout=10m
 
 **작성이 `base_unavailable` 로 거절된다.** 현관이 저장소 기준을 주지 못했거나, 답한 저장소의 번호가 부탁과 다르다. 앞의 것은 감독 로그 `author_base` 줄의 `why` 에 까닭이 있고, 뒤의 것은 그 줄이 없을 수 있다. 1.2의 2와 대상 저장소를 본다. `kind=unknown why=disconnected` 는 현관과의 연결이 끊긴 것이라 연결부터 본다.
 
-**모델 호출이 모두 403이다.** 중계의 `author.relay.model` 이 올리브의 작성 프로그램이 쓰는 모델(`src/author/claude.ts`)과 다르다.
+**모델 호출이 모두 403이다.** 중계의 `author.relay.model` 이 올리브의 작성 프로그램이 쓰는 모델(`src/author/model.ts`)과 다르다.
 
 **작성이나 리뷰의 자리 묶임, 끊김, 줄 없음 경보가 왔다.** `olive-worker.yaml` 의 `OliveRoleSlotStuck`, `OliveRoleDetached`, `OliveRoleWatchMissing` 이고, 할 일은 olive-prod.md 7절이다. **역할마다 상태 줄을 내지 않는 감독 이미지에서는 줄 없음만 울고 묶임과 끊김은 조용하다.** 그때는 2.3의 `worker_executors` 줄과 4.2의 두 명령으로 직접 본다.
 
