@@ -212,7 +212,11 @@ check_link_dns() {
   else
     bad "${NODE_IFACE} 링크가 DNS를 받고 있다(${dns}). 링크 DNS는 전역 DNS=보다 우선한다. sudo networkctl reconfigure ${NODE_IFACE}"
   fi
-  loaded="$(loaded_dropins)"
+  # networkd가 위 확인 뒤에 상태 파일을 새로 쓸 수 있다.
+  if ! loaded="$(loaded_dropins)"; then
+    bad "${NODE_IFACE}의 링크 상태 파일에서 drop-in 목록을 읽지 못했다. networkctl status ${NODE_IFACE}"
+    return
+  fi
   expected="$(network_dropin_targets)"
   if [ -z "$expected" ]; then
     bad "host/etc/에 networkd drop-in이 없다"

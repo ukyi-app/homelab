@@ -9,7 +9,7 @@
 | 무엇 | 값 | 어디서 쓰나 |
 |---|---|---|
 | libvirt 도메인(VM) | `homelab-vm` | 1·6절 |
-| libvirt 네트워크 | `homelab-vm`, 브리지 `virbr-hlvm`, 192.168.122.0/24, NAT 출구 = `prod.env`의 `NODE_IFACE` | 1·6절 |
+| libvirt 네트워크 | `homelab-vm`, 브리지 `virbr-hlvm`, 192.168.122.0/24(호스트 쪽 주소 `192.168.122.1` = `vm.env`의 `NODE_GATEWAY`), NAT 출구 = `prod.env`의 `NODE_IFACE` | 1·6절 |
 | 격리 nft 표(호스트) | `inet homelab_vm`(VM 동안만, 호스트 재부팅하면 사라진다) | 1.2, 6절 |
 | 파드 egress nft 표(VM 안) | `inet homelab_egress`(vm.env 값, `homelab-egress.service`). 호스트의 운영 표와 이름만 같다 | 2절 |
 | VM MAC → 주소 | `52:54:00:13:00:10` → `192.168.122.10`(DHCP 예약) | `vm.env`의 `NODE_IP` |

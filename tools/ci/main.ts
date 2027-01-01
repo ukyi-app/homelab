@@ -595,8 +595,8 @@ const steps: Step[] = [
   },
   {
     name: "host keep ip",
-    // install.sh --keep-ip(networkd IgnoreCarrierLoss, 기본 경로 타이머)의 대상 대조 실패 때 변경 0, 타이머를 확인하기 전에는 설정을 깔지 않는지, reload 동안 노드 IP 삭제 알림과 값이 실렸는지,
-    // 기본 경로를 되살리는 스크립트(renew.sh)의 경우 나누기, verify.sh 판정, 유닛·런북과 lib.sh의 짝을 가짜 명령과 임시 경로로 본다.
+    // install.sh --keep-ip(networkd IgnoreCarrierLoss와 예비 기본 경로)의 대상 대조 실패 때 변경 0, reload 동안 노드 IP 삭제 알림, drop-in 목록과 경로 확인,
+    // verify.sh·preflight.sh 판정, 런북과 끄는 명령의 짝을 가짜 명령과 임시 경로로 본다.
     run: () => tool("host-keep-ip", ["bash", "tools/host-keep-ip.test.sh"]),
   },
   {

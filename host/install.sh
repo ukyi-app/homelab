@@ -13,7 +13,7 @@
 #   sudo host/install.sh --cluster <이름> --tls-monitor  (tailnet TLS 인증서 감시 타이머. tailnet에 들지 않는 클러스터는 디렉터리만)
 #   sudo host/install.sh --cluster <이름> --disk-monitor (큰 폴더 묶음의 크기를 6시간마다 재는 타이머. 첫 측정이 끝날 때까지 기다린다)
 #   sudo host/install.sh --cluster <이름> --watchdog     (하드웨어 감시 장치를 PID1이 열게 한다. 감시 장치가 없는 클러스터는 건너뜀)
-#   sudo host/install.sh --cluster <이름> --keep-ip      (연결이 끊겨도 노드 IP를 지우지 않는 networkd 설정과 기본 경로를 되살리는 타이머)
+#   sudo host/install.sh --cluster <이름> --keep-ip      (연결이 끊겨도 노드 IP를 지우지 않고 예비 기본 경로를 두는 networkd 설정)
 #
 # 순서가 계약이다: preflight --before -> install --host-config -> preflight --after
 #   -> install --egress -> install --sandbox-profiles -> install --task-state-volume -> install --tls-monitor -> install --disk-monitor -> install --watchdog -> install --keep-ip -> install --k3s -> verify. sudo 단계를 한 파이프라인이나 다른 스크립트로 잇지 않는다.
@@ -1316,62 +1316,38 @@ hw_watchdog() {
 }
 
 # ---------------------------------------------------------------------------- --keep-ip
-# 연결이 끊겨도 노드 IP를 지우지 않는 networkd 설정과, 링크가 내려갔다 온 뒤 사라진 기본 경로를 되살리는 타이머.
-# 타이머가 도는 것을 확인한 뒤에만 설정을 깐다. 설정만 있으면 링크가 내려갔다 온 뒤 바깥과 끊긴 채 남는다.
+# 연결이 끊겨도 노드 IP를 지우지 않고 예비 기본 경로를 두는 networkd 설정(host/keep-ip/의 주석).
 # networkctl reconfigure를 부르지 않는다. 노드 IP를 지웠다가 다시 받는다.
-
-# "원본<TAB>대상<TAB>모드" 줄(stdin)을 깐다. 같은 파일은 다시 쓰지 않는다. networkd는 내용이 같아도 inode나 시각이 바뀐 파일을
-# 새 설정으로 보고 링크를 다시 구성한다.
-install_keep_ip_files() {
-  local src dest mode
-  while IFS=$'\t' read -r src dest mode; do
-    if cmp -s "$src" "$dest" && [ "$(stat -c '%u:%g 0%a' -- "$dest")" = "${KEEP_IP_FILE_OWNER} ${mode}" ]; then
-      echo "    그대로 ${dest}"
-    else
-      install -D -m "$mode" -o "${KEEP_IP_FILE_OWNER%:*}" -g "${KEEP_IP_FILE_OWNER#*:}" "$src" "$dest"
-      echo "    ${dest}"
-    fi
-  done
-}
-
 keep_ip() {
-  local files timer service events problems="" off i=0
+  local dest gateway events problems="" off i=0
 
   log "확인"
-  require_cmds networkctl systemctl install stat
+  require_cmds networkctl install ip
   check_network_target
-  timer="$(default_route_timer)"
-  service="$(default_route_service)"
+  gateway="$(ip -4 route show default dev "$NODE_IFACE" proto dhcp | awk '{ print $3 }')" \
+    || die "${NODE_IFACE}의 기본 경로를 읽지 못했다. 아무것도 바꾸지 않았다"
+  [ "$gateway" = "$NODE_GATEWAY" ] \
+    || die "${NODE_IFACE}에 DHCP로 받은 기본 경로의 게이트웨이(${gateway:-없음})가 NODE_GATEWAY(${NODE_GATEWAY})와 다르다. 아무것도 바꾸지 않았다"
   off="끄기: $(keep_ip_off_command)"
 
-  log "[1/4] 타이머 파일"
-  files="$(default_route_files)"
-  install_keep_ip_files <<<"$files"
+  log "[1/2] networkd 설정 파일"
+  dest="${KEEP_IP_ROOT}$(keep_ip_dropin)"
+  keep_ip_render >"$TMPD/keep-ip.conf"
+  # 같은 파일은 다시 쓰지 않는다. networkd는 내용이 같아도 inode나 시각이 바뀐 파일을 새 설정으로 보고 링크를 다시 구성한다.
+  if cmp -s "$TMPD/keep-ip.conf" "$dest"; then
+    echo "    그대로 ${dest}"
+  else
+    install -D -m 0644 -o "${KEEP_IP_FILE_OWNER%:*}" -g "${KEEP_IP_FILE_OWNER#*:}" "$TMPD/keep-ip.conf" "$dest"
+    echo "    ${dest}"
+  fi
 
-  log "[2/4] ${timer} 켜기"
-  systemctl daemon-reload
-  systemctl enable --now "$timer" || die "${timer}를 켜지 못했다. networkd 설정은 건드리지 않았다. journalctl -u ${timer}"$'\n'"${off}"
-  # 한 번 끝까지 돌려 본다. 이때 지금의 기본 경로가 적히고, 이어 타이머가 다음 실행을 예약한다.
-  systemctl start "$service" || die "${service}가 실패했다. networkd 설정은 건드리지 않았다. journalctl -u ${service}"$'\n'"${off}"
-  until [ "$(default_route_timer_state)" = "enabled, waiting" ]; do
-    [ "$i" -lt "$NET_WAIT_MAX" ] \
-      || die "${timer}에 다음 실행 예약이 없다($(default_route_timer_state)). networkd 설정은 건드리지 않았다"$'\n'"${off}"
-    sleep 1
-    i=$((i + 1))
-  done
-
-  log "[3/4] networkd 설정 파일"
-  files="$(keep_ip_dropin_file)"
-  install_keep_ip_files <<<"$files"
-
-  log "[4/4] networkctl reload와 확인(${NODE_IFACE})"
+  log "[2/2] networkctl reload와 확인(${NODE_IFACE})"
   # 사라졌다가 1초 안에 돌아온 것은 주소를 거듭 읽어서는 보이지 않는다. 커널의 주소 삭제 알림을 받아 둔다.
   events="$TMPD/addr-events"
   ip -o -4 monitor address dev "$NODE_IFACE" >"$events" &
   ADDR_MONITOR_PID=$!
   sleep 1
   kill -0 "$ADDR_MONITOR_PID" 2>/dev/null || die "ip monitor가 바로 끝나 IP를 지켜볼 수 없다. networkctl reload를 부르지 않았다"$'\n'"${off}"
-  i=0
   networkctl reload || problems+="networkctl reload가 실패했다. journalctl -u systemd-networkd"$'\n'
   until [ -z "$(keep_ip_problems)" ] && net_settled; do
     [ "$i" -lt "$NET_WAIT_MAX" ] || break
@@ -1391,10 +1367,10 @@ keep_ip() {
   fi
   net_settled || problems+="${NET_WAIT_MAX}초 안에 ${NODE_IFACE}가 configured로 돌아오지 않았다. networkctl status ${NODE_IFACE}"$'\n'
   problems+="$(keep_ip_problems)"
-  [ -z "$problems" ] || die "노드 IP 지키기가 기대와 다르다. 깐 파일과 타이머는 그대로 있다:"$'\n'"${problems}"$'\n'"${off}"
+  [ -z "$problems" ] || die "노드 IP 지키기가 기대와 다르다. 깐 파일은 그대로 있다:"$'\n'"${problems}"$'\n'"${off}"
 
   log "노드 IP 지키기 켬"
-  echo "    ${NODE_IP}가 내내 있었고 ${NODE_IFACE}에 IgnoreCarrierLoss=yes가 실렸다"
+  echo "    ${NODE_IP}가 내내 있었고 ${NODE_IFACE}에 설정과 예비 기본 경로가 실렸다"
   echo "    ${off}"
   echo "    다음: k3s가 없으면 --k3s, 이미 돌면 host/verify.sh --cluster ${CLUSTER} (sudo 없이)"
 }
