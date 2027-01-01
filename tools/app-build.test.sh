@@ -165,6 +165,8 @@ fi
 
 bun -e 'const w = Bun.YAML.parse(await Bun.file(process.argv[1]).text());
 const s = (w.jobs?.test?.steps ?? []).filter((x) => x.name === "빌드 입력 확인");
+// 아래 시험은 FILE_EPOCH를 직접 넣으므로, 그 값이 입력에서 오는 것은 여기서 본다.
+if (s.length === 1 && s[0].env?.FILE_EPOCH !== "$" + "{{ inputs.source-date-epoch }}") throw new Error("빌드 입력 확인의 FILE_EPOCH가 입력에서 오지 않는다");
 if (s.length === 1 && typeof s[0].run === "string") process.stdout.write(s[0].run);' "$wf" >"$t/inputs.sh"
 [[ -s $t/inputs.sh ]] || { echo "app-build.test.sh: 빌드 입력 확인 단계를 찾지 못했다" >&2; exit 1; }
 
@@ -206,10 +208,11 @@ build_case "source-date-epoch 0 → 시각 고정" 0 '{"outputs":"type=image,rew
 # input_case 이름 기대rc image-suffix file context test-target deploy-pr [source-date-epoch]
 #   거절(기대rc 1)은 그 단계의 ::error:: 줄로 끝나야 한다. 다른 까닭의 실패(문법 오류 등)는 통과로 치지 않는다.
 input_case() {
-  local name=$1 want_rc=$2 rc=0
+  local name=$1 want_rc=$2 rc=0 error='^::error::'
+  [[ $# != 8 ]] || error='^::error::source-date-epoch는 '
   env -i PATH="$PATH" IMAGE_SUFFIX="$3" BUILD_FILE="$4" BUILD_CONTEXT="$5" TEST_TARGET="$6" DEPLOY_PR="$7" FILE_EPOCH="${8-}" \
     bash -e "$t/inputs.sh" >"$t/out" 2>&1 || rc=$?
-  if [[ $rc == "$want_rc" ]] && { [[ $want_rc == 0 ]] || grep -q '^::error::' "$t/out"; }; then
+  if [[ $rc == "$want_rc" ]] && { [[ $want_rc == 0 ]] || grep -q "$error" "$t/out"; }; then
     pass=$((pass + 1)); echo "ok   입력 $name"
   else
     failn=$((failn + 1)); echo "FAIL 입력 $name (rc $rc/$want_rc)"; sed 's/^/     /' "$t/out"

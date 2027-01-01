@@ -14,7 +14,8 @@
 # 다른 job에서 한 번 더 부르며 image-suffix·file·context·test-target을 주고 deploy-pr: false로 둔다.
 # 그 이미지는 ghcr.io/ukyi-app/<앱><접미사>로 올라가고 attestation까지 받지만 배포 PR은 없다.
 # - 접미사를 붙인 이름이 다른 앱 저장소 이름과 같으면 두 저장소가 같은 패키지에 쓴다. 그 이름의 저장소가 없는 접미사만 쓴다.
-# source-date-epoch를 주면 내용이 같은 층이 판을 넘어 같은 digest가 되어 노드가 그 층을 다시 받지 않는다.
+# source-date-epoch는 새로 만든 층의 파일 시각 상한이다. "0"처럼 그 시각들보다 이른 상수를 주면 내용이 같은 층이 판을 넘어
+# 같은 digest가 되어 노드가 그 층을 다시 받지 않는다.
 # - 노드의 푼 사본은 아래 층까지 모두 같아야 다시 쓰인다. 자주 바뀌는 층은 Dockerfile의 뒤쪽에 둔다.
 # - 이미지 안 파일을 웹으로 내주는 앱은 쓰지 않는다. 파일 시각으로 Last-Modified를 만드는 서버는 배포 뒤에도 304로 답할 수 있다.
 name: app-build
@@ -43,7 +44,7 @@ on:
         type: boolean
         default: true
       source-date-epoch:
-        description: 층 안 파일 시각을 내릴 고정 상수(초). "0"처럼 따옴표로 준다. 비우면 고치지 않는다. 커밋 시각을 주면 판마다 층이 달라진다
+        description: 층 안 파일 시각의 상한(초). "0"처럼 파일 시각보다 이른 상수를 따옴표로 준다. 비우면 고치지 않는다. 커밋 시각을 주면 판마다 층이 달라진다
         type: string
         default: ""
     outputs:
