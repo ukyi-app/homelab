@@ -14,3 +14,4 @@ after:
     cluster:
       olive:
         forgetBodyTools: false
+        askForgetBodyTools: false

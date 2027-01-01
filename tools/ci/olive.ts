@@ -10055,7 +10055,7 @@ function frontSwitchTests(base: OliveInput): string[] {
     const render = (values: Record<string, unknown>) =>
       renderAll({ ...opts, clusterOverlay: { [c]: { cluster: { ...stage, olive: { ...stage.olive, frontDoor: true, ...LIVE_FRONT_DOOR_KEYS, ...values } } } } });
     const replies = c === "vm";
-    const [off, on] = [render({ ...oliveOff("frontDoor"), frontDoor: true, frontKnowledgeRepositoryId: CI_KNOWLEDGE_REPOSITORY }), render({ frontHistory: true, frontHistoryReplies: replies, alertThreads: "post", frontInputVersion: 2, frontForget: true, frontReread: true, frontBaseLookup: true, frontPublication: true, frontApproval: true, frontPullLookup: true, frontReview: true, frontKnowledgeLookup: true, frontKnowledgeRepositoryId: CI_KNOWLEDGE_REPOSITORY })];
+    const [off, on] = [render({ ...oliveOff("frontDoor"), frontDoor: true, frontKnowledgeRepositoryId: CI_KNOWLEDGE_REPOSITORY }), render({ ...oliveOff("frontDoor"), frontDoor: true, frontHistory: true, frontHistoryReplies: replies, alertThreads: "post", frontInputVersion: 2, frontForget: true, frontReread: true, frontBaseLookup: true, frontPublication: true, frontApproval: true, frontPullLookup: true, frontReview: true, frontKnowledgeLookup: true, frontKnowledgeRepositoryId: CI_KNOWLEDGE_REPOSITORY })];
     const failed = [...off.violations, ...on.violations].map(fmt);
     if (failed.length > 0) {
       bad.push(`${c} 스위치 렌더가 실패했다: ${failed.join("; ")}`);
