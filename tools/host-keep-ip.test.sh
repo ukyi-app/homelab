@@ -103,11 +103,12 @@ case "$(cat "$STUB_STATE/reload")" in
   late) if kill -0 "$(cat "$STUB_STATE/monitor-pid")" 2>/dev/null; then sed 's/^/Deleted /; p; s/^Deleted //' "$STUB_STATE/event" >>"$(cat "$STUB_STATE/monitor")"; fi ;;
 esac
 EOF
-# 끄는 명령이 부르는 둘만, 임시 폴더 안에서만 한다.
+# 끄는 명령이 부르는 것만, 임시 폴더 안에서만 한다. state/auth가 있으면 암호를 기다리는 동안 경로가 그렇게 바뀐 것이다.
 cat >"$STUB/sudo" <<'EOF'
 #!/usr/bin/env bash
 echo "sudo $*" >>"$STUB_LOG"
 case "$*" in
+  -v) if [ -e "$STUB_STATE/auth" ]; then cp "$STUB_STATE/auth" "$STUB_STATE/routes"; fi ;;
   "rm -f $STUB_ROOT/etc/systemd/network/10-netplan-wlo1.network.d/20-homelab-keep-ip.conf" | "networkctl reload") exec "$@" ;;
   *) echo "가짜 sudo가 모르는 인자: $*" >&2; exit 9 ;;
 esac
@@ -221,10 +222,10 @@ expect() {
 tree() { find "$1/root" -type f -printf '%P %m %i %T@\n' | LC_ALL=C sort; }
 
 # ------------------------------------------------------------------------------ install
-OFF="[ -s /run/systemd/network/10-netplan-wlo1.network ] && ip -4 route show default dev wlo1 proto dhcp | grep -q . && sudo rm -f $DROPIN && sudo networkctl reload"
+OFF="sudo -v && [ -s /run/systemd/network/10-netplan-wlo1.network ] && ip -4 route show default dev wlo1 proto dhcp | grep -q . && sudo rm -f $DROPIN && sudo networkctl reload"
 D="$(new_case first)"
 run install "$D"
-expect "설치: 통과, reload만 한다" "$D" rc:0 "log:networkctl reload" "!log:reconfigure" "!log:renew" "out:노드 IP 지키기 켬" "out:끄기: $OFF" "out:sudo networkctl renew wlo1 뒤" "out:tailnet으로 접속해 있으면 잠깐 멈출 수 있다" "out:k3s가 없으면 --k3s"
+expect "설치: 통과, reload만 한다" "$D" rc:0 "log:networkctl reload" "!log:reconfigure" "!log:renew" "out:노드 IP 지키기 켬" "out:끄기: $OFF" "out:sudo networkctl renew wlo1 뒤" "out:끈 뒤에: ip -4 rule show" "out:tailnet으로 접속해 있으면 잠깐 멈출 수 있다" "out:k3s가 없으면 --k3s"
 is "설치: 게이트웨이를 채운 값만 깐다" "$(grep -vE '^(#|$)' "$D/root$DROPIN" | paste -sd '|')" "[Network]|IgnoreCarrierLoss=yes|[Route]|Gateway=$GW|Metric=2048"
 is "설치: 깐 파일은 하나이고 DNS drop-in은 그대로다" "$(cd "$D/root" && find . -type f -printf '%P %m\n' | grep -v 10-k3s-node)|$(paste -sd ' ' "$D/root$DNS_DROPIN")" \
   "${DROPIN#/} 644|[DHCPv4] UseDNS=false"
@@ -299,7 +300,7 @@ expect "설치: Tailscale 표의 규칙이 돌아오지 않으면 실패하고 t
 D="$(new_case i-rules-other)"
 echo rules-other >"$D/state/reload"
 run install "$D"
-expect "설치: 다른 표의 규칙만 돌아오지 않으면 tailscaled 이야기는 하지 않는다" "$D" rc:1 "out:IPv4 5210: from all fwmark 0x80000/0xff0000 lookup main" "!out:restart tailscaled"
+expect "설치: 다른 표의 규칙만 돌아오지 않으면 tailscaled 이야기는 하지 않는다" "$D" rc:1 "out:IPv4 5210: from all fwmark 0x80000/0xff0000 lookup main" "!out:52는 Tailscale의 경로 표다"
 
 D="$(new_case i-gone)"
 echo gone >"$D/state/reload"
@@ -403,12 +404,16 @@ expect "끄기: DHCP 경로가 있으면 지우고 다시 읽힌다" "$D" rc:0 "
 is "끄기: 파일과 예비 경로가 없어지고 DHCP 경로는 남는다" "$(left "$D")|$(cat "$D/state/routes")" "없음|$DHCP_ROUTE"
 D="$(off_case o-spare "$SPARE_ROUTE")"
 run off "$D"
-expect "끄기: 예비 경로만 있으면 아무것도 하지 않는다" "$D" rc:1 quiet "!log:sudo"
+expect "끄기: 예비 경로만 있으면 아무것도 하지 않는다" "$D" rc:1 quiet "!log:sudo rm" "!log:networkctl"
 is "끄기: 예비 경로만 있으면 파일이 남는다" "$(left "$D")" "있음"
 D="$(off_case o-empty "$DHCP_ROUTE"$'\n'"$SPARE_ROUTE")"
 : >"$D/root/run/systemd/network/10-netplan-wlo1.network"
 run off "$D"
-expect "끄기: .network 원본이 비었으면 아무것도 하지 않는다" "$D" rc:1 quiet "!log:sudo"
+expect "끄기: .network 원본이 비었으면 아무것도 하지 않는다" "$D" rc:1 quiet "!log:sudo rm" "!log:networkctl"
+D="$(off_case o-auth "$DHCP_ROUTE"$'\n'"$SPARE_ROUTE")"
+echo "$SPARE_ROUTE" >"$D/state/auth"
+run off "$D"
+expect "끄기: 암호를 넣는 사이 DHCP 경로가 사라지면 아무것도 하지 않는다" "$D" rc:1 quiet "!log:sudo rm" "!log:networkctl"
 
 # --------------------------------------------------------------------------- 인자와 분기
 D="$(new_case m-args)"
@@ -421,7 +426,7 @@ expect "install.sh: 모르는 인자는 사용법으로 거절한다" "$D" rc:1 
 run keep_ip_off_command "$D"
 is "끄는 명령" "$(cat "$D/out")" "$OFF"
 is "런북 bootstrap.md의 끄는 명령이 install.sh의 안내와 같다" \
-  "$(grep '^\[ -s .*20-homelab-keep-ip' "$ROOT/docs/runbooks-public/bootstrap.md" | sed 's/<인터페이스>/wlo1/g')" "$OFF"
+  "$(grep '^sudo -v && .*20-homelab-keep-ip' "$ROOT/docs/runbooks-public/bootstrap.md" | sed 's/<인터페이스>/wlo1/g')" "$OFF"
 if grep -qF -- "  check_keep_ip" <<<"$(sed -n '/^main() {/,/^}/p' "$ROOT/host/verify.sh")"; then
   pass "verify.sh main이 check_keep_ip를 부른다"
 else

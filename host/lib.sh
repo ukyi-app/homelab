@@ -504,9 +504,10 @@ keep_ip_metric() { sed -n 's/^Metric=//p' "$HOST_DIR/keep-ip/20-homelab-keep-ip.
 
 # 끄는 명령. 두 경우에는 아무것도 하지 않는다. .network 원본이 없거나 비었을 때 reload하면 networkd가 링크를 놓고 노드 IP를 지운다.
 # DHCP가 준 기본 경로가 없을 때 끄면 하나 남은 예비 경로가 지워지고, DHCP가 답할 때까지 바깥과 끊긴다.
+# 암호는 맨 앞에서 받는다. 확인한 뒤에 기다리면 그사이 DHCP 경로가 사라져도 지운다.
 # docs/runbooks-public/bootstrap.md에도 같은 명령이 있다(tools/host-keep-ip.test.sh가 대조).
 keep_ip_off_command() {
-  printf '[ -s /run/systemd/network/10-netplan-%s.network ] && ip -4 route show default dev %s proto dhcp | grep -q . && sudo rm -f %s && sudo networkctl reload\n' \
+  printf 'sudo -v && [ -s /run/systemd/network/10-netplan-%s.network ] && ip -4 route show default dev %s proto dhcp | grep -q . && sudo rm -f %s && sudo networkctl reload\n' \
     "$NODE_IFACE" "$NODE_IFACE" "$(keep_ip_dropin)"
 }
 

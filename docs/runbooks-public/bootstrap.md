@@ -400,13 +400,18 @@ ip -4 route show default dev <인터페이스>     # 평소에는 두 줄이다.
   4. `proto dhcp` 줄과 `proto static` 줄의 주소가 같은지 보고 옛 주소를 내린다.
 - **공유기를 바꾸거나 공유기의 대역이 바뀌면** 무선망 이름이 같을 때 옛 IP가 임대가 끝날 때까지 남고 바깥과 끊긴다. `renew`로는 풀리지 않는다. 콘솔에서 `sudo networkctl reconfigure <인터페이스>`를 부른다. 노드 IP가 지워졌다 새로 오므로 원격 세션에서 하지 않는다. k3s의 node-ip는 설치 때 값 그대로라, 새 공유기의 DHCP 예약도 `NODE_IP`로 맞춘다.
 
-**끄기.** 아래 명령은 앞의 두 조건 가운데 하나라도 거짓이면 출력 없이 종료 코드 1로 끝나고 아무것도 하지 않는다. 끈 호스트는 `verify`가 실패한다.
+**끄기.** 아래 명령은 암호를 받은 뒤 두 조건을 보고, 그 가운데 하나라도 거짓이면 출력 없이 종료 코드 1로 끝나고 아무것도 하지 않는다. 끈 호스트는 `verify`가 실패한다.
 
 - **`.network` 원본이 없거나 비었다.** 이때 다시 읽히면 networkd가 링크를 놓고 노드 IP를 지운다.
 - **DHCP가 준 기본 경로가 없다**(`ip -4 route show default dev <인터페이스>`에 `proto dhcp` 줄이 없다). 이때 끄면 하나 남은 예비 경로가 사라져 바깥과 끊긴다. `sudo networkctl renew <인터페이스>`를 부르고 그 줄이 돌아온 뒤 다시 친다. 돌아오지 않으면 공유기가 DHCP에 답하지 않는 것이므로 켠 채로 둔다.
 
+**tailnet에 든 호스트는 LAN이나 콘솔로 들어와 끈다.** 끄는 순간에도 networkd가 Tailscale의 규칙을 지운다. 돌아오지 않으면 tailnet으로는 다시 들어오지 못한다.
+
 ```bash
-[ -s /run/systemd/network/10-netplan-<인터페이스>.network ] && ip -4 route show default dev <인터페이스> proto dhcp | grep -q . && sudo rm -f /etc/systemd/network/10-netplan-<인터페이스>.network.d/20-homelab-keep-ip.conf && sudo networkctl reload
+sudo -v && [ -s /run/systemd/network/10-netplan-<인터페이스>.network ] && ip -4 route show default dev <인터페이스> proto dhcp | grep -q . && sudo rm -f /etc/systemd/network/10-netplan-<인터페이스>.network.d/20-homelab-keep-ip.conf && sudo networkctl reload
+
+# tailnet에 든 호스트만. 5초 뒤에도 두 줄이 아니면(IPv4, IPv6) sudo systemctl restart tailscaled
+sleep 5; ip -4 rule show | grep 'lookup 52'; ip -6 rule show | grep 'lookup 52'
 ```
 
 ## 2. Argo CD 설치와 root
