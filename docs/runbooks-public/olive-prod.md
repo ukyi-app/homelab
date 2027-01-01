@@ -1612,7 +1612,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 - **이미지의 판:** 떠 있는 봇의 커밋에서 `src/config.ts` 가 `FRONT_KNOWLEDGE_LOOKUP` 을, 떠 있는 감독의 커밋에서 `src/main/supervisor.ts` 가 `OLIVE_KNOWLEDGE` 를 읽는다. 앞 판은 모르는 env를 말없이 지나친다. 커밋과 digest를 견주는 법은 9.1 "켜기 전 조건" 2번과 같다.
 - **본체 이미지:** 떠 있는 본체의 커밋에서 `src/body/config.ts` 가 인자 `knowledge` 를 안다. 본체가 인자 `knowledge` 를 받게 한 olive #323 뒤 빌드부터다. **앞 판은 81로 끝나 세션이 서지 않는다.**
 
-**켜기.** 이미지가 먼저이고, 그다음 봇, 감독, 본체 차례다. 단계마다 PR을 나눈다.
+**켜기.** 이미지가 먼저이고, 그다음 봇, 감독, 본체 차례다. 봇은 반드시 따로 먼저 켠다. 감독과 본체는 한 PR에 넣어도 되지만 그러면 대화가 한 번에 2~3분 끊긴다. **이미지와 스위치를 한 PR에 넣으면 올리브 파드가 이어서 두 번 만들어진다**(Argo CD가 ConfigMap과 Deployment를 나눠 적용한다). 결과는 같다.
 
 1. **봇 [PR] [쓰기]:** 번호를 적고 `frontKnowledgeLookup: true` 로 바꾼다. 아래 첫 명령이 `조회=[on]` 과 그 번호를 낸 **뒤에** 9절 "켜기" 3번의 명령으로 봇 파드를 다시 띄운다. 봇 로그에 `gateway_ready` 가 있고 `config_invalid` 가 없어야 한다.
 2. **감독 [PR]:** `knowledgeSearch: true`. `memoSearch` 가 꺼져 있으면 같은 PR에서 켠다. 감독이 다시 뜨므로 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. 감독 로그에 `knowledge_search` 가 `linked=true` 로 있다.
@@ -1626,10 +1626,11 @@ logs="$(kubectl -n olive-control logs deploy/supervisor -c supervisor)"; grep -E
 kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.containers[?(@.name=="body")].command}{"\n"}'
 ```
 
-**확인 말 둘.** 본체까지 켠 뒤 새 세션에서 봇을 멘션해 묻는다. 답을 물음에 적지 않는다.
+**확인 말 셋.** 본체까지 켠 뒤 새 세션에서 봇을 멘션해 묻는다. 답을 물음에 적지 않는다.
 
 1. **병합된 글에만 있는 사실**을 묻는다. 맞게 답하고, 봇 로그의 `olive_link_knowledge` 가 `result` `chunk`, `left_out` 0이다.
 2. **열린 PR에만 있는 사실**을 묻는다. 모른다고 답해야 한다. **아는 답이 나오면 바로 끈다.**
+3. **`lessons/always/` 의 규칙을 알아야 맞게 답할 수 있는 것**을 새 세션의 첫 말이나 둘째 말로 묻는다. 그 글을 찾아 달라고 하지 않는다. 감독 로그에 `knowledge_read result=ok` 가 있어야 한다(걸린 시간은 `tookMs`). `unknown` 이면 첫 읽기가 4초 안에 끝나지 않은 것이라 그 답은 규칙을 쓰지 못하고, 다음 말에서 한 번 더 읽는다.
 
 - **`read_failed` 면** 같은 줄의 `cause` 를 본다. `installation_missing` 과 `token_refused` 는 설치 범위, `repository_mismatch` 는 번호, `repository_public` 은 공개 여부다. 나머지 이름은 봇의 `KNOWLEDGE_FAILURE_CAUSES` 에 있다.
 - **`left_out` 이 0이 아니면** 너무 길거나(9,000자 넘음) UTF-8이 아닌 글이 빠졌다.
@@ -1647,11 +1648,11 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
   - 이미지를 되돌리는 PR은 5절대로 olive와 본체를 함께 되돌리고 세션 판을 또 올린다.
 - **본체만 끌 수도 있다.** `knowledgeBodyTools: false` 와 새 세션 판이면 렌더가 받는다. "기억해 둬"를 켰으면 12.4 "끄기"의 1~2번을 함께 한다(`rememberBodyTools` 가 켜진 채면 렌더가 멈춘다). 봇과 감독은 켜는 차례의 2번까지 한 모양으로 남는다.
 
-**미확인:** 어느 클러스터에서도 켜 보지 않았다. 봇과 올리브의 코드, 차트의 렌더로만 확인했다. 실제 GitHub에서 읽어 보지도 않았다.
+**미확인:** 끄는 길은 운영에서 해 보지 않았다(렌더와 CI로만 봤다). 읽기에 실패해도 울리는 경보는 없다.
 
 ### 12.4 "기억해 둬"로 올리기 켜고 끄기
 
-켜면 관리자가 `기억해 둬: 문장` 이라고 쓸 때, 봇이 쌍점 뒤의 글을 12.3의 지식 저장소에 PR 하나로 올린다. 모델은 거치지 않는다. **병합은 관리자만 하고, 올리브는 병합한 뒤에 새로 열린 세션부터 안다.** 켜는 것은 관리자가 따로 정한다.
+켜면 관리자가 `기억해 둬: 문장` 이라고 쓸 때, 봇이 쌍점 뒤의 글을 12.3의 지식 저장소에 PR 하나로 올린다. 모델은 거치지 않는다. **병합은 관리자만 하고, 올리브는 병합한 뒤에 새로 열린 세션부터 안다.** **지금은 켜지 않는다(관리자, 2027-01-01):** 평소 대화에서 배우는 기능이 이것을 대신한다. 아래는 그 결정이 바뀌면 볼 절차이고, 켜는 것은 관리자가 따로 정한다.
 
 **경고: 멘션하지 않은 글과 둘째 줄도 올라간다.** 올릴 글만 따로 보낸다.
 

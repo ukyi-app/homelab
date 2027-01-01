@@ -82,14 +82,14 @@ ALERTS{alertname=~"NodeFilesystem(FillingUp|SpaceLow|AlmostFull)",alertstate="fi
 
 ### 어느 묶음이 늘었나
 
-호스트 타이머(`homelab-disk-monitor.timer`)가 6시간마다 루트 파일시스템을 묶음으로 나눠 재고 지표로 낸다. Grafana의 메트릭 조회에서 다음 질의를 쓴다. [확인] 문법과 계산은 가짜 시계열로 돌려 봤다. 운영 값으로는 아직 돌려 보지 않았다.
+호스트 타이머(`homelab-disk-monitor.timer`)가 6시간마다 루트 파일시스템을 묶음으로 나눠 재고 지표로 낸다. Grafana의 메트릭 조회에서 다음 질의를 쓴다. [확인: 운영 지표, 2027-01-02] 묶음 아홉의 하루 증가와 지금 크기가 많은 것부터 나왔다. 나누기는 정렬 안에 둔다. 밖에 두면 계산이 차례를 지워 이름순으로 나온다.
 
 ```promql
 # 하루 동안 묶음마다 늘어난 크기(GiB), 많이 는 것부터. 1d를 7d로 바꾸면 한 주다
-sort_desc(homelab_disk_group_bytes - homelab_disk_group_bytes offset 1d) / 1024^3
+sort_desc((homelab_disk_group_bytes - homelab_disk_group_bytes offset 1d) / 1024^3)
 
 # 지금 크기(GiB)
-sort_desc(homelab_disk_group_bytes) / 1024^3
+sort_desc(homelab_disk_group_bytes / 1024^3)
 
 # 어제는 없다가 오늘 생긴 묶음
 (homelab_disk_group_present == 1) and (homelab_disk_group_present offset 1d == 0)
