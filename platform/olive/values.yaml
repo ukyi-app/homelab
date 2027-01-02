@@ -405,9 +405,9 @@ executors:
 #   namespace: 현관(봇) 네임스페이스. 현관 인증서 URI(spiffe://olive.internal/ns/<ns>/front-door)와 감독 env OLIVE_FRONTDOOR_NAMESPACE가 이 값이다.
 #   signingPublicKeyPem: 현관 v2 서명 공개 키(PEM). 감독이 현관 봉투를 검증하는 기준이고 감독 ns의 olive-trust에 들어간다. 짝 개인 키는
 #     Infisical /olive/front-door/EFFECT_SIGNING_KEY다(봇 ns 하나만 쓰는 store, templates/front-door.yaml).
-#   history·historyReplies·alertThreads·inputVersion·forget·reread·baseLookup·publication·approval·pullLookup·review·knowledgeLookup·remember·learn·learnPull·closePull: 봇 스위치. 켠 것만 olive-link-env에
+#   history·historyReplies·alertThreads·inputVersion·forget·reread·baseLookup·publication·approval·pullLookup·review·knowledgeLookup·remember·learn·learnPull·closePull·feedback·eraseAsk: 봇 스위치. 켠 것만 olive-link-env에
 #     FRONT_HISTORY·FRONT_HISTORY_REPLIES·ALERT_THREADS·FRONT_INPUT_VERSION·FRONT_FORGET·FRONT_REREAD·FRONT_BASE_LOOKUP·FRONT_PUBLICATION·
-#     FRONT_APPROVAL·FRONT_PULL_LOOKUP·FRONT_REVIEW·FRONT_KNOWLEDGE_LOOKUP·FRONT_REMEMBER·FRONT_LEARN·FRONT_LEARN_PULL·FRONT_CLOSE_PULL로 나간다. inputVersion은 2가 켬이고 1이 끔이다.
+#     FRONT_APPROVAL·FRONT_PULL_LOOKUP·FRONT_REVIEW·FRONT_KNOWLEDGE_LOOKUP·FRONT_REMEMBER·FRONT_LEARN·FRONT_LEARN_PULL·FRONT_CLOSE_PULL·FRONT_FEEDBACK·FRONT_ERASE_ASK로 나간다. inputVersion은 2가 켬이고 1이 끔이다.
 #     history: 새 입력에 같은 대화의 앞말을 붙인다. historyReplies: 올리브의 답도 붙인다(history와 함께만).
 #     alertThreads: post면 경보마다 이름을 실은 글과 스레드를 만든다. 봇은 모르는 값이면 기동을 거절하므로 off·post만 받는다.
 #     inputVersion: 봇이 새로 저장하는 입력의 판. 2면 봇이 붙인 기록(경보, 앞말)을 관리자의 인용과 다른 칸에 담는다. 봇은 1·2 밖이면 기동을 거절한다.
@@ -427,11 +427,14 @@ executors:
 #     learnPull: 배운 문장을 아침마다 지식 저장소의 PR 하나로 올린다. 병합은 관리자가 한다. learn이 꺼져 있으면 렌더가 멈춘다. 봇은 봇 앱에 쓰기 App 키 둘과 BRIEFING_TIME이 없어도 기동을 거절한다.
 #     closePull: 거둔 부탁으로 올린 PR이 열려 있으면 닫을지 묻고, 그 물음에 답장 "닫아 줘"가 오면 닫는다. publication이 꺼져 있으면 렌더가 멈춘다.
 #       셋을 켜고 끄는 차례는 docs/runbooks-public/olive-prod.md 12.5절에 있다.
+#     feedback: 맡긴 일의 결과가 담긴 답과 PR 글에 의견 버튼("도움됐어", "아쉬웠어")을 단다. "아쉬웠어"를 누르면 어떤 점인지 묻는다.
+#     eraseAsk: 올리브가 부탁하면 관리자의 말을 지울지 묻는 확인 글을 버튼과 함께 띄우고, "지워줘"를 누르면 forget과 같은 길로 지운다. 지운 원문은 되돌릴 수 없다. forget이 꺼져 있으면 렌더가 멈춘다.
+#       올리브가 부탁하게 하는 값은 forget.ask다. 둘을 켜고 끄는 차례는 docs/runbooks-public/olive-prod.md 9.4절에 있다.
 #     함정: publication과 remember는 봇 앱에 쓰기 App 키 둘이 있어야 켠다. 아니면 봇이 기동을 거절해 모든 답이 멈춘다. 옛 변경 기능의 CHANGE_PR_ENABLED는 켤 필요가 없다.
 #       review는 리뷰 App 키 둘이 있어야 켠다. 둘 다 없으면 봇은 뜨지만 받은 리뷰를 달지 않고, 하나만 없으면 기동을 거절한다. knowledgeLookup은 그 키 둘이 하나라도 없으면
 #       기동을 거절한다. 이 짝들은 CI(tools/ci/olive.ts FRONT_SWITCH_APP_ENV)가 본다.
 #     기본은 모두 끔이고 root가 클러스터 값(cluster.olive.frontHistory·frontHistoryReplies·alertThreads·frontInputVersion·frontForget·frontReread·frontBaseLookup·frontPublication·
-#     frontApproval·frontPullLookup·frontReview·frontKnowledgeLookup·frontRemember·frontLearn·frontLearnPull·frontClosePull)이 켬일 때만 넘긴다. 번호는 cluster.olive.frontKnowledgeRepositoryId다.
+#     frontApproval·frontPullLookup·frontReview·frontKnowledgeLookup·frontRemember·frontLearn·frontLearnPull·frontClosePull·frontFeedback·frontEraseAsk)이 켬일 때만 넘긴다. 번호는 cluster.olive.frontKnowledgeRepositoryId다.
 #     함정: 켜거나 꺼도 봇 파드는 저절로 다시 뜨지 않는다. ConfigMap이 동기화된 뒤 봇 파드를 다시 띄워야 새 값을 읽는다.
 #     함정: 스위치를 모르는 봇 이미지는 이 키를 조용히 무시한다. 스위치가 든 봇 이미지를 먼저 배포한다.
 #     함정: 켤 때는 올리브 이미지가 먼저이고, 끌 때는 스위치가 먼저다. 순서는 docs/runbooks-public/olive-prod.md 9절에 있다.
@@ -456,6 +459,8 @@ frontDoor:
   learn: false
   learnPull: false
   closePull: false
+  feedback: false
+  eraseAsk: false
 
 # 세션 파드 전용 출구 프록시(D-251·D-263, templates/session-egress.yaml). ns olive-egress에 Envoy 하나·Service·ConfigMap·NetworkPolicy를 낸다.
 # 꼴은 platform/sandbox의 egress 프록시(CONNECT 이름과 터널 안 TLS SNI를 둘 다 허용 목록과 맞춤)와 같다. 이미지·Envoy 설정·인터넷 443 블록이
@@ -1012,15 +1017,20 @@ learn:
   keep: false
   bodyTools: false
 
-# 지워 달라는 말에 하는 본체의 답. 봇의 스위치(frontDoor.forget)와 짝이다. 켜고 끄는 차례와 확인 말은 docs/runbooks-public/olive-prod.md 9.1·9.2절이다.
+# 지워 달라는 말에 하는 본체의 답. 봇의 스위치(frontDoor.forget·eraseAsk)와 짝이다. 켜고 끄는 차례와 확인 말은 docs/runbooks-public/olive-prod.md 9.1·9.2·9.4절이다.
 # 여기를 켜면 올리브를 켠 모든 클러스터가 켜지므로 CI(tools/ci/olive.ts forgetTests)가 기본값을 본다. 이 인자를 읽는 이미지인지는 CI가 보지 않는다.
 #   bodyTools: 봇이 지우는 말의 꼴(답장으로 "잊어 줘")을 안내하는 지시를 준다(본체 init의 인자 forget. 도구는 늘지 않는다). root는 클러스터 값
 #     cluster.olive.forgetBodyTools가 true일 때만 true를 넘긴다. session.enabled가 꺼져 있으면 렌더가 멈춘다. 켜고 끌 때 session.profileRevision도 올린다.
 #     함정: frontDoor.forget이 꺼진 채 켜면 안내대로 보낸 글이 지워지지 않는다. 렌더는 받는다: 봇만 급히 끄는 길이 세션을 다시 띄우는 일과 묶이지 않게 한다.
 #       그동안 본체는 봇이 받지 않은 "잊어 줘"에 지우지 못했다고 답한다.
 #     함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다. 본체 이미지를 되돌리기 전에 이 값부터 끈다.
+#   ask: 본체가 꼴을 안내하는 대신 봇에 확인 버튼을 부탁하게 하는 도구와 지시를 준다(본체 init의 인자가 forget에서 ask-forget으로 바뀐다). root는 클러스터 값
+#     cluster.olive.askForgetBodyTools가 true일 때만 true를 넘긴다. bodyTools가 꺼져 있으면 렌더가 멈춘다. 켜고 끌 때 session.profileRevision도 올린다.
+#     frontDoor.eraseAsk가 꺼진 채 켠 것은 받는다: 봇만 급히 끄는 길이 세션을 다시 띄우는 일과 묶이지 않게 한다. 그동안 봇은 부탁을 거절하고 본체는 답장으로 지우는 꼴을 안내한다.
+#     함정: forget을 아는 본체 이미지도 ask-forget은 모를 수 있다. 모르면 81로 끝나 세션이 서지 않는다. 본체 이미지를 되돌리기 전에 이 값부터 끈다.
 forget:
   bodyTools: false
+  ask: false
 
 # 시작 알림의 목적. 맡긴 일이 끝나기 전에 보내는 첫 알림을 감독이 현관에 목적 start로 내, 현관이 답으로 세지 않게 한다(ukyi-app/olive README "시작 알림의 목적").
 # 둘 다 켜야 start가 나간다. 하나만 켜면 나가는 글은 모두 answer다. 켜고 끄는 차례와 볼 기록은 docs/runbooks-public/olive-prod.md 13절이다.

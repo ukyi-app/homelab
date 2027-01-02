@@ -20,4 +20,5 @@ after:
       olive:
         authorStopTokens: ""
         forgetBodyTools: false
+        askForgetBodyTools: false
         pullReview: true
