@@ -1831,7 +1831,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 2. **배우기 이미지 [PR]:** 스위치는 모두 끈 채 올린다. 감독 로그에 `boot_step step=ledger migratedTo=22` 가 있다. `learning` 줄과 `learned_notes` 줄은 켠 감독만 낸다.
 3. **감독 [PR]:** `learn: true`. 감독이 다시 뜨므로 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. 아래 명령이 `감독=[on]` 을 낸다. 감독 로그에 `learning tool=true search=true front=true` 가 있고, 1분쯤마다 `learned_notes waiting=0 …` 줄이 난다. **하나라도 `false` 면 다음 단계로 가지 않는다.**
 4. **봇 [PR] [쓰기]:** `frontLearn: true`. 아래 명령이 `배우기=[on]` 을 낸 **뒤에** 9절 "켜기" 3번의 명령으로 봇 파드를 다시 띄운다. 봇 로그에 `gateway_ready` 가 있고 `config_invalid` 가 없어야 한다. `front_learn_mode` 도 한 줄 있다. 아직 배운 것이 없으면 그 밖의 줄은 나지 않는다.
-5. **본체 [PR]:** `learnBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 세션이 다시 뜨므로 병합 직전에 5절의 같은 확인을 한다. 본체 `command` 의 맨 끝이 `learn` 이다(`authorChangeNotesBody` 를 켰으면 그 뒤에 `change-notes` 가 하나 더 있다). **이 단계부터 문장이 저장된다.** 아래 확인 말 1~4번을 한다.
+5. **본체 [PR]:** **4번의 `front_learn_mode` 를 본 뒤에만 한다.** 봇이 켜지기 전에 켜면 문장은 저장되는데 배움 표시가 없고, 답이 나간 말을 답장으로 거둘 수도 없다. `learnBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 세션이 다시 뜨므로 병합 직전에 5절의 같은 확인을 한다. 본체 `command` 의 맨 끝이 `learn` 이다(`authorChangeNotesBody` 를 켰으면 그 뒤에 `change-notes` 가 하나 더 있다). **이 단계부터 문장이 저장된다.** 아래 확인 말 1~4번을 한다.
 6. **아침 PR [PR] [쓰기]:** 며칠 지켜본 뒤 `frontLearnPull: true`. `아침=[on]` 을 본 뒤에 봇 파드를 다시 띄운다. 뜰 때 `front_learn_pull_mode`, 아침마다 `front_learn_pull` 한 줄이 난다. `result` 는 아래 표로 읽는다.
 
 - **PR 닫기(`frontClosePull`)는 4번 뒤에 따로 승인을 받아 켠다 [PR] [쓰기].** 봇이 `homelab-smoke` 의 PR을 닫을 수 있게 되어 쓰기가 넓어진다. `닫기=[on]` 을 본 뒤에 봇 파드를 다시 띄운다. 뜰 때 `front_close_pull_mode`, 물을 때 `front_close_ask`, 답한 뒤 `front_close_pull` 이 난다.
@@ -1866,6 +1866,8 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 **끄기.** 켠 것의 거꾸로다: 아침 PR, 본체, 봇, 감독. 한 PR에 함께 넣어도 된다.
 
+**거둘 문장이 있으면 끄기 전에 거둔다.** 봇을 끄면 답이 나간 말에 단 답장 "취소"와 "무시해 줘"가 듣지 않고, 본체를 끄면 "배운 거 빼줘"가 듣지 않는다. **말한 지 7일이 지난 말은 봇이 켜져 있어도 답장으로 거둘 수 없다.** 그런 문장은 본체를 끄기 전에 올리브에게 빼 달라고 한다. 모두 끈 뒤에는 남은 문장을 하나씩 뺄 길이 없다. 답에 쓰이지는 않고, 저마다의 30일이 지나면 지워진다.
+
 1. **아침 PR [PR] [쓰기]:** `frontLearnPull: false`. `아침=[]` 를 본 뒤 봇 파드를 다시 띄운다. **그 전까지 봇은 계속 PR을 올린다.**
 2. **본체 [PR]:** `learnBodyTools: false` 와 새 세션 판. 병합 직전에 5절의 확인을 한다. 새 문장은 여기서 멈춘다.
 3. **봇 [PR] [쓰기]:** `frontLearn: false`. `배우기=[]` 를 본 뒤 봇 파드를 다시 띄운다.
@@ -1879,7 +1881,8 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 **급할 때**
 
-- **엉뚱한 것을 배우면 본체만 끈다.** 위 2번이다. 이미 저장한 문장은 그 말에 답장으로 "무시해 줘"라고 해 거둔다.
+- **엉뚱한 것을 배우면 본체만 끈다.** 위 2번이다. 이미 저장한 문장은 그 말에 답장으로 "무시해 줘"라고 해 거둔다. 말한 지 7일이 지난 문장은 이 길로 거둘 수 없고, 감독이 켜져 있는 동안 답에 계속 실린다. 그것까지 바로 멈추려면 2번에서 4번까지를 한 PR로 끈다.
+- **기다리는 문장은 20개까지다.** 차면 새 문장을 저장하지 않는다(감독 로그의 `learn … reason=full`, 지표 `olive_supervisor_learned_notes{state="waiting"}`). 경보는 없다. 아침 PR을 켜기 전에는 필요 없는 문장을 빼거나 30일을 기다린다.
 - **PR만 멈추려면 1번만 한다.** 세션과 감독은 다시 뜨지 않는다.
 - **지식 글 찾기(`knowledgeSearch`)를 끄는 PR은 그 값만 바꾸면 렌더가 멈춘다.** 먼저 나오는 글은 `cluster.olive.knowledgeBodyTools는 …` 이다. 본체의 지식 글 찾기가 감독의 찾기에 기대기 때문이고, 그것만 꺼도 배우기의 값에 다시 걸린다. **아래를 한 PR에서 모두 `false` 로 두고 새 세션 판을 올린다.** 병합한 뒤 봇 파드를 다시 띄운다.
   - `knowledgeSearch`, `knowledgeBodyTools`
