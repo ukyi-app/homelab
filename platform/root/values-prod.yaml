@@ -329,7 +329,7 @@ cluster:
     frontKnowledgeLookup: true
     frontKnowledgeRepositoryId: 1520208098
     frontRemember: false
-    frontLearn: true
+    frontLearn: false
     frontLearnPull: false
     frontClosePull: false
     frontFeedback: false
@@ -372,7 +372,7 @@ cluster:
     knowledgeSearch: true
     knowledgeBodyTools: true
     rememberBodyTools: false
-    learn: true
+    learn: false
     learnBodyTools: false
     forgetBodyTools: false
     askForgetBodyTools: false
