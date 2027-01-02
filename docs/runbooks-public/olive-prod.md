@@ -1804,7 +1804,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 **경고: PR에 올라간 문장은 GitHub에서 완전히 지울 수 없다.** 닫거나 지워도 PR과 git 이력에 남는다. 봇의 검사는 비밀을 다 찾아내지 못한다. 비밀이 올라갔으면 12.4의 "비밀을 올렸으면"대로 한다.
 
-**경고: 배우기 이미지를 올린 뒤에는 그 앞 이미지로 돌아가지 못한다.** 감독의 장부 판이 스위치와 상관없이 올라, 앞 판의 감독은 장부를 열지 못한다. 돌아갈 수 있는 것은 아래의 되돌릴 이미지뿐이다.
+**경고: 배우기 이미지를 올린 뒤에는 그 앞 이미지로 돌아가지 못한다.** 감독의 장부 판이 스위치와 상관없이 22로 올라, 앞 판의 감독은 장부를 열지 못한다. 돌아갈 수 있는 것은 아래의 되돌릴 이미지뿐이다.
 
 | 값(`cluster.olive`) | 켜면 | 켜는 조건 |
 |---|---|---|
@@ -1818,7 +1818,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 **켜기 전에 볼 것.** 렌더와 CI는 아래를 보지 않는다. 봇 앱 값에 쓰기 App의 키 둘과 `BRIEFING_TIME` 이 있는지만 CI가 본다.
 
-- **되돌릴 이미지:** 새 장부 판을 열지만 배우지는 않는 olive 이미지를 먼저 지어 digest를 작업 기록에 적었다. **급할 때 쓸 끄는 PR들도 그 digest로 바꿨다.** 바꾸지 않은 PR을 병합하면 감독이 장부를 열지 못한다.
+- **되돌릴 이미지:** 새 장부 판을 열지만 배우지는 않는 olive 이미지를 먼저 지어 digest를 작업 기록에 적었다. **급할 때 쓸 끄는 PR 가운데 이미지를 바꾸는 것은 그 digest만 쓴다.** 더 앞의 이미지로 바꾸는 PR을 병합하면 감독이 장부를 열지 못하므로, 그런 PR은 이미지를 올린 뒤 닫는다.
 - **감독과 본체 이미지:** 떠 있는 감독의 커밋에서 `src/main/supervisor.ts` 가 `OLIVE_LEARN` 을, 떠 있는 본체의 커밋에서 `src/body/config.ts` 가 인자 `learn` 을 안다. 앞 판의 감독은 모르는 env를 말없이 지나친다. **앞 판의 본체는 81로 끝나 세션이 서지 않는다.** 커밋과 digest를 견주는 법은 9.1 "켜기 전 조건" 2번과 같다.
 - **봇 이미지:** 떠 있는 봇의 커밋에 **배움 표시와 아침 PR의 코드가 모두 있다.** `src/config.ts` 가 env 이름을 아는 것만으로는 모자라다. 스위치만 있고 올리는 코드가 없는 판은 켜도 오류 없이 아무것도 하지 않는다. `src/main.ts` 가 `createFrontLearn` 을 부르고, `src/front-learn.ts` 가 배움 표시(`src/front-learn-marks.ts`)와 아침 PR(`src/front-learn-pull.ts`)을 잇는지 본다. PR 닫기는 `src/front-close-pull.ts` 다.
 - **지식 저장소:** `main` 에 `lessons/learned.md` 가 있고, `tools/check.py` 가 그 파일을 받는 판이다. 파일이 없으면 봇은 만들지 않고 아침 글로 알린다.
