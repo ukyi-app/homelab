@@ -36,9 +36,9 @@ const OLIVE_TOKEN_VERDICTS = ["정상", "끊김"];
 const OLIVE_STALL_STATES = ["blocked", "error"];
 // 멈춤을 푸는 하나뿐인 줄. 글은 olive 저장소의 src/session/input.ts(TURN_ACCEPTED)와 src/main/session-executor.ts(log)가 정한다.
 const OLIVE_TURN_ACCEPTED = "olive session-executor: 정상으로 끝난 턴의 보고를 받아들였다";
-// 감독의 계정 줄과, 그 칸마다의 지표. 줄의 꼴은 ukyi-app/olive 저장소의 src/supervisor/accounts/가 정한다. 칸의 이름이나 차례가 다르면 줄이 통째로 버려져 경보는 조용하고 하루 글은 계정을 확인하지 못했다고 적는다.
+// 감독의 계정 줄, 배운 문장의 줄과 그 칸마다의 지표. 줄의 꼴은 ukyi-app/olive 저장소의 src/supervisor/accounts/와 src/supervisor/learned/watch.ts가 정한다. 칸의 이름이나 차례가 다르면 줄이 통째로 버려져 경보는 조용하고 하루 글은 계정을 확인하지 못했다고 적는다. 배운 문장의 수는 지표에 남지 않는다.
 // 계정 이름의 꼴은 별칭만 받는다. 넓히면 이메일이나 토큰이 든 글이 라벨이 되어 Telegram까지 간다.
-const OLIVE_ACCOUNT_LINES: Record<string, { line: string; metrics: { field: string; name: string; tags: Record<string, string> }[] }> = {
+const OLIVE_SUPERVISOR_LINES: Record<string, { line: string; metrics: { field: string; name: string; tags: Record<string, string> }[] }> = {
   olive_accounts: {
     line: String.raw`^olive supervisor: account_watch account=(?P<account>[a-z0-9][a-z0-9-]{0,31}) locked=(?P<locked>[01]) moved=(?P<moved>[01]) refused_main=(?P<refused_main>[01]) refused_diagnosis=(?P<refused_diagnosis>[01])$`,
     metrics: [
@@ -55,6 +55,18 @@ const OLIVE_ACCOUNT_LINES: Record<string, { line: string; metrics: { field: stri
   olive_account_note: {
     line: String.raw`^olive supervisor: account_note picked=(?P<picked>[01]) expiring=(?P<expiring>[01]) unknown=(?P<unknown>[01])$`,
     metrics: ["picked", "expiring", "unknown"].map((field) => ({ field, name: `account_note_${field}`, tags: {} })),
+  },
+  olive_learned: {
+    line: String.raw`^olive supervisor: learned_notes waiting=(?P<waiting>[0-9]{1,9}) merged=(?P<merged>[0-9]{1,9}) saved=(?P<saved>[0-9]{1,9}) corrected=(?P<corrected>[0-9]{1,9}) recorrected=(?P<recorrected>[0-9]{1,9}) dropped=(?P<dropped>[0-9]{1,9}) merged_ever=(?P<merged_ever>[0-9]{1,9})$`,
+    metrics: [
+      { field: "waiting", name: "learned_notes", tags: { state: "waiting" } },
+      { field: "merged", name: "learned_notes", tags: { state: "merged" } },
+      { field: "saved", name: "learned_count", tags: { event: "saved" } },
+      { field: "corrected", name: "learned_count", tags: { event: "corrected" } },
+      { field: "recorrected", name: "learned_count", tags: { event: "recorrected" } },
+      { field: "dropped", name: "learned_count", tags: { event: "dropped" } },
+      { field: "merged_ever", name: "learned_count", tags: { event: "merged" } },
+    ],
   },
 };
 const OLIVE_VALUES_FILE = "platform/olive/values.yaml";
@@ -265,12 +277,14 @@ export function checkOliveAlerts(oliveText: string, rawTargets: unknown, others:
     if (m.field !== state) bad(`stalled의 ${state} 지표가 다른 칸 ${m.field}를 읽는다(${VECTOR_FILE})`);
   }
 
-  for (const [name, { line, metrics }] of Object.entries(OLIVE_ACCOUNT_LINES)) {
+  for (const [name, { line, metrics }] of Object.entries(OLIVE_SUPERVISOR_LINES)) {
     const source = transforms[name]?.source ?? "";
+    // 입력이 다르면 줄이 앞에서 버려져, 아래가 모두 맞아도 지표가 나오지 않는다. vector test는 변환에 바로 넣어 이것을 보지 못한다.
+    if ((transforms[name]?.inputs ?? []).join() !== "fields") bad(`${name}의 inputs는 fields 하나여야 한다(${VECTOR_FILE})`);
     if (/parse_regex\(\.message, r'([^']*)'\)/.exec(source)?.[1] !== line) bad(`${name}가 받는 줄의 꼴이 olive의 상태 줄과 다르다(${VECTOR_FILE})`);
     for (const { field } of metrics) if (!source.includes(`"${field}": to_int!(line.${field})`)) bad(`${name}가 칸 ${field}를 그 이름으로 옮기지 않는다(${VECTOR_FILE})`);
     const makers = Object.entries(transforms).filter(([, t]) => t.type === "log_to_metric" && t.inputs?.includes(name));
-    // 위의 지표 이름과 출구 대조는 경보가 읽는 지표만 본다. 봇만 읽는 지표는 여기서 본다.
+    // 위의 지표 이름과 출구 대조는 경보가 읽는 지표만 본다. 경보가 읽지 않는 지표는 여기서 본다.
     for (const [from, t] of makers) {
       if (!exported.has(from)) bad(`${name}의 지표를 만드는 ${from}가 ${VECTOR_FILE}의 prometheus_exporter inputs에 없다`);
       for (const m of t.metrics ?? []) if (m.namespace !== "olive_supervisor") bad(`${name}의 지표 ${m.name}의 namespace는 olive_supervisor여야 한다(${VECTOR_FILE})`);
