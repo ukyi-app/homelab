@@ -1804,7 +1804,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 **경고: PR에 올라간 문장은 GitHub에서 완전히 지울 수 없다.** 닫거나 지워도 PR과 git 이력에 남는다. 봇의 검사는 비밀을 다 찾아내지 못한다. 비밀이 올라갔으면 12.4의 "비밀을 올렸으면"대로 한다.
 
-**경고: 배우기 이미지를 올린 뒤에는 그 앞 이미지로 돌아가지 못한다.** 감독의 장부 판이 스위치와 상관없이 올라, 앞 판의 감독은 장부를 열지 못한다. 돌아갈 수 있는 것은 아래의 되돌릴 이미지뿐이다.
+**경고: 배우기 이미지를 올린 뒤에는 그 앞 이미지로 돌아가지 못한다.** 감독의 장부 판이 스위치와 상관없이 22로 올라, 앞 판의 감독은 장부를 열지 못한다. 돌아갈 수 있는 것은 아래의 되돌릴 이미지뿐이다.
 
 | 값(`cluster.olive`) | 켜면 | 켜는 조건 |
 |---|---|---|
@@ -1818,7 +1818,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 **켜기 전에 볼 것.** 렌더와 CI는 아래를 보지 않는다. 봇 앱 값에 쓰기 App의 키 둘과 `BRIEFING_TIME` 이 있는지만 CI가 본다.
 
-- **되돌릴 이미지:** 새 장부 판을 열지만 배우지는 않는 olive 이미지를 먼저 지어 digest를 작업 기록에 적었다. **급할 때 쓸 끄는 PR들도 그 digest로 바꿨다.** 바꾸지 않은 PR을 병합하면 감독이 장부를 열지 못한다.
+- **되돌릴 이미지:** 새 장부 판을 열지만 배우지는 않는 olive 이미지를 먼저 지어 digest를 작업 기록에 적었다. **급할 때 쓸 끄는 PR 가운데 이미지를 바꾸는 것은 그 digest만 쓴다.** 더 앞의 이미지로 바꾸는 PR을 병합하면 감독이 장부를 열지 못하므로, 그런 PR은 이미지를 올린 뒤 닫는다.
 - **감독과 본체 이미지:** 떠 있는 감독의 커밋에서 `src/main/supervisor.ts` 가 `OLIVE_LEARN` 을, 떠 있는 본체의 커밋에서 `src/body/config.ts` 가 인자 `learn` 을 안다. 앞 판의 감독은 모르는 env를 말없이 지나친다. **앞 판의 본체는 81로 끝나 세션이 서지 않는다.** 커밋과 digest를 견주는 법은 9.1 "켜기 전 조건" 2번과 같다.
 - **봇 이미지:** 떠 있는 봇의 커밋에 **배움 표시와 아침 PR의 코드가 모두 있다.** `src/config.ts` 가 env 이름을 아는 것만으로는 모자라다. 스위치만 있고 올리는 코드가 없는 판은 켜도 오류 없이 아무것도 하지 않는다. `src/main.ts` 가 `createFrontLearn` 을 부르고, `src/front-learn.ts` 가 배움 표시(`src/front-learn-marks.ts`)와 아침 PR(`src/front-learn-pull.ts`)을 잇는지 본다. PR 닫기는 `src/front-close-pull.ts` 다.
 - **지식 저장소:** `main` 에 `lessons/learned.md` 가 있고, `tools/check.py` 가 그 파일을 받는 판이다. 파일이 없으면 봇은 만들지 않고 아침 글로 알린다.
@@ -1828,8 +1828,8 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 **켜기.** 이미지, 감독, 봇, 본체, 아침 PR 차례다. 단계마다 PR을 나누고, 그 단계를 끄는 PR을 먼저 만들어 둔다(5절 "기능을 켜는 PR과 끄는 PR").
 
 1. **되돌릴 이미지 [PR]:** 끄는 PR들을 그 digest로 바꾼다.
-2. **배우기 이미지 [PR]:** 스위치는 모두 끈 채 올린다. 감독 로그에 `boot_step step=ledger migratedTo=22` 가 있고, 정리할 때마다 `learned_notes waiting=0 …` 줄이 난다. `learning` 줄은 없다.
-3. **감독 [PR]:** `learn: true`. 감독이 다시 뜨므로 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. 아래 명령이 `감독=[on]` 을 낸다. 감독 로그에 `learning tool=true search=true front=true` 가 있다. **하나라도 `false` 면 다음 단계로 가지 않는다.**
+2. **배우기 이미지 [PR]:** 스위치는 모두 끈 채 올린다. 감독 로그에 `boot_step step=ledger migratedTo=22` 가 있다. `learning` 줄과 `learned_notes` 줄은 켠 감독만 낸다.
+3. **감독 [PR]:** `learn: true`. 감독이 다시 뜨므로 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. 아래 명령이 `감독=[on]` 을 낸다. 감독 로그에 `learning tool=true search=true front=true` 가 있고, 1분쯤마다 `learned_notes waiting=0 …` 줄이 난다. **하나라도 `false` 면 다음 단계로 가지 않는다.**
 4. **봇 [PR] [쓰기]:** `frontLearn: true`. 아래 명령이 `배우기=[on]` 을 낸 **뒤에** 9절 "켜기" 3번의 명령으로 봇 파드를 다시 띄운다. 봇 로그에 `gateway_ready` 가 있고 `config_invalid` 가 없어야 한다. `front_learn_mode` 도 한 줄 있다. 아직 배운 것이 없으면 그 밖의 줄은 나지 않는다.
 5. **본체 [PR]:** `learnBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 세션이 다시 뜨므로 병합 직전에 5절의 같은 확인을 한다. 본체 `command` 의 맨 끝이 `learn` 이다(`authorChangeNotesBody` 를 켰으면 그 뒤에 `change-notes` 가 하나 더 있다). **이 단계부터 문장이 저장된다.** 아래 확인 말 1~4번을 한다.
 6. **아침 PR [PR] [쓰기]:** 며칠 지켜본 뒤 `frontLearnPull: true`. `아침=[on]` 을 본 뒤에 봇 파드를 다시 띄운다. 뜰 때 `front_learn_pull_mode`, 아침마다 `front_learn_pull` 한 줄이 난다. `result` 는 아래 표로 읽는다.
@@ -1888,7 +1888,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
   - `frontClosePull` 과 `frontKnowledgeLookup` 은 켜 두어도 렌더가 받는다.
 - **다른 값을 끄는 PR도 걸린다.** `frontKnowledgeLookup`, `memoSearch`, `frontDoor` 를 끌 때는 그 값을 끄는 절(12.3, 12.2, 6절)의 값에 더해 위의 값을 모두 끈다. `knowledgeBodyTools` 나 `memoBodyTools` 만 끌 때는 `learnBodyTools: false` 를 함께 둔다. **`frontPublication` 을 끌 때는 `frontClosePull: false` 를 함께 둔다.**
 
-**미확인:** 어느 클러스터에서도 켜 보지 않았다. 올리브와 봇의 코드, 차트의 렌더로만 확인했다. 진짜 모델이 무엇을 배울 것으로 고르는지도 보지 않았다. 위 명령의 `감독=` 줄도 클러스터에서 돌려 보지 않았다.
+**미확인:** 시험 클러스터에서 가짜 자격으로 켜고 끄고 되돌리는 것까지만 봤다. 봇과 배운 문장을 주고받는 것, 배움 표시, 아침 PR, 진짜 모델이 무엇을 배울 것으로 고르는지는 보지 않았다.
 
 ## 13. 시작 알림을 답과 가르기
 
