@@ -322,7 +322,7 @@ cluster:
     frontForget: false
     frontReread: false
     frontBaseLookup: true
-    frontPublication: true
+    frontPublication: false
     frontApproval: true
     frontPullLookup: false
     frontReview: false
