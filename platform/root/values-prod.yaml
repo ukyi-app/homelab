@@ -347,16 +347,16 @@ cluster:
     observationRelay: true
     diagnosis: true
     author: true
-    authorBodyTools: true
+    authorBodyTools: false
     authorCardPaths: true
-    authorChangeNotesBody: true
+    authorChangeNotesBody: false
     authorChangeNotes: true
     authorStopTokens: 400000
     authorGitNotes: true
     reviewer: true
     reviewerAssign: true
     reviewerRunTokens: 100000
-    reviewerBodyTools: true
+    reviewerBodyTools: false
     pullReview: false
     pullReviewAssign: false
     pullReviewRunTokens: ""
