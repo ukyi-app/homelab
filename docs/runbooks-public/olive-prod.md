@@ -1829,7 +1829,7 @@ kubectl -n olive-session get deploy session -o jsonpath='{.spec.template.spec.co
 
 1. **되돌릴 이미지 [PR]:** 끄는 PR들을 그 digest로 바꾼다.
 2. **배우기 이미지 [PR]:** 스위치는 모두 끈 채 올린다. 감독 로그에 `boot_step step=ledger migratedTo=22` 가 있다. `learning` 줄과 `learned_notes` 줄은 켠 감독만 낸다.
-3. **감독 [PR]:** `learn: true`. 감독이 다시 뜨므로 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. 아래 명령이 `감독=[on]` 을 낸다. 감독 로그에 `learning tool=true search=true front=true` 가 있고, 1분쯤마다 `learned_notes waiting=0 …` 줄이 난다. **하나라도 `false` 면 다음 단계로 가지 않는다.**
+3. **감독 [PR]:** `learn: true`. 감독이 다시 뜨므로 병합 직전에 5절 "세션 파드만 바꾸는 PR 병합하기"의 확인을 한다. 아래 명령이 `감독=[on]` 을 낸다. 감독 로그에 `learning tool=true search=true front=true` 가 있고, 1분쯤마다 `learned_notes waiting=0 …` 줄이 난다. **대화가 한 시간 넘게 없던 때에 감독이 뜨면 이 줄은 한 시간 뒤부터 난다**(`store_sweep sweep=learned … reason=clock_unsettled`). 그때까지는 4번 뒤에 나는 `learned_bundle … notes=0` 으로 저장이 0인 것을 본다. **하나라도 `false` 면 다음 단계로 가지 않는다.**
 4. **봇 [PR] [쓰기]:** `frontLearn: true`. 아래 명령이 `배우기=[on]` 을 낸 **뒤에** 9절 "켜기" 3번의 명령으로 봇 파드를 다시 띄운다. 봇 로그에 `gateway_ready` 가 있고 `config_invalid` 가 없어야 한다. `front_learn_mode` 도 한 줄 있다. 아직 배운 것이 없으면 그 밖의 줄은 나지 않는다.
 5. **본체 [PR]:** **4번의 `front_learn_mode` 를 본 뒤에만 한다.** 봇이 켜지기 전에 켜면 문장은 저장되는데 배움 표시가 없고, 답이 나간 말을 답장으로 거둘 수도 없다. `learnBodyTools: true` 로 바꾸고 세션 판(`session.profileRevision`)을 쓴 적 없는 새 이름으로 올린다. 인자만 바꾼 PR에서 빠뜨린 판은 CI가 막지 않는다. 세션이 다시 뜨므로 병합 직전에 5절의 같은 확인을 한다. 본체 `command` 의 맨 끝이 `learn` 이다(`authorChangeNotesBody` 를 켰으면 그 뒤에 `change-notes` 가 하나 더 있다). **이 단계부터 문장이 저장된다.** 아래 확인 말 1~4번을 한다.
 6. **아침 PR [PR] [쓰기]:** 며칠 지켜본 뒤 `frontLearnPull: true`. `아침=[on]` 을 본 뒤에 봇 파드를 다시 띄운다. 뜰 때 `front_learn_pull_mode`, 아침마다 `front_learn_pull` 한 줄이 난다. `result` 는 아래 표로 읽는다.
