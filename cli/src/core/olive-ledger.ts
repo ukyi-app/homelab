@@ -37,7 +37,7 @@ const DELETE_WAIT_MS = 60_000;
 const POLL_MS = 2_000;
 const LEDGER_ENV = "OLIVE_LEDGER_DIR";
 const QUOTA = "olive-limits";
-// 만들기 요청을 API 서버가 받지 않았다는 응답. 꼴은 kubectl 1.36.8의 cmd/util/helpers.go(checkErr·StandardErrorMessage)가 정한다:
+// 만들기 요청을 API 서버가 받지 않았다는 응답. 꼴은 kubectl 1.37.4의 cmd/util/helpers.go(checkErr·StandardErrorMessage)가 정한다:
 // Invalid는 "The Job "이름" is invalid"(세부가 없으면 "The request is invalid"), Unauthorized는 "error: You must be logged in
 // to the server (…)"로 나오고 "Error from server (이유)"로는 나오지 않는다. 이 밖의 실패는 만들었는지 모른다.
 // 함정: 이 꼴은 stderr 첫 줄(kubectl이 고른 최상위 오류)에만 맞춘다. 뒤 줄은 서버가 붙인 세부라, InternalError·Timeout·
