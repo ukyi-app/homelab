@@ -23,7 +23,7 @@ spec:
     # 이미지만 올리고 차트를 두면 그 둘이 실제 판과 어긋난다.
     repoURL: https://traefik.github.io/charts
     chart: traefik
-    targetRevision: 43.3.0
+    targetRevision: 43.4.0
     helm:
       # Traefik CRD(IngressRoute 등)는 쓰지 않으므로 설치하지 않는다. 아래 kubernetesCRD provider도 끈다.
       skipCrds: true
@@ -31,8 +31,8 @@ spec:
         image:
           # Docker Hub 멀티 아키텍처 index digest. 태그는 아래 renovate 줄이 기준이다. 차트는 digest가 있으면 tag를 버리고
           # docker.io/traefik@sha256:… 로만 렌더한다.
-          # renovate: image=docker.io/library/traefik:v3.8.2
-          digest: sha256:2726607832a1f9475c4b011547ccc27bba3d29bca70841696e46fd3f3cdaf267
+          # renovate: image=docker.io/library/traefik:v3.8.3
+          digest: sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
         deployment:
           replicas: 1
         # 이름에 영문·숫자·하이픈 밖의 글자가 든 요청 헤더(X_Auth_User, X.Auth.User 같은 별칭)를 라우팅 전에 지운다.
