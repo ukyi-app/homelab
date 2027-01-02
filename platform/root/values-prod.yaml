@@ -351,7 +351,7 @@ cluster:
     authorCardPaths: true
     authorChangeNotesBody: true
     authorChangeNotes: true
-    authorStopTokens: 400000
+    authorStopTokens: ""
     authorGitNotes: true
     reviewer: true
     reviewerAssign: true
