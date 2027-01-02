@@ -179,6 +179,15 @@ cluster:
   # frontRemember: 관리자가 "기억해 둬: 문장"이라고 하면 현관 봇이 그 문장을 지식 저장소의 PR로 올린다(platform/olive/values.yaml frontDoor.remember). frontDoor와 knowledgeSearch가 true일 때만 켠다.
   #   따옴표 없는 true·false만 받는다. 켜는 것은 관리자가 정한다. 켜기 전에 볼 것과 차례는 docs/runbooks-public/olive-prod.md 12.4절이다.
   #   함정: apps/homelab-bot/values.yaml의 secrets에 쓰기 App 키 둘이 없으면 봇이 기동을 거절해 모든 답이 멈춘다. CI(olive-front-door)가 둘을 견준다.
+  # frontLearn: 현관 봇이 올리브가 배운 문장을 감독에게 묻고 그 말에 배움 표시를 단다(platform/olive/values.yaml frontDoor.learn). learn과 frontKnowledgeLookup이 true일 때만 켠다.
+  # frontLearnPull: 배운 문장을 아침마다 지식 저장소의 PR 하나로 올린다(같은 파일 frontDoor.learnPull). frontLearn이 true일 때만 켠다.
+  #   함정: apps/homelab-bot/values.yaml에 쓰기 App 키 둘이나 BRIEFING_TIME이 없으면 봇이 기동을 거절해 모든 답이 멈춘다. CI(olive-front-door)가 셋을 견준다.
+  # frontClosePull: 거둔 부탁으로 올린 PR을 닫을지 묻고 답장 "닫아 줘"에 닫는다(같은 파일 frontDoor.closePull). frontPublication이 true일 때만 켠다.
+  #   셋 모두 따옴표 없는 true·false만 받고, 켜는 것은 단계마다 관리자가 정한다. 차례는 docs/runbooks-public/olive-prod.md 12.5절이다.
+  # frontFeedback: 맡긴 일의 결과가 담긴 답과 PR 글에 의견 버튼을 단다(platform/olive/values.yaml frontDoor.feedback). frontDoor가 true일 때만 켠다.
+  # frontEraseAsk: 올리브가 부탁하면 관리자의 말을 지울지 묻는 확인 글을 버튼과 함께 띄운다(같은 파일 frontDoor.eraseAsk). frontForget이 true일 때만 켠다.
+  #   둘 다 따옴표 없는 true·false만 받고, 켜는 것은 단계마다 관리자가 정한다. 차례는 docs/runbooks-public/olive-prod.md 9.4절이다.
+  #   함정: frontEraseAsk를 켠 채 frontForget만 끄면 root 렌더가 멈춘다. frontEraseAsk를 먼저 또는 함께 끈다.
   # sessionEgress: 세션 파드 전용 출구 프록시(D-263, platform/olive/values.yaml sessionEgress). true면 올리브 차트가 ns olive-egress에 Envoy 하나를 띄운다.
   #   세션 파드가 없는 동안에는 받을 연결이 없으므로 false로 둔다. 따옴표 없는 true·false만 받는다(templates/cluster-check.yaml).
   # session: 세션 파드(platform/olive/values.yaml session). true면 올리브 차트가 ns olive-session에 replicas 0의 세션 파드와 그 재료를 낸다.
@@ -250,8 +259,13 @@ cluster:
   #   함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다. knowledgeSearch 뒤에 켜고, 켜고 끌 때 세션 판도 올린다(docs/runbooks-public/olive-prod.md 12.3절).
   # rememberBodyTools: 본체가 기억해 달라는 말에 저장하지 않았음을 밝히고 남기는 꼴을 안내한다(같은 파일 remember.bodyTools). knowledgeBodyTools가 true일 때만 켠다.
   #   따옴표 없는 true·false만 받는다. frontRemember 없이도 켤 수 있다. 함정: frontRemember보다 먼저 켜지 않고, 켜고 끌 때 세션 판도 올린다(docs/runbooks-public/olive-prod.md 12.4절).
+  # learn: 감독이 대화에서 배운 문장을 30일 동안 저장하고 지식 글 찾기의 답에 싣는다(같은 파일 learn.keep). knowledgeSearch가 true일 때만 켠다. 따옴표 없는 true·false만 받는다.
+  # learnBodyTools: 본체에게 배운 문장을 저장하고 빼는 도구를 준다(같은 파일 learn.bodyTools). learn과 knowledgeBodyTools가 true이고 rememberBodyTools가 false일 때만 켠다. 따옴표 없는 true·false만 받는다.
+  #   함정: 이 인자를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다. learn과 frontLearn 뒤에 켜고, 켜고 끌 때 세션 판도 올린다. 켜는 것은 단계마다 관리자가 정한다(docs/runbooks-public/olive-prod.md 12.5절).
   # forgetBodyTools: 본체가 지워 달라는 말에 봇이 지우는 꼴(답장으로 "잊어 줘")을 안내한다(같은 파일 forget.bodyTools). session이 true일 때만 켠다. 따옴표 없는 true·false만 받는다.
   #   함정: frontForget 없이 켜면 안내대로 보낸 글이 지워지지 않는데 렌더와 CI는 막지 않는다. frontForget보다 먼저 켜지 않고, 켜고 끌 때 세션 판도 올린다(docs/runbooks-public/olive-prod.md 9.1·9.2절).
+  # askForgetBodyTools: 본체가 그 꼴을 안내하는 대신 봇에 확인 버튼을 부탁한다(같은 파일 forget.ask). forgetBodyTools가 true일 때만 켠다. 따옴표 없는 true·false만 받는다.
+  #   함정: 이 인자(ask-forget)를 모르는 본체 이미지는 81로 끝나 세션이 서지 않는다. frontEraseAsk 뒤에 켜고, 켜고 끌 때 세션 판도 올린다. 켜는 것은 관리자가 정한다(docs/runbooks-public/olive-prod.md 9.4절).
   # replyStartSend: 감독이 시작 알림을 목적 start로 현관에 낸다(platform/olive/values.yaml replyStart.send). sessionTarget과 frontDoor가 true일 때만 켠다.
   #   함정: 떠 있는 봇이 start를 받는 판일 때만 켠다. 앞 판의 봇은 그 알림을 거절하고, 알림은 사람에게 가지 않는다. 봇을 되돌리기 전에 이 값부터 끈다.
   # replyStartBody: 본체가 시작 알림에 목적을 적는다(같은 파일 replyStart.body). session이 true일 때만 켠다. 켜고 끄는 차례는 docs/runbooks-public/olive-prod.md 13절이다.
@@ -315,6 +329,11 @@ cluster:
     frontKnowledgeLookup: false
     frontKnowledgeRepositoryId: 1520208098
     frontRemember: false
+    frontLearn: false
+    frontLearnPull: false
+    frontClosePull: false
+    frontFeedback: false
+    frontEraseAsk: false
     frontDoorSigningPublicKeyPem: |
       -----BEGIN PUBLIC KEY-----
       MCowBQYDK2VwAyEA1zdvQl1e1q35oCif8nHBC7pLSdEdwZfnoetBKoOEd6U=
@@ -353,7 +372,10 @@ cluster:
     knowledgeSearch: false
     knowledgeBodyTools: false
     rememberBodyTools: false
+    learn: false
+    learnBodyTools: false
     forgetBodyTools: false
+    askForgetBodyTools: false
     replyStartSend: true
     replyStartBody: true
 
