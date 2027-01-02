@@ -326,10 +326,10 @@ cluster:
     frontApproval: true
     frontPullLookup: false
     frontReview: false
-    frontKnowledgeLookup: true
+    frontKnowledgeLookup: false
     frontKnowledgeRepositoryId: 1520208098
     frontRemember: false
-    frontLearn: true
+    frontLearn: false
     frontLearnPull: false
     frontClosePull: false
     frontFeedback: false
@@ -369,10 +369,10 @@ cluster:
     memoSearch: true
     memoBodyTools: true
     memoRecallBodyTools: true
-    knowledgeSearch: true
-    knowledgeBodyTools: true
+    knowledgeSearch: false
+    knowledgeBodyTools: false
     rememberBodyTools: false
-    learn: true
+    learn: false
     learnBodyTools: false
     forgetBodyTools: false
     askForgetBodyTools: false
