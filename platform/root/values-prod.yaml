@@ -373,7 +373,7 @@ cluster:
     knowledgeBodyTools: true
     rememberBodyTools: false
     learn: true
-    learnBodyTools: false
+    learnBodyTools: true
     forgetBodyTools: false
     askForgetBodyTools: false
     replyStartSend: true
