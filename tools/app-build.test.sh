@@ -2,6 +2,7 @@
 # app-build.yaml 시험(bun run ci의 한 단계). 사본을 두지 않고 단계를 워크플로에서 그대로 꺼내 돌려, 워크플로를 고치면 시험도 그 코드를 돈다.
 # - deploy-pr의 "배포 PR(deploy/<앱>)" 블록: 가짜 gh·git으로 돌린다.
 # - test의 "빌드 입력 확인" 블록: 입력마다 돌려 받을 값과 거절할 값을 본다. 입력 기본값도 본다.
+# - push의 "빌드·push" 단계: with의 표현식을 풀어 빌드 액션이 받는 값을 본다.
 # 가짜 gh는 진짜 gh처럼 실패 때 응답 본문을 stdout에, "gh: ... (HTTP <코드>)"를 stderr에 내고 exit 1이다(gh 2.102.0 실측).
 # 실제 GitHub·토큰은 쓰지 않는다.
 set -euo pipefail
@@ -149,7 +150,7 @@ run_case "경합 뒤 ref 조회 500 → 멈춤" 404,500 reject "" 1 "" none
 # test 단계 시험, 배포 PR까지. 기본값이 바뀌면 다음 태그에서 모든 앱의 빌드가 함께 바뀐다.
 bun -e 'const w = Bun.YAML.parse(await Bun.file(process.argv[1]).text());
 const i = w.on?.workflow_call?.inputs ?? {};
-const want = { "image-suffix": "", file: "", context: ".", "test-target": "test", "deploy-pr": true };
+const want = { "image-suffix": "", file: "", context: ".", "test-target": "test", "deploy-pr": true, "source-date-epoch": "" };
 const got = Object.fromEntries(Object.keys(want).map((k) => [k, i[k]?.default]));
 const extra = Object.keys(i).filter((k) => !(k in want) && i[k]?.required !== false && i[k]?.default === undefined);
 if (JSON.stringify(got) !== JSON.stringify(want) || extra.length > 0) {
@@ -164,16 +165,54 @@ fi
 
 bun -e 'const w = Bun.YAML.parse(await Bun.file(process.argv[1]).text());
 const s = (w.jobs?.test?.steps ?? []).filter((x) => x.name === "빌드 입력 확인");
+// 아래 시험은 FILE_EPOCH를 직접 넣으므로, 그 값이 입력에서 오는 것은 여기서 본다.
+if (s.length === 1 && s[0].env?.FILE_EPOCH !== "$" + "{{ inputs.source-date-epoch }}") throw new Error("빌드 입력 확인의 FILE_EPOCH가 입력에서 오지 않는다");
 if (s.length === 1 && typeof s[0].run === "string") process.stdout.write(s[0].run);' "$wf" >"$t/inputs.sh"
 [[ -s $t/inputs.sh ]] || { echo "app-build.test.sh: 빌드 입력 확인 단계를 찾지 못했다" >&2; exit 1; }
 
-# input_case 이름 기대rc image-suffix file context test-target deploy-pr
+# 빌드 액션이 받는 값. 입력이 비면 기대 표에 없는 값을 하나도 넘기지 않아야 한다(액션은 빈 값을 안 준 것으로 본다).
+# 표현식은 GitHub의 && || != '' format()이 문자열에서 JS와 같은 뜻이라 JS로 푼다.
+# build_case 이름 source-date-epoch 더 받을 값(JSON)
+build_case() {
+  local name=$1 rc=0
+  bun -e 'const [wf, epoch, more] = process.argv.slice(1);
+const w = Bun.YAML.parse(await Bun.file(wf).text());
+const steps = (w.jobs?.push?.steps ?? []).filter((x) => x.id === "build");
+if (steps.length !== 1) throw new Error("push의 build 단계가 하나가 아니다");
+const inputs = { "image-suffix": "-x", file: "", context: ".", "source-date-epoch": epoch };
+const github = { repository: "ukyi-app/probe", sha: "abc" };
+const format = (s, ...a) => s.replace(/\{(\d+)\}/g, (_, n) => String(a[Number(n)]));
+const evaluate = (e) => new Function("inputs", "github", "format", "return (" + e.replace(/\b(inputs|github)\.([a-z-]+)/g, (_, o, k) => o + "[" + JSON.stringify(k) + "]") + ")")(inputs, github, format);
+const fill = (v) => (typeof v === "string" ? v.replace(/\$\{\{(.*?)\}\}/g, (_, e) => String(evaluate(e))) : v);
+const got = Object.fromEntries(Object.entries(steps[0].with).map(([k, v]) => [k, fill(v)]).filter(([, v]) => v !== ""));
+const want = {
+  context: ".", platforms: "linux/amd64", push: true, provenance: false, sbom: false, "no-cache": true,
+  tags: "ghcr.io/ukyi-app/probe-x:sha-abc",
+  labels: "org.opencontainers.image.revision=abc\norg.opencontainers.image.source=https://github.com/ukyi-app/probe\n",
+  ...JSON.parse(more),
+};
+if (!Bun.deepEquals(got, want)) {
+  console.log(JSON.stringify({ got, want }, null, 2));
+  process.exit(1);
+}' "$wf" "$2" "$3" >"$t/out" 2>&1 || rc=$?
+  if [[ $rc == 0 ]]; then
+    pass=$((pass + 1)); echo "ok   빌드 값 $name"
+  else
+    failn=$((failn + 1)); echo "FAIL 빌드 값 $name"; sed 's/^/     /' "$t/out"
+  fi
+}
+
+build_case "source-date-epoch 없음 → 시각을 고치는 값이 없음" "" '{}'
+build_case "source-date-epoch 0 → 시각 고정" 0 '{"outputs":"type=image,rewrite-timestamp=true","build-args":"SOURCE_DATE_EPOCH=0"}'
+
+# input_case 이름 기대rc image-suffix file context test-target deploy-pr [source-date-epoch]
 #   거절(기대rc 1)은 그 단계의 ::error:: 줄로 끝나야 한다. 다른 까닭의 실패(문법 오류 등)는 통과로 치지 않는다.
 input_case() {
-  local name=$1 want_rc=$2 rc=0
-  env -i PATH="$PATH" IMAGE_SUFFIX="$3" BUILD_FILE="$4" BUILD_CONTEXT="$5" TEST_TARGET="$6" DEPLOY_PR="$7" \
+  local name=$1 want_rc=$2 rc=0 error='^::error::'
+  [[ $# != 8 ]] || error='^::error::source-date-epoch는 '
+  env -i PATH="$PATH" IMAGE_SUFFIX="$3" BUILD_FILE="$4" BUILD_CONTEXT="$5" TEST_TARGET="$6" DEPLOY_PR="$7" FILE_EPOCH="${8-}" \
     bash -e "$t/inputs.sh" >"$t/out" 2>&1 || rc=$?
-  if [[ $rc == "$want_rc" ]] && { [[ $want_rc == 0 ]] || grep -q '^::error::' "$t/out"; }; then
+  if [[ $rc == "$want_rc" ]] && { [[ $want_rc == 0 ]] || grep -q "$error" "$t/out"; }; then
     pass=$((pass + 1)); echo "ok   입력 $name"
   else
     failn=$((failn + 1)); echo "FAIL 입력 $name (rc $rc/$want_rc)"; sed 's/^/     /' "$t/out"
@@ -195,6 +234,19 @@ input_case "context 빈 값 → 거절" 1 "" "" "" "test" "true"
 input_case "file에 공백 → 거절" 1 "" "a b" "." "test" "true"
 input_case "test-target이 -로 시작 → 거절" 1 "" "" "." "-x" "true"
 input_case "deploy-pr이 true·false 밖 → 거절" 1 "" "" "." "test" "yes"
+# source-date-epoch. 빈 값은 위의 "기본값" 줄이 본다.
+epoch_case() { input_case "source-date-epoch $1" "$2" "" "" "." "test" "true" "$3"; }
+epoch_case "0 → 통과" 0 0
+epoch_case "10자리 → 통과" 0 9999999999
+epoch_case "11자리 → 거절" 1 10000000000
+epoch_case "앞에 0 → 거절" 1 00
+epoch_case "음수 → 거절" 1 -1
+epoch_case "글자(BuildKit이 따로 푸는 값) → 거절" 1 context
+epoch_case "공백 하나 → 거절" 1 " "
+epoch_case "숫자 뒤 공백 → 거절" 1 "0 "
+epoch_case "따옴표 → 거절" 1 '"0"'
+epoch_case "숫자 뒤 줄바꿈 → 거절" 1 $'0\n'
+epoch_case "줄바꿈 뒤 다른 build-arg → 거절" 1 $'0\nX=1'
 
 echo "app-build.test.sh: 통과 ${pass}, 실패 ${failn}"
 [[ $failn == 0 ]]
