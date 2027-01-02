@@ -194,7 +194,7 @@ homelab olive start --only session --apply    # 0 켜짐, 3 준비 전(잠시 �
 
 **시작 알림의 목적([olive-prod.md](olive-prod.md) 13절)을 켰으면** 3번의 PR에서 `replyStartSend: false`, `replyStartBody: false` 를 함께 둔다. 켠 채면 같은 까닭으로 멈춘다.
 
-**지워 달라는 말의 안내([olive-prod.md](olive-prod.md) 9.1절의 `forgetBodyTools`)를 켰으면** 3번의 PR에서 `false` 로 둔다. 켠 채면 같은 까닭으로 멈춘다. 봇의 `frontForget` 은 켜 두어도 된다.
+**지워 달라는 말의 안내([olive-prod.md](olive-prod.md) 9.1절의 `forgetBodyTools`)를 켰으면** 3번의 PR에서 `false` 로 둔다. `askForgetBodyTools`(그 문서의 9.4절)를 켰으면 그것도 함께 둔다. 켠 채면 같은 까닭으로 멈춘다. 봇의 `frontForget` 과 `frontEraseAsk` 는 켜 두어도 된다.
 
 **본체의 도구([olive-author.md](olive-author.md))를 켰으면** 3번의 PR에서 `authorBodyTools`, `authorChangeNotesBody`, `reviewerBodyTools`, `pullReviewBodyTools`, `readerBodyTools` 가운데 켠 것을 `false` 로 둔다. 켠 채면 같은 까닭으로 멈춘다. 감독 쪽 값(`authorChangeNotes`, `reviewerAssign`)과 `author`, `reviewer` 는 세션이 꺼져도 렌더를 멈추지 않는다.
 
